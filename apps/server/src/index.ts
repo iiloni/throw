@@ -7,6 +7,7 @@ import { createApp } from './app';
 import { isBusy, startBackupSchedule } from './backups/service';
 import { env } from './env';
 import { appContentSecurityPolicy, securityHeaders } from './lib/securityHeaders';
+import { pruneExpiredTickets } from './mcpOauth/tokens';
 import { startWebhookWorker } from './webhooks/worker';
 
 const webDist = env.WEB_DIST_DIR;
@@ -36,6 +37,18 @@ if (webDist && indexHtml !== null) {
 }
 
 startBackupSchedule();
+let pruning = false;
+const ticketCleanup = setInterval(async () => {
+  if (pruning || isBusy()) return;
+  pruning = true;
+  try {
+    await pruneExpiredTickets();
+  } catch {
+    console.error('Could not prune expired OAuth tickets.');
+  } finally {
+    pruning = false;
+  }
+}, 60_000).unref();
 const webhookWorker = startWebhookWorker({ paused: isBusy });
 
 const server = serve({ fetch: app.fetch, port: env.PORT }, (info) => {
@@ -45,6 +58,7 @@ const server = serve({ fetch: app.fetch, port: env.PORT }, (info) => {
 // Stop claiming deliveries before exiting. One cut off mid-send is retried once its lease ends.
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.once(signal, () => {
+    clearInterval(ticketCleanup);
     server.close();
     void webhookWorker.stop().finally(() => process.exit(0));
   });

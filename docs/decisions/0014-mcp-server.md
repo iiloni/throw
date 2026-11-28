@@ -58,7 +58,8 @@ session middleware. The compatibility response advertises their availability wit
 A client presents its HTTPS Client ID Metadata Document URL. Throw verifies its self-ID,
 name and registered redirect URI (native loopback IP callbacks may vary the port), resolves every DNS answer under the webhook public-address
 policy and pins the connection to those answers. Operator webhook exceptions do not apply.
-Redirects are refused, responses are size-limited and the cache holds at most 256 documents.
+DNS resolution and the HTTPS request share a five-second deadline. Redirects are refused,
+responses are size-limited and the cache holds at most 256 documents.
 Throw selects `none` when the CIMD document lists it among the client's supported methods,
 including when the legacy preference names another method. A client requiring signed
 assertions must use a provider that implements them. Clients without CIMD register public redirect URIs at `POST /api/oauth/register`. Registration
@@ -78,7 +79,8 @@ client name. The consent view should show the callback host beside it.
    verifier and resource. Codes expire after two minutes. Access tokens last up to 15
    minutes. Refresh requires the client ID and resource and rotates the refresh token
    under a grant-row lock. Reuse revokes the entire family. The family expires 30 days
-   after exchange. Only secret digests are stored.
+   after exchange. Only secret digests are stored. A minute timer reclaims up to 1,024 expired
+   tickets across grants, including grants that no longer receive traffic.
 4. Signed-in owners list connected apps at `GET /api/mcp-oauth/grants` and revoke them
    with `DELETE /api/mcp-oauth/grants/:id`, including after membership ends.
 

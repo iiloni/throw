@@ -165,7 +165,10 @@ export function publicOauth(clientAddress: (c: Context) => string | null) {
     return c.redirect(`${issuer}/oauth/consent?requestId=${requestId}`);
   });
   routes.post('/api/oauth/token', async (c) => {
-    if (c.req.header('content-type')?.split(';')[0] !== 'application/x-www-form-urlencoded')
+    if (
+      c.req.header('content-type')?.split(';')[0]?.trim().toLowerCase() !==
+      'application/x-www-form-urlencoded'
+    )
       return c.json({ error: 'invalid_request' }, 400);
     const p = new URLSearchParams(await c.req.text());
     if (c.req.header('authorization') || p.has('client_assertion') || p.has('client_secret'))

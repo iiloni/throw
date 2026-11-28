@@ -55,6 +55,18 @@ async function issue(tx: Transaction, grantId: string, familyExpiry: Date) {
   };
 }
 
+/** Sweep inactive grants too. Used refresh digests remain until the family expires. */
+export async function pruneExpiredTickets() {
+  const expired = db
+    .select({ digest: oauthTickets.digest })
+    .from(oauthTickets)
+    .where(lt(oauthTickets.expiresAt, new Date()))
+    .orderBy(oauthTickets.expiresAt)
+    .limit(1024)
+    .for('update', { skipLocked: true });
+  await db.delete(oauthTickets).where(inArray(oauthTickets.digest, expired));
+}
+
 export async function exchange(params: URLSearchParams) {
   const code = params.get('grant_type') === 'authorization_code';
   const secret = params.get(code ? 'code' : 'refresh_token');
@@ -96,9 +108,6 @@ export async function exchange(params: URLSearchParams) {
       return null;
     }
     await tx.update(oauthTickets).set({ used: true }).where(condition);
-    await tx
-      .delete(oauthTickets)
-      .where(and(eq(oauthTickets.grantId, grant.id), lt(oauthTickets.expiresAt, new Date())));
     return issue(tx, grant.id, code ? future(30 * 86400) : ticket.expiresAt);
   });
 }

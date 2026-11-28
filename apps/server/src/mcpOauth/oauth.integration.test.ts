@@ -62,10 +62,13 @@ describe.skipIf(!base)('MCP OAuth against Postgres', () => {
       headers: { ...owner(), Cookie: response.headers.get('Set-Cookie')!.split(';')[0]! },
     };
   }
-  function token(values: Record<string, string>) {
+  function token(
+    values: Record<string, string>,
+    contentType = 'application/x-www-form-urlencoded',
+  ) {
     return request('/api/oauth/token', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      headers: { 'Content-Type': contentType },
       body: new URLSearchParams({ resource, client_id: client, ...values }),
     });
   }
@@ -203,7 +206,18 @@ describe.skipIf(!base)('MCP OAuth against Postgres', () => {
       { redirect_uri: origin },
     ] as Record<string, string>[])
       expect((await token({ ...params, ...invalid })).status).toBe(400);
-    const issued = tokenPair.parse(await (await token(params)).json());
+    const issued = tokenPair.parse(
+      await (await token(params, 'Application/X-WWW-Form-Urlencoded ; charset=UTF-8')).json(),
+    );
+    // An expired ticket in a different, inactive grant is collectible without touching live tokens.
+    const abandoned = await approved();
+    const { digest, pruneExpiredTickets } = await import('./tokens');
+    const codeDigest = digest(abandoned.code);
+    const [expired] =
+      await sql`update oauth_tickets set expires_at=now()-interval '1 minute' where digest=${codeDigest} returning grant_id`;
+    await pruneExpiredTickets();
+    expect(await sql`select 1 from oauth_tickets where digest=${codeDigest}`).toHaveLength(0);
+    await sql`delete from mcp_tokens where id=${expired!.grant_id}`;
     const operation = { name: 'Integration', operationId: uuidv7() };
     const changes = async (access: string, args: Record<string, unknown>) =>
       mcpTools.list_changes.output.parse(await call(access, 'list_changes', args));

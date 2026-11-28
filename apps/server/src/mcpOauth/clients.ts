@@ -1,4 +1,4 @@
-import { lookup } from 'node:dns/promises';
+import { Resolver } from 'node:dns/promises';
 import { get } from 'node:https';
 import { z } from 'zod';
 import { checkWebhookUrl, policyFrom, resolveAllowed } from '../webhooks/policy';
@@ -60,19 +60,44 @@ const document = clientMetadata
 const cache = new Map<string, { expires: number; data: z.infer<typeof document> }>();
 let active = 0;
 
+// An absent address family is normal. Fail closed on an incomplete DNS answer.
+async function familyAnswers(query: Promise<string[]>, family: number) {
+  try {
+    return (await query).map((address) => ({ address, family }));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENODATA') return [];
+    throw error;
+  }
+}
+
 export async function fetchClient(id: string) {
   const checked = checkWebhookUrl(id, policy);
-  if (!checked.ok || checked.checked.url.pathname === '/' || id.includes('#') || id.includes('?'))
+  if (
+    !checked.ok ||
+    (checked.checked.url.pathname === '/' && !/^https:\/\/[^/?#]+\/$/.test(id)) ||
+    id.includes('#') ||
+    id.includes('?')
+  )
     throw Error('Invalid metadata URL');
   const cached = cache.get(id);
   if (cached && cached.expires > Date.now()) return cached.data;
   if (active >= 12) throw Error('Too many metadata lookups');
+  const resolver = new Resolver();
+  const controller = new AbortController();
+  const deadline = setTimeout(() => {
+    controller.abort();
+    resolver.cancel();
+  }, 5000);
   active++;
   try {
     const { hostname, url } = checked.checked;
-    const addresses = await resolveAllowed(hostname, false, policy, (host) =>
-      lookup(host, { all: true }),
-    );
+    const addresses = await resolveAllowed(hostname, false, policy, async (host) => {
+      const families = await Promise.all([
+        familyAnswers(resolver.resolve4(host), 4),
+        familyAnswers(resolver.resolve6(host), 6),
+      ]);
+      return families.flat();
+    });
     let cacheSeconds = 60;
     const body = await new Promise<string>((resolve, reject) => {
       const req = get(
@@ -80,7 +105,7 @@ export async function fetchClient(id: string) {
         {
           lookup: pinnedLookup(addresses),
           agent: false,
-          signal: AbortSignal.timeout(5000),
+          signal: controller.signal,
           headers: { Accept: 'application/json' },
         },
         (res) => {
@@ -121,6 +146,8 @@ export async function fetchClient(id: string) {
     }
     return data;
   } finally {
+    clearTimeout(deadline);
+    resolver.cancel();
     active--;
   }
 }
