@@ -1,0 +1,63 @@
+import type { MiddlewareHandler } from 'hono';
+
+/** How much of a refused body is read before answering anyway, and for how long. */
+const MAX_DISCARDED_BYTES = 16 * 1024 * 1024;
+const MAX_DISCARD_MS = 5000;
+
+type BodyReader = ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>;
+
+/** Reads and drops the rest of a body, within the limits above. */
+async function discard(reader: BodyReader) {
+  let size = 0;
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<{ done: true; value?: undefined }>((resolve) => {
+    timer = setTimeout(() => resolve({ done: true }), MAX_DISCARD_MS);
+  });
+  try {
+    while (size <= MAX_DISCARDED_BYTES) {
+      const { done, value } = await Promise.race([reader.read(), late]);
+      if (done) return;
+      size += value.length;
+    }
+  } catch {
+    // The client went away, so nobody reads the answer.
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Refuses a request body over `maxSize` with 413, as Hono's body limit does, but only once the
+ * body has been read. Answered earlier, the server closes the connection while the client or a
+ * proxy in front still writes to it, which then reports a broken connection (a 502) in place of
+ * the 413.
+ */
+export function bodyLimit(maxSize: number): MiddlewareHandler {
+  return async (c, next) => {
+    const tooLarge = async (reader: BodyReader) => {
+      await discard(reader);
+      return c.json({ error: 'The request is too large' }, 413);
+    };
+    const { body, headers } = c.req.raw;
+    if (!body) return next();
+    const length = headers.get('content-length');
+    if (length !== null && !headers.has('transfer-encoding'))
+      return Number(length) > maxSize ? tooLarge(body.getReader()) : next();
+
+    const reader = body.getReader();
+    const chunks: Uint8Array<ArrayBuffer>[] = [];
+    let size = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > maxSize) return tooLarge(reader);
+      chunks.push(value);
+    }
+    c.req.raw = new Request(c.req.raw, {
+      body: new Blob(chunks).stream(),
+      duplex: 'half',
+    } as RequestInit);
+    return next();
+  };
+}

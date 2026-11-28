@@ -6,7 +6,6 @@ import {
   SUPPORTED_API_PROTOCOLS,
 } from '@throw/shared';
 import { type Context, Hono } from 'hono';
-import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
 import { auth } from './auth';
 import { isRestoring } from './backups/service';
@@ -15,6 +14,7 @@ import { env, NATIVE_APP_ORIGINS } from './env';
 import { githubSecretKey } from './github/config';
 import { githubReceiver } from './github/receive';
 import { githubReceiverStore } from './github/store';
+import { bodyLimit } from './lib/bodyLimit';
 import { CLIENT_IP_HEADER, clientIp, proxyList } from './lib/clientIp';
 import { requireCompatibleProtocol } from './lib/protocol';
 import { requestLogger } from './lib/requestLogger';
@@ -37,10 +37,7 @@ import { workspaceRoutes } from './routes/workspaces';
 /** JSON bodies are read into memory whole. */
 export const MAX_JSON_BODY_BYTES = 1024 * 1024;
 
-const jsonBodyLimit = bodyLimit({
-  maxSize: MAX_JSON_BODY_BYTES,
-  onError: (c) => c.json({ error: 'The request is too large' }, 413),
-});
+const jsonBodyLimit = bodyLimit(MAX_JSON_BODY_BYTES);
 
 const trustedProxies = proxyList(env.TRUSTED_PROXIES);
 
