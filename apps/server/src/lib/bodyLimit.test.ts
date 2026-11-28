@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bodyLimit } from './bodyLimit';
 
 const app = new Hono()
@@ -31,6 +31,8 @@ const post = (body: RequestInit['body'], headers: Record<string, string> = {}) =
   app.request('/', { method: 'POST', body, headers, duplex: 'half' } as RequestInit);
 
 describe('bodyLimit', () => {
+  afterEach(() => vi.useRealTimers());
+
   it('passes a body up to the limit on, however it is sent', async () => {
     for (const response of [
       await post('12345678', { 'content-length': '8' }),
@@ -57,5 +59,25 @@ describe('bodyLimit', () => {
     });
     const response = await post(endless, { 'transfer-encoding': 'chunked' });
     expect(response.status).toBe(413);
+  });
+
+  it('refuses a body that stalls over the limit after five seconds', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const stalled = new ReadableStream<Uint8Array>({
+      start: (controller) => controller.enqueue(new Uint8Array(16)),
+    });
+    let status: number | undefined;
+    const answered = Promise.resolve(post(stalled, { 'transfer-encoding': 'chunked' })).then(
+      (response) => {
+        status = response.status;
+      },
+    );
+    // Not `vi.waitUntil`, which moves the clock on as it waits.
+    while (vi.getTimerCount() === 0) await new Promise((resolve) => setImmediate(resolve));
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(status).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    await answered;
+    expect(status).toBe(413);
   });
 });
