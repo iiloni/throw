@@ -173,37 +173,52 @@ test('a linked pull request shows on its card and as a live card in the task pan
   if (!isMobile) await expect(mark).toHaveCount(0);
 });
 
-test('a pasted pull request or issue links from the picker once the project is connected', async ({
+test('a pasted pull request or issue links from Link to GitHub, apart from task relations', async ({
   page,
+  context,
 }) => {
   const board = await fixture(page);
   const id = board.ids['Low priority']!;
-  await page.goto(`/w/${board.workspaceId}/p/${board.projectId}?view=board&task=${id}`);
+  const url = `/w/${board.workspaceId}/p/${board.projectId}?view=board&task=${id}`;
+  await page.goto(url);
   let pane = await showLinks(page);
-  // Unconnected, the picker takes tasks only: a pasted address is a search like any other.
-  await pane.getByRole('button', { name: 'Link a task', exact: true }).click();
-  const field = page.getByRole('combobox', { name: 'Find a task' });
-  await expect(field).toHaveAttribute('placeholder', 'Search every project by title or key');
-  await field.fill(`https://github.com/${REPO}/issues/81`);
-  await expect(page.locator('[data-github-option]')).toHaveCount(0);
-  await page.keyboard.press('Escape');
+  const open = () => pane.getByRole('button', { name: 'Link to GitHub', exact: true });
+  const linkTask = () => pane.getByRole('button', { name: 'Link a task', exact: true });
+  // Unconnected and without releases, there is nothing on GitHub to link.
+  await expect(linkTask()).toBeVisible();
+  await expect(open()).toHaveCount(0);
 
   await connect(page.request, board.headers, board.projectId);
   await page.reload();
   pane = await showLinks(page);
-  await pane.getByRole('button', { name: 'Link a task, PR or issue', exact: true }).click();
-  await expect(field).toHaveAttribute('placeholder', 'Search tasks, or paste a GitHub link');
+  await expect(open()).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('links-tab.png') });
+  // The relation picker takes tasks only: a pasted address is a search like any other.
+  await linkTask().click();
+  await page
+    .getByRole('combobox', { name: 'Find a task' })
+    .fill(`https://github.com/${REPO}/pull/3`);
+  await expect(
+    page.getByRole('listbox', { name: 'Tasks to link' }).getByRole('option'),
+  ).toHaveCount(0);
+  await expect(page.getByRole('radiogroup', { name: 'Relation' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('combobox', { name: 'Find a task' })).toHaveCount(0);
+
+  await open().click();
+  const field = page.getByRole('combobox', { name: 'Find on GitHub' });
+  const option = page.locator('[data-github-option]');
+  await expect(field).toHaveAttribute('placeholder', 'Paste a pull request or issue, or #123');
   // Another repository's item is explained rather than offered.
   await field.fill('https://github.com/someone/else/pull/3');
-  const option = page.locator('[data-github-option]');
   await expect(option).toContainText(`This project follows ${REPO}.`);
   await expect(option).toBeDisabled();
-  await expect(page.getByRole('radiogroup', { name: 'Relation' })).toBeHidden();
-  await field.fill(`https://github.com/${REPO}/issues/81`);
-  await expect(option).toContainText('Link issue #81');
+  // A bare number could be either kind.
+  await field.fill('#81');
+  await expect(option).toHaveText([/Link pull request #81/, /Link issue #81/]);
   await page.screenshot({ path: test.info().outputPath('picker-github.png') });
-  await field.press('Enter');
-  await expect(page.getByRole('listbox', { name: 'Tasks to link' })).toHaveCount(0);
+  await option.filter({ hasText: 'issue' }).click();
+  await expect(field).toHaveCount(0);
 
   pane = await showLinks(page);
   const github = pane.getByRole('region', { name: 'GitHub' });
@@ -212,13 +227,31 @@ test('a pasted pull request or issue links from the picker once the project is c
   await expect(issue).toContainText('Open');
   await expect.poll(async () => (await linkRows(page.request, board.headers)).length).toBe(1);
 
-  // The same item again is already there.
-  await pane.getByRole('button', { name: 'Link a task, PR or issue', exact: true }).click();
-  await field.fill(`https://github.com/${REPO}/issues/81`);
+  // A pull request from one of its pages, with Enter; the same issue again is already there.
+  await open().click();
+  await field.fill('#81');
+  await expect(option).toHaveCount(1);
   await expect(option).toContainText('Already linked to this task.');
+  await field.fill(`https://github.com/${REPO}/pull/82/files`);
+  await expect(option).toContainText('Link pull request #82');
+  await field.press('Enter');
+  await expect(field).toHaveCount(0);
+  await expect(
+    github.getByRole('link', { name: new RegExp(`Pull request ${REPO}#82`) }),
+  ).toBeVisible();
+
+  // Offline, the picker says so and offers nothing to change.
+  await open().click();
+  await expect(field).toBeVisible();
+  await context.setOffline(true);
+  await expect(page.locator('[data-github-note]')).toContainText('You are offline.');
+  await field.fill('#83');
+  await expect(option).toHaveCount(0);
+  await context.setOffline(false);
+  await expect(option).toHaveCount(2);
   await page.keyboard.press('Escape');
 
-  // Disconnected, the link can still be removed, and the picker takes tasks only again.
+  // Disconnected, the links can still be removed, and nothing more can be linked.
   const removed = await page.request.delete(
     `/api/integrations/github/projects/${board.projectId}`,
     { headers: board.headers },
@@ -226,12 +259,11 @@ test('a pasted pull request or issue links from the picker once the project is c
   expect(removed.ok()).toBe(true);
   await page.reload();
   pane = await showLinks(page);
-  await pane
-    .getByRole('region', { name: 'GitHub' })
-    .getByRole('button', { name: `Remove issue ${REPO}#81` })
-    .click();
+  for (const name of [`Remove issue ${REPO}#81`, `Remove pull request ${REPO}#82`])
+    await pane.getByRole('region', { name: 'GitHub' }).getByRole('button', { name }).click();
   await expect(pane.getByRole('region', { name: 'GitHub' })).toHaveCount(0);
-  await expect(pane.getByRole('button', { name: 'Link a task', exact: true })).toBeVisible();
+  await expect(linkTask()).toBeVisible();
+  await expect(open()).toHaveCount(0);
 });
 
 test('a wide desktop pane opens its side column for a task with only GitHub links', async ({
@@ -260,7 +292,13 @@ test('a wide desktop pane opens its side column for a task with only GitHub link
   await expect
     .poll(() => column.evaluate((element) => getComputedStyle(element).opacity))
     .toBe('1');
+  await column.getByRole('button', { name: 'Link to GitHub', exact: true }).click();
+  const panel = page.getByRole('region', { name: 'Link to GitHub', exact: true });
+  await expect(panel.getByRole('combobox', { name: 'Find on GitHub' })).toBeFocused();
   await page.screenshot({ path: test.info().outputPath('side-column.png') });
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await expect(column.getByRole('button', { name: 'Link to GitHub', exact: true })).toBeFocused();
 });
 
 test('the prototype board shows no GitHub marks', async ({ page }) => {

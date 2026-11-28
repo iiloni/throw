@@ -1,4 +1,4 @@
-import { cleanup, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import type { TaskGithubLink } from '@throw/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -20,6 +20,7 @@ vi.mock('./collections', () => ({
 }));
 
 const { ApiError } = await import('./api');
+const { updateSyncStatus } = await import('./syncStatus');
 const {
   compareGithubLinks,
   GithubLinkError,
@@ -27,7 +28,7 @@ const {
   githubLinkLabel,
   githubTone,
   linkGithub,
-  pastedGithubLink,
+  pastedGithubItems,
   pullRequestsByTask,
   sortGithubLinks,
   unlinkGithub,
@@ -150,37 +151,70 @@ describe('GitHub link order', () => {
   });
 });
 
-describe('a pasted GitHub address', () => {
-  it('is no GitHub item when it is not an address of one', () => {
-    expect(pastedGithubLink('THR-12', 'org/repo', [])).toBeNull();
-    expect(pastedGithubLink('https://github.com/org/repo', 'org/repo', [])).toBeNull();
+describe('a pasted GitHub item', () => {
+  const item = { repo: 'org/repo', kind: 'pr', number: 5, title: null, problem: null } as const;
+
+  it('is none when the text names no pull request or issue', () => {
+    for (const text of [
+      '',
+      'THR-12',
+      'v1.2.3',
+      '#0',
+      '#12 and more',
+      'https://github.com/org/repo',
+      'https://github.com/org/repo/commit/5',
+      'https://github.com/org/repo/issues/new',
+      'https://github.com.evil/org/repo/pull/5',
+    ])
+      expect(pastedGithubItems(text, 'org/repo', []), text).toEqual([]);
   });
 
-  it('is offered from the connected repository, whatever its case or spacing', () => {
-    expect(pastedGithubLink(' https://github.com/Org/Repo/pull/5 ', 'org/repo', [])).toEqual({
-      repo: 'org/repo',
-      kind: 'pr',
-      number: 5,
-      url: 'https://github.com/org/repo/pull/5',
-      problem: null,
-    });
+  it('is offered from the connected repository, from any of its pages', () => {
+    for (const text of [
+      ' https://github.com/Org/Repo/pull/5 ',
+      'https://github.com/org/repo/pull/5/files',
+      'https://github.com/org/repo/pull/5?notification=1',
+      'https://github.com/org/repo/pull/5#issuecomment-9',
+    ])
+      expect(pastedGithubItems(text, 'org/repo', []), text).toEqual([
+        { ...item, url: 'https://github.com/org/repo/pull/5' },
+      ]);
   });
 
   it('says why it cannot be linked from another repository, or a second time', () => {
-    expect(pastedGithubLink('https://github.com/a/b/issues/1', 'Org/Repo', [])?.problem).toBe(
-      'This project follows Org/Repo.',
+    const problem = (text: string, links: Parameters<typeof pastedGithubItems>[2]) =>
+      pastedGithubItems(text, 'Org/Repo', links)[0]?.problem;
+    expect(problem('https://github.com/a/b/issues/1', [])).toBe('This project follows Org/Repo.');
+    const linked = [{ repo: 'org/repo', kind: 'issue', number: 1 }] as const;
+    expect(problem('https://github.com/org/repo/issues/1', linked)).toBe(
+      'Already linked to this task.',
     );
-    expect(
-      pastedGithubLink('https://github.com/org/repo/issues/1', 'org/repo', [
-        { repo: 'org/repo', kind: 'issue', number: 1 },
-      ])?.problem,
-    ).toBe('Already linked to this task.');
     // The same number as a pull request is another item.
-    expect(
-      pastedGithubLink('https://github.com/org/repo/pull/1', 'org/repo', [
-        { repo: 'org/repo', kind: 'issue', number: 1 },
-      ])?.problem,
-    ).toBeNull();
+    expect(problem('https://github.com/org/repo/pull/1', linked)).toBeNull();
+  });
+
+  it('is either kind by number, until another link in the project knows which', () => {
+    expect(pastedGithubItems('#5', 'org/repo', []).map((row) => row.url)).toEqual([
+      'https://github.com/org/repo/pull/5',
+      'https://github.com/org/repo/issues/5',
+    ]);
+    const known = [
+      link({ number: 5, kind: 'issue', title: 'Crash on start' }),
+      link({ number: 6, title: 'org/repo#6' }),
+    ];
+    expect(pastedGithubItems(' #5 ', 'org/repo', [], known)).toEqual([
+      {
+        ...item,
+        kind: 'issue',
+        url: 'https://github.com/org/repo/issues/5',
+        title: 'Crash on start',
+      },
+    ]);
+    // A placeholder title, until GitHub sends the real one, says nothing.
+    expect(pastedGithubItems('#6', 'org/repo', [], known)[0]?.title).toBeNull();
+    expect(pastedGithubItems('#5', 'org/repo', known, known)[0]?.problem).toBe(
+      'Already linked to this task.',
+    );
   });
 });
 
@@ -249,6 +283,16 @@ describe('the connected repository', () => {
     await waitFor(() => expect(hook.result.current).toBe('org/repo'));
     fake.link.mockRejectedValueOnce(new ApiError(409, 'gone'));
     await expect(linkGithub('t1', 'p4', 'x')).rejects.toBeInstanceOf(GithubLinkError);
+    await waitFor(() => expect(hook.result.current).toBeNull());
+  });
+
+  it('is unknown while the device cannot ask, and asked for once it is back online', async () => {
+    updateSyncStatus({ offline: true });
+    const hook = renderHook(() => useGithubRepository('p5'));
+    expect(hook.result.current).toBeUndefined();
+    expect(fake.connection).not.toHaveBeenCalled();
+    fake.connection.mockResolvedValueOnce({ connection: null });
+    act(() => updateSyncStatus({ offline: false }));
     await waitFor(() => expect(hook.result.current).toBeNull());
   });
 });

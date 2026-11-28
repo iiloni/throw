@@ -49,6 +49,7 @@ import {
   useScrollToBottom,
 } from '@/components/ScrollToBottom/ScrollToBottom';
 import { TaskGithubLinks } from '@/components/TaskGithubLinks/TaskGithubLinks';
+import { useCanLinkGithub } from '@/components/TaskGithubLinks/useCanLinkGithub';
 import { TaskRelations, useRelationGroups } from '@/components/TaskRelations/TaskRelations';
 import { TaskTags } from '@/components/TaskTags/TaskTags';
 import { ScrollArea, ScrollAreaViewport, ScrollBar } from '@/components/ui/scroll-area';
@@ -59,10 +60,11 @@ import {
   useTaskGithubReleasesOf,
   useTaskTags,
 } from '@/lib/collections';
-import { sortGithubLinks, useGithubRepository, useShownGithubLinks } from '@/lib/githubLinks';
+import { sortGithubLinks, useShownGithubLinks } from '@/lib/githubLinks';
 import { taskReleases } from '@/lib/githubReleases';
 import { haptics } from '@/lib/haptics';
 import { springs } from '@/lib/motion';
+import { useShownReleaseBindings } from '@/lib/releaseBindings';
 import { useShortcut } from '@/lib/shortcuts';
 import { createTask, restoreTask, sendTask, trashTask } from '@/lib/tasks';
 import { cn } from '@/lib/utils';
@@ -183,9 +185,10 @@ export function TaskDetails({
   const githubLinks = useMemo(() => sortGithubLinks(shownGithub), [shownGithub]);
   const { releases: allReleases, isLoading: releasesLoading } = useGithubReleases();
   const { bindings, isLoading: bindingsLoading } = useTaskGithubReleasesOf(task.id);
+  const shownBindings = useShownReleaseBindings(task.id, bindings);
   const released = useMemo(
-    () => taskReleases(task.id, allReleases, bindings, githubLinks),
-    [task.id, allReleases, bindings, githubLinks],
+    () => taskReleases(task.id, allReleases, shownBindings, githubLinks),
+    [task.id, allReleases, shownBindings, githubLinks],
   );
   const column = useTaskColumn({
     paneWidth: phone ? null : paneWidth,
@@ -241,23 +244,30 @@ export function TaskDetails({
     <div className="flex flex-col gap-3">
       <TaskRelations task={task} groups={relationGroups} onOpen={openRelated} />
       <TaskGithubLinks
+        taskId={task.id}
         links={githubLinks}
         releases={released.releases}
         unreleased={released.unreleased}
       />
     </div>
   );
-  // The picker also takes a pasted pull request or issue once the project follows a repository.
-  const githubRepository = useGithubRepository(project.id);
-  const addLinkButton = (
+  const canLinkGithub = useCanLinkGithub(project.id);
+  const addLink = (panel: 'relations' | 'github', label: string) => (
     <button
       type="button"
-      onClick={(event) => openTaskPanel(task.id, 'relations', event.currentTarget)}
-      className="flex min-h-12 w-full items-center gap-2 rounded-2xl border border-foreground/15 border-dashed px-4 text-muted-foreground text-sm outline-none transition-colors hover:border-foreground/30 hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/60"
+      onClick={(event) => openTaskPanel(task.id, panel, event.currentTarget)}
+      className="flex min-h-12 w-full items-center gap-2 rounded-2xl border border-foreground/15 border-dashed px-4 text-left text-muted-foreground text-sm outline-none transition-colors hover:border-foreground/30 hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/60"
     >
-      <Plus className="size-4" aria-hidden />
-      {githubRepository ? 'Link a task, PR or issue' : 'Link a task'}
+      <Plus className="size-4 shrink-0" aria-hidden />
+      {label}
     </button>
+  );
+  // Side by side where there is room: the column, narrow throughout, stacks them.
+  const addLinks = (
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(9.5rem,100%),1fr))] gap-2">
+      {addLink('relations', 'Link a task')}
+      {canLinkGithub && addLink('github', 'Link to GitHub')}
+    </div>
   );
   const timeline = (variant: 'inline' | 'pane', active: boolean) => (
     <TaskTimeline
@@ -278,7 +288,7 @@ export function TaskDetails({
         count: linkCount,
         blocked: hasOpenBlocker,
         content: relations(),
-        add: addLinkButton,
+        add: addLinks,
       }}
       variant={variant}
       active={active}
@@ -610,7 +620,7 @@ export function TaskDetails({
             ) : (
               <h2 className="px-1 font-medium text-muted-foreground text-xs">Links</h2>
             )}
-            {addLinkButton}
+            {addLinks}
           </div>
         </TaskColumnFrame>
       )}

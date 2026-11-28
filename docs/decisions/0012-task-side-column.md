@@ -34,7 +34,7 @@ the stacked layout.
 
 **It shows only when there is something in it.** A task's first tag, subtask or relation
 springs it open and removing the last springs it shut. While it is open, it includes an
-inline “Link a task” slot beneath its relations; while it is shut, “Add subtask” stays inline
+inline “Link a task” slot (and “Link to GitHub”, ADR 0017) beneath its relations; while it is shut, “Add subtask” stays inline
 below the description and “Link a task” remains reachable from the dock's More panel (and
 from the Links tab on narrower panes and phones). The card narrows or widens on the spring rather than
 jumping. A subtask added there opens as a task of its own, and its parent shows the column
