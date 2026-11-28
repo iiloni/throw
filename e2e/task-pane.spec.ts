@@ -1044,7 +1044,19 @@ test('the unified tags panel makes a tag in either tab’s corner and assigns it
     return id;
   };
   const launch = await tag('Launch', null, 'red');
-  await tag('Press', launch, null);
+  const press = await tag('Press', launch, null);
+  // The app holds back synced tags while its own tag waits for the server, so a child still on
+  // its way would not be there to open.
+  await expect
+    .poll(
+      () =>
+        page.evaluate(async (id) => {
+          const { tagsCollection } = await import(/* @vite-ignore */ '/src/lib/collections.ts');
+          return tagsCollection.has(id);
+        }, press),
+      { timeout: APP_LOAD_TIMEOUT },
+    )
+    .toBe(true);
   // On a phone the picker is a page of the drawer and the form takes its place there; on
   // desktop the picker is a panel of the dock and the form is a centred dialog over it.
   const panel = page.getByRole(isMobile ? 'dialog' : 'region', { name: 'Tags', exact: true });
