@@ -30,7 +30,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends git \
     && chown node:node /workspace
 CMD ["sh", "scripts/dev-entrypoint.sh"]
 
-FROM base AS build
+# Vite/Rolldown and tsdown run once on the builder's CPU for all target images.
+FROM --platform=$BUILDPLATFORM node:24-slim AS build
+WORKDIR /workspace
+COPY package.json ./
+RUN npm install -g "pnpm@$(node -p "require('./package.json').packageManager.split('@')[1]")"
 ARG THROW_CHANNEL=dev
 COPY . .
 # The full install above validates workspace patches. The server-only deploy below excludes
@@ -42,6 +46,9 @@ RUN --mount=type=cache,id=throw-pnpm-store,target=/pnpm-store \
     && pnpm --filter @throw/server build \
     && printf '\nallowUnusedPatches: true\n' >> pnpm-workspace.yaml \
     && pnpm --filter @throw/server deploy --prod --legacy /out
+
+# The target runtime can consume this dependency tree only while it is platform independent.
+RUN node scripts/check-deployed-modules.mjs /out/node_modules
 
 FROM runtime AS production
 WORKDIR /app
