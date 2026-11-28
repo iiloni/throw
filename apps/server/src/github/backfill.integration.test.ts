@@ -339,6 +339,17 @@ describe.skipIf(!testPostgres)('GitHub backfill against Postgres', { timeout: 30
       { number: 1, title: 'Newer', state: 'open' },
       { number: 2, title: 'No longer named', state: 'merged' },
     ]);
+    // Pushed to and commented on since: kept, though no link shows it.
+    history.pulls = [
+      [
+        pull(2, 'No longer named', 26, {
+          updated_at: day(27),
+          head: { ref: 'branch-2', sha: sha(5) },
+        }),
+      ],
+    ];
+    expect(await backfill()).toEqual({ ...nothing, prsScanned: 1 });
+    expect(await links()).toMatchObject([{ number: 1 }, { number: 2, head_sha: sha(5) }]);
   });
 
   it('imports releases, taking over tags and hand-made records but not shipped ones for a draft', async () => {
@@ -505,6 +516,27 @@ describe.skipIf(!testPostgres)('GitHub backfill against Postgres', { timeout: 30
     history.contains = { v2: [sha(3)] };
     expect((await backfill()).bindingsAdded).toBe(2);
     expect(await bound()).toEqual(['1 v1 window', '3 v2 ancestry']);
+  });
+
+  it('keeps what it bound when the rate limit stops it, and goes on from there', async () => {
+    for (let n = 1; n <= 2; n++) await task(`Task ${n}`);
+    await ok(await connect());
+    history.pulls = [[pull(1, 'THR-1', 2), pull(2, 'THR-2', 12)]];
+    history.releases = [[release('v2', 20), release('v1', 10)]];
+    history.contains = { v1: [sha(1)] };
+    history.fail = (url) =>
+      url.pathname.endsWith('/v1...v2')
+        ? new Response('{}', { status: 429, headers: { 'Retry-After': '30' } })
+        : undefined;
+    const limited = await post();
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get('retry-after')).toBe('30');
+    // v2's window would hold task 2, but only GitHub can say.
+    expect(await bound()).toEqual(['1 v1 ancestry']);
+    history.fail = undefined;
+    history.ranges = { 'v1...v2': range(commit(2)) };
+    expect(await backfill()).toEqual({ ...nothing, prsScanned: 2, bindingsAdded: 1 });
+    expect(await bound()).toEqual(['1 v1 ancestry', '2 v2 ancestry']);
   });
 
   it('reports what it did not read, and binds nothing before it', async () => {

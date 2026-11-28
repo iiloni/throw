@@ -138,7 +138,10 @@ export class GithubApi {
     return { items, truncated: true };
   }
 
-  /** The commits of `head` that `base` lacks, or null when GitHub cannot compare them. */
+  /**
+   * The commits of `head` that `base` lacks, or null when GitHub cannot compare them. Thrown
+   * when the rate limit kept it from answering, as it will answer later.
+   */
   async range(base: string, head: string): Promise<ReleaseRange | null> {
     try {
       const { body } = await this.read(
@@ -152,12 +155,22 @@ export class GithubApi {
         complete: data.commits.length >= data.total_commits,
       };
     } catch {
+      if (this.limited) throw this.limited;
       return null;
     }
   }
 
-  /** Whether a tag contains a commit, or null when GitHub cannot say. */
-  contains(tag: string, sha: string) {
-    return containsMerge(this.repo, tag, sha, this.token, this.deadline, this.request);
+  /** Whether a tag contains a commit, or null when GitHub cannot say. Thrown as `range` is. */
+  async contains(tag: string, sha: string) {
+    const answer = await containsMerge(
+      this.repo,
+      tag,
+      sha,
+      this.token,
+      this.deadline,
+      this.request,
+    );
+    if (answer === null && this.limited) throw this.limited;
+    return answer;
   }
 }

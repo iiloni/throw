@@ -307,8 +307,9 @@ refusing the token or the repository is 422, its rate limit 429 with `Retry-Afte
 gives one, and an unreachable or failing GitHub 502; a 401 would read as Throw's own session.
 A moved repository is reported rather than followed, as the token goes to GitHub alone.
 
-The answer counts `prsScanned`, `linksAdded`, `linksUpdated`, `releasesSynced` (added or
-changed), `bindingsAdded`, and says `truncated` when GitHub held more than was read. A
+The answer counts `prsScanned`, `linksAdded`, `linksUpdated` (links that now show something
+else, so not those where only the update time or head commit moved), `releasesSynced` (added
+or changed), `bindingsAdded`, and says `truncated` when GitHub held more than was read. A
 connection's metadata has `canBackfill`: whether it is on and holds a token. It is absent from
 older servers, which answer the route with 404, so the app offers the import only where it
 exists. The protocol stays at 1.
@@ -344,7 +345,10 @@ oldest and binds each task with a merged pull request to the first one that cont
    or when the comparison fails, the remaining merge commits are checked one by one
    (`containsMerge`), the latest merges first, for at most 60 checks a run and until three of
    one tag go unanswered.
-3. What is still unknown goes by the time window a delivery uses, as `window`.
+3. What is still unknown goes by the time window a delivery uses, as `window`. That includes
+   what the 60 seconds left unasked, as a delivery's own deadline does. A rate limit instead
+   ends the walk: a binding by time would stand for good, so the bindings found by then are
+   kept, the answer is 429 and the next run goes on from them.
 
 Releases no open task merged before are not compared, so a second run asks GitHub little more
 than the two lists. A task that a published release of the repository already holds is left
@@ -352,3 +356,7 @@ alone, whether a member, a delivery or an earlier run bound it, so corrections s
 binding a member removed comes back if it was the task's only one. Releases recorded by hand
 are not walked: their tasks are the ones a member chose. When the release list is cut short,
 nothing is bound up to the oldest release read, as an earlier one may have shipped it.
+A pull request list cut short does not hold bindings back. A task can then miss an older pull
+request that an earlier release shipped, and is bound to a release that holds a later one. Left
+unbound, its next release delivery would bind it by ancestry to a release later still, and no
+further import could read the missing part. A member can correct the binding.

@@ -58,9 +58,22 @@ it.each([
 ] as const)('stops asking after %s', async (_name, status, headers, body, retryAfter) => {
   const { api, fetcher } = github(() => new Response(body, { status, headers }));
   await expect(api.list('pulls?state=all', 1)).rejects.toMatchObject({ status: 429, retryAfter });
-  expect(await api.range('v1', 'v2')).toBeNull();
-  expect(await api.contains('v2', 'a'.repeat(40))).toBeNull();
+  // Not a missing answer, which would fall back to dates.
+  await expect(api.range('v1', 'v2')).rejects.toMatchObject({ status: 429, retryAfter });
+  await expect(api.contains('v2', 'a'.repeat(40))).rejects.toMatchObject({ status: 429 });
   expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+it('reports a limit met while comparing, and not another failure', async () => {
+  const limit = () => new Response('{}', { status: 429, headers: { 'Retry-After': '7' } });
+  await expect(github(limit).api.range('v1', 'v2')).rejects.toMatchObject({ retryAfter: 7 });
+  await expect(github(limit).api.contains('v2', 'a'.repeat(40))).rejects.toMatchObject({
+    status: 429,
+    retryAfter: 7,
+  });
+  const failing = github(() => new Response('{}', { status: 500 }));
+  expect(await failing.api.range('v1', 'v2')).toBeNull();
+  expect(await failing.api.contains('v2', 'a'.repeat(40))).toBeNull();
 });
 
 it('reads what one release added to another', async () => {

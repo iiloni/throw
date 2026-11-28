@@ -304,7 +304,7 @@ export const githubBackfillResultSchema = z.object({
   /** Pull requests read from GitHub, linked or not. */
   prsScanned: z.int().nonnegative(),
   linksAdded: z.int().nonnegative(),
-  /** Links whose pull request had changed since Throw last heard of it. */
+  /** Links that now show something else. One only brought up to date unseen does not count. */
   linksUpdated: z.int().nonnegative(),
   /** Releases added or changed. */
   releasesSynced: z.int().nonnegative(),

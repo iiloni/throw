@@ -398,7 +398,7 @@ async function run(connection: Connection, token: string): Promise<GithubBackfil
   const oldest = found
     .flatMap(({ draft, published_at: at }) => (draft || !at ? [] : [+new Date(at)]))
     .reduce((a, b) => Math.min(a, b), Number.POSITIVE_INFINITY);
-  const plan = await planBindings({
+  const { plan, limited } = await planBindings({
     ...(await readMerged(connection, repo)),
     projectKey: connection.projectKey,
     after: releaseList.truncated && Number.isFinite(oldest) ? new Date(oldest) : null,
@@ -407,6 +407,8 @@ async function run(connection: Connection, token: string): Promise<GithubBackfil
   const bindingsAdded = await whileConnected(connection, (tx) =>
     writeBindings(tx, connection, repo, plan),
   );
+  // Everything up to the limit is kept, and the next run goes on from it.
+  if (limited) throw limited;
   return {
     prsScanned: pulls.length,
     linksAdded,

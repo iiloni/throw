@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { ReleaseRange } from './api';
+import { GithubApiError, type ReleaseRange } from './api';
 import { type MergedPull, planBindings } from './releasePlan';
 
 const sha = (n: number) => n.toString(16).padStart(40, '0');
@@ -37,9 +37,10 @@ function plan(
     projectKey: 'THR',
     after,
     github: { range, contains },
-  }).then((bindings) => ({
+  }).then(({ plan: bindings, limited }) => ({
     range,
     contains,
+    limited,
     bound: Object.fromEntries(
       bindings.map((b) => [
         b.taskId.replace('task-', ''),
@@ -111,6 +112,27 @@ describe('planBindings', () => {
     expect(contains.mock.calls[0]).toEqual(['v1', sha(70)]);
     expect(bound[70]).toBe('v1 ancestry');
     expect(bound[1]).toBe('v1 window');
+  });
+
+  it('stops at a rate limit, keeping what it paired and guessing nothing', async () => {
+    const limit = new GithubApiError('Limited', 429, 30);
+    const { bound, limited, range } = await plan(
+      [pull(1, 3), pull(2, 2), pull(3, 12)],
+      { 'v1...v2': commits(3) },
+      (_tag, commit) => {
+        if (commit === sha(1)) return true;
+        throw limit;
+      },
+    );
+    expect(bound).toEqual({ 1: 'v1 ancestry' });
+    expect(limited).toBe(limit);
+    expect(range).not.toHaveBeenCalled();
+    const other = new TypeError('a bug');
+    await expect(
+      plan([pull(1, 3)], {}, () => {
+        throw other;
+      }),
+    ).rejects.toBe(other);
   });
 
   it('checks a commit once for all its tasks and binds a task once', async () => {
