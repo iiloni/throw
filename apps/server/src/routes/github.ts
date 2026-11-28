@@ -3,6 +3,7 @@ import {
   createGithubConnectionSchema,
   createGithubReleaseSchema,
   type GithubConnection,
+  githubBackfillResultSchema,
   githubConnectionResponseSchema,
   githubConnectionSecretResponseSchema,
   linkGithubRequestSchema,
@@ -15,6 +16,8 @@ import { z } from 'zod';
 import type { AppEnv } from '../context';
 import { db } from '../db/client';
 import { githubConnections, projects, statuses } from '../db/schema';
+import { GithubApiError } from '../github/api';
+import { BackfillError, backfillGithub } from '../github/backfill';
 import { githubSecretKey, githubWebhookUrl } from '../github/config';
 import { addGithubLink, LinkError, removeGithubLink } from '../github/manualLinks';
 import { createRelease, listReleases, setReleaseBinding } from '../github/releases';
@@ -38,6 +41,7 @@ export function connectionMetadata(row: Row, url = githubWebhookUrl): GithubConn
     webhookUrl: url(row.webhookToken),
     createdAt: row.createdAt.toISOString(),
     statusRules: statusRulesOf(row),
+    canBackfill: row.enabled && row.encryptedToken !== null,
     lastDelivery: row.lastDeliveryAt
       ? {
           at: row.lastDeliveryAt.toISOString(),
@@ -91,6 +95,11 @@ export const githubRoutes = new Hono<AppEnv>()
   .use(requireUser)
   .onError((err, c) => {
     if (err instanceof LinkError) return c.json({ error: err.message }, err.status);
+    if (err instanceof BackfillError) return c.json({ error: err.message }, err.status);
+    if (err instanceof GithubApiError) {
+      if (err.retryAfter !== undefined) c.header('Retry-After', String(err.retryAfter));
+      return c.json({ error: err.message }, err.status);
+    }
     throw err;
   })
   .post(
@@ -146,6 +155,14 @@ export const githubRoutes = new Hono<AppEnv>()
         ),
       );
     },
+  )
+  /** Imports past pull requests and releases (ADR 0017). */
+  .post('/projects/:projectId/backfill', projectParam, async (c) =>
+    c.json(
+      githubBackfillResultSchema.parse(
+        await backfillGithub(c.get('user')!.id, c.req.valid('param').projectId),
+      ),
+    ),
   )
   .get('/projects/:projectId', projectParam, async (c) => {
     const userId = c.get('user')!.id;

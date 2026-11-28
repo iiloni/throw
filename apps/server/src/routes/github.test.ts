@@ -18,6 +18,7 @@ describe('GitHub connection routes', () => {
       ['DELETE', base],
       ['POST', `${base}/secret`],
       ['POST', `${base}/url`],
+      ['POST', `${base}/backfill`],
     ] as const) {
       const response = await app.request(path, {
         method,
@@ -71,6 +72,7 @@ describe('connectionMetadata', () => {
     expect(githubConnectionSchema.parse(metadata)).toEqual(metadata);
     expect(metadata).toMatchObject({
       hasToken: true,
+      canBackfill: true,
       webhookUrl:
         'http://localhost:3000/api/integrations/github/webhooks/abcdefghijklmnopqrstuvwxyz012345',
       lastDelivery: { id: 'd-1', event: 'ping', status: 'ok', detail: null },
@@ -85,6 +87,10 @@ describe('connectionMetadata', () => {
     const text = JSON.stringify(metadata);
     expect(text).not.toContain('ciphertext');
     expect(text).not.toContain('createdBy');
+    expect(connectionMetadata({ ...row, enabled: false }).canBackfill).toBe(false);
+    expect(
+      connectionMetadata({ ...row, authMode: 'webhook', encryptedToken: null }).canBackfill,
+    ).toBe(false);
     expect(connectionMetadata({ ...row, authMode: 'webhook', encryptedToken: null }).hasToken).toBe(
       false,
     );
