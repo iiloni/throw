@@ -9,9 +9,10 @@ export async function containsMerge(
   sha: string,
   token: string,
   signal: AbortSignal,
+  request: (url: string, init: RequestInit) => Promise<Response> = fetch,
 ) {
   try {
-    const response = await fetch(
+    const response = await request(
       `https://api.github.com/repos/${repo}/compare/${sha}...${encodeURIComponent(tag)}?per_page=1`,
       { headers: { Authorization: `Bearer ${token}` }, signal, redirect: 'error' },
     );
