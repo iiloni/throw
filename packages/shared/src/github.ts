@@ -182,6 +182,11 @@ export const githubConnectionSchema = z.object({
   lastDelivery: githubDeliverySchema.nullable(),
   /** Absent from servers older than the status rules, which cannot store them. */
   statusRules: githubStatusRulesSchema.optional(),
+  /**
+   * Whether the project can import its GitHub history now: the connection is on and holds a
+   * token. Absent from servers older than the import.
+   */
+  canBackfill: z.boolean().optional(),
 });
 export type GithubConnection = z.infer<typeof githubConnectionSchema>;
 
@@ -290,3 +295,22 @@ export const taskGithubReleaseSchema = z.object({
   createdAt: timestampSchema,
 });
 export type TaskGithubRelease = z.infer<typeof taskGithubReleaseSchema>;
+
+/**
+ * What importing a project's GitHub history did (`POST …/projects/:projectId/backfill`). A
+ * second run over the same history adds and changes nothing.
+ */
+export const githubBackfillResultSchema = z.object({
+  /** Pull requests read from GitHub, linked or not. */
+  prsScanned: z.int().nonnegative(),
+  linksAdded: z.int().nonnegative(),
+  /** Links whose pull request had changed since Throw last heard of it. */
+  linksUpdated: z.int().nonnegative(),
+  /** Releases added or changed. */
+  releasesSynced: z.int().nonnegative(),
+  /** Tasks bound to the release that shipped them. */
+  bindingsAdded: z.int().nonnegative(),
+  /** GitHub holds more pull requests or releases than one run reads. */
+  truncated: z.boolean(),
+});
+export type GithubBackfillResult = z.infer<typeof githubBackfillResultSchema>;

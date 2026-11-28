@@ -1,8 +1,9 @@
 # 0017 — GitHub integration
 
 Status: accepted (2026-11-26) for the connection and inbound webhooks (THR-122), links
-(THR-123), their cards in the app (THR-124), status rules (THR-125) and release bindings
-(THR-126). Later parts of the integration amend this record as they land.
+(THR-123), their cards in the app (THR-124), status rules (THR-125), release bindings
+(THR-126) and the history backfill (THR-167). Later parts of the integration amend this
+record as they land.
 
 ## Context
 
@@ -18,6 +19,7 @@ repository so tasks can show and follow that work. It is built in parts:
 | THR-124 | Pull request and issue cards in the task pane and a quiet mark on board cards. |
 | THR-125 | Per-project status changes on pull request and issue events, which the project opts into. |
 | THR-126 | Tasks bound to the releases and tags that shipped them. |
+| THR-167 | A one-time import of the pull requests and releases from before the connection. |
 
 Throw is self-hosted, often on a home server behind a tunnel, so the integration must work
 without a public GitHub App registered for each server.
@@ -44,8 +46,8 @@ Access modes:
   linking and status changes, which read what the webhooks carry.
 - `token`: the connection also keeps a personal access token for features that read from
   GitHub (fetching a pull request's current state, back-filling links). Throw stores it
-  encrypted and never returns it; responses say only `hasToken`. THR-122 stores the token
-  but makes no GitHub API call; the parts that call GitHub use it.
+  encrypted and never returns it; responses say only `hasToken`. Release bindings and the
+  history backfill call GitHub with it.
 - A GitHub App mode is left for later: it would add an `app` mode with an installation ID
   and the app's key, so a server could connect many repositories without personal tokens.
   The `auth_mode` check constraint lists the modes, so adding one is a migration.
@@ -285,3 +287,68 @@ with `release` (tag name or UUID) or `unreleased: true` for merged tasks awaitin
 The app reads the same rule: a task pane leads its GitHub links with its release pills, or
 Merged · unreleased, and the boards' Release filter chooses Unreleased or any listed release
 (THR-146).
+
+### History backfill (THR-167)
+
+Webhooks only tell Throw what happens after a project connects. `POST
+/api/integrations/github/projects/:projectId/backfill` reads what came before, with the
+connection's token: past pull requests as task links, past releases, and which release first
+shipped each task. A member runs it when they want; nothing runs it for them. It adds and
+refreshes, never deletes, and running it again over the same history changes nothing.
+
+**It is not an event.** Nothing just happened on GitHub, so no status rule runs, no task
+moves, no history entry is written and no outbound webhook is queued, for links as for
+releases. Devices get the rows through the existing shapes.
+
+It needs an active project of the member's workspaces (404), a connection with a readable
+token (422) that is on (409). One import runs at a time per connection (409), tracked in the
+server's memory: the server is one process, and two imports would only repeat work. GitHub
+refusing the token or the repository is 422, its rate limit 429 with `Retry-After` when GitHub
+gives one, and an unreachable or failing GitHub 502; a 401 would read as Throw's own session.
+A moved repository is reported rather than followed, as the token goes to GitHub alone.
+
+The answer counts `prsScanned`, `linksAdded`, `linksUpdated`, `releasesSynced` (added or
+changed), `bindingsAdded`, and says `truncated` when GitHub held more than was read. A
+connection's metadata has `canBackfill`: whether it is on and holds a token. It is absent from
+older servers, which answer the route with 404, so the app offers the import only where it
+exists. The protocol stays at 1.
+
+**Bounds.** Five pages of 100 pull requests, the most recently updated first, and three of
+releases. Reading stops after 60 seconds and each request after 10. Both lists are read before
+anything is written: a failure on a first page changes nothing, and one on a later page keeps
+what was read as `truncated`. GitHub is never read inside a transaction. Writes go in batches
+of 50 pull requests, each holding the project and connection as a delivery does, and stop with
+409 if the connection was changed, turned off or removed meanwhile. A batch already written
+stays, and the next run finishes the work.
+
+**Links.** A pull request links the active tasks its branch, title or body names, and
+refreshes those already linked to it, with the fields a delivery writes (`itemMetadata` and
+`writeLink` in `github/linkEvents.ts`). A pull request some link knows from a later update is
+skipped. A link a member removed comes back while the pull request still names the task, as it
+does on the next delivery.
+
+**Releases.** A release takes over the row of its tag, keeping its ID and bindings: a `tag`
+row keeps its commit as `observedTagSha`, so deleting the release restores the tag, and a
+`manual` row keeps its name if GitHub has none. A draft does not replace a tag or manual row
+that counts as shipped, and of several releases naming one tag the published one counts. A row
+written since the read began is left alone.
+
+**Bindings.** The walk goes through the project's published `release` and `tag` rows from the
+oldest and binds each task with a merged pull request to the first one that contains it:
+
+1. Each release is compared with the one before it (`compare/<previous>...<tag>`), one request
+   for all it added. A merge commit in the range, or the task's key in a commit subject there
+   (a rewritten or backported commit), binds it as `ancestry`. A commit missing from a whole
+   range is not in it, whatever the dates say.
+2. The first release has nothing to compare with, and GitHub lists at most 250 commits. There,
+   or when the comparison fails, the remaining merge commits are checked one by one
+   (`containsMerge`), the latest merges first, for at most 60 checks a run and until three of
+   one tag go unanswered.
+3. What is still unknown goes by the time window a delivery uses, as `window`.
+
+Releases no open task merged before are not compared, so a second run asks GitHub little more
+than the two lists. A task that a published release of the repository already holds is left
+alone, whether a member, a delivery or an earlier run bound it, so corrections stand. A
+binding a member removed comes back if it was the task's only one. Releases recorded by hand
+are not walked: their tasks are the ones a member chose. When the release list is cut short,
+nothing is bound up to the oldest release read, as an earlier one may have shipped it.
