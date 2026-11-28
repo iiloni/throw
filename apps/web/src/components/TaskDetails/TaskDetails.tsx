@@ -259,19 +259,25 @@ export function TaskDetails({
       {githubRepository ? 'Link a task, PR or issue' : 'Link a task'}
     </button>
   );
+  // Kept between renders, so the history's rows render only when what they read changes.
+  const historyContext = useMemo(
+    () => ({
+      priorityNames: project.priorityNames,
+      parentName: (id: string) => {
+        const parent = tasks.find((row) => row.id === id);
+        return parent ? (taskIdentifier(project, parent) ?? undefined) : undefined;
+      },
+      status: (id: string) => statuses.find((row) => row.id === id),
+    }),
+    [project, tasks, statuses],
+  );
+  const recoverDescription = useCallback((entry: ActivityEntry) => setRecovery({ ...entry }), []);
   const timeline = (variant: 'inline' | 'pane', active: boolean) => (
     <TaskTimeline
       key={`timeline:${task.id}`}
       task={task}
-      project={project}
-      context={{
-        priorityNames: project.priorityNames,
-        parentName: (id) => {
-          const parent = tasks.find((row) => row.id === id);
-          return parent ? (taskIdentifier(project, parent) ?? undefined) : undefined;
-        },
-      }}
-      onRecoverDescription={(entry) => setRecovery({ ...entry })}
+      context={historyContext}
+      onRecoverDescription={recoverDescription}
       links={{
         inTabs: !column.fits,
         mounted: column.inlineMounted,

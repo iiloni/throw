@@ -289,9 +289,13 @@ beside it on the task, each under its own tab.
   workspace. Comments can be edited and deleted after posting, and are ordered by when the
   server received them.
 - The log and comments are kept on the device, so the timeline can be read offline.
-- The task view shows one row per server write, with short sentences for its fields.
-  Creation is condensed to the title and status, with any unavailable initial choices
-  stated separately. Separate writes are never grouped across comments or refusals.
+- The task view shows history as a timeline, newest first under each day, with one row per
+  server write and one short line per field: its label and what it went from and to. A mark on
+  the rail says what the write changed, or that some of it was not applied. Creation is
+  condensed to the status, with any unavailable initial choices stated separately. Separate
+  writes are never grouped. Comments stay oldest first, above where the next one is written.
+- A change made through a token or GitHub carries an icon beside its time. Its tooltip names
+  the source, and a tap spells it out under the change.
 - Comments use the description's text-only editor. Only their author sees edit and delete
   controls. A comment written offline is marked pending until it receives a server time.
 
