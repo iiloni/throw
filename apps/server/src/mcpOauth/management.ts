@@ -3,16 +3,25 @@ import { zValidator } from '@hono/zod-validator';
 import {
   oauthApprovalSchema,
   oauthCallbackSchema,
+  oauthClientDomain,
   oauthConsentSchema,
   oauthGrantsSchema,
 } from '@throw/shared';
-import { and, eq, gt, inArray, isNotNull } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNotNull, max } from 'drizzle-orm';
 import { type Context, Hono } from 'hono';
 import { getCookie } from 'hono/cookie';
 import { z } from 'zod';
 import type { AppEnv } from '../context';
 import { db } from '../db/client';
-import { mcpTokens, oauthRequests, oauthTickets, workspaces } from '../db/schema';
+import {
+  commentActivity,
+  mcpTokens,
+  oauthRequests,
+  oauthTickets,
+  structureActivity,
+  taskActivity,
+  workspaces,
+} from '../db/schema';
 import { requireUser } from '../lib/requireUser';
 import { memberWorkspaces } from '../lib/workspaces';
 import { digest, fresh, future, resource } from './tokens';
@@ -36,6 +45,37 @@ function callback(request: typeof oauthRequests.$inferSelect, code?: string) {
   if (request.state !== null) url.searchParams.set('state', request.state);
   return oauthCallbackSchema.parse({ callbackUrl: url.href });
 }
+/** Each grant's newest write, from the logs that attribute one to the credential. */
+async function lastChanges(grants: { id: string; workspaceId: string }[]) {
+  const ids = grants.map(({ id }) => id);
+  const scopes = [...new Set(grants.map(({ workspaceId }) => workspaceId))];
+  const logs = await Promise.all(
+    [taskActivity, commentActivity, structureActivity].map((log) =>
+      db
+        .select({ id: log.viaTokenId, at: max(log.createdAt) })
+        .from(log)
+        // A grant only writes in its own workspace, which is what the logs are indexed by.
+        .where(and(inArray(log.workspaceId, scopes), inArray(log.viaTokenId, ids)))
+        .groupBy(log.viaTokenId),
+    ),
+  );
+  const newest = new Map<string, Date>();
+  for (const { id, at } of logs.flat()) {
+    if (id && at && at > (newest.get(id) ?? new Date(0))) newest.set(id, at);
+  }
+  return newest;
+}
+
+/** When each grant's newest live ticket ends: its refresh token's expiry once it is in use. */
+async function expiries(ids: string[]) {
+  const rows = await db
+    .select({ id: oauthTickets.grantId, at: max(oauthTickets.expiresAt) })
+    .from(oauthTickets)
+    .where(and(inArray(oauthTickets.grantId, ids), gt(oauthTickets.expiresAt, new Date())))
+    .groupBy(oauthTickets.grantId);
+  return new Map(rows.map(({ id, at }) => [id, at]));
+}
+
 export const oauthManagement = new Hono<AppEnv>()
   .use(async (c, next) => {
     c.header('Cache-Control', 'no-store');
@@ -57,7 +97,7 @@ export const oauthManagement = new Hono<AppEnv>()
       oauthConsentSchema.parse({
         clientId: row.clientId,
         clientName: row.clientName,
-        clientDomain: row.clientId.startsWith('https://') ? new URL(row.clientId).host : null,
+        clientDomain: oauthClientDomain(row.clientId),
         redirectHost: new URL(row.redirect).host,
         scope: 'mcp',
         workspaces: available,
@@ -124,9 +164,18 @@ export const oauthManagement = new Hono<AppEnv>()
       .from(mcpTokens)
       .where(and(eq(mcpTokens.userId, c.get('user')!.id), isNotNull(mcpTokens.clientId)))
       .orderBy(mcpTokens.createdAt);
+    const [changed, ends] = await Promise.all([
+      lastChanges(rows),
+      expiries(rows.map(({ id }) => id)),
+    ]);
     return c.json(
       oauthGrantsSchema.parse({
-        grants: rows.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
+        grants: rows.map((row) => ({
+          ...row,
+          createdAt: row.createdAt.toISOString(),
+          lastChangeAt: changed.get(row.id)?.toISOString() ?? null,
+          expiresAt: ends.get(row.id)?.toISOString() ?? null,
+        })),
       }),
     );
   })

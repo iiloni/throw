@@ -11,7 +11,7 @@ test('create a workspace MCP token, reveal it once and revoke it in Settings', a
   if (isMobile) {
     await page.getByRole('button', { name: 'Settings page: General' }).click();
   }
-  await page.getByRole('link', { name: 'MCP tokens' }).click({ timeout: APP_LOAD_TIMEOUT });
+  await page.getByRole('link', { name: 'MCP access' }).click({ timeout: APP_LOAD_TIMEOUT });
   await expect(page).toHaveURL(/\/settings\/mcp$/);
   await expect(page.getByText('No MCP tokens')).toBeVisible();
   await expect(page.getByText(/\/api\/mcp$/)).toBeVisible();
@@ -53,7 +53,7 @@ test('MCP tokens stay reachable when their inventory request fails', async ({ pa
   );
   await page.goto('/settings/general');
   if (isMobile) await page.getByRole('button', { name: 'Settings page: General' }).click();
-  await page.getByRole('link', { name: 'MCP tokens' }).click({ timeout: APP_LOAD_TIMEOUT });
+  await page.getByRole('link', { name: 'MCP access' }).click({ timeout: APP_LOAD_TIMEOUT });
   await expect(page.getByText('Could not load MCP tokens')).toBeVisible();
   await page.getByRole('button', { name: 'Retry' }).click();
   await expect(page.getByText('No MCP tokens')).toBeVisible();

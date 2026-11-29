@@ -12,7 +12,7 @@ import {
   getSignedInUser,
   takeExpiredUser,
 } from '@/lib/auth';
-import { authRedirectSearchSchema, authReturnTo } from '@/lib/authRedirect';
+import { authRedirectSearchSchema, authReturnTo, opensForAnyAccount } from '@/lib/authRedirect';
 import { needsServerUrl } from '@/lib/serverUrl';
 
 export const Route = createFileRoute('/login')({
@@ -70,7 +70,7 @@ function LoginPage() {
       // Another account than the one whose session expired cannot use its page.
       const expired = takeExpiredUser();
       const { user } = result.data;
-      const sameAccount = !expired || expired === user.id;
+      const sameAccount = !expired || expired === user.id || opensForAnyAccount(returnTo);
       // An invite's fragment is spent: it must not ride along to the destination.
       const fragment = invite ? '' : window.location.hash;
       const destination = sameAccount ? authReturnTo(returnTo, fragment) : '/';

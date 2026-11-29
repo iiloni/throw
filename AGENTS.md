@@ -212,6 +212,11 @@ Server admins manage every account and the signup invites at `/settings/admin/us
 `ManagementSurface`) and `components/UserInvites`, through `lib/admin.ts`. The sign-in page reads
 an invite link's `#invite=` fragment, or a pasted link, and sends it in `X-Throw-Invite`.
 
+MCP clients sign in through `/oauth/consent` (ADR 0014, `components/OauthConsent`), a route
+outside the shell that picks the account and workspace and leaves for the client's callback
+(`lib/oauthConsent.ts`). `/settings/mcp` lists Connected apps (`components/ConnectedApps`)
+beside the static tokens.
+
 Several accounts can be signed in on one device (ADR 0016): `lib/auth.ts` keeps the list,
 the tab's account (`sessionStorage`) and the `/u/<n>` address prefix the router strips and
 adds (`routerRewrite`); `lib/accounts.ts` switches (a full load) and signs one account out.

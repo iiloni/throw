@@ -218,11 +218,26 @@ describe.skipIf(!base)('MCP OAuth against Postgres', () => {
     await pruneExpiredTickets();
     expect(await sql`select 1 from oauth_tickets where digest=${codeDigest}`).toHaveLength(0);
     await sql`delete from mcp_tokens where id=${expired!.grant_id}`;
+    const listed = async () =>
+      oauthGrantsSchema.parse(
+        await (await request('/api/mcp-oauth/grants', { headers: owner() })).json(),
+      ).grants[0]!;
+    const unused = await listed();
+    expect(unused.lastChangeAt).toBeNull();
+    // The refresh token's end, not the access token's fifteen minutes.
+    expect(Date.parse(unused.expiresAt!) - Date.now()).toBeGreaterThan(29 * 86_400_000);
     const operation = { name: 'Integration', operationId: uuidv7() };
     const changes = async (access: string, args: Record<string, unknown>) =>
       mcpTools.list_changes.output.parse(await call(access, 'list_changes', args));
     const { cursor } = await changes(issued.access_token, {});
     const first = await call(issued.access_token, 'create_project', operation);
+    expect(Date.parse((await listed()).lastChangeAt!)).toBeGreaterThanOrEqual(
+      Date.parse(unused.createdAt),
+    );
+    const [held] = await sql`select max(expires_at) as at from oauth_tickets where used = false`;
+    await sql`update oauth_tickets set expires_at=now()-interval '1 minute'`;
+    expect((await listed()).expiresAt).toBeNull();
+    await sql`update oauth_tickets set expires_at=${held!.at}`;
     const refresh = { grant_type: 'refresh_token', refresh_token: issued.refresh_token };
     const rotated = tokenPair.parse(await (await token(refresh)).json());
     expect(rotated.refresh_token).not.toBe(issued.refresh_token);
