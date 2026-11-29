@@ -15,7 +15,7 @@ repository so tasks can show and follow that work. It is built in parts:
 | Part | What it adds |
 | --- | --- |
 | THR-122 | A project's connection to a repository, its encrypted secrets, and a signed inbound webhook receiver with a dispatcher. |
-| THR-123 | Synced pull request and issue links on tasks, linked automatically from branches, pull requests, commits and issues, and MCP tools for them. |
+| THR-123 | Synced pull request and issue links on tasks, discovered from titles and PR head branches, with MCP tools to manage them. |
 | THR-124 | Pull request and issue cards in the task pane and a quiet mark on board cards. |
 | THR-125 | Per-project status changes on pull request and issue events, which the project opts into. |
 | THR-126 | Tasks bound to the releases and tags that shipped them. |
