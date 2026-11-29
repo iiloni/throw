@@ -97,6 +97,10 @@ The task pane leads its GitHub links with release pills (`TaskReleases`), or Mer
 while a merged pull request waits for a shipped release; both boards filter by Unreleased or a
 release through `BoardData.releases` (`boardReleases` in `lib/githubReleases.ts`, matching MCP's
 `unreleased`), which the prototype leaves out to hide the Release filter.
+`POST …/projects/:projectId/backfill` imports GitHub history from before the connection
+(`github/backfill.ts`, ADR 0017): links, releases and bindings, without status rules, history
+entries or outbound webhooks. `github/api.ts` reads GitHub within its limits and
+`github/releasePlan.ts` picks each task's earliest release.
 Descriptions and comments draw `#KEY-N` task references as links over their plain stored
 text, so Markdown and MCP keep `#KEY-N` (`lib/taskReferences.ts`; the server's
 `mcp/markdown.ts` leaves `#` unescaped before one). The app route's `TaskReferencesProvider` indexes

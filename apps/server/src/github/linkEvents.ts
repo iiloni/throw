@@ -2,9 +2,18 @@ import { type ActivityChange, githubItemUrl } from '@throw/shared';
 import { and, eq, inArray, not, or } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import { z } from 'zod';
+import type { Transaction } from '../db/client';
 import { taskGithubLinks as links, projects, tasks } from '../db/schema';
 import type { GithubEventHandler } from './dispatch';
-import { activeTask, linkChange, recordGithubChange, recordLink, taskFields } from './linkData';
+import {
+  activeTask,
+  type LinkRow,
+  type LinkTask,
+  linkChange,
+  recordGithubChange,
+  recordLink,
+  taskFields,
+} from './linkData';
 import { reconcileSignals } from './linkSignals';
 import { loadStatusRules, moveForRule, statusTrigger } from './statusRules';
 
@@ -15,7 +24,8 @@ const item = z.object({
   state: z.enum(['open', 'closed']),
   updated_at: z.iso.datetime(),
 });
-const pr = item.extend({
+/** A pull request as GitHub's webhooks and its list endpoint both describe it. */
+export const pullRequestSchema = item.extend({
   draft: z.boolean().optional(),
   merged: z.boolean().optional(),
   merged_at: z.iso.datetime().nullish(),
@@ -32,15 +42,90 @@ export function taskNumbers(key: string, text: string) {
     ),
   ];
 }
+type Item = z.infer<typeof item>;
+type PullRequest = z.infer<typeof pullRequestSchema>;
+
+/** What a link shows of a GitHub item, with the date that orders it against other reports. */
+export function itemMetadata(data: Item, pull?: PullRequest) {
+  const state: LinkRow['state'] =
+    pull?.merged || pull?.merged_at
+      ? 'merged'
+      : data.state === 'closed'
+        ? 'closed'
+        : pull?.draft
+          ? 'draft'
+          : 'open';
+  return {
+    title: data.title,
+    state,
+    sourceUpdatedAt: new Date(data.updated_at),
+    headSha: pull?.head.sha ?? null,
+    branch: pull?.head.ref ?? null,
+    mergeCommitSha: pull?.merge_commit_sha ?? null,
+    mergedAt: pull?.merged_at ? new Date(pull.merged_at) : null,
+  };
+}
+
+/** Adds a task's link to an item, or refreshes the one it has. Records and notifies nothing. */
+export async function writeLink(
+  tx: Transaction,
+  source: {
+    connectionId: string;
+    repo: string;
+    kind: LinkRow['kind'];
+    number: number;
+    metadata: ReturnType<typeof itemMetadata>;
+    /** Any link to the same item, whose reviews and checks a new one takes. */
+    known?: LinkRow;
+  },
+  task: LinkTask,
+  link: LinkRow | null,
+) {
+  const { connectionId, repo, kind, number, metadata, known } = source;
+  const head = metadata.headSha;
+  const sameHead = known?.headSha === head;
+  const signals =
+    head && (!link || link.headSha !== head)
+      ? await reconcileSignals(tx, connectionId, repo, number, head, {
+          ...(link ?? known),
+          runs: sameHead ? known?.runs : null,
+          checksSummary: sameHead ? known?.checksSummary : null,
+        })
+      : {};
+  if (link) {
+    await tx
+      .update(links)
+      .set({ ...metadata, ...signals })
+      .where(eq(links.id, link.id));
+    return link;
+  }
+  const [created] = await tx
+    .insert(links)
+    .values({
+      ...metadata,
+      ...signals,
+      id: uuidv7(),
+      taskId: task.taskId,
+      workspaceId: task.workspaceId,
+      projectId: task.projectId,
+      repo,
+      kind,
+      number,
+      url: githubItemUrl(repo, kind, number),
+    })
+    .returning();
+  return created!;
+}
+
 const ignored = (reason: string) => ({ status: 'ignored' as const, reason });
 const action = z.object({ action: z.string() });
 export const handleItem: GithubEventHandler = async (tx, { connection, event, payload }) => {
   const kind = event === 'issues' ? 'issue' : 'pr';
-  const pull = kind === 'pr' ? pr.safeParse(payload.pull_request).data : undefined;
+  const pull = kind === 'pr' ? pullRequestSchema.safeParse(payload.pull_request).data : undefined;
   const data = kind === 'issue' ? item.safeParse(payload.issue).data : pull;
   if (!data) return ignored('Missing GitHub item metadata');
   const repo = connection.repository.toLowerCase();
-  const { projectId, workspaceId } = connection;
+  const { projectId } = connection;
   const [project] = await tx
     .select({ key: projects.key })
     .from(projects)
@@ -71,18 +156,18 @@ export const handleItem: GithubEventHandler = async (tx, { connection, event, pa
     .orderBy(tasks.id)
     // Held for update, as a status rule may move them; ordered so deliveries take them in turn.
     .for('no key update', { of: tasks });
-  const state =
-    pull?.merged || pull?.merged_at
-      ? 'merged'
-      : data.state === 'closed'
-        ? 'closed'
-        : pull?.draft
-          ? 'draft'
-          : 'open';
-  const sourceUpdatedAt = new Date(data.updated_at);
+  const metadata = itemMetadata(data, pull);
+  const { state, sourceUpdatedAt } = metadata;
   if (rows.some(({ link }) => link?.sourceUpdatedAt && link.sourceUpdatedAt > sourceUpdatedAt))
     return { status: 'ok' };
-  const previous = rows.find(({ link }) => link)?.link;
+  const source = {
+    connectionId: connection.id,
+    repo,
+    kind,
+    number: data.number,
+    metadata,
+    known: rows.find(({ link }) => link)?.link ?? undefined,
+  } as const;
   const rules = await loadStatusRules(tx, connection.id);
   const ruled =
     rows.length > 0 && !!rules && Object.values(rules).some((statusId) => statusId !== null);
@@ -105,50 +190,8 @@ export const handleItem: GithubEventHandler = async (tx, { connection, event, pa
   const deliveryAction = action.safeParse(payload).data?.action;
   for (const { task, link } of rows) {
     let linkItem: ActivityChange | undefined;
-    const metadata = {
-      title: data.title,
-      state,
-      sourceUpdatedAt,
-      headSha: pull?.head.sha ?? null,
-      branch: pull?.head.ref ?? null,
-      mergeCommitSha: pull?.merge_commit_sha ?? null,
-      mergedAt: pull?.merged_at ? new Date(pull.merged_at) : null,
-    } as const;
-    const signals =
-      pull && (!link || link.headSha !== pull.head.sha)
-        ? await reconcileSignals(tx, connection.id, repo, data.number, pull.head.sha, {
-            ...(link ?? previous),
-            runs: previous?.headSha === pull.head.sha ? previous.runs : null,
-            checksSummary: previous?.headSha === pull.head.sha ? previous.checksSummary : null,
-          })
-        : {};
-    if (!link) {
-      const [created] = await tx
-        .insert(links)
-        .values({
-          ...metadata,
-          ...signals,
-          id: uuidv7(),
-          taskId: task.taskId,
-          workspaceId,
-          projectId,
-          repo,
-          kind,
-          number: data.number,
-          url: githubItemUrl(repo, kind, data.number),
-        })
-        .returning();
-      linkItem = linkChange(created!, null, state);
-    } else {
-      await tx
-        .update(links)
-        .set({
-          ...metadata,
-          ...signals,
-        })
-        .where(eq(links.id, link.id));
-      if (link.state !== state) linkItem = linkChange(link, link.state, state);
-    }
+    const written = await writeLink(tx, source, task, link);
+    if (link?.state !== state) linkItem = linkChange(written, link?.state ?? null, state);
     const trigger =
       ruled &&
       statusTrigger({
