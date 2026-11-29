@@ -89,7 +89,7 @@ async function connect(request: APIRequestContext, account: Account, projectId: 
     prClosed: null,
     issueClosed: null,
   });
-  return async (event: string, fields: Record<string, unknown>) => {
+  return async (event: string, fields: Record<string, unknown>, expectedStatus = 200) => {
     const body = JSON.stringify({ repository: { full_name: 'org/repo' }, ...fields });
     const response = await request.post(new URL(connection.webhookUrl).pathname, {
       data: body,
@@ -100,7 +100,7 @@ async function connect(request: APIRequestContext, account: Account, projectId: 
         'X-Hub-Signature-256': `sha256=${createHmac('sha256', secret).update(body).digest('hex')}`,
       },
     });
-    expect(response.status(), await response.text()).toBe(200);
+    expect(response.status(), await response.text()).toBe(expectedStatus);
   };
 }
 
@@ -341,11 +341,15 @@ test('GitHub events move linked tasks once, as GitHub, by the project’s rules 
   // Opened as a draft: linked and moved to In progress in one entry and one webhook.
   const draft = pr(1, { title: 'AUT-1 start', draft: true, updated_at: '2026-11-26T08:00:00Z' });
   await send('pull_request', { action: 'opened', pull_request: draft });
-  await send('push', {
-    ref: 'refs/heads/feat/change',
-    after: 'sha-1',
-    commits: [{ message: 'Follow up on AUT-5' }],
-  });
+  await send(
+    'push',
+    {
+      ref: 'refs/heads/feat/change',
+      after: 'sha-1',
+      commits: [{ message: 'Follow up on AUT-5' }],
+    },
+    202,
+  );
   expect(task(one).status_id).toBe(statuses.progress);
   const [first] = entries(one);
   expect(first).toMatchObject({ user_id: null, via_token_name: 'GitHub' });
@@ -475,7 +479,10 @@ test('GitHub events move linked tasks once, as GitHub, by the project’s rules 
   // A pull request closed without merging cancels; a task already in a rule's status is left.
   await send('pull_request', {
     action: 'opened',
-    pull_request: pr(5, { title: 'AUT-2 try', updated_at: '2026-11-26T08:00:00Z' }),
+    pull_request: pr(5, {
+      head: { ref: 'fix/AUT-2', sha: 'sha-5' },
+      updated_at: '2026-11-26T08:00:00Z',
+    }),
   });
   await send('pull_request', {
     action: 'opened',
