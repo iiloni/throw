@@ -1,9 +1,15 @@
-import { parseGithubLink, sameGithubRepository, type TaskGithubLink } from '@throw/shared';
+import {
+  githubItemUrl,
+  parseGithubLink,
+  sameGithubRepository,
+  type TaskGithubLink,
+} from '@throw/shared';
 import { useEffect, useMemo } from 'react';
 import { ApiError, api } from './api';
 import { awaitGithubLinksTxid } from './collections';
 import { CompatibilityError } from './compatibility';
 import { createStore } from './store';
+import { useSyncStatus } from './syncStatus';
 
 /**
  * A task's pull request and issue links (ADR 0017, THR-124): how cards and the task pane word
@@ -111,26 +117,63 @@ export function pullRequestsByTask(
   return byTask;
 }
 
+type LinkedItem = Pick<TaskGithubLink, 'repo' | 'kind' | 'number'>;
+
+export type PastedGithubItem = LinkedItem & {
+  url: string;
+  /** Its title, when another task's link already carries it. */
+  title: string | null;
+  /** Why it cannot be linked here. */
+  problem: string | null;
+};
+
+// Any page of an item, such as a pull request's files or one of its comments.
+const itemAddress =
+  /^(https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/(?:pull|issues)\/\d+)(?:[/?#]\S*)?$/i;
+const shorthand = /^#([1-9]\d*)$/;
+
 /**
- * What a pasted link would add to a task: the item, or why it cannot be added here. Null when
- * the text is not a GitHub pull request or issue address at all, so a search goes on as one.
+ * What typed or pasted text would add to a task: a pull request's or issue's address, or `#12`
+ * for one of the connected repository. Each says why it cannot be added here, if it cannot.
+ * Empty when the text names no such item, so a search goes on as one. GitHub numbers pull
+ * requests and issues together, so `#12` offers the kind another link in the project knows it
+ * as, or both when none does.
  */
-export function pastedGithubLink(
+export function pastedGithubItems(
   text: string,
   repository: string,
-  links: readonly Pick<TaskGithubLink, 'repo' | 'kind' | 'number'>[],
-) {
-  const item = parseGithubLink(text.trim());
-  if (!item) return null;
-  if (!sameGithubRepository(item.repo, repository))
-    return { ...item, problem: `This project follows ${repository}.` } as const;
-  const linked = links.some(
-    (link) =>
-      sameGithubRepository(link.repo, item.repo) &&
-      link.kind === item.kind &&
-      link.number === item.number,
-  );
-  return { ...item, problem: linked ? 'Already linked to this task.' : null } as const;
+  links: readonly LinkedItem[],
+  known: readonly (LinkedItem & Pick<TaskGithubLink, 'title'>)[] = [],
+): PastedGithubItem[] {
+  const value = text.trim();
+  const number = shorthand.exec(value)?.[1];
+  const address = itemAddress.exec(value)?.[1];
+  const parsed = number
+    ? (['pr', 'issue'] as const).map((kind) =>
+        parseGithubLink(githubItemUrl(repository, kind, Number(number))),
+      )
+    : [address ? parseGithubLink(address) : null];
+  const items = parsed
+    .filter((item) => item !== null)
+    .map((item) => {
+      const same = (link: LinkedItem) =>
+        sameGithubRepository(link.repo, item.repo) &&
+        link.kind === item.kind &&
+        link.number === item.number;
+      const found = known.find((link) => same(link) && link.title !== githubReference(link));
+      return {
+        ...item,
+        title: found?.title ?? null,
+        problem: !sameGithubRepository(item.repo, repository)
+          ? `This project follows ${repository}.`
+          : links.some(same)
+            ? 'Already linked to this task.'
+            : null,
+        known: known.some(same),
+      };
+    });
+  const certain = items.filter((item) => item.known);
+  return (certain.length ? certain : items).map(({ known: _, ...item }) => item);
 }
 
 /** The connected repository of each project the device has asked about, while it links. */
@@ -162,16 +205,18 @@ function ask(projectId: string) {
 
 /**
  * The repository a project can link pull requests and issues from, or null: none connected,
- * the connection is off, the server is older than the integration, or the device cannot ask.
- * Asked again after a minute; a failed request keeps what was known.
+ * the connection is off, or the server is older than the integration. Undefined until the
+ * device has been able to ask. Asked again after a minute, or once back online; a failed
+ * request keeps what was known.
  */
 export function useGithubRepository(projectId: string) {
   const known = repositories.use().get(projectId);
   const fresh = known !== undefined && Date.now() - known.at < FRESH_MS;
+  const { offline } = useSyncStatus();
   useEffect(() => {
-    if (!fresh) ask(projectId);
-  }, [projectId, fresh]);
-  return known?.repository ?? null;
+    if (!fresh && !offline) ask(projectId);
+  }, [projectId, fresh, offline]);
+  return known?.repository;
 }
 
 export class GithubLinkError extends Error {}

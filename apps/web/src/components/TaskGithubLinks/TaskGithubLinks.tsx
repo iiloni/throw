@@ -26,6 +26,7 @@ import {
 } from '@/lib/githubLinks';
 import { releaseQualifier, releaseShipped } from '@/lib/githubReleases';
 import { haptics } from '@/lib/haptics';
+import { ReleaseBindingError, setReleaseBinding } from '@/lib/releaseBindings';
 import { cn } from '@/lib/utils';
 
 /** GitHub's own mark for each kind and state, so a glance reads like GitHub. */
@@ -162,13 +163,16 @@ const pill =
  * Where the task's work shipped, as quiet pills: each release or tag it is bound to, newest
  * first, opening it on GitHub, and Merged · unreleased while a merged pull request waits for a
  * shipped release. A release that is a draft, a pre-release, a bare tag or no longer published
- * says so beside its tag; only a shipped one takes the green mark.
+ * says so beside its tag; only a shipped one takes the green mark. Each has a remove button,
+ * always shown, which takes the task out of the release.
  */
 export function TaskReleases({
+  taskId,
   releases,
   unreleased,
   className,
 }: {
+  taskId: string;
   releases: readonly GithubRelease[];
   unreleased: boolean;
   className?: string;
@@ -180,7 +184,11 @@ export function TaskReleases({
         const qualifier = releaseQualifier(release);
         const shipped = releaseShipped(release);
         return (
-          <li key={release.id} data-release={release.tagName} className="flex min-w-0 max-w-full">
+          <li
+            key={release.id}
+            data-release={release.tagName}
+            className={cn(pill, 'gap-0 p-0 text-foreground/85')}
+          >
             <a
               href={release.url}
               target="_blank"
@@ -193,10 +201,7 @@ export function TaskReleases({
               ]
                 .filter(Boolean)
                 .join('. ')}
-              className={cn(
-                pill,
-                'text-foreground/85 outline-none transition-colors hover:bg-foreground/[0.09] focus-visible:ring-[3px] focus-visible:ring-ring/60',
-              )}
+              className="flex h-full min-w-0 items-center gap-1.5 rounded-l-full pr-1 pl-2.5 outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-[3px] focus-visible:ring-ring/60"
             >
               <span
                 data-color={shipped ? 'green' : 'gray'}
@@ -209,6 +214,25 @@ export function TaskReleases({
                 <span className="shrink-0 font-normal text-muted-foreground">{qualifier}</span>
               )}
             </a>
+            <IconButton
+              label={`Remove release ${release.tagName}`}
+              className="relative size-7 shrink-0 rounded-full text-muted-foreground hover:bg-foreground/[0.1] hover:text-foreground after:absolute after:-inset-y-2 after:-right-1 after:left-0 [&_svg]:size-3.5"
+              onClick={() => {
+                haptics.selection();
+                // The pill leaves at once, and returns if the server refuses.
+                setReleaseBinding(release.projectId, release.id, taskId, false).catch(
+                  (error: unknown) => {
+                    toast(
+                      error instanceof ReleaseBindingError
+                        ? error.message
+                        : 'The release was not removed.',
+                    );
+                  },
+                );
+              }}
+            >
+              <X />
+            </IconButton>
           </li>
         );
       })}
@@ -233,11 +257,13 @@ export function TaskReleases({
  * releases that shipped the work lead, above its pull requests.
  */
 export function TaskGithubLinks({
+  taskId,
   links,
   releases = [],
   unreleased = false,
   className,
 }: {
+  taskId: string;
   links: readonly TaskGithubLink[];
   releases?: readonly GithubRelease[];
   unreleased?: boolean;
@@ -253,7 +279,7 @@ export function TaskGithubLinks({
       {released && (
         <div className="flex flex-col gap-1.5">
           <h2 className="px-1 font-medium text-muted-foreground text-xs">Release</h2>
-          <TaskReleases releases={releases} unreleased={unreleased} />
+          <TaskReleases taskId={taskId} releases={releases} unreleased={unreleased} />
         </div>
       )}
       {groups.map((group) => (

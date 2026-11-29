@@ -108,9 +108,11 @@ the synced tasks (`TaskReferences/referenceIndex.ts`) and `LazyDescriptionEditor
 the task whose text it is; the editor decorates with `DescriptionEditor/taskReferencePlugin.ts`, offers
 tasks after `#` (`DescriptionTaskMenu.tsx`) and shows `TaskReferenceCard` on desktop.
 A task's linked pull requests and issues show in its Links tab or side column
-(`components/TaskGithubLinks`), and the relation picker links a pasted address while the
-project is connected (`lib/githubLinks.ts`, online only). Board cards show a pull request mark
-from `TaskPullRequestsContext` (`Board/githubLinks.ts`), previewed on hover with a mouse.
+(`components/TaskGithubLinks`). Link to GitHub (`GithubLinkPicker.tsx` there) is its own picker,
+apart from the relation picker: it links a pasted address or `#123` while the project is connected
+(`lib/githubLinks.ts`) and binds the project's releases (`lib/releaseBindings.ts`), online only.
+Board cards show a pull request mark from `TaskPullRequestsContext` (`Board/githubLinks.ts`),
+previewed on hover with a mouse.
 The activity log syncs to devices and comments are built (`lib/comments.ts`), with a
 timeline query in `collections.ts` and a task history view in `TaskDetails/TaskTimeline.tsx`; its comment cards, list motion and
 composer prompt are `TaskDetails/Comments.tsx`.

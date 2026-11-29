@@ -16,6 +16,8 @@ import type { TaskDrawerContent } from '@/components/Board/taskContent';
 import { touchEditor } from '@/components/DescriptionEditor/editorControls';
 import { type ControlProps, DockControl } from '@/components/DockControl/DockControl';
 import { FormattingBar } from '@/components/FormattingBar/FormattingBar';
+import { GithubLinkPicker } from '@/components/TaskGithubLinks/GithubLinkPicker';
+import { useCanLinkGithub } from '@/components/TaskGithubLinks/useCanLinkGithub';
 import { RelationPicker } from '@/components/TaskRelations/TaskRelations';
 import { useTags, useTaskTags } from '@/lib/collections';
 import { useTaskSizeSupport } from '@/lib/compatibility';
@@ -24,8 +26,15 @@ import { type ShortcutId, useShortcut } from '@/lib/shortcuts';
 import { TaskActions } from './TaskActions';
 import { PriorityPicker, SizePicker, StatusPicker, TaskTagsPicker } from './TaskPickers';
 
-export type TaskPanel = 'status' | 'priority' | 'size' | 'tags' | 'relations' | 'more';
-export type DockPanel = Exclude<TaskPanel, 'relations'>;
+export type TaskPanel = 'status' | 'priority' | 'size' | 'tags' | 'relations' | 'github' | 'more';
+/** The panels that link the task to something, which have no dock control of their own. */
+export type LinkPanel = 'relations' | 'github';
+export type DockPanel = Exclude<TaskPanel, LinkPanel>;
+
+export const isLinkPanel = (panel: TaskPanel): panel is LinkPanel =>
+  panel === 'relations' || panel === 'github';
+/** Panels that scroll their own lists beneath fixed controls. */
+export const scrollsItself = (panel: TaskPanel) => isLinkPanel(panel) || panel === 'tags';
 
 export const panelTitle: Record<TaskPanel, string> = {
   status: 'Status',
@@ -33,6 +42,7 @@ export const panelTitle: Record<TaskPanel, string> = {
   size: 'Size',
   tags: 'Tags',
   relations: 'Link a task',
+  github: 'Link to GitHub',
   more: 'More',
 };
 
@@ -285,7 +295,7 @@ export function TaskPanelContent({
   statuses: Status[];
   project: Project;
   onDone(): void;
-  onLink(): void;
+  onLink(panel: LinkPanel): void;
   /** Shown as a corner close button inside panels that have no dock tab (e.g. desktop relations). */
   onClose?: () => void;
 }) {
@@ -296,7 +306,32 @@ export function TaskPanelContent({
   if (panel === 'tags') return <TaskTagsPicker task={task} />;
   if (panel === 'relations')
     return <RelationPicker task={task} onPicked={onDone} onClose={onClose} />;
-  return <TaskActions task={task} statuses={statuses} onDone={onDone} onLink={onLink} />;
+  if (panel === 'github')
+    return <GithubLinkPicker task={task} onPicked={onDone} onClose={onClose} />;
+  return <MorePanel task={task} statuses={statuses} onDone={onDone} onLink={onLink} />;
+}
+
+function MorePanel({
+  task,
+  statuses,
+  onDone,
+  onLink,
+}: {
+  task: Task;
+  statuses: Status[];
+  onDone(): void;
+  onLink(panel: LinkPanel): void;
+}) {
+  const canLinkGithub = useCanLinkGithub(task.projectId);
+  return (
+    <TaskActions
+      task={task}
+      statuses={statuses}
+      onDone={onDone}
+      onLink={() => onLink('relations')}
+      onLinkGithub={canLinkGithub ? () => onLink('github') : undefined}
+    />
+  );
 }
 
 /** Connects `openTaskPanel` requests to the phone drawer's `onPage` callback. */
@@ -314,7 +349,8 @@ function TaskPanelBridge({
 /**
  * An open task on a phone, as the shell's drawer shows it (ADR 0009): its controls are the
  * dock, and act as tabs over a page holding the picker or actions, with the dock above it.
- * Non-tab pages such as Link a task open with the drawer's own titled header and close button.
+ * Non-tab pages (Link a task, Link to GitHub) open with the drawer's own titled header and
+ * close button.
  */
 export function taskDrawerContent({
   task,
@@ -358,33 +394,32 @@ export function taskDrawerContent({
       key: page,
       title: panelTitle[page],
       fit: true,
-      dock: page !== 'relations',
-      content:
-        page === 'relations' || page === 'tags' ? (
-          // Own scroller inside the picker so its bottom controls stay pinned above the safe
-          // area or keyboard and the sheet never clips off the top when the keyboard rises.
-          <div className="flex max-h-[calc(100dvh-var(--keyboard)-var(--safe-top)-var(--dock-height)-2rem)] min-h-0 flex-1 flex-col pb-[max(0rem,calc(var(--safe-bottom)+0.25rem-var(--keyboard)))] [--tags-max:calc(100dvh-var(--keyboard)-var(--safe-top)-var(--dock-height)-2rem-max(0rem,calc(var(--safe-bottom)+0.25rem-var(--keyboard))))]">
-            <TaskPanelContent
-              panel={page}
-              task={task}
-              statuses={statuses}
-              project={project}
-              onDone={closePage}
-              onLink={() => onPage('relations')}
-            />
-          </div>
-        ) : (
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[calc(var(--safe-bottom)+1rem)]">
-            <TaskPanelContent
-              panel={page}
-              task={task}
-              statuses={statuses}
-              project={project}
-              onDone={closePage}
-              onLink={() => onPage('relations')}
-            />
-          </div>
-        ),
+      dock: !isLinkPanel(page),
+      content: scrollsItself(page) ? (
+        // Own scroller inside the picker so its bottom controls stay pinned above the safe
+        // area or keyboard and the sheet never clips off the top when the keyboard rises.
+        <div className="flex max-h-[calc(100dvh-var(--keyboard)-var(--safe-top)-var(--dock-height)-2rem)] min-h-0 flex-1 flex-col pb-[max(0rem,calc(var(--safe-bottom)+0.25rem-var(--keyboard)))] [--tags-max:calc(100dvh-var(--keyboard)-var(--safe-top)-var(--dock-height)-2rem-max(0rem,calc(var(--safe-bottom)+0.25rem-var(--keyboard))))]">
+          <TaskPanelContent
+            panel={page}
+            task={task}
+            statuses={statuses}
+            project={project}
+            onDone={closePage}
+            onLink={onPage}
+          />
+        </div>
+      ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[calc(var(--safe-bottom)+1rem)]">
+          <TaskPanelContent
+            panel={page}
+            task={task}
+            statuses={statuses}
+            project={project}
+            onDone={closePage}
+            onLink={onPage}
+          />
+        </div>
+      ),
     },
     closePage,
   };

@@ -1,4 +1,5 @@
 import type { GithubRelease, TaskGithubLink, TaskGithubRelease } from '@throw/shared';
+import { normalizeSearch } from './taskSearch';
 
 /**
  * The releases and tags that shipped a task (ADR 0017, THR-126), as the task pane and the
@@ -58,6 +59,34 @@ export function taskReleases(
   const own = releases.filter((release) => bound.has(release.id)).sort(compareReleases);
   const merged = hasMergedPull(links.filter((link) => link.taskId === taskId));
   return { releases: own, unreleased: merged && !own.some(releaseShipped) };
+}
+
+/** Releases offered before anything is typed; older ones are found by searching. */
+export const RELEASES_OFFERED = 30;
+
+/**
+ * A project's releases and tags for its tasks to pick from, newest first. A search matches
+ * every word against the tag, name and qualifier, or a pasted release address.
+ */
+export function pickableReleases(
+  releases: readonly GithubRelease[],
+  projectId: string,
+  bound: ReadonlySet<string>,
+  query = '',
+) {
+  const own = releases.filter((release) => release.projectId === projectId).sort(compareReleases);
+  const text = normalizeSearch(query.trim());
+  if (!text)
+    return own.filter((release, index) => index < RELEASES_OFFERED || bound.has(release.id));
+  const address = text.startsWith('https://');
+  const words = text.split(/\s+/);
+  return own.filter((release) => {
+    if (address) return normalizeSearch(release.url) === text;
+    const haystack = normalizeSearch(
+      [release.tagName, release.name, releaseQualifier(release)].filter(Boolean).join(' '),
+    );
+    return words.every((word) => haystack.includes(word));
+  });
 }
 
 export type BoardRelease = Pick<
