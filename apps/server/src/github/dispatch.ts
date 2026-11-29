@@ -40,6 +40,7 @@ export const githubHandlers: GithubHandlers = {
   pull_request_review: handleSignal,
   check_run: handleSignal,
   check_suite: handleSignal,
+  workflow_run: handleSignal,
   // GitHub's test when a webhook is made or pinged from its settings. Recording it is enough.
   ping: async () => ({ status: 'ok' }),
 };

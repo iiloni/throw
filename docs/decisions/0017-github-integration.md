@@ -121,6 +121,13 @@ linked open PR by branch and tip, it can link additional tasks named in that bra
 references in PR descriptions, issue bodies and push commit messages do not create links.
 Reviews summarize the latest decision per reviewer. Check runs and suites summarize the
 current PR head, with individual runs replacing their suite count as they arrive.
+Cancelled and stale checks contribute no counts. A cancelled or stale suite also clears its
+pending jobs from the summary, while keeping any completed successes and failures.
+For GitHub Actions, `workflow_run` deliveries identify a suite's workflow and run number.
+Once a newer run of that workflow has checks for the same head, the summary omits the
+earlier suite in full. The server keeps its records so late deliveries are treated the same
+as receipt replay. GitHub Actions workflows share an App ID and can share job names, so
+a subscription limited to check events can filter cancelled jobs but keeps suites independent.
 
 `task_github_links` belongs to the task and survives a disconnect or backup/restore.
 The membership-filtered `task-github-links` shape exposes card metadata, including counts.

@@ -266,6 +266,62 @@ test('a pasted pull request or issue links from Link to GitHub, apart from task 
   await expect(open()).toHaveCount(0);
 });
 
+test('a late cancelled CI suite leaves the replacement checks passing', async ({ page }) => {
+  const board = await fixture(page);
+  const row = await taskRow(page, board.headers, board.ids['Review this']!);
+  const send = await connect(page.request, board.headers, board.projectId);
+  const pull = {
+    number: 42,
+    title: `Check the replacement (BRD-${row?.number})`,
+    head: { ref: 'retry-ci', sha: '123abc' },
+    state: 'open',
+    updated_at: '2026-11-25T09:00:00Z',
+  };
+  await send('pull_request', { pull_request: pull });
+  const workflow = (suite: number, number: number) =>
+    send('workflow_run', {
+      workflow_run: {
+        check_suite_id: suite,
+        head_sha: pull.head.sha,
+        run_number: number,
+        workflow_id: 13,
+      },
+    });
+  const job = (suite: number, id: number, conclusion: string) =>
+    send('check_run', {
+      check_run: {
+        id,
+        name: 'validation',
+        check_suite: { id: suite },
+        head_sha: pull.head.sha,
+        status: 'completed',
+        conclusion,
+      },
+    });
+  await workflow(2, 101);
+  await job(2, 20, 'success');
+  await job(1, 10, 'failure');
+  await send('check_suite', {
+    check_suite: { id: 1, head_sha: pull.head.sha, status: 'completed', conclusion: 'cancelled' },
+  });
+  await workflow(1, 100);
+
+  const checks = { state: 'passing', passed: 1, failed: 0, pending: 0 };
+  const checksFor = async (number: number) => {
+    const rows = await linkRows(page.request, board.headers);
+    const summary = rows.find((row) => Number(row.number) === number)?.checks_summary;
+    return typeof summary === 'string' ? JSON.parse(summary) : summary;
+  };
+  await expect.poll(() => checksFor(42)).toEqual(checks);
+
+  // A PR first seen after the checks were delivered builds the same summary from receipts.
+  const second = await taskRow(page, board.headers, board.ids['Low priority']!);
+  await send('pull_request', {
+    pull_request: { ...pull, number: 43, title: `Check receipt replay (BRD-${second?.number})` },
+  });
+  await expect.poll(() => checksFor(43)).toEqual(checks);
+});
+
 test('a wide desktop pane opens its side column for a task with only GitHub links', async ({
   page,
   isMobile,
