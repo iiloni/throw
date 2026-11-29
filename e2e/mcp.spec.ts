@@ -1576,19 +1576,13 @@ test('GitHub deliveries reach the offline collection and MCP, with scoped manual
     await send('pull_request', { pull_request: pr });
     await send('pull_request', { pull_request: pr });
     await send('check_run', { check_run: { ...check, id: 10, conclusion: 'failure' } });
-    const second = await call(client, 'create_task', { projectId: project.id, title: 'Verify' });
+    const followUp = await call(client, 'create_task', { projectId: project.id, title: 'Verify' });
     await send('push', {
       ref: `refs/heads/${pr.head.ref}`,
       after: pr.head.sha,
-      commits: [{ message: `Verify ${second.task.key}` }],
+      commits: [{ message: `Verify ${followUp.task.key}` }],
     });
-    const copied = await call(client, 'get_task', { task: second.task.id });
-    expect(copied.githubLinks).toHaveLength(1);
-    expect(copied.githubLinks[0]).toMatchObject({
-      number: 23,
-      reviewDecision: 'approved',
-      checksSummary: { failed: 1 },
-    });
+    expect((await call(client, 'get_task', { task: followUp.task.id })).githubLinks).toEqual([]);
     const merged = {
       ...pr,
       head: { ...pr.head, ref: 'patch' },

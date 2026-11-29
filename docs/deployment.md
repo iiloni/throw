@@ -63,8 +63,12 @@ are operator configuration, not managed by the release workflow.
 
 ## Connect an MCP client
 
-On a build with [MCP support](decisions/0014-mcp-server.md), open **Settings → MCP tokens**
-and create a named token for a workspace. The token lets the client act as your account
+On a build with [MCP support](decisions/0014-mcp-server.md), open **Settings → MCP access**.
+A client that supports OAuth needs only the URL `https://tasks.example.com/api/mcp`. It opens
+Throw in your browser to choose a workspace, name the connection and approve it. The
+connection then appears there under **Connected apps**, where you can revoke it.
+
+For any other client, create a named token for a workspace. The token lets the client act as your account
 in that workspace. Use a separate token for each client so you can identify and revoke
 its access independently. Copy the value when shown and store it in the client's secret
 store. The client needs Streamable HTTP and support for a custom bearer token. Set the
@@ -84,7 +88,8 @@ header. Disable caching on this path and keep credentials and request bodies out
 logs. The endpoint has its own request limits. Forward client IPs only through the
 configured trusted proxies. To disable access from outside the server for every account,
 block `/api/mcp` at the proxy. To disable one credential, revoke it in Settings. After a
-server restore, create fresh tokens for the clients you want to reconnect.
+server restore, reconnect OAuth clients from the client and create fresh tokens for the
+others you want to reconnect.
 
 ## Webhooks
 

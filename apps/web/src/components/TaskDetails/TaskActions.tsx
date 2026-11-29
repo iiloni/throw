@@ -1,5 +1,5 @@
 import { isClosedCategory, type Status, type Task } from '@throw/shared';
-import { Check, Copy, Link2, RotateCcw } from 'lucide-react';
+import { Check, Copy, GitPullRequest, Link2, RotateCcw } from 'lucide-react';
 import { Dialog } from 'radix-ui';
 import { useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -15,19 +15,22 @@ const action =
   'h-12 justify-start gap-2.5 rounded-[calc(var(--dock-radius)-0.25rem)] bg-foreground/[0.04] px-4 text-foreground/80 hover:bg-foreground/[0.07] hover:text-foreground [&_svg]:size-4';
 
 /**
- * Link another task, close or reopen the task, and copy its link. Content only: whatever hosts
- * it closes it from `onDone` and returns focus to what opened it.
+ * Link another task or GitHub, close or reopen the task, and copy its link. Content only:
+ * whatever hosts it closes it from `onDone` and returns focus to what opened it.
  */
 export function TaskActions({
   task,
   statuses,
   onDone,
   onLink,
+  onLinkGithub,
 }: {
   task: Task;
   statuses: Status[];
   onDone(): void;
   onLink?: () => void;
+  /** Given while the project has anything on GitHub to link to. */
+  onLinkGithub?: () => void;
 }) {
   const [link, setLink] = useState<string | null>(null);
   const linkRef = useRef<HTMLInputElement>(null);
@@ -54,6 +57,12 @@ export function TaskActions({
               spoken={false}
               className="ml-auto hidden pointer-fine:inline-flex"
             />
+          </Button>
+        )}
+        {onLinkGithub && (
+          <Button variant="ghost" className={action} onClick={onLinkGithub}>
+            <GitPullRequest />
+            Link to GitHub
           </Button>
         )}
         {target && (

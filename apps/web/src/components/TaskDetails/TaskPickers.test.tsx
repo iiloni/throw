@@ -234,3 +234,13 @@ it('offers Link a task inside More task actions', () => {
   fireEvent.click(screen.getByRole('button', { name: 'Link a task' }));
   expect(onLink).toHaveBeenCalledOnce();
 });
+
+it('offers Link to GitHub there only while the project has something on GitHub', () => {
+  const onLinkGithub = vi.fn();
+  const props = { task, statuses, onDone: vi.fn(), onLink: vi.fn() };
+  const { rerender } = render(<TaskActions {...props} />);
+  expect(screen.queryByRole('button', { name: 'Link to GitHub' })).toBeNull();
+  rerender(<TaskActions {...props} onLinkGithub={onLinkGithub} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Link to GitHub' }));
+  expect(onLinkGithub).toHaveBeenCalledOnce();
+});

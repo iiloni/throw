@@ -8,6 +8,7 @@ import { TaskGithubLinks } from './TaskGithubLinks';
 const fake = vi.hoisted(() => ({
   unlink: vi.fn(async () => {}),
   toast: vi.fn(),
+  setRelease: vi.fn(async () => {}),
   hovers: true,
 }));
 vi.mock('sonner', () => ({ toast: fake.toast }));
@@ -15,6 +16,11 @@ vi.mock('@/lib/haptics', () => ({ haptics: { selection: vi.fn() } }));
 vi.mock('@/lib/githubLinks', async (original) => ({
   ...(await original<typeof import('@/lib/githubLinks')>()),
   unlinkGithub: fake.unlink,
+}));
+
+vi.mock('@/lib/releaseBindings', () => ({
+  ReleaseBindingError: class extends Error {},
+  setReleaseBinding: fake.setRelease,
 }));
 
 let next = 0;
@@ -61,6 +67,7 @@ describe('the task pane’s GitHub links', () => {
   it('groups pull requests and issues, each opening GitHub in a new tab', () => {
     render(
       <TaskGithubLinks
+        taskId="t1"
         links={[
           link({
             number: 12,
@@ -101,13 +108,13 @@ describe('the task pane’s GitHub links', () => {
   });
 
   it('shows nothing without links', () => {
-    const { container } = render(<TaskGithubLinks links={[]} />);
+    const { container } = render(<TaskGithubLinks taskId="t1" links={[]} />);
     expect(container).toBeEmptyDOMElement();
   });
 
   it('removes a link, and says so when it could not', async () => {
     const pull = link({ number: 7 });
-    render(<TaskGithubLinks links={[pull]} />);
+    render(<TaskGithubLinks taskId="t1" links={[pull]} />);
     const remove = screen.getByRole('button', { name: 'Remove pull request org/repo#7' });
     fireEvent.click(remove);
     expect(fake.unlink).toHaveBeenCalledWith('t1', pull.id);
@@ -222,7 +229,9 @@ describe('the task pane’s release pills', () => {
       [merged],
     );
     expect(unreleased).toBe(false);
-    render(<TaskGithubLinks links={[merged]} releases={releases} unreleased={unreleased} />);
+    render(
+      <TaskGithubLinks taskId="t1" links={[merged]} releases={releases} unreleased={unreleased} />,
+    );
     const section = screen.getByRole('region', { name: 'GitHub' });
     expect(
       within(section)
@@ -245,18 +254,30 @@ describe('the task pane’s release pills', () => {
     });
     const own = taskReleases('t1', [draft], [{ taskId: 't1', releaseId: draft.id }], [merged]);
     expect(own.unreleased).toBe(true);
-    render(<TaskGithubLinks links={[merged]} {...own} />);
+    render(<TaskGithubLinks taskId="t1" links={[merged]} {...own} />);
     expect(pills()).toEqual(['v0.3.0Draft', 'Merged · unreleased']);
   });
 
   it('shows no release for open work, and a manual binding without any pull request', () => {
     const open = link();
     expect(taskReleases('t1', [], [], [open]).unreleased).toBe(false);
-    const { unmount } = render(<TaskGithubLinks links={[open]} />);
+    const { unmount } = render(<TaskGithubLinks taskId="t1" links={[open]} />);
     expect(screen.queryByRole('list', { name: 'Releases' })).not.toBeInTheDocument();
     unmount();
     const tag = release('0199a0a0-0000-7000-8000-00000000000e', 'v1.0.0', { source: 'tag' });
-    render(<TaskGithubLinks links={[]} releases={[tag]} />);
+    render(<TaskGithubLinks taskId="t1" links={[]} releases={[tag]} />);
     expect(pills()).toEqual(['v1.0.0Tag']);
+  });
+
+  it('takes the task out of a release from its pill, and says when that fails', async () => {
+    const { ReleaseBindingError } = await import('@/lib/releaseBindings');
+    const own = release('0199a0a0-0000-7000-8000-00000000000f', 'v1.0.0');
+    render(<TaskGithubLinks taskId="t1" links={[]} releases={[own]} unreleased />);
+    // Merged · unreleased is no release to remove.
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    fake.setRelease.mockRejectedValueOnce(new ReleaseBindingError('Nope.'));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove release v1.0.0' }));
+    expect(fake.setRelease).toHaveBeenCalledWith('p', own.id, 't1', false);
+    await waitFor(() => expect(fake.toast).toHaveBeenCalledWith('Nope.'));
   });
 });

@@ -15,7 +15,7 @@ repository so tasks can show and follow that work. It is built in parts:
 | Part | What it adds |
 | --- | --- |
 | THR-122 | A project's connection to a repository, its encrypted secrets, and a signed inbound webhook receiver with a dispatcher. |
-| THR-123 | Synced pull request and issue links on tasks, linked automatically from branches, pull requests, commits and issues, and MCP tools for them. |
+| THR-123 | Synced pull request and issue links on tasks, discovered from titles and PR head branches, with MCP tools to manage them. |
 | THR-124 | Pull request and issue cards in the task pane and a quiet mark on board cards. |
 | THR-125 | Per-project status changes on pull request and issue events, which the project opts into. |
 | THR-126 | Tasks bound to the releases and tags that shipped them. |
@@ -115,11 +115,19 @@ redelivers on request for three days.
 `githubHandlers` in `apps/server/src/github/dispatch.ts` maps an event name to a handler.
 A handler gets the transaction and `{ connection, event, deliveryId, payload }`, validates
 what it reads with Zod and returns `ok` or `ignored` with a reason. A ping records the receipt. Pull request and issue deliveries link active tasks whose
-project key and number appear in the title, body or PR head branch. Subsequent deliveries
-refresh existing links even if the text no longer mentions the task. Push commit messages
-can associate additional tasks when the branch and tip identify an already linked open PR.
+project key and number appear in the item title or the PR head branch name. Subsequent deliveries
+refresh existing links even if neither field names the task. When a push identifies an already
+linked open PR by branch and tip, it can link additional tasks named in that branch. Task
+references in PR descriptions, issue bodies and push commit messages do not create links.
 Reviews summarize the latest decision per reviewer. Check runs and suites summarize the
 current PR head, with individual runs replacing their suite count as they arrive.
+Cancelled and stale checks contribute no counts. A cancelled or stale suite also clears its
+pending jobs from the summary, while keeping any completed successes and failures.
+For GitHub Actions, `workflow_run` deliveries identify a suite's workflow and run number.
+Once a newer run of that workflow has checks for the same head, the summary omits the
+earlier suite in full. The server keeps its records so late deliveries are treated the same
+as receipt replay. GitHub Actions workflows share an App ID and can share job names, so
+a subscription limited to check events can filter cancelled jobs but keeps suites independent.
 
 `task_github_links` belongs to the task and survives a disconnect or backup/restore.
 The membership-filtered `task-github-links` shape exposes card metadata, including counts.
@@ -155,14 +163,20 @@ is kept for linking but not shown: beside the title it is noise, and gone once m
 update in place as deliveries sync. Removing one hides it at once on every surface and brings
 it back if the server refuses; adding cannot be optimistic, since the server builds the row.
 
-Linking by hand reuses the relation picker. When the project has an enabled connection
-(asked of `GET …/projects/:projectId` once a minute per project while a picker or pane is
-open), its field also takes a pasted pull request or issue address: an item of the connected
-repository is offered as the only option, and one from another repository or already linked
-says why it cannot be. A project without a connection, a connection that is off, an older
-server (404) or a device offline shows the picker as before, with no GitHub wording. A 409
-when linking forgets the repository, so the offer goes away. Removal is offered whether or not
-the project is still connected.
+Linking by hand has its own picker, Link to GitHub, apart from the relation picker, which
+links tasks only. It opens beside Link a task (in the Links tab, the side column and the dock's
+More panel) while the project has an enabled connection (asked of `GET …/projects/:projectId`
+once a minute per project while a picker or pane is open) or any recorded release. Its one field
+takes a pull request's or issue's address (any of its pages), or `#123` for the connected
+repository, which offers the kind the project's other links know that number as, or both. An
+item from another repository or already linked says why it cannot be added. Otherwise the field
+searches the project's releases, newest first with their qualifier; picking one binds the task
+to it or takes it out, shown at once and put back if the server refuses, and the picker stays
+open. A release pill has its own remove button. A project without a connection, a connection
+that is off or an older server (404) offers releases only and says so, since bindings need no
+connection; a device offline can read the picker but change nothing. A 409 when linking forgets
+the repository, so the offer goes away. Removal is offered whether or not the project is still
+connected.
 
 A board card shows its most relevant pull request (open, then draft, merged and closed, then
 the newest) as a quiet `#number` beside its identifier, with `+n` for others, tinted by state:
@@ -322,7 +336,7 @@ of 50 pull requests, each holding the project and connection as a delivery does,
 409 if the connection was changed, turned off or removed meanwhile. A batch already written
 stays, and the next run finishes the work.
 
-**Links.** A pull request links the active tasks its branch, title or body names, and
+**Links.** A pull request links the active tasks its head branch or title names, and
 refreshes those already linked to it, with the fields a delivery writes (`itemMetadata` and
 `writeLink` in `github/linkEvents.ts`). A pull request some link knows from a later update is
 skipped. A link a member removed comes back while the pull request still names the task, as it

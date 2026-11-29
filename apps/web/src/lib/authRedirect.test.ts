@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { authRedirectSearchSchema, authReturnTo } from './authRedirect';
+import { authRedirectSearchSchema, authReturnTo, opensForAnyAccount } from './authRedirect';
 
 describe('authRedirectSearchSchema', () => {
   it.each([
@@ -36,4 +36,12 @@ it('retains capture fragments without replacing a destination’s own fragment',
   );
   expect(authReturnTo('/?note=one#details', '#other')).toBe('/?note=one#details');
   expect(authReturnTo(undefined, '#unrelated')).toBe('/');
+});
+
+it('lets any account open a consent request, and no other destination', () => {
+  expect(opensForAnyAccount('/oauth/consent?requestId=one')).toBe(true);
+  expect(opensForAnyAccount('/oauth/consent')).toBe(true);
+  expect(opensForAnyAccount('/oauth/consentual')).toBe(false);
+  expect(opensForAnyAccount('/w/one?next=/oauth/consent')).toBe(false);
+  expect(opensForAnyAccount(undefined)).toBe(false);
 });

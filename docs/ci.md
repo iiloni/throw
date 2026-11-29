@@ -115,11 +115,11 @@ trigger CI. Ordinary PR work does not require inventing new labels or adding unr
 labels such as `duplicate`, `invalid` or `wontfix`.
 
 1. Work on a branch and open a draft PR targeting `main`. Push iterations while reviewing
-   functionality and design. Use targeted local E2E for affected specs or cases, with
-   `--workers=1` to reduce contention across worktrees:
+   functionality and design. Use targeted local E2E for affected specs or cases with the host-scaled
+   worker count:
 
    ```bash
-   ./scripts/dev.sh e2e e2e/projects.spec.ts --grep 'create' --workers=1
+   ./scripts/dev.sh e2e e2e/projects.spec.ts --grep 'create'
    ```
 
    Leave `merge on pass` absent. For sweeping changes that benefit from broad regression
@@ -201,7 +201,7 @@ test queue:
 
 ```bash
 pnpm exec playwright install firefox
-E2E_FIREFOX=1 ./scripts/dev.sh e2e e2e/projects.spec.ts --project=firefox --workers=1
+E2E_FIREFOX=1 ./scripts/dev.sh e2e e2e/projects.spec.ts --project=firefox
 ```
 
 The environment variable makes the project available; `--project=firefox` selects it

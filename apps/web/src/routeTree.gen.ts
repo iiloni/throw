@@ -14,6 +14,7 @@ import { Route as LoginRouteImport } from './routes/login'
 import { Route as SetupRouteImport } from './routes/setup'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppSettingsRouteImport } from './routes/_app/settings'
+import { Route as OauthConsentRouteImport } from './routes/oauth.consent'
 import { Route as PrototypeBoardRouteImport } from './routes/prototype.board'
 import { Route as PrototypeTagsRouteImport } from './routes/prototype.tags'
 import { Route as AppSettingsIndexRouteImport } from './routes/_app/settings/index'
@@ -58,6 +59,11 @@ const AppSettingsRoute = AppSettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
   getParentRoute: () => AppRoute,
+} as any)
+const OauthConsentRoute = OauthConsentRouteImport.update({
+  id: '/oauth/consent',
+  path: '/oauth/consent',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const PrototypeBoardRoute = PrototypeBoardRouteImport.update({
   id: '/prototype/board',
@@ -168,6 +174,7 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/setup': typeof SetupRoute
   '/settings': typeof AppSettingsRouteWithChildren
+  '/oauth/consent': typeof OauthConsentRoute
   '/prototype/board': typeof PrototypeBoardRoute
   '/prototype/tags': typeof PrototypeTagsRoute
   '/settings/account': typeof AppSettingsAccountRoute
@@ -192,6 +199,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/setup': typeof SetupRoute
+  '/oauth/consent': typeof OauthConsentRoute
   '/prototype/board': typeof PrototypeBoardRoute
   '/prototype/tags': typeof PrototypeTagsRoute
   '/': typeof AppIndexRoute
@@ -219,6 +227,7 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/setup': typeof SetupRoute
   '/_app/settings': typeof AppSettingsRouteWithChildren
+  '/oauth/consent': typeof OauthConsentRoute
   '/prototype/board': typeof PrototypeBoardRoute
   '/prototype/tags': typeof PrototypeTagsRoute
   '/_app/': typeof AppIndexRoute
@@ -248,6 +257,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/setup'
     | '/settings'
+    | '/oauth/consent'
     | '/prototype/board'
     | '/prototype/tags'
     | '/settings/account'
@@ -272,6 +282,7 @@ export interface FileRouteTypes {
   to:
     | '/login'
     | '/setup'
+    | '/oauth/consent'
     | '/prototype/board'
     | '/prototype/tags'
     | '/'
@@ -298,6 +309,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/setup'
     | '/_app/settings'
+    | '/oauth/consent'
     | '/prototype/board'
     | '/prototype/tags'
     | '/_app/'
@@ -325,6 +337,7 @@ export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
   LoginRoute: typeof LoginRoute
   SetupRoute: typeof SetupRoute
+  OauthConsentRoute: typeof OauthConsentRoute
   PrototypeBoardRoute: typeof PrototypeBoardRoute
   PrototypeTagsRoute: typeof PrototypeTagsRoute
 }
@@ -365,6 +378,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/settings'
       preLoaderRoute: typeof AppSettingsRouteImport
       parentRoute: typeof AppRoute
+    }
+    '/oauth/consent': {
+      id: '/oauth/consent'
+      path: '/oauth/consent'
+      fullPath: '/oauth/consent'
+      preLoaderRoute: typeof OauthConsentRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/prototype/board': {
       id: '/prototype/board'
@@ -581,6 +601,7 @@ const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
   LoginRoute: LoginRoute,
   SetupRoute: SetupRoute,
+  OauthConsentRoute: OauthConsentRoute,
   PrototypeBoardRoute: PrototypeBoardRoute,
   PrototypeTagsRoute: PrototypeTagsRoute,
 }

@@ -20,7 +20,6 @@ import { loadStatusRules, moveForRule, statusTrigger } from './statusRules';
 const item = z.object({
   number: z.int().positive().max(2147483647),
   title: z.string(),
-  body: z.string().nullish(),
   state: z.enum(['open', 'closed']),
   updated_at: z.iso.datetime(),
 });
@@ -131,7 +130,7 @@ export const handleItem: GithubEventHandler = async (tx, { connection, event, pa
     .from(projects)
     .where(eq(projects.id, projectId));
   if (!project) return ignored('Project removed');
-  const numbers = taskNumbers(project.key, [pull?.head.ref, data.title, data.body].join(' '));
+  const numbers = taskNumbers(project.key, [pull?.head.ref, data.title].join(' '));
   const matching = and(
     eq(links.projectId, projectId),
     eq(links.kind, kind),
@@ -211,13 +210,13 @@ export const handleItem: GithubEventHandler = async (tx, { connection, event, pa
 const push = z.object({
   after: z.string(),
   ref: z.string().startsWith('refs/heads/'),
-  commits: z.array(z.object({ message: z.string() })),
 });
 /** A push names no PR. Its tip and branch can identify an already linked open PR. */
 export const handlePush: GithubEventHandler = async (tx, { connection, payload }) => {
   const data = push.safeParse(payload).data;
   if (!data) return ignored('Missing push metadata');
   const repo = connection.repository.toLowerCase();
+  const branch = data.ref.slice('refs/heads/'.length);
   const known = await tx
     .selectDistinctOn([links.number])
     .from(links)
@@ -228,7 +227,7 @@ export const handlePush: GithubEventHandler = async (tx, { connection, payload }
         eq(links.kind, 'pr'),
         inArray(links.state, ['draft', 'open']),
         eq(links.headSha, data.after),
-        eq(links.branch, data.ref.slice('refs/heads/'.length)),
+        eq(links.branch, branch),
       ),
     );
   if (!known.length) return ignored('No linked pull request has this branch and tip');
@@ -237,10 +236,8 @@ export const handlePush: GithubEventHandler = async (tx, { connection, payload }
     .from(projects)
     .where(eq(projects.id, connection.projectId));
   if (!project) return ignored('Project removed');
-  const numbers = taskNumbers(
-    project.key,
-    [data.ref, ...data.commits.map((c) => c.message)].join(' '),
-  );
+  const numbers = taskNumbers(project.key, branch);
+  if (!numbers.length) return ignored('Branch names no tasks in this project');
   const mentioned = await tx
     .select(taskFields)
     .from(tasks)

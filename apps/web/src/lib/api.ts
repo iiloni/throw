@@ -10,6 +10,7 @@ import type {
   CreateTaskRelation,
   CreateWebhook,
   CreateWorkspace,
+  OauthApproval,
   ReleasesResponse,
   TagWriteResponse,
   TxidResponse,
@@ -32,6 +33,9 @@ import {
   githubReleaseWriteSchema,
   type linkGithubRequestSchema,
   mcpTokensResponseSchema,
+  oauthCallbackSchema,
+  oauthConsentSchema,
+  oauthGrantsSchema,
   releaseBindingResponseSchema,
   txidResponseSchema,
   webhookResponseSchema,
@@ -125,6 +129,32 @@ export const api = {
     }).then(createMcpTokenResponseSchema.parse),
   revokeMcpToken: (id: string) =>
     apiResponse(`/mcp-tokens/${id}`, {
+      method: 'DELETE',
+      signal: AbortSignal.timeout(20_000),
+    }),
+  // The request is bound to this browser by a cookie on its own path (ADR 0014), which a
+  // same-origin request carries beside the account's token.
+  oauthRequest: (id: string, signal?: AbortSignal) =>
+    request<unknown>(`/mcp-oauth/requests/${id}`, { cache: 'no-store', signal }).then(
+      oauthConsentSchema.parse,
+    ),
+  approveOauthRequest: (id: string, body: OauthApproval) =>
+    request<unknown>(`/mcp-oauth/requests/${id}/approve`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    }).then(oauthCallbackSchema.parse),
+  denyOauthRequest: (id: string) =>
+    request<unknown>(`/mcp-oauth/requests/${id}/deny`, {
+      method: 'POST',
+      signal: AbortSignal.timeout(20_000),
+    }).then(oauthCallbackSchema.parse),
+  oauthGrants: (signal?: AbortSignal) =>
+    request<unknown>('/mcp-oauth/grants', { cache: 'no-store', signal }).then(
+      oauthGrantsSchema.parse,
+    ),
+  revokeOauthGrant: (id: string) =>
+    apiResponse(`/mcp-oauth/grants/${id}`, {
       method: 'DELETE',
       signal: AbortSignal.timeout(20_000),
     }),
