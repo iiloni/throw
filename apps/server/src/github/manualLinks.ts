@@ -40,9 +40,10 @@ export async function addGithubLink(
         .from(tasks)
         .innerJoin(projects, eq(tasks.projectId, projects.id))
         .where(and(visible(tx, actor, taskId), activeTask(tx)));
-    const [found] = await find();
+    // The project, the connection and then the task, as a delivery takes them. Purging a project
+    // holds it before reaching the others.
+    const [found] = await find().for('share', { of: projects });
     if (!found) throw new LinkError('Task not found', 404);
-    // The connection before the task, as a delivery takes them.
     const [connection] = await tx
       .select({
         id: githubConnections.id,

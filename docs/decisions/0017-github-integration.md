@@ -247,8 +247,8 @@ Deliveries for one connection already take turns on its row, which the receiver 
 `handleItem` locks the task rows it reads `NO KEY UPDATE` too, with their parents while any rule
 is on, in id order, so a rule's move
 and a device's write to the same task take turns; push deliveries, which never move a task,
-keep `SHARE`. A manual link takes the connection before its
-task, as a delivery does. A rule re-reads a subtask's parent under `KEY SHARE` and leaves the subtask
+keep `SHARE`. A manual link takes the project, the
+connection and then its task, as a delivery does. A rule re-reads a subtask's parent under `KEY SHARE` and leaves the subtask
 alone if the parent was trashed meanwhile. Deleting a status locks the project, which the
 delivery holds `SHARE` first, so a delete and a delivery also take turns, as do a delete and
 a rules update, which takes the project's `SHARE` before the connection.

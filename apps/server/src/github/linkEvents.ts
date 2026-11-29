@@ -231,14 +231,13 @@ export const handleItem: GithubEventHandler = async (tx, { connection, event, pa
     );
     if (completion) completions.set(parentId, completion);
   }
-  for (const { task, link, move } of changed) {
-    const completion = completions.get(task.taskId);
-    completions.delete(task.taskId);
-    await recordGithubChange(tx, task, { link, move: move ?? completion });
-  }
+  // A completed parent is recorded after the subtasks that completed it.
+  for (const { task, link, move } of changed)
+    if (!completions.has(task.taskId)) await recordGithubChange(tx, task, { link, move });
   for (const { task, ...move } of completions.values()) {
     const { id: taskId, ...rest } = task;
-    await recordGithubChange(tx, { taskId, ...rest, key: project.key }, { move });
+    const link = changed.find((change) => change.task.taskId === taskId)?.link;
+    await recordGithubChange(tx, { taskId, ...rest, key: project.key }, { link, move });
   }
   return { status: 'ok' };
 };

@@ -139,7 +139,7 @@ parent (`apps/server/src/lib/parentAutoComplete.ts`). This holds for devices, MC
 rules alike. It applies when:
 
 - the parent is in a backlog or active status and not in the trash itself;
-- every subtask not in the trash is in a done or cancelled status;
+- every subtask whose own `deletedAt` is empty is in a done or cancelled status;
 - at least one of those is done.
 
 Only an open subtask leaving the parent's open work completes it. Moving a finished subtask

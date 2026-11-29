@@ -213,8 +213,8 @@ A subtask is a full task: it has its own status, identifier, priority, size, tag
 history. Subtasks are one level deep, and always in their parent's project.
 
 A parent shows its subtasks' progress as a count, and completes with them: when its last open
-subtask is closed, trashed or moved out of it, an open parent moves to its project's default
-done status. At least one of the subtasks left must be done, so cancelling or trashing them all
+subtask is closed, trashed, purged or moved out of it, an open parent moves to its project's
+default done status. At least one of the subtasks left must be done, so cancelling or trashing them all
 leaves the parent open. Nothing else about them is shared, and completion only goes this way:
 closing a parent leaves its subtasks as they are, adding or reopening a subtask does not reopen
 its parent, and a parent someone reopened stays open until new work under it finishes.

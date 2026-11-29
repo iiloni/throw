@@ -91,8 +91,9 @@ change share one history entry and one webhook (`recordGithubChange` in `github/
 The app reads and saves them through `statusRules` on the connection (`saveGithubStatusRules`),
 from the GitHub page's Status rules (`GithubConnection/StatusRules.tsx`): a status menu on
 desktop and the drawer's status grid (`StatusOptions`) on a phone.
-An open parent completes with its last open subtask (`apps/server/src/lib/parentAutoComplete.ts`,
-in the write's own transaction, for devices, MCP, purges and status rules). Task rows held
+An open parent completes when its last open subtask leaves and one not in the trash is done
+(`apps/server/src/lib/parentAutoComplete.ts`, in the write's own transaction, for devices, MCP,
+purges and status rules). Task rows held
 together are locked in id order (`lockTasksInOrder` in the server's `lib/taskWrites.ts`), before
 any webhook is queued.
 GitHub releases and task bindings sync as read-only collections (ADR 0017). Webhook binding

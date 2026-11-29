@@ -100,10 +100,16 @@ describe.skipIf(!testPostgres)('parent completion against Postgres', { timeout: 
     await sql`INSERT INTO webhooks (id, user_id, workspace_id, project_id, name, url, encrypted_secret, ignore_token_writes)
       VALUES (${uuidv7()}, ${owner.id}, ${workspaceId}, ${projectId}, 'Receiver', 'https://example.com', 'x', ${ignoreTokenWrites})`;
   }
-  /** The deliveries queued for the project's webhooks, in order. */
+  /** The tasks whose changes the log holds, in the order they were recorded. */
+  const recorded = async () =>
+    (
+      await sql`SELECT task_id FROM task_activity
+        WHERE project_id = ${projectId} AND kind = 'updated' ORDER BY txid, feed_order`
+    ).map(({ task_id }) => task_id as string);
+  /** The deliveries queued for the project's webhooks, in no particular order. */
   async function deliveries() {
     const rows = await sql`SELECT d.payload FROM webhook_deliveries d
-      JOIN webhooks w ON w.id = d.webhook_id WHERE w.project_id = ${projectId} ORDER BY d.id`;
+      JOIN webhooks w ON w.id = d.webhook_id WHERE w.project_id = ${projectId}`;
     return rows.map(({ payload }) => payload);
   }
   const statusItem = (previous: string, requested: string) => ({
@@ -208,8 +214,9 @@ describe.skipIf(!testPostgres)('parent completion against Postgres', { timeout: 
       WHERE task_id IN (${parent}, ${children[1]!}) AND kind = 'updated'`;
     expect(txids).toHaveLength(1);
     const sent = await deliveries();
-    expect(sent.map(({ taskId }) => taskId)).toEqual([children[0], children[1], parent]);
-    expect(sent[2]).toMatchObject({
+    expect(sent.map(({ taskId }) => taskId).sort()).toEqual([...children, parent].sort());
+    expect(await recorded()).toEqual([children[0], children[1], parent]);
+    expect(sent.find(({ taskId }) => taskId === parent)).toMatchObject({
       event: 'task.updated',
       taskKey: 'THR-1',
       actor: { kind: 'user' },
@@ -264,7 +271,7 @@ describe.skipIf(!testPostgres)('parent completion against Postgres', { timeout: 
     await receiver();
     await trash(rest.children[1]!);
     expect(await statusOf(rest.parent)).toBe(done);
-    expect((await deliveries()).map(({ kind }) => kind)).toEqual(['trashed', 'updated']);
+    expect((await deliveries()).map(({ kind }) => kind).sort()).toEqual(['trashed', 'updated']);
 
     const skipped = await family(active, active);
     await trash(skipped.children[0]!);
@@ -429,8 +436,8 @@ describe.skipIf(!testPostgres)('parent completion against Postgres', { timeout: 
       { user_id: null, via_token_name: 'GitHub', changes: [statusItem(active, done)] },
     ]);
     const sent = await deliveries();
-    expect(sent.map(({ taskKey }) => taskKey)).toEqual(['THR-2', 'THR-1']);
-    expect(sent[1]).toMatchObject({
+    expect(sent.map(({ taskKey }) => taskKey).sort()).toEqual(['THR-1', 'THR-2']);
+    expect(sent.find(({ taskKey }) => taskKey === 'THR-1')).toMatchObject({
       actor: { kind: 'token', viaTokenName: 'GitHub', integration: 'github' },
       changedFields: ['statusId'],
       statusTo: { id: done },
@@ -456,6 +463,21 @@ describe.skipIf(!testPostgres)('parent completion against Postgres', { timeout: 
     expect(entries[0]!.changes).toMatchObject([
       { field: 'relations' },
       { field: 'statusId', requested: released },
+    ]);
+  });
+
+  it('records a parent it links and completes once, after the subtask', async () => {
+    const { parent, children } = await family(active);
+    const deliver = await connect({ prMerged: done });
+    // The parent's other pull request is open, so its own rule does not fire.
+    await ok(await deliver('feat: parent (THR-1)', 1, false));
+    const before = (await recorded()).length;
+    await ok(await deliver('feat: all (THR-1, THR-2)', 2, true));
+    expect(await statusOf(parent)).toBe(done);
+    expect((await recorded()).slice(before)).toEqual([children[0], parent]);
+    expect((await log(parent)).at(-1)!.changes).toMatchObject([
+      { field: 'relations' },
+      { field: 'statusId', requested: done },
     ]);
   });
 
