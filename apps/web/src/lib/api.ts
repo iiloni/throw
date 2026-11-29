@@ -49,6 +49,7 @@ import { getAuthToken } from './auth';
 import {
   compatibleFetch,
   ensureGithubReleasesSupport,
+  ensureInstructionsSupport,
   ensureStatusColorSupport,
   ensureTaskSizeSupport,
 } from './compatibility';
@@ -275,12 +276,22 @@ export const api = {
   createWorkspace: (body: CreateWorkspace) =>
     request<TxidResponse>('/workspaces', { method: 'POST', body: JSON.stringify(body) }),
   updateWorkspace: (id: string, body: UpdateWorkspace) =>
-    request<TxidResponse>(`/workspaces/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+    writeWithCapability<TxidResponse>(
+      `/workspaces/${id}`,
+      'PATCH',
+      body,
+      body.instructions !== undefined ? ensureInstructionsSupport : undefined,
+    ),
   deleteWorkspace: (id: string) => request<TxidResponse>(`/workspaces/${id}`, { method: 'DELETE' }),
   createProject: (body: CreateProject) =>
     request<TxidResponse>('/projects', { method: 'POST', body: JSON.stringify(body) }),
   updateProject: (id: string, body: UpdateProject) =>
-    request<TxidResponse>(`/projects/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+    writeWithCapability<TxidResponse>(
+      `/projects/${id}`,
+      'PATCH',
+      body,
+      body.instructions !== undefined ? ensureInstructionsSupport : undefined,
+    ),
   purgeProject: (id: string) => request<TxidResponse>(`/projects/${id}`, { method: 'DELETE' }),
   createStatus: (body: CreateStatus) =>
     writeWithCapability<TxidResponse>(

@@ -1,5 +1,6 @@
 import { linkOptions, useRouterState } from '@tanstack/react-router';
-import type { Project } from '@throw/shared';
+import type { Project, Workspace } from '@throw/shared';
+import { Layers } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { ProjectIcon } from '@/components/ProjectIcon/ProjectIcon';
 import {
@@ -17,6 +18,7 @@ import {
   settingsGroupsFor,
   settingsPageFor,
   useAdminAccess,
+  workspaceSettingsPage,
 } from '@/lib/settings';
 import { useWebhookSettings, WebhookSettingsContext } from '@/lib/webhookSettings';
 
@@ -25,11 +27,20 @@ const listed = (status: string, open: boolean) =>
   status !== 'unavailable' && (status !== 'loading' || open);
 
 /**
- * The unified Settings hub around both `/settings/*` and `/w/:ws/p/:proj/settings` (and `/trash`).
+ * The unified Settings hub around `/settings/*`, `/w/:ws/settings` and `/w/:ws/p/:proj/settings`
+ * (and `/trash`).
  * Mounted once at the shell boundary so switching between project, user and admin pages keeps the
  * sidebar, its sliding selection indicator and API availability probes intact.
  */
-export function SettingsHub({ project, children }: { project?: Project; children: ReactNode }) {
+export function SettingsHub({
+  workspace,
+  project,
+  children,
+}: {
+  workspace?: Workspace;
+  project?: Project;
+  children: ReactNode;
+}) {
   const match = useRouterState({ select: (state) => state.matches.at(-1) });
   const pathname = match?.pathname ?? '';
   const routeId = match?.routeId;
@@ -82,6 +93,16 @@ export function SettingsHub({ project, children }: { project?: Project; children
           },
         ]
       : []),
+    ...(workspace
+      ? [
+          {
+            key: `workspace:${workspace.id}`,
+            label: workspace.name,
+            badge: <Layers aria-hidden className="size-4 shrink-0" />,
+            pages: [workspaceSettingsPage(workspace)],
+          },
+        ]
+      : []),
     ...settingsGroupsFor(admin, {
       '/settings/mcp': showMcp,
       '/settings/webhooks': showWebhooks,
@@ -95,6 +116,8 @@ export function SettingsHub({ project, children }: { project?: Project; children
   } else if (projectSection && project) {
     const key = projectSettingsPageKey(project.id, projectSection);
     current = projectPages.find((page) => page.key === key) ?? null;
+  } else if (routeId === '/_app/w/$workspaceId/settings' && workspace) {
+    current = workspaceSettingsPage(workspace);
   } else if (!appHidden) {
     current = appPage;
   }

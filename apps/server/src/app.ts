@@ -115,6 +115,7 @@ export function createApp() {
       githubReleases: true,
       adminUsers: true,
       mcpOauth: true,
+      workflowInstructions: true,
     });
   });
 

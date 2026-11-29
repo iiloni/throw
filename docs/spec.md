@@ -76,7 +76,8 @@ integrations.
   creating, editing and reordering projects, statuses and tags. The account holder grants access
   to one workspace through a named token or OAuth consent and can revoke either credential. Agent writes sync to the board. Task
   changes show their source in the task's history or comments. Agents can follow workspace
-  changes with a cursor-based feed.
+  changes with a cursor-based feed. A workspace and each project can hold workflow instructions
+  that agents read on connecting and cannot change.
 - Outbound webhooks that wake an external agent when a workspace or project changes. Each
   sends a small signed notice and the agent reads the change from the MCP feed. A user
   creates them in Settings; they run no rules and change nothing in Throw.
@@ -991,8 +992,12 @@ tooltips, the list and the keys themselves.
 - `/w/:workspaceId/trash` lists trashed projects and independently trashed tasks across the
   workspace. The workspace switcher menu opens it on both desktop and phone. Each trash offers
   restore, confirmed permanent removal and confirmed emptying of that scope.
+- `/w/:workspaceId/settings` is the workspace's page in Settings: its name and its AI workflow
+  instructions. The workspace switcher menu opens it on both layouts. Project settings' General
+  page holds the project's own instructions, which add to the workspace's.
 - `/settings` redirects to `/settings/general`. Settings is one hub with the active or
-  remembered project's pages (when the workspace has a project), Catch's User pages — General
+  remembered project's pages (when the workspace has a project), the workspace's page, Catch's
+  User pages — General
   (theme, the app icon on dev and preview builds, and board), Account (name, password, the
   server on Android, signing out), [Keyboard shortcuts](#keyboard-shortcuts) at
   `/settings/shortcuts`, MCP access (connected apps and tokens) at `/settings/mcp`, Webhooks at

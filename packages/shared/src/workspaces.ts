@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { instructionsSchema } from './instructions';
 import { positionSchema } from './position';
 
 /** The workspace every account starts with. */
@@ -13,14 +14,16 @@ export const workspaceSchema = z.object({
   id: z.uuid(),
   name: z.string().trim().min(1).max(60),
   position: positionSchema,
+  /** For connected agents. Absent on rows from a server without them. */
+  instructions: instructionsSchema.optional(),
 });
 export type Workspace = z.infer<typeof workspaceSchema>;
 
-export const createWorkspaceSchema = workspaceSchema;
+export const createWorkspaceSchema = workspaceSchema.omit({ instructions: true });
 export type CreateWorkspace = z.infer<typeof createWorkspaceSchema>;
 
 export const updateWorkspaceSchema = workspaceSchema
-  .pick({ name: true, position: true })
+  .pick({ name: true, position: true, instructions: true })
   .partial()
   .strict();
 export type UpdateWorkspace = z.infer<typeof updateWorkspaceSchema>;

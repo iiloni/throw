@@ -35,6 +35,9 @@ field uses `taskSize: true` so a new app can keep using an older server and send
 changes once the server supports them. Status colors use `statusColor: true`: older servers
 can still sync uncolored statuses and accept ordinary status edits. The new client hides
 the color picker while the capability is absent and keeps any queued color writes for retry.
+Workflow instructions use `workflowInstructions: true` the same way: rows from an older server
+have no `instructions`, the new client hides the field and keeps queued instruction writes, and
+an older client ignores the column and leaves it alone when it edits other fields.
 
 ## Consequences
 

@@ -140,6 +140,8 @@ export const workspaces = pgTable('workspaces', {
   name: text().notNull(),
   /** Fractional index among the workspaces (see `positionBetween`). */
   position: text().notNull(),
+  /** Workflow instructions for agents, read over MCP (ADR 0014). */
+  instructions: text(),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });
@@ -247,6 +249,8 @@ export const projects = pgTable(
     taskCounter: integer().notNull().default(0),
     /** The five ranks' names, in rank order. An empty name shows the default. */
     priorityNames: jsonb().$type<PriorityNames>().notNull().default(sql`'["","","","",""]'::jsonb`),
+    /** Workflow instructions for agents, in addition to the workspace's. */
+    instructions: text(),
     /** Set while the project is in the trash. */
     deletedAt: timestamp({ withTimezone: true }),
     createdAt: createdAt(),

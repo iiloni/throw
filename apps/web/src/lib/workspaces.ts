@@ -18,6 +18,14 @@ export function createWorkspace(name: string) {
 }
 
 export function renameWorkspace(id: string, name: string) {
+  if (!workspacesCollection.has(id)) return;
   const changes = updateWorkspaceSchema.parse({ name });
+  write(() => workspacesCollection.update(id, (workspace) => Object.assign(workspace, changes)));
+}
+
+/** Sets what connected agents read about working here. Empty text clears it. */
+export function setWorkspaceInstructions(id: string, text: string) {
+  if (!workspacesCollection.has(id)) return;
+  const changes = updateWorkspaceSchema.parse({ instructions: text });
   write(() => workspacesCollection.update(id, (workspace) => Object.assign(workspace, changes)));
 }

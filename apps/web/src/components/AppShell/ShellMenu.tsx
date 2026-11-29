@@ -111,6 +111,12 @@ export function ShellMenu({
               </MenuItem>
             )}
             {shell.workspace && (
+              <MenuItem onSelect={shell.goWorkspaceSettings}>
+                <Settings aria-hidden className="size-4" />
+                Workspace settings
+              </MenuItem>
+            )}
+            {shell.workspace && (
               <MenuItem onSelect={() => shell.goTrash()}>
                 <Trash2 aria-hidden className="size-4" />
                 Workspace trash

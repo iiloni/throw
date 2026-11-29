@@ -29,6 +29,18 @@ describe('pageTransition', () => {
     expect(pageTransition(graph, at('/w/a/p/two', { view: 'graph' }), true)).toEqual(['fade']);
   });
 
+  it('places workspace settings between a project’s and the app’s', () => {
+    const settings = at('/w/a/settings');
+    expect(pageTransition(board, settings, true)).toEqual(['forward']);
+    expect(pageTransition(at('/w/a/p/one/settings'), settings, false)).toEqual([
+      'forward',
+      'docked',
+    ]);
+    expect(pageTransition(at('/settings/general'), settings, false)).toEqual(['back', 'docked']);
+    expect(pageTransition(at('/w/a/p/one/settings'), settings, true)).toEqual(['inner']);
+    expect(pageTransition(settings, at('/settings/mcp'), true)).toEqual(['inner']);
+  });
+
   it('changes redirects and first loads in place', () => {
     expect(pageTransition(undefined, board, true)).toBe(false);
     expect(pageTransition(at('/'), at('/w/a'), true)).toBe(false);

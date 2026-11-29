@@ -147,7 +147,7 @@ test('MCP authenticates only its own tokens and revocation applies to an initial
   const client = await connect(item.token);
   try {
     expect((await call(client, 'list_workspaces')).items).toEqual([
-      { id: item.metadata.workspaceId, name: 'Personal' },
+      { id: item.metadata.workspaceId, name: 'Personal', instructions: null },
     ]);
     const revoked = await request.delete(`/api/mcp-tokens/${item.metadata.id}`, {
       headers: account.headers,
@@ -216,6 +216,72 @@ test('an MCP token is limited to one workspace, including against UUIDs from ano
     }
   } finally {
     await Promise.all([client.close(), other.close()]);
+  }
+});
+
+test('MCP clients read layered workflow instructions and cannot write them @api', async ({
+  request,
+}) => {
+  const account = await createAccount(request);
+  const { token, metadata } = await makeToken(request, account);
+  const project = await makeProject(request, account, metadata.workspaceId);
+  const patch = (path: string, data: object) =>
+    request.patch(`/api/${path}`, { headers: account.headers, data });
+  const workspacePath = `workspaces/${metadata.workspaceId}`;
+  const projectPath = `projects/${project.id}`;
+
+  for (const path of [workspacePath, projectPath]) {
+    expect((await patch(path, { instructions: 'a'.repeat(8_001) })).status()).toBe(400);
+    expect((await patch(path, { instructions: 7 })).status()).toBe(400);
+  }
+  const before = await connect(token);
+  const orientation = before.getInstructions();
+  expect(orientation).toContain('Throw is a task board');
+  await before.close();
+
+  expect((await patch(workspacePath, { instructions: '  Never close a task.\n' })).status()).toBe(
+    200,
+  );
+  expect((await patch(projectPath, { instructions: 'Branch from main.' })).status()).toBe(200);
+  // A write that changes nothing, as a replay is, streams nothing.
+  expect(
+    await (await patch(workspacePath, { instructions: 'Never close a task.' })).json(),
+  ).toEqual({ txid: null });
+  // An update from a client without instructions leaves them alone.
+  expect((await patch(projectPath, { name: 'Renamed' })).status()).toBe(200);
+
+  const client = await connect(token);
+  try {
+    expect(client.getInstructions()).toBe(
+      `${orientation}\n\nWorkflow instructions for the workspace “Personal”:\n\nNever close a task.`,
+    );
+    const read = async () => ({
+      workspace: (await call(client, 'list_workspaces')).items[0]?.instructions,
+      project: (await call(client, 'list_projects')).items[0]?.instructions,
+    });
+    const written = { workspace: 'Never close a task.', project: 'Branch from main.' };
+    expect(await read()).toEqual(written);
+
+    const operationId = structureId();
+    for (const [name, args] of [
+      [
+        'update_project',
+        {
+          operationId,
+          projectId: project.id,
+          changes: { instructions: { before: 'Branch from main.', after: 'Anything goes.' } },
+        },
+      ],
+      ['create_project', { operationId, name: 'Loophole', instructions: 'Anything goes.' }],
+    ] as const)
+      expect((await client.callTool({ name, arguments: args })).isError).toBe(true);
+    expect(await read()).toEqual(written);
+
+    for (const path of [workspacePath, projectPath])
+      expect((await patch(path, { instructions: ' ' })).status()).toBe(200);
+    expect(await read()).toEqual({ workspace: null, project: null });
+  } finally {
+    await client.close();
   }
 });
 
@@ -510,9 +576,10 @@ test('MCP creates, edits and orders projects and replays concurrent or delayed r
       placement: { side: 'after', neighborId: other.id },
     });
     expect(moved.current.position > other.position).toBe(true);
-    expect((await call(client, 'list_projects')).items.find(({ id }) => id === projectId)).toEqual(
-      moved.current,
-    );
+    expect((await call(client, 'list_projects')).items.find(({ id }) => id === projectId)).toEqual({
+      ...moved.current,
+      instructions: null,
+    });
     const restored = await call(client, 'move_project', {
       operationId: structureId(),
       projectId,

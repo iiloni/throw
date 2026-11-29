@@ -29,6 +29,12 @@ starting point and can change without a new decision.
 - All times come from the server's clock. No write carries a device time.
 - A create is safe to replay: one whose id the user already has answers `{ txid: null }`.
 
+## Workspace
+
+| Field | Who sets it | Notes |
+| --- | --- | --- |
+| `instructions` | Client | Workflow instructions for agents, in Markdown or plain text ([ADR 0014](decisions/0014-mcp-server.md#workflow-instructions)). Nullable, trimmed, at most 8,000 characters. Empty text is stored as null. |
+
 ## Project
 
 Additions to the existing `projects` table.
@@ -38,6 +44,7 @@ Additions to the existing `projects` table.
 | `key` | Server | The prefix of task identifiers. Empty on the device until the project syncs. |
 | Task counter | Server | The last number handed out. Not synced to clients. |
 | Priority names | Client | Five optional names, one per rank. An empty name shows the default: Critical, High, Default, Low, Very Low. |
+| `instructions` | Client | The same for one project, read after its workspace's and adding to them. Same rules. Not recorded in the structure log. |
 | `deletedAt` | Server | Set while the project is in the trash. |
 
 **Key.** The create request carries a proposed key. The server stores it, or when another

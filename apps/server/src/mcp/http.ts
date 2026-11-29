@@ -1,7 +1,9 @@
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
+import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 import type { Context, MiddlewareHandler } from 'hono';
 import { verifyMcpToken } from '../lib/mcpTokens';
 import { allowed, publicUrl, requestLimiter } from './boundary';
+import { initializeInstructions } from './instructions';
 import { throwMcpServer } from './server';
 
 export function mcpEndpoint(
@@ -71,7 +73,10 @@ export function mcpEndpoint(
         return;
       }
 
-      const server = throwMcpServer(actor);
+      const server = throwMcpServer(
+        actor,
+        isInitializeRequest(message) ? await initializeInstructions(actor) : undefined,
+      );
       const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
       try {
         await server.connect(transport);

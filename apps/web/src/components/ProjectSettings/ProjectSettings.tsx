@@ -1,3 +1,4 @@
+import { Link } from '@tanstack/react-router';
 import { DEFAULT_PRIORITY_NAMES, EMPTY_PRIORITY_NAMES, type Project } from '@throw/shared';
 import { Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -11,6 +12,7 @@ import { SettingsSection } from '@/components/SettingsSection/SettingsSection';
 import { TagManager } from '@/components/TagManager/TagManager';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { WorkflowInstructions } from '@/components/WorkflowInstructions/WorkflowInstructions';
 import { useLocalRowsReady, useProjects, useStatuses, useTasks } from '@/lib/collections';
 import { haptics } from '@/lib/haptics';
 import { useLaunchScreenReady } from '@/lib/launchScreen';
@@ -19,6 +21,7 @@ import {
   changeProjectKey,
   restoreProject,
   setPriorityNames,
+  setProjectInstructions,
   trashProject,
   updateProject,
 } from '@/lib/projects';
@@ -58,6 +61,25 @@ export function ProjectSettings({
         <div className="flex flex-col gap-6">
           <ProjectAppearance project={project} />
           <ProjectKey project={project} />
+          <WorkflowInstructions
+            value={project.instructions}
+            placeholder="What agents should know about this project only."
+            description={
+              <>
+                Added after the{' '}
+                <Link
+                  to="/w/$workspaceId/settings"
+                  params={{ workspaceId: project.workspaceId }}
+                  className="text-brand-link underline-offset-2 hover:underline"
+                >
+                  workspace’s instructions
+                </Link>
+                , so write only what is particular to this project. Agents connected over MCP read
+                both and cannot change them.
+              </>
+            }
+            onSave={(text) => setProjectInstructions(project.id, text)}
+          />
           <DeleteProject project={project} />
         </div>
       )}

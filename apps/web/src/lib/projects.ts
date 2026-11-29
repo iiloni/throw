@@ -94,6 +94,13 @@ export function changeProjectKey(id: string, key: string) {
   );
 }
 
+/** Sets what connected agents read about this project, after its workspace's. Empty text clears it. */
+export function setProjectInstructions(id: string, text: string) {
+  if (!projectsCollection.has(id)) return;
+  const changes = updateProjectSchema.parse({ instructions: text });
+  write(() => projectsCollection.update(id, (project) => Object.assign(project, changes)));
+}
+
 /** Names a priority rank in this project. An empty name restores the default. */
 export function renamePriority(id: string, rank: Priority, name: string) {
   const project = projectsCollection.get(id);

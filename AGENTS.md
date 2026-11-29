@@ -192,6 +192,13 @@ beside the open one on wide screens, and a dock page picker on phones
 forms use `ManagementSurface`, a page lent to the shell's drawer on phones and centred
 dialogs on desktop; project appearance is edited in place on project settings' General page.
 
+The workspace's page in that hub is `/w/:workspaceId/settings`
+(`components/WorkspaceSettings`). It and project settings' General page edit the layered AI
+workflow instructions (`components/WorkflowInstructions`, shown with the server's
+`workflowInstructions` capability). MCP sends the workspace's in `initialize`
+(`mcp/instructions.ts`) and `list_workspaces` and each project's in `list_projects`, and no
+tool writes them (ADR 0014).
+
 The board's interaction was worked out in a prototype on mock data: `/prototype/board`, in
 development builds only, with its components in `apps/web/src/components/Board`. It keeps
 mock data and shares the components and the drag engine (`Board/drag.ts`) with the real

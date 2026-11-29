@@ -62,7 +62,11 @@ function timelinePage<T extends { id: string; createdAt: string }>(rows: T[], li
 
 export async function listWorkspaces(actor: McpActor): Promise<McpOutput<'list_workspaces'>> {
   const items = await db
-    .select({ id: workspaces.id, name: workspaces.name })
+    .select({
+      id: workspaces.id,
+      name: workspaces.name,
+      instructions: workspaces.instructions,
+    })
     .from(workspaces)
     .where(inArray(workspaces.id, workspacesFor(actor)));
   return { items };
@@ -81,6 +85,7 @@ export async function listProjects(
       icon: projects.icon,
       position: projects.position,
       priorityNames: projects.priorityNames,
+      instructions: projects.instructions,
       trashed: sql<boolean>`${projects.deletedAt} IS NOT NULL`,
     })
     .from(projects)

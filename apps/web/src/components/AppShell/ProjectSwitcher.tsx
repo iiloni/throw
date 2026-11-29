@@ -265,6 +265,11 @@ export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () 
                         Rename workspace
                       </Row>
                     )}
+                    {workspace && (
+                      <Row icon={Settings} quiet onSelect={then(shell.goWorkspaceSettings)}>
+                        Workspace settings
+                      </Row>
+                    )}
                   </div>
                 </>
               )}

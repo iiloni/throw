@@ -53,6 +53,8 @@ export type ShellState = {
   goSettings: () => void;
   /** A project's settings, at `section` when given. */
   goProjectSettings: (project: Project, section?: SettingsSection) => void;
+  /** The open workspace's settings. */
+  goWorkspaceSettings: () => void;
   goTrash: (project?: Project) => void;
 };
 export const ShellContext = createContext<ShellState | null>(null);
