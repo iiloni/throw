@@ -97,6 +97,10 @@ The task pane leads its GitHub links with release pills (`TaskReleases`), or Mer
 while a merged pull request waits for a shipped release; both boards filter by Unreleased or a
 release through `BoardData.releases` (`boardReleases` in `lib/githubReleases.ts`, matching MCP's
 `unreleased`), which the prototype leaves out to hide the Release filter.
+`POST …/projects/:projectId/backfill` imports GitHub history from before the connection
+(`github/backfill.ts`, ADR 0017): links, releases and bindings, without status rules, history
+entries or outbound webhooks. `github/api.ts` reads GitHub within its limits and
+`github/releasePlan.ts` picks each task's earliest release.
 Descriptions and comments draw `#KEY-N` task references as links over their plain stored
 text, so Markdown and MCP keep `#KEY-N` (`lib/taskReferences.ts`; the server's
 `mcp/markdown.ts` leaves `#` unescaped before one). The app route's `TaskReferencesProvider` indexes
@@ -124,6 +128,10 @@ Task relations (blocks, duplicates, relates to) link tasks across a workspace's 
 actions in `lib/taskRelations.ts`, the pane's list, relation picker (opened inline from the
 Links tab / open side column or from the dock's More panel) and card blocked mark in
 `components/TaskRelations` (cards read `Board/blockers.ts`, which the prototype leaves empty).
+A parent card's subtask tab rolls up its open subtasks' blockers (`subtaskBlockers`): red while
+one waits on a task outside the parent, quiet while they only wait on each other. Each blocked
+subtask row has its own mark. Every mark spotlights its blockers on hover, or on a tablet hold
+(`Board/useBlockerHold.ts`), keeping the parent card lit as the spotlight's `owner`.
 The task pane shows comments, server history and (on narrow desktop panes and phones,
 moving to the ADR 0012 side column when wide) task links under `SegmentedTabs`.
 Touch screens swipe between them with `useTabSwipe`. Refused changes have a quiet task-only
@@ -201,6 +209,11 @@ board's own. `graphModel.ts` turns the board's data, relations and `TaskBlockers
 nodes and edges (states match the cards' blocked mark), `layout.ts` is the pure layered
 layout and `analysis.ts` the critical path, reachability and bottleneck counts, all unit
 tested. `viewport.ts` pans and zooms by motion values; the canvas fits itself until moved.
+
+Server admins manage every account and the signup invites at `/settings/admin/users`
+(ADR 0018): `components/UserManagement` (roles, password resets and deletion, each confirmed in a
+`ManagementSurface`) and `components/UserInvites`, through `lib/admin.ts`. The sign-in page reads
+an invite link's `#invite=` fragment, or a pasted link, and sends it in `X-Throw-Invite`.
 
 Several accounts can be signed in on one device (ADR 0016): `lib/auth.ts` keeps the list,
 the tab's account (`sessionStorage`) and the `/u/<n>` address prefix the router strips and

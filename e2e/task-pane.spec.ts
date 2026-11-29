@@ -88,6 +88,22 @@ async function closeTask(pane: Locator) {
   await expect(pane.page().locator('[data-task-screen]')).toHaveCount(0);
 }
 
+/**
+ * Waits for the server to store a description of the task. The sync stream can deliver the
+ * write long after that, so the caller gives its own read of the row time.
+ */
+async function descriptionSaved(page: Page, taskId: string) {
+  const response = await page.waitForResponse(
+    (response) =>
+      response.request().method() === 'PATCH' &&
+      response.url().endsWith(`/api/tasks/${taskId}`) &&
+      Boolean(response.request().postDataJSON().changes.description),
+    { timeout: APP_LOAD_TIMEOUT },
+  );
+  expect(response.status()).toBe(200);
+  expect(await response.json()).toMatchObject({ txid: expect.any(Number), refused: [] });
+}
+
 /** The pane's drawer on desktop; on a phone, the board drawer's dock (ADR 0009). */
 function controls(page: Page) {
   return page.getByRole('toolbar', { name: 'Task controls', exact: true });
@@ -198,17 +214,22 @@ test('task fields, actions, subtasks and task links work in the split pane and p
   await page.getByRole('radio', { name: 'Urgent', exact: true }).click();
   await editDescription(pane, 'Prepare the launch checklist.');
   expect((await taskRow(page, account))?.description).toBeNull();
+  const saved = descriptionSaved(page, account.taskId);
   await closeTask(pane);
+  await saved;
   await expect
-    .poll(async () => {
-      const row = await taskRow(page, account);
-      return [
-        row?.title,
-        row?.status_id,
-        row?.priority,
-        String(row?.description).includes('Prepare the launch checklist.'),
-      ];
-    })
+    .poll(
+      async () => {
+        const row = await taskRow(page, account);
+        return [
+          row?.title,
+          row?.status_id,
+          row?.priority,
+          String(row?.description).includes('Prepare the launch checklist.'),
+        ];
+      },
+      { timeout: APP_LOAD_TIMEOUT },
+    )
     .toEqual(['A plan ready to share', account.status('backlog'), '1', true]);
   if (isMobile) {
     await expect(backlog).toBeVisible();
@@ -405,10 +426,14 @@ test('a remote description preserves an active draft and requires review before 
     await expect(pane.getByRole('button', { name: 'Save description' })).toHaveCount(0);
     await pane.getByRole('button', { name: 'Review latest description' }).click();
     await expect(pane).toContainText('A description from the other device.');
+    const saved = descriptionSaved(page, account.taskId);
     await pane.getByRole('button', { name: 'Keep my version' }).click();
     await closeTask(pane);
+    await saved;
     await expect
-      .poll(async () => String((await taskRow(page, account))?.description))
+      .poll(async () => String((await taskRow(page, account))?.description), {
+        timeout: APP_LOAD_TIMEOUT,
+      })
       .toContain('My unsaved launch details.');
     await other.goto(`${account.path}&task=${account.taskId}`);
     await expect(otherPane).toContainText('My unsaved launch details.');
@@ -1019,7 +1044,19 @@ test('the unified tags panel makes a tag in either tab’s corner and assigns it
     return id;
   };
   const launch = await tag('Launch', null, 'red');
-  await tag('Press', launch, null);
+  const press = await tag('Press', launch, null);
+  // The app holds back synced tags while its own tag waits for the server, so a child still on
+  // its way would not be there to open.
+  await expect
+    .poll(
+      () =>
+        page.evaluate(async (id) => {
+          const { tagsCollection } = await import(/* @vite-ignore */ '/src/lib/collections.ts');
+          return tagsCollection.has(id);
+        }, press),
+      { timeout: APP_LOAD_TIMEOUT },
+    )
+    .toBe(true);
   // On a phone the picker is a page of the drawer and the form takes its place there; on
   // desktop the picker is a panel of the dock and the form is a centred dialog over it.
   const panel = page.getByRole(isMobile ? 'dialog' : 'region', { name: 'Tags', exact: true });

@@ -6,7 +6,6 @@ import {
   SUPPORTED_API_PROTOCOLS,
 } from '@throw/shared';
 import { type Context, Hono } from 'hono';
-import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
 import { auth } from './auth';
 import { isRestoring } from './backups/service';
@@ -15,10 +14,13 @@ import { env, NATIVE_APP_ORIGINS } from './env';
 import { githubSecretKey } from './github/config';
 import { githubReceiver } from './github/receive';
 import { githubReceiverStore } from './github/store';
+import { bodyLimit } from './lib/bodyLimit';
 import { CLIENT_IP_HEADER, clientIp, proxyList } from './lib/clientIp';
 import { requireCompatibleProtocol } from './lib/protocol';
 import { requestLogger } from './lib/requestLogger';
 import { mcpEndpoint } from './mcp/http';
+import { oauthManagement } from './mcpOauth/management';
+import { publicOauth } from './mcpOauth/public';
 import { adminRoutes } from './routes/admin';
 import { backupDownloadRoutes } from './routes/backups';
 import { commentRoutes } from './routes/comments';
@@ -37,10 +39,7 @@ import { workspaceRoutes } from './routes/workspaces';
 /** JSON bodies are read into memory whole. */
 export const MAX_JSON_BODY_BYTES = 1024 * 1024;
 
-const jsonBodyLimit = bodyLimit({
-  maxSize: MAX_JSON_BODY_BYTES,
-  onError: (c) => c.json({ error: 'The request is too large' }, 413),
-});
+const jsonBodyLimit = bodyLimit(MAX_JSON_BODY_BYTES);
 
 const trustedProxies = proxyList(env.TRUSTED_PROXIES);
 
@@ -81,7 +80,9 @@ export function createApp() {
       'electric-up-to-date',
     ],
   });
-  app.use('/api/*', (c, next) => (c.req.path === '/api/mcp' ? next() : appCors(c, next)));
+  app.use('/api/*', (c, next) =>
+    c.req.path === '/api/mcp' || c.req.path.startsWith('/api/oauth/') ? next() : appCors(c, next),
+  );
 
   app.use('/api/*', async (c, next) => {
     if (isRestoring() && c.req.path !== '/api/health') {
@@ -90,6 +91,7 @@ export function createApp() {
     }
     await next();
   });
+  app.route('/', publicOauth(clientAddress));
   app.all('/api/mcp', mcpEndpoint(clientAddress, jsonBodyLimit));
   // GitHub sends no session or protocol header, and signs a body it may make up to 25 MB.
   app.route(
@@ -111,6 +113,7 @@ export function createApp() {
       githubTaskLinks: true,
       githubReleases: true,
       adminUsers: true,
+      mcpOauth: true,
     });
   });
 
@@ -128,6 +131,7 @@ export function createApp() {
     .get('/health', (c) => c.json({ ok: true }))
     .route('/updates', updateRoutes)
     .route('/admin', adminRoutes)
+    .route('/mcp-oauth', oauthManagement)
     .route('/mcp-tokens', mcpTokenRoutes)
     .route('/webhooks', webhookRoutes)
     .route('/integrations/github', githubRoutes)

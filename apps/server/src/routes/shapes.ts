@@ -193,6 +193,24 @@ const CLIENT_PARAMS = [
   'cache-buster',
 ];
 
+const opening = new Map<string, Promise<unknown>>();
+
+/**
+ * Runs `open` once earlier calls with the same key are done. Electric can miss a request that
+ * reaches a shape another request is still building: it leaves it waiting for the snapshot to
+ * start and answers 500 after 45 s.
+ */
+export async function openInTurn<T>(key: string, open: () => Promise<T>) {
+  const earlier = opening.get(key);
+  const turn = earlier ? earlier.then(open, open) : open();
+  opening.set(key, turn);
+  try {
+    return await turn;
+  } finally {
+    if (opening.get(key) === turn) opening.delete(key);
+  }
+}
+
 /**
  * Auth proxy in front of Electric. Clients never talk to Electric directly;
  * the server decides which table and rows each user can sync.
@@ -210,7 +228,8 @@ export const shapeRoutes = new Hono<AppEnv>()
   })
   .use(requireUser)
   .get('/:shape', async (c) => {
-    const shape = Object.hasOwn(SHAPES, c.req.param('shape')) ? SHAPES[c.req.param('shape')] : null;
+    const name = c.req.param('shape');
+    const shape = Object.hasOwn(SHAPES, name) ? SHAPES[name] : null;
     if (!shape) return c.json({ error: 'Shape not found' }, 404);
     const user = c.get('user')!;
     const incoming = new URL(c.req.url);
@@ -225,7 +244,11 @@ export const shapeRoutes = new Hono<AppEnv>()
     upstream.searchParams.set('params[1]', user.id);
     if (env.ELECTRIC_SECRET) upstream.searchParams.set('secret', env.ELECTRIC_SECRET);
 
-    const response = await fetch(upstream);
+    // Only a read from the start can build a shape, for the first of the user's devices and
+    // tabs to open it.
+    const response = await (upstream.searchParams.get('offset') === '-1'
+      ? openInTurn(`${user.id}/${name}`, () => fetch(upstream))
+      : fetch(upstream));
     const headers = new Headers(response.headers);
     // fetch already decoded the body, so these no longer describe it.
     headers.delete('content-encoding');

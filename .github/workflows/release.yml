@@ -220,7 +220,8 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.version=${{ needs.version.outputs.version }}
           cache-from: type=gha,scope=release-image
-          cache-to: type=gha,scope=release-image,mode=max
+          # Export runtime layers without the full build workspace and dev dependencies.
+          cache-to: type=gha,scope=release-image,mode=min
 
   publish:
     needs: [version, android, image]
