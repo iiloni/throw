@@ -128,8 +128,33 @@ Cleared when it moves back to a backlog or active status. Unchanged by a move be
 closed statuses.
 
 **Subtasks.** One level deep. A parent must be a top-level task in the same project, and a
-task that has subtasks cannot be given a parent. A parent and its subtasks are otherwise
-independent: each has its own status, number, priority, size, tags, comments and log.
+task that has subtasks cannot be given a parent. Each has its own status, number, priority,
+size, tags, comments and log; a parent's status follows its subtasks only when they finish.
+
+**Parent completion.** The server moves a parent to its project's default done status (the
+project's first done status if none is the default), stamps `closedAt` and keeps its position,
+in the transaction of the write that takes away its last open subtask: a status change into a
+closed category, a move to the trash, a purge, or a `parentId` change that takes it out of that
+parent (`apps/server/src/lib/parentAutoComplete.ts`). This holds for devices, MCP and GitHub status
+rules alike. It applies when:
+
+- the parent is in a backlog or active status and not in the trash itself;
+- every subtask whose own `deletedAt` is empty is in a done or cancelled status;
+- at least one of those is done.
+
+Only an open subtask leaving the parent's open work completes it. Moving a finished subtask
+between closed statuses, trashing, restoring or purging one, or creating one already closed
+does not, so a parent that was reopened by hand stays open. Nothing reopens a parent. A GitHub
+delivery whose rule moves the parent itself decides its status.
+
+The parent gets its own history entry and `task.updated` webhook, by the user, token or
+integration that finished the subtask. A device hears of it through sync, not its own write; a
+status it queued for the parent before that is stale under [the conflict rule](#update), so
+bulk actions write parents before their subtasks.
+
+Writes that hold several tasks take their rows in id order: a subtask with its parents, and all
+the tasks of a GitHub delivery with theirs. Siblings finishing at once take turns on the parent,
+and the last one completes it.
 
 **Trash.** Deleting a task sets `deletedAt`; restoring clears it. A task counts as trashed
 when it, its parent or its project has `deletedAt` set. Trashing a parent writes nothing to

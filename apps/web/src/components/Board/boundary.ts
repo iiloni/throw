@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect } from 'react';
 import { flushTaskDescription } from '@/lib/descriptionEditing';
-import { discardUntouchedTask, moveTask, sendTask, updateTask } from '@/lib/tasks';
+import { discardUntouchedTask, moveTask, parentsFirst, sendTask, updateTask } from '@/lib/tasks';
 import { putBack } from './carry';
 import { configureDrag, drag } from './drag';
 import type { BoardData, Place } from './model';
@@ -33,8 +33,7 @@ export const taskWrites = {
   place: (id: string, place: Place) => attempt(() => moveTask(id, place)),
   send: (ids: string[], statusId: string) =>
     // Last first, so the first lands on top. Every card is tried, whichever fail.
-    [...ids]
-      .reverse()
+    parentsFirst([...ids].reverse())
       .map((id) => attempt(() => sendTask(id, statusId)))
       .every(Boolean),
 } satisfies Omit<BoardActions, 'create'>;

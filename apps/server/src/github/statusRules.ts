@@ -11,6 +11,7 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { PgUpdateSetSource } from 'drizzle-orm/pg-core';
 import type { Transaction } from '../db/client';
 import { githubConnections, statuses, tasks } from '../db/schema';
+import { parentLosingOpenSubtask } from '../lib/parentAutoComplete';
 import { positionInLane } from '../lib/taskPlacement';
 
 type Row = typeof githubConnections.$inferSelect;
@@ -98,6 +99,8 @@ export type StatusMove = {
   item: ActivityChange;
   statusTo: { id: string; name: string; category: StatusCategory };
   position: ActivityChange | null;
+  /** The parent this took open work from, which may now be complete. */
+  leftParentId: string | null;
 };
 
 /**
@@ -173,5 +176,9 @@ export async function moveForRule(
     },
     statusTo: to,
     position,
+    leftParentId: parentLosingOpenSubtask(
+      { parentId: current.parentId, trashed: false, category: from.category },
+      { parentId: current.parentId, trashed: false, category: to.category },
+    ),
   };
 }

@@ -220,6 +220,15 @@ export function updateTask(id: string, edit: TaskEdit) {
 }
 
 /**
+ * Tasks to change together, with subtasks after the others. The server completes an open parent
+ * when its last open subtask finishes, which would leave a later write of that parent stale.
+ */
+export function parentsFirst(ids: readonly string[]) {
+  const isSubtask = (id: string) => Boolean(tasksCollection.get(id)?.parentId);
+  return [...ids.filter((id) => !isSubtask(id)), ...ids.filter(isSubtask)];
+}
+
+/**
  * Applies one edit to several tasks, as a selection on the board does. Each task is its own
  * write, so one that went meanwhile (purged on another device) leaves the others changed.
  * Returns the ids that were changed or already held the values.
@@ -308,7 +317,7 @@ export function restoreTask(id: string) {
  * out any already there or gone, so an undo restores exactly those.
  */
 export function trashTasks(ids: readonly string[]) {
-  return ids.filter((id) => {
+  return parentsFirst(ids).filter((id) => {
     const task = tasksCollection.get(id);
     return task !== undefined && task.deletedAt === null && attempt(() => trashTask(id));
   });

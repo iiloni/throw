@@ -34,13 +34,16 @@ export async function addGithubLink(
   if (item.kind === 'issue' && (input.state === 'draft' || input.state === 'merged'))
     throw new LinkError('An issue must be open or closed', 400);
   return db.transaction(async (tx) => {
-    const [task] = await tx
-      .select(taskFields)
-      .from(tasks)
-      .innerJoin(projects, eq(tasks.projectId, projects.id))
-      .where(and(visible(tx, actor, taskId), activeTask(tx)))
-      .for('share', { of: tasks });
-    if (!task) throw new LinkError('Task not found', 404);
+    const find = () =>
+      tx
+        .select(taskFields)
+        .from(tasks)
+        .innerJoin(projects, eq(tasks.projectId, projects.id))
+        .where(and(visible(tx, actor, taskId), activeTask(tx)));
+    // The project, the connection and then the task, as a delivery takes them. Purging a project
+    // holds it before reaching the others.
+    const [found] = await find().for('share', { of: projects });
+    if (!found) throw new LinkError('Task not found', 404);
     const [connection] = await tx
       .select({
         id: githubConnections.id,
@@ -48,10 +51,12 @@ export async function addGithubLink(
         enabled: githubConnections.enabled,
       })
       .from(githubConnections)
-      .where(eq(githubConnections.projectId, task.projectId))
+      .where(eq(githubConnections.projectId, found.projectId))
       .for('no key update');
     if (!connection?.enabled || !sameGithubRepository(connection.repo, item.repo))
       throw new LinkError('The link must belong to the connected repository', 409);
+    const [task] = await find().for('share', { of: tasks });
+    if (!task) throw new LinkError('Task not found', 404);
     const known = await tx
       .select()
       .from(links)

@@ -186,10 +186,12 @@ test('subtasks change status in place and tasks open beside the board or full sc
   isMobile,
 }) => {
   const account = await fixture(page);
-  await page.getByRole('button', { name: '1 of 2 subtasks done' }).click();
+  // Still open, so finishing the other does not complete the parent.
+  await account.add('Subtask for later', 'Ideas', 3, 'a2', account.ids['Board parent']);
+  await page.getByRole('button', { name: '1 of 3 subtasks done' }).click();
   await page.getByRole('button', { name: 'Status: Build. Change', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Done', exact: true }).click();
-  await expect(page.getByRole('button', { name: '2 of 2 subtasks done' })).toHaveAttribute(
+  await expect(page.getByRole('button', { name: '2 of 3 subtasks done' })).toHaveAttribute(
     'aria-expanded',
     'true',
   );

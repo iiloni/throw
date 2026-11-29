@@ -90,7 +90,13 @@ export async function recordLink(
 export async function recordGithubChange(
   tx: Transaction,
   task: LinkTask,
-  { link, move }: { link?: ActivityChange; move?: StatusMove | null },
+  {
+    link,
+    move,
+  }: {
+    link?: ActivityChange;
+    move?: (Pick<StatusMove, 'item' | 'statusTo'> & { position?: ActivityChange | null }) | null;
+  },
   actor?: WriteActor,
 ) {
   const changes = [link, move?.item].filter((item) => item !== undefined);

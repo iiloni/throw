@@ -232,6 +232,10 @@ each active task the delivery links or refreshes:
   closed statuses keeps it. A top-level task moved to an open lane takes the top of that
   lane; one moved to a closed lane keeps its position (the closed zone sorts by closing time),
   and a subtask keeps its place among its siblings.
+- **Completing a parent.** A rule that closes a subtask completes its parent as any write does
+  (docs/data-model.md, "Parent completion"), once per delivery however many of its subtasks it
+  closes. A parent the delivery's own rule moved keeps that status. The completion is
+  GitHub's, in the parent's one record for the delivery.
 - **One record per task and delivery.** The link change and the status change go into one
   history entry (`viaTokenName` GitHub, no user) and one `task.updated` webhook whose actor is
   `{ kind: 'token', viaTokenName: 'GitHub', integration: 'github' }`, with `statusTo` and the
@@ -240,9 +244,11 @@ each active task the delivery links or refreshes:
 
 Deliveries for one connection already take turns on its row, which the receiver locks
 `NO KEY UPDATE` before handling, so rules choose lane positions one delivery at a time.
-`handleItem` locks the task rows it reads `NO KEY UPDATE` too, in id order, so a rule's move
+`handleItem` locks the task rows it reads `NO KEY UPDATE` too, with their parents while any rule
+is on, in id order, so a rule's move
 and a device's write to the same task take turns; push deliveries, which never move a task,
-keep `SHARE`. A rule re-reads a subtask's parent under `KEY SHARE` and leaves the subtask
+keep `SHARE`. A manual link takes the project, the
+connection and then its task, as a delivery does. A rule re-reads a subtask's parent under `KEY SHARE` and leaves the subtask
 alone if the parent was trashed meanwhile. Deleting a status locks the project, which the
 delivery holds `SHARE` first, so a delete and a delivery also take turns, as do a delete and
 a rules update, which takes the project's `SHARE` before the connection.
