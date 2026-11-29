@@ -100,7 +100,8 @@ release through `BoardData.releases` (`boardReleases` in `lib/githubReleases.ts`
 `POST …/projects/:projectId/backfill` imports GitHub history from before the connection
 (`github/backfill.ts`, ADR 0017): links, releases and bindings, without status rules, history
 entries or outbound webhooks. `github/api.ts` reads GitHub within its limits and
-`github/releasePlan.ts` picks each task's earliest release.
+`github/releasePlan.ts` picks each task's earliest release. The GitHub page's History section
+(`GithubConnection/History.tsx`) runs it when the connection says `canBackfill`.
 Descriptions and comments draw `#KEY-N` task references as links over their plain stored
 text, so Markdown and MCP keep `#KEY-N` (`lib/taskReferences.ts`; the server's
 `mcp/markdown.ts` leaves `#` unescaped before one). The app route's `TaskReferencesProvider` indexes
@@ -114,8 +115,9 @@ apart from the relation picker: it links a pasted address or `#123` while the pr
 Board cards show a pull request mark from `TaskPullRequestsContext` (`Board/githubLinks.ts`),
 previewed on hover with a mouse.
 The activity log syncs to devices and comments are built (`lib/comments.ts`), with a
-timeline query in `collections.ts` and a task history view in `TaskDetails/TaskTimeline.tsx`; its comment cards, list motion and
-composer prompt are `TaskDetails/Comments.tsx`.
+timeline query in `collections.ts` and the task's tabs in `TaskDetails/TaskTimeline.tsx`. The
+History tab's newest-first rail is `TaskDetails/TaskHistory.tsx`, worded by `history.ts`; comment
+cards, their list motion and the composer prompt are `TaskDetails/Comments.tsx`.
 Tags have their data layer and reusable controls in `components/Tag*`, with a real-data `/prototype/tags` workshop in
 development only. The board color helper is `taskTagColor` in `@throw/shared`. The task
 pane picks and lists tags, and its unified Tags panel (Primary / Secondary tabs) makes new

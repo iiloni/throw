@@ -78,6 +78,7 @@ export function createApp() {
       'electric-schema',
       'electric-cursor',
       'electric-up-to-date',
+      'Retry-After',
     ],
   });
   app.use('/api/*', (c, next) =>
