@@ -4,6 +4,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.ViewGroup;
 import android.webkit.WebView;
 import androidx.core.splashscreen.SplashScreen;
 import com.getcapacitor.BridgeActivity;
@@ -42,24 +43,7 @@ public class MainActivity extends BridgeActivity {
         webView.setVerticalScrollBarEnabled(false);
         webView.setHorizontalScrollBarEnabled(false);
         resumeRepaint = new ResumeRepaint(webView);
-    }
-
-    @Override
-    public void onResume() {
-        super.onResume();
-        resumeRepaint.resumed();
-    }
-
-    @Override
-    public void onWindowFocusChanged(boolean hasFocus) {
-        super.onWindowFocusChanged(hasFocus);
-        if (hasFocus) resumeRepaint.focused();
-    }
-
-    @Override
-    public void onStop() {
-        super.onStop();
-        resumeRepaint.stopped();
+        addContentView(resumeRepaint, new ViewGroup.LayoutParams(0, 0));
     }
 
     void onLaunchPageReady() {
