@@ -262,6 +262,19 @@ export function TaskDetails({
       {label}
     </button>
   );
+  // Kept between renders, so the history's rows render only when what they read changes.
+  const historyContext = useMemo(
+    () => ({
+      priorityNames: project.priorityNames,
+      parentName: (id: string) => {
+        const parent = tasks.find((row) => row.id === id);
+        return parent ? (taskIdentifier(project, parent) ?? undefined) : undefined;
+      },
+      status: (id: string) => statuses.find((row) => row.id === id),
+    }),
+    [project, tasks, statuses],
+  );
+  const recoverDescription = useCallback((entry: ActivityEntry) => setRecovery({ ...entry }), []);
   // Side by side where there is room: the column, narrow throughout, stacks them.
   const addLinks = (
     <div className="grid grid-cols-[repeat(auto-fit,minmax(min(9.5rem,100%),1fr))] gap-2">
@@ -273,15 +286,8 @@ export function TaskDetails({
     <TaskTimeline
       key={`timeline:${task.id}`}
       task={task}
-      project={project}
-      context={{
-        priorityNames: project.priorityNames,
-        parentName: (id) => {
-          const parent = tasks.find((row) => row.id === id);
-          return parent ? (taskIdentifier(project, parent) ?? undefined) : undefined;
-        },
-      }}
-      onRecoverDescription={(entry) => setRecovery({ ...entry })}
+      context={historyContext}
+      onRecoverDescription={recoverDescription}
       links={{
         inTabs: !column.fits,
         mounted: column.inlineMounted,

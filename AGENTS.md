@@ -114,8 +114,9 @@ apart from the relation picker: it links a pasted address or `#123` while the pr
 Board cards show a pull request mark from `TaskPullRequestsContext` (`Board/githubLinks.ts`),
 previewed on hover with a mouse.
 The activity log syncs to devices and comments are built (`lib/comments.ts`), with a
-timeline query in `collections.ts` and a task history view in `TaskDetails/TaskTimeline.tsx`; its comment cards, list motion and
-composer prompt are `TaskDetails/Comments.tsx`.
+timeline query in `collections.ts` and the task's tabs in `TaskDetails/TaskTimeline.tsx`. The
+History tab's newest-first rail is `TaskDetails/TaskHistory.tsx`, worded by `history.ts`; comment
+cards, their list motion and the composer prompt are `TaskDetails/Comments.tsx`.
 Tags have their data layer and reusable controls in `components/Tag*`, with a real-data `/prototype/tags` workshop in
 development only. The board color helper is `taskTagColor` in `@throw/shared`. The task
 pane picks and lists tags, and its unified Tags panel (Primary / Secondary tabs) makes new

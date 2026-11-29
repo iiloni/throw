@@ -1,20 +1,17 @@
-import { type ActivityEntry, descriptionSchema, type Project, type Task } from '@throw/shared';
+import type { ActivityEntry, Task } from '@throw/shared';
 import { History, Link2, MessageCircle } from 'lucide-react';
 import { cancelFrame, frame, motion, useReducedMotion } from 'motion/react';
 import {
-  memo,
   type ReactNode,
   useCallback,
   useDeferredValue,
   useEffect,
   useId,
-  useMemo,
   useRef,
   useState,
 } from 'react';
 import { z } from 'zod';
 import { Collapse } from '@/components/Collapse/Collapse';
-import { Hint } from '@/components/Hint/Hint';
 import { SegmentedTabs } from '@/components/SegmentedTabs/SegmentedTabs';
 import { useTabSwipe } from '@/components/SegmentedTabs/useTabSwipe';
 import { Button } from '@/components/ui/button';
@@ -26,22 +23,10 @@ import { haptics } from '@/lib/haptics';
 import { getServerUrl } from '@/lib/serverUrl';
 import { useShortcut } from '@/lib/shortcuts';
 import { usePersistentState } from '@/lib/storage';
-import { cn } from '@/lib/utils';
 import { CommentComposer } from './CommentComposer';
 import { CommentList, CommentPrompt } from './Comments';
-import { entrySentences, type HistoryContext, shortTime } from './history';
-import { author, fullTime } from './timelineParts';
-
-/** When the server received it, which is the order the history is in. */
-function Time({ at }: { at: string }) {
-  return (
-    <Hint label={`${fullTime(at)}, when it synced`} describe>
-      <time dateTime={at} className="whitespace-nowrap">
-        {shortTime(at)}
-      </time>
-    </Hint>
-  );
-}
+import type { HistoryContext } from './history';
+import { TaskHistory } from './TaskHistory';
 
 const FOCUS_EVENT = 'throw:focus-history';
 const FOCUS_LINKS_EVENT = 'throw:focus-links';
@@ -65,59 +50,6 @@ export function focusHistory(id: string) {
 export function focusLinks() {
   window.dispatchEvent(new CustomEvent(FOCUS_LINKS_EVENT));
 }
-
-// Rows render only when their own data changes: switching tabs must stay cheap, or the
-// render holds up the tab indicator's spring on a phone.
-const HistoryRow = memo(function HistoryRow({
-  entry,
-  context,
-  onRecoverDescription,
-}: {
-  entry: ActivityEntry;
-  context: HistoryContext;
-  onRecoverDescription: (entry: ActivityEntry) => void;
-}) {
-  const refused = entry.changes.some((change) => !change.applied);
-  return (
-    <div className="flex gap-3 px-3.5 py-1.5 text-muted-foreground text-sm leading-normal">
-      <span
-        aria-hidden
-        className={cn(
-          'mt-2 size-1.5 shrink-0 rounded-full',
-          refused ? 'bg-destructive' : 'bg-foreground/25',
-        )}
-      />
-      <div className="min-w-0 flex-1">
-        <p className={refused ? 'text-foreground' : undefined}>
-          {entry.userId !== signedInUserId && (
-            <span className="font-medium">{author(entry.userId)}: </span>
-          )}
-          {entrySentences(entry, context).join(' ')}
-          {entry.viaTokenName && (
-            <span className="break-all text-muted-foreground"> via {entry.viaTokenName}</span>
-          )}
-        </p>
-        {entry.changes.some(
-          (change) =>
-            change.field === 'description' &&
-            !change.applied &&
-            descriptionSchema.safeParse(change.rejectedDocument).success,
-        ) && (
-          <Button
-            variant="link"
-            className="h-auto px-0 py-1.5"
-            onClick={() => onRecoverDescription(entry)}
-          >
-            Recover description
-          </Button>
-        )}
-      </div>
-      <span className="mt-px shrink-0 text-muted-foreground/75 text-xs leading-5">
-        <Time at={entry.createdAt} />
-      </span>
-    </div>
-  );
-});
 
 /** Room left above the tabs on a desktop pane, which has no toolbar floating over it. */
 const REVEAL_MARGIN = 16;
@@ -280,7 +212,6 @@ export function TaskRefusalNotice({ taskId }: { taskId: string }) {
 
 export function TaskTimeline({
   task,
-  project,
   context,
   onRecoverDescription,
   links,
@@ -289,7 +220,6 @@ export function TaskTimeline({
   composer,
 }: {
   task: Task;
-  project: Project;
   context: HistoryContext;
   onRecoverDescription: (entry: ActivityEntry) => void;
   /**
@@ -418,12 +348,8 @@ export function TaskTimeline({
     element?.focus({ preventScroll: true });
     setFocusing(null);
   }, [focusing, shown, laidOut]);
-  const historyContext = useMemo(
-    () => ({ ...context, priorityNames: project.priorityNames }),
-    [context, project.priorityNames],
-  );
   const comments = timeline.filter((item) => item.type === 'comment');
-  const entries = timeline.filter((item) => item.type === 'entry');
+  const entries = timeline.flatMap((item) => (item.type === 'entry' ? [item.entry] : []));
   const empty = (text: string) => (
     <p className="px-1 py-4 text-muted-foreground text-sm">
       {isLoading ? 'History has not synced yet.' : text}
@@ -515,22 +441,13 @@ export function TaskTimeline({
         className="pt-2"
       >
         {!entries.length && empty('No history yet.')}
-        <ol>
-          {entries.map((item) => (
-            <li
-              key={item.id}
-              id={`history-${item.id}`}
-              tabIndex={-1}
-              className="scroll-m-6 rounded-2xl outline-none [overflow-wrap:anywhere] focus:ring-2 focus:ring-ring/60"
-            >
-              <HistoryRow
-                entry={item.entry}
-                context={historyContext}
-                onRecoverDescription={onRecoverDescription}
-              />
-            </li>
-          ))}
-        </ol>
+        <TaskHistory
+          entries={entries}
+          loading={isLoading}
+          today={new Date().toDateString()}
+          context={context}
+          onRecoverDescription={onRecoverDescription}
+        />
       </div>
       {links && (
         <div

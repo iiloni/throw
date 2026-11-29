@@ -65,7 +65,7 @@ async function fixture(page: Page) {
   await page.goto(path);
   const pane = page.getByLabel('Task', { exact: true });
   const history = pane.getByRole('region', { name: 'Task history', exact: true });
-  await expect(history).toContainText('Created the task “Prepare the release” in “backlog”.', {
+  await expect(history).toContainText('Created in backlog', {
     timeout: APP_LOAD_TIMEOUT,
   });
   const update = async (changes: Record<string, unknown>) => {
@@ -143,7 +143,7 @@ test('comment drafts survive closing and reloading, and can be posted from the k
   await expect(comment.getByRole('button', { name: 'Edit comment' })).toBeVisible();
 });
 
-test('history words every field in server order, with comments under their own tab', async ({
+test('history tells every field newest first, with comments under their own tab', async ({
   page,
 }) => {
   const f = await fixture(page);
@@ -152,24 +152,24 @@ test('history words every field in server order, with comments under their own t
     priority: { before: 3, after: 1 },
   });
   await expect(f.history).toContainText(
-    'Renamed from “Prepare the release” to “Ship the release”. Changed priority from “Default” to “Critical”.',
+    'Title Prepare the release to Ship the releasePriority Default to Critical',
   );
   await f.comment('Ready for the final checks.');
   await expect(f.history).toContainText('Ready for the final checks.');
   await f.update({ statusId: { before: f.statuses[0]!.id, after: f.statuses[1]!.id } });
-  await expect(f.history).toContainText('Changed status from “backlog” to “Doing”.');
+  await expect(f.history).toContainText('Status backlog to Doing');
   const version = randomUUID();
   await f.update({
     description: { before: null, after: { version, document: body('Private description text') } },
   });
-  await expect(f.history).toContainText('Changed the description.');
+  await expect(f.history).toContainText('Description edited');
   await expect(f.history).not.toContainText('Private description text');
   const parentId = randomUUID();
   await f.createTask(parentId, 'Parent');
   await f.update({ parentId: { before: null, after: parentId } });
-  await expect(f.history).toContainText('Moved under LOG-2.');
+  await expect(f.history).toContainText('Parent LOG-2');
   await f.update({ parentId: { before: parentId, after: null } });
-  await expect(f.history).toContainText('Removed parent LOG-2.');
+  await expect(f.history).toContainText('Parent LOG-2 to None');
   const tagId = randomUUID();
   expect(
     (
@@ -190,17 +190,17 @@ test('history words every field in server order, with comments under their own t
     primaryTagId: { before: null, after: tagId },
     secondaryTags: [{ tagId, present: true }],
   });
-  await expect(f.history).toContainText('Set primary tag to “Release”. Added tag “Release”.');
+  await expect(f.history).toContainText('Primary tag ReleaseTags +added Release');
   await f.update({
     primaryTagId: { before: tagId, after: null },
     secondaryTags: [{ tagId, present: false }],
   });
-  await expect(f.history).toContainText('Removed primary tag “Release”. Removed tag “Release”.');
+  await expect(f.history).toContainText('Primary tag Release to NoneTags −removed Release');
   await f.update({ trashed: { before: false, after: true } });
-  await expect(f.history).toContainText('Moved to the trash.');
+  await expect(f.history).toContainText('Moved to trash');
   await f.update({ trashed: { before: true, after: false } });
-  await expect(f.history).toContainText('Restored from the trash.');
-  // Comments open first; the history sits under its own tab, in server order.
+  await expect(f.history).toContainText('Restored from trash');
+  // Comments open first; the history sits under under its own tab, newest first.
   const comments = f.history.getByRole('tabpanel', { name: /^Comments/ });
   await expect(comments.getByRole('article', { name: 'You commented' })).toContainText(
     'Ready for the final checks.',
@@ -209,9 +209,58 @@ test('history words every field in server order, with comments under their own t
   const history = f.history.getByRole('tabpanel', { name: 'History' });
   await expect(history).not.toContainText('Ready for the final checks.');
   const rows = await history.locator('ol > li').allTextContents();
-  expect(rows[0]).toContain('Created the task');
-  expect(rows[1]).toContain('Renamed from');
-  expect(rows[2]).toContain('Changed status');
+  expect(rows[0]).toContain('Restored from trash');
+  expect(rows[1]).toContain('Moved to trash');
+  expect(rows.at(-2)).toContain('Title Prepare the release');
+  expect(rows.at(-1)).toContain('Created in backlog');
+  // A change that syncs in while the list is open takes the top.
+  await f.update({ size: { before: null, after: 3 } });
+  const arrived = history.locator('ol > li').first();
+  await expect(arrived).toContainText('Size M');
+  // Clipped only while its room opens.
+  await expect(arrived).not.toHaveCSS('overflow-y', 'clip');
+});
+
+test('a change made through a token or GitHub carries a mark that names it', async ({
+  page,
+  isMobile,
+}) => {
+  const f = await fixture(page);
+  const own = await f.update({ priority: { before: 3, after: 1 } });
+  const agent = await f.update({ size: { before: null, after: 3 } });
+  const github = await f.update({
+    statusId: { before: f.statuses[0]!.id, after: f.statuses[2]!.id },
+  });
+  // As the MCP server and the GitHub integration write them, in this worktree's database only.
+  const attribute = (id: string, fields: string) =>
+    execFileSync('./scripts/dev.sh', [
+      'psql',
+      '-c',
+      `UPDATE task_activity SET ${fields} WHERE id = '${id}'`,
+    ]);
+  attribute(agent, `via_token_name = 'Release agent'`);
+  attribute(github, `via_token_name = 'GitHub', user_id = NULL`);
+  await f.history.getByRole('tab', { name: 'History' }).click();
+  const row = (id: string) => f.history.locator(`[id="history-${id}"]`);
+  const token = row(agent).getByRole('button', { name: 'Via Release agent' });
+  await expect(token).toBeVisible();
+  await expect(row(github).getByRole('button', { name: 'Via GitHub' })).toBeVisible();
+  await expect(row(github).locator('[data-history-node="status"]')).toBeVisible();
+  await expect(row(github)).not.toContainText('member');
+  await expect(row(own).getByRole('button')).toHaveCount(0);
+  await expect(row(agent)).not.toContainText('Release agent');
+  if (isMobile) {
+    // A finger gets no tooltip, so a tap spells the name out under the change, and back.
+    await token.tap();
+    await expect(row(agent).getByText('Via Release agent')).toBeVisible();
+    await token.tap();
+    await expect(row(agent).getByText('Via Release agent')).toHaveCount(0);
+  } else {
+    // Turning to the tab scrolls the panel into view, which would carry the row off the pointer.
+    await expect(f.history.locator('[data-collapse]')).toHaveAttribute('data-collapse', 'open');
+    await token.hover();
+    await expect(page.getByRole('tooltip')).toContainText('Via Release agent');
+  }
 });
 
 test('comments add, edit and delete; another workspace member has no editing controls', async ({
@@ -306,18 +355,18 @@ test('offline comments survive reload, sync in server order, and refused changes
     await expect(f.history).not.toContainText('Delete offline');
     await page.unroute('**/api/**');
     await expect(f.history).toContainText(
-      'Title not applied: wanted “Offline title”; kept “Server title” because it changed before this update synced.',
+      'Title Not applied Offline titleKept Server title · changed before this synced',
       { timeout: 60_000 },
     );
     await expect(f.history).not.toContainText('Pending sync');
     const notice = page.getByRole('complementary', { name: 'Unapplied changes' });
     await notice.getByRole('button', { name: 'Review in history' }).click();
     const focused = f.history.locator('li:focus');
-    await expect(focused).toContainText('Title not applied');
+    await expect(focused).toContainText('Title Not applied');
     await expect(otherPage.getByRole('complementary', { name: 'Unapplied changes' })).toBeVisible();
     await notice.getByRole('button', { name: 'Dismiss notice' }).click();
     await page.reload();
-    await expect(f.history).toContainText('Title not applied', { timeout: APP_LOAD_TIMEOUT });
+    await expect(f.history).toContainText('Title Not applied', { timeout: APP_LOAD_TIMEOUT });
     await expect(notice).toHaveCount(0);
     await expect(otherPage.getByRole('complementary', { name: 'Unapplied changes' })).toBeVisible();
     await f.update({ title: { before: 'Prepare the release', after: 'Another refused title' } });
@@ -351,7 +400,7 @@ test('refused descriptions recover through the existing controls on a device wit
       after: { version: randomUUID(), document: body('Recover this description') },
     },
   });
-  await expect(f.history).toContainText('Description not applied');
+  await expect(f.history).toContainText('Description Not applied');
   await expect(f.history).not.toContainText('Recover this description');
   await f.history.getByRole('tab', { name: 'History' }).click();
   await f.history.getByRole('button', { name: 'Recover description' }).click();
@@ -365,7 +414,7 @@ test('refused descriptions recover through the existing controls on a device wit
   await description.getByRole('button', { name: 'Use latest description' }).click();
   await expect(description).not.toContainText('Recover this description');
   await f.update({ priority: { before: 3, after: 2 } });
-  await expect(f.history).toContainText('Changed priority');
+  await expect(f.history).toContainText('Priority Default to High');
   await expect(description).not.toContainText('Recover this description');
   await description.locator('[contenteditable="true"]').fill('My current draft');
   await f.history.getByRole('button', { name: 'Recover description' }).click();

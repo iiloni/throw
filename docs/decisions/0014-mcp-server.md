@@ -256,7 +256,8 @@ described as “Reordered”. Device-only reorders retain their existing replay-
 A comment appears in Comments, with the token name on the comment itself.
 
 Add attribution to the existing shape allowlists and bump both collections' `schemaVersion`.
-`TaskDetails/TaskTimeline.tsx` shows “via <token name>” in History and on agent comments.
+History marks an agent's change with an icon that names the token (`TaskDetails/TaskHistory.tsx`),
+and agent comments show “via <token name>”.
 Historical and ordinary app rows can have no attribution. The two existing tabs and the
 offline timeline continue to use the same activity and comment shapes.
 

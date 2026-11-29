@@ -1,46 +1,101 @@
 import {
   type ActivityChange,
   type ActivityEntry,
+  type Priority,
   priorityName,
   prioritySchema,
+  type Status,
   sizeLabel,
   sizeSchema,
   type TaskRelationRole,
 } from '@throw/shared';
+import type { GithubTone } from '@/lib/githubLinks';
 
 export type HistoryContext = {
   priorityNames: readonly string[];
   parentName: (id: string) => string | undefined;
+  /** A status as it is now, for its glyph. One deleted since has none. */
+  status: (id: string) => Pick<Status, 'category' | 'color'> | undefined;
 };
 
-const quote = (value: string) => `“${value || 'Untitled'}”`;
+/** What a line is about, which picks its mark on the timeline. */
+export type HistoryKind =
+  | 'created'
+  | 'title'
+  | 'description'
+  | 'status'
+  | 'priority'
+  | 'size'
+  | 'parent'
+  | 'tag'
+  | 'relation'
+  | 'unlink'
+  | 'pull'
+  | 'merge'
+  | 'trash'
+  | 'restore'
+  | 'order'
+  | 'field';
+
+/** One change, in as few words as tell it: a field's label and what it went from and to. */
+export type HistoryLine = {
+  kind: HistoryKind;
+  label: string;
+  /** What the label is about, when that is not the value: a linked pull request or issue. */
+  subject?: string;
+  from?: string;
+  to?: string;
+  /** Tags added and removed by the same write. */
+  items?: { added: boolean; name: string }[];
+  /** Plain words, for what has no values to show. */
+  note?: string;
+  /** Not applied (ADR 0005): `to` is what was wanted, beside what stood and why. */
+  refused?: { kept?: string; reason: string };
+  statusId?: string;
+  priority?: Priority;
+  /** GitHub's color for the state in `to`. */
+  tone?: GithubTone;
+};
+
+const NONE = 'None';
 const text = (value: unknown) => (typeof value === 'string' ? value : 'Unknown value');
+const unchanged = (change: ActivityChange) =>
+  change.applied && change.previous === change.requested;
+
+const fields: Record<string, { kind: HistoryKind; label: string }> = {
+  title: { kind: 'title', label: 'Title' },
+  statusId: { kind: 'status', label: 'Status' },
+  priority: { kind: 'priority', label: 'Priority' },
+  size: { kind: 'size', label: 'Size' },
+  parentId: { kind: 'parent', label: 'Parent' },
+  primaryTagId: { kind: 'tag', label: 'Primary tag' },
+  secondaryTags: { kind: 'tag', label: 'Tags' },
+  description: { kind: 'description', label: 'Description' },
+  trashed: { kind: 'trash', label: 'Trash' },
+  position: { kind: 'order', label: 'Order' },
+};
 
 function value(change: ActivityChange, requested: boolean, context: HistoryContext): string {
   const raw = requested ? change.requested : change.previous;
   const name = requested ? change.requestedName : change.previousName;
   switch (change.field) {
     case 'title':
-      return quote(text(raw));
+      return raw === '' ? 'Untitled' : text(raw);
     case 'statusId':
-      return name ? quote(name) : 'an unavailable status';
+      return name || 'Unavailable status';
     case 'priority': {
       const rank = prioritySchema.safeParse(raw);
-      return rank.success
-        ? quote(priorityName(context.priorityNames, rank.data))
-        : 'an unknown priority';
+      return rank.success ? priorityName(context.priorityNames, rank.data) : 'Unknown priority';
     }
     case 'size': {
       const size = sizeSchema.safeParse(raw);
-      return size.success ? sizeLabel(size.data) : raw === null ? 'no size' : 'an unknown size';
+      return size.success ? sizeLabel(size.data) : raw === null ? NONE : 'Unknown size';
     }
     case 'parentId':
-      return raw === null
-        ? 'no parent'
-        : (context.parentName(text(raw)) ?? 'an unavailable parent');
+      return raw === null ? NONE : (context.parentName(text(raw)) ?? 'Unavailable parent');
     case 'primaryTagId':
     case 'secondaryTags':
-      return raw === null ? 'no tag' : name ? quote(name) : 'an unavailable tag';
+      return raw === null ? NONE : name || 'Unavailable tag';
     case 'description':
       return requested ? 'your description' : 'the existing description';
     case 'trashed':
@@ -52,127 +107,190 @@ function value(change: ActivityChange, requested: boolean, context: HistoryConte
   }
 }
 
-const labels: Record<string, string> = {
-  title: 'Title',
-  statusId: 'Status',
-  priority: 'Priority',
-  size: 'Size',
-  parentId: 'Parent',
-  primaryTagId: 'Primary tag',
-  secondaryTags: 'Tag',
-  description: 'Description',
-  trashed: 'Trash change',
+const relationAdded: Record<TaskRelationRole, string> = {
+  blocks: 'Blocks',
+  blocked_by: 'Blocked by',
+  duplicates: 'Duplicate of',
+  duplicated_by: 'Duplicated by',
+  relates_to: 'Related to',
+};
+const relationRemoved: Record<TaskRelationRole, string> = {
+  blocks: 'No longer blocks',
+  blocked_by: 'No longer blocked by',
+  duplicates: 'No longer a duplicate of',
+  duplicated_by: 'No longer duplicated by',
+  relates_to: 'Unlinked from',
 };
 
-/** How an added relation reads from this task's side, with the other task named. */
-const relationAdded: Record<TaskRelationRole, (other: string) => string> = {
-  blocks: (other) => `Now blocks ${other}.`,
-  blocked_by: (other) => `Marked as blocked by ${other}.`,
-  duplicates: (other) => `Marked as a duplicate of ${other}.`,
-  duplicated_by: (other) => `${other} was marked as a duplicate of this task.`,
-  relates_to: (other) => `Linked to ${other}.`,
-};
-const relationRemoved: Record<TaskRelationRole, (other: string) => string> = {
-  blocks: (other) => `No longer blocks ${other}.`,
-  blocked_by: (other) => `No longer blocked by ${other}.`,
-  duplicates: (other) => `No longer a duplicate of ${other}.`,
-  duplicated_by: (other) => `${other} is no longer a duplicate of this task.`,
-  relates_to: (other) => `Unlinked from ${other}.`,
-};
+const githubStates = {
+  draft: { label: 'Draft', tone: 'gray' },
+  open: { label: 'Open', tone: 'green' },
+  merged: { label: 'Merged', tone: 'violet' },
+  closed: { label: 'Closed', tone: 'gray' },
+} as const satisfies Record<string, { label: string; tone: GithubTone }>;
 
-function relationSentence(change: ActivityChange) {
-  const added = change.requested !== null;
-  const other = (added ? change.requestedName : change.previousName) || 'a task';
-  const role = change.relation;
-  if (!role) return added ? `Linked to ${other}.` : `Unlinked from ${other}.`;
-  return (added ? relationAdded : relationRemoved)[role](other);
+/** A pull request or issue as the log names it, such as `iiloni/throw#12 (merged)`. */
+function githubItem(name: string | null | undefined) {
+  const match = /^(\S+#\d+) \((draft|open|merged|closed)\)$/.exec(name ?? '');
+  if (!match) return null;
+  return { reference: match[1]!, state: match[2] as keyof typeof githubStates };
 }
 
-export function changeSentence(change: ActivityChange, context: HistoryContext): string {
-  if (change.field === 'position')
-    return change.applied ? 'Reordered.' : 'Could not move the task to that position.';
-  if (change.field === 'relations') return relationSentence(change);
+function relationLine(change: ActivityChange): HistoryLine {
+  const added = change.requested !== null;
+  if (!change.relation) {
+    const before = githubItem(change.previousName);
+    const after = githubItem(change.requestedName);
+    if (!added && before) return { kind: 'unlink', label: 'Unlinked', subject: before.reference };
+    if (after) {
+      const { label, tone } = githubStates[after.state];
+      // The log does not say pull request or issue, but only a pull request is drafted or merged.
+      const states = [before?.state, after.state];
+      const kind =
+        after.state === 'merged'
+          ? 'merge'
+          : states.some((state) => state === 'draft' || state === 'merged')
+            ? 'pull'
+            : 'relation';
+      const subject = after.reference;
+      return before
+        ? { kind, label: '', subject, from: githubStates[before.state].label, to: label, tone }
+        : { kind, label: 'Linked', subject, to: label, tone };
+    }
+  }
+  const other = (added ? change.requestedName : change.previousName) || 'a task';
+  const role = change.relation ?? 'relates_to';
+  return added
+    ? { kind: 'relation', label: relationAdded[role], to: other }
+    : { kind: 'unlink', label: relationRemoved[role], subject: other };
+}
+
+function unchangedNote(change: ActivityChange, wanted: string) {
+  switch (change.field) {
+    case 'description':
+      return 'Already up to date';
+    case 'secondaryTags':
+      return change.requested === null ? 'Already removed' : `Already had ${wanted}`;
+    default:
+      return `Already ${wanted === NONE ? 'none' : wanted}`;
+  }
+}
+
+export function changeLine(change: ActivityChange, context: HistoryContext): HistoryLine {
+  if (change.field === 'relations') return relationLine(change);
+  const base: HistoryLine = { ...(fields[change.field] ?? { kind: 'field', label: 'Task field' }) };
   const wanted = value(change, true, context);
   const stood = value(change, false, context);
-  if (change.reason === 'replaced') return `The requested status was unavailable. Used ${wanted}.`;
-  if (change.applied && change.previous === change.requested) {
-    if (change.field === 'description') return 'The description was already up to date.';
-    if (change.field === 'size' && change.requested === null)
-      return 'The task already had no size.';
-    if (change.field === 'trashed') return `The task was already ${wanted}.`;
-    if (change.field === 'parentId')
-      return change.requested === null
-        ? 'The task already had no parent.'
-        : `The task was already under ${wanted}.`;
-    if (change.field === 'primaryTagId' && change.requested === null)
-      return 'The task already had no primary tag.';
-    if (change.field === 'secondaryTags')
-      return change.requested === null
-        ? 'The tag was already absent.'
-        : `Tag ${wanted} was already assigned.`;
-    return `${labels[change.field] ?? 'The field'} was already ${wanted}.`;
+  if (change.field === 'statusId' && change.applied && typeof change.requested === 'string')
+    base.statusId = change.requested;
+  if (change.field === 'priority') {
+    const rank = prioritySchema.safeParse(change.requested);
+    if (rank.success) base.priority = rank.data;
   }
   if (!change.applied) {
-    const reason =
-      change.reason === 'stale'
-        ? 'it changed before this update synced'
-        : 'the requested value was no longer valid';
-    if (change.field === 'size') {
-      const attempt = change.requested === null ? 'clear size' : `set size to ${wanted}`;
-      return `Could not ${attempt} because ${reason}. Kept ${stood}.`;
-    }
-    if (change.field === 'description')
-      return `Description not applied: wanted your description; kept the existing description because ${reason}.`;
-    return `${labels[change.field] ?? 'Change'} not applied: wanted ${wanted}; kept ${stood} because ${reason}.`;
+    const reason = change.reason === 'stale' ? 'changed before this synced' : 'no longer valid';
+    if (change.field === 'position') return { ...base, refused: { reason } };
+    const refused = { kept: stood === NONE ? 'none' : stood, reason };
+    if (change.field === 'description') return { ...base, refused };
+    if (change.field === 'secondaryTags' && change.requested === null)
+      return { ...base, to: `Remove ${change.previousName || 'tag'}`, refused };
+    if (change.field === 'trashed')
+      return { ...base, to: change.requested ? 'Move to trash' : 'Restore', refused };
+    return { ...base, to: wanted, refused };
   }
+  if (change.field === 'position') return { ...base, label: 'Reordered' };
+  if (change.reason === 'replaced')
+    return { ...base, note: `Requested status unavailable, used ${wanted}` };
+  if (unchanged(change)) return { ...base, note: unchangedNote(change, wanted) };
   switch (change.field) {
-    case 'title':
-      return `Renamed from ${stood} to ${wanted}.`;
-    case 'statusId':
-      return `Changed status from ${stood} to ${wanted}.`;
-    case 'priority':
-      return `Changed priority from ${stood} to ${wanted}.`;
-    case 'size':
-      if (change.requested === null) return 'Cleared size.';
-      return change.previous === null
-        ? `Set size to ${wanted}.`
-        : `Changed size from ${stood} to ${wanted}.`;
-    case 'parentId':
-      return change.requested === null ? `Removed parent ${stood}.` : `Moved under ${wanted}.`;
-    case 'primaryTagId':
-      return change.requested === null
-        ? `Removed primary tag ${stood}.`
-        : `Set primary tag to ${wanted}.`;
-    case 'secondaryTags':
-      return change.requested === null ? `Removed tag ${stood}.` : `Added tag ${wanted}.`;
     case 'description':
-      return 'Changed the description.';
+      return { ...base, label: 'Description edited' };
     case 'trashed':
-      return change.requested ? 'Moved to the trash.' : 'Restored from the trash.';
+      return change.requested
+        ? { ...base, label: 'Moved to trash' }
+        : { ...base, kind: 'restore', label: 'Restored from trash' };
+    case 'secondaryTags':
+      return {
+        ...base,
+        items: [
+          change.requested === null ? { added: false, name: stood } : { added: true, name: wanted },
+        ],
+      };
     default:
-      return 'Changed a task field.';
+      if (!fields[change.field]) return { ...base, label: 'Task field changed' };
+      // Set from nothing: there is no value to come from.
+      return change.previous === null
+        ? { ...base, to: wanted }
+        : { ...base, from: stood, to: wanted };
   }
 }
 
-/** One row per server write: compact its fields, never cross a comment or hide a refusal. */
-export function entrySentences(entry: ActivityEntry, context: HistoryContext): string[] {
-  if (entry.kind !== 'created') {
-    const statusChanged = entry.changes.some(
-      (change) =>
-        change.field === 'statusId' && change.applied && change.previous !== change.requested,
-    );
-    return entry.changes
-      .filter((change) => !(change.field === 'position' && change.applied && statusChanged))
-      .map((change) => changeSentence(change, context));
+/** One line per field of a write, its tags together. Nothing refused is ever folded away. */
+export function entryLines(entry: ActivityEntry, context: HistoryContext): HistoryLine[] {
+  if (entry.kind === 'created') {
+    const status = entry.changes.find((change) => change.field === 'statusId' && change.applied);
+    const line = status && changeLine(status, context);
+    return [
+      status
+        ? {
+            kind: 'created',
+            label: 'Created in',
+            to: value(status, true, context),
+            statusId: line?.statusId,
+          }
+        : { kind: 'created', label: 'Created' },
+      ...entry.changes
+        .filter((change) => !change.applied || change.reason === 'replaced')
+        .map((change) => changeLine(change, context)),
+    ];
   }
-  const title = entry.changes.find((change) => change.field === 'title');
-  const status = entry.changes.find((change) => change.field === 'statusId' && change.applied);
-  return [
-    `Created the task${title ? ` ${value(title, true, context)}` : ''}${status ? ` in ${value(status, true, context)}` : ''}.`,
-    ...entry.changes
-      .filter((change) => !change.applied || change.reason === 'replaced')
-      .map((change) => changeSentence(change, context)),
-  ];
+  const statusChanged = entry.changes.some(
+    (change) => change.field === 'statusId' && change.applied && !unchanged(change),
+  );
+  const lines: HistoryLine[] = [];
+  for (const change of entry.changes) {
+    // A move between columns lands somewhere in the new one, which is not news of its own.
+    if (change.field === 'position' && change.applied && statusChanged) continue;
+    const line = changeLine(change, context);
+    const tags = line.items && lines.find((other) => other.items);
+    if (tags) tags.items = [...tags.items!, ...line.items!];
+    else lines.push(line);
+  }
+  return lines;
+}
+
+const LEADING: readonly HistoryKind[] = ['created', 'trash', 'restore', 'status'];
+
+/** The line a write is marked by: a refusal first, then what most changes the task's course. */
+export function leadLine(lines: readonly HistoryLine[]): HistoryLine | undefined {
+  return (
+    lines.find((line) => line.refused) ??
+    LEADING.map((kind) => lines.find((line) => line.kind === kind)).find(Boolean) ??
+    lines[0]
+  );
+}
+
+/**
+ * What a change was made through: the GitHub integration, whose changes have no user
+ * (ADR 0017), or an MCP token (ADR 0014). Null for one made in the app.
+ */
+export function entrySource(entry: Pick<ActivityEntry, 'userId' | 'viaTokenName'>) {
+  if (!entry.viaTokenName) return null;
+  const github = entry.userId === null && entry.viaTokenName === 'GitHub';
+  return { kind: github ? ('github' as const) : ('token' as const), name: entry.viaTokenName };
+}
+
+/** Entries newest first, under the day the server received them. Takes them oldest first. */
+export function historyDays(entries: readonly ActivityEntry[]) {
+  const days: { key: string; at: string; entries: ActivityEntry[] }[] = [];
+  for (let index = entries.length - 1; index >= 0; index--) {
+    const entry = entries[index]!;
+    const key = new Date(entry.createdAt).toDateString();
+    const day = days.at(-1);
+    if (day?.key === key) day.entries.push(entry);
+    else days.push({ key, at: entry.createdAt, entries: [entry] });
+  }
+  return days;
 }
 
 export { hasCommentText } from '@throw/shared';
@@ -193,6 +311,24 @@ function format(options: Intl.DateTimeFormatOptions) {
 /** A time in full, to the minute. */
 export function fullTime(at: string) {
   return format({ dateStyle: 'medium', timeStyle: 'short' }).format(new Date(at));
+}
+
+/** The clock time, for a place that already says the day. */
+export function clockTime(at: string) {
+  return format({ timeStyle: 'short' }).format(new Date(at));
+}
+
+/** A day by name while it is near, then its date, with the year once it is not this one. */
+export function dayLabel(at: string, now = new Date()) {
+  const date = new Date(at);
+  if (date.toDateString() === now.toDateString()) return 'Today';
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
+  return format(
+    date.getFullYear() === now.getFullYear()
+      ? { weekday: 'short', month: 'short', day: 'numeric' }
+      : { dateStyle: 'medium' },
+  ).format(date);
 }
 
 /** As much of the time as tells it apart: today's are clock times, this year's leave out the year. */
