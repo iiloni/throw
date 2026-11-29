@@ -361,6 +361,11 @@ export function awaitGithubLinksTxid(txid: number) {
   return taskGithubLinksCollection.utils.awaitTxId(txid, SYNC_WAIT_MS).catch(() => false);
 }
 
+/** `awaitGithubLinksTxid` for the bindings of tasks to releases. */
+export function awaitReleaseBindingsTxid(txid: number) {
+  return taskGithubReleasesCollection.utils.awaitTxId(txid, SYNC_WAIT_MS).catch(() => false);
+}
+
 /** Links between tasks, across the projects of a workspace. Always synced for board cards. */
 export const taskRelationsCollection = createCollection(
   persisted(

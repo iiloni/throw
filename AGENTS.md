@@ -109,9 +109,11 @@ the synced tasks (`TaskReferences/referenceIndex.ts`) and `LazyDescriptionEditor
 the task whose text it is; the editor decorates with `DescriptionEditor/taskReferencePlugin.ts`, offers
 tasks after `#` (`DescriptionTaskMenu.tsx`) and shows `TaskReferenceCard` on desktop.
 A task's linked pull requests and issues show in its Links tab or side column
-(`components/TaskGithubLinks`), and the relation picker links a pasted address while the
-project is connected (`lib/githubLinks.ts`, online only). Board cards show a pull request mark
-from `TaskPullRequestsContext` (`Board/githubLinks.ts`), previewed on hover with a mouse.
+(`components/TaskGithubLinks`). Link to GitHub (`GithubLinkPicker.tsx` there) is its own picker,
+apart from the relation picker: it links a pasted address or `#123` while the project is connected
+(`lib/githubLinks.ts`) and binds the project's releases (`lib/releaseBindings.ts`), online only.
+Board cards show a pull request mark from `TaskPullRequestsContext` (`Board/githubLinks.ts`),
+previewed on hover with a mouse.
 The activity log syncs to devices and comments are built (`lib/comments.ts`), with a
 timeline query in `collections.ts` and a task history view in `TaskDetails/TaskTimeline.tsx`; its comment cards, list motion and
 composer prompt are `TaskDetails/Comments.tsx`.
@@ -215,6 +217,11 @@ Server admins manage every account and the signup invites at `/settings/admin/us
 (ADR 0018): `components/UserManagement` (roles, password resets and deletion, each confirmed in a
 `ManagementSurface`) and `components/UserInvites`, through `lib/admin.ts`. The sign-in page reads
 an invite link's `#invite=` fragment, or a pasted link, and sends it in `X-Throw-Invite`.
+
+MCP clients sign in through `/oauth/consent` (ADR 0014, `components/OauthConsent`), a route
+outside the shell that picks the account and workspace and leaves for the client's callback
+(`lib/oauthConsent.ts`). `/settings/mcp` lists Connected apps (`components/ConnectedApps`)
+beside the static tokens.
 
 Several accounts can be signed in on one device (ADR 0016): `lib/auth.ts` keeps the list,
 the tab's account (`sessionStorage`) and the `/u/<n>` address prefix the router strips and

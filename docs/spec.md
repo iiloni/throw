@@ -265,6 +265,11 @@ one (2026-11-22). A link is one of three kinds, and each task sees it from its o
   how; one linked that way, or whose reverse is linked, cannot be picked. With a keyboard at
   hand the search takes focus at once; a touch screen keeps its keyboard down until the
   field is tapped, so the suggestions stay in view.
+- “Link to GitHub” sits beside “Link a task” while the project is connected to a repository or
+  has releases ([ADR 0017](decisions/0017-github-integration.md)). Its picker links a pasted
+  pull request or issue (or `#123`), or puts the task in and takes it out of the project's
+  releases. It is kept apart from relations, which are between tasks. It works online only, and
+  releases alone are offered while the project is disconnected.
 - A card whose blocker is still open (not closed, not in the trash, in any project) shows a
   small blocked mark beside its identifier, named “Blocked by APP-4” or “Blocked by 2
   tasks”. It goes once every blocker closes or is trashed. Closed cards do not show it.
@@ -986,7 +991,7 @@ tooltips, the list and the keys themselves.
   remembered project's pages (when the workspace has a project), Catch's User pages — General
   (theme, the app icon on dev and preview builds, and board), Account (name, password, the
   server on Android, signing out), [Keyboard shortcuts](#keyboard-shortcuts) at
-  `/settings/shortcuts`, MCP tokens at `/settings/mcp`, Webhooks at
+  `/settings/shortcuts`, MCP access (connected apps and tokens) at `/settings/mcp`, Webhooks at
   `/settings/webhooks`, Update — and Backups for the server's admin at
   `/settings/admin/backups`. Wide, all sections are listed beside the open page with a Back to
   board link when a project exists; on a phone the dock picks between them. Changing the

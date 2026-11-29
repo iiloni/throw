@@ -156,14 +156,20 @@ is kept for linking but not shown: beside the title it is noise, and gone once m
 update in place as deliveries sync. Removing one hides it at once on every surface and brings
 it back if the server refuses; adding cannot be optimistic, since the server builds the row.
 
-Linking by hand reuses the relation picker. When the project has an enabled connection
-(asked of `GET …/projects/:projectId` once a minute per project while a picker or pane is
-open), its field also takes a pasted pull request or issue address: an item of the connected
-repository is offered as the only option, and one from another repository or already linked
-says why it cannot be. A project without a connection, a connection that is off, an older
-server (404) or a device offline shows the picker as before, with no GitHub wording. A 409
-when linking forgets the repository, so the offer goes away. Removal is offered whether or not
-the project is still connected.
+Linking by hand has its own picker, Link to GitHub, apart from the relation picker, which
+links tasks only. It opens beside Link a task (in the Links tab, the side column and the dock's
+More panel) while the project has an enabled connection (asked of `GET …/projects/:projectId`
+once a minute per project while a picker or pane is open) or any recorded release. Its one field
+takes a pull request's or issue's address (any of its pages), or `#123` for the connected
+repository, which offers the kind the project's other links know that number as, or both. An
+item from another repository or already linked says why it cannot be added. Otherwise the field
+searches the project's releases, newest first with their qualifier; picking one binds the task
+to it or takes it out, shown at once and put back if the server refuses, and the picker stays
+open. A release pill has its own remove button. A project without a connection, a connection
+that is off or an older server (404) offers releases only and says so, since bindings need no
+connection; a device offline can read the picker but change nothing. A 409 when linking forgets
+the repository, so the offer goes away. Removal is offered whether or not the project is still
+connected.
 
 A board card shows its most relevant pull request (open, then draft, merged and closed, then
 the newest) as a quiet `#number` beside its identifier, with `+n` for others, tinted by state:
