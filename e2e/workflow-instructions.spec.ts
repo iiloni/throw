@@ -101,6 +101,16 @@ test('text over the limit says how much to remove and is not saved', async ({ pa
   expect(height).toBeLessThanOrEqual((page.viewportSize()?.height ?? 0) * 0.6 + 1);
   await field(page).blur();
   await expect(field(page)).toHaveValue('a'.repeat(8_002));
+  // Neither on the device, where a write shows at once, nor on the server.
+  const { workspaceId } = /\/w\/(?<workspaceId>[^/]+)\/settings$/.exec(page.url())!.groups!;
+  expect(
+    await page.evaluate(
+      async (id) =>
+        (await import('/src/lib/collections.ts')).workspacesCollection.get(id)?.instructions,
+      workspaceId!,
+    ),
+  ).toBeNull();
+  expect((await shapeRows(page.request, 'workspaces', headers))[0]?.instructions).toBeNull();
   await field(page).fill('a'.repeat(8_000));
   await expect(page.getByRole('alert')).toHaveCount(0);
   await field(page).blur();

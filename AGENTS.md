@@ -188,8 +188,9 @@ dialogs on desktop; project appearance is edited in place on project settings' G
 The workspace's page in that hub is `/w/:workspaceId/settings`
 (`components/WorkspaceSettings`). It and project settings' General page edit the layered AI
 workflow instructions (`components/WorkflowInstructions`, shown with the server's
-`workflowInstructions` capability). MCP sends them in `initialize` (`mcp/instructions.ts`),
-`list_workspaces` and `list_projects`, and no tool writes them (ADR 0014).
+`workflowInstructions` capability). MCP sends the workspace's in `initialize`
+(`mcp/instructions.ts`) and `list_workspaces` and each project's in `list_projects`, and no
+tool writes them (ADR 0014).
 
 The board's interaction was worked out in a prototype on mock data: `/prototype/board`, in
 development builds only, with its components in `apps/web/src/components/Board`. It keeps

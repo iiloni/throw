@@ -1,5 +1,5 @@
 import type { Workspace } from '@throw/shared';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { SettingsSection } from '@/components/SettingsSection/SettingsSection';
 import { Input } from '@/components/ui/input';
 import { WorkflowInstructions } from '@/components/WorkflowInstructions/WorkflowInstructions';
@@ -31,6 +31,10 @@ function WorkspaceName({ workspace }: { workspace: Workspace }) {
     if (name && name !== workspace.name) renameWorkspace(workspace.id, name);
     setDraft(null);
   };
+  // The system's Back does not blur the field before the page goes.
+  const leave = useRef(commit);
+  leave.current = commit;
+  useEffect(() => () => leave.current(), []);
   return (
     <SettingsSection title="Name" description="How the workspace shows in your navigation.">
       <form

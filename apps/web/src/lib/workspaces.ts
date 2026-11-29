@@ -18,6 +18,7 @@ export function createWorkspace(name: string) {
 }
 
 export function renameWorkspace(id: string, name: string) {
+  if (!workspacesCollection.has(id)) return;
   const changes = updateWorkspaceSchema.parse({ name });
   write(() => workspacesCollection.update(id, (workspace) => Object.assign(workspace, changes)));
 }
