@@ -13,6 +13,11 @@ import type { z } from 'zod';
 import { db, type Transaction } from '../db/client';
 import { projects, statuses, taskActivity, tasks, taskTags } from '../db/schema';
 import { enqueueWebhooks } from '../webhooks/enqueue';
+import {
+  completeParent,
+  parentLosingOpenSubtask,
+  recordParentCompletion,
+} from './parentAutoComplete';
 import { planSecondaryTags } from './secondaryTags';
 import { lockTagTree, projectTags } from './tagTree';
 import { positionInLane, type RelativePlacement } from './taskPlacement';
@@ -34,6 +39,31 @@ export async function lockTask(tx: Transaction, { userId, workspaceId }: WriteAc
     )
     .for('update', { of: tasks });
   return task;
+}
+
+/**
+ * Locks a subtask's parents with it, in id order. Every write that holds several tasks takes
+ * them in that order, so a device's write and a GitHub delivery to one family of tasks cannot
+ * each wait for the other. `parents` are tasks whose key stays as it is: they are only read or
+ * completed, so comments and relations on them are not kept waiting.
+ */
+export async function lockTasksInOrder(
+  tx: Transaction,
+  actor: WriteActor,
+  { id, adopting, parents }: { id: string; adopting?: string | null; parents: (string | null)[] },
+) {
+  // As Postgres orders them: an id a client sent may be in capitals.
+  const lower = (list: (string | null | undefined)[]) =>
+    list.flatMap((item) => (item ? [item.toLowerCase()] : []));
+  const strong = lower([id, adopting]);
+  const ids = new Set([...strong, ...lower(parents)]);
+  const workspaces = memberWorkspaces(tx, actor.userId, actor.workspaceId);
+  for (const taskId of [...ids].sort())
+    await tx
+      .select({ id: tasks.id })
+      .from(tasks)
+      .where(and(eq(tasks.id, taskId), inArray(tasks.workspaceId, workspaces)))
+      .for(strong.includes(taskId) ? 'update' : 'no key update', { of: tasks });
 }
 
 /**
@@ -244,7 +274,26 @@ export function updateTask(actor: WriteActor, id: string, input: UpdateTask, mov
           inArray(tasks.workspaceId, memberWorkspaces(tx, userId, workspaceId)),
         ),
       );
-    if (scope) await lockTagTree(tx, scope.projectId);
+    if (scope) {
+      await lockTagTree(tx, scope.projectId);
+      // Read under the project's lock, which every write of a parent takes. Closing, trashing
+      // or moving a subtask may complete the parent it has now.
+      const [family] = await tx
+        .select({ parentId: tasks.parentId })
+        .from(tasks)
+        .where(
+          and(
+            eq(tasks.id, id),
+            inArray(tasks.workspaceId, memberWorkspaces(tx, userId, workspaceId)),
+          ),
+        );
+      const leaves = changes.statusId || changes.trashed || changes.parentId;
+      await lockTasksInOrder(tx, actor, {
+        id,
+        adopting: changes.parentId?.after,
+        parents: leaves && family ? [family.parentId] : [],
+      });
+    }
     const task = await lockTask(tx, actor, id);
     if (!task) return 'not-found';
     // A resent update is recognised by its change id and does nothing. Holding the task
@@ -358,6 +407,17 @@ export function updateTask(actor: WriteActor, id: string, input: UpdateTask, mov
       await tx.update(tasks).set(set).where(eq(tasks.id, id));
       txid = await currentTxid(tx);
     }
+    const subtask = {
+      parentId: task.parentId,
+      trashed: task.deletedAt !== null,
+      category: statusById.get(task.statusId)!.category,
+    };
+    const leftParentId = parentLosingOpenSubtask(subtask, {
+      parentId: plan.set.parentId === undefined ? subtask.parentId : plan.set.parentId,
+      trashed: plan.trashed ?? subtask.trashed,
+      category: plan.set.statusId ? statusById.get(plan.set.statusId)!.category : subtask.category,
+    });
+    const completion = leftParentId && (await completeParent(tx, task, leftParentId));
     const secondaryRows = changes.secondaryTags
       ? await tx
           .select()
@@ -467,6 +527,7 @@ export function updateTask(actor: WriteActor, id: string, input: UpdateTask, mov
         ],
       });
     }
+    if (completion) await recordParentCompletion(tx, actor, completion);
     return {
       txid,
       refused: plan.refused,

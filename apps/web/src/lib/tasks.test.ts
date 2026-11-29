@@ -373,6 +373,19 @@ describe('editing a selection of tasks', () => {
     expect(tasksCollection.get(b)?.deletedAt).toEqual(expect.any(String));
   });
 
+  it('writes parents before their subtasks, which could complete them', () => {
+    const parent = tasks.createTask(projectId, { title: 'Parent' });
+    const child = tasks.createTask(projectId, { title: 'Child', parentId: parent });
+    const other = tasks.createTask(projectId, { title: 'Other' });
+    expect(tasks.parentsFirst([child, parent, 'missing', other])).toEqual([
+      parent,
+      'missing',
+      other,
+      child,
+    ]);
+    expect(tasks.trashTasks([child, parent])).toEqual([parent, child]);
+  });
+
   it('sets a primary tag on several tasks and toggles a secondary tag on all of them', async () => {
     const { taskTagsCollection } = await import('./collections');
     const { taskTagKey } = await import('@throw/shared');

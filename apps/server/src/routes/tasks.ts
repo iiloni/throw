@@ -5,10 +5,15 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../context';
 import { db } from '../db/client';
-import { projects, tasks } from '../db/schema';
+import { projects, statuses, tasks } from '../db/schema';
+import {
+  completeParent,
+  parentLosingOpenSubtask,
+  recordParentCompletion,
+} from '../lib/parentAutoComplete';
 import { requireUser } from '../lib/requireUser';
 import { lockTagTree } from '../lib/tagTree';
-import { createTask, lockTask, updateTask } from '../lib/taskWrites';
+import { createTask, lockTask, lockTasksInOrder, updateTask } from '../lib/taskWrites';
 import { currentTxid } from '../lib/txid';
 import { memberWorkspaces } from '../lib/workspaces';
 import { enqueueWebhooks } from '../webhooks/enqueue';
@@ -61,11 +66,18 @@ export const taskRoutes = new Hono<AppEnv>()
         .select({ projectId: tasks.projectId })
         .from(tasks)
         .where(and(eq(tasks.id, id), inArray(tasks.workspaceId, memberWorkspaces(tx, userId))));
-      if (scope) await lockTagTree(tx, scope.projectId);
+      if (scope) {
+        await lockTagTree(tx, scope.projectId);
+        const [family] = await tx
+          .select({ parentId: tasks.parentId })
+          .from(tasks)
+          .where(and(eq(tasks.id, id), inArray(tasks.workspaceId, memberWorkspaces(tx, userId))));
+        if (family) await lockTasksInOrder(tx, { userId }, { id, parents: [family.parentId] });
+      }
       const task = await lockTask(tx, { userId }, id);
       if (!task) return null;
-      // Holding the parent and project as well means a restore of either cannot commit between
-      // this check and the delete.
+      // Holding the parent (above) and project as well means a restore of either cannot commit
+      // between this check and the delete.
       const [project] = await tx
         .select({ deletedAt: projects.deletedAt, key: projects.key })
         .from(projects)
@@ -77,15 +89,27 @@ export const taskRoutes = new Hono<AppEnv>()
           : await tx
               .select({ deletedAt: tasks.deletedAt })
               .from(tasks)
-              .where(eq(tasks.id, task.parentId))
-              .for('share');
+              .where(eq(tasks.id, task.parentId));
       if (!task.deletedAt && !parent?.deletedAt && !project?.deletedAt) return null;
       // Subtasks go with their parent through the foreign key; each is announced too.
       const subtasks = await tx
         .select({ id: tasks.id, number: tasks.number })
         .from(tasks)
         .where(eq(tasks.parentId, id));
+      const [status] = await tx
+        .select({ category: statuses.category })
+        .from(statuses)
+        .where(eq(statuses.id, task.statusId));
       await tx.delete(tasks).where(eq(tasks.id, id));
+      // A subtask in the trash already left its parent; one purged with its project trashed
+      // leaves it here.
+      const leftParentId =
+        status &&
+        parentLosingOpenSubtask(
+          { parentId: task.parentId, trashed: task.deletedAt !== null, category: status.category },
+          null,
+        );
+      const completion = leftParentId ? await completeParent(tx, task, leftParentId) : null;
       for (const purged of [{ id, number: task.number }, ...subtasks])
         await enqueueWebhooks(
           tx,
@@ -101,6 +125,7 @@ export const taskRoutes = new Hono<AppEnv>()
             taskNumber: purged.number,
           },
         );
+      if (completion) await recordParentCompletion(tx, { userId }, completion);
       return currentTxid(tx);
     });
     // Already gone, perhaps purged by an earlier try of this same queued write.

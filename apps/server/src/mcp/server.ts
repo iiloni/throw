@@ -242,7 +242,7 @@ export function throwMcpServer(actor: McpActor, instructions?: string) {
   register(
     'move_task',
     mcpTools.move_task,
-    'Move a task to a project status or place it before or after a neighbor in the destination lane. Supply the last-read status, priority and parentId, then inspect changes for refusals. Top-level closed tasks are ordered by closing time.',
+    'Move a task to a project status or place it before or after a neighbor in the destination lane. Supply the last-read status, priority and parentId, then inspect changes for refusals. Top-level closed tasks are ordered by closing time. Closing a parent’s last open subtask also moves the parent to the default done status, if any of its subtasks is done.',
     moveTaskTool,
   );
   register(

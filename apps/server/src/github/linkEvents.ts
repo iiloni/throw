@@ -4,6 +4,7 @@ import { uuidv7 } from 'uuidv7';
 import { z } from 'zod';
 import type { Transaction } from '../db/client';
 import { taskGithubLinks as links, projects, tasks } from '../db/schema';
+import { completeParent, type ParentCompletion } from '../lib/parentAutoComplete';
 import type { GithubEventHandler } from './dispatch';
 import {
   activeTask,
@@ -15,7 +16,7 @@ import {
   taskFields,
 } from './linkData';
 import { reconcileSignals } from './linkSignals';
-import { loadStatusRules, moveForRule, statusTrigger } from './statusRules';
+import { loadStatusRules, moveForRule, type StatusMove, statusTrigger } from './statusRules';
 
 const item = z.object({
   number: z.int().positive().max(2147483647),
@@ -137,21 +138,35 @@ export const handleItem: GithubEventHandler = async (tx, { connection, event, pa
     eq(links.repo, repo),
     eq(links.number, data.number),
   );
+  const rules = await loadStatusRules(tx, connection.id);
+  const ruling = !!rules && Object.values(rules).some((statusId) => statusId !== null);
+  const named = or(
+    inArray(tasks.number, numbers),
+    inArray(tasks.id, tx.select({ id: links.taskId }).from(links).where(matching)),
+  );
+  // A rule may close a subtask and so complete its parent. The parents are held with the tasks
+  // themselves, all in id order, as every write that holds several tasks takes them. A subtask
+  // given another parent between these reads has that one held later, when it completes.
+  if (ruling) {
+    const family = await tx
+      .select({ id: tasks.id, parentId: tasks.parentId })
+      .from(tasks)
+      .where(and(eq(tasks.projectId, projectId), named));
+    const ids = family.flatMap(({ id, parentId }) => (parentId ? [id, parentId] : [id]));
+    if (ids.length)
+      await tx
+        .select({ id: tasks.id })
+        .from(tasks)
+        .where(and(eq(tasks.projectId, projectId), inArray(tasks.id, ids)))
+        .orderBy(tasks.id)
+        .for('no key update');
+  }
   const rows = await tx
     .select({ task: taskFields, link: links })
     .from(tasks)
     .innerJoin(projects, eq(projects.id, tasks.projectId))
     .leftJoin(links, and(eq(links.taskId, tasks.id), matching))
-    .where(
-      and(
-        eq(tasks.projectId, projectId),
-        activeTask(tx),
-        or(
-          inArray(tasks.number, numbers),
-          inArray(tasks.id, tx.select({ id: links.taskId }).from(links).where(matching)),
-        ),
-      ),
-    )
+    .where(and(eq(tasks.projectId, projectId), activeTask(tx), named))
     .orderBy(tasks.id)
     // Held for update, as a status rule may move them; ordered so deliveries take them in turn.
     .for('no key update', { of: tasks });
@@ -167,9 +182,7 @@ export const handleItem: GithubEventHandler = async (tx, { connection, event, pa
     metadata,
     known: rows.find(({ link }) => link)?.link ?? undefined,
   } as const;
-  const rules = await loadStatusRules(tx, connection.id);
-  const ruled =
-    rows.length > 0 && !!rules && Object.values(rules).some((statusId) => statusId !== null);
+  const ruled = rows.length > 0 && ruling;
   // The tasks' other links of this kind, which decide a rule for a task with several.
   const others = ruled
     ? await tx
@@ -187,6 +200,7 @@ export const handleItem: GithubEventHandler = async (tx, { connection, event, pa
         )
     : [];
   const deliveryAction = action.safeParse(payload).data?.action;
+  const changed: { task: LinkTask; link?: ActivityChange; move: StatusMove | null }[] = [];
   for (const { task, link } of rows) {
     let linkItem: ActivityChange | undefined;
     const written = await writeLink(tx, source, task, link);
@@ -202,7 +216,29 @@ export const handleItem: GithubEventHandler = async (tx, { connection, event, pa
       });
     const target = trigger ? (rules?.[trigger] ?? null) : null;
     const move = target ? await moveForRule(tx, task, target) : null;
-    await recordGithubChange(tx, task, { link: linkItem, move });
+    changed.push({ task, link: linkItem, move });
+  }
+  // Every move is made before any is recorded: recording takes the workspace's webhook lock,
+  // and subtasks closed together complete their parent once. A parent this delivery's own rule
+  // moved stays where the rule put it.
+  const completions = new Map<string, ParentCompletion>();
+  for (const parentId of new Set(changed.map(({ move }) => move?.leftParentId ?? null))) {
+    if (!parentId || changed.some(({ task, move }) => move && task.taskId === parentId)) continue;
+    const completion = await completeParent(
+      tx,
+      { projectId, workspaceId: connection.workspaceId },
+      parentId,
+    );
+    if (completion) completions.set(parentId, completion);
+  }
+  for (const { task, link, move } of changed) {
+    const completion = completions.get(task.taskId);
+    completions.delete(task.taskId);
+    await recordGithubChange(tx, task, { link, move: move ?? completion });
+  }
+  for (const { task, ...move } of completions.values()) {
+    const { id: taskId, ...rest } = task;
+    await recordGithubChange(tx, { taskId, ...rest, key: project.key }, { move });
   }
   return { status: 'ok' };
 };
