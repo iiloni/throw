@@ -46,22 +46,55 @@ confirm() {
     [[ "$answer" == "y" || "$answer" == "Y" ]]
 }
 
-# Tests and builds from several worktrees at once exhaust the machine, so these commands
-# take turns across all of them. The lock lives in the Git common directory, which every
-# worktree shares, and is held until this script exits.
+# Keep operations on one stack serial (e2e recreates its app), then claim a
+# host slot. Keep the descriptors open until the command finishes. Never
+# unlink lock files: a waiter could still be locking the original inode.
 wait_for_turn() {
     if ! command -v flock >/dev/null; then
         echo "flock not found; running $1 without waiting for other worktrees." >&2
         return
     fi
-    local lock
-    lock=$(git -C "$repo_root" rev-parse --path-format=absolute --git-common-dir)/throw-e2e.lock
-    exec 9>>"$lock"
-    if ! flock -n 9; then
-        echo "Waiting for another Throw run to finish: $(cat "$lock")"
-        flock 9
+    local slots=${THROW_TEST_SLOTS-} common checkout lock slot status
+    if [[ -z ${THROW_TEST_SLOTS+x} ]]; then
+        slots=$(node -p 'const os = require("node:os"); os.cpus().length >= 12 && os.totalmem() >= 24 * 1024 ** 3 ? 2 : 1' 2>/dev/null) || slots=1
     fi
-    echo "$1 in $repo_root since $(date +%H:%M)" >"$lock"
+    if [[ ! $slots =~ ^[1-9][0-9]*$ ]] || ! [ "$slots" -gt 0 ] 2>/dev/null; then
+        echo "THROW_TEST_SLOTS must be a positive integer." >&2
+        return 2
+    fi
+
+    checkout=$(git -C "$repo_root" rev-parse --absolute-git-dir)
+    common=$(git -C "$repo_root" rev-parse --path-format=absolute --git-common-dir)
+    exec 8>>"$checkout/throw-turn.lock"
+    if ! flock -n 8; then
+        echo "Waiting for another run in $repo_root."
+        flock 8
+    fi
+
+    local announced=false holders=()
+    while :; do
+        for ((slot=1; slot<=slots; slot++)); do
+            lock="$common/throw-turn-slot-$slot.lock"
+            exec 9>>"$lock"
+            if flock -n 9; then
+                echo "$1 in $repo_root since $(date +%H:%M)" >"$lock"
+                return 0
+            else
+                status=$?
+                [[ $status == 1 ]] || return "$status"
+            fi
+            exec 9>&-
+            if ! $announced; then
+                holders+=("  Slot $slot: $(<"$lock")")
+            fi
+        done
+        if ! $announced; then
+            echo "Waiting for a free Throw test slot. Active runs:"
+            printf '%s\n' "${holders[@]}"
+            announced=true
+        fi
+        sleep 1
+    done
 }
 
 has_yes_flag() {
@@ -291,11 +324,10 @@ Usage: ./scripts/dev.sh <command>
     --url BASE_URL overrides the app URL (as reachable from the worktree's app container).
   seed [demo|basic]   Re-run idempotent seeding
   check               Lint, typecheck, unit tests and build (in the container)
-                      check, test, build and e2e take turns across worktrees
   production-smoke    Disposable production boot, backup and restore check
   test [args]         Unit tests (in the container)
   build [channel]     Build all packages (in the container; dev by default, or stable, preview)
-  e2e [args]          Playwright tests from the host
+  e2e [args]          Playwright from the host (2 or 4 workers; override with E2E_WORKERS)
   android [--static] [--usb] [--target <id>]
                       Install Throw Dev on a connected device (host adb, JDK 21, SDK 36)
                       Default: live reload; --static: bundled code for offline testing
@@ -308,6 +340,9 @@ Usage: ./scripts/dev.sh <command>
   fix-permissions     Return ownership of generated files to the host user
   reset [-y]          Delete this worktree's volumes and start fresh
   destroy [-y]        Stop the stack and host processes, delete volumes and built images
+
+check, test, build, production-smoke and e2e share one slot across worktrees, or two
+on hosts with at least 12 logical CPUs and 24 GiB RAM. Set THROW_TEST_SLOTS to override.
 USAGE
         ;;
     *)
