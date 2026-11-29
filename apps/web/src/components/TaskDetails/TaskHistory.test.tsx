@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import type { ActivityChange, ActivityEntry } from '@throw/shared';
+import { AnimatePresence, motion } from 'motion/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { TaskHistory } from './TaskHistory';
 
@@ -41,16 +42,16 @@ const context = {
   status: () => ({ category: 'done' as const, color: null }),
 };
 const onRecover = vi.fn();
-const show = (entries: ActivityEntry[]) =>
-  render(
-    <TaskHistory
-      entries={entries}
-      loading={false}
-      today={new Date(2026, 10, 20).toDateString()}
-      context={context}
-      onRecoverDescription={onRecover}
-    />,
-  );
+const list = (entries: ActivityEntry[]) => (
+  <TaskHistory
+    entries={entries}
+    loading={false}
+    today={new Date(2026, 10, 20).toDateString()}
+    context={context}
+    onRecoverDescription={onRecover}
+  />
+);
+const show = (entries: ActivityEntry[]) => render(list(entries));
 
 it('lists the newest entry first and names the days', () => {
   show([
@@ -64,6 +65,21 @@ it('lists the newest entry first and names the days', () => {
     'Today',
     'Yesterday',
   ]);
+});
+
+it('opens the room of an entry that arrives, even in a pane that entered without motion', () => {
+  const pane = (entries: ActivityEntry[]) => (
+    <AnimatePresence initial={false}>
+      <motion.div key="pane">{list(entries)}</motion.div>
+    </AnimatePresence>
+  );
+  const first = entry('first');
+  const { rerender } = render(pane([first]));
+  expect(screen.getByRole('listitem')).not.toHaveAttribute('style');
+  rerender(pane([first, entry('second', { createdAt: new Date(2026, 10, 19, 10).toISOString() })]));
+  const [arrived, there] = screen.getAllByRole('listitem');
+  expect(arrived).toHaveStyle({ height: '0px', overflow: 'clip' });
+  expect(there).not.toHaveAttribute('style');
 });
 
 it('marks a token’s change with an icon that a tap spells out', () => {

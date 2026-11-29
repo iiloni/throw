@@ -20,7 +20,7 @@ import {
   Type,
   Unlink2,
 } from 'lucide-react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion, PresenceContext, useReducedMotion } from 'motion/react';
 import { memo, type ReactNode, useEffect, useId, useState } from 'react';
 import { hasPriorityIcon, PriorityIcon, StatusGlyph } from '@/components/Board/glyphs';
 import { Hint } from '@/components/Hint/Hint';
@@ -295,20 +295,23 @@ function HistoryItem({
   };
   if (!arrived) return <li {...place}>{children}</li>;
   return (
-    <motion.li
-      {...place}
-      initial={reducedMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
-      animate={{ height: 'auto', opacity: 1 }}
-      transition={
-        reducedMotion
-          ? curves.fade
-          : { height: springs.pane, default: { ...curves.enter, delay: 0.06 } }
-      }
-      onAnimationComplete={() => setMoving(false)}
-      style={{ overflow: moving ? 'clip' : undefined }}
-    >
-      {children}
-    </motion.li>
+    // The task pane's own presence holds back initial states, so an arrival stands outside it.
+    <PresenceContext.Provider value={null}>
+      <motion.li
+        {...place}
+        initial={reducedMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+        animate={{ height: 'auto', opacity: 1 }}
+        transition={
+          reducedMotion
+            ? curves.fade
+            : { height: springs.pane, default: { ...curves.enter, delay: 0.06 } }
+        }
+        onAnimationComplete={() => setMoving(false)}
+        style={{ overflow: moving ? 'clip' : undefined }}
+      >
+        {children}
+      </motion.li>
+    </PresenceContext.Provider>
   );
 }
 

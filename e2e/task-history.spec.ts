@@ -215,7 +215,10 @@ test('history tells every field newest first, with comments under their own tab'
   expect(rows.at(-1)).toContain('Created in backlog');
   // A change that syncs in while the list is open takes the top.
   await f.update({ size: { before: null, after: 3 } });
-  await expect(history.locator('ol > li').first()).toContainText('Size M');
+  const arrived = history.locator('ol > li').first();
+  await expect(arrived).toContainText('Size M');
+  // Clipped only while its room opens.
+  await expect(arrived).not.toHaveCSS('overflow-y', 'clip');
 });
 
 test('a change made through a token or GitHub carries a mark that names it', async ({
@@ -253,6 +256,8 @@ test('a change made through a token or GitHub carries a mark that names it', asy
     await token.tap();
     await expect(row(agent).getByText('Via Release agent')).toHaveCount(0);
   } else {
+    // Turning to the tab scrolls the panel into view, which would carry the row off the pointer.
+    await expect(f.history.locator('[data-collapse]')).toHaveAttribute('data-collapse', 'open');
     await token.hover();
     await expect(page.getByRole('tooltip')).toContainText('Via Release agent');
   }
