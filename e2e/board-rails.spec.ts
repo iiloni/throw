@@ -19,6 +19,16 @@ test.describe('desktop rails', () => {
 
   const widthOf = (target: Locator) => target.evaluate((element) => element.clientWidth);
 
+  /** Closes the backlog to its strip, once it has opened and the strip it leaves has settled. */
+  async function closeBacklog(page: Page) {
+    // Clicked while the opening rail still clips it, the button is first scrolled into view,
+    // which leaves the rail's content shifted sideways.
+    const close = rail(page, 'Backlog').getByRole('button', { name: 'Close backlog' });
+    await expect(close).toBeInViewport({ ratio: 1 });
+    await close.click();
+    await expect.poll(() => widthOf(rail(page, 'Backlog'))).toBe(64);
+  }
+
   test('the closed gallery reads newest first across the top row', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     const board = await fixture(page, true);
@@ -193,11 +203,7 @@ test.describe('desktop rails', () => {
     const strip = (name: 'backlog' | 'closed') =>
       page.getByRole('button', { name: new RegExp(`^Open ${name},`) });
     // A wide window opens the backlog as a column; both rails start from their strips here.
-    // Clicked while the opening rail still clips it, the button is first scrolled into view,
-    // which leaves the rail's content shifted sideways.
-    const close = backlog.getByRole('button', { name: 'Close backlog' });
-    await expect(close).toBeInViewport({ ratio: 1 });
-    await close.click();
+    await closeBacklog(page);
 
     async function press(name: 'backlog' | 'closed', hold: number, drift = 0) {
       // A closing rail's strip is as wide as the rail still is.
@@ -626,11 +632,11 @@ test.describe('desktop rails', () => {
     await board.add('Being built', 'Build');
     const backlog = rail(page, 'Backlog');
     // A wide window opens the backlog as a column; the peek is a strip's.
-    await backlog.getByRole('button', { name: 'Close backlog' }).click();
+    await closeBacklog(page);
     const strip = page.getByRole('button', { name: /^Open backlog,/ });
     const column = await settled(card(page, 'Being built'));
     const columnX = (await column.boundingBox())!.x;
-    const box = (await strip.boundingBox())!;
+    const box = (await (await settled(strip)).boundingBox())!;
     const onStrip = () => page.mouse.move(box.x + box.width / 2, box.y + 240);
     const away = () => page.mouse.move(columnX + 600, 500);
 
@@ -658,6 +664,7 @@ test.describe('desktop rails', () => {
     // Used, it stays open, and the columns make room for it.
     await onStrip();
     await expect(backlog).toHaveAttribute('data-peek', '');
+    await expect.poll(() => widthOf(backlog)).toBe(304);
     await backlog.getByRole('button', { name: 'All', exact: true }).click();
     await expect(backlog).not.toHaveAttribute('data-peek');
     await away();
@@ -666,9 +673,10 @@ test.describe('desktop rails', () => {
     await expect.poll(async () => (await column.boundingBox())!.x).toBeGreaterThan(columnX + 200);
 
     // Opening a task from a peek keeps it open too.
-    await backlog.getByRole('button', { name: 'Close backlog' }).click();
+    await closeBacklog(page);
     await onStrip();
     await expect(backlog).toHaveAttribute('data-peek', '');
+    await expect.poll(() => widthOf(backlog)).toBe(304);
     await card(page, 'Peeked idea').click();
     await expect(backlog).not.toHaveAttribute('data-peek');
     await away();
@@ -684,10 +692,9 @@ test.describe('desktop rails', () => {
     await board.add('Peeked idea', 'Ideas');
     await board.add('Under review', 'Review');
     const backlog = rail(page, 'Backlog');
-    await backlog.getByRole('button', { name: 'Close backlog' }).click();
+    await closeBacklog(page);
     const strip = page.getByRole('button', { name: /^Open backlog,/ });
-    await expect.poll(() => widthOf(backlog)).toBe(64);
-    const box = (await settled(strip).then((target) => target.boundingBox()))!;
+    const box = (await (await settled(strip)).boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + 240);
     await expect(backlog).toHaveAttribute('data-peek', '');
     await settled(card(page, 'Peeked idea'));
