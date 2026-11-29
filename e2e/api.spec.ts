@@ -108,7 +108,12 @@ test('a shape request cannot choose its own rows or columns @api', async ({ requ
     .parse(await response.json())
     .flatMap((message) => (message.value ? [message.value] : []));
   expect(rows).toEqual([
-    { id: expect.any(String), name: 'Personal', position: expect.any(String) },
+    {
+      id: expect.any(String),
+      name: 'Personal',
+      position: expect.any(String),
+      instructions: null,
+    },
   ]);
   const [own] = await shapeRows(request, 'workspaces', owner.headers);
   expect(rows[0]?.id).not.toBe(own?.id);

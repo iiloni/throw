@@ -185,6 +185,7 @@ test('statuses and tasks are visible and writable only to members of their works
       'deleted_at',
       'icon',
       'id',
+      'instructions',
       'key',
       'name',
       'position',
