@@ -274,7 +274,7 @@ function ConsentForm({
     } else if (state.status === 'gone') {
       return onFailed(state);
     } else {
-      setError('Could not reach the Throw server. Try again.');
+      setError('Could not save your decision. Try again.');
     }
     setBusy(null);
   }
@@ -365,7 +365,10 @@ function ConsentForm({
           <section aria-label="What it can do" className="flex flex-col gap-2">
             <h2 className="px-4 font-medium text-muted-foreground text-sm">What it can do</h2>
             <div className="flex flex-col gap-2 rounded-2xl bg-foreground/[0.05] px-4 py-3 text-sm">
-              <p>Read and change tasks, comments, projects, statuses and tags in that workspace.</p>
+              <p>
+                Read that workspace, and change its tasks, comments, projects, statuses, tags and
+                GitHub links and releases.
+              </p>
               <p className="text-muted-foreground">
                 It cannot reach your other workspaces or account. You can revoke it in Settings.
               </p>

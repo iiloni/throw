@@ -52,7 +52,7 @@ export function ConnectedApps() {
     <>
       <SettingsSection
         title="Connected apps"
-        description="Apps you approved when they asked to sign in. Each can manage tasks, projects, statuses and tags in its workspace."
+        description="Apps you approved when they asked to sign in. Each can read its workspace and change tasks, comments, projects, statuses, tags and GitHub links and releases there."
       >
         {state.status === 'ready' ? (
           state.grants.length === 0 ? (

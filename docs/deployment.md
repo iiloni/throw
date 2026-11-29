@@ -84,7 +84,8 @@ header. Disable caching on this path and keep credentials and request bodies out
 logs. The endpoint has its own request limits. Forward client IPs only through the
 configured trusted proxies. To disable access from outside the server for every account,
 block `/api/mcp` at the proxy. To disable one credential, revoke it in Settings. After a
-server restore, create fresh tokens for the clients you want to reconnect.
+server restore, reconnect OAuth clients from the client and create fresh tokens for the
+others you want to reconnect.
 
 ## Webhooks
 

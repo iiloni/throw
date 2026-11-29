@@ -230,6 +230,8 @@ describe.skipIf(!base)('MCP OAuth against Postgres', () => {
     const changes = async (access: string, args: Record<string, unknown>) =>
       mcpTools.list_changes.output.parse(await call(access, 'list_changes', args));
     const { cursor } = await changes(issued.access_token, {});
+    // Reading is not a change.
+    expect((await listed()).lastChangeAt).toBeNull();
     const first = await call(issued.access_token, 'create_project', operation);
     expect(Date.parse((await listed()).lastChangeAt!)).toBeGreaterThanOrEqual(
       Date.parse(unused.createdAt),

@@ -74,8 +74,9 @@ client name. The consent page says so and shows the callback host.
    domain (null for DCR), redirect host, scope and available workspaces. POST to its
    `/approve` child with `{workspaceId, name}`, or POST to `/deny`. Either decision consumes
    the request. Navigate to the returned `callbackUrl` to deliver the code or denial and
-   the client's state. The page replaces itself with that address by script, which
-   `form-action 'self'` allows, and follows only HTTPS and loopback callbacks.
+   the client's state. The page replaces itself with that address by script, not
+   a form submission, which `form-action 'self'` would restrict. It follows only HTTPS and
+   loopback callbacks.
 3. `POST /api/oauth/token` takes a form-encoded code, client ID, original redirect URI,
    verifier and resource. Codes expire after two minutes. Access tokens last up to 15
    minutes. Refresh requires the client ID and resource and rotates the refresh token
