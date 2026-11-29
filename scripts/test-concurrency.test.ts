@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -24,7 +24,7 @@ test('Playwright scales only local runs and accepts positive worker overrides', 
 for (const slots of [1, 2]) {
   test(`dev.sh admits ${slots} concurrent worktrees and reuses a released slot`, async (t) => {
     if (spawnSync('flock', ['--version']).error) return t.skip('requires flock');
-    const dir = mkdtempSync(join(tmpdir(), 'throw-test-slots-'));
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'throw-test-slots-')));
     t.after(() => rmSync(dir, { recursive: true, force: true }));
     const git = (...args: string[]) => execFileSync('git', ['-C', dir, ...args]);
     git('init', '-q');
