@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
+import { cpus, totalmem } from 'node:os';
 import { defineConfig, devices } from '@playwright/test';
-import { API_PROTOCOL_HEADER, API_PROTOCOL_VERSION } from './packages/shared/src/protocol';
+import { API_PROTOCOL_HEADER, API_PROTOCOL_VERSION } from './packages/shared/src/protocol.ts';
 
 /**
  * Targets this worktree's running stack (`./scripts/dev.sh up`). Set
@@ -25,9 +26,21 @@ if (!baseURL) {
 // layout.
 const apiTests = /@api/;
 
+export function workerCount(env: NodeJS.ProcessEnv, logicalCpus: number, memoryBytes: number) {
+  if (env.CI) return 2;
+  if (env.E2E_WORKERS !== undefined) {
+    const workers = Number(env.E2E_WORKERS);
+    if (!/^[1-9]\d*$/.test(env.E2E_WORKERS) || !Number.isSafeInteger(workers)) {
+      throw new Error('E2E_WORKERS must be a positive integer.');
+    }
+    return workers;
+  }
+  return logicalCpus >= 12 && memoryBytes >= 24 * 1024 ** 3 ? 4 : 2;
+}
+
 export default defineConfig({
   testDir: './e2e',
-  workers: 2,
+  workers: workerCount(process.env, cpus().length, totalmem()),
   // A busy machine stretches a passing test well past its usual time. The limit only has
   // to catch a test that hangs.
   timeout: 60_000,
