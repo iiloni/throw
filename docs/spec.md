@@ -265,6 +265,11 @@ one (2026-11-22). A link is one of three kinds, and each task sees it from its o
   how; one linked that way, or whose reverse is linked, cannot be picked. With a keyboard at
   hand the search takes focus at once; a touch screen keeps its keyboard down until the
   field is tapped, so the suggestions stay in view.
+- “Link to GitHub” sits beside “Link a task” while the project is connected to a repository or
+  has releases ([ADR 0017](decisions/0017-github-integration.md)). Its picker links a pasted
+  pull request or issue (or `#123`), or puts the task in and takes it out of the project's
+  releases. It is kept apart from relations, which are between tasks. It works online only, and
+  releases alone are offered while the project is disconnected.
 - A card whose blocker is still open (not closed, not in the trash, in any project) shows a
   small blocked mark beside its identifier, named “Blocked by APP-4” or “Blocked by 2
   tasks”. It goes once every blocker closes or is trashed. Closed cards do not show it.
@@ -340,6 +345,15 @@ motion.
 - The rails lie over the two ends of the active columns' scroller. Opening or closing
   either one pushes the columns along; when the columns do not all fit, the ones at the far
   end scroll under the other rail.
+- A mouse resting on the backlog's strip for a second opens it for a glance, while a ring
+  filling around the strip's icon shows how long is left. It lies over the columns at its
+  column's width, without pushing them, and goes back to its strip shortly after the pointer
+  leaves it. Being the one rail drawn over the columns, it has a hairline
+  edge and a soft shadow. Clicking anything in it, dragging its edge, or the backlog shortcut
+  keeps it open as a column. A card held from it keeps it open while the card is over it;
+  dragged out, it goes back to its strip as the pointer leaves, uncovering the columns for the
+  drop. A card held from elsewhere turns it back into its strip's dropzones. Touch, pens and the
+  keyboard open the strip as before.
 - While a card from another zone is held, each rail turns into dropzones, one per status in
   its category. It does this in place: no column moves and none is covered. A rail that is
   a strip widens into the gap beside it, and no further, so the status names can be read.
@@ -981,7 +995,7 @@ tooltips, the list and the keys themselves.
   remembered project's pages (when the workspace has a project), Catch's User pages — General
   (theme, the app icon on dev and preview builds, and board), Account (name, password, the
   server on Android, signing out), [Keyboard shortcuts](#keyboard-shortcuts) at
-  `/settings/shortcuts`, MCP tokens at `/settings/mcp`, Webhooks at
+  `/settings/shortcuts`, MCP access (connected apps and tokens) at `/settings/mcp`, Webhooks at
   `/settings/webhooks`, Update — and Backups for the server's admin at
   `/settings/admin/backups`. Wide, all sections are listed beside the open page with a Back to
   board link when a project exists; on a phone the dock picks between them. Changing the

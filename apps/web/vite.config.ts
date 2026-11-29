@@ -107,7 +107,12 @@ export default defineConfig(({ command }) => ({
     // Vite answers preflights before the API proxy; native auth sends credentials.
     cors: { origin: [defaultAllowedOrigins, 'capacitor://localhost'], credentials: true },
     proxy: {
-      // MCP validates the original authority. Keep it through the development proxy too.
+      // MCP and its OAuth routes validate the original authority. Keep it through the
+      // development proxy too.
+      '^/(?:api/oauth/|[.]well-known/oauth-)': {
+        target: 'http://localhost:3000',
+        changeOrigin: false,
+      },
       '^/api/mcp(?:[?]|$)': { target: 'http://localhost:3000', changeOrigin: false },
       '/api': 'http://localhost:3000',
     },

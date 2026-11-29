@@ -462,7 +462,7 @@ export function TaskTimeline({
               {links.count > 0 ? (
                 links.content
               ) : (
-                <p className="px-1 pt-2 pb-1 text-muted-foreground text-sm">No linked tasks yet.</p>
+                <p className="px-1 pt-2 pb-1 text-muted-foreground text-sm">Nothing linked yet.</p>
               )}
               {links.add}
             </div>

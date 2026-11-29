@@ -108,9 +108,11 @@ the synced tasks (`TaskReferences/referenceIndex.ts`) and `LazyDescriptionEditor
 the task whose text it is; the editor decorates with `DescriptionEditor/taskReferencePlugin.ts`, offers
 tasks after `#` (`DescriptionTaskMenu.tsx`) and shows `TaskReferenceCard` on desktop.
 A task's linked pull requests and issues show in its Links tab or side column
-(`components/TaskGithubLinks`), and the relation picker links a pasted address while the
-project is connected (`lib/githubLinks.ts`, online only). Board cards show a pull request mark
-from `TaskPullRequestsContext` (`Board/githubLinks.ts`), previewed on hover with a mouse.
+(`components/TaskGithubLinks`). Link to GitHub (`GithubLinkPicker.tsx` there) is its own picker,
+apart from the relation picker: it links a pasted address or `#123` while the project is connected
+(`lib/githubLinks.ts`) and binds the project's releases (`lib/releaseBindings.ts`), online only.
+Board cards show a pull request mark from `TaskPullRequestsContext` (`Board/githubLinks.ts`),
+previewed on hover with a mouse.
 The activity log syncs to devices and comments are built (`lib/comments.ts`), with a
 timeline query in `collections.ts` and the task's tabs in `TaskDetails/TaskTimeline.tsx`. The
 History tab's newest-first rail is `TaskDetails/TaskHistory.tsx`, worded by `history.ts`; comment
@@ -141,6 +143,9 @@ on `lib/masonry.ts`, Catch's `NoteGrid` springs): a single column, a width their
 was dragged to (`SplitHandle`, kept by `useRailWidths` in `Board/state.ts`) or a gallery across
 the board. `railGeometry` and `useRailSpring` in `Board/SideZone.tsx` spring a rail only when
 its state changes and track its width exactly as the row or its edge is resized.
+A mouse resting on the backlog strip peeks it open over the columns (`BoardState.railPeek`,
+timed by `Board/railPeek.ts`): `railGeometry` draws it at its panel width while the columns
+keep the strip's room, and any click in it, its edge or `[` opens it for good.
 A card's subtask list springs its own height (`useUnfold` in `Board/SubtaskUnderlay.tsx`); the
 gallery measures it at its end (`settleSubtaskLists`) and moves the cards below with the same
 spring from the same paint, each keeping its column while only heights change.
@@ -213,6 +218,11 @@ Server admins manage every account and the signup invites at `/settings/admin/us
 `ManagementSurface`) and `components/UserInvites`, through `lib/admin.ts`. The sign-in page reads
 an invite link's `#invite=` fragment, or a pasted link, and sends it in `X-Throw-Invite`.
 
+MCP clients sign in through `/oauth/consent` (ADR 0014, `components/OauthConsent`), a route
+outside the shell that picks the account and workspace and leaves for the client's callback
+(`lib/oauthConsent.ts`). `/settings/mcp` lists Connected apps (`components/ConnectedApps`)
+beside the static tokens.
+
 Several accounts can be signed in on one device (ADR 0016): `lib/auth.ts` keeps the list,
 the tab's account (`sessionStorage`) and the `/u/<n>` address prefix the router strips and
 adds (`routerRewrite`); `lib/accounts.ts` switches (a full load) and signs one account out.
@@ -239,7 +249,7 @@ checkout's stack. Never hard-code container or project names.
 
 - `./scripts/dev.sh up`: start this worktree's stack and print its URL. Hot reload is on.
 - `./scripts/dev.sh check`: lint, typecheck, unit tests, build. **Must pass before you finish.**
-- `./scripts/dev.sh e2e <file> [--grep <pattern>] --workers=1`: targeted Playwright tests
+- `./scripts/dev.sh e2e <file> [--grep <pattern>]`: targeted Playwright tests
   against this worktree's stack. Select the affected specs or cases; see the E2E policy below.
 - `./scripts/dev.sh android [--static] [--usb] [--target <id>]`: install Throw Dev; use
   `--static` for bundled code and offline testing. Host JDK 21, SDK 36 and adb are required.
@@ -286,8 +296,9 @@ Catch's, so stacks of both run side by side on one machine.
   labels during routine PR work. Set descriptive labels before `merge on pass`, because
   label edits also trigger CI. Descriptive labels do not authorize merging.
 - Iterate on the draft without `merge on pass`. Regular checks run on updates.
-  Use targeted local E2E for affected behavior, with `--workers=1` to limit contention
-  across active worktrees. Do not run the full local E2E suite as a routine finishing check.
+  Run targeted local E2E for affected behavior with the host-scaled worker count. Reserve
+  `--workers=1` for low-memory hosts or isolating a flaky test. Do not run the full local E2E suite
+  as a routine finishing check.
   Also run the affected cases in Firefox when changing navigation/transitions, scrolling or
   fixed/sticky layers, focus/keyboard handling, or browser APIs with different engine support,
   and whenever a bug is reported in Firefox or a Firefox-based browser such as Zen. Keep

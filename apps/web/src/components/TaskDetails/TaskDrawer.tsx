@@ -9,6 +9,7 @@ import { springs } from '@/lib/motion';
 import {
   type DockPanel,
   panelTitle,
+  scrollsItself,
   TaskControls,
   TaskDockRow,
   type TaskPanel,
@@ -84,7 +85,7 @@ export function TaskDrawer({ task, statuses }: { task: Task; statuses: Status[] 
       statuses={statuses}
       project={project}
       onDone={collapse}
-      onLink={() => setPanel('relations')}
+      onLink={setPanel}
       onClose={collapse}
     />
   );
@@ -124,7 +125,7 @@ export function TaskDrawer({ task, statuses }: { task: Task; statuses: Status[] 
               label={panelTitle[panel]}
               reduced={!!reduced}
             >
-              {panel === 'relations' || panel === 'tags' ? (
+              {scrollsItself(panel) ? (
                 // These scroll their own lists beneath fixed controls.
                 <div className="flex max-h-[min(55dvh,28rem)] flex-col overflow-hidden [--tags-max:min(55dvh,28rem)]">
                   {content}

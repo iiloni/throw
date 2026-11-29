@@ -89,7 +89,7 @@ async function connect(request: APIRequestContext, account: Account, projectId: 
     prClosed: null,
     issueClosed: null,
   });
-  return async (event: string, fields: Record<string, unknown>) => {
+  return async (event: string, fields: Record<string, unknown>, expectedStatus = 200) => {
     const body = JSON.stringify({ repository: { full_name: 'org/repo' }, ...fields });
     const response = await request.post(new URL(connection.webhookUrl).pathname, {
       data: body,
@@ -100,7 +100,7 @@ async function connect(request: APIRequestContext, account: Account, projectId: 
         'X-Hub-Signature-256': `sha256=${createHmac('sha256', secret).update(body).digest('hex')}`,
       },
     });
-    expect(response.status(), await response.text()).toBe(200);
+    expect(response.status(), await response.text()).toBe(expectedStatus);
   };
 }
 
@@ -325,11 +325,12 @@ test('GitHub events move linked tasks once, as GitHub, by the project’s rules 
   const two = await createTask(request, owner, project.id, 'Two'); // AUT-2
   const trashed = await createTask(request, owner, project.id, 'Gone'); // AUT-3
   const multi = await createTask(request, owner, project.id, 'Many'); // AUT-4
+  const related = await createTask(request, owner, project.id, 'Parent epic'); // AUT-5
   await updateTask(request, owner, trashed, { trashed: { before: false, after: true } });
   const pr = (number: number, fields: Record<string, unknown>) => ({
     number,
     title: 'Patch',
-    body: null,
+    body: 'Part of AUT-5',
     head: { ref: 'feat/change', sha: `sha-${number}` },
     state: 'open',
     draft: false,
@@ -340,6 +341,15 @@ test('GitHub events move linked tasks once, as GitHub, by the project’s rules 
   // Opened as a draft: linked and moved to In progress in one entry and one webhook.
   const draft = pr(1, { title: 'AUT-1 start', draft: true, updated_at: '2026-11-26T08:00:00Z' });
   await send('pull_request', { action: 'opened', pull_request: draft });
+  await send(
+    'push',
+    {
+      ref: 'refs/heads/feat/change',
+      after: 'sha-1',
+      commits: [{ message: 'Follow up on AUT-5' }],
+    },
+    202,
+  );
   expect(task(one).status_id).toBe(statuses.progress);
   const [first] = entries(one);
   expect(first).toMatchObject({ user_id: null, via_token_name: 'GitHub' });
@@ -383,6 +393,7 @@ test('GitHub events move linked tasks once, as GitHub, by the project’s rules 
   const reviewPlace = task(one).position;
   const merged = {
     ...draft,
+    title: 'Patch complete',
     draft: false,
     state: 'closed',
     merged: true,
@@ -468,7 +479,10 @@ test('GitHub events move linked tasks once, as GitHub, by the project’s rules 
   // A pull request closed without merging cancels; a task already in a rule's status is left.
   await send('pull_request', {
     action: 'opened',
-    pull_request: pr(5, { title: 'AUT-2 try', updated_at: '2026-11-26T08:00:00Z' }),
+    pull_request: pr(5, {
+      head: { ref: 'fix/AUT-2', sha: 'sha-5' },
+      updated_at: '2026-11-26T08:00:00Z',
+    }),
   });
   await send('pull_request', {
     action: 'opened',
@@ -493,7 +507,7 @@ test('GitHub events move linked tasks once, as GitHub, by the project’s rules 
   const issue = {
     number: 7,
     title: 'AUT-2 report',
-    body: null,
+    body: 'Part of AUT-5',
     state: 'open',
     updated_at: '2026-11-26T08:00:00Z',
   };
@@ -504,6 +518,9 @@ test('GitHub events move linked tasks once, as GitHub, by the project’s rules 
     issue: { ...issue, state: 'closed', updated_at: '2026-11-26T12:00:00Z' },
   });
   expect(task(two)).toMatchObject({ status_id: statuses.done, closed_at: cancelledAt });
+  expect(query(`SELECT id FROM task_github_links WHERE task_id = '${related}'`)).toEqual([]);
+  expect(task(related).status_id).toBe(statuses.backlog);
+  expect(statusChanges(related)).toEqual([]);
 
   // Turning the rules off leaves later events to link only.
   await patchRules(request, owner, project.id, { prReadyForReview: null });

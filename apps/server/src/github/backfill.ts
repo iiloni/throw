@@ -120,7 +120,7 @@ async function writePulls(tx: Transaction, connection: Connection, repo: string,
   const mentions = new Map(
     pulls.map((pull) => [
       pull.number,
-      new Set(taskNumbers(projectKey, [pull.head.ref, pull.title, pull.body].join(' '))),
+      new Set(taskNumbers(projectKey, [pull.head.ref, pull.title].join(' '))),
     ]),
   );
   const active = (where: SQL | undefined) =>
