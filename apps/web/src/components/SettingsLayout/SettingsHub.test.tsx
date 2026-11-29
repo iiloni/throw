@@ -142,7 +142,7 @@ it('shows project pages beside User and Admin sections and Back to board when a 
     'aria-current',
     'page',
   );
-  expect(within(userGroup).getByRole('link', { name: 'MCP tokens' })).toBeInTheDocument();
+  expect(within(userGroup).getByRole('link', { name: 'MCP access' })).toBeInTheDocument();
   expect(within(userGroup).getByRole('link', { name: 'Webhooks' })).toBeInTheDocument();
 
   const adminGroup = within(nav).getByRole('region', { name: 'Admin' });

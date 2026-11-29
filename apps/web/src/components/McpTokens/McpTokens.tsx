@@ -54,7 +54,7 @@ function TokenList({
   return (
     <div className="flex flex-col gap-6">
       <SettingsSection
-        title="Workspace access"
+        title="MCP tokens"
         description="A token lets an external client manage tasks, projects, statuses and tags in one workspace."
       >
         {inventory.tokens.map((token) => (
@@ -92,7 +92,7 @@ function TokenList({
 
       <SettingsSection
         title="Connect a client"
-        description="Use Streamable HTTP and send your token as a bearer credential."
+        description="Use Streamable HTTP. An app that supports sign-in asks you for access; any other sends a token as a bearer credential."
       >
         <p className="select-all break-all px-4 py-3 font-mono text-sm">{endpoint}</p>
       </SettingsSection>

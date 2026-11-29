@@ -991,7 +991,7 @@ tooltips, the list and the keys themselves.
   remembered project's pages (when the workspace has a project), Catch's User pages — General
   (theme, the app icon on dev and preview builds, and board), Account (name, password, the
   server on Android, signing out), [Keyboard shortcuts](#keyboard-shortcuts) at
-  `/settings/shortcuts`, MCP tokens at `/settings/mcp`, Webhooks at
+  `/settings/shortcuts`, MCP access (connected apps and tokens) at `/settings/mcp`, Webhooks at
   `/settings/webhooks`, Update — and Backups for the server's admin at
   `/settings/admin/backups`. Wide, all sections are listed beside the open page with a Back to
   board link when a project exists; on a phone the dock picks between them. Changing the

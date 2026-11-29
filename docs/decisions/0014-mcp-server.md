@@ -65,7 +65,7 @@ including when the legacy preference names another method. A client requiring si
 assertions must use a provider that implements them. Clients without CIMD register public redirect URIs at `POST /api/oauth/register`. Registration
 is rate-limited and serialized against a 4,096-client cap. Registrations expire after 90 days.
 Additional requested grant types are ignored. Registration does not verify ownership of a
-client name. The consent view should show the callback host beside it.
+client name. The consent page says so and shows the callback host.
 
 1. `GET /api/oauth/authorize` validates the registered redirect URI, S256 challenge and
    exact RFC 8707 resource (the canonical absolute URL of `/api/mcp`). It redirects to
@@ -74,7 +74,9 @@ client name. The consent view should show the callback host beside it.
    domain (null for DCR), redirect host, scope and available workspaces. POST to its
    `/approve` child with `{workspaceId, name}`, or POST to `/deny`. Either decision consumes
    the request. Navigate to the returned `callbackUrl` to deliver the code or denial and
-   the client's state. The UI can use navigation under the existing CSP.
+   the client's state. The page replaces itself with that address by script, not
+   a form submission, which `form-action 'self'` would restrict. It follows only HTTPS and
+   loopback callbacks.
 3. `POST /api/oauth/token` takes a form-encoded code, client ID, original redirect URI,
    verifier and resource. Codes expire after two minutes. Access tokens last up to 15
    minutes. Refresh requires the client ID and resource and rotates the refresh token
@@ -82,7 +84,18 @@ client name. The consent view should show the callback host beside it.
    after exchange. Only secret digests are stored. A minute timer reclaims up to 1,024 expired
    tickets across grants, including grants that no longer receive traffic.
 4. Signed-in owners list connected apps at `GET /api/mcp-oauth/grants` and revoke them
-   with `DELETE /api/mcp-oauth/grants/:id`, including after membership ends.
+   with `DELETE /api/mcp-oauth/grants/:id`, including after membership ends. Each grant has
+   `lastChangeAt`, its newest attributed write (reads are not recorded), and `expiresAt`, null
+   once its tickets have run out and the client must connect again.
+
+`/oauth/consent` (`components/OauthConsent`) stands outside the app shell, since deciding needs
+an account and none of its synced data. Signed out, it goes through `/login` and back with
+`requestId` intact. Any account may return to it, even after another's session expired here.
+It names the account deciding and switches to others on the device (ADR 0016) by a full load.
+A request without the page's own token is never sent: the server would answer for the session
+cookie's account, which may be another. With several workspaces none is chosen beforehand.
+`/settings/mcp` lists Connected apps (`components/ConnectedApps`) above the static tokens, and
+omits the section on a server without OAuth.
 
 A Throw-owned grant shares the static credential's parent table, workspace membership
 check, structure-operation foreign key and stable actor ID. Its display name supplies
