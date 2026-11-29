@@ -12,6 +12,7 @@ import { haptics } from '@/lib/haptics';
 import { springs } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { Connect, EditConnection } from './ConnectionForms';
+import { GithubHistory } from './History';
 import { GithubStatusRules } from './StatusRules';
 import { CONTENT_TYPE, CopyField, NewSecret, WebhookSetup } from './WebhookSetup';
 
@@ -169,7 +170,7 @@ function RefreshButton({ onRefresh }: { onRefresh: () => void }) {
   );
 }
 
-type Surface = 'edit' | 'secret' | 'url' | 'disconnect';
+type Surface = 'edit' | 'token' | 'secret' | 'url' | 'disconnect';
 
 function Connected({
   connection,
@@ -268,6 +269,8 @@ function Connected({
         <LastDelivery delivery={connection.lastDelivery} />
       </SettingsSection>
 
+      <GithubHistory connection={connection} onAddToken={() => setSurface('token')} />
+
       <GithubStatusRules connection={connection} statuses={statuses} />
 
       <SettingsSection
@@ -312,6 +315,9 @@ function Connected({
       </div>
 
       {surface === 'edit' && <EditConnection connection={connection} onClose={close} />}
+      {surface === 'token' && (
+        <EditConnection connection={connection} initialAuthMode="token" onClose={close} />
+      )}
       {surface === 'secret' && (
         <Confirm
           title="Make a new secret?"

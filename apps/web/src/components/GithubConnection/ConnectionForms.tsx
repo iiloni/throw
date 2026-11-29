@@ -246,14 +246,16 @@ export function Connect({ projectId }: { projectId: string }) {
 
 export function EditConnection({
   connection,
+  initialAuthMode = connection.authMode,
   onClose,
 }: {
   connection: GithubConnection;
+  initialAuthMode?: GithubAuthMode;
   onClose: () => void;
 }) {
   const settings = useContext(GithubConnectionContext)!;
   const [repository, setRepository] = useState(connection.repository);
-  const [authMode, setAuthMode] = useState(connection.authMode);
+  const [authMode, setAuthMode] = useState(initialAuthMode);
   const [token, setToken] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');

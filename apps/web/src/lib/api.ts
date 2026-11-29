@@ -27,6 +27,7 @@ import type {
 } from '@throw/shared';
 import {
   createMcpTokenResponseSchema,
+  githubBackfillResultSchema,
   githubConnectionResponseSchema,
   githubConnectionSecretResponseSchema,
   githubReleasesResponseSchema,
@@ -59,6 +60,8 @@ export class ApiError extends Error {
     message: string,
     /** Refused because it went with a token this device has since replaced. */
     readonly staleToken = false,
+    /** Seconds to wait before trying again, when the server says. */
+    readonly retryAfter?: number,
   ) {
     super(message);
   }
@@ -78,7 +81,13 @@ async function apiResponse(path: string, init: RequestInit) {
   });
   if (!response.ok) {
     const stale = response.status === 401 && token !== getAuthToken();
-    throw new ApiError(response.status, await response.text(), stale);
+    const retryAfter = Number.parseInt(response.headers.get('Retry-After') ?? '', 10);
+    throw new ApiError(
+      response.status,
+      await response.text(),
+      stale,
+      Number.isNaN(retryAfter) ? undefined : retryAfter,
+    );
   }
   return response;
 }
@@ -216,6 +225,12 @@ export const api = {
       method: 'POST',
       signal: AbortSignal.timeout(20_000),
     }).then(githubConnectionResponseSchema.parse),
+  // The server reads GitHub for up to a minute before it writes.
+  backfillGithub: (projectId: string) =>
+    request<unknown>(`/integrations/github/projects/${projectId}/backfill`, {
+      method: 'POST',
+      signal: AbortSignal.timeout(120_000),
+    }).then(githubBackfillResultSchema.parse),
   // A task's pull request and issue links (ADR 0017): online only, since a link needs the
   // connection the server holds. The new row arrives through the links shape.
   linkGithub: (taskId: string, body: LinkGithubRequest) =>

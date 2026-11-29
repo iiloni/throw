@@ -59,7 +59,8 @@ export const WebhookSettingsContext = createContext<ReturnType<typeof useWebhook
 // A route's own refusal names its reason. A request validator's 400 has a structured error.
 const refusalSchema = z.object({ error: z.string() });
 
-const errorBody = (message: string) => {
+/** The reason in an API error's JSON body, or null when something else answered. */
+export const errorBody = (message: string) => {
   try {
     const parsed = refusalSchema.safeParse(JSON.parse(message));
     return parsed.success ? parsed.data.error : null;
