@@ -101,6 +101,31 @@ describe('client compatibility transport', () => {
     expect(JSON.parse(fetcher.mock.lastCall?.[1].body)).toEqual(colored);
   });
 
+  it('keeps instruction writes queued on a server without them, and sends other edits', async () => {
+    const { api } = await import('./api');
+    const { CompatibilityError, useInstructionsSupport } = await import('./compatibility');
+    const { result } = renderHook(useInstructionsSupport);
+    fetcher.mockResolvedValueOnce(json(compatible)).mockResolvedValueOnce(json({ txid: 1 }));
+    await expect(api.updateProject('id', { instructions: 'Flow' })).rejects.toBeInstanceOf(
+      CompatibilityError,
+    );
+    await expect(api.updateWorkspace('id', { instructions: null })).rejects.toBeInstanceOf(
+      CompatibilityError,
+    );
+    expect(result.current).toBe(false);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await expect(api.updateWorkspace('id', { name: 'Studio' })).resolves.toEqual({ txid: 1 });
+
+    const { checkCompatibility } = await import('./compatibility');
+    fetcher
+      .mockResolvedValueOnce(json({ ...compatible, workflowInstructions: true }))
+      .mockResolvedValueOnce(json({ txid: 2 }));
+    await act(() => checkCompatibility(true));
+    expect(result.current).toBe(true);
+    await expect(api.updateProject('id', { instructions: 'Flow' })).resolves.toEqual({ txid: 2 });
+    expect(JSON.parse(fetcher.mock.lastCall?.[1].body)).toEqual({ instructions: 'Flow' });
+  });
+
   it('pauses a refused shape, preserves pending writes, and resumes after sign-in', async () => {
     fetcher.mockResolvedValueOnce(json(compatible)).mockResolvedValueOnce(json({}, 401));
     const { compatibleShapeFetch } = await import('./compatibility');

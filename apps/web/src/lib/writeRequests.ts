@@ -78,7 +78,14 @@ export function projectUpdateRequest(
   changes: Partial<Project>,
 ): UpdateProject | null {
   const body: Record<string, unknown> = {};
-  for (const field of ['name', 'color', 'icon', 'position', 'priorityNames'] as const) {
+  for (const field of [
+    'name',
+    'color',
+    'icon',
+    'position',
+    'priorityNames',
+    'instructions',
+  ] as const) {
     if (field in changes) body[field] = modified[field];
   }
   if ('key' in changes && modified.key !== null && modified.key !== original.key)

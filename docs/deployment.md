@@ -75,6 +75,10 @@ create, edit and reorder projects, statuses and tags in that workspace. Each str
 write takes a UUIDv7 operation ID. Reuse it to retry the same request. Existing tokens
 gain the structure tools when the server is upgraded.
 
+Write how you run your boards under **Settings → Workspace → AI workflow instructions**, and
+what is particular to one project in that project's settings. Connected clients
+[read both](decisions/0014-mcp-server.md#workflow-instructions) and cannot change them.
+
 Use the existing HTTPS proxy and preserve the configured Host and the Authorization
 header. Disable caching on this path and keep credentials and request bodies out of proxy
 logs. The endpoint has its own request limits. Forward client IPs only through the

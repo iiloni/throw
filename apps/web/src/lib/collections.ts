@@ -192,7 +192,7 @@ export const workspacesCollection = createCollection(
       getKey: (workspace) => workspace.id,
       shapeOptions: shapeOptions('workspaces'),
     }),
-    1,
+    2,
   ),
 );
 
@@ -205,7 +205,7 @@ export const projectsCollection = createCollection(
       getKey: (project) => project.id,
       shapeOptions: shapeOptions('projects'),
     }),
-    2,
+    3,
   ),
 );
 

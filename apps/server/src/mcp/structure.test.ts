@@ -40,6 +40,7 @@ const project = {
   icon: null,
   priorityNames: ['', '', '', '', ''],
   position: 'a0',
+  instructions: null,
   deletedAt: null,
   taskCounter: 0,
   createdAt: new Date(),

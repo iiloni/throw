@@ -177,6 +177,10 @@ export async function updateProject(
 
 type ProjectRow = typeof projects.$inferSelect;
 
+/**
+ * What the structure log and the feeds made from it report. Instructions stay out: agents read
+ * the current text with the project, and receivers of webhooks have no use for it.
+ */
 function projectFields(row?: ProjectRow) {
   if (!row) return {};
   const { name, key, color, icon, position, priorityNames, deletedAt } = row;

@@ -66,6 +66,7 @@ describe('protocol gate', () => {
       githubReleases: true,
       adminUsers: true,
       mcpOauth: true,
+      workflowInstructions: true,
     });
   });
 

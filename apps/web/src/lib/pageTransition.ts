@@ -19,7 +19,7 @@ type Location = { pathname: string; search: unknown };
 /**
  * A page as transitions see it. Settings pages sit in a frame (the app's or a project's), in
  * the order their list shows them. Where each kind sits left to right: boards, then a
- * project's settings, then the app's.
+ * project's settings, its workspace's, then the app's.
  */
 type Page =
   | { kind: 'board'; key: string; order: 0 }
@@ -28,6 +28,7 @@ type Page =
 
 const BOARD = /^\/w\/([^/]+)\/(?:p\/([^/]+)|board)$/;
 const PROJECT_PAGE = /^\/w\/[^/]+\/p\/([^/]+)\/(settings|trash)$/;
+const WORKSPACE_SETTINGS = /^\/w\/([^/]+)\/settings$/;
 const WORKSPACE_TRASH = /^\/w\/([^/]+)\/trash$/;
 const PROJECT_SECTIONS = settingsSectionSchema.options;
 
@@ -63,6 +64,10 @@ export function pageAt({ pathname, search }: Location): Page | null {
       order: 1 + index / 10,
     };
   }
+  const workspace = WORKSPACE_SETTINGS.exec(path);
+  // Listed beside whichever project's and the app's pages are, so it shares the app's frame.
+  if (workspace)
+    return { kind: 'settings', key: `w:${workspace[1]}:settings`, frame: 'app', order: 2 };
   const trash = WORKSPACE_TRASH.exec(path);
   if (trash) return { kind: 'other', key: `trash:${trash[1]}` };
   const tab = SETTINGS_TABS.findIndex((item) => item.path === path);

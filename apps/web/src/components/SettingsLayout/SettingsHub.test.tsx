@@ -150,6 +150,30 @@ it('shows project pages beside User and Admin sections and Back to board when a 
   expect(within(adminGroup).getByRole('link', { name: 'Backups' })).toBeInTheDocument();
 });
 
+it('lists the workspace’s page between the project’s and the user’s, and marks it when open', () => {
+  routerState.match = {
+    routeId: '/_app/w/$workspaceId/settings',
+    pathname: '/w/ws-1/settings',
+    search: {},
+  };
+  render(
+    <SettingsHub workspace={{ id: 'ws-1', name: 'Studio', position: 'a0' }} project={project}>
+      <p>Workspace body</p>
+    </SettingsHub>,
+  );
+  const nav = screen.getByRole('navigation', { name: 'Settings pages' });
+  expect(
+    within(nav)
+      .getAllByRole('region')
+      .map((group) => group.getAttribute('aria-label')),
+  ).toEqual(['Kitchen', 'Studio', 'User']);
+  const open = within(nav)
+    .getAllByRole('link')
+    .filter((link) => link.hasAttribute('aria-current'));
+  expect(open.map((link) => link.textContent)).toEqual(['Workspace']);
+  expect(screen.getByRole('heading', { name: 'Workspace' })).toBeInTheDocument();
+});
+
 it('highlights the open project settings section and trash route cleanly', () => {
   routerState.match = {
     routeId: '/_app/w/$workspaceId/p/$projectId_/settings',

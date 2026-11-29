@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { colorSchema } from './colors';
+import { instructionsSchema } from './instructions';
 import { positionSchema } from './position';
 import { priorityNamesSchema } from './priorities';
 import { newProjectStatusSchema, statusSetIssue } from './statuses';
@@ -33,6 +34,8 @@ export const projectSchema = z.object({
    */
   key: storedProjectKeySchema.nullable(),
   priorityNames: priorityNamesSchema,
+  /** For connected agents, after the workspace's. Absent on rows from a server without them. */
+  instructions: instructionsSchema.optional(),
   /** Set by the server while the project is in the trash. */
   deletedAt: timestampSchema.nullable(),
   /**
@@ -70,7 +73,14 @@ export type CreateProject = z.infer<typeof createProjectSchema>;
  * the server stamps the time.
  */
 export const updateProjectSchema = projectSchema
-  .pick({ name: true, color: true, icon: true, position: true, priorityNames: true })
+  .pick({
+    name: true,
+    color: true,
+    icon: true,
+    position: true,
+    priorityNames: true,
+    instructions: true,
+  })
   .extend({ key: projectKeySchema, trashed: z.boolean() })
   .partial()
   .strict();

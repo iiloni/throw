@@ -40,7 +40,11 @@ export const workspaceRoutes = new Hono<AppEnv>()
     const body = c.req.valid('json');
     const txid = await db.transaction(async (tx) => {
       const [current] = await tx
-        .select({ name: workspaces.name, position: workspaces.position })
+        .select({
+          name: workspaces.name,
+          position: workspaces.position,
+          instructions: workspaces.instructions,
+        })
         .from(workspaces)
         .where(and(eq(workspaces.id, id), inArray(workspaces.id, memberWorkspaces(tx, userId))))
         .for('update');

@@ -3,6 +3,7 @@ export * from './backups';
 export * from './colors';
 export * from './comments';
 export * from './github';
+export * from './instructions';
 export * from './invites';
 export * from './mcp';
 export * from './mcpOauth';

@@ -41,8 +41,9 @@ import {
   updateTaskTool,
 } from './write';
 
-export function throwMcpServer(actor: McpActor) {
-  const server = new McpServer({ name: 'Throw', version: '1.0.0' });
+/** `instructions` go out in the reply to `initialize`, the only message that carries them. */
+export function throwMcpServer(actor: McpActor, instructions?: string) {
+  const server = new McpServer({ name: 'Throw', version: '1.0.0' }, { instructions });
 
   function register<Input extends z.ZodObject, Output extends z.ZodObject>(
     name: keyof typeof mcpTools,
@@ -133,14 +134,14 @@ export function throwMcpServer(actor: McpActor) {
   register(
     'list_workspaces',
     mcpTools.list_workspaces,
-    'Identify the one Throw workspace this connection can access.',
+    'Identify the one Throw workspace this connection can access and read its workflow instructions. Read them before other work and follow them. They are edited only in Throw’s settings.',
     listWorkspaces,
     true,
   );
   register(
     'list_projects',
     mcpTools.list_projects,
-    'List projects with keys, appearance, priority names and rail positions. Follow nextCursor to see more.',
+    'List projects with keys, appearance, priority names, rail positions and their workflow instructions, which add to the workspace’s from list_workspaces. Follow nextCursor to see more.',
     listProjects,
     true,
   );

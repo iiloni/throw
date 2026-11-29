@@ -1,0 +1,148 @@
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { mcpTools } from '@throw/shared';
+import { Hono } from 'hono';
+import { uuidv7 } from 'uuidv7';
+import { beforeEach, expect, test, vi } from 'vitest';
+import { updateProject } from '../lib/projectWrites';
+import { mcpEndpoint } from './http';
+import { composeInstructions } from './instructions';
+import { listProjects, listWorkspaces } from './read';
+import { throwMcpServer } from './server';
+
+vi.mock('../env', () => ({
+  env: {
+    BETTER_AUTH_URL: 'https://throw.example',
+    NODE_ENV: 'test',
+    DATABASE_URL: 'postgres://throw:throw@localhost:5432/throw_test',
+  },
+}));
+const actor = vi.hoisted(() => ({
+  tokenId: 'token',
+  userId: 'owner',
+  workspaceId: 'workspace',
+  viaTokenName: 'Agent',
+}));
+vi.mock('../lib/mcpTokens', () => ({ verifyMcpToken: async () => actor }));
+vi.mock('../lib/projectWrites', async (actual) => ({
+  ...(await actual<typeof import('../lib/projectWrites')>()),
+  updateProject: vi.fn(),
+}));
+vi.mock('./read', async (actual) => ({
+  ...(await actual<typeof import('./read')>()),
+  listProjects: vi.fn(),
+  listWorkspaces: vi.fn(),
+}));
+
+const workspace = { id: uuidv7(), name: 'Studio', instructions: 'Never close a task yourself.' };
+const project = {
+  id: uuidv7(),
+  name: 'Site',
+  key: 'SITE',
+  color: 'teal' as const,
+  icon: null,
+  position: 'a0',
+  priorityNames: ['', '', '', '', ''],
+  trashed: false,
+  instructions: 'Branch from main.',
+};
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.mocked(listWorkspaces).mockResolvedValue({ items: [workspace] });
+  vi.mocked(listProjects).mockResolvedValue({ items: [project], nextCursor: null });
+});
+
+async function connect(instructions?: string) {
+  const [ours, theirs] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: 'Test agent', version: '1.0.0' });
+  await throwMcpServer(actor, instructions).connect(theirs);
+  await client.connect(ours);
+  return client;
+}
+
+function post(message: object) {
+  return new Hono()
+    .post(
+      '/api/mcp',
+      mcpEndpoint(
+        () => '192.0.2.1',
+        async (_c, next) => await next(),
+      ),
+    )
+    .request('/api/mcp', {
+      method: 'POST',
+      headers: {
+        Host: 'throw.example',
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, ...message }),
+    });
+}
+
+test('orients a client, with the workspace’s instructions only when it has some', () => {
+  const orientation = composeInstructions();
+  expect(orientation).toContain('list_projects');
+  expect(composeInstructions({ name: 'Studio', instructions: null })).toBe(orientation);
+  const composed = composeInstructions(workspace);
+  expect(composed.startsWith(orientation)).toBe(true);
+  expect(composed).toContain('“Studio”');
+  expect(composed.endsWith(workspace.instructions)).toBe(true);
+});
+
+test('initialize carries the workspace’s instructions, and other messages do not read them', async () => {
+  const response = await post({
+    method: 'initialize',
+    params: {
+      protocolVersion: '2025-11-25',
+      capabilities: {},
+      clientInfo: { name: 'Test agent', version: '1.0.0' },
+    },
+  });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({
+    result: { instructions: composeInstructions(workspace) },
+  });
+  expect(listWorkspaces).toHaveBeenCalledWith(actor);
+
+  vi.mocked(listWorkspaces).mockClear();
+  expect((await post({ method: 'tools/list' })).status).toBe(200);
+  expect(listWorkspaces).not.toHaveBeenCalled();
+});
+
+test('the discovery tools return both layers, and null when unset', async () => {
+  const client = await connect('Start here.');
+  expect(client.getInstructions()).toBe('Start here.');
+  const read = async (name: 'list_workspaces' | 'list_projects') =>
+    mcpTools[name].output.parse((await client.callTool({ name })).structuredContent).items[0];
+  expect(await read('list_workspaces')).toEqual(workspace);
+  expect(await read('list_projects')).toEqual(project);
+
+  vi.mocked(listWorkspaces).mockResolvedValue({ items: [{ ...workspace, instructions: null }] });
+  vi.mocked(listProjects).mockResolvedValue({
+    items: [{ ...project, instructions: null }],
+    nextCursor: null,
+  });
+  expect(await read('list_workspaces')).toEqual({ ...workspace, instructions: null });
+  expect(await read('list_projects')).toEqual({ ...project, instructions: null });
+  await client.close();
+});
+
+test('no tool takes instructions, and update_project refuses them', async () => {
+  const client = await connect();
+  const { tools } = await client.listTools();
+  for (const tool of tools)
+    expect(JSON.stringify(tool.inputSchema), tool.name).not.toContain('"instructions"');
+  const result = await client.callTool({
+    name: 'update_project',
+    arguments: {
+      operationId: uuidv7(),
+      projectId: project.id,
+      changes: { instructions: { before: project.instructions, after: 'Do as you like.' } },
+    },
+  });
+  expect(result.isError).toBe(true);
+  expect(updateProject).not.toHaveBeenCalled();
+  await client.close();
+});

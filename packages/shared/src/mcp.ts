@@ -43,10 +43,25 @@ const timelinePageInput = z
   })
   .default({ limit: 10 });
 
-const workspace = z.object({ id: uuid, name: z.string() });
+// Plain strings: a tool's output schema is published as JSON Schema, which has no transforms.
+// Read-only here, so an agent cannot rewrite the instructions it works under.
+const workspace = z.object({
+  id: uuid,
+  name: z.string(),
+  instructions: z
+    .string()
+    .nullable()
+    .describe('The workflow instructions its people wrote for agents. Follow them.'),
+});
 const project = projectSchema
   .pick({ id: true, name: true, color: true, icon: true, position: true, priorityNames: true })
   .extend({ key: storedProjectKeySchema, trashed: z.boolean() });
+const listedProject = project.extend({
+  instructions: z
+    .string()
+    .nullable()
+    .describe('Workflow instructions for this project, in addition to the workspace’s.'),
+});
 const taskReference = z.object({ id: uuid, key: z.string() });
 const task = taskReference.extend({
   projectId: uuid,
@@ -225,7 +240,7 @@ export const mcpTools = {
   },
   list_projects: {
     input: pageInput.extend({ includeTrashed: z.boolean().default(false) }),
-    output: uuidPage(project),
+    output: uuidPage(listedProject),
   },
   list_statuses: {
     input: pageInput.extend({ projectId: uuid }),

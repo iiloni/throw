@@ -14,7 +14,7 @@ const MEMBER_WORKSPACES = 'SELECT workspace_id FROM workspace_members WHERE user
 export const SHAPES: Record<string, { table: string; columns: string[]; where: string }> = {
   workspaces: {
     table: 'workspaces',
-    columns: ['id', 'name', 'position'],
+    columns: ['id', 'name', 'position', 'instructions'],
     where: `id IN (${MEMBER_WORKSPACES})`,
   },
   projects: {
@@ -29,6 +29,7 @@ export const SHAPES: Record<string, { table: string; columns: string[]; where: s
       'position',
       'key',
       'priority_names',
+      'instructions',
       'deleted_at',
     ],
     where: `workspace_id IN (${MEMBER_WORKSPACES})`,

@@ -128,8 +128,8 @@ project key changes. Key resolution follows [ADR 0007](0007-task-identifiers.md)
 | Tool | Purpose |
 | --- | --- |
 | `list_changes` | Follow task, comment and board structure history in the token’s workspace. |
-| `list_workspaces` | Identify the token's workspace. |
-| `list_projects` | Find projects, their current keys, appearance, priority names and rail positions. |
+| `list_workspaces` | Identify the token's workspace and read its workflow instructions. |
+| `list_projects` | Find projects, their current keys, appearance, priority names, rail positions and workflow instructions. |
 | `list_statuses` | List a project's statuses, categories, positions and defaults. |
 | `list_tags` | List a project's tags with IDs, parents, appearance, sibling positions and paths. |
 | `create_project` | Create a project in the token's workspace with starter statuses and an optional proposed key and appearance. |
@@ -172,6 +172,30 @@ relation items described in the data model to both tasks' history, which
 and `blocked` says whether an open blocker remains. Relations are informational and never
 stop a move. Primary and secondary are task assignment roles. A tag may
 hold either or both roles.
+
+## Workflow instructions
+
+Added 2026-11-28. A workspace and each of its projects can hold workflow instructions: up to
+8,000 characters of Markdown or plain text on how their people run the board. A fresh chat in
+any client then starts with them, in place of a prompt kept in each app.
+
+**Two layers.** A project's instructions add to its workspace's and never replace them, so
+Throw stores and returns each on its own and leaves them for the agent to read together.
+Project settings say so beside the field.
+
+**Delivered twice.** The reply to `initialize` carries a short orientation to Throw, followed
+by the workspace's instructions when it has some. They are read only for that message. Clients
+may ignore it, so `list_workspaces` returns the workspace's instructions and `list_projects`
+each project's, null when unset. Those are the calls an agent makes first, so reading them
+costs no extra one. Project instructions stay out of `initialize`, which would otherwise grow
+with every project.
+
+**Read-only over MCP.** No tool input takes instructions, and the strict inputs refuse them, so
+an agent cannot rewrite its own guardrails. People edit them in Workspace settings
+(`/w/:workspaceId/settings`) and Project settings, through the app's ordinary workspace and
+project writes. Project edits leave the structure log, the change feed and webhooks alone:
+agents read the current text with the project, and 8,000 characters before and after would
+crowd out the changes they follow. An agent in a long session sees an edit when it next lists.
 
 ## Shared writes and conflicts
 

@@ -65,17 +65,21 @@ const githubLinksServer = createStore<string | null>(null);
 const githubReleasesServer = createStore<string | null>(null);
 const taskSize = serverCapability('task-size');
 const statusColor = serverCapability('status-color');
+const workflowInstructions = serverCapability('workflow-instructions');
 
 // A capability saved by one tab also updates the other tabs' live values.
 window.addEventListener('storage', ({ key }) => {
   taskSize.readStorage(key);
   statusColor.readStorage(key);
+  workflowInstructions.readStorage(key);
 });
 
 export const useTaskSizeSupport = taskSize.useSupport;
 export const ensureTaskSizeSupport = taskSize.ensureSupport;
 export const useStatusColorSupport = statusColor.useSupport;
 export const ensureStatusColorSupport = statusColor.ensureSupport;
+export const useInstructionsSupport = workflowInstructions.useSupport;
+export const ensureInstructionsSupport = workflowInstructions.ensureSupport;
 
 let checkedUntil = 0;
 let checking: Promise<void> | null = null;
@@ -93,6 +97,7 @@ export function checkCompatibility(force = false): Promise<void> {
     if (response.status === 404) {
       taskSize.remember(server, false);
       statusColor.remember(server, false);
+      workflowInstructions.remember(server, false);
       githubLinksServer.set(null);
       githubReleasesServer.set(null);
       updateSyncStatus({ incompatibility: 'server-too-old' });
@@ -103,6 +108,7 @@ export function checkCompatibility(force = false): Promise<void> {
       if (!range.success) throw new Error('Could not verify API compatibility');
       taskSize.remember(server, range.data.taskSize);
       statusColor.remember(server, range.data.statusColor);
+      workflowInstructions.remember(server, range.data.workflowInstructions);
       githubLinksServer.set(range.data.githubTaskLinks ? server : null);
       githubReleasesServer.set(range.data.githubReleases ? server : null);
       updateSyncStatus({

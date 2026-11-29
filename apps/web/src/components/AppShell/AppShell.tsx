@@ -189,8 +189,10 @@ export function AppShell() {
   const isProjectSettings =
     routeId === '/_app/w/$workspaceId/p/$projectId_/settings' ||
     routeId === '/_app/w/$workspaceId/p/$projectId_/trash';
-  const settings = isAppSettings || isProjectSettings;
-  const inSettingsHub = isAppSettings || (isProjectSettings && !!project);
+  const isWorkspaceSettings = routeId === '/_app/w/$workspaceId/settings';
+  const settings = isAppSettings || isProjectSettings || isWorkspaceSettings;
+  const inSettingsHub =
+    isAppSettings || (isProjectSettings && !!project) || (isWorkspaceSettings && !!workspace);
   const hubProject =
     project ??
     projects.find((item) => item.id === remembered.projects[workspace?.id ?? '']) ??
@@ -360,6 +362,10 @@ export function AppShell() {
         params: { workspaceId: project.workspaceId, projectId: project.id },
         search: section && section !== 'general' ? { section } : {},
       });
+    },
+    goWorkspaceSettings: () => {
+      if (workspace)
+        void navigate({ to: '/w/$workspaceId/settings', params: { workspaceId: workspace.id } });
     },
     goTrash: (project) => {
       if (project)
@@ -590,7 +596,10 @@ export function AppShell() {
               )}
             >
               {inSettingsHub ? (
-                <SettingsHub project={isProjectSettings ? project : hubProject}>
+                <SettingsHub
+                  workspace={workspace}
+                  project={isProjectSettings ? project : hubProject}
+                >
                   <Outlet />
                 </SettingsHub>
               ) : (

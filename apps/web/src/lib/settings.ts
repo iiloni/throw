@@ -1,5 +1,5 @@
 import { linkOptions } from '@tanstack/react-router';
-import type { Project } from '@throw/shared';
+import type { Project, Workspace } from '@throw/shared';
 import {
   ArrowUpDown,
   CircleUser,
@@ -9,6 +9,7 @@ import {
   GitPullRequest,
   Keyboard,
   KeyRound,
+  Layers,
   type LucideIcon,
   SlidersHorizontal,
   Tags,
@@ -82,6 +83,19 @@ export function projectSettingsPages(project: Project, { github = false } = {}) 
       link: linkOptions({ to: '/w/$workspaceId/p/$projectId/trash', params }),
     },
   ];
+}
+
+/** A workspace's own page in the unified settings list. */
+export function workspaceSettingsPage(workspace: Workspace) {
+  return {
+    key: `workspace:${workspace.id}`,
+    label: 'Workspace',
+    icon: Layers,
+    link: linkOptions({
+      to: '/w/$workspaceId/settings',
+      params: { workspaceId: workspace.id },
+    }),
+  };
 }
 
 const pageOf = (tab: SettingsTab) => ({ ...tab, key: tab.path, link: { to: tab.path } });
