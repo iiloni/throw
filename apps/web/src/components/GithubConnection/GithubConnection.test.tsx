@@ -12,6 +12,7 @@ const api = vi.hoisted(() => ({
   deleteGithubConnection: vi.fn(),
   rotateGithubSecret: vi.fn(),
   rotateGithubUrl: vi.fn(),
+  backfillGithub: vi.fn(),
 }));
 vi.mock('@/lib/api', () => ({
   api,
@@ -19,6 +20,8 @@ vi.mock('@/lib/api', () => ({
     constructor(
       readonly status: number,
       message = '',
+      readonly staleToken = false,
+      readonly retryAfter?: number,
     ) {
       super(message);
     }
@@ -46,7 +49,7 @@ vi.mock('@/components/ManagementSurface/ManagementSurface', () => ({
 
 beforeEach(() => {
   for (const mock of Object.values(api)) mock.mockReset();
-  for (const mock of Object.values(handlers)) mock.mockReset();
+  for (const mock of Object.values(handlers)) mock?.mockReset();
   layout({ desktop: true });
   vi.stubGlobal(
     'ResizeObserver',
@@ -74,6 +77,8 @@ const handlers = {
   refresh: vi.fn(),
   changed: vi.fn(),
   removed: vi.fn(),
+  backfill: null,
+  startBackfill: vi.fn(),
 };
 const projectId = '019a0000-0000-7000-8000-00000000000b';
 const connection: GithubConnection = {
@@ -397,4 +402,171 @@ test('says statuses are loading before offering any', () => {
     </GithubConnectionContext>,
   );
   expect(screen.getByText('Loading statuses…')).toBeInTheDocument();
+});
+
+const syncable: GithubConnection = {
+  ...connection,
+  authMode: 'token',
+  hasToken: true,
+  canBackfill: true,
+};
+const synced = {
+  prsScanned: 120,
+  linksAdded: 4,
+  linksUpdated: 1,
+  releasesSynced: 3,
+  bindingsAdded: 2,
+  truncated: false,
+};
+const syncButton = () => screen.findByRole('button', { name: 'Sync now' });
+
+test('offers no history sync on a server older than it', () => {
+  renderWith(ready({ ...connection, authMode: 'token', hasToken: true }));
+  expect(screen.queryByRole('heading', { name: 'History' })).not.toBeInTheDocument();
+});
+
+test('a webhook-only connection says the history needs a token, and offers to add one', () => {
+  renderWith(ready({ ...connection, canBackfill: false }));
+  expect(screen.getByText(/Needs a read-only GitHub access token/)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Sync now' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Add token' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Edit GitHub connection' }));
+  expect(dialog.getByLabelText('Personal access token')).toBeRequired();
+});
+
+test('a connection that is off says what turns the history sync on', () => {
+  renderWith(ready({ ...syncable, enabled: false, canBackfill: false }));
+  expect(screen.getByText('Turn on Receive deliveries to sync.')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Sync now' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Add token' })).not.toBeInTheDocument();
+});
+
+test('syncs the history once at a time, through a visit to another page, and sums it up', async () => {
+  api.githubConnection.mockResolvedValue({ connection: syncable });
+  let finish!: () => void;
+  api.backfillGithub.mockReturnValue(
+    new Promise((resolve) => {
+      finish = () => resolve(synced);
+    }),
+  );
+  const page = render(<Settings />);
+  fireEvent.click(await syncButton());
+  const busy = screen.getByRole('button', { name: 'Syncing…' });
+  expect(busy).toBeDisabled();
+  expect(screen.getByText(/This can take a minute/)).toBeInTheDocument();
+  fireEvent.click(busy);
+  expect(api.backfillGithub).toHaveBeenCalledExactlyOnceWith(projectId);
+
+  page.rerender(<Settings visible={false} />);
+  page.rerender(<Settings />);
+  expect(screen.getByRole('button', { name: 'Syncing…' })).toBeDisabled();
+  await act(async () => finish());
+  const result = screen.getByTestId('github-history-result');
+  expect(result).toHaveTextContent(
+    '4 links added, 1 link updated, 3 releases synced, 2 tasks matched to a release. 120 pull requests read.',
+  );
+  expect(result).not.toHaveTextContent('older pull requests');
+  expect(await syncButton()).toBeEnabled();
+});
+
+test('says when a sync added nothing, and when GitHub held more than it read', async () => {
+  api.githubConnection.mockResolvedValue({ connection: syncable });
+  api.backfillGithub.mockResolvedValue({
+    prsScanned: 500,
+    linksAdded: 0,
+    linksUpdated: 0,
+    releasesSynced: 0,
+    bindingsAdded: 0,
+    truncated: true,
+  });
+  render(<Settings />);
+  fireEvent.click(await syncButton());
+  const result = await screen.findByTestId('github-history-result');
+  expect(result).toHaveTextContent('Nothing new to add. 500 pull requests read.');
+  expect(result).toHaveTextContent(/some older pull requests or releases may be missing/);
+});
+
+test.each([
+  [
+    422,
+    '{"error":"GitHub refused the access token. Paste a new one."}',
+    undefined,
+    'GitHub refused the access token. Paste a new one.',
+  ],
+  [
+    409,
+    '{"error":"An import is already running for this project."}',
+    undefined,
+    'An import is already running for this project.',
+  ],
+  [
+    429,
+    '{"error":"GitHub’s rate limit for this token is used up. Try again later."}',
+    700,
+    'GitHub’s rate limit for this token is used up. Try again in about 12 minutes.',
+  ],
+  [
+    429,
+    '{"error":"GitHub’s rate limit for this token is used up. Try again later."}',
+    undefined,
+    'GitHub’s rate limit for this token is used up. Try again later.',
+  ],
+  [
+    502,
+    '{"error":"GitHub could not be reached. Try again later."}',
+    undefined,
+    'GitHub could not be reached. Try again later.',
+  ],
+  [524, '<html>timeout</html>', undefined, 'The sync did not finish. Try again in a few minutes.'],
+  [404, '404 Not Found', undefined, 'This server cannot sync GitHub history.'],
+])('says why a sync failed (%i, %s) and can run again', async (code, body, wait, message) => {
+  const { ApiError } = await import('@/lib/api');
+  api.githubConnection.mockResolvedValue({ connection: syncable });
+  api.backfillGithub.mockRejectedValueOnce(new ApiError(code, body, false, wait));
+  api.backfillGithub.mockResolvedValueOnce(synced);
+  render(<Settings />);
+  fireEvent.click(await syncButton());
+  expect(await screen.findByRole('alert')).toHaveTextContent(message);
+  // The connection may no longer be what the page shows.
+  expect(api.githubConnection).toHaveBeenCalledTimes(2);
+  fireEvent.click(await syncButton());
+  expect(await screen.findByText('History synced')).toBeInTheDocument();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
+
+test.each([
+  [new DOMException('timed out', 'TimeoutError'), /may still finish on the server/],
+  [new TypeError('Failed to fetch'), /Check your connection and try again/],
+])('says a sync got no answer (%s)', async (failure, message) => {
+  api.githubConnection.mockResolvedValue({ connection: syncable });
+  api.backfillGithub.mockRejectedValue(failure);
+  render(<Settings />);
+  fireEvent.click(await syncButton());
+  expect(await screen.findByRole('alert')).toHaveTextContent(message);
+});
+
+test('a sync refused because the connection changed shows what it needs now', async () => {
+  const { ApiError } = await import('@/lib/api');
+  api.githubConnection
+    .mockResolvedValueOnce({ connection: syncable })
+    .mockResolvedValue({ connection: { ...connection, canBackfill: false } });
+  api.backfillGithub.mockRejectedValue(
+    new ApiError(422, '{"error":"Importing history needs an access token on the connection."}'),
+  );
+  render(<Settings />);
+  fireEvent.click(await syncButton());
+  expect(await screen.findByRole('button', { name: 'Add token' })).toBeInTheDocument();
+});
+
+test('leaves out what a sync of another repository did', () => {
+  renderWith({
+    ...ready(syncable),
+    backfill: {
+      createdAt: syncable.createdAt,
+      repository: 'iiloni/catch',
+      status: 'done',
+      result: synced,
+    },
+  });
+  expect(screen.queryByTestId('github-history-result')).not.toBeInTheDocument();
 });

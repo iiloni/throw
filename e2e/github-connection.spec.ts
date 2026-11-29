@@ -397,3 +397,100 @@ test('choose, clear and keep a status rule in project settings', async ({ page, 
   await expect(merged).toHaveAccessibleName('Pull request merged Off');
   await expect.poll(saved).toMatchObject({ prMerged: null });
 });
+
+async function connectedPage(page: Page, isMobile: boolean, data: Record<string, unknown>) {
+  const account = await signUp(page);
+  const project = await makeProject(page.request, account);
+  const made = await page.request.post(managed(project.id), {
+    headers: account.headers,
+    data: { repository: 'octo-org/website', ...data },
+  });
+  expect(made.status(), await made.text()).toBe(201);
+  await page.goto(`/w/${project.workspaceId}/p/${project.id}/settings`);
+  await expect(page.getByLabel('Project name', { exact: true })).toHaveValue('Linked', {
+    timeout: APP_LOAD_TIMEOUT,
+  });
+  await openGithubPage(page, isMobile);
+  return { account, project };
+}
+
+const token = 'github_pat_11AAAAAAA0123456789abcdef';
+
+// GitHub itself is never called: each answer stands in for the server's.
+test('sync a connection’s past pull requests and releases in project settings', async ({
+  page,
+  isMobile,
+}) => {
+  const { project } = await connectedPage(page, isMobile, { authMode: 'token', token });
+  const history = page.getByRole('region', { name: 'History' });
+  const answers: { status: number; headers?: Record<string, string>; json: object }[] = [
+    {
+      status: 429,
+      headers: { 'Retry-After': '700' },
+      json: { error: 'GitHub’s rate limit for this token is used up. Try again later.' },
+    },
+    {
+      status: 200,
+      json: {
+        prsScanned: 500,
+        linksAdded: 12,
+        linksUpdated: 1,
+        releasesSynced: 3,
+        bindingsAdded: 7,
+        truncated: true,
+      },
+    },
+  ];
+  let calls = 0;
+  let answer!: () => void;
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route(`**${managed(project.id, '/backfill')}`, async (route) => {
+    expect(route.request().method()).toBe('POST');
+    const next = answers[calls++]!;
+    if (calls === 2) await held;
+    await route.fulfill(next);
+  });
+
+  const sync = history.getByRole('button', { name: 'Sync now' });
+  await sync.click();
+  await expect(history.getByRole('alert')).toHaveText(
+    'GitHub’s rate limit for this token is used up. Try again in about 12 minutes.',
+  );
+  await sync.click();
+  await expect(history.getByRole('button', { name: 'Syncing…' })).toBeDisabled();
+  await expect(history.getByText(/This can take a minute/)).toBeVisible();
+  await expect(history.getByRole('alert')).toHaveCount(0);
+  answer();
+  const result = history.getByTestId('github-history-result');
+  await expect(result).toContainText(
+    '12 links added, 1 link updated, 3 releases synced, 7 tasks matched to a release.',
+  );
+  await expect(result).toContainText('some older pull requests or releases may be missing');
+  await expect(sync).toBeEnabled();
+  expect(calls).toBe(2);
+
+  // Nothing in the section runs wider than the screen.
+  expect(await history.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+    true,
+  );
+
+  // Off, it says what it waits for.
+  await page.getByRole('switch', { name: 'Receive deliveries' }).click();
+  await expect(history.getByText('Turn on Receive deliveries to sync.')).toBeVisible();
+  await expect(sync).toHaveCount(0);
+});
+
+test('a webhook-only connection adds a token to sync its history', async ({ page, isMobile }) => {
+  await connectedPage(page, isMobile, {});
+  const history = page.getByRole('region', { name: 'History' });
+  await expect(history.getByText(/Needs a read-only GitHub access token/)).toBeVisible();
+  await expect(history.getByRole('button', { name: 'Sync now' })).toHaveCount(0);
+  await history.getByRole('button', { name: 'Add token' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Edit GitHub connection' });
+  await dialog.getByLabel('Personal access token', { exact: true }).fill(token);
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(history.getByRole('button', { name: 'Sync now' })).toBeEnabled();
+});
