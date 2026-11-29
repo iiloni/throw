@@ -193,10 +193,15 @@ test.describe('desktop rails', () => {
     const strip = (name: 'backlog' | 'closed') =>
       page.getByRole('button', { name: new RegExp(`^Open ${name},`) });
     // A wide window opens the backlog as a column; both rails start from their strips here.
-    await backlog.getByRole('button', { name: 'Close backlog' }).click();
+    // Clicked while the opening rail still clips it, the button is first scrolled into view,
+    // which leaves the rail's content shifted sideways.
+    const close = backlog.getByRole('button', { name: 'Close backlog' });
+    await expect(close).toBeInViewport({ ratio: 1 });
+    await close.click();
 
     async function press(name: 'backlog' | 'closed', hold: number, drift = 0) {
-      const box = (await strip(name).boundingBox())!;
+      // A closing rail's strip is as wide as the rail still is.
+      const box = (await (await settled(strip(name))).boundingBox())!;
       const x = box.x + box.width / 2;
       const y = box.y + box.height / 3;
       await page.mouse.move(x, y);
