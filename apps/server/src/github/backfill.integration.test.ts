@@ -297,7 +297,7 @@ describe.skipIf(!testPostgres)('GitHub backfill against Postgres', { timeout: 30
       // Read again after it was pushed to the next page.
       [pull(1, 'feat: one (THR-1)', 5)],
     ];
-    expect(await backfill()).toEqual({ ...nothing, prsScanned: 5, linksAdded: 4, linksUpdated: 1 });
+    expect(await backfill()).toEqual({ ...nothing, prsScanned: 5, linksAdded: 2, linksUpdated: 1 });
     expect(await links()).toMatchObject([
       {
         task_id: first,
@@ -311,8 +311,6 @@ describe.skipIf(!testPostgres)('GitHub backfill against Postgres', { timeout: 30
       },
       { task_id: second, number: 2, state: 'draft', branch: 'thr-2-work' },
       { task_id: third, number: 3, state: 'merged', title: 'Real title' },
-      { task_id: first, number: 4, state: 'closed' },
-      { task_id: second, number: 4, state: 'closed' },
     ]);
     expect([await state(), await log()]).toEqual(before);
     expect(await queued()).toBe(1);

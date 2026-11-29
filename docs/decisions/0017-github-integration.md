@@ -15,7 +15,7 @@ repository so tasks can show and follow that work. It is built in parts:
 | Part | What it adds |
 | --- | --- |
 | THR-122 | A project's connection to a repository, its encrypted secrets, and a signed inbound webhook receiver with a dispatcher. |
-| THR-123 | Synced pull request and issue links on tasks, linked automatically from branches, pull requests, commits and issues, and MCP tools for them. |
+| THR-123 | Synced pull request and issue links on tasks, discovered from titles and PR head branches, with MCP tools to manage them. |
 | THR-124 | Pull request and issue cards in the task pane and a quiet mark on board cards. |
 | THR-125 | Per-project status changes on pull request and issue events, which the project opts into. |
 | THR-126 | Tasks bound to the releases and tags that shipped them. |
@@ -115,9 +115,10 @@ redelivers on request for three days.
 `githubHandlers` in `apps/server/src/github/dispatch.ts` maps an event name to a handler.
 A handler gets the transaction and `{ connection, event, deliveryId, payload }`, validates
 what it reads with Zod and returns `ok` or `ignored` with a reason. A ping records the receipt. Pull request and issue deliveries link active tasks whose
-project key and number appear in the title, body or PR head branch. Subsequent deliveries
-refresh existing links even if the text no longer mentions the task. Push commit messages
-can associate additional tasks when the branch and tip identify an already linked open PR.
+project key and number appear in the item title or the PR head branch name. Subsequent deliveries
+refresh existing links even if neither field names the task. When a push identifies an already
+linked open PR by branch and tip, it can link additional tasks named in that branch. Task
+references in PR descriptions, issue bodies and push commit messages do not create links.
 Reviews summarize the latest decision per reviewer. Check runs and suites summarize the
 current PR head, with individual runs replacing their suite count as they arrive.
 
@@ -322,7 +323,7 @@ of 50 pull requests, each holding the project and connection as a delivery does,
 409 if the connection was changed, turned off or removed meanwhile. A batch already written
 stays, and the next run finishes the work.
 
-**Links.** A pull request links the active tasks its branch, title or body names, and
+**Links.** A pull request links the active tasks its head branch or title names, and
 refreshes those already linked to it, with the fields a delivery writes (`itemMetadata` and
 `writeLink` in `github/linkEvents.ts`). A pull request some link knows from a later update is
 skipped. A link a member removed comes back while the pull request still names the task, as it
