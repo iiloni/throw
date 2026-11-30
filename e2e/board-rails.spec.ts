@@ -504,6 +504,11 @@ test.describe('desktop rails', () => {
       await page.mouse.down();
       await page.waitForTimeout(700);
       await page.mouse.up();
+      // Off the rail: left where it pressed, the mouse would be resting on the backlog's strip
+      // once Escape brings it back, and a second later it would peek open.
+      const nav = page.getByRole('complementary', { name: 'Navigation rail' });
+      const side = (await nav.boundingBox())!;
+      await page.mouse.move(side.x + side.width / 2, side.y + side.height / 2);
     }
 
     for (const [name, zone] of [
