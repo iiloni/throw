@@ -2,10 +2,15 @@
 
 Status: accepted
 
-The first account becomes admin. By default later accounts need a seven-day, single-use
-invite. Operators can set `REGISTRATION=open` for public registration or `closed` to
-refuse subsequent accounts even with an invite. Dev stacks run open. A supplied token
-must be valid in open mode too. Signup serializes the bootstrap decision, claims the
+The first account becomes admin and can always be made. After it `REGISTRATION` is `closed`
+(the default), where each account needs a seven-day, single-use admin invite, or `open`,
+where anyone can make one. This is Catch's rule. Dev stacks run open. A supplied token must
+be valid in open mode too. `invite` is accepted as an older name for `closed`: the example
+Compose file passed it to servers deployed since 0.2.1-preview, and refusing it would stop
+them from starting. No mode refuses a good invite. `closed` once did, but Compose files
+from before invites pass it as their default, so admins there could make links that nobody
+could use. A server set to `closed` now honors invites still outstanding; once they are
+revoked or expire, nobody can join. Signup serializes the bootstrap decision, claims the
 invite, creates the credential, session and personal workspace and records the new user
 in one database transaction. A failed signup leaves the invite available.
 

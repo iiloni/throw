@@ -32,8 +32,14 @@ Electric are private to the Docker network; expose only the app through HTTP/2 H
    ```
 
 5. Create the first account before opening access generally: it becomes the server admin.
-   Later signups require a seven-day admin invite by default. Set `REGISTRATION=closed`
-   to block them all or `REGISTRATION=open` for unrestricted signup. Catch and Throw accounts are independent.
+   Registration is then closed (`REGISTRATION=closed`, the default): later accounts need a
+   seven-day, single-use invite, which admins make in Settings → Users.
+   `REGISTRATION=open` lets anyone make an account. `REGISTRATION=invite`, an older name for
+   `closed`, still works. Catch and Throw accounts are independent.
+
+   Earlier versions refused invites on a server set to `closed`; such a server now honors
+   those still outstanding. To let nobody join, revoke them in Settings → Users or wait for
+   them to expire, and make no new ones.
 6. Make a backup, export it off the host and verify a restore in a disposable deployment
    before relying on it. Enable daily backups in Settings. Use `./update.sh` for updates.
 

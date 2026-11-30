@@ -21,9 +21,13 @@ const envSchema = z.object({
   TRUSTED_ORIGINS: z.string().default('').transform(list),
   /**
    * Whether anyone who reaches the server may make an account. The first account, the
-   * admin's, can always be made; `closed` turns away every one after it.
+   * admin's, can always be made; when `closed`, every one after it needs an admin's invite.
+   * `invite` is an older name for `closed`, which deployed Compose files still pass.
    */
-  REGISTRATION: z.enum(['open', 'invite', 'closed']).default('invite'),
+  REGISTRATION: z
+    .enum(['open', 'closed', 'invite'])
+    .default('closed')
+    .transform((mode) => (mode === 'invite' ? 'closed' : mode)),
   /**
    * Addresses or CIDR ranges of the reverse proxies in front of the server. Only a
    * connection from one of them has its X-Forwarded-For believed. Comma separated.
