@@ -1,8 +1,26 @@
-import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ShellContext, type ShellState } from '@/components/AppShell/shell';
+import { mockBoards } from '@/components/Board/mockData';
+import {
+  board,
+  current,
+  initialBoard,
+  setTaskPaneExpanded,
+  update,
+} from '@/components/Board/state';
+import { TaskContentContext } from '@/components/Board/taskContent';
+import { DependencyGraph } from './DependencyGraph';
 import { GraphNodeCard } from './GraphNodeCard';
 import type { GraphNode } from './graphModel';
 import { clampScale, fitView, revealRect, wheelFactor, zoomAround } from './viewport';
+
+vi.mock('@/lib/collections', () => ({
+  useTaskRelations: () => ({ relations: [] }),
+  useTasks: () => ({ tasks: [] }),
+  useStatuses: () => ({ statuses: [] }),
+  useProjects: () => ({ projects: [] }),
+}));
 
 const none = { top: 0, right: 0, bottom: 0, left: 0 };
 
@@ -123,5 +141,56 @@ describe('GraphNodeCard', () => {
   it('names another project’s task by its project', () => {
     card({ node: { ...node, external: true, projectName: 'Operations' } });
     expect(screen.getByRole('button', { name: /in Operations$/ })).toBeInTheDocument();
+  });
+});
+
+describe('DependencyGraph', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    board.set(initialBoard(mockBoards()));
+  });
+
+  it('is out of reach beneath an expanded task, and stays mounted for the split', () => {
+    render(
+      <ShellContext value={{} as ShellState}>
+        <TaskContentContext value={{ body: () => <p>Task body</p> }}>
+          <DependencyGraph phone={false} />
+        </TaskContentContext>
+      </ShellContext>,
+    );
+    const canvas = document.querySelector<HTMLElement>('[data-graph-canvas]')!;
+    const under = canvas.closest<HTMLElement>('[data-board-under-pane]')!;
+    expect(under).not.toBeNull();
+    expect(screen.getByRole('toolbar', { name: 'Graph display' })).toBeInTheDocument();
+
+    // A task opened while the pane is remembered expanded covers it, its controls included.
+    act(() => {
+      setTaskPaneExpanded(true);
+      update({ openTaskId: current().tasks[0]!.id, searching: true });
+    });
+    expect(screen.getByText('Task body')).toBeInTheDocument();
+    expect(under).toHaveAttribute('inert');
+    expect(under).toHaveAttribute('aria-hidden', 'true');
+    expect(screen.queryByRole('toolbar', { name: 'Graph display' })).not.toBeInTheDocument();
+    expect(under).toContainElement(document.querySelector('[data-board-search-input]'));
+
+    // Collapsed, or closed while expanded, the same canvas is back in reach.
+    act(() => setTaskPaneExpanded(false));
+    expect(under).not.toHaveAttribute('inert');
+    expect(under).not.toHaveAttribute('aria-hidden');
+    act(() => setTaskPaneExpanded(true));
+    expect(under).toHaveAttribute('inert');
+    act(() => update({ openTaskId: null }));
+    expect(under).not.toHaveAttribute('inert');
+    expect(screen.getByRole('toolbar', { name: 'Graph display' })).toBeInTheDocument();
+    expect(document.querySelector('[data-graph-canvas]')).toBe(canvas);
   });
 });
