@@ -294,3 +294,184 @@ test('switching between the board and its graph cross-fades and settles the new 
   expect(again.leftGraph).toBe(false);
   expect(again.arriving).toBeLessThan(0.5);
 });
+
+test.describe('a task expanded over the graph', () => {
+  test.skip(({ isMobile }) => isMobile, 'A phone’s task already has the whole screen');
+
+  const pane = (page: Page) => page.getByLabel('Task', { exact: true });
+  const under = (page: Page) => page.locator('[data-board-under-pane]');
+  const canvas = (page: Page) => page.locator('[data-graph-canvas]');
+  const expandButton = (page: Page) => pane(page).getByRole('button', { name: 'Expand task' });
+  const collapseButton = (page: Page) => pane(page).getByRole('button', { name: 'Show the board' });
+  // By attribute: a covered node has no role to find it by.
+  const nodeOf = (page: Page, id: string) => page.locator(`[data-graph-node="${id}"]`);
+
+  /** The graph's pan and zoom, with the canvas they are drawn in. */
+  async function viewOf(page: Page) {
+    return canvas(page).evaluate((element) => ({
+      transform: getComputedStyle(element.querySelector(':scope > [role="group"]')!).transform,
+      width: element.getBoundingClientRect().width,
+      height: element.getBoundingClientRect().height,
+    }));
+  }
+
+  /** The view once it holds still for a few frames. */
+  async function settledView(page: Page) {
+    let last = await viewOf(page);
+    await expect(async () => {
+      const before = last;
+      await page.waitForTimeout(150);
+      last = await viewOf(page);
+      expect(last).toEqual(before);
+    }).toPass();
+    return last;
+  }
+
+  async function expectCovered(page: Page) {
+    await expect(collapseButton(page)).toBeVisible();
+    await expect(under(page)).toHaveAttribute('inert', '');
+    await expect(under(page)).toHaveAttribute('aria-hidden', 'true');
+    await expect(under(page)).toHaveCSS('visibility', 'hidden');
+    await expect(canvas(page)).toHaveCount(1);
+    await expect(canvas(page)).toHaveCSS('visibility', 'hidden');
+    await expect(page.getByRole('toolbar', { name: 'Graph display' })).toHaveCount(0);
+  }
+
+  async function expectUncovered(page: Page) {
+    await expect(under(page)).not.toHaveAttribute('inert');
+    await expect(under(page)).not.toHaveAttribute('aria-hidden');
+    await expect(under(page)).toHaveCSS('opacity', '1');
+    await expect(under(page)).toHaveCSS('visibility', 'visible');
+    await expect(page.getByRole('toolbar', { name: 'Graph display' })).toBeVisible();
+  }
+
+  test('covers the project graph and gives it back as it was', async ({
+    page,
+    browser,
+  }, testInfo) => {
+    testInfo.annotations.push({ type: 'browser version', description: browser.version() });
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const { headers } = await signUp(page);
+    const { workspaceId, app, design, api, ship, keys } = await seed(page.request, headers);
+    await page.goto(`/w/${workspaceId}/p/${app.id}?view=graph`);
+    await expect(nodeOf(page, api)).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+
+    // Search docked beside the graph, and the graph moved away from its fit.
+    await page.getByRole('button', { name: 'Search', exact: true }).click();
+    const search = page.locator('[data-board-search-input]');
+    await expect(search).toBeVisible();
+    await nodeOf(page, api).click();
+    await expect(pane(page)).toBeVisible();
+    await page
+      .getByRole('toolbar', { name: 'Zoom' })
+      .getByRole('button', { name: 'Zoom out' })
+      .click();
+    await page.mouse.move(5, 5);
+    await expect(nodeOf(page, api)).toHaveAttribute('data-emphasis', 'focus');
+    const before = await settledView(page);
+    await page.screenshot({ path: testInfo.outputPath('split.png') });
+
+    // The graph fades as the pane grows, and is not drawn once it is wholly covered.
+    const fading = under(page).evaluate(
+      (element) =>
+        new Promise<number[]>((resolve) => {
+          const samples: number[] = [];
+          const started = performance.now();
+          const step = () => {
+            const style = getComputedStyle(element);
+            samples.push(Number(style.opacity));
+            if (style.visibility === 'hidden' || performance.now() - started > 4000)
+              return resolve(samples);
+            requestAnimationFrame(step);
+          };
+          requestAnimationFrame(step);
+        }),
+    );
+    await expandButton(page).click();
+    const faded = await fading;
+    expect(faded.filter((value) => value > 0.05 && value < 0.95).length).toBeGreaterThan(3);
+    await expectCovered(page);
+    await expect(search).toBeHidden();
+    await page.screenshot({ path: testInfo.outputPath('expanded.png') });
+
+    // Nothing of it is reached: not by a wheel or a drag over where it stands, nor by its keys.
+    const box = (await canvas(page).boundingBox())!;
+    await page.mouse.move(box.x + 12, box.y + box.height - 12);
+    await page.mouse.wheel(0, 240);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 120, box.y + box.height - 90, { steps: 4 });
+    await page.mouse.up();
+    for (const key of ['+', '-', '0', 'ArrowRight', 'Home']) await page.keyboard.press(key);
+    expect(await viewOf(page)).toEqual(before);
+    for (let index = 0; index < 12; index++) {
+      await page.keyboard.press('Tab');
+      expect(
+        await page.evaluate(
+          () => document.activeElement?.closest('[data-board-under-pane]') === null,
+        ),
+      ).toBe(true);
+    }
+
+    // Collapsing finds the graph as it was.
+    await collapseButton(page).click();
+    await expectUncovered(page);
+    await expect(search).toBeVisible();
+    await page.mouse.move(5, 5);
+    expect(await settledView(page)).toEqual(before);
+    await expect(nodeOf(page, api)).toHaveAttribute('data-emphasis', 'focus');
+    await expect(nodeOf(page, design)).toHaveAttribute('data-emphasis', 'chain');
+    await expect(nodeOf(page, keys)).toHaveAttribute('data-emphasis', 'dimmed');
+
+    // Closing an expanded task uncovers the graph; the next node opens expanded over it. Its
+    // shortcut collapses it while the node still has the focus that opened it.
+    await expandButton(page).click();
+    await expectCovered(page);
+    // Off the button, whose hint would take Escape first.
+    await page.mouse.move(5, 5);
+    await expect(page.getByRole('tooltip')).toHaveCount(0);
+    await page.locator('body').press('Escape');
+    await expect(pane(page)).toHaveCount(0);
+    await expectUncovered(page);
+    await nodeOf(page, ship).click();
+    await expectCovered(page);
+    await page.mouse.move(5, 5);
+    await page.locator('body').press('f');
+    await expectUncovered(page);
+    await expect(nodeOf(page, ship)).toHaveAttribute('data-emphasis', 'focus');
+  });
+
+  test('covers the workspace graph and its floating search with reduced motion', async ({
+    page,
+    browser,
+  }, testInfo) => {
+    testInfo.annotations.push({ type: 'browser version', description: browser.version() });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const { headers } = await signUp(page);
+    const { workspaceId, keys, ship } = await seed(page.request, headers);
+    await page.goto(`/w/${workspaceId}/board?view=graph`);
+    await expect(nodeOf(page, keys)).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+    await page.getByRole('button', { name: 'Search', exact: true }).click();
+    const search = page.locator('[data-board-search-float]');
+    await expect(search).toBeVisible();
+    await nodeOf(page, keys).click();
+    await expect(pane(page)).toBeVisible();
+    await page.mouse.move(5, 5);
+    const before = await settledView(page);
+    await page.screenshot({ path: testInfo.outputPath('split.png') });
+
+    await expandButton(page).click();
+    await expectCovered(page);
+    await expect(search).toBeHidden();
+    await page.screenshot({ path: testInfo.outputPath('expanded.png') });
+
+    await collapseButton(page).click();
+    await expectUncovered(page);
+    await expect(search).toBeVisible();
+    await page.mouse.move(5, 5);
+    expect(await settledView(page)).toEqual(before);
+    await expect(nodeOf(page, keys)).toHaveAttribute('data-emphasis', 'focus');
+    await expect(nodeOf(page, ship)).toHaveAttribute('data-emphasis', 'chain');
+  });
+});

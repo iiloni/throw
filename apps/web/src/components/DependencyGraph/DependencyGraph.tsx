@@ -23,7 +23,12 @@ import {
 import { useShell } from '@/components/AppShell/shell';
 import { Row, Switch } from '@/components/Board/BoardSettingsPanel';
 import { type TaskBlocker, TaskBlockersContext } from '@/components/Board/blockers';
-import { OpenTaskPane, useWidth } from '@/components/Board/DesktopBoard';
+import {
+  BoardUnderPane,
+  OpenTaskPane,
+  usePaneCover,
+  useWidth,
+} from '@/components/Board/DesktopBoard';
 import { isFiltering, matchingIds } from '@/components/Board/filter';
 import { dockButton } from '@/components/Board/PhoneBoard';
 import { board, current, update } from '@/components/Board/state';
@@ -242,20 +247,26 @@ export function DependencyGraph({
   );
 }
 
-/** The desktop frame: the board's search beside or over the graph, the task pane after it. */
+/**
+ * The desktop frame: the board's search beside or over the graph, the task pane after it. An
+ * expanded task covers them both, as it does a board.
+ */
 function DesktopGraph({ children }: { children: ReactNode }) {
   const [frame, frameWidth] = useWidth();
   const docked = frameWidth >= SEARCH_SIDEBAR_MIN;
+  const paneCover = usePaneCover(board.use());
   return (
     <div className="flex h-full overflow-hidden">
       <div ref={frame} className="flex min-w-0 flex-1 flex-col">
         <div className="flex min-h-0 flex-1">
-          {docked && <BoardSearchSidebar />}
-          <div className="relative flex min-w-0 flex-1">
-            {children}
-            {!docked && <BoardSearch />}
-          </div>
-          <OpenTaskPane frameWidth={frameWidth} />
+          <BoardUnderPane {...paneCover}>
+            {docked && <BoardSearchSidebar />}
+            <div className="relative flex min-w-0 flex-1">
+              {children}
+              {!docked && <BoardSearch />}
+            </div>
+          </BoardUnderPane>
+          <OpenTaskPane frameWidth={frameWidth} cover={paneCover.cover} />
         </div>
       </div>
     </div>
