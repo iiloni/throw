@@ -1,9 +1,10 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { mockBoards } from './mockData';
-import type { Status } from './model';
+import type { BoardData, Project, Status, Task } from './model';
 import { FlowTrack, type Folding, PhoneBoard, phoneColumns } from './PhoneBoard';
-import { board, countIn, current, initialBoard, setFilter } from './state';
+import { zoneStatuses } from './SideZone';
+import { board, countIn, current, initialBoard, setFilter, setSubtasksAsCards } from './state';
 
 const statuses = (...names: string[]) =>
   names.map(
@@ -197,5 +198,145 @@ describe('PhoneBoard', () => {
     await waitFor(() =>
       expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'smooth' })),
     );
+  });
+});
+
+describe('the closed count', () => {
+  const DAY = 86_400_000;
+
+  beforeEach(() => {
+    localStorage.clear();
+    Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
+      value: vi.fn(),
+      configurable: true,
+    });
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+  });
+
+  const project = (id: string): Project => ({
+    id,
+    key: id.toUpperCase(),
+    name: id,
+    color: 'mint',
+    icon: null,
+    priorityNames: [],
+    statuses: [
+      { id: `${id}:doing`, name: 'Doing', category: 'active', isDefault: true, color: null },
+      { id: `${id}:done`, name: 'Done', category: 'done', isDefault: true, color: null },
+      { id: `${id}:dropped`, name: 'Dropped', category: 'cancelled', isDefault: true, color: null },
+    ],
+    tags: [],
+  });
+
+  let number = 0;
+  const task = (
+    projectId: string,
+    title: string,
+    status: 'doing' | 'done' | 'dropped',
+    closedDaysAgo: number | null,
+    parentId: string | null = null,
+  ): Task => {
+    number += 1;
+    return {
+      id: `${projectId}:task-${number}`,
+      number,
+      title,
+      statusId: `${projectId}:${status}`,
+      priority: 3,
+      size: null,
+      position: `a${number}`,
+      primaryTagId: null,
+      secondaryTagIds: [],
+      parentId,
+      closedAt: closedDaysAgo === null ? null : Date.now() - closedDaysAgo * DAY,
+      projectId,
+    };
+  };
+
+  /** Done today and long ago, cancelled, a closed subtask of an open parent, and open work. */
+  const tasksOf = (id: string) => {
+    const parent = task(id, 'Parent', 'doing', null);
+    return [
+      parent,
+      task(id, 'Shipped today', 'done', 0),
+      task(id, 'Shipped last year', 'done', 400),
+      task(id, 'Dropped a month ago', 'dropped', 30),
+      task(id, 'Closed subtask', 'done', 2, parent.id),
+      task(id, 'Still open', 'doing', null),
+    ];
+  };
+
+  const projectBoard = (): BoardData => ({ project: project('p'), tasks: tasksOf('p') });
+
+  const workspaceBoard = (): BoardData => {
+    const members = [project('a'), project('b')];
+    return {
+      project: {
+        id: 'workspace:w',
+        key: null,
+        name: 'All projects',
+        color: 'gray',
+        icon: null,
+        priorityNames: [],
+        statuses: members.flatMap(({ statuses }) => statuses),
+        tags: [],
+        members,
+      },
+      tasks: [...tasksOf('a'), ...tasksOf('b')],
+    };
+  };
+
+  const shown = () => {
+    const button = screen.getByRole('button', { name: / closed\. Show closed tasks$/ });
+    return Number(button.getAttribute('aria-label')!.match(/^\d+/)![0]);
+  };
+
+  /** What the desktop Closed rail counts for the same state. */
+  const railCount = () => {
+    const state = board.get();
+    return zoneStatuses('closed', current(state).project.statuses).reduce(
+      (sum, status) => sum + countIn(state, status.id),
+      0,
+    );
+  };
+
+  it('counts every closed task, done and cancelled, however long ago', () => {
+    board.set(initialBoard([projectBoard()]));
+    render(<PhoneBoard />);
+    expect(shown()).toBe(3);
+    expect(shown()).toBe(railCount());
+  });
+
+  it('counts closed subtasks only while subtasks show as cards', () => {
+    board.set(initialBoard([projectBoard()]));
+    render(<PhoneBoard />);
+    expect(shown()).toBe(3);
+    act(() => setSubtasksAsCards(true));
+    expect(shown()).toBe(4);
+    expect(shown()).toBe(railCount());
+    act(() => setSubtasksAsCards(false));
+    expect(shown()).toBe(3);
+  });
+
+  it('narrows with the board filter', () => {
+    board.set(initialBoard([projectBoard()]));
+    render(<PhoneBoard />);
+    act(() => setFilter({ query: 'shipped' }));
+    expect(shown()).toBe(2);
+    expect(shown()).toBe(railCount());
+  });
+
+  it('counts every project on the workspace board', () => {
+    board.set(initialBoard([workspaceBoard()]));
+    render(<PhoneBoard />);
+    expect(shown()).toBe(6);
+    expect(shown()).toBe(railCount());
   });
 });

@@ -35,7 +35,7 @@ import { BoardSettingsContent } from './BoardSettingsPanel';
 import { CardList } from './CardList';
 import { drag, holding, makingWay } from './drag';
 import { StatusGlyph } from './glyphs';
-import { isClosed, type Status, type Task } from './model';
+import type { Status, Task } from './model';
 import {
   moveTargets,
   SelectionControls,
@@ -71,7 +71,7 @@ const DAY = 86_400_000;
 /**
  * The board on a phone. The columns are the board, one page at a time; the backlog lives in
  * the drawer, whose collapsed header is the dock, and the closed tasks are a history behind
- * the header's done count. Neither is a column, so moving work in and out of them is its own
+ * the header's closed count. Neither is a column, so moving work in and out of them is its own
  * gesture: pull a card up out of the drawer, or finish it into the done pocket past the last
  * column.
  */
@@ -159,7 +159,7 @@ export function PhoneBoard({
             </DropdownMenu.Root>
           )}
           <span className="flex-1" />
-          <DoneCount onOpen={() => setDrawerPage('closed')} />
+          <ClosedCount onOpen={() => setDrawerPage('closed')} />
           {onReset && (
             <IconButton
               label="Board settings"
@@ -390,7 +390,7 @@ export function FlowTrack({
 
 /**
  * A column's count, a bead on its segment of the track: filled in the column's colour on the
- * current one. It bumps when the count changes, as the done count does, but not as it mounts.
+ * current one. It bumps when the count changes, as the closed count does, but not as it mounts.
  */
 function FlowCount({ count, current }: { count: number; current: boolean }) {
   const reduced = useReducedMotion();
@@ -423,24 +423,20 @@ function FlowCount({ count, current }: { count: number; current: boolean }) {
 }
 
 /**
- * What was finished this week, and the way into everything closed. A card sent to a closed
- * status flies into it, and the count bumps as it arrives.
+ * Everything closed, counted as the desktop Closed rail counts it (filters and subtasks as
+ * cards included), and the way into it. A card sent to a closed status flies into it, and
+ * the count bumps as it arrives.
  */
-function DoneCount({ onOpen }: { onOpen: () => void }) {
+function ClosedCount({ onOpen }: { onOpen: () => void }) {
   const state = board.use();
-  const { project, tasks } = current(state);
-  const closedIds = project.statuses.filter((status) => isClosed(status.category));
-  const doneIds = closedIds.filter((status) => status.category === 'done').map(({ id }) => id);
-  const since = Date.now() - 7 * DAY;
-  const count = tasks.filter(
-    (task) => doneIds.includes(task.statusId) && (task.closedAt ?? 0) > since,
-  ).length;
+  const closedStatuses = zoneStatuses('closed', current(state).project.statuses);
+  const count = closedStatuses.reduce((sum, status) => sum + countIn(state, status.id), 0);
   return (
     <button
       type="button"
       data-closed-trigger=""
-      data-status-home={closedIds.map(({ id }) => id).join(' ')}
-      aria-label={`${count} done this week. Show closed tasks`}
+      data-status-home={closedStatuses.map(({ id }) => id).join(' ')}
+      aria-label={`${count} closed. Show closed tasks`}
       onClick={onOpen}
       className="flex h-11 shrink-0 items-center gap-1.5 rounded-full bg-foreground/[0.06] pr-3.5 pl-3 font-semibold text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/60"
     >
@@ -487,7 +483,7 @@ export function PeekEdge({ side, shown }: { side: -1 | 1; shown: boolean }) {
 /**
  * Past the last column there is no page, but a pocket: dropping a card there finishes it.
  * It is a status target for the drag engine, and only one while a card is held, so the
- * landing copy flies on to the done count instead.
+ * landing copy flies on to the closed count instead.
  */
 function DonePocket({ status, shown }: { status: Status; shown: boolean }) {
   const held = drag.use();

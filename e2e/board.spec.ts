@@ -14,7 +14,7 @@ async function openBacklog(page: Page, isMobile: boolean) {
 
 async function openClosed(page: Page, isMobile: boolean) {
   await page
-    .getByRole('button', { name: isMobile ? /done this week. Show closed tasks/ : /^Open closed,/ })
+    .getByRole('button', { name: isMobile ? / closed\. Show closed tasks$/ : /^Open closed,/ })
     .click();
 }
 

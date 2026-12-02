@@ -609,9 +609,10 @@ own way in and out, so the board is not a row of identical pages.
   page draws its cards in from the edges to leave room for them. At rest a page fills the
   screen.
 - Past the last column there is a done pocket instead of a page: a card dropped there moves
-  to the project's default done status. The card flies into the header's done count, which
-  counts tasks done in the last seven days, and the count bumps.
-- The done count opens the closed tasks in the drawer at full height: grouped by when they
+  to the project's default done status. The card flies into the header's closed count, which
+  counts closed (done and cancelled) tasks as the desktop Closed rail does, under the board's
+  filters and subtask setting, and the count bumps.
+- The closed count opens the closed tasks in the drawer at full height: grouped by when they
   were closed (today,
   yesterday, this week, earlier) and filtered by closed status. A card held there reopens
   through the move drawer.

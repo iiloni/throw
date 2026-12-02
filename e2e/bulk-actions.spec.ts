@@ -337,7 +337,7 @@ test.describe('phone', () => {
     await expect(drawer).toHaveAttribute('data-detent', 'half');
 
     // The closed tasks' page keeps its place the same way, and clearing leaves it open.
-    await page.getByRole('button', { name: /done this week. Show closed tasks/ }).click();
+    await page.getByRole('button', { name: / closed\. Show closed tasks$/ }).click();
     await expect(drawer).toHaveAttribute('data-page', 'closed');
     await touch.press(card(page, 'Finished'));
     await touch.lift();
