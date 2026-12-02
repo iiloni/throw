@@ -470,7 +470,7 @@ test.describe('phone', () => {
       .getByRole('navigation', { name: 'Columns' })
       .getByRole('button', { name: 'Review' })
       .click();
-    const count = page.getByRole('button', { name: /done this week/ });
+    const count = page.getByRole('button', { name: / closed\. Show closed tasks$/ });
     const before = Number((await count.getAttribute('aria-label'))?.match(/^\d+/)?.[0]);
     const start = await centre(await settled(card(page, 'Review this')));
     await touch.press(start);
@@ -479,7 +479,7 @@ test.describe('phone', () => {
     await expect(tile(page, board.status('Done'))).toBeVisible();
     await touch.hold(300);
     await touch.lift();
-    await expect(count).toHaveAttribute('aria-label', new RegExp(`^${before + 1} done this week`));
+    await expect(count).toHaveAttribute('aria-label', new RegExp(`^${before + 1} closed\\.`));
     await expect
       .poll(() => statusOf(page, board.headers, board.ids['Review this']!))
       .toBe(board.status('Done'));

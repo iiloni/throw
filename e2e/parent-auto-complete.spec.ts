@@ -26,7 +26,7 @@ test('finishing the last open subtask on its card completes the parent', async (
     )
     .toBe(account.status('Done'));
   await page
-    .getByRole('button', { name: isMobile ? /done this week. Show closed tasks/ : /^Open closed,/ })
+    .getByRole('button', { name: isMobile ? / closed\. Show closed tasks$/ : /^Open closed,/ })
     .click();
   const closed = isMobile
     ? page.getByRole('dialog', { name: 'Closed', exact: true })
