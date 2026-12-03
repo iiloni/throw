@@ -80,7 +80,9 @@ in the write's transaction, checks receivers against its SSRF policy and sends t
 worker; Settings manages them at `/settings/webhooks`. A webhook's quiet window is a
 debounce over the whole webhook: any change it follows, comments included, pushes back all
 its waiting deliveries. Within it, a task's or project's changes fold into one delivery that
-sends only their net effect (`webhooks/fold.ts`).
+sends only their net effect (`webhooks/fold.ts`). A description being typed, still a draft,
+keeps what is already waiting from going (`lib/typingHeartbeat.ts` → `POST /api/tasks/:id/typing`,
+`extendWaiting`), and queues nothing itself.
 A project can connect to one GitHub repository (ADR 0017), from project settings' GitHub page
 (`components/GithubConnection`). `apps/server/src/github` verifies GitHub's signed webhooks at
 `/api/integrations/github/webhooks/<token>`, deduplicates them by `X-GitHub-Delivery` and hands

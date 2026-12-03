@@ -1,6 +1,7 @@
 # 0015 — Outbound webhooks
 
-Status: accepted (2026-11-22); quiet windows added 2026-11-23, made webhook-wide 2026-11-25
+Status: accepted (2026-11-22); quiet windows added 2026-11-23, made webhook-wide 2026-11-25,
+typing heartbeat added 2026-12-04
 
 ## Context
 
@@ -116,6 +117,17 @@ With a window, every change the webhook follows waits for a pause in all of them
   whatever was waiting, and waits like any other change: a receiver woken mid-session would
   only find the person still working. A task created and purged within the window is
   dropped, as above.
+- **Typing.** A description is a draft on the device until its pane closes, so a task titled
+  and then described for longer than the window would be announced before its description
+  reached the server. While someone types a description, the app sends `POST
+  /api/tasks/:id/typing` on an edit at most every 10 s (`lib/typingHeartbeat.ts`): nothing
+  during a pause or once the pane is gone, and nothing offline or signed out. The server
+  checks membership and pushes back, like a change to the task would, what the webhooks that
+  would follow it have **already waiting** (`extendWaiting`): it queues nothing, records no
+  history, touches neither the task nor held deliveries and never brings a delivery forward,
+  so with nothing waiting it changes nothing and does not take the workspace's lock. It
+  heeds one heartbeat per user and task every 5 s. A heartbeat is a hint: never queued or
+  retried, and an older server's 404 is ignored, so it needs no capability flag.
 - **At once.** Only Settings' `webhook.test` is sent at once; it is not queued.
 - **Structure** notices are not cancelled: they list every changed field, named after the
   first change, as within one transaction.
@@ -204,6 +216,9 @@ projects), create, update (`name`, `url`, `projectId`, `ignoreTokenWrites`, `ena
 own webhooks; others answer 404. This is an addition under
 [ADR 0003](0003-api-compatibility.md): the protocol stays at 1. A new app on an older server
 gets 404 and hides the Webhooks page; an older app never asks.
+
+The typing heartbeat is also an addition: an older server answers 404, which the app ignores,
+and an older app never sends it.
 
 Quiet windows are a compatible addition too. Requests leave `quietWindowSeconds` out by
 default and the server reads a missing value as 0 on create and unchanged on update, so an

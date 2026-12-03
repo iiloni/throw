@@ -6,7 +6,18 @@ import { readDescriptionDraft, settleDescriptionDraft } from '@/lib/descriptionD
 import { flushTaskDescription } from '@/lib/descriptionEditing';
 import { TaskDescription } from './TaskDescription';
 
-const fake = vi.hoisted(() => ({ task: undefined as Task | undefined, save: vi.fn() }));
+const fake = vi.hoisted(() => ({
+  task: undefined as Task | undefined,
+  save: vi.fn(),
+  heartbeats: [] as string[],
+  typed: vi.fn(),
+}));
+vi.mock('@/lib/typingHeartbeat', () => ({
+  createTypingHeartbeat: (taskId: string) => {
+    fake.heartbeats.push(taskId);
+    return { typed: fake.typed };
+  },
+}));
 vi.mock('@/lib/auth', () => ({ getSignedInUser: () => ({ id: 'user' }) }));
 vi.mock('@/lib/serverUrl', () => ({ getServerUrl: () => 'https://throw.example' }));
 vi.mock('@/lib/tasks', () => ({ getTask: () => fake.task, saveDescription: fake.save }));
@@ -57,6 +68,8 @@ beforeEach(() => {
   localStorage.clear();
   fake.task = { ...row };
   fake.save.mockReset();
+  fake.typed.mockReset();
+  fake.heartbeats = [];
   fake.save.mockImplementation((_id: string, document: Description) => {
     fake.task = { ...fake.task!, description: document, descriptionVersion: 'new' };
     return { version: 'new', transaction: { isPersisted: { promise: new Promise(() => {}) } } };
@@ -232,5 +245,17 @@ it('keeps an unstored active draft when recovery is requested from the history',
   expect(screen.getByLabelText('Draft text')).toHaveValue('Do not lose this draft');
   expect(screen.getByRole('alert')).toHaveTextContent('Your current draft is kept.');
   expect(readDescriptionDraft(row.id)).toBeNull();
+  view.unmount();
+});
+
+it('sends a typing heartbeat on edits, not for an open pane left idle', () => {
+  const view = render(<TaskDescription task={row} />);
+  view.rerender(<TaskDescription task={{ ...row, title: 'Renamed' }} />);
+  expect(fake.typed).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText('Draft text'), { target: { value: 'One' } });
+  fireEvent.change(screen.getByLabelText('Draft text'), { target: { value: 'Two' } });
+  expect(fake.typed).toHaveBeenCalledTimes(2);
+  // One heartbeat for the task, kept across renders.
+  expect(fake.heartbeats).toEqual(['task']);
   view.unmount();
 });
