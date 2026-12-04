@@ -6,7 +6,7 @@ import {
 } from '@throw/shared';
 import { SmilePlus } from 'lucide-react';
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react';
-import { type ReactNode, type RefObject, useMemo, useState } from 'react';
+import { type ReactNode, type Ref, type RefObject, useMemo, useState } from 'react';
 import { Hint } from '@/components/Hint/Hint';
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
 import { useBackHandler } from '@/lib/backButton';
@@ -63,11 +63,14 @@ const active = 'bg-brand/12 text-brand-link ring-brand/35 hover:bg-brand/18';
  * items after it slide into its place at once), and slides when one before it comes or goes.
  * A leaving item is inert, so a second tap cannot land on it.
  */
-function RowItem({ children }: { children: ReactNode }) {
+function RowItem({ children, ref }: { children: ReactNode; ref?: Ref<HTMLSpanElement> }) {
   const reducedMotion = useReducedMotion();
   const present = useIsPresent();
   return (
     <motion.span
+      // `popLayout` lifts a leaving item out of the flow through this ref. Without it the
+      // item keeps its room while it fades, and the rest only slide once it has gone.
+      ref={ref}
       layout={reducedMotion ? false : 'position'}
       inert={!present}
       initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.6 }}
@@ -90,11 +93,19 @@ function RowItem({ children }: { children: ReactNode }) {
 }
 
 /** One emoji with its count: pressed while the person has reacted with it, and a tap toggles. */
-function ReactionPill({ commentId, group }: { commentId: string; group: ReactionGroup }) {
+function ReactionPill({
+  commentId,
+  group,
+  ref,
+}: {
+  commentId: string;
+  group: ReactionGroup;
+  ref?: Ref<HTMLSpanElement>;
+}) {
   const count = group.reactions.length;
   const reactors = reactorsOf(group);
   return (
-    <RowItem>
+    <RowItem ref={ref}>
       <Hint label={`Reacted with ${group.emoji}: ${reactors.join(', ')}`} describe>
         <button
           type="button"

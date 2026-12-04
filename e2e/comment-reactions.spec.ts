@@ -150,7 +150,13 @@ test('people and agents react to a comment, and a tap toggles the person’s own
   await agent.close();
 });
 
-type Frame = { card: number; eyes: number | null; add: number | null };
+type Frame = {
+  card: number;
+  eyes: number | null;
+  add: number | null;
+  /** The leaving Thumbs up pill's opacity while it is still in the document. */
+  leaving: number | null;
+};
 
 /** The card's height and where its Eyes pill and Add reaction button sit, every painted frame. */
 async function sampleFrames(page: Page, act: () => Promise<void>) {
@@ -167,6 +173,10 @@ async function sampleFrames(page: Page, act: () => Promise<void>) {
           card: card.getBoundingClientRect().height,
           eyes: left(card, 'button[aria-label^="Eyes,"]'),
           add: left(card, 'div > span > button[aria-label="Add reaction"]'),
+          leaving: (() => {
+            const item = card.querySelector('button[aria-label^="Thumbs up,"]')?.closest('span');
+            return item ? Number(getComputedStyle(item).opacity) : null;
+          })(),
         });
       store.sampling = requestAnimationFrame(tick);
     };
@@ -234,6 +244,20 @@ test('removing a reaction slides the rest into place, and the last one folds its
   expect(
     Math.max(...sliding.map((f) => f.card)) - Math.min(...sliding.map((f) => f.card)),
   ).toBeLessThan(1);
+  // The rest slide while the pill fades, not after: some frame has the Eyes pill partway
+  // along while the leaving pill is still visibly there.
+  const eyesFrom = sliding[0]!.eyes!;
+  const eyesTo = sliding.at(-1)!.eyes!;
+  expect(
+    sliding.some(
+      (frame) =>
+        frame.leaving !== null &&
+        frame.leaving > 0.05 &&
+        frame.leaving < 0.95 &&
+        Math.abs(frame.eyes! - eyesFrom) > 4 &&
+        Math.abs(frame.eyes! - eyesTo) > 4,
+    ),
+  ).toBe(true);
 
   const folding = await sampleFrames(page, async () => {
     await eyes.click();
