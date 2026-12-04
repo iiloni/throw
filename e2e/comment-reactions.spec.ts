@@ -266,8 +266,12 @@ test('removing a reaction slides the rest into place, and the last one folds its
     await expect(card.getByRole('button', { name: 'Add reaction' })).toHaveCount(1);
     await page.waitForTimeout(300);
   });
-  // The card gives up the row's room over several frames, never growing back.
-  const fold = glides(folding.map((frame) => frame.card));
+  // The card gives up the row's room over several frames, never growing back, and no frame
+  // takes a large part of it at once.
+  const heights = folding.map((frame) => frame.card);
+  const fold = glides(heights);
+  const steps = heights.slice(1).map((height, i) => heights[i]! - height);
+  expect(Math.max(...steps)).toBeLessThan(fold.moved / 3);
   expect(fold.moved).toBeGreaterThan(24);
   expect(fold.between).toBe(true);
   expect(fold.oneWay).toBe(true);
@@ -276,4 +280,52 @@ test('removing a reaction slides the rest into place, and the last one folds its
       (frame) => frame.card < folding[0]!.card - 2 && frame.card > folding.at(-1)!.card + 2,
     ).length,
   ).toBeGreaterThan(2);
+});
+
+test('the first reaction opens the row and removing it folds the row, smoothly both ways', async ({
+  page,
+  isMobile,
+}) => {
+  // A phone picks in place, which moves the card's height with it; the fold is covered above.
+  test.skip(isMobile, 'The desktop picker leaves the row the only thing changing height.');
+  const f = await fixture(page);
+  await page.goto(`/w/${f.workspaceId}/p/${f.projectId}?view=board&task=${f.taskId}`);
+  const card = page.getByRole('article', { name: 'You commented' });
+  await expect(card).toContainText('Can someone look?', { timeout: APP_LOAD_TIMEOUT });
+  await card.scrollIntoViewIfNeeded();
+  await expect
+    .poll(async () => {
+      const before = await card.boundingBox();
+      await page.waitForTimeout(150);
+      return JSON.stringify(before) === JSON.stringify(await card.boundingBox());
+    })
+    .toBe(true);
+  const smooth = (frames: Frame[]) => {
+    const heights = frames.map((frame) => frame.card);
+    const run = glides(heights);
+    const steps = heights.slice(1).map((height, i) => Math.abs(height - heights[i]!));
+    expect(run.moved).toBeGreaterThan(24);
+    expect(run.between).toBe(true);
+    expect(run.oneWay).toBe(true);
+    expect(Math.max(...steps)).toBeLessThan(run.moved / 3);
+  };
+
+  await card.hover();
+  await card.getByRole('button', { name: 'Add reaction', exact: true }).click();
+  const picker = page.getByRole('dialog', { name: 'Add reaction' });
+  const eyes = card.getByRole('button', { name: 'Eyes, 1 reaction' });
+  smooth(
+    await sampleFrames(page, async () => {
+      await picker.getByRole('button', { name: 'Eyes' }).click();
+      await expect(eyes).toBeVisible();
+      await page.waitForTimeout(700);
+    }),
+  );
+  smooth(
+    await sampleFrames(page, async () => {
+      await eyes.click();
+      await expect(eyes).toHaveCount(0);
+      await page.waitForTimeout(700);
+    }),
+  );
 });

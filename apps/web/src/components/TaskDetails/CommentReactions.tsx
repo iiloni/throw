@@ -5,15 +5,21 @@ import {
   type ReactionGroup,
 } from '@throw/shared';
 import { SmilePlus } from 'lucide-react';
-import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react';
-import { type ReactNode, type Ref, type RefObject, useMemo, useState } from 'react';
+import {
+  AnimatePresence,
+  motion,
+  useIsPresent,
+  useMotionValue,
+  useReducedMotion,
+} from 'motion/react';
+import { type ReactNode, type Ref, type RefObject, useLayoutEffect, useMemo, useRef } from 'react';
 import { Hint } from '@/components/Hint/Hint';
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
 import { useBackHandler } from '@/lib/backButton';
 import { signedInUserId } from '@/lib/collections';
 import { toggleReaction } from '@/lib/comments';
 import { haptics } from '@/lib/haptics';
-import { curves, springs } from '@/lib/motion';
+import { animateSteady, animateSteadySpring, curves, springs, stopSteady } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { author } from './timelineParts';
 
@@ -236,26 +242,71 @@ export function CommentReactions({
   const groups = useMemo(() => groupReactions(reactions, signedInUserId), [reactions]);
   const reducedMotion = useReducedMotion();
   const shown = groups.length > 0;
-  // Clipped only while its height changes, so a pill popping in is never cut off at rest.
-  const [moving, setMoving] = useState(false);
-  // The row stays mounted with no reactions, folded to nothing, so the card's height springs
-  // as the first reaction arrives and the last one goes rather than jumping.
+  const box = useRef<HTMLDivElement>(null);
+  // The row's height while it has reactions and is not moving. The last pill leaves by popping
+  // out of the flow, so by the time the row empties it holds only its padding: the fold starts
+  // from this instead, or the card would drop most of the way in one frame.
+  const rest = useRef(0);
+  const running = useRef(false);
+  const showing = useRef(shown);
+  showing.current = shown;
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (!element) return;
+    const measure = () => {
+      if (showing.current && !running.current) rest.current = element.offsetHeight;
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  // The row stays mounted with no reactions, folded to nothing, so the card's height springs as
+  // the first reaction arrives and folds as the last one fades, rather than jumping. Its height
+  // is driven here in numbers only: animating from `auto` would have motion unset the height to
+  // measure it, painting the emptied row collapsed for a frame. It runs in the commit that
+  // changes the row, before paint, steps by painted frames (mounting a pill and closing the
+  // picker would otherwise eat its opening), and clips only while it moves.
+  const first = useRef(true);
+  const height = useMotionValue(0);
+  useLayoutEffect(() => {
+    const stop = height.on('change', (value) => {
+      if (running.current && box.current) box.current.style.height = `${value}px`;
+    });
+    return () => {
+      stop();
+      stopSteady(height);
+    };
+  }, [height]);
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (!element) return;
+    const settle = () => {
+      running.current = false;
+      element.style.height = shown ? '' : '0px';
+      element.style.overflow = shown ? '' : 'clip';
+      if (shown) rest.current = element.offsetHeight;
+    };
+    if (first.current || reducedMotion) {
+      first.current = false;
+      settle();
+      return;
+    }
+    const from = running.current || shown ? element.getBoundingClientRect().height : rest.current;
+    const to = shown ? (element.firstElementChild as HTMLElement).offsetHeight : 0;
+    running.current = true;
+    element.style.overflow = 'clip';
+    element.style.height = `${from}px`;
+    height.jump(from);
+    // A newer change takes the value over, and this one never settles.
+    (shown
+      ? animateSteadySpring(height, to, springs.pane)
+      : animateSteady(height, to, curves.fold)
+    ).then(settle);
+  }, [shown, reducedMotion, height]);
   const row = (
-    <motion.div
-      initial={false}
-      animate={{ height: shown ? 'auto' : 0 }}
-      transition={
-        reducedMotion
-          ? { duration: 0 }
-          : shown
-            ? { height: springs.pane }
-            : // The last pill starts shrinking before its room folds.
-              { height: { ...curves.fold, delay: 0.1 } }
-      }
-      onAnimationStart={() => setMoving(true)}
-      onAnimationComplete={() => setMoving(false)}
-      style={{ overflow: moving || !shown ? 'clip' : undefined }}
-    >
+    <div ref={box}>
       <div className="relative flex flex-wrap items-center gap-1 pt-2">
         <AnimatePresence initial={false} mode="popLayout">
           {groups.map((group) => (
@@ -282,7 +333,7 @@ export function CommentReactions({
           )}
         </AnimatePresence>
       </div>
-    </motion.div>
+    </div>
   );
   if (!desktop) return row;
   return (
