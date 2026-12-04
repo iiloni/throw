@@ -23,6 +23,8 @@ import {
   type ActivityEntry,
   activityEntrySchema,
   type Comment,
+  type CommentReaction,
+  commentReactionSchema,
   commentSchema,
   createStatusSchema,
   createWorkspaceSchema,
@@ -69,7 +71,12 @@ import {
 import { orderQueuedWrites } from './orderQueuedWrites';
 import { reportRefusedChanges } from './refusedChanges';
 import { getServerUrl } from './serverUrl';
-import { githubLinksShapeFetch, githubReleasesShapeFetch, shapeFetch } from './shapeFetch';
+import {
+  commentReactionsShapeFetch,
+  githubLinksShapeFetch,
+  githubReleasesShapeFetch,
+  shapeFetch,
+} from './shapeFetch';
 import { noteLocalWrite, useSteadyRows } from './steadyRows';
 import {
   addPendingWrite,
@@ -83,6 +90,7 @@ import { writeRefusalMessage } from './writeRefusal';
 import {
   changeIdFor,
   commentCreateRequest,
+  commentReactionCreateRequest,
   commentUpdateRequest,
   projectCreateRequest,
   projectUpdateRequest,
@@ -411,12 +419,33 @@ export const commentsCollection = createCollection(
   ),
 );
 
+/**
+ * Emoji reactions on those comments. Always synced, so a task's comments show theirs offline,
+ * and only from a server that has them (ADR 0003).
+ */
+export const commentReactionsCollection = createCollection(
+  persisted(
+    electricCollectionOptions({
+      ...alwaysSynced,
+      id: 'comment-reactions',
+      schema: commentReactionSchema,
+      getKey: (reaction) => reaction.id,
+      shapeOptions: {
+        ...shapeOptions('comment-reactions'),
+        fetchClient: commentReactionsShapeFetch,
+      },
+    }),
+    1,
+  ),
+);
+
 const writableCollections = {
   workspaces: workspacesCollection,
   projects: projectsCollection,
   statuses: statusesCollection,
   tasks: tasksCollection,
   comments: commentsCollection,
+  commentReactions: commentReactionsCollection,
   tags: tagsCollection,
   taskTags: taskTagsCollection,
   taskRelations: taskRelationsCollection,
@@ -741,6 +770,26 @@ function send(
         return sending(api.deleteComment(key), commentsCollection);
     }
   }
+  if (mutation.collection.id === commentReactionsCollection.id) {
+    switch (mutation.type) {
+      case 'insert':
+        return sending(
+          api.addCommentReaction(
+            commentReactionCreateRequest(mutation.modified as CommentReaction),
+          ),
+          commentReactionsCollection,
+        );
+      case 'update':
+        // A reaction is added or removed, never edited.
+        return null;
+      case 'delete': {
+        const reaction = mutation.original as CommentReaction;
+        // Gone with a comment deleted in the same write.
+        if (deletedInWrite(mutations, commentsCollection.id, reaction.commentId)) return null;
+        return sending(api.removeCommentReaction(key), commentReactionsCollection);
+      }
+    }
+  }
   throw new NonRetriableError(`Writes to ${mutation.collection.id} are not supported`);
 }
 
@@ -977,6 +1026,20 @@ export function useTaskTags(taskId: string) {
     [taskId],
   );
   return { taskTags: data ?? emptyTaskTags, isLoading };
+}
+
+const emptyReactions: CommentReaction[] = [];
+
+/** The reactions on one task's comments, for its comment cards. */
+export function useTaskCommentReactions(taskId: string) {
+  const { data = emptyReactions } = useLiveQuery(
+    (q) =>
+      q
+        .from({ reaction: commentReactionsCollection })
+        .where(({ reaction }) => eq(reaction.taskId, taskId)),
+    [taskId],
+  );
+  return useSteadyRows(data);
 }
 
 const emptyRelations: TaskRelation[] = [];

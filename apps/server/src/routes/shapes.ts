@@ -176,6 +176,22 @@ export const SHAPES: Record<string, { table: string; columns: string[]; where: s
     ],
     where: `workspace_id IN (${MEMBER_WORKSPACES})`,
   },
+  // Who reacted to those comments with what. The token id stays on the server.
+  'comment-reactions': {
+    table: 'comment_reactions',
+    columns: [
+      'id',
+      'workspace_id',
+      'project_id',
+      'task_id',
+      'comment_id',
+      'user_id',
+      'via_token_name',
+      'emoji',
+      'created_at',
+    ],
+    where: `workspace_id IN (${MEMBER_WORKSPACES})`,
+  },
 };
 
 /**

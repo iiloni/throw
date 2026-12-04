@@ -78,3 +78,11 @@ it('backs up invite hashes and claim history without syncing them', () => {
   expect(CREDENTIAL_TABLES).not.toContain('invites');
   expect(Object.values(SHAPES).map((shape) => shape.table)).not.toContain('invites');
 });
+
+it('backs up comment reactions and syncs them to members without the token id', () => {
+  const shape = SHAPES['comment-reactions']!;
+  expect(CREDENTIAL_TABLES).not.toContain(shape.table);
+  expect(shape.where).toBe(SHAPES.comments!.where);
+  expect(shape.columns).not.toContain('via_token_id');
+  expect(shape.columns).toContain('via_token_name');
+});

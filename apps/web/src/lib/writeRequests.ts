@@ -1,9 +1,12 @@
 import {
   type Comment,
+  type CommentReaction,
   type CreateComment,
+  type CreateCommentReaction,
   type CreateProject,
   type CreateTask,
   type CreateTaskRelation,
+  createCommentReactionSchema,
   createCommentSchema,
   createProjectSchema,
   createTagSchema,
@@ -110,6 +113,15 @@ export function statusUpdateRequest(changes: Partial<Status>): UpdateStatus | nu
 
 export function commentCreateRequest(comment: Comment): CreateComment {
   return createCommentSchema.parse({ id: comment.id, taskId: comment.taskId, body: comment.body });
+}
+
+/** Adding a reaction. The server sets its scope from the comment and its reactor. */
+export function commentReactionCreateRequest(reaction: CommentReaction): CreateCommentReaction {
+  return createCommentReactionSchema.parse({
+    id: reaction.id,
+    commentId: reaction.commentId,
+    emoji: reaction.emoji,
+  });
 }
 
 /** A comment edit, or null when the body did not change. The server stamps `editedAt`. */

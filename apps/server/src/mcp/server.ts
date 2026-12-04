@@ -32,10 +32,12 @@ import {
   updateTagTool,
 } from './structure';
 import {
+  addCommentReactionTool,
   addCommentTool,
   addTaskRelationTool,
   createTaskTool,
   moveTaskTool,
+  removeCommentReactionTool,
   removeTaskRelationTool,
   setTaskTagsTool,
   updateTaskTool,
@@ -69,12 +71,14 @@ export function throwMcpServer(actor: McpActor, instructions?: string) {
             name.endsWith('_project') ||
             name.endsWith('_status') ||
             name.endsWith('_tag') ||
-            name.endsWith('_task_relation'),
+            name.endsWith('_task_relation') ||
+            name.endsWith('_comment_reaction'),
           openWorldHint: false,
           destructiveHint:
             name.startsWith('update_') ||
             name === 'set_task_tags' ||
             name === 'remove_task_relation' ||
+            name === 'remove_comment_reaction' ||
             name === 'unlink_github' ||
             name === 'unbind_task_release',
         },
@@ -223,7 +227,7 @@ export function throwMcpServer(actor: McpActor, instructions?: string) {
   register(
     'get_task',
     mcpTools.get_task,
-    'Read a task by UUID or current key (such as THR-12), its Markdown description and version, its relations to other tasks (blocked is true while a blocking task is open), and pages of subtasks, comments, and history.',
+    'Read a task by UUID or current key (such as THR-12), its Markdown description and version, its relations to other tasks (blocked is true while a blocking task is open), and pages of subtasks, comments with their emoji reactions, and history.',
     getTask,
     true,
   );
@@ -268,6 +272,18 @@ export function throwMcpServer(actor: McpActor, instructions?: string) {
     mcpTools.add_comment,
     'Post a Markdown comment on a task using its UUID or current key. Reuse an operation ID when retrying the same comment.',
     addCommentTool,
+  );
+  register(
+    'add_comment_reaction',
+    mcpTools.add_comment_reaction,
+    'React to a comment with one emoji, such as 👀 to say you have read it or 👍 to agree, instead of replying with a comment. Reactions show under the comment as yours, through this token, and send no webhooks or change-feed entries. Reacting again with the same emoji answers outcome existing.',
+    addCommentReactionTool,
+  );
+  register(
+    'remove_comment_reaction',
+    mcpTools.remove_comment_reaction,
+    'Remove this token’s reaction with an emoji from a comment. One that is not there answers outcome absent.',
+    removeCommentReactionTool,
   );
 
   register(

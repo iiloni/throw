@@ -308,6 +308,13 @@ beside it on the task, each under its own tab.
   the source, and a tap spells it out under the change.
 - Comments use the description's text-only editor. Only their author sees edit and delete
   controls. A comment written offline is marked pending until it receives a server time.
+- Anyone in the workspace, and agents through MCP, can react to a comment with an emoji, to
+  acknowledge it without a reply (👀 for read, 👍 for agreed). Reactions sit under the comment
+  as compact pills, one per emoji with its count, highlighted where the person has reacted; a
+  tap adds or removes their own. A quick set (👍 👀 ❤️ 🎉 🚀 😄 🤔 ✅) opens in a popover on
+  desktop and in place under the comment on a phone, where it also lists who reacted. A pill's
+  tooltip names the reactors as comments do: `You`, or `via Throw Orchestrator` for an agent's.
+  Reactions work offline, are not history, and send no webhooks.
 
 ### Closed and deleted tasks
 

@@ -57,6 +57,11 @@ function serverCapability(preference: string) {
       await checkCompatibility(force);
       if (!supported()) throw new CompatibilityError('server-too-old');
     },
+    /** Holds a shape back until a live bootstrap response says the server has it. */
+    async waitForSupport(signal?: AbortSignal | null) {
+      await checkCompatibility();
+      await waitForSync(supported, signal, store.subscribe);
+    },
   };
 }
 
@@ -66,12 +71,14 @@ const githubReleasesServer = createStore<string | null>(null);
 const taskSize = serverCapability('task-size');
 const statusColor = serverCapability('status-color');
 const workflowInstructions = serverCapability('workflow-instructions');
+const commentReactions = serverCapability('comment-reactions');
 
 // A capability saved by one tab also updates the other tabs' live values.
 window.addEventListener('storage', ({ key }) => {
   taskSize.readStorage(key);
   statusColor.readStorage(key);
   workflowInstructions.readStorage(key);
+  commentReactions.readStorage(key);
 });
 
 export const useTaskSizeSupport = taskSize.useSupport;
@@ -80,6 +87,10 @@ export const useStatusColorSupport = statusColor.useSupport;
 export const ensureStatusColorSupport = statusColor.ensureSupport;
 export const useInstructionsSupport = workflowInstructions.useSupport;
 export const ensureInstructionsSupport = workflowInstructions.ensureSupport;
+/** Reactions show only where the server keeps them (ADR 0003); an older one hides them. */
+export const useCommentReactionsSupport = commentReactions.useSupport;
+export const ensureCommentReactionsSupport = commentReactions.ensureSupport;
+export const waitForCommentReactions = commentReactions.waitForSupport;
 
 let checkedUntil = 0;
 let checking: Promise<void> | null = null;
@@ -98,6 +109,7 @@ export function checkCompatibility(force = false): Promise<void> {
       taskSize.remember(server, false);
       statusColor.remember(server, false);
       workflowInstructions.remember(server, false);
+      commentReactions.remember(server, false);
       githubLinksServer.set(null);
       githubReleasesServer.set(null);
       updateSyncStatus({ incompatibility: 'server-too-old' });
@@ -109,6 +121,7 @@ export function checkCompatibility(force = false): Promise<void> {
       taskSize.remember(server, range.data.taskSize);
       statusColor.remember(server, range.data.statusColor);
       workflowInstructions.remember(server, range.data.workflowInstructions);
+      commentReactions.remember(server, range.data.commentReactions);
       githubLinksServer.set(range.data.githubTaskLinks ? server : null);
       githubReleasesServer.set(range.data.githubReleases ? server : null);
       updateSyncStatus({

@@ -436,6 +436,40 @@ Created, edited and deleted by clients through the outbox, like projects are tod
 - Comment edits and deletions are not recorded in the activity log.
 - A comment on a purged task answers 404 and is dropped with a notice.
 
+## Comment reaction
+
+One emoji one reactor put on a comment, added and removed by clients through the outbox
+(`comment_reactions`, synced as `comment-reactions`).
+
+| Field | Who sets it | Notes |
+| --- | --- | --- |
+| `id` | Client | UUIDv7, so a reaction can be added offline. |
+| `commentId` | Client | Fixed. The server copies the comment's workspace, project and task. |
+| `emoji` | Client | One emoji, stored fully qualified (`❤` becomes `❤️`), at most 32 UTF-16 units. |
+| `userId` | Server | The person who reacted. |
+| `viaTokenName` | Server | The MCP token reacted through, or null for the person's own. The token's id stays on the server. |
+| `createdAt` | Server | When the server received it. A device placeholder until it syncs. |
+
+- **A reactor is a person or one of their tokens.** A person's 👀 and the same person's
+  agent's 👀 are separate reactions, so an agent acknowledging a comment never stands in for
+  its owner. Each reactor holds an emoji on a comment once (a unique constraint over comment,
+  user, token and emoji, nulls not distinct).
+- **Adding is idempotent.** A create resent with its id answers `{ txid: null }`, and one for
+  an emoji the reactor already holds under another id (two devices offline, an agent asking
+  twice) changes nothing and answers `{ txid: null }`. Reusing an id for anything else is 409.
+- **Removing** takes one of the reactor's own reactions off; another reactor's is 403. A
+  reaction that is gone or out of reach answers `{ txid: null }`.
+- **Reactions are acknowledgements, not changes.** They write no activity entry, no
+  change-feed entry and no webhook. An agent that reacts to say it has read a comment never
+  wakes another agent, or itself, with that reaction, whatever a webhook's `ignoreTokenWrites`
+  says. Agents read reactions through `get_task`.
+- Reactions go with their comment (a deleted comment or purged task cascades) and with the
+  account that made them. A revoked token's reactions stay, named as they were made.
+- A reaction on a comment that was deleted while it waited in an outbox answers 404 and is
+  dropped. The app offers reactions only on comments the server has received.
+- Servers without reactions (ADR 0003) say so through the `commentReactions` capability; the
+  app then hides them and holds the shape back.
+
 ## What other tables keep doing
 
 Workspaces, projects, statuses and comments apply updates in the order they arrive, with a

@@ -1,5 +1,10 @@
 import { uuidv7 } from 'uuidv7';
-import { compatibleShapeFetch, waitForGithubLinks, waitForGithubReleases } from './compatibility';
+import {
+  compatibleShapeFetch,
+  waitForCommentReactions,
+  waitForGithubLinks,
+  waitForGithubReleases,
+} from './compatibility';
 
 /** Keep HTTP development sync from occupying every browser connection (ADR 0007). */
 export const shapeFetch: typeof fetch = async (input, init) => {
@@ -51,6 +56,14 @@ export const githubLinksShapeFetch: typeof fetch = async (input, init) => {
 
 export const githubReleasesShapeFetch: typeof fetch = async (input, init) => {
   await waitForGithubReleases(
+    init?.signal ?? (input instanceof Request ? input.signal : undefined),
+  );
+  return shapeFetch(input, init);
+};
+
+/** An older server has no reactions shape: wait for one that does rather than fail the stream. */
+export const commentReactionsShapeFetch: typeof fetch = async (input, init) => {
+  await waitForCommentReactions(
     init?.signal ?? (input instanceof Request ? input.signal : undefined),
   );
   return shapeFetch(input, init);

@@ -125,7 +125,12 @@ previewed on hover with a mouse.
 The activity log syncs to devices and comments are built (`lib/comments.ts`), with a
 timeline query in `collections.ts` and the task's tabs in `TaskDetails/TaskTimeline.tsx`. The
 History tab's newest-first rail is `TaskDetails/TaskHistory.tsx`, worded by `history.ts`; comment
-cards, their list motion and the composer prompt are `TaskDetails/Comments.tsx`.
+cards, their list motion and the composer prompt are `TaskDetails/Comments.tsx`. Emoji
+reactions on comments (`comment_reactions`) sync as their own collection and are toggled
+with `toggleReaction`; their pills and quick-set picker are `TaskDetails/CommentReactions.tsx`
+(a popover on desktop, in place on a phone), shown behind the `commentReactions` capability.
+They write no history, change feed or webhooks; MCP adds and removes them with
+`add_comment_reaction` / `remove_comment_reaction` and lists them on `get_task`.
 Tags have their data layer and reusable controls in `components/Tag*`, with a real-data `/prototype/tags` workshop in
 development only. The board color helper is `taskTagColor` in `@throw/shared`. The task
 pane picks and lists tags, and its unified Tags panel (Primary / Secondary tabs) makes new

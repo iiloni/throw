@@ -293,7 +293,8 @@ test('comments add, edit and delete; another workspace member has no editing con
   ).toBe(201);
   const other = f.history.getByRole('article', { name: 'Another member commented' });
   await expect(other).toContainText('A second member’s comment');
-  await expect(other.getByRole('button')).toHaveCount(0);
+  // Anyone may react to it; only its author edits or deletes it.
+  await expect(other.getByRole('button', { name: /comment/ })).toHaveCount(0);
   await expect(other.locator('[contenteditable="true"]')).toHaveCount(0);
   await own.getByRole('button', { name: 'Delete comment', exact: true }).click();
   await own.getByRole('button', { name: 'Keep comment', exact: true }).click();

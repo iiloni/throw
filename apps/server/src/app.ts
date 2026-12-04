@@ -23,6 +23,7 @@ import { oauthManagement } from './mcpOauth/management';
 import { publicOauth } from './mcpOauth/public';
 import { adminRoutes } from './routes/admin';
 import { backupDownloadRoutes } from './routes/backups';
+import { commentReactionRoutes } from './routes/commentReactions';
 import { commentRoutes } from './routes/comments';
 import { githubRoutes } from './routes/github';
 import { mcpTokenRoutes } from './routes/mcpTokens';
@@ -116,6 +117,7 @@ export function createApp() {
       adminUsers: true,
       mcpOauth: true,
       workflowInstructions: true,
+      commentReactions: true,
     });
   });
 
@@ -142,6 +144,7 @@ export function createApp() {
     .route('/statuses', statusRoutes)
     .route('/tasks', taskRoutes)
     .route('/comments', commentRoutes)
+    .route('/comment-reactions', commentReactionRoutes)
     .route('/tags', tagRoutes)
     .route('/task-relations', taskRelationRoutes)
     .route('/shapes', shapeRoutes);

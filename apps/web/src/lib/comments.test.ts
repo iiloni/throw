@@ -1,7 +1,11 @@
 import type { PendingMutation, Transaction } from '@tanstack/react-db';
-import type { Comment, Task } from '@throw/shared';
+import type { Comment, CommentReaction, Task } from '@throw/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { commentCreateRequest, commentUpdateRequest } from './writeRequests';
+import {
+  commentCreateRequest,
+  commentReactionCreateRequest,
+  commentUpdateRequest,
+} from './writeRequests';
 
 // As in `tasks.test.ts`: real collections in memory, and writes that are never sent, as on a
 // device that is offline. Each write's mutations go through the outbox's request mapping.
@@ -15,6 +19,7 @@ vi.mock('./collections', async () => {
   return {
     tasksCollection: collection<Task>('tasks'),
     commentsCollection: collection<Comment>('comments'),
+    commentReactionsCollection: collection<CommentReaction>('comment-reactions'),
     signedInUserId: 'me',
     write(mutate: () => void) {
       const transaction = createTransaction({ autoCommit: false, mutationFn: async () => {} });
@@ -25,7 +30,9 @@ vi.mock('./collections', async () => {
   };
 });
 
-const { commentsCollection, tasksCollection } = await import('./collections');
+const { commentReactionsCollection, commentsCollection, tasksCollection } = await import(
+  './collections'
+);
 const comments = await import('./comments');
 
 const id = (n: number) => `0199a0a0-0000-7000-8000-${String(n).padStart(12, '0')}`;
@@ -114,5 +121,55 @@ describe('writing a comment offline', () => {
 describe('a comment edit request', () => {
   it('is null when the body did not change', () => {
     expect(commentUpdateRequest({ editedAt: '2026-10-14T09:30:00.000Z' })).toBeNull();
+  });
+});
+
+describe('reacting to a comment offline', () => {
+  it('adds the person’s emoji, then takes the same one off, leaving an agent’s', () => {
+    const commentId = comments.addComment(TASK, text('Look'));
+    // The person's agent reacted the same way through its token.
+    commentReactionsCollection.insert({
+      id: id(90),
+      workspaceId: id(2),
+      projectId: id(3),
+      taskId: TASK,
+      commentId,
+      userId: 'me',
+      viaTokenName: 'Throw Orchestrator',
+      emoji: '👀',
+      createdAt: '2026-12-01T10:00:00.000Z',
+    });
+    fake.written.length = 0;
+
+    expect(comments.toggleReaction(commentId, '👀')).toBe(true);
+    const added = fake.written.at(-1)!.mutations[0] as unknown as PendingMutation<CommentReaction>;
+    expect(added.type).toBe('insert');
+    expect(added.modified).toMatchObject({
+      commentId,
+      taskId: TASK,
+      userId: 'me',
+      viaTokenName: null,
+      emoji: '👀',
+    });
+    expect(Object.keys(commentReactionCreateRequest(added.modified)).sort()).toEqual([
+      'commentId',
+      'emoji',
+      'id',
+    ]);
+
+    expect(comments.toggleReaction(commentId, '👀')).toBe(false);
+    const removed = fake.written.at(-1)!
+      .mutations[0] as unknown as PendingMutation<CommentReaction>;
+    expect(removed.type).toBe('delete');
+    expect(removed.key).toBe(added.modified.id);
+    expect(commentReactionsCollection.has(id(90))).toBe(true);
+  });
+
+  it('stores an emoji in its canonical form and refuses text', () => {
+    const commentId = comments.addComment(TASK, text('Heart'));
+    comments.toggleReaction(commentId, '❤');
+    const added = fake.written.at(-1)!.mutations[0] as unknown as PendingMutation<CommentReaction>;
+    expect(added.modified.emoji).toBe('❤️');
+    expect(() => comments.toggleReaction(commentId, 'ok')).toThrow();
   });
 });

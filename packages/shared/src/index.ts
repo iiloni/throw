@@ -1,6 +1,7 @@
 export * from './activity';
 export * from './backups';
 export * from './colors';
+export * from './commentReactions';
 export * from './comments';
 export * from './github';
 export * from './instructions';
