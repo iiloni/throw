@@ -5,8 +5,8 @@ import {
   type ReactionGroup,
 } from '@throw/shared';
 import { SmilePlus } from 'lucide-react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { type ReactNode, type RefObject, useMemo } from 'react';
+import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react';
+import { type ReactNode, type RefObject, useMemo, useState } from 'react';
 import { Hint } from '@/components/Hint/Hint';
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
 import { useBackHandler } from '@/lib/backButton';
@@ -58,20 +58,43 @@ const resting =
   'bg-foreground/[0.04] text-muted-foreground ring-foreground/[0.08] hover:bg-foreground/[0.07] hover:text-foreground';
 const active = 'bg-brand/12 text-brand-link ring-brand/35 hover:bg-brand/18';
 
-/** One emoji with its count: pressed while the person has reacted with it, and a tap toggles. */
-function ReactionPill({ commentId, group }: { commentId: string; group: ReactionGroup }) {
+/**
+ * One item of the row. It pops in, shrinks away when it goes (popped out of the flow, so the
+ * items after it slide into its place at once), and slides when one before it comes or goes.
+ * A leaving item is inert, so a second tap cannot land on it.
+ */
+function RowItem({ children }: { children: ReactNode }) {
   const reducedMotion = useReducedMotion();
-  const count = group.reactions.length;
-  const reactors = reactorsOf(group);
+  const present = useIsPresent();
   return (
     <motion.span
       layout={reducedMotion ? false : 'position'}
+      inert={!present}
       initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.6 }}
       animate={{ opacity: 1, scale: 1 }}
-      exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.6 }}
-      transition={reducedMotion ? curves.fade : springs.bouncy}
+      exit={
+        reducedMotion
+          ? { opacity: 0, transition: curves.fade }
+          : {
+              opacity: 0,
+              scale: 0.6,
+              transition: { default: springs.snappy, opacity: curves.fade },
+            }
+      }
+      transition={reducedMotion ? curves.fade : { default: springs.bouncy, layout: springs.smooth }}
       className="inline-flex"
     >
+      {children}
+    </motion.span>
+  );
+}
+
+/** One emoji with its count: pressed while the person has reacted with it, and a tap toggles. */
+function ReactionPill({ commentId, group }: { commentId: string; group: ReactionGroup }) {
+  const count = group.reactions.length;
+  const reactors = reactorsOf(group);
+  return (
+    <RowItem>
       <Hint label={`Reacted with ${group.emoji}: ${reactors.join(', ')}`} describe>
         <button
           type="button"
@@ -88,7 +111,7 @@ function ReactionPill({ commentId, group }: { commentId: string; group: Reaction
           </span>
         </button>
       </Hint>
-    </motion.span>
+    </RowItem>
   );
 }
 
@@ -200,37 +223,61 @@ export function CommentReactions({
   returnFocus: RefObject<HTMLElement | null>;
 }) {
   const groups = useMemo(() => groupReactions(reactions, signedInUserId), [reactions]);
-  let row: ReactNode = null;
-  if (groups.length > 0)
-    row = (
-      <div className="flex flex-wrap items-center gap-1 pt-2">
+  const reducedMotion = useReducedMotion();
+  const shown = groups.length > 0;
+  // Clipped only while its height changes, so a pill popping in is never cut off at rest.
+  const [moving, setMoving] = useState(false);
+  // The row stays mounted with no reactions, folded to nothing, so the card's height springs
+  // as the first reaction arrives and the last one goes rather than jumping.
+  const row = (
+    <motion.div
+      initial={false}
+      animate={{ height: shown ? 'auto' : 0 }}
+      transition={
+        reducedMotion
+          ? { duration: 0 }
+          : shown
+            ? { height: springs.pane }
+            : // The last pill starts shrinking before its room folds.
+              { height: { ...curves.fold, delay: 0.1 } }
+      }
+      onAnimationStart={() => setMoving(true)}
+      onAnimationComplete={() => setMoving(false)}
+      style={{ overflow: moving || !shown ? 'clip' : undefined }}
+    >
+      <div className="relative flex flex-wrap items-center gap-1 pt-2">
         <AnimatePresence initial={false} mode="popLayout">
           {groups.map((group) => (
             <ReactionPill key={group.emoji} commentId={commentId} group={group} />
           ))}
+          {shown && (
+            <RowItem key="add">
+              <Hint label="Add reaction">
+                <button
+                  type="button"
+                  aria-label="Add reaction"
+                  aria-expanded={picking}
+                  data-reaction-trigger=""
+                  className={cn(pill, resting, 'px-1.5 pointer-coarse:px-2 [&_svg]:size-3.5')}
+                  onClick={(event) => {
+                    returnFocus.current = event.currentTarget;
+                    onPicking(!picking);
+                  }}
+                >
+                  <SmilePlus aria-hidden />
+                </button>
+              </Hint>
+            </RowItem>
+          )}
         </AnimatePresence>
-        <Hint label="Add reaction">
-          <button
-            type="button"
-            aria-label="Add reaction"
-            aria-expanded={picking}
-            data-reaction-trigger=""
-            className={cn(pill, resting, 'px-1.5 pointer-coarse:px-2 [&_svg]:size-3.5')}
-            onClick={(event) => {
-              returnFocus.current = event.currentTarget;
-              onPicking(!picking);
-            }}
-          >
-            <SmilePlus aria-hidden />
-          </button>
-        </Hint>
       </div>
-    );
+    </motion.div>
+  );
   if (!desktop) return row;
   return (
     <Popover open={picking} onOpenChange={onPicking}>
       <PopoverAnchor asChild>
-        <div>{row ?? <div aria-hidden className="h-1" />}</div>
+        <div>{row}</div>
       </PopoverAnchor>
       <PopoverContent
         align="start"

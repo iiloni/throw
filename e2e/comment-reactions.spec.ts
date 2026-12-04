@@ -149,3 +149,107 @@ test('people and agents react to a comment, and a tap toggles the person’s own
   await expect(party).toBeVisible();
   await agent.close();
 });
+
+type Frame = { card: number; eyes: number | null; add: number | null };
+
+/** The card's height and where its Eyes pill and Add reaction button sit, every painted frame. */
+async function sampleFrames(page: Page, act: () => Promise<void>) {
+  await page.evaluate(() => {
+    const frames: Frame[] = [];
+    const store = window as unknown as { frames: Frame[]; sampling: number };
+    store.frames = frames;
+    const left = (card: Element, selector: string) =>
+      card.querySelector(selector)?.getBoundingClientRect().left ?? null;
+    const tick = () => {
+      const card = document.querySelector('article[aria-label="You commented"]');
+      if (card)
+        frames.push({
+          card: card.getBoundingClientRect().height,
+          eyes: left(card, 'button[aria-label^="Eyes,"]'),
+          add: left(card, 'div > span > button[aria-label="Add reaction"]'),
+        });
+      store.sampling = requestAnimationFrame(tick);
+    };
+    tick();
+  });
+  await act();
+  return page.evaluate(() => {
+    const store = window as unknown as { frames: Frame[]; sampling: number };
+    cancelAnimationFrame(store.sampling);
+    return store.frames;
+  });
+}
+
+/** Whether `values` pass through the ground between their first and last, one way only. */
+function glides(values: number[]) {
+  const from = values[0]!;
+  const to = values.at(-1)!;
+  const between = values.some((v) => Math.min(from, to) + 2 < v && v < Math.max(from, to) - 2);
+  const oneWay = values.every(
+    (v, i) => i === 0 || (to > from ? v >= values[i - 1]! - 0.5 : v <= values[i - 1]! + 0.5),
+  );
+  return { moved: Math.abs(to - from), between, oneWay };
+}
+
+test('removing a reaction slides the rest into place, and the last one folds its row', async ({
+  page,
+}) => {
+  const f = await fixture(page);
+  for (const emoji of ['👍', '👀'])
+    expect(
+      (
+        await page.request.post('/api/comment-reactions', {
+          headers: f.headers,
+          data: { id: randomUUID(), commentId: f.commentId, emoji },
+        })
+      ).status(),
+    ).toBe(201);
+  await page.goto(`/w/${f.workspaceId}/p/${f.projectId}?view=board&task=${f.taskId}`);
+  const card = page.getByRole('article', { name: 'You commented' });
+  const thumbs = card.getByRole('button', { name: 'Thumbs up, 1 reaction' });
+  const eyes = card.getByRole('button', { name: 'Eyes, 1 reaction' });
+  await expect(eyes).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  await card.scrollIntoViewIfNeeded();
+  // Let the pane and the comment finish arriving.
+  await expect
+    .poll(async () => {
+      const before = await card.boundingBox();
+      await page.waitForTimeout(150);
+      return JSON.stringify(before) === JSON.stringify(await card.boundingBox());
+    })
+    .toBe(true);
+
+  const sliding = await sampleFrames(page, async () => {
+    await thumbs.click();
+    await expect(thumbs).toHaveCount(0);
+    await page.waitForTimeout(300);
+  });
+  // Eyes and the Add button slide left into the gap, and the card keeps its height.
+  for (const key of ['eyes', 'add'] as const) {
+    const slide = glides(sliding.map((frame) => frame[key]!));
+    expect(slide.moved, key).toBeGreaterThan(20);
+    expect(slide.between, key).toBe(true);
+    expect(slide.oneWay, key).toBe(true);
+  }
+  expect(
+    Math.max(...sliding.map((f) => f.card)) - Math.min(...sliding.map((f) => f.card)),
+  ).toBeLessThan(1);
+
+  const folding = await sampleFrames(page, async () => {
+    await eyes.click();
+    await expect(eyes).toHaveCount(0);
+    // The row's own button goes with it; the header's stands in once there are none.
+    await expect(card.getByRole('button', { name: 'Add reaction' })).toHaveCount(1);
+    await page.waitForTimeout(300);
+  });
+  // The card gives up the row's room over several frames, never growing back.
+  const fold = glides(folding.map((frame) => frame.card));
+  expect(fold.moved).toBeGreaterThan(24);
+  expect(fold.between).toBe(true);
+  expect(fold.oneWay).toBe(true);
+  expect(
+    folding.filter(
+      (frame) => frame.card < folding[0]!.card - 2 && frame.card > folding.at(-1)!.card + 2,
+    ).length,
+  ).toBeGreaterThan(2);
+});
