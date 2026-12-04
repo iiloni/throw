@@ -264,7 +264,9 @@ describe.skipIf(!testPostgres)('webhook quiet mode against Postgres', { timeout:
     await toggle(false);
     const rows = new Map((await deliveries(hook)).map((row) => [row.id as string, row]));
     expect(rows.get(waiting!.id as string)!.due).toBeLessThanOrEqual(0);
-    expect(rows.get(retry)!.due).toBe(40);
+    // Its own schedule, give or take how long the toggle took.
+    expect(rows.get(retry)!.due).toBeGreaterThan(30);
+    expect(rows.get(retry)!.due).toBeLessThanOrEqual(40);
     expect(await claimed()).toEqual([waiting!.id]);
     // Turning it off when it is already off changes nothing.
     expect((await toggle(false)).status).toBe(200);

@@ -17,6 +17,10 @@ type Entry =
 
 const entries = createStore<ReadonlyMap<string, Entry>>(new Map());
 const loading = new Map<string, Promise<void>>();
+/** Workspaces asked about again while a read was on its way, whose answer may predate the ask. */
+const askAgain = new Set<string>();
+/** Bumped by every toggle, so a read sent before one never replaces what it set. */
+const generations = new Map<string, number>();
 const channel =
   typeof BroadcastChannel === 'function' ? new BroadcastChannel('throw-webhook-quiet-mode') : null;
 
@@ -26,15 +30,20 @@ function put(workspaceId: string, entry: Entry) {
   entries.set(next);
 }
 
-function load(workspaceId: string) {
+function load(workspaceId: string): Promise<void> {
   const running = loading.get(workspaceId);
-  if (running) return running;
+  if (running) {
+    askAgain.add(workspaceId);
+    return running;
+  }
+  const generation = generations.get(workspaceId) ?? 0;
   const request = api
     .webhookQuietMode(workspaceId, AbortSignal.timeout(10_000))
     .then(
       (mode) => {
         const current = entries.get().get(workspaceId);
-        // A toggle on its way answers for itself.
+        // A toggle since this read was sent answers for itself.
+        if ((generations.get(workspaceId) ?? 0) !== generation) return;
         if (current?.status === 'ready' && current.saving) return;
         put(workspaceId, { status: 'ready', mode, saving: false });
       },
@@ -44,7 +53,10 @@ function load(workspaceId: string) {
           put(workspaceId, { status: 'unavailable' });
       },
     )
-    .finally(() => loading.delete(workspaceId));
+    .finally(() => {
+      loading.delete(workspaceId);
+      if (askAgain.delete(workspaceId)) void load(workspaceId);
+    });
   loading.set(workspaceId, request);
   return request;
 }
@@ -65,6 +77,7 @@ async function toggle(workspaceId: string) {
   const current = entries.get().get(workspaceId);
   if (current?.status !== 'ready' || current.saving) return;
   const quiet = !current.mode.quiet;
+  generations.set(workspaceId, (generations.get(workspaceId) ?? 0) + 1);
   put(workspaceId, {
     status: 'ready',
     mode: { ...current.mode, quiet, since: quiet ? new Date().toISOString() : null },
@@ -81,12 +94,16 @@ async function toggle(workspaceId: string) {
         ? 'Quiet mode could not be turned on. Webhooks still send.'
         : 'Quiet mode could not be turned off. Webhooks stay paused.',
     );
+    // The request may have reached the server before it failed: show what the server has.
+    void load(workspaceId);
   }
 }
 
 /**
- * The workspace's quiet mode, or null when the toggle has nothing to offer: no workspace, an
- * older server, no answer yet, offline, or no webhook turned on and quiet mode already off.
+ * The workspace's quiet mode, or null when there is nothing to show: no workspace, an older
+ * server, no answer yet, or quiet mode off with no webhook turned on or no connection. Quiet
+ * mode left on stays shown, as a reminder, even offline; `usable` says whether it can be
+ * turned off now.
  */
 export function useWebhookQuietMode(workspaceId: string | undefined) {
   const all = entries.use();
@@ -110,22 +127,25 @@ export function useWebhookQuietMode(workspaceId: string | undefined) {
     if (workspaceId && !offline) void load(workspaceId);
   }, [workspaceId, offline]);
 
+  const usable = !offline && !signedOut;
   const onToggle = useCallback(() => {
-    if (workspaceId) void toggle(workspaceId);
-  }, [workspaceId]);
+    if (workspaceId && usable) void toggle(workspaceId);
+  }, [workspaceId, usable]);
 
   const entry = workspaceId ? all.get(workspaceId) : undefined;
-  if (!entry || entry.status !== 'ready' || offline || signedOut) return null;
+  if (!entry || entry.status !== 'ready') return null;
   // Quiet mode left on stays offered after its last webhook is turned off, so it can end.
-  if (!entry.mode.quiet && entry.mode.enabledWebhooks === 0) return null;
-  return { quiet: entry.mode.quiet, saving: entry.saving, toggle: onToggle };
+  if (!entry.mode.quiet && (!usable || entry.mode.enabledWebhooks === 0)) return null;
+  return { quiet: entry.mode.quiet, saving: entry.saving, usable, toggle: onToggle };
 }
 
 /** What the toggle says it does, beside its label. */
-export const quietModeHint = (quiet: boolean) =>
-  quiet
-    ? 'Quiet mode on: webhooks are paused. Turn it off to send what changed.'
-    : 'Quiet mode off: pause webhooks while you make changes.';
+export const quietModeHint = (quiet: boolean, usable = true) =>
+  !usable
+    ? 'Quiet mode on: webhooks are paused. Reconnect to turn it off.'
+    : quiet
+      ? 'Quiet mode on: webhooks are paused. Turn it off to send what changed.'
+      : 'Quiet mode off: pause webhooks while you make changes.';
 
 /** Read with the phone's title while its mark shows. */
 export const QUIET_MODE_DESCRIPTION = 'Quiet mode is on: webhooks are paused.';
@@ -134,4 +154,6 @@ export const QUIET_MODE_DESCRIPTION = 'Quiet mode is on: webhooks are paused.';
 export function resetWebhookQuietMode() {
   entries.set(new Map());
   loading.clear();
+  askAgain.clear();
+  generations.clear();
 }

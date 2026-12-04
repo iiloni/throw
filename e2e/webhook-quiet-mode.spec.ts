@@ -11,9 +11,8 @@ import { startReceiver } from './webhook-helpers';
 
 type Account = Awaited<ReturnType<typeof createAccount>>;
 
-async function setUp(page: Page) {
-  const account = await signUp(page);
-  const { request } = page;
+/** An account's workspace, with one project of starter statuses. */
+async function workspaceWithProject(request: APIRequestContext, account: Account) {
   const inventory = await request.get('/api/webhooks', { headers: account.headers });
   const workspaceId = webhooksResponseSchema.parse(await inventory.json()).workspaces[0]!.id;
   const statuses = STARTER_STATUSES.map((status) => ({
@@ -38,7 +37,13 @@ async function setUp(page: Page) {
   });
   expect(created.status()).toBe(201);
   const statusId = statuses.find((status) => status.category === 'backlog')!.id;
-  return { account, request, workspaceId, projectId, statusId };
+  return { workspaceId, projectId, statusId };
+}
+
+async function setUp(page: Page) {
+  const account = await signUp(page);
+  const { request } = page;
+  return { account, request, ...(await workspaceWithProject(request, account)) };
 }
 
 async function createTask(
@@ -96,7 +101,31 @@ test('quiet mode holds webhooks, folds the batch and sends its net effect when t
   test.setTimeout(90_000);
   const { account, request, workspaceId, projectId, statusId } = await setUp(page);
   const receiver = await startReceiver();
+  // Another account's webhook, which quiet mode leaves alone. Once its notice of a change made
+  // after the batch arrives, the worker has had its chance at everything due before it.
+  const bystander = await createAccount(request);
+  const elsewhere = await workspaceWithProject(request, bystander);
+  const sentinel = async () => {
+    const id = await createTask(
+      request,
+      bystander,
+      elsewhere.projectId,
+      elsewhere.statusId,
+      'Sentinel',
+    );
+    await receiver.next(({ payload }) => payload.taskId === id);
+  };
+  const about = (taskId: string) =>
+    receiver.received.filter(({ payload }) => payload.taskId === taskId);
   try {
+    expect(
+      (
+        await request.post('/api/webhooks', {
+          headers: bystander.headers,
+          data: { workspaceId: elsewhere.workspaceId, name: 'Bystander', url: receiver.url() },
+        })
+      ).status(),
+    ).toBe(201);
     // Nothing to pause yet: the toggle is not offered.
     const answered = page.waitForResponse((response) =>
       response.url().includes('/api/webhooks/quiet-mode'),
@@ -144,8 +173,9 @@ test('quiet mode holds webhooks, folds the batch and sends its net effect when t
     await changeTask(request, account, touched, { priority: { before: 2, after: 3 } });
     // A blank `+` stays held, before and after quiet mode.
     const blank = await createTask(request, account, projectId, statusId, 'New task');
-    await page.waitForTimeout(3_000);
-    expect(receiver.received, 'sent while quiet mode was on').toEqual([]);
+    await sentinel();
+    for (const id of [named, touched, blank])
+      expect(about(id), 'sent while quiet mode was on').toEqual([]);
 
     if (isMobile) {
       // The title keeps the reminder once the switcher is closed.
@@ -162,9 +192,10 @@ test('quiet mode holds webhooks, folds the batch and sends its net effect when t
     const other = await receiver.next(({ payload }) => payload.taskId === touched);
     expect(other.payload.event).toBe('task.created');
     // One notice per task: the batch folded, and the blank task says nothing yet.
-    await page.waitForTimeout(1_500);
-    expect(receiver.received).toHaveLength(2);
-    expect(receiver.received.some(({ payload }) => payload.taskId === blank)).toBe(false);
+    await sentinel();
+    expect(about(named)).toHaveLength(1);
+    expect(about(touched)).toHaveLength(1);
+    expect(about(blank)).toEqual([]);
   } finally {
     await receiver.close();
   }

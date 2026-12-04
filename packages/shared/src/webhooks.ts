@@ -136,8 +136,9 @@ export const webhookTestResponseSchema = z.object({
 
 /**
  * Quiet mode (ADR 0015): a user pauses their webhooks in a workspace while making a batch of
- * changes. Nothing is sent meanwhile and changes fold to their net effect; turning it off
- * sends what is left at once. An older server answers 404 and the app offers no toggle.
+ * changes. Changes fold to their net effect and nothing is sent meanwhile, apart from
+ * Settings' `webhook.test`, which is always sent at once; turning it off sends what has a net
+ * change at once. An older server answers 404 and the app offers no toggle.
  */
 export const webhookQuietModeQuerySchema = z.object({ workspaceId: z.uuid() });
 

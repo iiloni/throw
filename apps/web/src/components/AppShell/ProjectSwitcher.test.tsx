@@ -71,9 +71,12 @@ vi.mock('@/lib/updateReady', async (actual) => ({
 }));
 
 const quiet = vi.hoisted(() => ({
-  mode: null as null | { quiet: boolean; saving: boolean; toggle: () => void },
+  mode: null as null | { quiet: boolean; saving: boolean; usable: boolean; toggle: () => void },
 }));
-vi.mock('@/lib/webhookQuietMode', () => ({ useWebhookQuietMode: () => quiet.mode }));
+vi.mock('@/lib/webhookQuietMode', async (actual) => ({
+  ...(await actual<typeof import('@/lib/webhookQuietMode')>()),
+  useWebhookQuietMode: () => quiet.mode,
+}));
 
 import { ProjectSwitcher } from './ProjectSwitcher';
 
@@ -125,23 +128,37 @@ describe('project switcher', () => {
 
   it('toggles quiet mode, and shows while webhooks are paused', () => {
     const toggle = vi.fn();
-    quiet.mode = { quiet: false, saving: false, toggle };
+    quiet.mode = { quiet: false, saving: false, usable: true, toggle };
     const { onClose } = setup();
     const control = screen.getByRole('switch', { name: 'Quiet mode' });
     expect(control).toHaveAttribute('aria-checked', 'false');
-    expect(screen.getByText('Webhooks sending')).toBeInTheDocument();
-    fireEvent.click(control);
+    // The whole row is the switch, label included.
+    fireEvent.click(screen.getByText('Webhooks sending'));
     expect(toggle).toHaveBeenCalledOnce();
     // It stays open, so the change shows where it was made.
     expect(onClose).not.toHaveBeenCalled();
     cleanup();
-    quiet.mode = { quiet: true, saving: false, toggle };
+    quiet.mode = { quiet: true, saving: false, usable: true, toggle };
     setup();
     expect(screen.getByRole('switch', { name: 'Quiet mode' })).toHaveAttribute(
       'aria-checked',
       'true',
     );
     expect(screen.getByText('Webhooks paused')).toBeInTheDocument();
+  });
+
+  it('keeps quiet mode in view offline, without letting it change', () => {
+    const toggle = vi.fn();
+    quiet.mode = { quiet: true, saving: false, usable: false, toggle };
+    setup();
+    const control = screen.getByRole('switch', { name: 'Quiet mode' });
+    expect(control).toBeDisabled();
+    expect(control).toHaveAttribute(
+      'aria-description',
+      'Quiet mode on: webhooks are paused. Reconnect to turn it off.',
+    );
+    fireEvent.click(control);
+    expect(toggle).not.toHaveBeenCalled();
   });
 
   it('marks Settings while an update is waiting', () => {

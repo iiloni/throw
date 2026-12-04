@@ -57,14 +57,49 @@ describe('useWebhookQuietMode', () => {
     expect((await shown(mode(true, 0))).result.current).toMatchObject({ quiet: true });
   });
 
-  it('hides it from an older server, and offline', async () => {
+  it('hides it from an older server, and offline while it is off', async () => {
     expect((await shown(new ApiError(404, 'Not found'))).result.current).toBeNull();
     resetWebhookQuietMode();
-    const { result } = await shown(mode(true));
+    const { result } = await shown(mode(false));
     act(() => updateSyncStatus({ offline: true }));
     expect(result.current).toBeNull();
     act(() => updateSyncStatus({ offline: false }));
+    expect(result.current).toMatchObject({ quiet: false, usable: true });
+  });
+
+  it('keeps quiet mode shown offline as a reminder, without letting it change', async () => {
+    const { result } = await shown(mode(true));
+    act(() => updateSyncStatus({ offline: true }));
+    expect(result.current).toMatchObject({ quiet: true, usable: false });
+    act(() => result.current!.toggle());
+    expect(server.set).not.toHaveBeenCalled();
+  });
+
+  it('never lets a read sent before a toggle replace what the toggle set', async () => {
+    const { result } = await shown(mode(false));
+    let stale: (value: WebhookQuietMode) => void = () => {};
+    server.read.mockReturnValueOnce(new Promise((resolve) => (stale = resolve)));
+    act(() => refreshWebhookQuietMode(workspaceId));
+    server.set.mockResolvedValue(mode(true));
+    await act(async () => result.current!.toggle());
+    expect(result.current).toMatchObject({ quiet: true, saving: false });
+    server.read.mockResolvedValue(mode(true));
+    await act(async () => stale(mode(false)));
     expect(result.current).toMatchObject({ quiet: true });
+  });
+
+  it('asks once more when asked while a read is on its way', async () => {
+    const { result } = await shown(mode(false, 1));
+    let first: (value: WebhookQuietMode) => void = () => {};
+    server.read.mockReturnValueOnce(new Promise((resolve) => (first = resolve)));
+    server.read.mockResolvedValue(mode(false, 0));
+    act(() => refreshWebhookQuietMode(workspaceId));
+    const calls = server.read.mock.calls.length;
+    // A webhook turned off while that read was out: its answer may predate the change.
+    act(() => refreshWebhookQuietMode(workspaceId));
+    await act(async () => first(mode(false, 1)));
+    await waitFor(() => expect(server.read.mock.calls.length).toBe(calls + 1));
+    await waitFor(() => expect(result.current).toBeNull());
   });
 
   it('turns quiet mode on at once and keeps what the server answers', async () => {
@@ -89,6 +124,15 @@ describe('useWebhookQuietMode', () => {
     expect(toast.error).toHaveBeenCalledWith(
       'Quiet mode could not be turned off. Webhooks stay paused.',
     );
+  });
+
+  it('shows what the server has after a toggle whose answer was lost', async () => {
+    const { result } = await shown(mode(false));
+    // The server took it, but the answer never arrived.
+    server.set.mockRejectedValue(new TypeError('Failed to fetch'));
+    server.read.mockResolvedValue(mode(true));
+    await act(async () => result.current!.toggle());
+    await waitFor(() => expect(result.current).toMatchObject({ quiet: true, saving: false }));
   });
 
   it('asks again when webhooks change', async () => {

@@ -191,11 +191,15 @@ off: the rail's toggle on a desktop, a switch in the phone's project switcher.
   that queues for a paused webhook takes it too and reads quiet mode again under it, as it
   does windows. A write to a webhook without a window takes no lock unless it read quiet mode
   as on, so one racing the toggle may queue its change unfolded; the worker still holds it,
-  because it checks quiet mode as it claims. Nothing is claimed once the toggle commits.
+  because it checks quiet mode as it claims. The worker does not take the lock: a claim
+  already running when the toggle commits may still send what it picked up, as a send already
+  under way would. Every claim that starts after the toggle commits sees it.
 - **Shown when usable.** The app offers the toggle while the user has a webhook turned on in
-  the workspace, or while quiet mode is on (so it can always be ended), and hides it offline
-  and from an older server. While it is on, the rail's row is amber and says On, and the
-  phone's title carries a mark, so it is not left on by mistake. `webhook.test` is still sent
+  the workspace, or while quiet mode is on (so it can always be ended), and hides it from an
+  older server. Offline it hides the toggle while quiet mode is off; while it is on, the
+  toggle stays as a reminder that cannot be changed until the app reconnects. While it is
+  on, the rail's row is amber and says On, and the phone's title carries a mark, so it is not
+  left on by mistake. `webhook.test` is still sent
   at once.
 
 ### Delivery
@@ -281,6 +285,10 @@ server would refuse it. A webhook from an older server reads as 0.
   edited continuously, on any task, is announced once all editing pauses, and so is a
   description typed for a long time before it is saved. The change feed
   has every change meanwhile.
+- While quiet mode is on, every announced write that its webhooks follow takes the
+  workspace's webhook lock and folds, as quiet windows do, including writes for webhooks with
+  no window; each claim also checks the paused webhooks. Turning quiet mode off takes the lock
+  once and updates every waiting delivery of those webhooks.
 - Quiet mode has no time limit: deliveries wait as long as it is on (folded, so one per task
   or project). Held deliveries are still cleared after a day; pending ones are not.
 - The worker runs in the single supported server process. Multiple instances would share

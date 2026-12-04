@@ -82,7 +82,8 @@ integrations.
   sends a small signed notice and the agent reads the change from the MCP feed. A user
   creates them in Settings; they run no rules and change nothing in Throw. Quiet mode, a
   toggle in the rail (the project switcher on a phone), pauses a user's webhooks in a
-  workspace during a batch of changes and sends their net effect when turned off.
+  workspace during a batch of changes. Turning it off sends what has a net change; held
+  notices, such as a blank new task or an edit made and undone, stay held.
 - An opt-in GitHub connection per project, in project settings: GitHub sends the project's
   repository events as signed webhooks. Task keys in pull requests and issues link them to
   tasks. Devices sync link metadata, review decisions and check counts for offline use.
