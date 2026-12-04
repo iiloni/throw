@@ -10,6 +10,7 @@ import {
   oauthTickets,
   session,
   webhookDeliveries,
+  webhookQuietModes,
   webhooks,
 } from '../db/schema';
 import { SHAPES } from '../routes/shapes';
@@ -25,6 +26,7 @@ const serverOnly = [
   mcpStructureOperations,
   webhooks,
   webhookDeliveries,
+  webhookQuietModes,
   githubConnections,
   githubDeliveries,
 ].map((table) => getTableName(table));

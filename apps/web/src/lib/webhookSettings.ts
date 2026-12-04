@@ -2,6 +2,7 @@ import type { Webhook, WebhooksResponse } from '@throw/shared';
 import { createContext, useEffect, useState } from 'react';
 import { z } from 'zod';
 import { ApiError, api } from './api';
+import { refreshWebhookQuietMode } from './webhookQuietMode';
 
 type State =
   | { status: 'loading' | 'unavailable' | 'error' }
@@ -32,7 +33,9 @@ export function useWebhookSettings() {
     return () => abort.abort();
   }, [state.status]);
 
-  const change = (update: (webhooks: Webhook[]) => Webhook[]) =>
+  const change = (update: (webhooks: Webhook[]) => Webhook[]) => {
+    // The rail offers quiet mode only while a webhook is on.
+    refreshWebhookQuietMode();
     setState((current) =>
       current.status === 'ready'
         ? {
@@ -41,6 +44,7 @@ export function useWebhookSettings() {
           }
         : current,
     );
+  };
 
   return {
     state,

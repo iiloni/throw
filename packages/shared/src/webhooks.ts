@@ -135,6 +135,27 @@ export const webhookTestResponseSchema = z.object({
 });
 
 /**
+ * Quiet mode (ADR 0015): a user pauses their webhooks in a workspace while making a batch of
+ * changes. Nothing is sent meanwhile and changes fold to their net effect; turning it off
+ * sends what is left at once. An older server answers 404 and the app offers no toggle.
+ */
+export const webhookQuietModeQuerySchema = z.object({ workspaceId: z.uuid() });
+
+export const setWebhookQuietModeSchema = z.strictObject({
+  workspaceId: z.uuid(),
+  quiet: z.boolean(),
+});
+
+export const webhookQuietModeSchema = z.object({
+  workspaceId: z.uuid(),
+  quiet: z.boolean(),
+  /** When quiet mode was turned on. */
+  since: timestampSchema.nullable(),
+  /** The user's webhooks in the workspace that are turned on. */
+  enabledWebhooks: z.number().int().min(0),
+});
+
+/**
  * The delivered body. It names what changed and leaves the content to MCP `list_changes`,
  * which a receiver calls with its saved cursor.
  */
@@ -167,3 +188,5 @@ export type Webhook = z.infer<typeof webhookSchema>;
 export type WebhooksResponse = z.infer<typeof webhooksResponseSchema>;
 export type WebhookPayload = z.infer<typeof webhookPayloadSchema>;
 export type WebhookTestResponse = z.infer<typeof webhookTestResponseSchema>;
+export type WebhookQuietMode = z.infer<typeof webhookQuietModeSchema>;
+export type SetWebhookQuietMode = z.infer<typeof setWebhookQuietModeSchema>;

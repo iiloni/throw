@@ -9,6 +9,8 @@ import {
   Plus,
   Search,
   Settings,
+  Webhook,
+  WebhookOff,
 } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
 import { DropdownMenu } from 'radix-ui';
@@ -80,6 +82,7 @@ import { UPDATE_READY_DESCRIPTION, useUpdateReady } from '@/lib/updateReady';
 import { watchUpdates } from '@/lib/updates';
 import { holdUpdateReload } from '@/lib/useUpdateReloadBlocked';
 import { cn } from '@/lib/utils';
+import { quietModeHint, useWebhookQuietMode } from '@/lib/webhookQuietMode';
 
 const railSchema = z.boolean().nullable();
 const paramsSchema = z.object({
@@ -182,6 +185,7 @@ export function AppShell() {
   const searchFilterCount = boardSearch ? activeFilterCount(boardState) : 0;
   const searchFiltered = searchFilterCount > 0;
   const updateReady = useUpdateReady();
+  const quietMode = useWebhookQuietMode(workspace?.id);
   const searchHint = searchFiltered
     ? `Search (${searchFilterCount} ${searchFilterCount === 1 ? 'active filter' : 'active filters'})`
     : undefined;
@@ -543,6 +547,30 @@ export function AppShell() {
                   </div>
                 )}
 
+                {quietMode && (
+                  <RailButton
+                    label="Quiet mode"
+                    hintLabel={quietModeHint(quietMode.quiet)}
+                    expanded={expanded}
+                    pressed={quietMode.quiet}
+                    active={quietMode.quiet}
+                    tint={quietMode.quiet ? 'amber' : undefined}
+                    badge={
+                      quietMode.quiet ? (
+                        <span className="mr-1.5 ml-auto shrink-0 font-medium text-tint-accent text-xs">
+                          On
+                        </span>
+                      ) : undefined
+                    }
+                    onClick={quietMode.toggle}
+                  >
+                    {quietMode.quiet ? (
+                      <WebhookOff aria-hidden className="size-5 text-tint-accent" />
+                    ) : (
+                      <Webhook aria-hidden className="size-5" />
+                    )}
+                  </RailButton>
+                )}
                 <AccountSwitcher expanded={expanded} />
                 <SettingsContextMenu>
                   <RailButton

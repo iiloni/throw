@@ -1,8 +1,11 @@
 import { zValidator } from '@hono/zod-validator';
 import {
   createWebhookSchema,
+  setWebhookQuietModeSchema,
   updateWebhookSchema,
   type Webhook,
+  webhookQuietModeQuerySchema,
+  webhookQuietModeSchema,
   webhookResponseSchema,
   webhookSecretResponseSchema,
   webhooksResponseSchema,
@@ -20,6 +23,7 @@ import { isMember, memberWorkspaces } from '../lib/workspaces';
 import { webhookPolicy, webhookSecretKey } from '../webhooks/config';
 import { buildPayload, shortenWaiting } from '../webhooks/enqueue';
 import { checkWebhookUrl } from '../webhooks/policy';
+import { quietModeState, setQuietMode } from '../webhooks/quietMode';
 import { sendWebhook } from '../webhooks/send';
 import { decryptSecret, encryptSecret, newWebhookSecret } from '../webhooks/signing';
 import { recordOutcome } from '../webhooks/worker';
@@ -122,6 +126,33 @@ export const webhookRoutes = new Hono<AppEnv>()
         })),
       }),
     );
+  })
+  /** The user's quiet mode in a workspace (ADR 0015). Someone outside it gets 404. */
+  .get('/quiet-mode', zValidator('query', webhookQuietModeQuerySchema), async (c) => {
+    const userId = c.get('user')!.id;
+    const { workspaceId } = c.req.valid('query');
+    if (!(await isMember(db, userId, workspaceId)))
+      return c.json({ error: 'Workspace not found' }, 404);
+    return c.json(webhookQuietModeSchema.parse(await quietModeState(db, { userId, workspaceId })));
+  })
+  /** Pauses the user's webhooks in a workspace, or ends the pause and sends what waited. */
+  .put('/quiet-mode', zValidator('json', setWebhookQuietModeSchema), async (c) => {
+    const userId = c.get('user')!.id;
+    const { workspaceId, quiet } = c.req.valid('json');
+    const state = await db.transaction(async (tx) => {
+      const [workspace] = await tx
+        .select({ id: workspaces.id })
+        .from(workspaces)
+        .where(
+          and(eq(workspaces.id, workspaceId), inArray(workspaces.id, memberWorkspaces(tx, userId))),
+        )
+        .for('key share');
+      if (!workspace) return null;
+      await setQuietMode(tx, { userId, workspaceId }, quiet);
+      return quietModeState(tx, { userId, workspaceId });
+    });
+    if (!state) return c.json({ error: 'Workspace not found' }, 404);
+    return c.json(webhookQuietModeSchema.parse(state));
   })
   .post('/', zValidator('json', createWebhookSchema), async (c) => {
     const userId = c.get('user')!.id;

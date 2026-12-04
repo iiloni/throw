@@ -13,6 +13,7 @@ import type {
   CreateWorkspace,
   OauthApproval,
   ReleasesResponse,
+  SetWebhookQuietMode,
   TagWriteResponse,
   TxidResponse,
   UpdateComment,
@@ -40,6 +41,7 @@ import {
   oauthGrantsSchema,
   releaseBindingResponseSchema,
   txidResponseSchema,
+  webhookQuietModeSchema,
   webhookResponseSchema,
   webhookSecretResponseSchema,
   webhooksResponseSchema,
@@ -176,6 +178,18 @@ export const api = {
       method: 'DELETE',
       signal: AbortSignal.timeout(20_000),
     }),
+  /** Quiet mode for the user's webhooks in a workspace (ADR 0015). An older server answers 404. */
+  webhookQuietMode: (workspaceId: string, signal?: AbortSignal) =>
+    request<unknown>(`/webhooks/quiet-mode?workspaceId=${encodeURIComponent(workspaceId)}`, {
+      cache: 'no-store',
+      signal,
+    }).then(webhookQuietModeSchema.parse),
+  setWebhookQuietMode: (body: SetWebhookQuietMode) =>
+    request<unknown>('/webhooks/quiet-mode', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    }).then(webhookQuietModeSchema.parse),
   webhooks: (signal?: AbortSignal) =>
     request<unknown>('/webhooks', { cache: 'no-store', signal }).then(webhooksResponseSchema.parse),
   createWebhook: (body: CreateWebhook) =>

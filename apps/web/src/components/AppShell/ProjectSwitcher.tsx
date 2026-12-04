@@ -13,6 +13,8 @@ import {
   Settings,
   SlidersHorizontal,
   Trash2,
+  Webhook,
+  WebhookOff,
 } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -22,12 +24,14 @@ import { AccountSwipeButton } from '@/components/AccountSwitcher/AccountSwipeBut
 import { useDeviceAccounts } from '@/components/AccountSwitcher/deviceAccounts';
 import { AnimatedHeight } from '@/components/AnimatedHeight/AnimatedHeight';
 import { useShell } from '@/components/AppShell/shell';
+import { Switch } from '@/components/Board/BoardSettingsPanel';
 import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurface';
 import { ProjectIcon } from '@/components/ProjectIcon/ProjectIcon';
 import { UpdateDot } from '@/components/UpdateDot/UpdateDot';
 import { springs } from '@/lib/motion';
 import { UPDATE_READY_DESCRIPTION, useUpdateReady } from '@/lib/updateReady';
 import { cn } from '@/lib/utils';
+import { useWebhookQuietMode } from '@/lib/webhookQuietMode';
 
 type View = 'projects' | 'workspaces' | 'accounts';
 
@@ -84,6 +88,7 @@ export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () 
   };
   const { workspace, project } = shell;
   const { accounts, current: account } = useDeviceAccounts();
+  const quietMode = useWebhookQuietMode(workspace?.id);
   const titles: Record<View, string> = {
     projects: 'Projects',
     workspaces: 'Workspaces',
@@ -157,6 +162,7 @@ export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () 
                       <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground" />
                     </button>
                   )}
+                  {workspace && quietMode && <QuietModeRow {...quietMode} />}
                   {workspace && (
                     <nav
                       aria-label="Projects in this workspace"
@@ -428,6 +434,39 @@ function FooterAction({
         {short ?? label}
       </span>
     </button>
+  );
+}
+
+/**
+ * Quiet mode for the workspace's webhooks (ADR 0015), shown while there is a webhook to pause
+ * or quiet mode to end. The row turns amber while webhooks wait.
+ */
+function QuietModeRow({ quiet, toggle }: { quiet: boolean; toggle: () => void }) {
+  const Icon = quiet ? WebhookOff : Webhook;
+  return (
+    <div
+      data-quiet-mode={quiet ? 'on' : 'off'}
+      className="-mx-1 flex min-h-12 items-center gap-3 px-1"
+    >
+      <span
+        data-color={quiet ? 'amber' : undefined}
+        className={cn(
+          'flex size-9 shrink-0 items-center justify-center rounded-xl transition-colors',
+          quiet
+            ? 'bg-tint text-tint-accent shadow-[inset_0_1px_0_var(--glass-highlight)]'
+            : 'bg-foreground/[0.07]',
+        )}
+      >
+        <Icon aria-hidden className="size-[1.125rem]" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-muted-foreground text-xs">Quiet mode</span>
+        <span className="block truncate font-semibold text-sm">
+          {quiet ? 'Webhooks paused' : 'Webhooks sending'}
+        </span>
+      </span>
+      <Switch label="Quiet mode" checked={quiet} onChange={toggle} />
+    </div>
   );
 }
 

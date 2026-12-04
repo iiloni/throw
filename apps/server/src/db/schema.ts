@@ -638,6 +638,28 @@ export const webhooks = pgTable(
   ],
 );
 
+/**
+ * Quiet mode (ADR 0015): a user has paused their webhooks in a workspace while they make a
+ * batch of changes. While the row exists the worker sends none of those webhooks' deliveries,
+ * and every change they follow folds as in a quiet window. Server-only like webhooks.
+ */
+export const webhookQuietModes = pgTable(
+  'webhook_quiet_modes',
+  {
+    userId: text()
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    workspaceId: uuid()
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    since: createdAt(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.workspaceId] }),
+    index().on(table.workspaceId),
+  ],
+);
+
 /** The delivery queue, written in the transaction of the change it announces. */
 export const webhookDeliveries = pgTable(
   'webhook_deliveries',

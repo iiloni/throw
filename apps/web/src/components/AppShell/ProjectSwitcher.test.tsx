@@ -70,6 +70,11 @@ vi.mock('@/lib/updateReady', async (actual) => ({
   useUpdateReady: () => updates.ready,
 }));
 
+const quiet = vi.hoisted(() => ({
+  mode: null as null | { quiet: boolean; saving: boolean; toggle: () => void },
+}));
+vi.mock('@/lib/webhookQuietMode', () => ({ useWebhookQuietMode: () => quiet.mode }));
+
 import { ProjectSwitcher } from './ProjectSwitcher';
 
 function setup(overrides: Record<string, unknown> = {}) {
@@ -109,9 +114,36 @@ beforeEach(() => {
   surface.dismiss = undefined;
   router.pathname = '/w/w1/p/p1';
   updates.ready = false;
+  quiet.mode = null;
 });
 
 describe('project switcher', () => {
+  it('offers quiet mode only while the workspace has a webhook to pause', () => {
+    setup();
+    expect(screen.queryByRole('switch', { name: 'Quiet mode' })).toBeNull();
+  });
+
+  it('toggles quiet mode, and shows while webhooks are paused', () => {
+    const toggle = vi.fn();
+    quiet.mode = { quiet: false, saving: false, toggle };
+    const { onClose } = setup();
+    const control = screen.getByRole('switch', { name: 'Quiet mode' });
+    expect(control).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByText('Webhooks sending')).toBeInTheDocument();
+    fireEvent.click(control);
+    expect(toggle).toHaveBeenCalledOnce();
+    // It stays open, so the change shows where it was made.
+    expect(onClose).not.toHaveBeenCalled();
+    cleanup();
+    quiet.mode = { quiet: true, saving: false, toggle };
+    setup();
+    expect(screen.getByRole('switch', { name: 'Quiet mode' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    expect(screen.getByText('Webhooks paused')).toBeInTheDocument();
+  });
+
   it('marks Settings while an update is waiting', () => {
     updates.ready = true;
     setup();

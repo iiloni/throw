@@ -1,7 +1,7 @@
 # 0015 — Outbound webhooks
 
 Status: accepted (2026-11-22); quiet windows added 2026-11-23, made webhook-wide 2026-11-25,
-typing heartbeat added 2026-12-04
+typing heartbeat added 2026-12-04, quiet mode added 2026-12-04
 
 ## Context
 
@@ -164,6 +164,40 @@ Every queueing or folding commit notifies the worker, which then sleeps until th
 due delivery (at most the 30-second poll), so windows shorter than the poll and deliveries
 brought forward are sent on time.
 
+### Quiet mode
+
+A window ends by itself once changes pause. Someone about to make a batch of changes (triage,
+a reshuffle, a plan written over an afternoon) may not want any time pressure at all, or may
+not want an agent started until they say so. **Quiet mode** pauses webhooks until it is turned
+off: the rail's toggle on a desktop, a switch in the phone's project switcher.
+
+- **Whose.** Quiet mode belongs to a user in a workspace and pauses that user's webhooks there,
+  since webhooks are their owner's. One member pausing never silences another's agent. It is
+  stored as a row in the server-only `webhook_quiet_modes` (user, workspace, since): present
+  means on. It is never synced, and like webhooks it is left out of backups and cleared by a
+  restore.
+- **While on.** Changes are queued as before, but every webhook it pauses folds as though it
+  had a window, one with none included: task and structure changes fold into one delivery per
+  task or project with only their net effect, and comments are queued each on its own. The
+  worker claims none of the paused webhooks' deliveries, retries included, and leaves them out
+  of when it next wakes. Delivery rows are not changed to pause them, so deliveries waiting
+  when it is turned on are held too, and a `held` delivery (an undone edit, a blank new task)
+  stays as `fold.ts` left it rather than being mistaken for one quiet mode held.
+- **Turning it off** sends at once what has something to say: every unattempted `pending`
+  delivery of those webhooks is due now, whatever its window, since the person has said they
+  are done, and the worker is woken. `held` deliveries stay held, so a blank task or an edit
+  made and undone in the batch sends nothing. Retries keep their schedule.
+- **Races.** Toggling takes the workspace's webhook lock (`lockQuietWindows`), and a write
+  that queues for a paused webhook takes it too and reads quiet mode again under it, as it
+  does windows. A write to a webhook without a window takes no lock unless it read quiet mode
+  as on, so one racing the toggle may queue its change unfolded; the worker still holds it,
+  because it checks quiet mode as it claims. Nothing is claimed once the toggle commits.
+- **Shown when usable.** The app offers the toggle while the user has a webhook turned on in
+  the workspace, or while quiet mode is on (so it can always be ended), and hides it offline
+  and from an older server. While it is on, the rail's row is amber and says On, and the
+  phone's title carries a mark, so it is not left on by mistake. `webhook.test` is still sent
+  at once.
+
 ### Delivery
 
 A worker in the server process sends queued deliveries. A commit wakes it through
@@ -204,7 +238,7 @@ AES-256-GCM under a key derived with HKDF from `BETTER_AUTH_SECRET`. If that sec
 changes, the stored secrets cannot be read and deliveries fail until the user makes a new
 one.
 
-`webhooks` and `webhook_deliveries` are server-only tables: never in a shape, never
+`webhooks`, `webhook_deliveries` and `webhook_quiet_modes` are server-only tables: never in a shape, never
 synced, with no collection or outbox format. They follow the MCP token contract of
 [ADR 0011](0011-server-backups.md): backups exclude their data and a restore clears them,
 even from an archive that contains them. A restore therefore removes webhooks, and the
@@ -219,6 +253,12 @@ projects), create, update (`name`, `url`, `projectId`, `ignoreTokenWrites`, `ena
 own webhooks; others answer 404. This is an addition under
 [ADR 0003](0003-api-compatibility.md): the protocol stays at 1. A new app on an older server
 gets 404 and hides the Webhooks page; an older app never asks.
+
+Quiet mode is an addition too: `GET /api/webhooks/quiet-mode?workspaceId=` answers
+`{ workspaceId, quiet, since, enabledWebhooks }` and `PUT /api/webhooks/quiet-mode` with
+`{ workspaceId, quiet }` sets it and answers the same, both 404 outside the workspace. An older
+server answers 404 and the app offers no toggle; an older app never asks, and its webhooks
+behave as before unless quiet mode was turned on elsewhere.
 
 The typing heartbeat is also an addition: an older server answers 404, which the app ignores,
 and an older app never sends it.
@@ -241,5 +281,7 @@ server would refuse it. A webhook from an older server reads as 0.
   edited continuously, on any task, is announced once all editing pauses, and so is a
   description typed for a long time before it is saved. The change feed
   has every change meanwhile.
+- Quiet mode has no time limit: deliveries wait as long as it is on (folded, so one per task
+  or project). Held deliveries are still cleared after a day; pending ones are not.
 - The worker runs in the single supported server process. Multiple instances would share
   the queue safely through `SKIP LOCKED`, but each would need its own `LISTEN`.

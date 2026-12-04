@@ -1,0 +1,100 @@
+import { act, renderHook, waitFor } from '@testing-library/react';
+import type { WebhookQuietMode } from '@throw/shared';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const server = vi.hoisted(() => ({
+  read: vi.fn<(workspaceId: string) => Promise<WebhookQuietMode>>(),
+  set: vi.fn<(body: { workspaceId: string; quiet: boolean }) => Promise<WebhookQuietMode>>(),
+}));
+vi.mock('./api', async (actual) => ({
+  ...(await actual<typeof import('./api')>()),
+  api: { webhookQuietMode: server.read, setWebhookQuietMode: server.set },
+}));
+const toast = vi.hoisted(() => ({ error: vi.fn() }));
+vi.mock('sonner', () => ({ toast }));
+
+import { ApiError } from './api';
+import { updateSyncStatus } from './syncStatus';
+import {
+  refreshWebhookQuietMode,
+  resetWebhookQuietMode,
+  useWebhookQuietMode,
+} from './webhookQuietMode';
+
+const workspaceId = '019a0000-0000-7000-8000-00000000000a';
+const mode = (quiet: boolean, enabledWebhooks = 1): WebhookQuietMode => ({
+  workspaceId,
+  quiet,
+  since: quiet ? '2026-12-04T10:00:00.000Z' : null,
+  enabledWebhooks,
+});
+
+beforeEach(() => {
+  resetWebhookQuietMode();
+  server.read.mockReset();
+  server.set.mockReset();
+  toast.error.mockReset();
+});
+afterEach(() => updateSyncStatus({ offline: false, signedOut: false }));
+
+async function shown(state: WebhookQuietMode | Error) {
+  if (state instanceof Error) server.read.mockRejectedValue(state);
+  else server.read.mockResolvedValue(state);
+  const hook = renderHook(() => useWebhookQuietMode(workspaceId));
+  await waitFor(() => expect(server.read).toHaveBeenCalled());
+  await act(async () => {});
+  return hook;
+}
+
+describe('useWebhookQuietMode', () => {
+  it('offers the toggle only while a webhook is on', async () => {
+    expect((await shown(mode(false, 1))).result.current).toMatchObject({ quiet: false });
+    resetWebhookQuietMode();
+    expect((await shown(mode(false, 0))).result.current).toBeNull();
+  });
+
+  it('keeps offering quiet mode left on after the last webhook is turned off, so it can end', async () => {
+    expect((await shown(mode(true, 0))).result.current).toMatchObject({ quiet: true });
+  });
+
+  it('hides it from an older server, and offline', async () => {
+    expect((await shown(new ApiError(404, 'Not found'))).result.current).toBeNull();
+    resetWebhookQuietMode();
+    const { result } = await shown(mode(true));
+    act(() => updateSyncStatus({ offline: true }));
+    expect(result.current).toBeNull();
+    act(() => updateSyncStatus({ offline: false }));
+    expect(result.current).toMatchObject({ quiet: true });
+  });
+
+  it('turns quiet mode on at once and keeps what the server answers', async () => {
+    const { result } = await shown(mode(false));
+    let answer: (value: WebhookQuietMode) => void = () => {};
+    server.set.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    act(() => result.current!.toggle());
+    expect(server.set).toHaveBeenCalledWith({ workspaceId, quiet: true });
+    expect(result.current).toMatchObject({ quiet: true, saving: true });
+    // A second press while one is on its way does nothing.
+    act(() => result.current!.toggle());
+    expect(server.set).toHaveBeenCalledOnce();
+    await act(async () => answer(mode(true)));
+    expect(result.current).toMatchObject({ quiet: true, saving: false });
+  });
+
+  it('goes back and says so when the server does not take it', async () => {
+    const { result } = await shown(mode(true));
+    server.set.mockRejectedValue(new TypeError('Failed to fetch'));
+    await act(async () => result.current!.toggle());
+    expect(result.current).toMatchObject({ quiet: true, saving: false });
+    expect(toast.error).toHaveBeenCalledWith(
+      'Quiet mode could not be turned off. Webhooks stay paused.',
+    );
+  });
+
+  it('asks again when webhooks change', async () => {
+    const { result } = await shown(mode(false, 1));
+    server.read.mockResolvedValue(mode(false, 0));
+    await act(async () => refreshWebhookQuietMode());
+    expect(result.current).toBeNull();
+  });
+});

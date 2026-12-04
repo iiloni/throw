@@ -2,7 +2,13 @@ import type { ActivityChange, StatusCategory, WebhookEvent, WebhookPayload } fro
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import type { Transaction } from '../db/client';
-import { projects, webhookDeliveries, webhooks, workspaceMembers } from '../db/schema';
+import {
+  projects,
+  webhookDeliveries,
+  webhookQuietModes,
+  webhooks,
+  workspaceMembers,
+} from '../db/schema';
 import { memberWorkspaces } from '../lib/workspaces';
 import type { WriteActor } from '../lib/writeActor';
 import {
@@ -85,7 +91,17 @@ export function followsChange(
   return webhook.projectId === change.projectId && (!webhook.projectTrashed || trashingProject);
 }
 
-export type Target = { id: string; quietWindowSeconds: number };
+/** A webhook a change is queued for. `paused`: its owner turned quiet mode on (ADR 0015). */
+export type Target = { id: string; quietWindowSeconds: number; paused?: boolean };
+
+/** Whether the webhook's owner has quiet mode on in its workspace. */
+export const ownerPaused = sql<boolean>`EXISTS (
+  SELECT FROM ${webhookQuietModes}
+  WHERE ${webhookQuietModes.userId} = ${webhooks.userId}
+    AND ${webhookQuietModes.workspaceId} = ${webhooks.workspaceId})`;
+
+/** Waits like a quiet window: its window, or quiet mode with none. */
+const waits = (target: Target) => target.quietWindowSeconds > 0 || target.paused === true;
 type Fold = (
   waiting: { payload: WebhookPayload; fold: WebhookFold | null } | undefined,
   deliveryId: string,
@@ -111,10 +127,11 @@ function scheduled(target: Target, outcome: Exclude<FoldOutcome, 'drop'>) {
  * How a change is queued for the webhooks that follow it. Webhooks with a quiet window are
  * `quiet`: the change restarts the window for everything they have waiting. Of those, task
  * and structure changes fold into a waiting delivery (`folding`); a comment is queued on its
- * own after the window. Webhooks without a window are sent the change at once.
+ * own after the window. Webhooks without a window are sent the change at once. Quiet mode
+ * folds like a window, so a webhook with none still sends a batch's net effect once it ends.
  */
 export function queuePlan(matching: readonly Target[], key: string | null) {
-  const quiet = matching.filter((target) => target.quietWindowSeconds > 0);
+  const quiet = matching.filter(waits);
   const folding = key === null ? [] : quiet;
   const direct = matching
     .filter((target) => !folding.includes(target))
@@ -138,13 +155,17 @@ export function lockQuietWindows(tx: Transaction, workspaceId: string) {
 }
 
 /**
- * The webhooks' windows as they are once the lock is held. A change to a window commits under
- * the lock, so a window read before it may be stale: pushing deliveries back by a window that
- * was just shortened would undo `shortenWaiting`.
+ * The webhooks' windows and quiet mode as they are once the lock is held. A change to either
+ * commits under the lock, so one read before it may be stale: pushing deliveries back by a
+ * window that was just shortened would undo `shortenWaiting`.
  */
 async function currentWindows<T extends Target>(tx: Transaction, targets: T[]): Promise<T[]> {
   const rows = await tx
-    .select({ id: webhooks.id, quietWindowSeconds: webhooks.quietWindowSeconds })
+    .select({
+      id: webhooks.id,
+      quietWindowSeconds: webhooks.quietWindowSeconds,
+      paused: ownerPaused,
+    })
     .from(webhooks)
     .where(
       inArray(
@@ -152,10 +173,11 @@ async function currentWindows<T extends Target>(tx: Transaction, targets: T[]): 
         targets.map((target) => target.id),
       ),
     );
-  const windows = new Map(rows.map((row) => [row.id, row.quietWindowSeconds]));
+  const current = new Map(rows.map((row) => [row.id, row]));
   return targets.map((target) => ({
     ...target,
-    quietWindowSeconds: windows.get(target.id) ?? target.quietWindowSeconds,
+    quietWindowSeconds: current.get(target.id)?.quietWindowSeconds ?? target.quietWindowSeconds,
+    paused: current.get(target.id)?.paused ?? target.paused,
   }));
 }
 
@@ -301,6 +323,7 @@ export async function enqueueWebhooks(tx: Transaction, actor: EventActor, change
       projectId: webhooks.projectId,
       ignoreTokenWrites: webhooks.ignoreTokenWrites,
       quietWindowSeconds: webhooks.quietWindowSeconds,
+      paused: ownerPaused,
       projectTrashed: sql<boolean>`${projects.deletedAt} IS NOT NULL`,
     })
     .from(webhooks)
@@ -319,7 +342,7 @@ export async function enqueueWebhooks(tx: Transaction, actor: EventActor, change
     // Holding its key makes the delete wait for this transaction instead.
     .for('key share', { of: webhooks });
   let matching = targets.filter((target) => followsChange(target, change, actor));
-  if (matching.some((target) => target.quietWindowSeconds > 0)) {
+  if (matching.some(waits)) {
     await lockQuietWindows(tx, change.workspaceId);
     matching = await currentWindows(tx, matching);
   }
