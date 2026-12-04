@@ -151,12 +151,16 @@ export const taskRoutes = new Hono<AppEnv>()
   .post('/:id/typing', idParam, async (c) => {
     const userId = c.get('user')!.id;
     const { id } = c.req.valid('param');
-    const [task] = await db
-      .select({ workspaceId: tasks.workspaceId, projectId: tasks.projectId })
-      .from(tasks)
-      .where(and(eq(tasks.id, id), inArray(tasks.workspaceId, memberWorkspaces(db, userId))));
-    if (!task) return c.json({ error: 'Task not found' }, 404);
-    if (typingAllowed(userId, id))
-      await db.transaction((tx) => extendWaiting(tx, { userId }, task));
+    // Membership is read in the transaction that pushes deliveries back, as writes do.
+    const found = await db.transaction(async (tx) => {
+      const [task] = await tx
+        .select({ workspaceId: tasks.workspaceId, projectId: tasks.projectId })
+        .from(tasks)
+        .where(and(eq(tasks.id, id), inArray(tasks.workspaceId, memberWorkspaces(tx, userId))));
+      if (!task) return false;
+      if (typingAllowed(userId, id)) await extendWaiting(tx, { userId }, task);
+      return true;
+    });
+    if (!found) return c.json({ error: 'Task not found' }, 404);
     return c.body(null, 204);
   });

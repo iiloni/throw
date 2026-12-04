@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import { updateSyncStatus } from './syncStatus';
 import { createTypingHeartbeat, TYPING_HEARTBEAT_MS } from './typingHeartbeat';
 
@@ -13,9 +13,6 @@ beforeEach(() => {
   clock = 1_000_000;
   session.token = 'token';
   updateSyncStatus({ offline: false, signedOut: false, incompatibility: null });
-});
-afterEach(() => {
-  vi.unstubAllGlobals();
 });
 
 it('sends on the first edit, then at most once per interval while typing goes on', () => {
@@ -50,28 +47,30 @@ it('sends nothing during a pause or after the editor goes, as it has no timer', 
   }
 });
 
-it('stays silent while offline, signed out or waiting for an update, and tries again after', () => {
+it('stays silent while signed out or waiting for an update, and tries again after', () => {
   const send = vi.fn(() => Promise.resolve());
   const heartbeat = createTypingHeartbeat('task', { send, now });
-  updateSyncStatus({ offline: true });
-  heartbeat.typed();
-  updateSyncStatus({ offline: false, signedOut: true });
+  updateSyncStatus({ signedOut: true });
   heartbeat.typed();
   updateSyncStatus({ signedOut: false, incompatibility: 'server-too-old' });
   heartbeat.typed();
   updateSyncStatus({ incompatibility: null });
   session.token = null;
   heartbeat.typed();
-  session.token = 'token';
-  vi.stubGlobal('navigator', { onLine: false });
-  heartbeat.typed();
   expect(send).not.toHaveBeenCalled();
-  vi.unstubAllGlobals();
+  session.token = 'token';
   heartbeat.typed();
   expect(send).toHaveBeenCalledTimes(1);
 });
 
-it('swallows a 404 from an older server, a network error and a throwing sender', async () => {
+it('still sends while the sync status says offline, which can outlast a server error', () => {
+  const send = vi.fn(() => Promise.resolve());
+  updateSyncStatus({ offline: true });
+  createTypingHeartbeat('task', { send, now }).typed();
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it('swallows a 404 from an older server, an offline network error and a throwing sender', async () => {
   const rejection = vi.fn();
   window.addEventListener('unhandledrejection', rejection);
   try {

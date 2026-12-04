@@ -112,11 +112,15 @@ describe.skipIf(!testPostgres)('typing heartbeat against Postgres', { timeout: 3
     )[0];
   async function waitForBlockedRequest(pid: number) {
     await expect
-      .poll(async () => {
-        const [row] =
-          await sql`SELECT EXISTS(SELECT FROM pg_stat_activity WHERE ${pid} = ANY(pg_blocking_pids(pid))) AS waiting`;
-        return row!.waiting;
-      })
+      // The request runs a few queries before it reaches the lock.
+      .poll(
+        async () => {
+          const [row] =
+            await sql`SELECT EXISTS(SELECT FROM pg_stat_activity WHERE ${pid} = ANY(pg_blocking_pids(pid))) AS waiting`;
+          return row!.waiting;
+        },
+        { timeout: 10_000 },
+      )
       .toBe(true);
   }
 
