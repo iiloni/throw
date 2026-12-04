@@ -1,4 +1,14 @@
-import { Check, ChevronDown, Columns3, Layers, Pencil, Plus, Settings, Trash2 } from 'lucide-react';
+import {
+  Check,
+  ChevronDown,
+  Columns3,
+  Layers,
+  Pencil,
+  Plus,
+  Settings,
+  Trash2,
+  WebhookOff,
+} from 'lucide-react';
 import {
   AnimatePresence,
   motion,
@@ -15,6 +25,7 @@ import { ProjectIcon } from '@/components/ProjectIcon/ProjectIcon';
 import { ScrollBox } from '@/components/ui/scroll-area';
 import { springs } from '@/lib/motion';
 import { cn } from '@/lib/utils';
+import { QUIET_MODE_DESCRIPTION, useWebhookQuietMode } from '@/lib/webhookQuietMode';
 
 const itemClass =
   'flex min-h-11 cursor-pointer items-center gap-3 rounded-xl px-3 text-sm outline-none focus:bg-accent data-[highlighted]:bg-accent';
@@ -159,6 +170,8 @@ function PhoneTitle({
   useMotionValueEvent(travel, 'change', (at) => setPulling(at > 0));
   const project = !shell.settings && !shell.crossBoard ? shell.project : undefined;
   const Icon = shell.settings ? Settings : shell.crossBoard ? Columns3 : Layers;
+  // A reminder that webhooks are paused, so quiet mode is not left on by mistake.
+  const quiet = useWebhookQuietMode(shell.workspace?.id)?.quiet ?? false;
   return (
     <motion.span className="relative z-20 flex min-w-0 max-w-full" style={{ y }}>
       <button
@@ -171,6 +184,7 @@ function PhoneTitle({
         aria-label="Switch project or workspace"
         aria-haspopup="dialog"
         aria-expanded={shell.switcher?.open ?? false}
+        aria-description={quiet ? QUIET_MODE_DESCRIPTION : undefined}
         onClick={() => shell.switcher?.show()}
         className={cn(
           'relative -left-1 flex min-h-11 min-w-0 max-w-full items-center gap-2.5 rounded-2xl py-1 pr-1.5 pl-1 text-left outline-none transition-[background-color,box-shadow] duration-200 active:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring',
@@ -181,7 +195,7 @@ function PhoneTitle({
         <span
           data-color={project?.color}
           className={cn(
-            'flex size-9 shrink-0 items-center justify-center rounded-xl shadow-[inset_0_1px_0_var(--glass-highlight)]',
+            'relative flex size-9 shrink-0 items-center justify-center rounded-xl shadow-[inset_0_1px_0_var(--glass-highlight)]',
             project ? 'bg-tint text-tint-accent' : 'bg-foreground/[0.08]',
           )}
         >
@@ -189,6 +203,16 @@ function PhoneTitle({
             <ProjectIcon name={project.icon} className="size-[1.125rem]" />
           ) : (
             <Icon aria-hidden className="size-[1.125rem]" />
+          )}
+          {quiet && (
+            <span
+              aria-hidden
+              data-color="amber"
+              data-quiet-mode-mark=""
+              className="absolute -right-1 -bottom-1 flex size-[1.125rem] items-center justify-center rounded-full bg-tint text-tint-accent ring-2 ring-background"
+            >
+              <WebhookOff className="size-3" strokeWidth={2.5} />
+            </span>
           )}
         </span>
         <span className="truncate font-display font-extrabold text-[1.5rem] leading-tight tracking-[-0.03em]">

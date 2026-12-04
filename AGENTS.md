@@ -84,6 +84,12 @@ sends only their net effect (`webhooks/fold.ts`). A description being typed, sti
 pushes back the pending, unattempted deliveries of the quiet webhooks that follow its task
 (`lib/typingHeartbeat.ts` → `POST /api/tasks/:id/typing`, `extendWaiting`); it queues nothing
 and leaves held deliveries and retries alone.
+Quiet mode pauses a user's webhooks in a workspace until it is turned off (`webhook_quiet_modes`,
+`webhooks/quietMode.ts`, `/api/webhooks/quiet-mode`): changes fold as in a window, the worker
+claims none of their deliveries, and turning it off sends what has a net change at once and
+leaves `held` ones held. The rail's Quiet mode button and the phone switcher's switch show it
+while a webhook is on or it is on (`lib/webhookQuietMode.ts`; offline only while on, unchangeable);
+the phone title carries a mark.
 A project can connect to one GitHub repository (ADR 0017), from project settings' GitHub page
 (`components/GithubConnection`). `apps/server/src/github` verifies GitHub's signed webhooks at
 `/api/integrations/github/webhooks/<token>`, deduplicates them by `X-GitHub-Delivery` and hands

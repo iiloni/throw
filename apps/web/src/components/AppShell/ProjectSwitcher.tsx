@@ -13,6 +13,8 @@ import {
   Settings,
   SlidersHorizontal,
   Trash2,
+  Webhook,
+  WebhookOff,
 } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -25,9 +27,11 @@ import { useShell } from '@/components/AppShell/shell';
 import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurface';
 import { ProjectIcon } from '@/components/ProjectIcon/ProjectIcon';
 import { UpdateDot } from '@/components/UpdateDot/UpdateDot';
+import { haptics } from '@/lib/haptics';
 import { springs } from '@/lib/motion';
 import { UPDATE_READY_DESCRIPTION, useUpdateReady } from '@/lib/updateReady';
 import { cn } from '@/lib/utils';
+import { quietModeHint, useWebhookQuietMode } from '@/lib/webhookQuietMode';
 
 type View = 'projects' | 'workspaces' | 'accounts';
 
@@ -84,6 +88,7 @@ export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () 
   };
   const { workspace, project } = shell;
   const { accounts, current: account } = useDeviceAccounts();
+  const quietMode = useWebhookQuietMode(workspace?.id);
   const titles: Record<View, string> = {
     projects: 'Projects',
     workspaces: 'Workspaces',
@@ -157,6 +162,7 @@ export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () 
                       <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground" />
                     </button>
                   )}
+                  {workspace && quietMode && <QuietModeRow {...quietMode} />}
                   {workspace && (
                     <nav
                       aria-label="Projects in this workspace"
@@ -426,6 +432,72 @@ function FooterAction({
       {/* Large text wraps to a second line rather than cutting the label off. */}
       <span className="line-clamp-2 max-w-full text-balance text-center leading-tight">
         {short ?? label}
+      </span>
+    </button>
+  );
+}
+
+/**
+ * Quiet mode for the workspace's webhooks (ADR 0015), shown while there is a webhook to pause
+ * or quiet mode to end. The whole row is the switch, as large as the rows around it; its icon
+ * turns amber while webhooks wait. Offline it stays as a reminder but cannot be changed.
+ */
+function QuietModeRow({
+  quiet,
+  usable,
+  toggle,
+}: {
+  quiet: boolean;
+  usable: boolean;
+  toggle: () => void;
+}) {
+  const Icon = quiet ? WebhookOff : Webhook;
+  const reduced = useReducedMotion() ?? false;
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={quiet}
+      aria-label="Quiet mode"
+      aria-description={quietModeHint(quiet, usable)}
+      disabled={!usable}
+      data-quiet-mode={quiet ? 'on' : 'off'}
+      onClick={() => {
+        haptics.toggle();
+        toggle();
+      }}
+      className="-mx-1 flex min-h-12 items-center gap-3 rounded-2xl px-1 text-left outline-none transition-colors active:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <span
+        data-color={quiet ? 'amber' : undefined}
+        className={cn(
+          'flex size-9 shrink-0 items-center justify-center rounded-xl transition-colors',
+          quiet
+            ? 'bg-tint text-tint-accent shadow-[inset_0_1px_0_var(--glass-highlight)]'
+            : 'bg-foreground/[0.07]',
+        )}
+      >
+        <Icon aria-hidden className="size-[1.125rem]" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-muted-foreground text-xs">Quiet mode</span>
+        <span className="block truncate font-semibold text-sm">
+          {quiet ? 'Webhooks paused' : 'Webhooks sending'}
+        </span>
+      </span>
+      <span
+        aria-hidden
+        className={cn(
+          'flex h-7 w-12 shrink-0 items-center rounded-full p-0.5 transition-colors',
+          quiet ? 'justify-end bg-brand' : 'justify-start bg-foreground/15',
+          !usable && 'opacity-50',
+        )}
+      >
+        <motion.span
+          layout
+          transition={reduced ? { duration: 0 } : springs.snappy}
+          className="size-6 rounded-full bg-card shadow-sm"
+        />
       </span>
     </button>
   );

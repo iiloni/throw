@@ -1,7 +1,7 @@
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { PgUpdateSetSource } from 'drizzle-orm/pg-core';
 import { sql as client, db } from '../db/client';
-import { webhookDeliveries, webhooks, workspaceMembers } from '../db/schema';
+import { webhookDeliveries, webhookQuietModes, webhooks, workspaceMembers } from '../db/schema';
 import { webhookPolicy, webhookSecretKey } from './config';
 import { WEBHOOK_CHANNEL } from './enqueue';
 import { retryDelayMs, type SendResult, sendWebhook } from './send';
@@ -15,14 +15,26 @@ const KEEP_FINISHED = sql`interval '1 day'`;
 
 type Delivery = typeof webhookDeliveries.$inferSelect;
 
-async function claim(): Promise<Delivery[]> {
+/**
+ * Quiet mode holds every delivery of the paused webhooks, retries included, until it ends
+ * (ADR 0015). Checked as the worker claims, so nothing slips out once the toggle commits.
+ */
+const notPaused = sql`NOT EXISTS (
+  SELECT FROM ${webhooks}
+  JOIN ${webhookQuietModes}
+    ON ${webhookQuietModes.userId} = ${webhooks.userId}
+    AND ${webhookQuietModes.workspaceId} = ${webhooks.workspaceId}
+  WHERE ${webhooks.id} = ${webhookDeliveries.webhookId})`;
+
+/** Claims the deliveries that are due. Exported for tests. */
+export async function claim(): Promise<Delivery[]> {
   const rows = await db.execute<{ id: string }>(sql`
     UPDATE ${webhookDeliveries} AS d
     -- A claimed delivery never folds again, so the field values its fold kept go now.
     SET attempts = d.attempts + 1, next_attempt_at = now() + ${LEASE}, fold = NULL
     FROM (
       SELECT id FROM ${webhookDeliveries}
-      WHERE status = 'pending' AND next_attempt_at <= now()
+      WHERE status = 'pending' AND next_attempt_at <= now() AND ${notPaused}
       ORDER BY next_attempt_at, id
       LIMIT ${BATCH}
       FOR UPDATE SKIP LOCKED
@@ -125,10 +137,11 @@ async function deliver(delivery: Delivery) {
   await recordOutcome(delivery.webhookId, result);
 }
 
-async function nextDueInMs() {
+/** Exported for tests. */
+export async function nextDueInMs() {
   const [row] = await db.execute<{ wait: number | null }>(sql`
     SELECT (extract(epoch FROM min(next_attempt_at) - now()) * 1000)::float8 AS wait
-    FROM ${webhookDeliveries} WHERE status = 'pending'`);
+    FROM ${webhookDeliveries} WHERE status = 'pending' AND ${notPaused}`);
   return row?.wait === null || row?.wait === undefined ? null : Math.max(0, Number(row.wait));
 }
 

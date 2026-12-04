@@ -178,6 +178,16 @@ describe('queuePlan', () => {
       expect(plan.direct).toEqual([{ target: atOnce, waitSeconds: null }]);
     }
   });
+
+  it('folds for a paused webhook without a window, and queues its comments to be held', () => {
+    const paused = { ...atOnce, paused: true };
+    const folding = queuePlan([paused, patient], 'task:1');
+    expect(folding.quiet).toEqual([paused, patient]);
+    expect(folding.folding).toEqual([paused, patient]);
+    expect(folding.direct).toEqual([]);
+    // The worker holds it until quiet mode ends.
+    expect(queuePlan([paused], null).direct).toEqual([{ target: paused, waitSeconds: null }]);
+  });
 });
 
 it('locks quiet windows once per workspace, whatever the spelling of its ID', async () => {
