@@ -112,6 +112,9 @@ With a window, every change the webhook follows waits for a pause in all of them
   delivery and does not fold into the task's waiting delivery, though like any change it
   pushes that delivery back. It waits out the window with everything else, so a comment and
   the edits around it reach the receiver together.
+- **Comment reactions** send nothing. They are acknowledgements (an agent's 👀 says it has
+  read a comment), so a delivery would only wake a receiver, possibly the reacting agent
+  itself, with nothing to act on. They also stay out of the change feed and history.
 - **Purges.** A purge (`task.deleted`) of a task announced before folds in, replacing
   whatever was waiting, and waits like any other change: a receiver woken mid-session would
   only find the person still working. A task created and purged within the window is

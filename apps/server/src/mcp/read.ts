@@ -26,6 +26,7 @@ import {
 import { alias } from 'drizzle-orm/pg-core';
 import { db } from '../db/client';
 import {
+  commentReactions,
   comments,
   githubReleases,
   projects,
@@ -46,6 +47,43 @@ import { memberWorkspaces } from '../lib/workspaces';
 import { blocksToMarkdown } from './markdown';
 
 export class ToolError extends Error {}
+
+type ReactionGroup = McpOutput<'get_task'>['comments']['items'][number]['reactions'][number];
+
+/** The reactions on a page of comments, grouped by emoji in the order each was first used. */
+async function reactionsOn(actor: McpActor, commentIds: string[]) {
+  const byComment = new Map<string, ReactionGroup[]>();
+  if (commentIds.length === 0) return byComment;
+  const rows = await db
+    .select({
+      commentId: commentReactions.commentId,
+      emoji: commentReactions.emoji,
+      userId: commentReactions.userId,
+      viaTokenId: commentReactions.viaTokenId,
+      viaTokenName: commentReactions.viaTokenName,
+    })
+    .from(commentReactions)
+    .where(
+      and(
+        inArray(commentReactions.commentId, commentIds),
+        inArray(commentReactions.workspaceId, workspacesFor(actor)),
+      ),
+    )
+    .orderBy(asc(commentReactions.createdAt), asc(commentReactions.id));
+  for (const row of rows) {
+    const groups = byComment.get(row.commentId) ?? [];
+    byComment.set(row.commentId, groups);
+    let group = groups.find(({ emoji }) => emoji === row.emoji);
+    if (!group) {
+      group = { emoji: row.emoji, count: 0, reactors: [], byYou: false };
+      groups.push(group);
+    }
+    group.count += 1;
+    group.reactors.push({ userId: row.userId, viaTokenName: row.viaTokenName });
+    if (row.userId === actor.userId && row.viaTokenId === actor.tokenId) group.byYou = true;
+  }
+  return byComment;
+}
 
 const workspacesFor = (actor: McpActor) => memberWorkspaces(db, actor.userId, actor.workspaceId);
 
@@ -548,6 +586,10 @@ export async function getTask(
     ]);
 
   const commentPage = timelinePage(commentRows, input.comments.limit);
+  const reactions = await reactionsOn(
+    actor,
+    commentPage.items.map(({ id }) => id),
+  );
   const historyPage = timelinePage(historyRows, input.history.limit);
   const { description, ...row } = task;
   return {
@@ -567,6 +609,7 @@ export async function getTask(
         ...item,
         body: blocksToMarkdown(body),
         editedAt: editedAt?.toISOString() ?? null,
+        reactions: reactions.get(item.id) ?? [],
       })),
     },
     history: {

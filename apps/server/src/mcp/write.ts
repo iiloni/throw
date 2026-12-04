@@ -10,6 +10,11 @@ import {
   type TaskChanges,
 } from '@throw/shared';
 import { uuidv7 } from 'uuidv7';
+import {
+  addCommentReaction,
+  findCommentReaction,
+  removeCommentReaction,
+} from '../lib/commentReactionWrites';
 import { createComment } from '../lib/commentWrites';
 import type { McpActor } from '../lib/mcpTokens';
 import {
@@ -209,4 +214,39 @@ export async function removeTaskRelationTool(
   }
   const txid = relationId ? await deleteTaskRelation(actor, relationId) : null;
   return { operationId, outcome: txid === null ? 'absent' : 'removed', relationId };
+}
+
+export async function addCommentReactionTool(
+  actor: McpActor,
+  input: McpInput<'add_comment_reaction'>,
+): Promise<McpOutput<'add_comment_reaction'>> {
+  const operationId = input.operationId ?? uuidv7();
+  const id = writeId(actor, operationId, 'reaction');
+  const result = await addCommentReaction(actor, {
+    id,
+    commentId: input.commentId,
+    emoji: input.emoji,
+  });
+  if (result === 'not-found') throw new ToolError('Comment not found.');
+  if (result === 'taken') throw new ToolError('That operation ID is already in use.');
+  return {
+    operationId,
+    outcome: result.reaction.id === id ? 'added' : 'existing',
+    reactionId: result.reaction.id,
+    emoji: result.reaction.emoji,
+  };
+}
+
+export async function removeCommentReactionTool(
+  actor: McpActor,
+  input: McpInput<'remove_comment_reaction'>,
+): Promise<McpOutput<'remove_comment_reaction'>> {
+  const operationId = input.operationId ?? uuidv7();
+  const reactionId = await findCommentReaction(actor, input.commentId, input.emoji);
+  const txid = reactionId ? await removeCommentReaction(actor, reactionId) : null;
+  return {
+    operationId,
+    outcome: typeof txid === 'number' ? 'removed' : 'absent',
+    reactionId,
+  };
 }

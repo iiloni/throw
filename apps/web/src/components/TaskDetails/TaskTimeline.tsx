@@ -16,9 +16,10 @@ import { SegmentedTabs } from '@/components/SegmentedTabs/SegmentedTabs';
 import { useTabSwipe } from '@/components/SegmentedTabs/useTabSwipe';
 import { Button } from '@/components/ui/button';
 import { ScrollArea, ScrollAreaViewport, ScrollBar } from '@/components/ui/scroll-area';
-import { signedInUserId, useTaskTimeline } from '@/lib/collections';
+import { signedInUserId, useTaskCommentReactions, useTaskTimeline } from '@/lib/collections';
 import { useHasCommentDraft } from '@/lib/commentDrafts';
 import { addComment } from '@/lib/comments';
+import { useCommentReactionsSupport } from '@/lib/compatibility';
 import { haptics } from '@/lib/haptics';
 import { getServerUrl } from '@/lib/serverUrl';
 import { useShortcut } from '@/lib/shortcuts';
@@ -248,6 +249,8 @@ export function TaskTimeline({
   };
 }) {
   const { timeline, isLoading } = useTaskTimeline(task.id);
+  const reactions = useTaskCommentReactions(task.id);
+  const reactionsSupported = useCommentReactionsSupport();
   const pane = variant === 'pane';
   // Which task the composer is open for: the timeline stays mounted as the pane switches tasks.
   const [ownComposingFor, setOwnComposingFor] = useState<string | null>(null);
@@ -413,7 +416,11 @@ export function TaskTimeline({
         className="pt-2"
       >
         {!comments.length && !composing && empty('No comments yet.')}
-        <CommentList comments={comments} loading={isLoading} />
+        <CommentList
+          comments={comments}
+          loading={isLoading}
+          reactions={reactionsSupported ? reactions : null}
+        />
         <CommentPrompt
           composing={composing}
           hasDraft={hasDraft}

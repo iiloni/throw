@@ -67,6 +67,7 @@ describe('protocol gate', () => {
       adminUsers: true,
       mcpOauth: true,
       workflowInstructions: true,
+      commentReactions: true,
     });
   });
 

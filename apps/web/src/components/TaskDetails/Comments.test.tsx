@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import type { Comment } from '@throw/shared';
-import { beforeEach, expect, it, vi } from 'vitest';
+import type { Comment, CommentReaction } from '@throw/shared';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CommentList, CommentPrompt } from './Comments';
 
 vi.stubGlobal(
@@ -15,14 +15,20 @@ vi.stubGlobal(
 const fake = vi.hoisted(() => ({
   deleteComment: vi.fn(),
   editComment: vi.fn(),
+  toggleReaction: vi.fn(() => true),
+  desktop: true,
 }));
 
 vi.mock('@/lib/collections', () => ({ signedInUserId: 'me' }));
 vi.mock('@/lib/comments', () => ({
   deleteComment: fake.deleteComment,
   editComment: fake.editComment,
+  toggleReaction: fake.toggleReaction,
 }));
-vi.mock('@/lib/haptics', () => ({ haptics: { warning: vi.fn(), success: vi.fn() } }));
+vi.mock('@/lib/media', () => ({ useDesktop: () => fake.desktop }));
+vi.mock('@/lib/haptics', () => ({
+  haptics: { warning: vi.fn(), success: vi.fn(), toggle: vi.fn() },
+}));
 vi.mock('@/lib/commentDrafts', () => ({
   readCommentDraft: () => null,
   storeCommentDraft: vi.fn(),
@@ -58,6 +64,7 @@ const list = (comments: Comment[], pending = false) =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  fake.desktop = true;
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: false,
     media: query,
@@ -137,4 +144,91 @@ it('offers to resume a draft, and opens the composer in its place', () => {
   rerender(<CommentPrompt composing hasDraft onCompose={onCompose} composer={<p>Composer</p>} />);
   expect(screen.getByText('Composer')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Resume comment draft' })).toBeNull();
+});
+
+const reaction = (n: number, emoji: string, fields: Partial<CommentReaction> = {}) =>
+  ({
+    id: `018f0000-0000-7000-8000-0000000001${String(n).padStart(2, '0')}`,
+    workspaceId: comment().workspaceId,
+    projectId: comment().projectId,
+    taskId: comment().taskId,
+    commentId: comment().id,
+    userId: 'me',
+    viaTokenName: null,
+    emoji,
+    createdAt: `2026-12-01T10:00:${String(n).padStart(2, '0')}.000Z`,
+    ...fields,
+  }) satisfies CommentReaction;
+
+describe('reactions', () => {
+  it('leaves them out where the server keeps none', () => {
+    render(<CommentList loading={false} comments={list([comment()])} />);
+    expect(screen.queryByRole('button', { name: 'Add reaction' })).toBeNull();
+  });
+
+  it('groups them by emoji, marks the person’s own and names who reacted', () => {
+    render(
+      <CommentList
+        loading={false}
+        comments={list([comment()])}
+        reactions={[
+          reaction(1, '👀', { viaTokenName: 'Throw Orchestrator' }),
+          reaction(2, '👀'),
+          reaction(3, '👍', { userId: 'someone' }),
+        ]}
+      />,
+    );
+    const eyes = screen.getByRole('button', { name: 'Eyes, 2 reactions' });
+    expect(eyes).toHaveAttribute('aria-pressed', 'true');
+    expect(eyes).toHaveTextContent('👀2');
+    const thumbs = screen.getByRole('button', { name: 'Thumbs up, 1 reaction' });
+    expect(thumbs).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.focus(eyes);
+    expect(
+      screen.getAllByText('Reacted with 👀: via Throw Orchestrator, You').length,
+    ).toBeGreaterThan(0);
+    fireEvent.click(thumbs);
+    expect(fake.toggleReaction).toHaveBeenCalledWith(comment().id, '👍');
+  });
+
+  it('adds one from the quick set in a popover on desktop', async () => {
+    render(<CommentList loading={false} comments={list([comment()])} reactions={[]} />);
+    const own = screen.getByRole('article', { name: 'You commented' });
+    await act(async () => {
+      fireEvent.click(within(own).getByRole('button', { name: 'Add reaction' }));
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Rocket' }));
+    expect(fake.toggleReaction).toHaveBeenCalledWith(comment().id, '🚀');
+    expect(screen.queryByRole('button', { name: 'Rocket' })).toBeNull();
+  });
+
+  it('opens the quick set and who reacted in place on a phone', () => {
+    fake.desktop = false;
+    render(
+      <CommentList
+        loading={false}
+        comments={list([comment({ userId: 'someone' })])}
+        reactions={[reaction(1, '✅', { viaTokenName: 'Release agent' })]}
+      />,
+    );
+    const card = screen.getByRole('article', { name: 'Another member commented' });
+    fireEvent.click(within(card).getByRole('button', { name: 'Add reaction' }));
+    expect(within(card).getByRole('list', { name: 'Who reacted' })).toHaveTextContent(
+      'via Release agent',
+    );
+    fireEvent.click(within(card).getByRole('button', { name: 'Thinking' }));
+    expect(fake.toggleReaction).toHaveBeenCalledWith(comment().id, '🤔');
+    expect(within(card).queryByRole('list', { name: 'Who reacted' })).toBeNull();
+  });
+
+  it('waits for a pending comment to reach the server', () => {
+    render(
+      <CommentList
+        loading={false}
+        comments={list([comment({ createdAt: null })], true)}
+        reactions={[]}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: 'Add reaction' })).toBeNull();
+  });
 });

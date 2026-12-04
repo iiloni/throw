@@ -155,11 +155,13 @@ project key changes. Key resolution follows [ADR 0007](0007-task-identifiers.md)
 | `update_tag` | Rename a tag, edit its appearance or change its parent. |
 | `move_tag` | Place a tag before or after a sibling under the same parent. |
 | `list_tasks` | List tasks or search their titles, descriptions and current keys. Filter by project, status or category, priority, size, tag, parent and trash state. Exclude effectively trashed tasks by default. |
-| `get_task` | Read a task, its relations and whether an open task blocks it, and its subtasks, comments and history, with cursors for those sections. |
+| `get_task` | Read a task, its relations and whether an open task blocks it, and its subtasks, comments (with their reactions grouped by emoji) and history, with cursors for those sections. |
 | `create_task` | Create a task in a project or create a subtask by supplying its parent. |
 | `update_task` | Edit the title, description, priority or size, or trash or restore the task. |
 | `move_task` | Change status or place a task relative to an existing neighbor in the destination lane. The server computes the position with the existing fractional ordering. |
 | `add_comment` | Post a comment on a task. |
+| `add_comment_reaction` | React to a comment with one emoji, as the calling token. Answers `existing` if the token already has. |
+| `remove_comment_reaction` | Take the calling token's emoji off a comment. Answers `absent` if it was not there. |
 | `set_task_tags` | Set or clear the primary tag and add or remove individual secondary tags. |
 | `add_task_relation` | Link a task to another in the workspace: `blocks`, `blocked_by`, `duplicates`, `duplicated_by` or `relates_to`. |
 | `remove_task_relation` | Remove a relation by id, or by the task, relation and other task. |
@@ -306,7 +308,8 @@ All pages use transaction order and a stable ID tie-breaker. Metadata on task an
 changes uses the current task title and key. The field changes carry historical values.
 For refused task fields, `after` is the value that stood and `requested` is the refused
 value. Description changes carry versions. Set `includeOwn: true` to see the calling
-token's writes. Attribution uses IDs for filtering, so two credentials with the same name
+token's writes. Comment reactions are acknowledgements rather than changes and are not in
+the feed; `get_task` lists them, with `byYou` marking the calling token's own. Attribution uses IDs for filtering, so two credentials with the same name
 remain distinct. Pre-migration entries only have names and remain visible by default.
 
 Rows store the full writing transaction ID (`xid8`). An opaque `v1.` cursor holds the

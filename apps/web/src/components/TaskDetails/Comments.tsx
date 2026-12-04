@@ -1,5 +1,5 @@
-import type { Comment } from '@throw/shared';
-import { Bot, CloudUpload, Pencil, PenLine, Trash2, UserRound } from 'lucide-react';
+import type { Comment, CommentReaction } from '@throw/shared';
+import { Bot, CloudUpload, Pencil, PenLine, SmilePlus, Trash2, UserRound } from 'lucide-react';
 import {
   AnimatePresence,
   motion,
@@ -13,6 +13,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -24,10 +25,12 @@ import { Button } from '@/components/ui/button';
 import { signedInUserId } from '@/lib/collections';
 import { deleteComment, editComment } from '@/lib/comments';
 import { haptics } from '@/lib/haptics';
+import { useDesktop } from '@/lib/media';
 import { animateSteadySpring, curves, springs, stopSteady } from '@/lib/motion';
 import type { TimelineItem } from '@/lib/timeline';
 import { cn } from '@/lib/utils';
 import { CommentComposer } from './CommentComposer';
+import { CommentReactions, ReactionTray } from './CommentReactions';
 import { relativeTime, relativeTimeChange } from './history';
 import { author, commentSurface, fullTime } from './timelineParts';
 
@@ -287,15 +290,25 @@ function Avatar({ comment }: { comment: Comment }) {
 const CommentCard = memo(function CommentCard({
   comment,
   pending,
+  reactions,
 }: {
   comment: Comment;
   pending: boolean;
+  /** Its reactions, or null where the server keeps none (ADR 0003), which hides them. */
+  reactions: readonly CommentReaction[] | null;
 }) {
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [picking, setPicking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const desktop = useDesktop();
+  const pickerOpener = useRef<HTMLElement | null>(null);
   const own = comment.userId !== null && comment.userId === signedInUserId;
-  const actions = own && !editing && !deleting;
+  // Reacting needs the comment on the server, which a pending one may never reach.
+  const canReact = reactions !== null && !pending && !editing && !deleting;
+  // Once there are reactions, the row's own button adds one; the header's stands in before.
+  const headerReact = canReact && reactions.length === 0;
+  const actions = (own && !editing && !deleting) || headerReact;
   return (
     <article
       aria-label={`${author(comment.userId)} commented`}
@@ -336,22 +349,48 @@ const CommentCard = memo(function CommentCard({
               // size it can hit.
               '-my-1 -mr-1.5 flex shrink-0 transition-opacity duration-150 pointer-coarse:-my-2',
               'pointer-fine:opacity-0 pointer-fine:group-hover/comment:opacity-100 pointer-fine:group-focus-within/comment:opacity-100',
+              // An open picker keeps the button that opened it in sight.
+              picking && 'pointer-fine:opacity-100',
             )}
           >
-            <IconButton
-              label="Edit comment"
-              className="text-muted-foreground hover:text-foreground pointer-coarse:size-10 [&_svg]:size-3.5"
-              onClick={() => setEditing(true)}
-            >
-              <Pencil />
-            </IconButton>
-            <IconButton
-              label="Delete comment"
-              className="text-muted-foreground hover:text-destructive pointer-coarse:size-10 [&_svg]:size-3.5"
-              onClick={() => setDeleting(true)}
-            >
-              <Trash2 />
-            </IconButton>
+            {headerReact && (
+              <IconButton
+                label="Add reaction"
+                aria-expanded={picking}
+                data-reaction-trigger=""
+                className="text-muted-foreground hover:text-foreground pointer-coarse:size-10 [&_svg]:size-3.5"
+                onClick={(event) => {
+                  pickerOpener.current = event.currentTarget;
+                  setPicking((open) => !open);
+                }}
+              >
+                <SmilePlus />
+              </IconButton>
+            )}
+            {own && !editing && !deleting && (
+              <>
+                <IconButton
+                  label="Edit comment"
+                  className="text-muted-foreground hover:text-foreground pointer-coarse:size-10 [&_svg]:size-3.5"
+                  onClick={() => {
+                    setPicking(false);
+                    setEditing(true);
+                  }}
+                >
+                  <Pencil />
+                </IconButton>
+                <IconButton
+                  label="Delete comment"
+                  className="text-muted-foreground hover:text-destructive pointer-coarse:size-10 [&_svg]:size-3.5"
+                  onClick={() => {
+                    setPicking(false);
+                    setDeleting(true);
+                  }}
+                >
+                  <Trash2 />
+                </IconButton>
+              </>
+            )}
           </span>
         )}
       </div>
@@ -380,6 +419,27 @@ const CommentCard = memo(function CommentCard({
           )}
         </div>
       </Swap>
+      {reactions !== null && !pending && (
+        <CommentReactions
+          commentId={comment.id}
+          reactions={reactions}
+          desktop={desktop}
+          picking={canReact && desktop && picking}
+          onPicking={setPicking}
+          returnFocus={pickerOpener}
+        />
+      )}
+      {reactions !== null && !desktop && (
+        <Swap swapKey={canReact && picking ? 'picking' : 'none'} reveal={picking}>
+          {canReact && picking && (
+            <ReactionTray
+              commentId={comment.id}
+              reactions={reactions}
+              onClose={() => setPicking(false)}
+            />
+          )}
+        </Swap>
+      )}
       {own && (
         <Swap swapKey={deleting ? 'confirm' : 'none'} reveal={deleting}>
           {deleting && (
@@ -473,9 +533,30 @@ function CommentItem({
 }
 
 type CommentEntry = Extract<TimelineItem, { type: 'comment' }>;
+const noReactions: CommentReaction[] = [];
 
-/** The task's comments in server order. */
-export function CommentList({ comments, loading }: { comments: CommentEntry[]; loading: boolean }) {
+/**
+ * The task's comments in server order. `reactions` are the task's comment reactions, or null
+ * where the server keeps none, which leaves reactions out.
+ */
+export function CommentList({
+  comments,
+  loading,
+  reactions = null,
+}: {
+  comments: CommentEntry[];
+  loading: boolean;
+  reactions?: readonly CommentReaction[] | null;
+}) {
+  const byComment = useMemo(() => {
+    const map = new Map<string, CommentReaction[]>();
+    for (const reaction of reactions ?? []) {
+      const list = map.get(reaction.commentId);
+      if (list) list.push(reaction);
+      else map.set(reaction.commentId, [reaction]);
+    }
+    return map;
+  }, [reactions]);
   // Comments already on the device appear with the list; only later ones arrive.
   const [settled, setSettled] = useState(false);
   useEffect(() => {
@@ -486,7 +567,11 @@ export function CommentList({ comments, loading }: { comments: CommentEntry[]; l
       <AnimatePresence initial={false}>
         {comments.map((item) => (
           <CommentItem key={item.id} id={item.id} arrive={settled}>
-            <CommentCard comment={item.comment} pending={item.pending} />
+            <CommentCard
+              comment={item.comment}
+              pending={item.pending}
+              reactions={reactions === null ? null : (byComment.get(item.id) ?? noReactions)}
+            />
           </CommentItem>
         ))}
       </AnimatePresence>

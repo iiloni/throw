@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { activityChangeSchema } from './activity';
+import { reactionEmojiSchema } from './commentReactions';
 import {
   githubReleaseSchema,
   githubReleasesResponseSchema,
@@ -102,6 +103,20 @@ const activity = z.object({
   createdAt: timestampSchema,
   changes: z.array(changeResult),
 });
+const reactionGroup = z.object({
+  emoji: z.string(),
+  count: z.int(),
+  reactors: z.array(
+    z.object({
+      userId: z.string(),
+      viaTokenName: z
+        .string()
+        .nullable()
+        .describe('The token the person reacted through, or null for their own reaction.'),
+    }),
+  ),
+  byYou: z.boolean().describe('This connection’s token has reacted with this emoji.'),
+});
 const comment = z.object({
   id: uuid,
   userId: z.string().nullable(),
@@ -109,6 +124,10 @@ const comment = z.object({
   createdAt: timestampSchema,
   editedAt: timestampSchema.nullable(),
   body: textDocument,
+  reactions: z
+    .array(reactionGroup)
+    .default([])
+    .describe('Emoji reactions, grouped by emoji in the order each was first used.'),
 });
 const status = statusSchema.omit({ projectId: true, workspaceId: true });
 const tag = tagSchema
@@ -522,6 +541,33 @@ export const mcpTools = {
   add_comment: {
     input: z.strictObject({ operationId, task: taskRef, body: markdown }),
     output: z.object({ task: taskReference, commentId: uuid, operationId: z.uuidv7() }),
+  },
+  add_comment_reaction: {
+    input: z.strictObject({
+      operationId,
+      commentId: uuid.describe('A comment id from get_task.'),
+      emoji: reactionEmojiSchema.describe('One emoji, such as 👀 or 👍.'),
+    }),
+    output: z.object({
+      operationId: z.uuidv7(),
+      outcome: z
+        .enum(['added', 'existing'])
+        .describe('existing: this token had already reacted with this emoji.'),
+      reactionId: uuid,
+      emoji: z.string(),
+    }),
+  },
+  remove_comment_reaction: {
+    input: z.strictObject({
+      operationId,
+      commentId: uuid.describe('A comment id from get_task.'),
+      emoji: reactionEmojiSchema,
+    }),
+    output: z.object({
+      operationId: z.uuidv7(),
+      outcome: z.enum(['removed', 'absent']),
+      reactionId: uuid.nullable(),
+    }),
   },
 };
 

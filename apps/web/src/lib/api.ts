@@ -1,5 +1,6 @@
 import type {
   CreateComment,
+  CreateCommentReaction,
   CreateGithubConnection,
   CreateGithubRelease,
   CreateMcpToken,
@@ -48,6 +49,7 @@ import type { z } from 'zod';
 import { getAuthToken } from './auth';
 import {
   compatibleFetch,
+  ensureCommentReactionsSupport,
   ensureGithubReleasesSupport,
   ensureInstructionsSupport,
   ensureStatusColorSupport,
@@ -339,4 +341,15 @@ export const api = {
   updateComment: (id: string, body: UpdateComment) =>
     request<TxidResponse>(`/comments/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteComment: (id: string) => request<TxidResponse>(`/comments/${id}`, { method: 'DELETE' }),
+  addCommentReaction: (body: CreateCommentReaction) =>
+    writeWithCapability<TxidResponse>(
+      '/comment-reactions',
+      'POST',
+      body,
+      ensureCommentReactionsSupport,
+    ),
+  removeCommentReaction: async (id: string) => {
+    await ensureCommentReactionsSupport();
+    return request<TxidResponse>(`/comment-reactions/${id}`, { method: 'DELETE' });
+  },
 };
