@@ -101,23 +101,25 @@ test('quiet mode holds webhooks, folds the batch and sends its net effect when t
   test.setTimeout(90_000);
   const { account, request, workspaceId, projectId, statusId } = await setUp(page);
   const receiver = await startReceiver();
+  const about = (taskId: string) =>
+    receiver.received.filter(({ payload }) => payload.taskId === taskId);
+  let bystander: Account | undefined;
+  let elsewhere: Awaited<ReturnType<typeof workspaceWithProject>> | undefined;
   // Another account's webhook, which quiet mode leaves alone. Once its notice of a change made
   // after the batch arrives, the worker has had its chance at everything due before it.
-  const bystander = await createAccount(request);
-  const elsewhere = await workspaceWithProject(request, bystander);
   const sentinel = async () => {
     const id = await createTask(
       request,
-      bystander,
-      elsewhere.projectId,
-      elsewhere.statusId,
+      bystander!,
+      elsewhere!.projectId,
+      elsewhere!.statusId,
       'Sentinel',
     );
     await receiver.next(({ payload }) => payload.taskId === id);
   };
-  const about = (taskId: string) =>
-    receiver.received.filter(({ payload }) => payload.taskId === taskId);
   try {
+    bystander = await createAccount(request);
+    elsewhere = await workspaceWithProject(request, bystander);
     expect(
       (
         await request.post('/api/webhooks', {

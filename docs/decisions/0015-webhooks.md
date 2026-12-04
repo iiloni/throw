@@ -286,8 +286,9 @@ server would refuse it. A webhook from an older server reads as 0.
   description typed for a long time before it is saved. The change feed
   has every change meanwhile.
 - While quiet mode is on, every announced write that its webhooks follow takes the
-  workspace's webhook lock and folds, as quiet windows do, including writes for webhooks with
-  no window; each claim also checks the paused webhooks. Turning quiet mode off takes the lock
+  workspace's webhook lock, as quiet windows do, including writes for webhooks with no
+  window: task and structure changes fold, and comments stay deliveries of their own. Each
+  claim also checks the paused webhooks. Turning quiet mode off takes the lock
   once and updates every waiting delivery of those webhooks.
 - Quiet mode has no time limit: deliveries wait as long as it is on (folded, so one per task
   or project). Held deliveries are still cleared after a day; pending ones are not.
