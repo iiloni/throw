@@ -450,7 +450,8 @@ are neutral: cards there take their project's color, and tag colors mean differe
 things in each project.
 Until its number and project key sync, the identifier reads “Pending”. The owner chose this
 quiet content when the real board was built (2026-10-14): status appears only in the mixed
-backlog and closed zones; a subtask card has a small marker instead of a parent-title row,
+backlog and closed zones; a subtask card names its parent in a small pill in its footer
+rather than a parent-title row (see [Subtasks on the board](#subtasks-on-the-board)),
 and a closed card does not add a relative timestamp. It shows its priority only
 when the [setting](#board-settings) asks for it, since the card's place in the column
 already says it. It does not show the description.
@@ -469,6 +470,23 @@ By default subtasks live with their parent: their statuses are tracked but do no
 on the board. A board settings option shows subtasks as top-level cards, marked as subtasks,
 in their own status columns. Like the other board settings it is kept on the device and
 applies to every board.
+
+With subtasks as cards, a parent's subtasks stand for it, so an open parent steps aside from
+the board rather than sitting in one column as a card with no work of its own (THR-191,
+2026-12-04):
+
+- An open parent is aside while any of its subtasks is open, and after the last one closes
+  until it completes with them, so it does not flash back into its column on the way to
+  Closed. Left open with every subtask closed (all cancelled, or reopened after they
+  finished), it is work again and comes back as a card. A closed parent reads in the closed
+  zone as any finished work, and a task with no subtasks outside the trash is never aside.
+- Each subtask card names its parent in a quiet pill in its footer. Tapping it opens the
+  parent, which dissolves out of the pill as a related task does from its row; in a selection
+  it adds or removes the card as tapping the card would. The parent is also reached from the
+  subtask's breadcrumb, the search's Enter and the palette, and new subtasks are added from it.
+- Aside parents are not cards anywhere the board counts or moves cards: columns and their
+  folded strips, the backlog and closed zones' counts, the filter's counts, drag, keyboard carry
+  and selection. This holds on the phone, the compact split and the cross-project board.
 
 Two drag interactions are kept in mind for later: dragging a subtask out to make it a task,
 and dropping a card on another to make it a subtask.
@@ -686,8 +704,18 @@ projects, so it works offline.
 - The layout is layered and deterministic: weakly connected groups are stacked largest
   first, layers are ordered to cut crossings, and an arrow that would close a cycle is drawn
   in red against the flow rather than hidden.
+- A parent is not a node beside its subtasks but the group they stand in (THR-191,
+  2026-12-04): a quiet frame around those of its subtasks the graph shows, titled with its
+  identifier, title, any blocked or closed state and its subtasks' progress. The title opens the
+  parent as a node does. The subtasks inside are laid out as a graph of their own, and the group
+  then takes part in the layout as one box, so what is outside never sits inside it; an arrow to
+  or from a subtask crosses the frame's edge to reach it, and one to or from the parent itself
+  meets the title. A parent with nothing shown inside and no arrow of its own is left out like
+  any unlinked task, and comes in with Unlinked as its title alone. Parents count through their
+  subtasks: the summary's ready and blocked counts and the Ready mark leave them out, while a
+  parent's own arrows still take part in the critical path and what waits on it.
 - The board's search and filters narrow the graph, matching each task on its own (a subtask
-  is a node of its own). Toggles, kept on the device, show closed work and tasks with no
+  is a node of its own, and its parent's frame still names it when the parent does not match). Toggles, kept on the device, show closed work and tasks with no
   blocking relation (both hidden by default) and mark the critical path (the longest chain of
   open work) or ready work. A task many others wait on is marked with how much work it frees.
 - Hovering or focusing a node, or opening its task, lights its blockers and dependents all the

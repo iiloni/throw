@@ -6,6 +6,7 @@ import {
   type BoardRelations,
   compareTasks,
   identifier,
+  isCard,
   type Project,
   projectOf,
   type Tag,
@@ -320,7 +321,7 @@ export function facetCounts(
   const linked = data.relations;
   const shipped = data.releases;
   const cards = new Set(
-    data.tasks.filter((task) => subtasksAsCards || task.parentId === null).map((task) => task.id),
+    data.tasks.filter((task) => isCard(data, task, subtasksAsCards)).map((task) => task.id),
   );
   const add = <K>(counts: Map<K, Set<string>>, key: K, card: string) => {
     let set = counts.get(key);

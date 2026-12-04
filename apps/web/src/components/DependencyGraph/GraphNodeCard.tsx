@@ -148,3 +148,110 @@ export const GraphNodeCard = memo(function GraphNodeCard({
     </motion.button>
   );
 });
+
+/**
+ * A parent in the graph: not a card beside its subtasks but the group they stand in, a quiet
+ * frame around those the graph shows, titled with its key, title and progress. The title opens
+ * the parent as a card does; edges to and from the parent itself meet it there.
+ */
+export const GraphGroupFrame = memo(function GraphGroupFrame({
+  node,
+  x,
+  y,
+  width,
+  height,
+  header,
+  open,
+  emphasis,
+  critical,
+  reduced,
+  onOpen,
+  onPoint,
+  onFocusNode,
+  onKeyDown,
+}: {
+  node: GraphNode;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** The title band's height, where its edges meet it. */
+  header: number;
+  open: boolean;
+  emphasis: NodeEmphasis;
+  critical: boolean;
+  reduced: boolean;
+  onOpen: (node: GraphNode, element: HTMLElement) => void;
+  onPoint: (id: string | null) => void;
+  onFocusNode: (id: string | null) => void;
+  onKeyDown: (event: KeyboardEvent<HTMLButtonElement>, id: string) => void;
+}) {
+  const closed = node.state === 'done' || node.state === 'cancelled';
+  const progress = node.subtasks ?? { done: 0, total: 0 };
+  return (
+    <motion.div
+      data-graph-group={node.id}
+      data-state={node.state}
+      data-emphasis={emphasis}
+      data-color={node.color ?? undefined}
+      initial={reduced ? false : { opacity: 0, x, y, width, height }}
+      animate={{ opacity: emphasis === 'dimmed' ? 0.4 : closed ? 0.75 : 1, x, y, width, height }}
+      exit={reduced ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0 }}
+      transition={reduced ? { duration: 0 } : springs.smooth}
+      className={cn(
+        'pointer-events-none absolute top-0 left-0 rounded-[1.375rem] border',
+        node.color ? 'border-tint-accent/25 bg-tint/40' : 'border-border bg-foreground/[0.025]',
+        critical && 'ring-2 ring-priority-high/80',
+        open && 'ring-2 ring-brand',
+      )}
+    >
+      <motion.button
+        type="button"
+        data-graph-node={node.id}
+        data-group=""
+        data-state={node.state}
+        aria-label={nodeLabel(node)}
+        aria-current={open ? 'true' : undefined}
+        onClick={(event: MouseEvent<HTMLButtonElement>) => onOpen(node, event.currentTarget)}
+        onPointerEnter={(event) => {
+          if (event.pointerType === 'mouse') onPoint(node.id);
+        }}
+        onPointerLeave={(event) => {
+          if (event.pointerType === 'mouse') onPoint(null);
+        }}
+        onFocus={() => onFocusNode(node.id)}
+        onBlur={() => onFocusNode(null)}
+        onKeyDown={(event) => onKeyDown(event, node.id)}
+        style={{ height: header }}
+        className="pointer-events-auto flex w-full min-w-0 cursor-pointer select-none items-center gap-2 rounded-t-[1.375rem] px-3.5 text-left text-foreground/70 text-xs outline-none transition-colors [-webkit-touch-callout:none] hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/60"
+      >
+        <StatusGlyph
+          category={node.category}
+          color={node.statusColor}
+          className="size-3 shrink-0"
+        />
+        <span className="shrink-0 font-medium tabular-nums">{node.identifier}</span>
+        <span
+          className={cn(
+            'min-w-0 flex-1 truncate font-medium text-[0.8125rem] text-foreground',
+            node.state === 'cancelled' && 'line-through decoration-foreground/40',
+          )}
+        >
+          {node.title || 'Untitled task'}
+        </span>
+        {(node.state === 'blocked' || closed) && <StateBadge node={node} />}
+        {progress.total > 0 && (
+          <span className="flex shrink-0 items-center gap-1.5 tabular-nums">
+            <span aria-hidden className="h-1 w-8 overflow-hidden rounded-full bg-foreground/[0.1]">
+              <span
+                className="block h-full rounded-full bg-foreground/55"
+                style={{ width: `${(progress.done / progress.total) * 100}%` }}
+              />
+            </span>
+            {progress.done}/{progress.total}
+          </span>
+        )}
+      </motion.button>
+    </motion.div>
+  );
+});

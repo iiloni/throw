@@ -155,6 +155,10 @@ keep the strip's room, and any click in it, its edge or `[` opens it for good.
 A card's subtask list springs its own height (`useUnfold` in `Board/SubtaskUnderlay.tsx`); the
 gallery measures it at its end (`settleSubtaskLists`) and moves the cards below with the same
 spring from the same paint, each keeping its column while only heights change.
+With subtasks as cards, an open parent steps aside from both boards while its subtasks stand
+for it (`parentsAside` and `isCard` in `Board/model.ts`, read by `listTasks`, `countIn` and
+`facetCounts`), and each subtask card's footer names its parent in a pill that opens it
+(`ParentMark` in `Board/TaskCard.tsx`).
 Desktop columns on both boards fold to a strip, as Catch's deck does
 (`Board/BoardColumn.tsx`, remembered per project by `useCollapsedColumns` in `Board/state.ts`).
 A phone's project board reads the same folds: its pager skips folded columns, which stay as
@@ -225,6 +229,11 @@ board's own. `graphModel.ts` turns the board's data, relations and `TaskBlockers
 nodes and edges (states match the cards' blocked mark), `layout.ts` is the pure layered
 layout and `analysis.ts` the critical path, reachability and bottleneck counts, all unit
 tested. `viewport.ts` pans and zooms by motion values; the canvas fits itself until moved.
+A parent is the group its subtasks stand in (THR-191): `dependencyGraph` returns `groups`
+(parent id to the subtask nodes drawn inside) and marks the parent's node with `subtasks`
+(`isGroup`); `layoutGraph` lays each group's members out first, with zero-sized ports pinned to
+its first and last layers for edges that leave it, then lays the groups out as sized boxes, and
+`GraphCanvas` draws them as `GraphGroupFrame`s beneath the edges and cards.
 
 Server admins manage every account and the signup invites at `/settings/admin/users`
 (ADR 0018): `components/UserManagement` (roles, password resets and deletion, each confirmed in a

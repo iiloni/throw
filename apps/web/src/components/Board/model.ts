@@ -187,6 +187,60 @@ export function subtasksOf(tasks: Task[], parentId: string) {
     );
 }
 
+const asideByData = new WeakMap<BoardData, ReadonlySet<string>>();
+
+function timeOf(at: string | undefined) {
+  const value = at === undefined ? Number.NaN : Date.parse(at);
+  return Number.isNaN(value) ? null : value;
+}
+
+/**
+ * The parents that step aside while subtasks are cards (spec, "Subtasks on the board"): their
+ * subtasks stand for them in the columns, so the parent is not a card of its own. An open parent
+ * is aside while any of its subtasks is open, and once the last closes until it completes with
+ * them (the server completes it when one of them is done), so it does not flash back into its
+ * column on the way to Closed. One left open with every subtask closed (all cancelled, or
+ * reopened after they finished) is work again and comes back. A closed parent, and a task with
+ * no subtasks, is never aside.
+ */
+export function parentsAside(data: BoardData): ReadonlySet<string> {
+  const known = asideByData.get(data);
+  if (known) return known;
+  const children = new Map<string, Task[]>();
+  for (const task of data.tasks) {
+    if (task.parentId === null) continue;
+    const list = children.get(task.parentId);
+    if (list) list.push(task);
+    else children.set(task.parentId, [task]);
+  }
+  const category = (task: Task) => statusById(data.project, task.statusId)?.category ?? 'backlog';
+  const aside = new Set<string>();
+  for (const task of data.tasks) {
+    const subtasks = children.get(task.id);
+    if (!subtasks || isClosed(category(task))) continue;
+    if (subtasks.some((subtask) => !isClosed(category(subtask)))) {
+      aside.add(task.id);
+      continue;
+    }
+    // Every subtask is closed: one is done and the parent was last touched before the last of
+    // them closed, so its completion is on its way.
+    const touched = timeOf(task.updatedAt ?? task.createdAt);
+    const done = subtasks.filter((subtask) => category(subtask) === 'done');
+    const lastClosed = Math.max(...subtasks.map((subtask) => subtask.closedAt ?? 0));
+    if (done.length > 0 && touched !== null && lastClosed >= touched) aside.add(task.id);
+  }
+  asideByData.set(data, aside);
+  return aside;
+}
+
+/**
+ * Whether a task is a card of its own on the board: by default only top-level tasks are, with
+ * their subtasks under them; with subtasks as cards every task is, but a parent aside.
+ */
+export function isCard(data: BoardData, task: Task, subtasksAsCards: boolean) {
+  return subtasksAsCards ? !parentsAside(data).has(task.id) : task.parentId === null;
+}
+
 /** Where a move puts a task. */
 export type Placement = {
   /** Omit to keep the task's status, as when reordering a gallery of mixed statuses. */

@@ -23,6 +23,7 @@ import {
   compareTasks,
   DEFAULT_PRIORITY,
   groupByPriority,
+  isCard,
   isClosed,
   movedElsewhere,
   moveTo,
@@ -178,7 +179,7 @@ function expandColumnOf(state: BoardState, taskId: string) {
   if (!isDesktop()) return;
   const { project, tasks } = current(state);
   const task = tasks.find((item) => item.id === taskId);
-  if (!task || (task.parentId !== null && !state.subtasksAsCards)) return;
+  if (!task || !isCard(current(state), task, state.subtasksAsCards)) return;
   const column = foldingColumnOf(project, task);
   if (column) setCollapsed(project, column, false);
 }
@@ -613,7 +614,8 @@ export function bandsOf(
 
 /** The cards a list shows, in order. */
 export function listTasks(state: BoardState, listId: ListId): Task[] {
-  const { project, tasks } = current(state);
+  const data = current(state);
+  const { project, tasks } = data;
   const category = targetCategory(listId);
   const statusIds =
     listId === 'backlog'
@@ -642,7 +644,7 @@ export function listTasks(state: BoardState, listId: ListId): Task[] {
           : compareTasks;
   return tasks
     .filter((task) => statusIds.includes(task.statusId))
-    .filter((task) => state.subtasksAsCards || task.parentId === null)
+    .filter((task) => isCard(data, task, state.subtasksAsCards))
     .filter((task) => visible === null || visible.has(task.id))
     .sort(compare);
 }
@@ -665,10 +667,11 @@ export function countIn(state: BoardState, statusId: string) {
   const category = targetCategory(statusId);
   if (category) return listTasks(state, `category:${category}`).length;
   const visible = visibleIds(state);
-  return current(state).tasks.filter(
+  const data = current(state);
+  return data.tasks.filter(
     (task) =>
       task.statusId === statusId &&
-      (state.subtasksAsCards || task.parentId === null) &&
+      isCard(data, task, state.subtasksAsCards) &&
       (visible === null || visible.has(task.id)),
   ).length;
 }

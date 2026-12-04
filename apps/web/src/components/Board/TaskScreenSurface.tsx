@@ -56,6 +56,7 @@ export function TaskScreenSurface({ task, covered = false }: { task: Task; cover
   const [face, setFace] = useState({
     showStatus: origin?.showStatus ?? true,
     statusControl: origin?.statusControl ?? false,
+    parentMark: origin?.parentMark ?? true,
   });
   const color = taskColor(project, task);
   const viewport = useMotionValue({ width: innerWidth, height: innerHeight });
@@ -194,7 +195,11 @@ export function TaskScreenSurface({ task, covered = false }: { task: Task; cover
         card.set(rect);
         if (rect) {
           if (!rect.row) {
-            setFace({ showStatus: rect.showStatus, statusControl: rect.statusControl });
+            setFace({
+              showStatus: rect.showStatus,
+              statusControl: rect.statusControl,
+              parentMark: rect.parentMark,
+            });
             setTaskCardHidden(task.id, true);
             landing = window.setTimeout(
               () => landTaskCard(task.id),
@@ -352,6 +357,7 @@ export function TaskScreenSurface({ task, covered = false }: { task: Task; cover
               task={task}
               showStatus={face.showStatus}
               statusAsControl={face.statusControl}
+              parentMark={face.parentMark ? 'static' : 'none'}
             />
           </motion.div>
           <motion.div
