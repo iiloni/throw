@@ -405,3 +405,70 @@ export async function shortenWaiting(
     .returning({ id: webhookDeliveries.id });
   if (shortened.length) await tx.execute(sql`SELECT pg_notify(${WEBHOOK_CHANNEL}, '')`);
 }
+
+/**
+ * Someone is still writing a task they have not saved yet, such as a description held as a
+ * draft until its pane closes. Like a change, it pushes back what the webhooks that would follow
+ * a change to the task have waiting, so they are not woken before the save arrives. Unlike one,
+ * it queues nothing and touches no task, log or held delivery: with nothing waiting it changes
+ * nothing, and it never brings a delivery forward. Answers how many deliveries it pushed back.
+ */
+export async function extendWaiting(
+  tx: Transaction,
+  actor: { userId: string },
+  scope: { workspaceId: string; projectId: string },
+) {
+  const followed = await tx
+    .select({
+      id: webhooks.id,
+      projectId: webhooks.projectId,
+      ignoreTokenWrites: webhooks.ignoreTokenWrites,
+      quietWindowSeconds: webhooks.quietWindowSeconds,
+      projectTrashed: sql<boolean>`${projects.deletedAt} IS NOT NULL`,
+    })
+    .from(webhooks)
+    .innerJoin(
+      workspaceMembers,
+      and(
+        eq(workspaceMembers.workspaceId, webhooks.workspaceId),
+        eq(workspaceMembers.userId, webhooks.userId),
+      ),
+    )
+    .leftJoin(projects, eq(projects.id, webhooks.projectId))
+    .where(
+      and(
+        eq(webhooks.workspaceId, scope.workspaceId),
+        eq(webhooks.enabled, true),
+        sql`${webhooks.quietWindowSeconds} > 0`,
+      ),
+    );
+  const change = { projectId: scope.projectId, entityType: 'task' as const, kind: 'updated' };
+  const quiet = followed.filter((target) => followsChange(target, change, actor));
+  if (!quiet.length) return 0;
+  const waiting = (ids: string[]) =>
+    and(
+      inArray(webhookDeliveries.webhookId, ids),
+      eq(webhookDeliveries.status, 'pending'),
+      eq(webhookDeliveries.attempts, 0),
+    );
+  // Most keystrokes find nothing waiting, and need not queue behind the workspace's writes.
+  const [any] = await tx
+    .select({ id: webhookDeliveries.id })
+    .from(webhookDeliveries)
+    .where(waiting(quiet.map((target) => target.id)))
+    .limit(1);
+  if (!any) return 0;
+  await lockQuietWindows(tx, scope.workspaceId);
+  let extended = 0;
+  for (const target of await currentWindows(tx, quiet)) {
+    if (target.quietWindowSeconds <= 0) continue;
+    const until = afterWindow(target.quietWindowSeconds);
+    const rows = await tx
+      .update(webhookDeliveries)
+      .set({ nextAttemptAt: until })
+      .where(and(waiting([target.id]), sql`${webhookDeliveries.nextAttemptAt} < ${until}`))
+      .returning({ id: webhookDeliveries.id });
+    extended += rows.length;
+  }
+  return extended;
+}

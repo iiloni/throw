@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { type APIRequestContext, expect, test } from '@playwright/test';
+import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { createMcpTokenResponseSchema } from '../packages/shared/src/mcpTokens';
 import { STARTER_STATUSES } from '../packages/shared/src/statuses';
 import {
@@ -10,7 +10,7 @@ import {
   webhooksResponseSchema,
   webhookTestResponseSchema,
 } from '../packages/shared/src/webhooks';
-import { createAccount } from './helpers';
+import { APP_LOAD_TIMEOUT, createAccount, signUp } from './helpers';
 import { expectSigned, startReceiver } from './webhook-helpers';
 
 type Account = Awaited<ReturnType<typeof createAccount>>;
@@ -714,6 +714,73 @@ test('a quiet window waits until nothing the webhook follows has changed @api', 
     await receiver.close();
   }
 });
+
+test('typing a description keeps the quiet window open until the draft is saved', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'The same description editor sends it on both; sync is not layout bound');
+  test.setTimeout(120_000);
+  const account = await signUp(page);
+  const request = page.request;
+  const workspaceId = (await inventory(request, account)).workspaces[0]!.id;
+  const project = await makeProject(request, account, workspaceId);
+  const backlog = project.statuses.find((status) => status.category === 'backlog')!;
+  const { createTask, change } = taskActions(request, account, project.id, backlog.id);
+  const receiver = await startReceiver();
+  // Longer than the app's 10 s heartbeat, which must land inside it.
+  const window = 12;
+  try {
+    const taskId = await createTask('Plan');
+    await createWebhook(request, account, {
+      workspaceId,
+      projectId: project.id,
+      name: 'Patient agent',
+      url: receiver.url(),
+      quietWindowSeconds: window,
+    });
+    await page.goto(`/w/${workspaceId}/p/${project.id}?view=board`);
+    const card = page.getByRole('article', { name: 'HOOK-1 Plan', exact: true });
+    await expect(card).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+    await card.click();
+    const editor = page
+      .getByLabel('Task', { exact: true })
+      .locator('.bn-editor[contenteditable="true"]');
+    await expect(editor).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+
+    // The title is saved at once and starts the window; the description stays a draft.
+    await change(taskId, { title: { before: 'Plan', after: 'Plan the move' } });
+    const titled = Date.now();
+    await editor.click();
+    const heartbeats: number[] = [];
+    page.on('response', (response) => {
+      if (response.url().endsWith(`/api/tasks/${taskId}/typing`))
+        heartbeats.push(response.status());
+    });
+    await typeFor(page, (window + 10) * 1000);
+    expect(Date.now() - titled).toBeGreaterThan(window * 1000);
+    expect(receiver.received, 'announced while the description was still typed').toEqual([]);
+    expect(heartbeats.length).toBeGreaterThanOrEqual(2);
+    expect(heartbeats.every((status) => status === 204)).toBe(true);
+
+    // Closing saves the draft, which folds into the waiting notice.
+    await page.getByRole('button', { name: 'Back to the board', exact: true }).click();
+    const sent = await receiver.next(({ payload }) => payload.taskId === taskId);
+    expect(sent.payload.changedFields?.sort()).toEqual(['description', 'title']);
+    expect(receiver.received).toHaveLength(1);
+  } finally {
+    await receiver.close();
+  }
+});
+
+/** Types a word a second for as long as asked. */
+async function typeFor(page: Page, ms: number) {
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    await page.keyboard.type('word ');
+    await page.waitForTimeout(1000);
+  }
+}
 
 test('a failing receiver is retried, reported and stops when the owner leaves @api', async ({
   request,
