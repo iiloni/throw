@@ -128,6 +128,13 @@ async function bootstrap<T>(path: string): Promise<T> {
   return response.json() as Promise<T>;
 }
 export const api = {
+  /** A heartbeat for a draft being typed in a task; see `lib/typingHeartbeat.ts`. */
+  taskTyping: (taskId: string) =>
+    apiResponse(`/tasks/${taskId}/typing`, {
+      method: 'POST',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(10_000),
+    }),
   mcpTokens: (signal?: AbortSignal) =>
     request<unknown>('/mcp-tokens', { cache: 'no-store', signal }).then(
       mcpTokensResponseSchema.parse,

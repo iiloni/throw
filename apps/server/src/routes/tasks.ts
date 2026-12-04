@@ -16,9 +16,22 @@ import { lockTagTree } from '../lib/tagTree';
 import { createTask, lockTask, lockTasksInOrder, updateTask } from '../lib/taskWrites';
 import { currentTxid } from '../lib/txid';
 import { memberWorkspaces } from '../lib/workspaces';
-import { enqueueWebhooks } from '../webhooks/enqueue';
+import { enqueueWebhooks, extendWaiting } from '../webhooks/enqueue';
 
 const idParam = zValidator('param', z.object({ id: z.uuid() }));
+
+/** The app sends a typing heartbeat at most every 10 s; a faster client is answered alone. */
+const TYPING_INTERVAL_MS = 5_000;
+const lastTyping = new Map<string, number>();
+function typingAllowed(userId: string, taskId: string, now = Date.now()) {
+  const key = `${userId}:${taskId}`;
+  if (now - (lastTyping.get(key) ?? 0) < TYPING_INTERVAL_MS) return false;
+  if (lastTyping.size >= 10_000)
+    for (const [entry, at] of lastTyping)
+      if (now - at >= TYPING_INTERVAL_MS) lastTyping.delete(entry);
+  lastTyping.set(key, now);
+  return true;
+}
 
 export const taskRoutes = new Hono<AppEnv>()
   .use(requireUser)
@@ -130,4 +143,24 @@ export const taskRoutes = new Hono<AppEnv>()
     });
     // Already gone, perhaps purged by an earlier try of this same queued write.
     return c.json({ txid });
+  })
+  /**
+   * Someone is typing in the task, in a draft not yet saved (ADR 0015's typing heartbeat). It
+   * pushes back the quiet windows of the webhooks that follow the task and writes nothing else.
+   */
+  .post('/:id/typing', idParam, async (c) => {
+    const userId = c.get('user')!.id;
+    const { id } = c.req.valid('param');
+    // Membership is read in the transaction that pushes deliveries back, as writes do.
+    const found = await db.transaction(async (tx) => {
+      const [task] = await tx
+        .select({ workspaceId: tasks.workspaceId, projectId: tasks.projectId })
+        .from(tasks)
+        .where(and(eq(tasks.id, id), inArray(tasks.workspaceId, memberWorkspaces(tx, userId))));
+      if (!task) return false;
+      if (typingAllowed(userId, id)) await extendWaiting(tx, { userId }, task);
+      return true;
+    });
+    if (!found) return c.json({ error: 'Task not found' }, 404);
+    return c.body(null, 204);
   });
