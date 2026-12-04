@@ -11,6 +11,8 @@ export type TaskRect = {
   showStatus: boolean;
   /** Whether that status is a control (a subtask's, in its parent), shaped as a button is. */
   statusControl: boolean;
+  /** Whether the card names its parent in its footer, as a subtask card on the board does. */
+  parentMark: boolean;
   /**
    * A row that stands for the task without being its card, such as a related task in the pane:
    * the screen dissolves out of and back into it rather than wearing a card's face.
@@ -101,6 +103,7 @@ export function taskCardRect(card: HTMLElement): TaskRect {
     radius: Number.parseFloat(style.borderTopLeftRadius) || 16,
     showStatus: card.dataset.showStatus !== undefined,
     statusControl: card.dataset.statusControl !== undefined,
+    parentMark: card.querySelector('[data-parent-mark]') !== null,
     row: card.dataset.taskOrigin !== undefined,
     edge: { border: style.borderTopColor, shadow: style.boxShadow, raise: style.backgroundImage },
     element: card,
@@ -118,7 +121,12 @@ export function measureTaskCard(taskId: string): TaskRect | null {
  * would otherwise find has only just been made.
  */
 export function presetTaskOrigin(taskId: string, element: HTMLElement) {
-  presets.set(taskId, { ...taskCardRect(element), showStatus: false, statusControl: false });
+  presets.set(taskId, {
+    ...taskCardRect(element),
+    showStatus: false,
+    statusControl: false,
+    parentMark: false,
+  });
 }
 
 export function rememberTaskOrigin(taskId: string, element?: HTMLElement | null) {

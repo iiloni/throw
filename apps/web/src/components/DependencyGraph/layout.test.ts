@@ -248,3 +248,117 @@ describe('edgePath', () => {
     ).toBe('M0,0 C50,0 50,50 100,50');
   });
 });
+
+describe('layoutGraph with groups', () => {
+  const { groupHeader, groupPadding, nodeWidth, nodeHeight } = DEFAULT_LAYOUT;
+  const box = (layout: ReturnType<typeof layoutGraph>, id: string) => layout.nodes.get(id)!;
+  const inside = (outer: { x: number; y: number; width: number; height: number }, id: string) => {
+    const node = box(laidOut, id);
+    return (
+      node.x >= outer.x + groupPadding - 1e-6 &&
+      node.y >= outer.y + groupHeader - 1e-6 &&
+      node.x + node.width <= outer.x + outer.width - groupPadding + 1e-6 &&
+      node.y + node.height <= outer.y + outer.height + 1e-6
+    );
+  };
+  // Before blocks one subtask of Epic; another subtask blocks After; the two subtasks chain.
+  const laidOut = layoutGraph(
+    ['before', 'epic', 's1', 's2', 'after'],
+    [edge('before', 's1'), edge('s1', 's2'), edge('s2', 'after')],
+    {},
+    new Map([['epic', ['s1', 's2']]]),
+  );
+
+  it('draws a group around its members, laid out as a graph of their own', () => {
+    const epic = box(laidOut, 'epic');
+    expect(inside(epic, 's1')).toBe(true);
+    expect(inside(epic, 's2')).toBe(true);
+    expect(box(laidOut, 's1')).toMatchObject({ group: 'epic', inner: { order: 0 } });
+    // Within the group the chain still runs left to right, level.
+    expect(box(laidOut, 's2').x).toBeGreaterThan(box(laidOut, 's1').x);
+    expect(box(laidOut, 's2').y).toBe(box(laidOut, 's1').y);
+    expect(epic.width).toBeGreaterThan(nodeWidth * 2);
+    expect(epic.height).toBe(groupHeader + nodeHeight + groupPadding);
+  });
+
+  it('keeps what is outside a group clear of it, in the layers either side', () => {
+    const epic = box(laidOut, 'epic');
+    expect(box(laidOut, 'before').x + nodeWidth).toBeLessThan(epic.x);
+    expect(box(laidOut, 'after').x).toBeGreaterThan(epic.x + epic.width);
+  });
+
+  it('routes an edge into the group to the member it blocks, and out of it from one', () => {
+    const into = laidOut.edges.find((route) => route.to === 's1')!;
+    expect(into.from).toBe('before');
+    expect(into.points[0]!.x).toBe(nodeWidth);
+    expect(into.points.at(-1)).toEqual({
+      x: box(laidOut, 's1').x,
+      y: box(laidOut, 's1').y + nodeHeight / 2,
+    });
+    // It crosses the group's edge on its way.
+    expect(into.points.some((point) => point.x === box(laidOut, 'epic').x)).toBe(true);
+    const out = laidOut.edges.find((route) => route.from === 's2')!;
+    expect(out.points[0]!.x).toBe(box(laidOut, 's2').x + nodeWidth);
+    expect(out.points.at(-1)!.x).toBe(box(laidOut, 'after').x);
+    expect(laidOut.edges.every((route) => !route.reversed)).toBe(true);
+  });
+
+  it('meets a group’s own edges at its title', () => {
+    const layout = layoutGraph(
+      ['review', 'epic', 's1'],
+      [edge('review', 'epic')],
+      {},
+      new Map([['epic', ['s1']]]),
+    );
+    const [route] = layout.edges;
+    const epic = box(layout, 'epic');
+    expect(route!.points.at(-1)).toEqual({ x: epic.x, y: epic.y + groupHeader / 2 });
+  });
+
+  it('draws a group with nothing inside as its title alone', () => {
+    const layout = layoutGraph(['epic'], [], {}, new Map([['epic', []]]));
+    expect(box(layout, 'epic')).toMatchObject({
+      width: nodeWidth,
+      height: groupHeader + groupPadding / 2,
+    });
+  });
+
+  it('leaves out an edge between a parent and its own subtask', () => {
+    const layout = layoutGraph(
+      ['epic', 's1'],
+      [edge('epic', 's1')],
+      {},
+      new Map([['epic', ['s1']]]),
+    );
+    expect(layout.edges).toEqual([]);
+  });
+
+  it('calls an edge back against the flow a cycle only where the tasks make one', () => {
+    // X blocks one subtask and another blocks X: the group meets X both ways, but no task waits on itself.
+    const layout = layoutGraph(
+      ['epic', 's1', 's2', 'x'],
+      [edge('x', 's1'), edge('s2', 'x')],
+      {},
+      new Map([['epic', ['s1', 's2']]]),
+    );
+    expect(layout.edges.every((route) => !route.reversed)).toBe(true);
+    const cycle = layoutGraph(
+      ['epic', 's1', 's2'],
+      [edge('s1', 's2'), edge('s2', 's1')],
+      {},
+      new Map([['epic', ['s1', 's2']]]),
+    );
+    expect(cycle.edges.filter((route) => route.reversed)).toHaveLength(1);
+  });
+
+  it('lays the same groups out the same way', () => {
+    const again = layoutGraph(
+      ['before', 'epic', 's1', 's2', 'after'],
+      [edge('before', 's1'), edge('s1', 's2'), edge('s2', 'after')],
+      {},
+      new Map([['epic', ['s1', 's2']]]),
+    );
+    expect([...again.nodes.values()]).toEqual([...laidOut.nodes.values()]);
+    expect(again.edges).toEqual(laidOut.edges);
+  });
+});

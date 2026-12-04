@@ -48,6 +48,11 @@ export type GraphNode = {
   projectId: string;
   projectName: string | null;
   parentTitle: string | null;
+  /**
+   * Set on a parent drawn as the group its subtasks stand in: how many of its subtasks on the
+   * board are done, of how many.
+   */
+  subtasks?: { done: number; total: number };
 };
 
 export type GraphEdge = {
@@ -73,6 +78,8 @@ export type DependencyGraphData = {
   hiddenClosed: number;
   /** Open board tasks left out for having no edge. */
   hiddenIsolated: number;
+  /** Each parent drawn as a group (a node of `nodes`) and its subtasks drawn inside it. */
+  groups: Map<string, string[]>;
 };
 
 /** Another project's task, as the graph draws it when it stands at the end of an edge. */
@@ -249,19 +256,64 @@ export function dependencyGraph({
     }
   }
 
+  // A parent is the group its subtasks stand in, not a card beside them: it is drawn around
+  // those of them the graph shows, and stands as a group of its own while it has edges.
+  const children = new Map<string, Task[]>();
+  for (const task of onBoard.values()) {
+    if (task.parentId === null || !onBoard.has(task.parentId)) continue;
+    const list = children.get(task.parentId);
+    if (list) list.push(task);
+    else children.set(task.parentId, [task]);
+  }
   let hiddenClosed = 0;
   let hiddenIsolated = 0;
-  for (const node of candidates.values()) {
-    if (linked.has(node.id)) shown.set(node.id, node);
-    else if (!included(node)) hiddenClosed += 1;
+  const showing = (node: GraphNode) => {
+    if (linked.has(node.id)) return true;
+    if (!included(node)) hiddenClosed += 1;
     else if (!toggles.showIsolated) hiddenIsolated += 1;
-    else shown.set(node.id, node);
+    else return true;
+    return false;
+  };
+  const groups = new Map<string, string[]>();
+  for (const node of candidates.values()) {
+    if (children.has(node.id)) continue;
+    if (!showing(node)) continue;
+    const parentId = onBoard.get(node.id)?.parentId;
+    if (parentId && children.has(parentId)) {
+      const members = groups.get(parentId);
+      if (members) members.push(node.id);
+      else groups.set(parentId, [node.id]);
+    }
+  }
+  for (const task of ordered) {
+    const subtasks = children.get(task.id);
+    if (subtasks) {
+      const members = groups.get(task.id);
+      const own = candidates.get(task.id);
+      // Drawn for its subtasks, a parent the filter leaves out still names them.
+      const node = members ? (own ?? boardNode(task)) : own && showing(own) ? own : undefined;
+      if (!node) continue;
+      const done = subtasks.filter(
+        (subtask) => statusById(project, subtask.statusId)?.category === 'done',
+      ).length;
+      shown.set(task.id, { ...node, subtasks: { done, total: subtasks.length } });
+      if (!members) groups.set(task.id, []);
+      continue;
+    }
+    const node = candidates.get(task.id);
+    if (node && (linked.has(node.id) || (toggles.showIsolated && included(node))))
+      shown.set(node.id, node);
   }
   const outside = [...externals.values()]
     .filter((node) => linked.has(node.id))
     .sort((a, b) => a.identifier.localeCompare(b.identifier, undefined, { numeric: true }));
   for (const node of outside) shown.set(node.id, node);
-  return { nodes: [...shown.values()], edges, hiddenClosed, hiddenIsolated };
+  return { nodes: [...shown.values()], edges, hiddenClosed, hiddenIsolated, groups };
+}
+
+/** Whether a node is drawn as the group its subtasks stand in, rather than as a card. */
+export function isGroup(node: Pick<GraphNode, 'subtasks'>) {
+  return node.subtasks !== undefined;
 }
 
 /** What a node says to a screen reader: what it is and how it stands. */
@@ -273,5 +325,10 @@ export function nodeLabel(node: GraphNode) {
         ? 'ready'
         : node.state;
   const where = node.external && node.projectName ? `, in ${node.projectName}` : '';
-  return `${node.identifier} ${node.title || 'Untitled task'}, ${node.statusName}, ${state}${where}`;
+  const subtasks = node.subtasks
+    ? `, ${node.subtasks.done} of ${node.subtasks.total} ${node.subtasks.total === 1 ? 'subtask' : 'subtasks'} done`
+    : '';
+  // A parent stands for its subtasks, so it is not called ready itself.
+  const stands = node.subtasks && node.state === 'ready' ? '' : `, ${state}`;
+  return `${node.identifier} ${node.title || 'Untitled task'}${subtasks}, ${node.statusName}${stands}${where}`;
 }

@@ -52,7 +52,7 @@ import { cn } from '@/lib/utils';
 import { criticalPath, waitingOn } from './analysis';
 import { type GraphAnalysis, GraphCanvas } from './GraphCanvas';
 import { NODE_HEIGHT, NODE_WIDTH } from './GraphNodeCard';
-import { dependencyGraph, externalTasks, type GraphNode } from './graphModel';
+import { dependencyGraph, externalTasks, type GraphNode, isGroup } from './graphModel';
 import { layoutGraph } from './layout';
 import { type GraphHighlight, type GraphSettings, useGraphSettings } from './settings';
 import { fitView, type Insets, useViewport, type Viewport, zoomAround } from './viewport';
@@ -101,6 +101,7 @@ function useDependencyGraph(settings: GraphSettings) {
         graph.nodes.map((node) => node.id),
         graph.edges,
         { nodeWidth: NODE_WIDTH, nodeHeight: NODE_HEIGHT },
+        graph.groups,
       ),
     [graph],
   );
@@ -292,8 +293,10 @@ function GraphSummary({
   compact?: boolean;
 }) {
   const extra = compact ? 'hidden @5xl/graph:inline' : undefined;
-  const ready = nodes.filter((node) => node.state === 'ready').length;
-  const blocked = nodes.filter((node) => node.state === 'blocked').length;
+  // A parent drawn as a group is counted through its subtasks, not as work of its own.
+  const work = nodes.filter((node) => !isGroup(node));
+  const ready = work.filter((node) => node.state === 'ready').length;
+  const blocked = work.filter((node) => node.state === 'blocked').length;
   if (nodes.length === 0) return null;
   return (
     <p

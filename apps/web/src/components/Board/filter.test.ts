@@ -16,6 +16,7 @@ import {
   matchesTags,
   matchingIds,
 } from './filter';
+import { parentsAside } from './model';
 import { projectBoardData, secondaryTagsByTask, updatedAtByTask } from './selection';
 import {
   activeFilterCount,
@@ -336,7 +337,8 @@ describe('relation filters', () => {
     );
     const bothData = { ...linkedData(), relations: both };
     expect(facetCounts(bothData, EMPTY_FILTER, false).relations.get('blocked')).toBe(1);
-    expect(facetCounts(bothData, EMPTY_FILTER, true).relations.get('blocked')).toBe(2);
+    // As cards, Order seeds counts on its own and Weed beds, open over it, steps aside.
+    expect(facetCounts(bothData, EMPTY_FILTER, true).relations.get('blocked')).toBe(1);
     expect(
       [...(matchingIds(bothData, filter({ relations: ['blocked'] }), false) ?? [])].sort(),
     ).toEqual(['order seeds', 'weed beds']);
@@ -349,8 +351,9 @@ describe('relation filters', () => {
 
   it('counts what each relation would leave, given the rest', () => {
     const counts = facetCounts(linkedData(), filter({ relations: ['duplicates'] }), true);
+    // Weed beds is blocked, but steps aside for its open subtask while subtasks are cards.
     expect(Object.fromEntries(counts.relations)).toEqual({
-      blocked: 2,
+      blocked: 1,
       blocking: 2,
       duplicates: 2,
     });
@@ -501,10 +504,16 @@ describe('release filter', () => {
 
   it('counts what each release and Unreleased would leave, given the rest', () => {
     const counts = facetCounts(releasedData(), filter({ sizes: [2, 4], releaseIds: ['r1'] }), true);
-    expect(Object.fromEntries(counts.releases)).toEqual({ r1: 1, r2: 1 });
+    // Weed beds holds v0.1.0, but steps aside for its open subtask while subtasks are cards.
+    expect(Object.fromEntries(counts.releases)).toEqual({ r2: 1 });
+    expect(
+      Object.fromEntries(
+        facetCounts(releasedData(), filter({ sizes: [2, 4], releaseIds: ['r1'] }), false).releases,
+      ),
+    ).toEqual({ r1: 1, r2: 1 });
     expect(counts.unreleased).toBe(0);
-    // Sizes count only what v0.1.0 holds.
-    expect(counts.sizes.get(2)).toBe(1);
+    // Sizes count only what v0.1.0 holds, and its one card, Weed beds, is aside.
+    expect(counts.sizes.get(2)).toBe(0);
     expect(counts.sizes.get(4)).toBe(0);
     expect(facetCounts(releasedData(), EMPTY_FILTER, true).unreleased).toBe(2);
   });
@@ -715,5 +724,58 @@ describe('a narrowed board', () => {
     setSort('size-desc');
     receiveBoard({ ...data(), project: { ...data().project, id: 'other' } }, actions);
     expect(board.get()).toMatchObject({ filter: EMPTY_FILTER, sort: 'priority' });
+  });
+});
+
+describe('parents with subtasks as cards', () => {
+  const actions = { rename: () => {}, place: () => true, send: () => true };
+  const board1 = (subtasks: Task[], updates = new Map<string, string>()) =>
+    projectBoardData(project, statuses, subtasks, tags, new Map(), updates);
+  const parent = task('epic', { position: 'a5', createdAt: '2026-10-14T12:00:00Z' });
+  const child = (id: string, edit: Partial<Task> = {}) =>
+    task(id, { parentId: 'epic', statusId: 'review', ...edit });
+  const show = (rows: Task[], asCards: boolean, updates?: Map<string, string>) => {
+    board.set(initialBoard());
+    receiveBoard(board1(rows, updates), actions);
+    update({ subtasksAsCards: asCards });
+    return {
+      build: listTasks(board.get(), 'status:build').map((item) => item.id),
+      review: listTasks(board.get(), 'status:review').map((item) => item.id),
+      closed: listTasks(board.get(), 'closed').map((item) => item.id),
+      count: countIn(board.get(), 'build'),
+    };
+  };
+
+  it('steps an open parent aside while a subtask of it is open, its subtasks standing for it', () => {
+    const rows = [
+      parent,
+      child('first'),
+      child('second', { statusId: 'done', closedAt: '2026-10-15T12:00:00Z' }),
+    ];
+    expect(show(rows, true)).toMatchObject({ build: [], review: ['first'], count: 0 });
+    // Kept with their parent, the parent is the card as before.
+    expect(show(rows, false)).toMatchObject({ build: ['epic'], review: [], count: 1 });
+  });
+
+  it('treats a task with no subtasks left, in the trash or none at all, as work of its own', () => {
+    expect(show([parent], true).build).toEqual(['epic']);
+    const binned = child('binned', { deletedAt: '2026-10-15T12:00:00Z' });
+    expect(show([parent, binned], true).build).toEqual(['epic']);
+    expect(parentsAside(board1([parent, binned])).size).toBe(0);
+  });
+
+  it('keeps it aside after its last subtask closes, until it completes with them', () => {
+    // Order seeds was done after Epic last changed: the server is completing Epic.
+    const rows = [parent, child('first', { statusId: 'done', closedAt: '2026-10-16T12:00:00Z' })];
+    expect(show(rows, true).build).toEqual([]);
+    // Completed, it reads in the closed zone as any finished work.
+    const completed = { ...parent, statusId: 'done', closedAt: '2026-10-16T12:00:01Z' };
+    expect(show([completed, rows[1]!], true).closed).toEqual(['epic', 'first']);
+  });
+
+  it('brings it back when it is left open with every subtask closed', () => {
+    // Reopened after its subtask was done: it is open work again.
+    const rows = [parent, child('first', { statusId: 'done', closedAt: '2026-10-16T12:00:00Z' })];
+    expect(show(rows, true, new Map([['epic', '2026-10-17T12:00:00Z']])).build).toEqual(['epic']);
   });
 });
