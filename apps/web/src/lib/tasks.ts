@@ -89,6 +89,67 @@ function requireParent(parentId: string, task: Pick<Task, 'id' | 'projectId'>) {
   return parent;
 }
 
+/**
+ * Whether a task can be given a parent at all: subtasks are one level deep, so one with
+ * subtasks of its own (in the trash too, as the server counts them) cannot.
+ */
+export function canHaveParent(task: Pick<Task, 'id'>, tasks: Iterable<Task>) {
+  for (const other of tasks) if (other.parentId === task.id) return false;
+  return true;
+}
+
+/**
+ * Whether `parent` can take `task` as a subtask: a top-level task of the same project, out of
+ * the trash, and not the task itself or its parent already. `canHaveParent` is the task's side.
+ */
+export function canAdopt(
+  parent: Pick<Task, 'id' | 'projectId' | 'parentId' | 'deletedAt'>,
+  task: Pick<Task, 'id' | 'projectId' | 'parentId'>,
+) {
+  return (
+    parent.id !== task.id &&
+    parent.id !== task.parentId &&
+    parent.projectId === task.projectId &&
+    parent.parentId === null &&
+    parent.deletedAt === null
+  );
+}
+
+/** The tasks `task` could be moved under, as `canAdopt` and `canHaveParent` allow. */
+export function parentCandidates(task: Task, tasks: readonly Task[]): Task[] {
+  if (!canHaveParent(task, tasks)) return [];
+  return tasks.filter((other) => canAdopt(other, task));
+}
+
+/**
+ * Makes a subtask a task of its own, in one write: at the top of its priority in the status it
+ * has, or where a drop puts it. Its old parent completes if it was the last open work under it
+ * (the server decides).
+ */
+export function promoteSubtask(
+  id: string,
+  to: { statusId?: string; priority?: Priority; position?: string } = {},
+) {
+  const task = tasksCollection.get(id);
+  if (!task) throw new Error('Task not found');
+  if (task.parentId === null) return;
+  updateTask(id, { ...to, parentId: null });
+}
+
+/**
+ * Moves a task under another of its project, after that task's subtasks: a top-level task
+ * becomes a subtask, or a subtask changes parent. It keeps its status and priority.
+ */
+export function nestTask(id: string, parentId: string) {
+  const task = tasksCollection.get(id);
+  if (!task) throw new Error('Task not found');
+  if (task.parentId === parentId) return;
+  const parent = tasksCollection.get(parentId);
+  if (!parent || !canAdopt(parent, task) || !canHaveParent(task, tasksCollection.values()))
+    throw new Error('A subtask needs a top-level parent in its project');
+  updateTask(id, { parentId });
+}
+
 export interface NewTask {
   title?: string;
   /** The backlog's default status when left out. */

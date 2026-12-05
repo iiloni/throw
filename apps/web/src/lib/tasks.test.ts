@@ -221,6 +221,76 @@ describe('editing a task offline', () => {
   });
 });
 
+describe('re-parenting', () => {
+  it('promotes a subtask to the top of its priority in its own status', () => {
+    const parent = tasks.createTask(projectId, { title: 'Parent' });
+    const top = tasks.createTask(projectId, { title: 'Already there' });
+    const id = tasks.createTask(projectId, { title: 'Child', parentId: parent });
+    tasks.promoteSubtask(id);
+    const task = tasksCollection.get(id)!;
+    expect(task.parentId).toBeNull();
+    expect(task.position < tasksCollection.get(top)!.position).toBe(true);
+    expect(lastUpdateRequest()?.changes).toEqual({
+      parentId: { before: parent, after: null },
+      position: {
+        after: task.position,
+        statusId: task.statusId,
+        priority: task.priority,
+        parentId: null,
+      },
+    });
+    const count = fake.written.length;
+    tasks.promoteSubtask(id);
+    expect(fake.written).toHaveLength(count);
+  });
+
+  it('nests a task under another, or moves a subtask to another parent, after its siblings', () => {
+    const first = tasks.createTask(projectId, { title: 'First' });
+    const second = tasks.createTask(projectId, { title: 'Second' });
+    const sibling = tasks.createTask(projectId, { title: 'Sibling', parentId: second });
+    const id = tasks.createTask(projectId, { title: 'Loose' });
+    tasks.nestTask(id, first);
+    expect(tasksCollection.get(id)!.parentId).toBe(first);
+    tasks.nestTask(id, second);
+    expect(lastUpdateRequest()?.changes.parentId).toEqual({ before: first, after: second });
+    expect(tasksCollection.get(id)!.position > tasksCollection.get(sibling)!.position).toBe(true);
+  });
+
+  it('keeps subtasks one level deep, in their project and out of the trash', () => {
+    const parent = tasks.createTask(projectId, { title: 'Parent' });
+    const child = tasks.createTask(projectId, { title: 'Child', parentId: parent });
+    const loose = tasks.createTask(projectId, { title: 'Loose' });
+    const binned = tasks.createTask(projectId, { title: 'Binned' });
+    tasks.trashTask(binned);
+    const elsewhere = tasks.createTask(
+      createProject('0199a0a0-0000-7000-8000-0000000000fe', 'Elsewhere'),
+      { title: 'Elsewhere' },
+    );
+    const count = fake.written.length;
+    expect(() => tasks.nestTask(loose, child)).toThrow();
+    expect(() => tasks.nestTask(parent, loose)).toThrow();
+    expect(() => tasks.nestTask(loose, loose)).toThrow();
+    expect(() => tasks.nestTask(loose, binned)).toThrow();
+    expect(() => tasks.nestTask(loose, elsewhere)).toThrow();
+    expect(fake.written).toHaveLength(count);
+
+    const all = [...tasksCollection.values()];
+    const candidates = (id: string) =>
+      tasks.parentCandidates(tasksCollection.get(id)!, all).map((task) => task.id);
+    expect(candidates(loose)).toContain(parent);
+    expect(candidates(loose)).not.toContain(child);
+    expect(candidates(loose)).not.toContain(binned);
+    expect(candidates(loose)).not.toContain(elsewhere);
+    expect(candidates(loose)).not.toContain(loose);
+    // Its own parent is where it already is; a parent cannot go under anything.
+    expect(candidates(child)).not.toContain(parent);
+    expect(candidates(child)).toContain(loose);
+    expect(candidates(parent)).toEqual([]);
+    // Other tests list the workspace's trash.
+    tasks.purgeTask(binned);
+  });
+});
+
 describe('sending a task to a status', () => {
   it('puts a task at the top of its priority, and leaves a subtask in its place', () => {
     const active = statusIn(projectId, 'active');

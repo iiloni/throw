@@ -100,6 +100,11 @@ change share one history entry and one webhook (`recordGithubChange` in `github/
 The app reads and saves them through `statusRules` on the connection (`saveGithubStatusRules`),
 from the GitHub page's Status rules (`GithubConnection/StatusRules.tsx`): a status menu on
 desktop and the drawer's status grid (`StatusOptions`) on a phone.
+A task moves between parents from its More actions (`promoteSubtask`, `nestTask` and the
+`parentCandidates` picker in `TaskDetails/ParentPicker.tsx`) and, on desktop boards, by drag:
+a single card held over another's middle sets `DragState.nest` (`nestAt` in `Board/drag.ts`,
+checked by `canNest` in `Board/model.ts`) and drops in as a subtask, and a subtask row dragged
+out of its parent's underlay (`pressSubtask`, `data-drag-root`) is promoted where it lands.
 An open parent completes when its last open subtask leaves and one not in the trash is done
 (`apps/server/src/lib/parentAutoComplete.ts`, in the write's own transaction, for devices, MCP,
 purges and status rules). Task rows held

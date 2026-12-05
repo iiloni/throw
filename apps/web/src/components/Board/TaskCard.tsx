@@ -372,6 +372,8 @@ export function TaskCard({
   const landing = !overlay && dragState?.phase === 'landing' && dragState.ids.includes(task.id);
   // Where a list cannot close up around a held card, its place stays, faded.
   const away = !overlay && dragState?.phase === 'dragging' && dragState.ids.includes(task.id);
+  // A held card over this one's middle: a drop makes it a subtask here.
+  const nestTarget = !overlay && dragState?.phase === 'dragging' && dragState.nest === task.id;
   const ref = useRef<HTMLElement>(null);
   /** The pointer that last pressed the card, which tells a right click from a held finger. */
   const pressedBy = useRef<string | null>(null);
@@ -468,6 +470,7 @@ export function TaskCard({
       data-show-status={showStatus ? '' : undefined}
       data-status-control={statusControl ? '' : undefined}
       data-overlay={overlay ? '' : undefined}
+      data-nest-target={nestTarget ? '' : undefined}
       data-color={color ?? undefined}
       data-spotlight={spotlightRole !== 'none' ? spotlightRole : undefined}
       data-spotlight-instant={reduced ? '' : undefined}
@@ -488,7 +491,7 @@ export function TaskCard({
       onKeyDown={overlay ? undefined : onKeyDown}
       onContextMenu={overlay || onOpen ? undefined : onContextMenu}
       whileTap={overlay || carried ? undefined : { scale: 0.97 }}
-      animate={{ scale: carried ? 1.03 : 1 }}
+      animate={{ scale: carried || nestTarget ? 1.03 : 1 }}
       transition={springs.snappy}
       className={cn(
         'board-card group relative flex cursor-pointer select-none flex-col rounded-2xl border border-transparent text-card-foreground outline-none [-webkit-touch-callout:none]',
@@ -496,7 +499,7 @@ export function TaskCard({
         color ? 'bg-tint' : 'border-border bg-card',
         open && 'ring-2 ring-brand ring-inset',
         (carried || overlay) && 'shadow-xl hover:shadow-xl',
-        carried && 'ring-2 ring-brand',
+        (carried || nestTarget) && 'ring-2 ring-brand',
         (landing || lifted) && 'invisible',
         away && 'opacity-30',
         className,

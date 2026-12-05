@@ -167,9 +167,9 @@ test('history tells every field newest first, with comments under their own tab'
   const parentId = randomUUID();
   await f.createTask(parentId, 'Parent');
   await f.update({ parentId: { before: null, after: parentId } });
-  await expect(f.history).toContainText('Parent LOG-2');
+  await expect(f.history).toContainText('Made a subtask of LOG-2');
   await f.update({ parentId: { before: parentId, after: null } });
-  await expect(f.history).toContainText('Parent LOG-2 to None');
+  await expect(f.history).toContainText('Promoted from a subtask of LOG-2');
   const tagId = randomUUID();
   expect(
     (

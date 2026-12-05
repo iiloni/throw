@@ -115,6 +115,8 @@ describe('CompactSplitBoard', () => {
         touch: false,
         over: false,
         page: 0,
+        nest: null,
+        promote: false,
         moved: true,
       });
     });

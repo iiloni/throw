@@ -314,6 +314,108 @@ describe.skipIf(!testPostgres)('parent completion against Postgres', { timeout: 
     expect(await statusOf(other)).toBe(active);
   });
 
+  it('promotes a subtask to a task with the place it was given, in one entry', async () => {
+    const { parent, children } = await family(active, active);
+    const response = await ok(
+      await update(children[0]!, {
+        parentId: { before: parent, after: null },
+        statusId: { before: active, after: backlog },
+        position: { after: 'Zz', statusId: backlog, priority: 3, parentId: null },
+      }),
+    );
+    expect(await response.json()).toMatchObject({ refused: [] });
+    expect(await row(children[0]!)).toMatchObject({
+      parent_id: null,
+      status_id: backlog,
+      position: 'Zz',
+    });
+    // Another subtask is still open under it.
+    expect(await statusOf(parent)).toBe(active);
+    const [entry] = await log(children[0]!);
+    expect(entry?.changes).toEqual(
+      expect.arrayContaining([
+        { field: 'parentId', previous: parent, requested: null, applied: true },
+      ]),
+    );
+  });
+
+  it('nests a task under another and moves a subtask between parents', async () => {
+    const parent = await task('Parent');
+    const loose = await task('Loose');
+    await ok(
+      await update(loose, {
+        parentId: { before: null, after: parent },
+        position: { after: 'b0', statusId: active, priority: 3, parentId: parent },
+      }),
+    );
+    expect(await row(loose)).toMatchObject({ parent_id: parent, position: 'b0' });
+    const other = await task('Other');
+    await ok(await update(loose, { parentId: { before: parent, after: other } }));
+    expect((await row(loose)).parent_id).toBe(other);
+    // A position computed for the old parent does not apply under the new one.
+    await ok(
+      await update(loose, {
+        parentId: { before: other, after: parent },
+        position: { after: 'c0', statusId: active, priority: 3, parentId: other },
+      }),
+    );
+    expect(await row(loose)).toMatchObject({ parent_id: parent, position: 'b0' });
+  });
+
+  it('refuses a parent that would break the one-level rule or leave the project', async () => {
+    const { parent, children } = await family(active);
+    const loose = await task('Loose');
+    const refusal = async (id: string, before: string | null, after: string) => {
+      const response = await ok(await update(id, { parentId: { before, after } }));
+      expect(await response.json()).toMatchObject({
+        refused: [{ field: 'parentId', reason: 'invalid' }],
+      });
+      expect((await row(id)).parent_id).toBe(before);
+    };
+    // Under a subtask, a parent under anything, a task under itself.
+    await refusal(loose, null, children[0]!);
+    await refusal(parent, null, loose);
+    await refusal(loose, null, loose);
+    // Under a task of another project of the workspace.
+    const elsewhere = uuidv7();
+    const statusIds = STARTER_STATUSES.map(() => uuidv7());
+    const statusId = statusIds[1]!;
+    await ok(
+      await request('projects', 'POST', {
+        id: elsewhere,
+        workspaceId,
+        key: 'ELS',
+        name: 'Elsewhere',
+        color: 'orange',
+        icon: null,
+        position: 'a1',
+        statuses: STARTER_STATUSES.map((starter, i) => ({
+          ...starter,
+          id: statusIds[i],
+          position: 'a0',
+          isDefault: true,
+        })),
+      }),
+      201,
+    );
+    const foreign = uuidv7();
+    await ok(
+      await request('tasks', 'POST', {
+        id: foreign,
+        projectId: elsewhere,
+        title: 'Foreign',
+        statusId,
+        description: null,
+        descriptionVersion: null,
+        position: 'a0',
+        parentId: null,
+      }),
+      201,
+    );
+    await sql`UPDATE projects SET key = ${`Y${retired}`} WHERE id = ${elsewhere}`;
+    await refusal(loose, null, foreign);
+  });
+
   it('leaves a refused move, a closed parent and a trashed parent alone', async () => {
     const stale = await family(active);
     const refused = await ok(

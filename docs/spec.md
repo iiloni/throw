@@ -504,8 +504,27 @@ the board rather than sitting in one column as a card with no work of its own (T
   folded strips, the backlog and closed zones' counts, the filter's counts, drag, keyboard carry
   and selection. This holds on the phone, the compact split and the cross-project board.
 
-Two drag interactions are kept in mind for later: dragging a subtask out to make it a task,
-and dropping a card on another to make it a subtask.
+A task moves between parents after it is made (THR-26, 2026-12-05). Subtasks stay one level
+deep and in their parent's project: a task with subtasks of its own takes no parent, and only a
+top-level task of the same project, out of the trash, takes one.
+
+- The task's More actions promote a subtask to a task of its own, at the top of its priority in
+  its status, and move a task under another (“Make subtask of…”, or “Move to another parent…”
+  for a subtask) through a picker of the tasks that can take it. They work on a phone, from the
+  drawer, as on desktop.
+- On desktop, a card held still over the middle of another card that can take it (about half a
+  second) drops into it as its last subtask: the card lifts a little, rings, and the held copy
+  says “Subtask of KEY-N”. Over a card's edge nearest the gap the column holds still, so that
+  middle can be reached; past its far edge the card moves on and is placed as ever. Only a single
+  card nests, in a column rather than the backlog or closed galleries. In the Compact held
+  column only cards of the held card's own priority are shown, so nesting under another priority
+  first opens that priority's rail.
+- On desktop, a subtask's row in its parent's unfolded list can be dragged out with a mouse onto
+  a column or status, where it becomes a task in that place. A touch keeps the row a tap.
+- Moving the last open subtask out of an open parent completes the parent, as closing it does.
+
+The task's history says what happened: “Made a subtask of KEY-N”, “Promoted from a subtask of
+KEY-N” or “Moved under KEY-M → KEY-N”.
 
 ### Ordering and priority
 

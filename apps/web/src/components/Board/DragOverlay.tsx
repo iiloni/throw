@@ -1,7 +1,9 @@
+import { CornerDownRight } from 'lucide-react';
 import { motion, useReducedMotion, useSpring, useTransform, useVelocity } from 'motion/react';
 import { createPortal } from 'react-dom';
 import { springs } from '@/lib/motion';
 import { drag, overlayPosition, overlayWidth } from './drag';
+import { identifier } from './model';
 import { board, current } from './state';
 import { TaskCard } from './TaskCard';
 
@@ -27,8 +29,11 @@ export function DragOverlay() {
   // Over a dropzone the card is being sent, not placed: it shrinks to a token so the
   // zones around it stay readable.
   const token = flying && held.target?.kind === 'status';
+  // Over a card's middle it is going into that card: it eases down, labelled with where.
+  const parent =
+    flying && held.nest ? current(state).tasks.find((item) => item.id === held.nest) : null;
   // Reduced motion keeps the copy flat and still: no lean, no lift, no shrinking flight.
-  const scale = held.swallowed ? 0.2 : token ? 0.55 : flying && !reduced ? 1.05 : 1;
+  const scale = held.swallowed ? 0.2 : token ? 0.55 : parent ? 0.9 : flying && !reduced ? 1.05 : 1;
 
   return createPortal(
     <motion.div
@@ -67,6 +72,19 @@ export function DragOverlay() {
           ))}
         <div className="relative">
           <TaskCard task={task} overlay />
+          {parent && (
+            <motion.span
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={reduced ? { duration: 0 } : springs.snappy}
+              className="-top-3 absolute left-3 flex max-w-[calc(100%-1.5rem)] items-center gap-1 rounded-full bg-foreground px-2.5 py-1 font-medium text-background text-xs shadow-md"
+            >
+              <CornerDownRight aria-hidden className="size-3 shrink-0" />
+              <span className="truncate">
+                Subtask of {identifier(current(state).project, parent) ?? 'this task'}
+              </span>
+            </motion.span>
+          )}
           {more > 0 && (
             <span className="-top-2 -right-2 absolute flex h-6 min-w-6 items-center justify-center rounded-full bg-foreground px-1.5 font-semibold text-background text-xs tabular-nums">
               {held.ids.length}

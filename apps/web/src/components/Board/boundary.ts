@@ -1,6 +1,14 @@
 import { useEffect, useLayoutEffect } from 'react';
 import { flushTaskDescription } from '@/lib/descriptionEditing';
-import { discardUntouchedTask, moveTask, parentsFirst, sendTask, updateTask } from '@/lib/tasks';
+import {
+  discardUntouchedTask,
+  moveTask,
+  nestTask,
+  parentsFirst,
+  promoteSubtask,
+  sendTask,
+  updateTask,
+} from '@/lib/tasks';
 import { putBack } from './carry';
 import { configureDrag, drag } from './drag';
 import type { BoardData, Place } from './model';
@@ -36,6 +44,8 @@ export const taskWrites = {
     parentsFirst([...ids].reverse())
       .map((id) => attempt(() => sendTask(id, statusId)))
       .every(Boolean),
+  nest: (id: string, parentId: string) => attempt(() => nestTask(id, parentId)),
+  promote: (id: string, to: Place | { statusId: string }) => attempt(() => promoteSubtask(id, to)),
 } satisfies Omit<BoardActions, 'create'>;
 
 /**

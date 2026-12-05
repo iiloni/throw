@@ -241,6 +241,22 @@ export function isCard(data: BoardData, task: Task, subtasksAsCards: boolean) {
   return subtasksAsCards ? !parentsAside(data).has(task.id) : task.parentId === null;
 }
 
+/**
+ * Whether a drop can make `taskId` a subtask of `parentId` (spec, "Subtask"): both on the
+ * board and in one project, the parent top-level and not already its parent, and the task
+ * with no subtasks of its own, trashed ones included, as the server counts them.
+ */
+export function canNest(data: BoardData, taskId: string, parentId: string) {
+  if (taskId === parentId) return false;
+  const task = data.tasks.find((item) => item.id === taskId);
+  const parent = data.tasks.find((item) => item.id === parentId);
+  if (!task || !parent) return false;
+  if (parent.parentId !== null || task.parentId === parentId) return false;
+  if ((task.projectId ?? null) !== (parent.projectId ?? null)) return false;
+  const hasSubtasks = (item: Task) => item.parentId === taskId;
+  return !data.tasks.some(hasSubtasks) && !(data.hiddenTasks ?? []).some(hasSubtasks);
+}
+
 /** Where a move puts a task. */
 export type Placement = {
   /** Omit to keep the task's status, as when reordering a gallery of mixed statuses. */
