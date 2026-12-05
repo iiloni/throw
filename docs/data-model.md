@@ -46,6 +46,7 @@ Additions to the existing `projects` table.
 | Priority names | Client | Five optional names, one per rank. An empty name shows the default: Critical, High, Default, Low, Very Low. |
 | `instructions` | Client | The same for one project, read after its workspace's and adding to them. Same rules. Not recorded in the structure log. |
 | `deletedAt` | Server | Set while the project is in the trash. |
+| `icon` | Client or server | A bundled icon's name, or `custom:<hash>` for the project's uploaded image, which only the server writes. See Project icon below. |
 
 **Key.** The create request carries a proposed key. The server stores it, or when another
 project in the workspace has it (projects in the trash count), the proposal with the
@@ -469,6 +470,39 @@ One emoji one reactor put on a comment, added and removed by clients through the
   dropped. The app offers reactions only on comments the server has received.
 - Servers without reactions (ADR 0003) say so through the `commentReactions` capability; the
   app then hides them and holds the shape back.
+
+## Project icon
+
+An image uploaded as a project's icon (THR-189, ADR 0019): one row per project
+(`project_icons`, synced whole as `project-icons`). Only the server writes it.
+
+| Field | Who sets it | Notes |
+| --- | --- | --- |
+| `projectId` | Client | The key: a project has at most one image. Uploaded through `PUT /api/projects/:id/icon`. |
+| `workspaceId` | Server | Copied from the project, for the membership filter. |
+| `hash` | Server | The first 32 hex characters of the image's SHA-256. The project's `icon` names it as `custom:<hash>`. |
+| `contentType` | Server | `image/png` or `image/webp`, read from the bytes, never from the request. |
+| `data` | Server | The image, base64: a square of 16 to 512 px, at most 64 KiB. |
+
+- **The app draws the upload.** It decodes PNG, JPEG, WebP, GIF or SVG on the device and draws
+  it whole and centred into a 256 px square, written as WebP (PNG where the browser cannot
+  write WebP, then smaller squares until it fits). SVG never reaches the server.
+- **The server checks the bytes.** The upload is base64 JSON. The server reads the PNG or WebP
+  header for the type and size and refuses anything else, not square, or out of range, with
+  400. It hashes the bytes, upserts the row and sets the project's `icon` in one transaction,
+  which records an ordinary project update in the structure log. An upload of the image the
+  project already shows answers `{ txid: null }`. A project in the trash takes none (404).
+- **A custom reference must name the stored image.** A create, update or MCP edit that sets
+  `icon` to a `custom:` value other than the project's current one is refused with 400,
+  unless it is the hash of the image stored for that project. So no client can point a
+  project at another's image, and old clients can never write one.
+- **Choosing a bundled icon or none deletes the image** in the same transaction, from any
+  client or MCP. That is how the app removes one, offline too: it is an ordinary project
+  update through the outbox. A replacement upserts the row in place. Purging the project or
+  its workspace cascades.
+- Uploading needs a connection; the app disables it offline and says so. Servers without
+  images say so through the `customProjectIcons` capability; the app then offers no upload
+  and holds the shape back. Older apps draw a `custom:` icon as the default folder.
 
 ## What other tables keep doing
 

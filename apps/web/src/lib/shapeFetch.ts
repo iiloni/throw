@@ -2,6 +2,7 @@ import { uuidv7 } from 'uuidv7';
 import {
   compatibleShapeFetch,
   waitForCommentReactions,
+  waitForCustomProjectIcons,
   waitForGithubLinks,
   waitForGithubReleases,
 } from './compatibility';
@@ -64,6 +65,14 @@ export const githubReleasesShapeFetch: typeof fetch = async (input, init) => {
 /** An older server has no reactions shape: wait for one that does rather than fail the stream. */
 export const commentReactionsShapeFetch: typeof fetch = async (input, init) => {
   await waitForCommentReactions(
+    init?.signal ?? (input instanceof Request ? input.signal : undefined),
+  );
+  return shapeFetch(input, init);
+};
+
+/** Uploaded project icons, held back the same way until the server says it keeps them. */
+export const projectIconsShapeFetch: typeof fetch = async (input, init) => {
+  await waitForCustomProjectIcons(
     init?.signal ?? (input instanceof Request ? input.signal : undefined),
   );
   return shapeFetch(input, init);

@@ -67,6 +67,9 @@ async function projectView(tx: Transaction, actor: McpActor, id: string) {
   return { ...project, trashed: false };
 }
 
+const CUSTOM_ICON_REFUSED =
+  'A custom: icon names an image uploaded in Throw’s project settings. Use a bundled icon name or null.';
+
 export function createProjectTool(actor: McpActor, input: McpInput<'create_project'>) {
   const { operationId, name, key, color, icon } = input;
   return structureOperation(
@@ -101,6 +104,7 @@ export function createProjectTool(actor: McpActor, input: McpInput<'create_proje
       if (result === 'no-workspace') throw new ToolError('Workspace not found.');
       if (result === 'taken' || result === null)
         throw new ToolError('Project ID is already in use.');
+      if (result === 'invalid-icon') throw new ToolError(CUSTOM_ICON_REFUSED);
       return outcome(operationId, await projectView(tx, actor, id));
     },
   );
@@ -119,6 +123,7 @@ export function updateProjectTool(actor: McpActor, input: McpInput<'update_proje
       if (conflicts.length) return outcome(operationId, current, conflicts);
       const result = await updateProject(tx, actor, projectId, patch);
       if (result === 'key-taken') throw new ToolError('Another project has this key.');
+      if (result === 'invalid-icon') throw new ToolError(CUSTOM_ICON_REFUSED);
       return outcome(operationId, await projectView(tx, actor, projectId));
     },
   );

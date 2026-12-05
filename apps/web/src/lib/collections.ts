@@ -32,8 +32,10 @@ import {
   githubReleaseSchema,
   type Project,
   parseTimestamptz,
+  projectIconSchema,
   projectSchema,
   type Status,
+  type StoredProjectIcon,
   statusSchema,
   type Tag,
   type TagWriteResponse,
@@ -75,6 +77,7 @@ import {
   commentReactionsShapeFetch,
   githubLinksShapeFetch,
   githubReleasesShapeFetch,
+  projectIconsShapeFetch,
   shapeFetch,
 } from './shapeFetch';
 import { noteLocalWrite, useSteadyRows } from './steadyRows';
@@ -216,6 +219,42 @@ export const projectsCollection = createCollection(
     3,
   ),
 );
+
+/**
+ * Images uploaded as project icons (THR-189), synced whole so the rail shows them offline. The
+ * server writes them; devices only read.
+ */
+export const projectIconsCollection = createCollection(
+  persisted(
+    electricCollectionOptions({
+      startSync: true,
+      gcTime: 0,
+      id: 'project-icons',
+      schema: projectIconSchema,
+      getKey: (icon) => icon.projectId,
+      shapeOptions: { ...shapeOptions('project-icons'), fetchClient: projectIconsShapeFetch },
+    }),
+    1,
+  ),
+);
+
+const emptyProjectIcons: StoredProjectIcon[] = [];
+/** Every uploaded project icon in the user's workspaces. */
+export function useProjectIconRows() {
+  const { data = emptyProjectIcons } = useLiveQuery((q) =>
+    q.from({ icon: projectIconsCollection }),
+  );
+  return useSteadyRows(data);
+}
+
+/** Waits for an icon upload, written straight through the API, to reach this device. */
+export function awaitProjectIconTxid(txid: number) {
+  return Promise.all(
+    [projectsCollection, projectIconsCollection].map((collection) =>
+      collection.utils.awaitTxId(txid, SYNC_WAIT_MS).catch(() => false),
+    ),
+  );
+}
 
 /**
  * Keeps a collection syncing whether or not anything on screen reads it, so its rows are on

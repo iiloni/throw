@@ -249,6 +249,14 @@ A parent is the group its subtasks stand in (THR-191): `dependencyGraph` returns
 its first and last layers for edges that leave it, then lays the groups out as sized boxes, and
 `GraphCanvas` draws them as `GraphGroupFrame`s beneath the edges and cards.
 
+A project's icon can be an uploaded image (ADR 0019): `projects.icon` names it as
+`custom:<hash>` and the image syncs whole as `project_icons` (`projectIconsCollection`),
+which `ProjectIconsProvider` (in `routes/_app.tsx`) hands every `ProjectIcon` by hash. Project
+settings uploads it through the icon picker (`ProjectIconPicker/ProjectIconUpload.tsx`; the
+device draws a small square in `lib/projectIconImage.ts`, `lib/projectIcons.ts` sends it to
+`PUT /api/projects/:id/icon`, online only). The server checks the bytes
+(`inspectProjectIcon` in `@throw/shared`), and a bundled icon or none deletes the image.
+
 Server admins manage every account and the signup invites at `/settings/admin/users`
 (ADR 0018): `components/UserManagement` (roles, password resets and deletion, each confirmed in a
 `ManagementSurface`) and `components/UserInvites`, through `lib/admin.ts`. The sign-in page reads

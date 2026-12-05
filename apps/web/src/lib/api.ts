@@ -13,6 +13,7 @@ import type {
   CreateWorkspace,
   OauthApproval,
   ReleasesResponse,
+  SetProjectIcon,
   SetWebhookQuietMode,
   TagWriteResponse,
   TxidResponse,
@@ -52,6 +53,7 @@ import { getAuthToken } from './auth';
 import {
   compatibleFetch,
   ensureCommentReactionsSupport,
+  ensureCustomProjectIconsSupport,
   ensureGithubReleasesSupport,
   ensureInstructionsSupport,
   ensureStatusColorSupport,
@@ -316,6 +318,14 @@ export const api = {
       body.instructions !== undefined ? ensureInstructionsSupport : undefined,
     ),
   purgeProject: (id: string) => request<TxidResponse>(`/projects/${id}`, { method: 'DELETE' }),
+  /** Online only: the image is checked and stored by the server (THR-189). */
+  setProjectIcon: (id: string, body: SetProjectIcon) =>
+    writeWithCapability<TxidResponse>(
+      `/projects/${id}/icon`,
+      'PUT',
+      body,
+      ensureCustomProjectIconsSupport,
+    ),
   createStatus: (body: CreateStatus) =>
     writeWithCapability<TxidResponse>(
       '/statuses',
