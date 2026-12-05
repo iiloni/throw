@@ -7,7 +7,7 @@ import {
 import { Component } from 'react';
 import { curves, springs } from '@/lib/motion';
 import { boardArriving, pageMoving } from '@/lib/pageTransition';
-import { drag } from './drag';
+import { type DragState, drag, landingSelection } from './drag';
 import { board, current } from './state';
 import { isTaskCardHidden } from './taskTransition';
 
@@ -29,7 +29,9 @@ import { isTaskCardHidden } from './taskTransition';
  * component before it changes the DOM, and again once the commit is done, so a column changing
  * by itself between renders (an unfolding subtask list, an entry, a scroll) is never mistaken
  * for a move. A drag owns the board's motion while a card is held: picking one up settles
- * everything at once, and nothing animates until the board has settled after the drop. Reduced
+ * everything at once, and nothing animates until the board has settled after the drop, except
+ * that the cards around a held selection's landing make room for it or close up behind it as
+ * its cards fly home on copies of their own (`landing.ts`), which this leaves alone. Reduced
  * motion, a page transition and a board switch skip it all, and a card a task screen opens from
  * or lands in is left where it rests.
  *
@@ -261,7 +263,7 @@ export class RearrangeBoundary extends Component {
 function takeSnapshot() {
   // Every list updating in this commit shares the first one's reading.
   if (snapshot) return;
-  if (settling || drag.get() || reducedMotion() || pageMoving() || boardArriving()) {
+  if (settling || heldBack() || reducedMotion() || pageMoving() || boardArriving()) {
     settling = false;
     return;
   }
@@ -273,8 +275,9 @@ function takeSnapshot() {
 function rearrange() {
   const was = snapshot;
   snapshot = null;
-  if (!was || drag.get()) return;
+  if (!was || heldBack()) return;
   const now = collect();
+  const landing = landingCards();
   // A flight still headed for the same card carries on; any other gives way to what replaces it.
   const stale: (() => void)[] = [];
   for (const [key, flight] of flights) {
@@ -290,7 +293,7 @@ function rearrange() {
   const viewport = { x: 0, y: 0, width: innerWidth, height: innerHeight };
   const plan = planRearrangement(was.found, now.found, {
     lists: was.lists,
-    hidden: isTaskCardHidden,
+    hidden: (key) => isTaskCardHidden(key) || landing.has(key),
     shown: (key, when) => {
       const place = (when === 'before' ? was : now).found.get(key);
       if (!place) return false;
@@ -317,6 +320,19 @@ function rearrange() {
   // A card a task screen opens from or lands in rests where it is, to be measured there.
   for (const [key, place] of now.found)
     if (place.card && isTaskCardHidden(key)) settle(place.element);
+}
+
+/**
+ * Whether a drag holds the board's motion: a card held, or one landing alone. A selection's
+ * landing lets the board make room for its cards while they fly.
+ */
+export function heldBack(state: DragState | null = drag.get()) {
+  return state !== null && !landingSelection(state);
+}
+
+/** The cards of a selection landing, which fly home on their own copies and are left to them. */
+export function landingCards(state: DragState | null = drag.get()): ReadonlySet<string> {
+  return new Set(landingSelection(state) && state ? state.ids : []);
 }
 
 function overlaps(a: Box, b: Box) {
