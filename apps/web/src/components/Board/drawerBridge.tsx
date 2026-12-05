@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useContext } from 'react';
 import { DrawerBridge } from '@/components/Drawer/DrawerHost';
 import { TaskBlockersContext } from './blockers';
+import { TaskCommentsContext } from './comments';
 import { TaskPullRequestsContext } from './githubLinks';
 import { SelectionContentContext, TaskContentContext } from './taskContent';
 
@@ -13,20 +14,23 @@ export function BoardDrawerBridge({ children }: { children: ReactNode }) {
   const task = useContext(TaskContentContext);
   const blockers = useContext(TaskBlockersContext);
   const pulls = useContext(TaskPullRequestsContext);
+  const comments = useContext(TaskCommentsContext);
   const selection = useContext(SelectionContentContext);
   const wrap = useCallback(
     (node: ReactNode) => (
       <TaskContentContext.Provider value={task}>
         <TaskBlockersContext.Provider value={blockers}>
           <TaskPullRequestsContext.Provider value={pulls}>
-            <SelectionContentContext.Provider value={selection}>
-              {node}
-            </SelectionContentContext.Provider>
+            <TaskCommentsContext.Provider value={comments}>
+              <SelectionContentContext.Provider value={selection}>
+                {node}
+              </SelectionContentContext.Provider>
+            </TaskCommentsContext.Provider>
           </TaskPullRequestsContext.Provider>
         </TaskBlockersContext.Provider>
       </TaskContentContext.Provider>
     ),
-    [task, blockers, pulls, selection],
+    [task, blockers, pulls, comments, selection],
   );
   return <DrawerBridge wrap={wrap}>{children}</DrawerBridge>;
 }
