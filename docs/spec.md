@@ -1072,8 +1072,8 @@ workspace. Projects append by position. Deleting a project requires confirmation
 it to the trash (see [Project](#project)), where it can be restored or removed for good.
 
 Projects and workspaces keep the order the user gives them (2026-12-05). A mouse drags a
-project in the desktop rail, or a workspace in the rail's workspace menu, once the press has
-moved a few pixels, so a click still opens it; a project's menu also moves it up or down.
+project in the desktop rail, or a workspace in the rail's workspace menu, once it has been
+pressed and held still for a moment, so a click or a hurried press never drags it; a project's menu also moves it up or down.
 Workspace settings list the workspace's projects and the user's workspaces with handles that
 drag by touch or move with the arrow keys, which is how a phone reorders them. Workspace
 settings also delete the workspace for good, with every project, task, comment and history

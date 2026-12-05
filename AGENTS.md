@@ -226,8 +226,8 @@ Workspace settings also order the workspace's projects and the user's workspaces
 (`components/ReorderList`, handles that drag by touch or step with the arrow keys) and delete
 the workspace for good behind a typed-name confirmation; `ShellState.deleteWorkspace` deletes it
 and leaves for the next workspace or `/`. A mouse drags projects in the desktop rail and
-workspaces in its menu (`AppShell/RailReorder.tsx`, past `RAIL_DRAG_THRESHOLD`, swallowing the
-release's click), and project menus offer Move up/down. Each list holds its dragged order until
+workspaces in its menu (`AppShell/RailReorder.tsx`, after a `RAIL_HOLD_MS` press held within
+`RAIL_DRAG_THRESHOLD`, swallowing the release's click), and project menus offer Move up/down. Each list holds its dragged order until
 the write lands (`useHeldOrder` in `lib/reorder.ts`). A deleted workspace leaves Electric's
 shapes as a tagged `move-out`, not a delete, which `shapeRows` in `e2e/helpers.ts` applies.
 

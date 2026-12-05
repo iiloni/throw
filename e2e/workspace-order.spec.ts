@@ -80,10 +80,11 @@ async function serverOrder(page: Page, shape: string, headers: Headers, workspac
 }
 
 /**
- * Drags `row` with the mouse until its middle is just past `target`'s top edge. A page's view
- * transition takes the pointer while it runs, so the drag waits for one to finish.
+ * Drags `row` with the mouse until its middle is just past `target`'s top edge, after holding
+ * it until it lifts, or straight away when `hold` is false. A page's view transition takes the
+ * pointer while it runs, so the drag waits for one to finish.
  */
-async function dragAbove(page: Page, row: Locator, target: Locator) {
+async function dragAbove(page: Page, row: Locator, target: Locator, hold = true) {
   await page.waitForFunction(
     () =>
       !document
@@ -98,6 +99,7 @@ async function dragAbove(page: Page, row: Locator, target: Locator) {
   const to = (await (await settled(target)).boundingBox())!;
   await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
   await page.mouse.down();
+  if (hold) await expect(page.locator('[data-rail-lifted]')).toHaveCount(1);
   await page.mouse.move(from.x + from.width / 2, to.y + 4, { steps: 16 });
   await page.mouse.up();
 }
@@ -110,7 +112,7 @@ test.describe('the desktop rail', () => {
   test.skip(({ isMobile }) => isMobile, 'The rail is desktop navigation');
   test.beforeEach(({ page }) => page.setViewportSize({ width: 1366, height: 900 }));
 
-  test('drags a project into a new place, and a click still opens one', async ({ page }) => {
+  test('drags a held project into a new place, and a click still opens one', async ({ page }) => {
     const { headers, workspaceId } = await setUp(page);
     const names = () =>
       railProjects(page).evaluateAll((rows) => rows.map((row) => row.textContent));
@@ -119,6 +121,12 @@ test.describe('the desktop rail', () => {
     await link('Garden').click();
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Garden');
     const url = page.url();
+
+    // A press that moves off at once is not a drag.
+    await dragAbove(page, link('Shed'), link('Kitchen'), false);
+    await expect(page.locator('[data-rail-lifted]')).toHaveCount(0);
+    expect(await names()).toEqual(['Kitchen', 'Garden', 'Shed']);
+    expect(page.url()).toBe(url);
 
     await dragAbove(page, link('Shed'), link('Kitchen'));
     await expect.poll(names).toEqual(['Shed', 'Kitchen', 'Garden']);
