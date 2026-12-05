@@ -202,6 +202,7 @@ export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () 
                       <FooterAction
                         icon={Settings2}
                         label="Board settings"
+                        short="Board"
                         onSelect={() => setView('board')}
                       />
                     )}
@@ -209,15 +210,8 @@ export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () 
                       <FooterAction
                         icon={SlidersHorizontal}
                         label="Project settings"
+                        short="Project"
                         onSelect={then(() => shell.goProjectSettings(project))}
-                      />
-                    )}
-                    {workspace && (
-                      <FooterAction
-                        icon={Trash2}
-                        label="Workspace trash"
-                        short="Trash"
-                        onSelect={then(() => shell.goTrash())}
                       />
                     )}
                     <FooterAction
@@ -227,6 +221,14 @@ export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () 
                       badge={<UpdateDot className="absolute -top-0.5 -right-0.5" />}
                       onSelect={then(shell.goSettings)}
                     />
+                    {workspace && (
+                      <FooterAction
+                        icon={Trash2}
+                        label="Workspace trash"
+                        short="Trash"
+                        onSelect={then(() => shell.goTrash())}
+                      />
+                    )}
                   </div>
                 </>
               ) : view === 'board' ? (

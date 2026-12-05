@@ -235,6 +235,24 @@ describe('project switcher', () => {
     expect(shown.showView).toHaveBeenCalledWith('board');
   });
 
+  it('names the footer’s settings briefly, with Settings before the trash', () => {
+    setup({ board: true, view: 'board' });
+    const footer = button('Settings').parentElement as HTMLElement;
+    expect(
+      [...footer.querySelectorAll('button')].map(
+        (item) => item.getAttribute('aria-label') ?? item.textContent,
+      ),
+    ).toEqual([
+      'Dependency graph',
+      'Board settings',
+      'Project settings',
+      'Settings',
+      'Workspace trash',
+    ]);
+    expect(button('Board settings')).toHaveTextContent(/^Board$/);
+    expect(button('Project settings')).toHaveTextContent(/^Project$/);
+  });
+
   it('offers no graph away from a board', () => {
     setup({ board: false });
     expect(screen.queryByRole('button', { name: 'Dependency graph' })).toBeNull();
