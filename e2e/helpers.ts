@@ -73,7 +73,14 @@ const shapeMessages = z.array(
   z.object({
     key: z.string().optional(),
     value: z.record(z.string(), z.unknown()).optional(),
-    headers: z.object({ operation: z.string().optional() }).loose(),
+    headers: z
+      .object({
+        operation: z.string().optional(),
+        event: z.string().optional(),
+        tags: z.array(z.string()).optional(),
+        patterns: z.array(z.object({ pos: z.number(), value: z.string() })).optional(),
+      })
+      .loose(),
   }),
 );
 
@@ -164,7 +171,8 @@ export async function waitForCachedProject(page: Page, projectId: string, status
 /**
  * The rows a shape holds for the signed-in user now, read through the server's proxy. The
  * first response is the shape as it was when Electric first built it, so this follows its
- * log to the end.
+ * log to the end. A row that leaves with its workspace's membership, such as a deleted
+ * workspace, goes in a `move-out` naming the tags of the rows that leave rather than a delete.
  */
 export async function shapeRows(
   request: APIRequestContext,
@@ -172,6 +180,7 @@ export async function shapeRows(
   headers: Record<string, string>,
 ) {
   const rows = new Map<string, Record<string, unknown>>();
+  const tags = new Map<string, string[]>();
   let offset = '-1';
   let handle: string | undefined;
   for (let reads = 0; reads < 50; reads++) {
@@ -179,7 +188,18 @@ export async function shapeRows(
     const response = await request.get(`/api/shapes/${shape}?${query}`, { headers });
     expect(response.ok()).toBeTruthy();
     for (const { key, value, headers: message } of shapeMessages.parse(await response.json())) {
+      if (message.event === 'move-out')
+        for (const [row, held] of tags)
+          if (
+            message.patterns?.some(({ pos, value }) =>
+              held.some((tag) => tag.split('/')[pos] === value),
+            )
+          ) {
+            rows.delete(row);
+            tags.delete(row);
+          }
       if (!key) continue;
+      if (message.tags) tags.set(key, message.tags);
       if (message.operation === 'delete') rows.delete(key);
       else rows.set(key, { ...rows.get(key), ...value });
     }

@@ -222,6 +222,15 @@ workflow instructions (`components/WorkflowInstructions`, shown with the server'
 (`mcp/instructions.ts`) and `list_workspaces` and each project's in `list_projects`, and no
 tool writes them (ADR 0014).
 
+Workspace settings also order the workspace's projects and the user's workspaces
+(`components/ReorderList`, handles that drag by touch or step with the arrow keys) and delete
+the workspace for good behind a typed-name confirmation; `ShellState.deleteWorkspace` deletes it
+and leaves for the next workspace or `/`. A mouse drags projects in the desktop rail and
+workspaces in its menu (`AppShell/RailReorder.tsx`, past `RAIL_DRAG_THRESHOLD`, swallowing the
+release's click), and project menus offer Move up/down. Each list holds its dragged order until
+the write lands (`useHeldOrder` in `lib/reorder.ts`). A deleted workspace leaves Electric's
+shapes as a tagged `move-out`, not a delete, which `shapeRows` in `e2e/helpers.ts` applies.
+
 The board's interaction was worked out in a prototype on mock data: `/prototype/board`, in
 development builds only, with its components in `apps/web/src/components/Board`. It keeps
 mock data and shares the components and the drag engine (`Board/drag.ts`) with the real

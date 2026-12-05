@@ -1,5 +1,4 @@
 import { Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
-import { comparePositions } from '@throw/shared';
 import {
   Columns3,
   MoreHorizontal,
@@ -12,7 +11,7 @@ import {
   Webhook,
   WebhookOff,
 } from 'lucide-react';
-import { motion, useReducedMotion } from 'motion/react';
+import { motion, Reorder, useReducedMotion } from 'motion/react';
 import { DropdownMenu } from 'radix-ui';
 import {
   type HTMLAttributes,
@@ -33,6 +32,7 @@ import {
   projectBoardPath,
 } from '@/components/AppShell/ProjectMenu';
 import { ProjectSwitcher } from '@/components/AppShell/ProjectSwitcher';
+import { RailReorderItem } from '@/components/AppShell/RailReorder';
 import { SettingsContextMenu } from '@/components/AppShell/SettingsMenu';
 import { ShellMenu } from '@/components/AppShell/ShellMenu';
 import { useSwitcherPull } from '@/components/AppShell/SwitcherPull';
@@ -73,7 +73,8 @@ import { getSignedInUser, pagePath } from '@/lib/auth';
 import { useProjects, useWorkspaces } from '@/lib/collections';
 import { useDesktop, useMedia } from '@/lib/media';
 import { springs } from '@/lib/motion';
-import { projectsIn } from '@/lib/projects';
+import { moveProject, projectsIn } from '@/lib/projects';
+import { useHeldOrder } from '@/lib/reorder';
 import { pageBounceY } from '@/lib/scrollBounce';
 import { type ShortcutId, useShortcut } from '@/lib/shortcuts';
 import { usePersistentState } from '@/lib/storage';
@@ -83,6 +84,7 @@ import { watchUpdates } from '@/lib/updates';
 import { holdUpdateReload } from '@/lib/useUpdateReloadBlocked';
 import { cn } from '@/lib/utils';
 import { quietModeHint, useWebhookQuietMode } from '@/lib/webhookQuietMode';
+import { deleteWorkspace, workspacesInOrder } from '@/lib/workspaces';
 
 const railSchema = z.boolean().nullable();
 const paramsSchema = z.object({
@@ -128,13 +130,18 @@ export function AppShell() {
   const mainRef = useRef<HTMLElement>(null);
   const formOpen = form !== null;
   useEffect(() => (formOpen ? holdUpdateReload() : undefined), [formOpen]);
-  const workspaces = [...allWorkspaces].sort((a, b) => comparePositions(a.position, b.position));
+  const workspaces = workspacesInOrder(allWorkspaces);
   const preferredWorkspace = workspaces.find((item) => item.id === remembered.workspaceId);
   const workspace = params.workspaceId
     ? workspaces.find((item) => item.id === params.workspaceId)
     : (preferredWorkspace ?? (remembered.workspaceId ? undefined : workspaces[0]));
   const projects = workspace ? projectsIn(allProjects, workspace.id) : [];
   const project = projects.find((item) => item.id === params.projectId);
+  // The rail's rows, dragged into a new order with a mouse (THR-28).
+  const railProjects = useHeldOrder(projects, moveProject);
+  const railList = useRef<HTMLDivElement>(null);
+  // A workspace being deleted, which must not be remembered again while its row is going.
+  const deleting = useRef<string | null>(null);
   const preferredProjectId = params.projectId ?? remembered.projects[workspace?.id ?? ''];
   const awaitingWorkspaces = useAwaitingSync(loadingWorkspaces, workspace ? 1 : 0);
   const awaitingProjects = useAwaitingSync(
@@ -203,7 +210,8 @@ export function AppShell() {
     projects[0];
 
   useEffect(() => {
-    if (navigating || !workspace || !params.workspaceId) return;
+    if (navigating || !workspace || !params.workspaceId || workspace.id === deleting.current)
+      return;
     if (
       remembered.workspaceId === workspace.id &&
       (!project || remembered.projects[workspace.id] === project.id)
@@ -383,6 +391,31 @@ export function AppShell() {
     goSettings: () => {
       void navigate({ to: '/settings' });
     },
+    deleteWorkspace: (id) => {
+      const index = workspaces.findIndex((item) => item.id === id);
+      const next = workspaces[index + 1] ?? workspaces[index - 1];
+      const { [id]: _gone, ...kept } = remembered.projects;
+      // Gone before the page changes, so `/` cannot send the user back to it.
+      deleting.current = id;
+      deleteWorkspace(id);
+      const inNext = next ? projectsIn(allProjects, next.id) : [];
+      const landing = inNext.find((item) => item.id === kept[next?.id ?? '']) ?? inNext[0];
+      remember({
+        workspaceId: next?.id ?? null,
+        projects: next && landing ? { ...kept, [next.id]: landing.id } : kept,
+      });
+      // Replaced, so Back does not return to the settings of a workspace that is gone.
+      if (!next) void navigate({ to: '/', replace: true });
+      else if (landing)
+        void navigate({
+          to: '/w/$workspaceId/p/$projectId',
+          params: { workspaceId: next.id, projectId: landing.id },
+          search: { view: 'board' },
+          replace: true,
+        });
+      else
+        void navigate({ to: '/w/$workspaceId', params: { workspaceId: next.id }, replace: true });
+    },
   };
 
   return (
@@ -472,50 +505,65 @@ export function AppShell() {
               )}
               <ScrollBox edges className="mt-5 flex-1 [--scrollbar-inset:0.5rem]">
                 <nav aria-label="Projects" className="flex flex-col gap-1 px-3">
-                  {projects.map((item) => (
-                    <ProjectContextMenu key={item.id} project={item}>
-                      <div
-                        data-rail-project={item.id}
-                        className="group/project relative shrink-0 rounded-2xl data-[state=open]:bg-accent/60"
-                      >
-                        <RailButton
-                          label={item.name}
-                          href={projectBoardPath(item)}
-                          expanded={expanded}
-                          active={projectBoard && project?.id === item.id}
-                          tint={item.color}
-                          className={expanded ? 'pr-11' : undefined}
-                          onClick={() => selectProject(item.workspaceId, item.id)}
+                  <Reorder.Group
+                    ref={railList}
+                    as="div"
+                    axis="y"
+                    values={railProjects.rows}
+                    onReorder={railProjects.reorder}
+                    className="flex flex-col gap-1"
+                  >
+                    {railProjects.rows.map((item) => (
+                      <ProjectContextMenu key={item.id} project={item}>
+                        <RailReorderItem
+                          value={item}
+                          enabled={railProjects.rows.length > 1}
+                          within={railList}
+                          onDrop={() => railProjects.drop(item.id)}
+                          data-rail-project={item.id}
+                          className="group/project shrink-0 rounded-2xl data-[state=open]:bg-accent/60"
+                          // A link pressed and moved would start the browser's drag of its address.
+                          onDragStartCapture={(event) => event.preventDefault()}
                         >
-                          <ProjectIcon name={item.icon} className="size-5 text-tint-accent" />
-                        </RailButton>
-                        {expanded && (
-                          <DropdownMenu.Root>
-                            <DropdownMenu.Trigger asChild>
-                              <button
-                                type="button"
-                                aria-label={`Project menu for ${item.name}`}
-                                className="absolute top-2 right-1 flex size-8 items-center justify-center rounded-full bg-background/80 text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-                              >
-                                <MoreHorizontal aria-hidden className="size-4" />
-                              </button>
-                            </DropdownMenu.Trigger>
-                            <DropdownMenu.Portal>
-                              <DropdownMenu.Content
-                                align="start"
-                                side="right"
-                                sideOffset={8}
-                                collisionPadding={12}
-                                className="shell-menu glass-thick z-40 min-w-52 rounded-2xl p-2"
-                              >
-                                <ProjectDropdownItems project={item} />
-                              </DropdownMenu.Content>
-                            </DropdownMenu.Portal>
-                          </DropdownMenu.Root>
-                        )}
-                      </div>
-                    </ProjectContextMenu>
-                  ))}
+                          <RailButton
+                            label={item.name}
+                            href={projectBoardPath(item)}
+                            expanded={expanded}
+                            active={projectBoard && project?.id === item.id}
+                            tint={item.color}
+                            className={expanded ? 'pr-11' : undefined}
+                            onClick={() => selectProject(item.workspaceId, item.id)}
+                          >
+                            <ProjectIcon name={item.icon} className="size-5 text-tint-accent" />
+                          </RailButton>
+                          {expanded && (
+                            <DropdownMenu.Root>
+                              <DropdownMenu.Trigger asChild>
+                                <button
+                                  type="button"
+                                  aria-label={`Project menu for ${item.name}`}
+                                  className="absolute top-2 right-1 flex size-8 items-center justify-center rounded-full bg-background/80 text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                                >
+                                  <MoreHorizontal aria-hidden className="size-4" />
+                                </button>
+                              </DropdownMenu.Trigger>
+                              <DropdownMenu.Portal>
+                                <DropdownMenu.Content
+                                  align="start"
+                                  side="right"
+                                  sideOffset={8}
+                                  collisionPadding={12}
+                                  className="shell-menu glass-thick z-40 min-w-52 rounded-2xl p-2"
+                                >
+                                  <ProjectDropdownItems project={item} />
+                                </DropdownMenu.Content>
+                              </DropdownMenu.Portal>
+                            </DropdownMenu.Root>
+                          )}
+                        </RailReorderItem>
+                      </ProjectContextMenu>
+                    ))}
+                  </Reorder.Group>
                   {workspace && (
                     <RailButton
                       label="New project"
