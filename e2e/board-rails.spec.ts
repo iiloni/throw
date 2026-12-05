@@ -29,6 +29,48 @@ test.describe('desktop rails', () => {
     await expect.poll(() => widthOf(rail(page, 'Backlog'))).toBe(64);
   }
 
+  test('closing the backlog the first time carries the active columns without their cards jumping', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await fixture(page);
+    // Wide enough, the board loads with the backlog open, and its first close is the one that
+    // turns the rail from resting to springing.
+    await expect(
+      rail(page, 'Backlog').getByRole('button', { name: 'Close backlog' }),
+    ).toBeVisible();
+    await settled(card(page, 'Earlier position'));
+    await page.evaluate(() => {
+      const record = { shifted: [] as string[], drift: 0 };
+      Object.assign(window, { railClose: record });
+      const build = document.querySelector<HTMLElement>('[data-drop-list^="status:"]')!;
+      const first = build.querySelector<HTMLElement>('[data-rearrange-card]')!;
+      const offset = () => first.getBoundingClientRect().left - build.getBoundingClientRect().left;
+      const resting = offset();
+      const tick = () => {
+        for (const element of document.querySelectorAll<HTMLElement>('[data-rearrange]')) {
+          const key = element.dataset.rearrange ?? '';
+          if (element.style.translate && !record.shifted.includes(key)) record.shifted.push(key);
+        }
+        record.drift = Math.max(record.drift, Math.abs(offset() - resting));
+        requestAnimationFrame(tick);
+      };
+      tick();
+    });
+    const build = page.getByRole('region', { name: 'Build', exact: true });
+    const before = (await build.boundingBox())!.x;
+    await closeBacklog(page);
+    // The columns moved over to where the rail was…
+    await expect.poll(async () => (await build.boundingBox())!.x).toBeLessThan(before - 100);
+    // …and took their cards, headers and buttons with them, rather than leaving them behind
+    // to spring back across.
+    const record = await page.evaluate(
+      () => (window as unknown as { railClose: { shifted: string[]; drift: number } }).railClose,
+    );
+    expect(record.shifted).toEqual([]);
+    expect(record.drift).toBeLessThan(1);
+  });
+
   test('the closed gallery reads newest first across the top row', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     const board = await fixture(page, true);
