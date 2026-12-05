@@ -78,6 +78,11 @@ vi.mock('@/lib/webhookQuietMode', async (actual) => ({
   useWebhookQuietMode: () => quiet.mode,
 }));
 
+// A phone with a touch screen, where the switcher lives.
+vi.mock('@/lib/media', () => ({ useDesktop: () => false, useMedia: () => true }));
+vi.mock('@/lib/theme', () => ({ useThemePreference: () => ['system', vi.fn()] as const }));
+
+import { setSubtasksAsCards } from '@/components/Board/state';
 import { ProjectSwitcher } from './ProjectSwitcher';
 
 function setup(overrides: Record<string, unknown> = {}) {
@@ -118,6 +123,7 @@ beforeEach(() => {
   router.pathname = '/w/w1/p/p1';
   updates.ready = false;
   quiet.mode = null;
+  setSubtasksAsCards(false);
 });
 
 describe('project switcher', () => {
@@ -229,6 +235,24 @@ describe('project switcher', () => {
     expect(shown.showView).toHaveBeenCalledWith('board');
   });
 
+  it('names the footer’s settings briefly, with Settings before the trash', () => {
+    setup({ board: true, view: 'board' });
+    const footer = button('Settings').parentElement as HTMLElement;
+    expect(
+      [...footer.querySelectorAll('button')].map(
+        (item) => item.getAttribute('aria-label') ?? item.textContent,
+      ),
+    ).toEqual([
+      'Dependency graph',
+      'Board settings',
+      'Project settings',
+      'Settings',
+      'Workspace trash',
+    ]);
+    expect(button('Board settings')).toHaveTextContent(/^Board$/);
+    expect(button('Project settings')).toHaveTextContent(/^Project$/);
+  });
+
   it('offers no graph away from a board', () => {
     setup({ board: false });
     expect(screen.queryByRole('button', { name: 'Dependency graph' })).toBeNull();
@@ -290,5 +314,66 @@ describe('project switcher', () => {
       surface.dismiss?.();
     });
     expect(screen.getByRole('dialog', { name: 'Projects' })).toBeInTheDocument();
+  });
+
+  it('puts the account and the workspace side by side, either alone across the row', () => {
+    setup();
+    const account = button('Account: Ada');
+    const workspace = button('Workspace: Personal');
+    expect(account.parentElement).toBe(workspace.parentElement);
+    expect(account).not.toHaveClass('col-span-2');
+    expect(workspace).not.toHaveClass('col-span-2');
+    cleanup();
+    const signedIn = device.accounts;
+    device.accounts = [];
+    try {
+      setup();
+      expect(screen.queryByRole('button', { name: /^Account: / })).toBeNull();
+      expect(button('Workspace: Personal')).toHaveClass('col-span-2');
+    } finally {
+      device.accounts = signedIn;
+    }
+  });
+
+  it('keeps New project in the All projects row, so the tiles are only projects', () => {
+    setup();
+    const all = button('All projects');
+    const add = button('New project');
+    expect(add.parentElement).toBe(all.parentElement);
+    expect(button('Kitchen').closest('nav')?.lastElementChild).toContainElement(button('Garden'));
+  });
+
+  it('opens the board’s settings in place on a board, where a toggle applies at once', () => {
+    const { onClose } = setup({ board: true, view: 'board' });
+    fireEvent.click(button('Board settings'));
+    expect(screen.getByRole('dialog', { name: 'Board settings' })).toBeInTheDocument();
+    const cards = screen.getByRole('switch', { name: 'Subtasks as cards' });
+    expect(cards).toHaveAttribute('aria-checked', 'false');
+    fireEvent.click(cards);
+    expect(screen.getByRole('switch', { name: 'Subtasks as cards' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    expect(screen.getByRole('group', { name: 'Holding a card' })).toBeInTheDocument();
+    // Desktop's column settings and the theme stay away.
+    expect(screen.queryByRole('switch', { name: 'Column backgrounds' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Theme' })).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    act(() => {
+      surface.dismiss?.();
+    });
+    expect(screen.getByRole('dialog', { name: 'Projects' })).toBeInTheDocument();
+  });
+
+  it('leaves the status columns’ settings off the cross-project board’s', () => {
+    setup({ board: true, view: 'board', crossBoard: true, project: undefined });
+    fireEvent.click(button('Board settings'));
+    expect(screen.getByRole('switch', { name: 'Subtasks as cards' })).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Holding a card' })).toBeNull();
+  });
+
+  it('offers board settings only on a board', () => {
+    setup({ board: false });
+    expect(screen.queryByRole('button', { name: 'Board settings' })).toBeNull();
   });
 });
