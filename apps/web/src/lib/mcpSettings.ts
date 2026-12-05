@@ -45,6 +45,20 @@ export function useMcpSettings() {
     );
   }
 
+  function renamed(token: McpToken) {
+    setState((current) =>
+      current.status === 'ready'
+        ? {
+            ...current,
+            inventory: {
+              ...current.inventory,
+              tokens: current.inventory.tokens.map((item) => (item.id === token.id ? token : item)),
+            },
+          }
+        : current,
+    );
+  }
+
   function removed(id: string) {
     setState((current) =>
       current.status === 'ready'
@@ -59,7 +73,7 @@ export function useMcpSettings() {
     );
   }
 
-  return { state, retry, added, removed };
+  return { state, retry, added, renamed, removed };
 }
 
 export const McpSettingsContext = createContext<ReturnType<typeof useMcpSettings> | null>(null);

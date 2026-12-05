@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import {
   API_PROTOCOL_HEADER,
   createMcpTokenResponseSchema,
+  mcpTokenSchema,
+  mcpTokensResponseSchema,
   mcpTools,
   oauthCallbackSchema,
   oauthGrantsSchema,
@@ -298,6 +300,88 @@ describe.skipIf(!base)('MCP OAuth against Postgres', () => {
     ).toBe(204);
     expect(await sql`select digest from oauth_tickets`).toHaveLength(0);
     await sql`INSERT INTO workspace_members (workspace_id,user_id,role) VALUES (${workspace},${member!.user_id},'owner')`;
+  });
+  it('renames only the owner’s static tokens and attributes later writes to the new name', async () => {
+    const created = createMcpTokenResponseSchema.parse(
+      await (
+        await post('/api/mcp-tokens', { name: 'Before rename', workspaceId: workspace }, owner())
+      ).json(),
+    );
+    const rename = (id: string, body: unknown, headers: Record<string, string> = owner()) =>
+      request(`/api/mcp-tokens/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+        headers: { 'Content-Type': 'application/json', ...headers },
+      });
+    const changes = async (args: Record<string, unknown>) =>
+      mcpTools.list_changes.output.parse(await call(created.token, 'list_changes', args));
+    const { cursor } = await changes({});
+    await call(created.token, 'create_project', { name: 'Named before', operationId: uuidv7() });
+
+    for (const name of ['', '   ', 'x'.repeat(81), 'Tab\tname'])
+      expect((await rename(created.metadata.id, { name })).status).toBe(400);
+    expect((await rename(created.metadata.id, { name: 'Ok', workspaceId: workspace })).status).toBe(
+      400,
+    );
+    expect((await rename('not-a-uuid', { name: 'Ok' })).status).toBe(400);
+    expect((await rename(uuidv7(), { name: 'Ok' })).status).toBe(404);
+
+    const renamed = await rename(created.metadata.id, { name: '  After rename  ' });
+    expect(renamed.status).toBe(200);
+    expect(renamed.headers.get('Cache-Control')).toBe('no-store');
+    expect(mcpTokenSchema.parse(await renamed.json())).toEqual({
+      ...created.metadata,
+      name: 'After rename',
+    });
+    const inventory = mcpTokensResponseSchema.parse(
+      await (await request('/api/mcp-tokens', { headers: owner() })).json(),
+    );
+    expect(inventory.canRename).toBe(true);
+    expect(inventory.tokens).toContainEqual({ ...created.metadata, name: 'After rename' });
+
+    // The same credential keeps working; its next write carries the new name, and history
+    // written before keeps the name it was made under.
+    await call(created.token, 'create_project', { name: 'Named after', operationId: uuidv7() });
+    const projects = (await changes({ since: cursor, includeOwn: true })).changes.filter(
+      (change) => change.type === 'project' && change.kind === 'created',
+    );
+    expect(projects.map((change) => change.actor.viaToken)).toEqual([
+      'Before rename',
+      'After rename',
+    ]);
+
+    // An OAuth client's grant is managed under Connected apps, never renamed here.
+    await token(await approved());
+    const [grant] = await sql`SELECT id, name FROM mcp_tokens WHERE client_id IS NOT NULL LIMIT 1`;
+    expect((await rename(grant!.id, { name: 'Hijacked' })).status).toBe(404);
+    expect((await sql`SELECT name FROM mcp_tokens WHERE id=${grant!.id}`)[0]!.name).toBe(
+      grant!.name,
+    );
+
+    // Another account cannot rename (or learn about) this token.
+    const { env } = await import('../env');
+    const registration = env.REGISTRATION;
+    env.REGISTRATION = 'open';
+    try {
+      const stranger = await post(
+        '/api/auth/sign-up/email',
+        { name: 'Stranger', email: 'stranger@example.com', password: 'password123' },
+        { Origin: origin },
+      );
+      const strangerSession = stranger.headers.get('set-auth-token')!;
+      const refused = await rename(
+        created.metadata.id,
+        { name: 'Hijacked' },
+        { Authorization: `Bearer ${strangerSession}` },
+      );
+      expect(refused.status).toBe(404);
+    } finally {
+      env.REGISTRATION = registration;
+    }
+    expect((await rename(created.metadata.id, { name: 'Ok' }, {})).status).toBe(401);
+    expect((await sql`SELECT name FROM mcp_tokens WHERE id=${created.metadata.id}`)[0]!.name).toBe(
+      'After rename',
+    );
   });
   it('omits OAuth secrets from archives and clears live grants when restoring', async () => {
     await token(await approved());
