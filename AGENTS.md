@@ -18,7 +18,8 @@ which stays mounted as screens change: each board, the dependency graph and sett
 their dock, pages and move target with `useDrawerSlot`, and management forms lend it pages
 through `ManagementSurface`. On a phone the title, or a pull down from
 the top of a board, opens the shell's project switcher as a drawer page
-(`AppShell/ProjectSwitcher.tsx`, `AppShell/SwitcherPull.tsx`). Page changes animate through the router's
+(`AppShell/ProjectSwitcher.tsx`, `AppShell/SwitcherPull.tsx`); on a board its footer opens
+`BoardSettingsControls` as one of its own views. Page changes animate through the router's
 view transitions (`lib/pageTransition.ts`, ADR 0013): boards cross-fade, ordered pages
 slide, and content enters once per document with `useEntryMotion` (`lib/entryMotion.ts`),
 except that a board switched to settles its content in on every visit.

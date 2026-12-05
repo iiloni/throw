@@ -428,7 +428,9 @@ How a held card behaves, and why, is recorded in
 ### Board settings
 
 Settings' General page has a section for how the board looks and behaves (the dev-only
-`/prototype/board` workshop keeps a quick popover/drawer for testing). These are kept on the
+`/prototype/board` workshop keeps a quick popover/drawer for testing). On a phone board the
+project switcher's footer also opens them in the switcher itself, without the theme, so a toggle
+such as Subtasks as cards shows on the board behind at once (2026-12-05). These are kept on the
 device. Column backgrounds and the rails' placement shape desktop columns, so a phone does not
 show them; Scrollbars is hidden on coarse-pointer (touch) devices, where overlay scrollbars are
 never drawn.
@@ -964,7 +966,9 @@ Project switching and the cross-project board live in the header's title menu. T
 three-tab dock: every phone board has its own, and other pages use the title menu alone.
 
 The phone layout applies below 768 CSS pixels. The title menu also switches and manages
-workspaces, and opens settings. The project dock remains on project and cross-project
+workspaces, and opens settings. It keeps its rows short (2026-12-05): the account and the
+workspace sit side by side above the project tiles, each opening its own list, and New project
+is a compact button beside All projects rather than a tile that could take a row of its own. The project dock remains on project and cross-project
 boards. Settings and project settings have a dock that names the open page and lists the
 others in the drawer, as Catch's settings dock does; an empty workspace uses the title menu
 alone. On the cross-project

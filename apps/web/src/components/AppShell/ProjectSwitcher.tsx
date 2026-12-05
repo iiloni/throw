@@ -11,6 +11,7 @@ import {
   Pencil,
   Plus,
   Settings,
+  Settings2,
   SlidersHorizontal,
   Trash2,
   Webhook,
@@ -24,6 +25,7 @@ import { AccountSwipeButton } from '@/components/AccountSwitcher/AccountSwipeBut
 import { useDeviceAccounts } from '@/components/AccountSwitcher/deviceAccounts';
 import { AnimatedHeight } from '@/components/AnimatedHeight/AnimatedHeight';
 import { useShell } from '@/components/AppShell/shell';
+import { BoardSettingsControls } from '@/components/Board/BoardSettingsPanel';
 import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurface';
 import { ProjectIcon } from '@/components/ProjectIcon/ProjectIcon';
 import { UpdateDot } from '@/components/UpdateDot/UpdateDot';
@@ -33,7 +35,7 @@ import { UPDATE_READY_DESCRIPTION, useUpdateReady } from '@/lib/updateReady';
 import { cn } from '@/lib/utils';
 import { quietModeHint, useWebhookQuietMode } from '@/lib/webhookQuietMode';
 
-type View = 'projects' | 'workspaces' | 'accounts';
+type View = 'projects' | 'workspaces' | 'accounts' | 'board';
 
 /** Tiles past this many arrive together, so a long list is never kept waiting. */
 const STAGGERED = 8;
@@ -41,9 +43,12 @@ const STAGGERED = 8;
 /**
  * The phone's project switcher: a drawer page (ADR 0009) of the workspace's projects
  * as tinted tiles, low on the screen where a thumb reaches them. Workspaces and the occasional
- * actions sit around the tiles rather than among them: the account and the workspace are quiet
- * rows above that open their own views, and settings and the trash are a footer below. A swipe
- * across the account's avatar changes to the next account on the device (ADR 0016).
+ * actions sit around the tiles rather than among them: the account and the workspace share a
+ * quiet row above that opens their own views, All projects and New project share the row over
+ * the tiles, and settings and the trash are a footer below. On a board the footer also opens
+ * the board's display settings in the switcher, so a toggle shows on the board behind without
+ * leaving it. A swipe across the account's avatar changes to the next account on the device
+ * (ADR 0016).
  */
 export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () => void }) {
   const shell = useShell();
@@ -93,6 +98,7 @@ export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () 
     projects: 'Projects',
     workspaces: 'Workspaces',
     accounts: 'Accounts',
+    board: 'Board settings',
   };
 
   return (
@@ -116,51 +122,35 @@ export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () 
             >
               {view === 'projects' ? (
                 <>
-                  {account && (
-                    <AccountSwipeButton
-                      accounts={accounts}
-                      current={account}
-                      avatarClassName="mx-0.5"
-                      onClick={() => setView('accounts')}
-                      className="-mx-1 flex min-h-12 items-center gap-3 rounded-2xl px-1 text-left outline-none transition-colors active:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-muted-foreground text-xs">Account</span>
-                        <span className="block truncate font-semibold text-sm">
-                          {accountLabel(account)}
-                        </span>
-                      </span>
-                      {accounts.length > 1 && (
-                        <span className="shrink-0 text-muted-foreground text-xs tabular-nums">
-                          {accounts.length}
-                        </span>
+                  {(account || workspace) && (
+                    <div className="grid grid-cols-2 gap-2">
+                      {account && (
+                        <AccountSwipeButton
+                          accounts={accounts}
+                          current={account}
+                          avatarClassName="mx-0.5"
+                          onClick={() => setView('accounts')}
+                          className={cn(pairClass, !workspace && 'col-span-2')}
+                        >
+                          <PairText label="Account" value={accountLabel(account)} />
+                          <PairCount count={accounts.length} />
+                        </AccountSwipeButton>
                       )}
-                      <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-                    </AccountSwipeButton>
-                  )}
-                  {workspace && (
-                    <button
-                      type="button"
-                      aria-label={`Workspace: ${workspace.name}`}
-                      onClick={() => setView('workspaces')}
-                      className="-mx-1 flex min-h-12 items-center gap-3 rounded-2xl px-1 text-left outline-none transition-colors active:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-foreground/[0.07]">
-                        <Layers aria-hidden className="size-[1.125rem]" />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-muted-foreground text-xs">Workspace</span>
-                        <span className="block truncate font-semibold text-sm">
-                          {workspace.name}
-                        </span>
-                      </span>
-                      {shell.workspaces.length > 1 && (
-                        <span className="shrink-0 text-muted-foreground text-xs tabular-nums">
-                          {shell.workspaces.length}
-                        </span>
+                      {workspace && (
+                        <button
+                          type="button"
+                          aria-label={`Workspace: ${workspace.name}`}
+                          onClick={() => setView('workspaces')}
+                          className={cn(pairClass, !account && 'col-span-2')}
+                        >
+                          <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-foreground/[0.07]">
+                            <Layers aria-hidden className="size-4" />
+                          </span>
+                          <PairText label="Workspace" value={workspace.name} />
+                          <PairCount count={shell.workspaces.length} />
+                        </button>
                       )}
-                      <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-                    </button>
+                    </div>
                   )}
                   {workspace && quietMode && <QuietModeRow {...quietMode} />}
                   {workspace && (
@@ -168,10 +158,20 @@ export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () 
                       aria-label="Projects in this workspace"
                       className="grid grid-cols-2 gap-2.5"
                     >
-                      <AllProjectsTile
-                        active={shell.crossBoard}
-                        onSelect={switchTo(!shell.crossBoard && shell.goBoard)}
-                      />
+                      {/* New project rides beside All projects, so it never takes a row of its own. */}
+                      <div className="col-span-2 flex gap-2.5">
+                        <AllProjectsTile
+                          active={shell.crossBoard}
+                          onSelect={switchTo(!shell.crossBoard && shell.goBoard)}
+                        />
+                        <Tile
+                          label="New project"
+                          className="min-h-14 w-14 shrink-0 items-center justify-center border border-foreground/15 border-dashed p-0 text-muted-foreground"
+                          onSelect={then(() => shell.openForm({ kind: 'new-project', workspace }))}
+                        >
+                          <Plus aria-hidden className="size-5" />
+                        </Tile>
+                      </div>
                       {shell.projects.map((item, index) => (
                         <ProjectTile
                           key={item.id}
@@ -185,14 +185,6 @@ export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () 
                           )}
                         />
                       ))}
-                      <Tile
-                        label="New project"
-                        className="border border-foreground/15 border-dashed text-muted-foreground"
-                        onSelect={then(() => shell.openForm({ kind: 'new-project', workspace }))}
-                      >
-                        <Plus aria-hidden className="size-5" />
-                        <span className="font-medium text-sm">New project</span>
-                      </Tile>
                     </nav>
                   )}
                   <div className="grid auto-cols-fr grid-flow-col gap-1.5 border-t pt-3">
@@ -206,19 +198,20 @@ export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () 
                         )}
                       />
                     )}
+                    {shell.board && (
+                      <FooterAction
+                        icon={Settings2}
+                        label="Board settings"
+                        short="Board"
+                        onSelect={() => setView('board')}
+                      />
+                    )}
                     {project && !shell.crossBoard && (
                       <FooterAction
                         icon={SlidersHorizontal}
                         label="Project settings"
+                        short="Project"
                         onSelect={then(() => shell.goProjectSettings(project))}
-                      />
-                    )}
-                    {workspace && (
-                      <FooterAction
-                        icon={Trash2}
-                        label="Workspace trash"
-                        short="Trash"
-                        onSelect={then(() => shell.goTrash())}
                       />
                     )}
                     <FooterAction
@@ -228,7 +221,23 @@ export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () 
                       badge={<UpdateDot className="absolute -top-0.5 -right-0.5" />}
                       onSelect={then(shell.goSettings)}
                     />
+                    {workspace && (
+                      <FooterAction
+                        icon={Trash2}
+                        label="Workspace trash"
+                        short="Trash"
+                        onSelect={then(() => shell.goTrash())}
+                      />
+                    )}
                   </div>
+                </>
+              ) : view === 'board' ? (
+                <>
+                  <BackToProjects onSelect={() => setView('projects')} />
+                  {/* The same controls as Settings' General page; the board behind follows each one. */}
+                  <section aria-label="Board settings" className="flex flex-col">
+                    <BoardSettingsControls includeTheme={false} crossBoard={shell.crossBoard} />
+                  </section>
                 </>
               ) : view === 'accounts' ? (
                 <>
@@ -287,6 +296,29 @@ export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () 
   );
 }
 
+/** The account and the workspace, side by side over the tiles. */
+const pairClass =
+  'flex min-h-12 min-w-0 items-center gap-2 rounded-2xl px-1.5 text-left outline-none transition-colors active:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring';
+
+function PairText({ label, value }: { label: string; value: string }) {
+  return (
+    <span className="min-w-0 flex-1">
+      <span className="block text-muted-foreground text-xs">{label}</span>
+      <span className="block truncate font-semibold text-sm">{value}</span>
+    </span>
+  );
+}
+
+/** How many there are to switch between, when there is a choice, and the way to their view. */
+function PairCount({ count }: { count: number }) {
+  return (
+    <span className="flex shrink-0 items-center text-muted-foreground text-xs tabular-nums">
+      {count > 1 && count}
+      <ChevronRight aria-hidden className="size-3.5" />
+    </span>
+  );
+}
+
 const tileClass =
   'relative flex min-h-[6.5rem] flex-col items-start justify-between gap-3 rounded-[1.25rem] p-3.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
@@ -337,7 +369,7 @@ function AllProjectsTile({ active, onSelect }: { active: boolean; onSelect: () =
       active={active}
       onSelect={onSelect}
       className={cn(
-        'col-span-2 min-h-14 flex-row items-center justify-start bg-foreground/[0.06] py-2.5',
+        'min-h-14 min-w-0 flex-1 flex-row items-center justify-start bg-foreground/[0.06] py-2.5',
         active && 'bg-foreground/[0.1] shadow-[inset_0_1px_0_var(--glass-highlight)]',
       )}
     >

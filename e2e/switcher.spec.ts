@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { expect, type Page, test } from '@playwright/test';
 import { card, finger, settled, workspaceFixture } from './board-helpers';
 import { switcherItem } from './helpers';
@@ -143,4 +144,44 @@ test('pulling down from the top of the board opens the switcher', async ({ page 
   await touch.lift();
   await page.waitForTimeout(400);
   await expect(switcher(page)).toHaveCount(0);
+});
+
+test('board settings open in the switcher and apply to the board behind', async ({
+  page,
+}, info) => {
+  const { headers, ids, statusIds, projectIds } = await workspaceFixture(page);
+  const created = await page.request.post('/api/tasks', {
+    headers,
+    data: {
+      id: randomUUID(),
+      projectId: projectIds.Kitchen,
+      title: 'Knead the dough',
+      statusId: statusIds.Cooking,
+      priority: 1,
+      position: 'a0',
+      parentId: ids['Bake bread'],
+      description: null,
+      descriptionVersion: null,
+    },
+  });
+  expect(created.status()).toBe(201);
+  const subtask = page.getByRole('article', { name: /Knead the dough$/ });
+  await expect(card(page, 'Bake bread')).toBeVisible();
+  await expect(subtask).toHaveCount(0);
+
+  await title(page).click();
+  await switcher(page).getByRole('button', { name: 'Board settings', exact: true }).click();
+  const settings = page.getByRole('dialog', { name: 'Board settings', exact: true });
+  const cards = settings.getByRole('switch', { name: 'Subtasks as cards', exact: true });
+  await expect(cards).toHaveAttribute('aria-checked', 'false');
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: info.outputPath('switcher-board-settings.png') });
+  await cards.click();
+  await expect(cards).toHaveAttribute('aria-checked', 'true');
+  // Escape steps back to the projects, then puts the switcher away over the changed board.
+  await page.keyboard.press('Escape');
+  await expect(switcher(page)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(switcher(page)).toHaveCount(0);
+  await expect(subtask).toBeVisible();
 });
