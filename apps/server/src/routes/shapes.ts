@@ -34,6 +34,12 @@ export const SHAPES: Record<string, { table: string; columns: string[]; where: s
     ],
     where: `workspace_id IN (${MEMBER_WORKSPACES})`,
   },
+  // Uploaded project icons, small enough to sync whole so they show offline (THR-189).
+  'project-icons': {
+    table: 'project_icons',
+    columns: ['project_id', 'workspace_id', 'hash', 'content_type', 'data'],
+    where: `workspace_id IN (${MEMBER_WORKSPACES})`,
+  },
   statuses: {
     table: 'statuses',
     columns: [

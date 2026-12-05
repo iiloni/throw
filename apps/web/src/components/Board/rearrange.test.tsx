@@ -12,6 +12,7 @@ function seen(key: string, list: Element | null, y: number, extra: Partial<Seen>
     card: true,
     flow: true,
     list,
+    listAt: { x: list === review ? 300 : 0, y: 0 },
     rect: { x: list === review ? 300 : 0, y, width: 280, height: 80 },
     entering: false,
     ...extra,
@@ -92,6 +93,47 @@ describe('planRearrangement', () => {
         everywhere,
       ),
     ).toEqual([]);
+  });
+
+  it('moves nothing when a whole column is carried along, as by a rail beside it closing', () => {
+    const header = seen('zone:build:3', build, 0, { card: false });
+    const before = places(header, seen('a', build, 40), seen('b', build, 132));
+    const carried = (place: Seen, dx: number, dy: number): Seen => ({
+      ...place,
+      listAt: { x: place.listAt.x + dx, y: place.listAt.y + dy },
+      rect: { ...place.rect, x: place.rect.x + dx, y: place.rect.y + dy },
+    });
+    for (const [dx, dy] of [
+      [-318, 0],
+      [0, 24],
+    ] as const) {
+      const after = new Map([...before].map(([key, place]) => [key, carried(place, dx, dy)]));
+      expect(planRearrangement(before, after, everywhere)).toEqual([]);
+    }
+  });
+
+  it('springs only how far a card moved within its column while the column is carried', () => {
+    const before = places(seen('a', build, 0), seen('b', build, 92));
+    const moved = (place: Seen, y: number): Seen => ({
+      ...place,
+      listAt: { x: -318, y: 0 },
+      rect: { ...place.rect, x: -318, y },
+    });
+    const after = places(moved(seen('b', build, 0), 0), moved(seen('a', build, 0), 92));
+    expect(planRearrangement(before, after, everywhere)).toEqual([
+      { kind: 'shift', key: 'b', dx: 0, dy: 92, lead: true },
+      { kind: 'shift', key: 'a', dx: 0, dy: -92, lead: false },
+    ]);
+  });
+
+  it('flies between columns from where the card was on screen, whatever its columns did', () => {
+    const before = places(seen('a', build, 0));
+    const after = places({
+      ...seen('a', review, 0),
+      listAt: { x: -18, y: 0 },
+      rect: { x: -18, y: 0, width: 280, height: 80 },
+    });
+    expect(planRearrangement(before, after, everywhere)).toEqual([{ kind: 'fly', key: 'a' }]);
   });
 
   it('lets anything past a dozen changes happen at once', () => {

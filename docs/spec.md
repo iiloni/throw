@@ -130,7 +130,13 @@ data migration.
 
 A project belongs to one workspace and has a name, a color and an icon. The color identifies
 its cards on the cross-project board; the icon represents it in the navigation rail. Icons
-can reuse Catch's bundled set.
+can reuse Catch's bundled set, or be an uploaded image, such as the app or project's own
+logo or app icon (THR-189). Project settings' General page uploads, replaces and removes
+it: the app draws the image whole into a small square, shows it at once while it uploads,
+and the synced image then shows everywhere the bundled icon would, rounded as an app icon,
+offline included. Uploading needs a connection. Choosing a bundled icon, or removing the
+image, goes back to bundled icons, offline too. Until an image has synced, or if it cannot
+be drawn, the default icon stands in.
 
 Each project owns its statuses, its priority names and its tag tree.
 
@@ -1042,7 +1048,7 @@ tooltips, the list and the keys themselves.
 - `/w/:workspaceId/board` is the cross-project board for that workspace; `view=search`
   opens its search and replaces the view with `board`.
 - `/w/:workspaceId/p/:projectId/settings` manages a project inside the unified Settings hub
-  alongside User and Admin pages: General (name, color and icon, saved as they change; the key;
+  alongside User and Admin pages: General (name, color and icon or uploaded image, saved as they change; the key;
   deleting the project), Statuses, Priorities, Tags and GitHub, with Trash beside them.
   Opening Settings from the rail or phone title menu shows the active or remembered project's pages in the same
   sidebar (desktop) or dock page picker (phone); the rail's project `...` menu and the phone

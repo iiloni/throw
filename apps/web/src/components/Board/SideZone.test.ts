@@ -1,5 +1,6 @@
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
-import { createElement, type MouseEvent, type PointerEvent } from 'react';
+import { motion } from 'motion/react';
+import { createElement, type MouseEvent, type PointerEvent, useRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SEARCH_SIDEBAR_MIN, SIDEBAR_WIDTH } from '@/components/BoardSearch/BoardSearch';
 import { boardRestWidth } from './DesktopBoard';
@@ -16,6 +17,8 @@ import {
   STRIP_WIDTH,
   settleRail,
   showsRailEdge,
+  useDrawnWidth,
+  useRailSpring,
   useStripPress,
   ZONE_GAP,
 } from './SideZone';
@@ -799,5 +802,60 @@ describe('SideZone peek', () => {
     dwell();
     view.unmount();
     expect(board.get().railPeek).toBeNull();
+  });
+});
+
+describe('rail width', () => {
+  function Rail({ target, mode, tracking }: { target: number; mode: string; tracking: boolean }) {
+    const ref = useRef<HTMLSpanElement>(null);
+    const width = useRailSpring(target, mode, tracking);
+    useDrawnWidth(ref, width);
+    return createElement(motion.span, {
+      ref,
+      role: 'presentation',
+      title: 'rail',
+      style: { width },
+    });
+  }
+  const rail = () => screen.getByTitle('rail');
+
+  it('keeps its width drawn in the commit that starts its first spring', () => {
+    const view = render(createElement(Rail, { target: 318, mode: 'panel', tracking: false }));
+    expect(rail().style.width).toBe('318px');
+    // Closing: the spring starts from where the rail is, which must still be drawn there
+    // rather than cleared until Motion's next frame.
+    view.rerender(createElement(Rail, { target: 48, mode: 'strip', tracking: false }));
+    expect(rail().style.width).toBe('318px');
+  });
+
+  it('follows a resized row or a dragged edge in the same commit', () => {
+    const view = render(createElement(Rail, { target: 318, mode: 'panel', tracking: false }));
+    view.rerender(createElement(Rail, { target: 300, mode: 'panel', tracking: false }));
+    expect(rail().style.width).toBe('300px');
+    view.rerender(createElement(Rail, { target: 420, mode: 'panel', tracking: true }));
+    expect(rail().style.width).toBe('420px');
+  });
+
+  it('keeps a rail drawn as it closes from a panel to its strip', () => {
+    localStorage.clear();
+    drag.set(null);
+    board.set({ ...initialBoard(mockBoards()), backlog: 'panel', closed: 'strip' });
+    function Harness() {
+      const state = board.use();
+      const rails = railGeometry({
+        rowWidth: 1440,
+        views: { backlog: state.backlog, closed: state.closed },
+        widths: { backlog: null, closed: null },
+        resize: null,
+        holding: false,
+        origin: null,
+      });
+      return createElement(SideZone, { zone: 'backlog', geometry: rails.backlog });
+    }
+    render(createElement(Harness));
+    const aside = screen.getByRole('complementary', { name: 'Backlog' });
+    expect(aside.style.width).toBe(`${PANEL_WIDTH}px`);
+    act(() => setZoneView('backlog', 'strip'));
+    expect(aside.style.width).toBe(`${PANEL_WIDTH}px`);
   });
 });

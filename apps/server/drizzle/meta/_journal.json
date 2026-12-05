@@ -183,6 +183,13 @@
       "when": 1796357496120,
       "tag": "0025_webhook_quiet_modes",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796435977308,
+      "tag": "0026_project_icons",
+      "breakpoints": true
     }
   ]
 }

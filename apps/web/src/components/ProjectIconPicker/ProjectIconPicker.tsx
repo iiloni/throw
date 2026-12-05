@@ -6,17 +6,23 @@ import { Input } from '@/components/ui/input';
 import { ScrollBox } from '@/components/ui/scroll-area';
 import { haptics } from '@/lib/haptics';
 import { cn } from '@/lib/utils';
+import { ProjectIconUpload, type ProjectIconUploadProps } from './ProjectIconUpload';
 
-/** The project icons to choose from, found by name and tinted in the project's color. */
+/**
+ * The project icons to choose from, found by name and tinted in the project's color. With
+ * `upload`, an image can be uploaded in their place; picking one of them removes it.
+ */
 export function ProjectIconPicker({
   value,
   color,
   onChange,
+  upload,
   className,
 }: {
   value: string | null;
   color: Color;
   onChange: (icon: string | null) => void;
+  upload?: ProjectIconUploadProps;
   className?: string;
 }) {
   const [query, setQuery] = useState('');
@@ -27,6 +33,7 @@ export function ProjectIconPicker({
   return (
     <fieldset className={cn('min-w-0', className)}>
       <legend className="mb-2 font-medium text-sm">Project icon</legend>
+      {upload && <ProjectIconUpload value={value} onRemove={() => pick(null)} {...upload} />}
       <Input
         aria-label="Find an icon"
         placeholder="Find an icon"

@@ -68,6 +68,7 @@ describe('protocol gate', () => {
       mcpOauth: true,
       workflowInstructions: true,
       commentReactions: true,
+      customProjectIcons: true,
     });
   });
 

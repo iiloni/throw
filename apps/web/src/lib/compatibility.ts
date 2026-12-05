@@ -72,6 +72,7 @@ const taskSize = serverCapability('task-size');
 const statusColor = serverCapability('status-color');
 const workflowInstructions = serverCapability('workflow-instructions');
 const commentReactions = serverCapability('comment-reactions');
+const customProjectIcons = serverCapability('custom-project-icons');
 
 // A capability saved by one tab also updates the other tabs' live values.
 window.addEventListener('storage', ({ key }) => {
@@ -79,6 +80,7 @@ window.addEventListener('storage', ({ key }) => {
   statusColor.readStorage(key);
   workflowInstructions.readStorage(key);
   commentReactions.readStorage(key);
+  customProjectIcons.readStorage(key);
 });
 
 export const useTaskSizeSupport = taskSize.useSupport;
@@ -91,6 +93,10 @@ export const ensureInstructionsSupport = workflowInstructions.ensureSupport;
 export const useCommentReactionsSupport = commentReactions.useSupport;
 export const ensureCommentReactionsSupport = commentReactions.ensureSupport;
 export const waitForCommentReactions = commentReactions.waitForSupport;
+/** Uploaded project icons: an older server shows bundled icons only and has no icons shape. */
+export const useCustomProjectIconsSupport = customProjectIcons.useSupport;
+export const ensureCustomProjectIconsSupport = customProjectIcons.ensureSupport;
+export const waitForCustomProjectIcons = customProjectIcons.waitForSupport;
 
 let checkedUntil = 0;
 let checking: Promise<void> | null = null;
@@ -110,6 +116,7 @@ export function checkCompatibility(force = false): Promise<void> {
       statusColor.remember(server, false);
       workflowInstructions.remember(server, false);
       commentReactions.remember(server, false);
+      customProjectIcons.remember(server, false);
       githubLinksServer.set(null);
       githubReleasesServer.set(null);
       updateSyncStatus({ incompatibility: 'server-too-old' });
@@ -122,6 +129,7 @@ export function checkCompatibility(force = false): Promise<void> {
       statusColor.remember(server, range.data.statusColor);
       workflowInstructions.remember(server, range.data.workflowInstructions);
       commentReactions.remember(server, range.data.commentReactions);
+      customProjectIcons.remember(server, range.data.customProjectIcons);
       githubLinksServer.set(range.data.githubTaskLinks ? server : null);
       githubReleasesServer.set(range.data.githubReleases ? server : null);
       updateSyncStatus({

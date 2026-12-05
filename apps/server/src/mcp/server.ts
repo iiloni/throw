@@ -172,7 +172,7 @@ export function throwMcpServer(actor: McpActor, instructions?: string) {
   register(
     'update_project',
     mcpTools.update_project,
-    'Edit a project’s name, key, color, icon or five priority names. Supply the observed before value for each edit. A key change updates the displayed keys of all its tasks.',
+    'Edit a project’s name, key, color, icon or five priority names. Supply the observed before value for each edit. A key change updates the displayed keys of all its tasks. An icon of the form custom:<hash> is an image uploaded in Throw; setting a bundled icon name or null replaces it.',
     updateProjectTool,
   );
   register(

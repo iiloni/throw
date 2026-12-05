@@ -62,7 +62,14 @@ import {
   selectionTabs,
   selectionTabTitle,
 } from './SelectionActions';
-import { type RailGeometry, railGeometry, SideZone, useRailSpring, ZONE_GAP } from './SideZone';
+import {
+  type RailGeometry,
+  railGeometry,
+  SideZone,
+  useDrawnWidth,
+  useRailSpring,
+  ZONE_GAP,
+} from './SideZone';
 import {
   type BoardState,
   board,
@@ -146,15 +153,11 @@ function ColumnsEdge({
 
 const EDGE = ZONE_GAP - COLUMN_GAP;
 
-function EdgeSpacer({
-  rail,
-  trailing,
-}: {
-  rail: ReturnType<typeof useRailSpring>;
-  trailing: boolean;
-}) {
-  const spring = useTransform(() => rail.value.get() + EDGE);
+function EdgeSpacer({ rail, trailing }: { rail: MotionValue<number>; trailing: boolean }) {
+  const spring = useTransform(() => rail.get() + EDGE);
   const element = useRef<HTMLSpanElement>(null);
+  // Before `follow`, which measures what it draws.
+  useDrawnWidth(element, spring);
   const drawn = useRef<number | null>(null);
   // Measured once the new width is drawn: a scroller cannot scroll past what is laid out yet.
   const follow = useCallback(() => {
@@ -174,15 +177,14 @@ function EdgeSpacer({
     if (!viewport) return;
     const property = trailing ? '--inset-right' : '--inset-left';
     const inset = (width: number) => viewport.style.setProperty(property, `${width}px`);
-    inset(rail.value.get());
-    const stop = rail.value.on('change', inset);
+    inset(rail.get());
+    const stop = rail.on('change', inset);
     return () => {
       stop();
       viewport.style.removeProperty(property);
     };
-  }, [trailing, rail.value]);
-  const width = typeof rail.width === 'number' ? rail.width + EDGE : spring;
-  return <motion.span ref={element} aria-hidden className="shrink-0" style={{ width }} />;
+  }, [trailing, rail]);
+  return <motion.span ref={element} aria-hidden className="shrink-0" style={{ width: spring }} />;
 }
 
 /** With the columns' own gap, the space between a bound rail and the column beside it. */
