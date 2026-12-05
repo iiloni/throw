@@ -37,6 +37,7 @@ import {
   githubReleaseWriteSchema,
   type linkGithubRequestSchema,
   mcpTokensResponseSchema,
+  mentionablesResponseSchema,
   oauthCallbackSchema,
   oauthConsentSchema,
   oauthGrantsSchema,
@@ -53,6 +54,7 @@ import { getAuthToken } from './auth';
 import {
   compatibleFetch,
   ensureCommentReactionsSupport,
+  ensureCommentRepliesSupport,
   ensureCustomProjectIconsSupport,
   ensureGithubReleasesSupport,
   ensureInstructionsSupport,
@@ -143,6 +145,11 @@ export const api = {
     request<unknown>('/mcp-tokens', { cache: 'no-store', signal }).then(
       mcpTokensResponseSchema.parse,
     ),
+  mentionables: (workspaceId: string, signal?: AbortSignal) =>
+    request<unknown>(`/workspaces/${workspaceId}/mentionables`, {
+      cache: 'no-store',
+      signal,
+    }).then(mentionablesResponseSchema.parse),
   createMcpToken: (body: CreateMcpToken) =>
     request<unknown>('/mcp-tokens', {
       method: 'POST',
@@ -368,7 +375,12 @@ export const api = {
   deleteTaskRelation: (id: string) =>
     request<TxidResponse>(`/task-relations/${id}`, { method: 'DELETE' }),
   createComment: (body: CreateComment) =>
-    request<TxidResponse>('/comments', { method: 'POST', body: JSON.stringify(body) }),
+    writeWithCapability<TxidResponse>(
+      '/comments',
+      'POST',
+      body,
+      body.replyToId ? ensureCommentRepliesSupport : undefined,
+    ),
   updateComment: (id: string, body: UpdateComment) =>
     request<TxidResponse>(`/comments/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteComment: (id: string) => request<TxidResponse>(`/comments/${id}`, { method: 'DELETE' }),

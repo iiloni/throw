@@ -1,7 +1,7 @@
 # Task data model
 
 Status: agreed with the owner on 2026-10-13. Projects, statuses, priorities, keys, tasks,
-subtasks, tags, task relations, the trash, the conflict rule, the log's sync and comments
+subtasks, tags, task relations, the trash, the conflict rule, the log's sync, comments with replies and mentions
 are built; the
 timeline has a data layer but no view. Decisions taken while building it are under
 [Implementation notes](#implementation-notes).
@@ -426,6 +426,7 @@ Created, edited and deleted by clients through the outbox, like projects are tod
 | `taskId` | Fixed | |
 | `userId` | Server | The author. |
 | `viaTokenName` | Server | The MCP token name at posting time, or null for an app comment. |
+| `replyToId` | Client | Fixed. The comment on the same task this one replies to, or null. Cleared when that comment is deleted. |
 | `body` | Client | BlockNote JSON, text only, as the description **(default)**. |
 | `createdAt` | Server | When the server received it. Empty on the device until it syncs. |
 | `editedAt` | Server | Empty until the body is edited. |
@@ -436,6 +437,42 @@ Created, edited and deleted by clients through the outbox, like projects are tod
   tasks does not apply.
 - Comment edits and deletions are not recorded in the activity log.
 - A comment on a purged task answers 404 and is dropped with a notice.
+- **Replies** (THR-196). A reply names the comment it answers, which must be on the same
+  task: one on another task answers 422. Comments stay one flat list in server order, and a
+  reply opens with a one-line quote of its comment rather than nesting under it. A reply to a
+  reply is allowed. The target is never changed by an edit.
+- **A reply outlives its comment.** Deleting a comment clears `replyToId` on its replies
+  (`ON DELETE SET NULL`), which become plain comments, and a reply queued in an outbox for a
+  comment deleted meanwhile is kept as a plain comment rather than refused. MCP, which is
+  online, refuses a `replyToId` it cannot find on the task instead. A device that still shows
+  a reply whose comment has gone draws "Original comment deleted" until the change syncs.
+- Servers without replies (ADR 0003) say so through the `commentReplies` capability; the app
+  then offers no Reply and sends no `replyToId`, which their strict schema would refuse.
+
+## Mentions
+
+`@Name` in a comment's text names a workspace participant (THR-196). Like `#KEY-N`, it is
+plain text in the stored document and in Markdown, never a node or an id, so MCP, Markdown,
+offline writes and older clients read and write it unchanged.
+
+- **Participants** are the workspace's members, by account name (`person`), and its agents,
+  by the names of the workspace's MCP tokens, whoever holds them (`agent`).
+  `GET /api/workspaces/:id/mentionables` lists them for members; a device keeps the last
+  answer to draw mentions offline, and before its first answer uses the signed-in person and
+  the agents that have commented.
+- **Matching** (`mentions.ts` in `packages/shared`, used by both apps): an `@` at the start
+  of a word (not in an address such as `a@b.dev`) followed by a known name, in any case and
+  ending at a word boundary. Names can hold spaces, so the longest known name wins
+  (`@Throw Orchestrator` over `@Throw`). Code and link text never mention.
+- **Read against the names as they are now.** Nothing is stored about a mention: a renamed
+  account or token stops matching old text, and a token's name, once revoked, only matches
+  through another token of that name. One name held by a person and an agent is the person.
+- **Shown** as a quiet pill in comments (the editor and its preview), stronger where it names
+  the person reading. Typing `@` in a comment offers the participants other than the writer.
+- **Reported, not delivered.** `get_task` lists each comment's `mentions` and `mentionsYou`
+  for the calling token; `list_changes` and comment webhooks list them for a created or
+  edited comment (ADR 0014, ADR 0015). There are no notifications or inboxes yet; a mention
+  is something an agent filtering the feed or a webhook can act on.
 
 ## Comment reaction
 

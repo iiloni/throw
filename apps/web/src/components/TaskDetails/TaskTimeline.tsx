@@ -17,9 +17,9 @@ import { useTabSwipe } from '@/components/SegmentedTabs/useTabSwipe';
 import { Button } from '@/components/ui/button';
 import { ScrollArea, ScrollAreaViewport, ScrollBar } from '@/components/ui/scroll-area';
 import { signedInUserId, useTaskCommentReactions, useTaskTimeline } from '@/lib/collections';
-import { useHasCommentDraft } from '@/lib/commentDrafts';
+import { storeCommentReply, useCommentReply, useHasCommentDraft } from '@/lib/commentDrafts';
 import { addComment } from '@/lib/comments';
-import { useCommentReactionsSupport } from '@/lib/compatibility';
+import { useCommentReactionsSupport, useCommentRepliesSupport } from '@/lib/compatibility';
 import { haptics } from '@/lib/haptics';
 import { getServerUrl } from '@/lib/serverUrl';
 import { useShortcut } from '@/lib/shortcuts';
@@ -251,6 +251,8 @@ export function TaskTimeline({
   const { timeline, isLoading } = useTaskTimeline(task.id);
   const reactions = useTaskCommentReactions(task.id);
   const reactionsSupported = useCommentReactionsSupport();
+  const repliesSupported = useCommentRepliesSupport();
+  const replyToId = useCommentReply(task.id);
   const pane = variant === 'pane';
   // Which task the composer is open for: the timeline stays mounted as the pane switches tasks.
   const [ownComposingFor, setOwnComposingFor] = useState<string | null>(null);
@@ -352,6 +354,18 @@ export function TaskTimeline({
     setFocusing(null);
   }, [focusing, shown, laidOut]);
   const comments = timeline.filter((item) => item.type === 'comment');
+  // A reply whose comment was deleted meanwhile is posted as a plain comment.
+  const replyTarget = replyToId
+    ? (comments.find((item) => item.id === replyToId)?.comment ?? null)
+    : null;
+  const reply = useCallback(
+    (commentId: string) => {
+      storeCommentReply(task.id, commentId);
+      setComposingFor(task.id);
+      if (section.current) focusComposer(section.current);
+    },
+    [task.id, setComposingFor],
+  );
   const entries = timeline.flatMap((item) => (item.type === 'entry' ? [item.entry] : []));
   const empty = (text: string) => (
     <p className="px-1 py-4 text-muted-foreground text-sm">
@@ -420,6 +434,7 @@ export function TaskTimeline({
           comments={comments}
           loading={isLoading}
           reactions={reactionsSupported ? reactions : null}
+          onReply={repliesSupported ? reply : undefined}
         />
         <CommentPrompt
           composing={composing}
@@ -430,12 +445,19 @@ export function TaskTimeline({
               key={task.id}
               bare
               draftFor={task.id}
+              mentionsIn={task.workspaceId}
+              replyTo={repliesSupported ? replyTarget : null}
+              onClearReply={() => storeCommentReply(task.id, null)}
               onSave={(body) => {
-                addComment(task.id, body);
+                addComment(task.id, body, repliesSupported ? (replyTarget?.id ?? null) : null);
+                storeCommentReply(task.id, null);
                 haptics.success();
                 setComposingFor(null);
               }}
-              onCancel={() => setComposingFor(null)}
+              onCancel={() => {
+                storeCommentReply(task.id, null);
+                setComposingFor(null);
+              }}
             />
           }
         />

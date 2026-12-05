@@ -1,11 +1,16 @@
 import { zValidator } from '@hono/zod-validator';
-import { createWorkspaceSchema, updateWorkspaceSchema } from '@throw/shared';
+import {
+  createWorkspaceSchema,
+  mentionablesResponseSchema,
+  updateWorkspaceSchema,
+} from '@throw/shared';
 import { and, eq, inArray } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../context';
 import { db } from '../db/client';
 import { workspaceMembers, workspaces } from '../db/schema';
+import { workspaceMentionables } from '../lib/mentionables';
 import { requireUser } from '../lib/requireUser';
 import { currentTxid } from '../lib/txid';
 import { isMember, memberWorkspaces } from '../lib/workspaces';
@@ -14,6 +19,16 @@ const idParam = zValidator('param', z.object({ id: z.uuid() }));
 
 export const workspaceRoutes = new Hono<AppEnv>()
   .use(requireUser)
+  // Who its comments can @mention. A device keeps the last answer to offer them offline.
+  .get('/:id/mentionables', idParam, async (c) => {
+    c.header('Cache-Control', 'no-store');
+    const { id } = c.req.valid('param');
+    if (!(await isMember(db, c.get('user')!.id, id)))
+      return c.json({ error: 'Workspace not found' }, 404);
+    return c.json(
+      mentionablesResponseSchema.parse({ mentionables: await workspaceMentionables(db, id) }),
+    );
+  })
   .post('/', zValidator('json', createWorkspaceSchema), async (c) => {
     const userId = c.get('user')!.id;
     const body = c.req.valid('json');

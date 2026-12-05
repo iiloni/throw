@@ -1,8 +1,18 @@
-import type { ActivityChange, ActivityKind, CommentBody, McpInput, McpOutput } from '@throw/shared';
+import {
+  type ActivityChange,
+  type ActivityKind,
+  type CommentBody,
+  commentMentions,
+  type McpInput,
+  type McpOutput,
+  type Mentionable,
+  mentionIndex,
+} from '@throw/shared';
 import { type SQL, sql } from 'drizzle-orm';
 import { db, type Transaction } from '../db/client';
 import type { HistoryField, structureActivity } from '../db/schema';
 import type { McpActor } from '../lib/mcpTokens';
+import { mayMention, workspaceMentionables } from '../lib/mentionables';
 import { memberWorkspaces } from '../lib/workspaces';
 import {
   type ChangeCursor,
@@ -14,6 +24,7 @@ import {
   snapshotBounds,
 } from './changeCursor';
 import { blocksToMarkdown } from './markdown';
+import { mentionsToken } from './read';
 
 type Output = McpOutput<'list_changes'>;
 type Change = Output['changes'][number];
@@ -40,6 +51,8 @@ type FeedRow = {
   user_id: string | null;
   via_token_name: string | null;
   created_at: string;
+  /** A comment's reply target as it stands now: the target is fixed, but may be deleted. */
+  reply_to_id: string | null;
 } & (
   | { source: 'task'; kind: ActivityKind; fields: ActivityChange[] }
   | {
@@ -91,7 +104,9 @@ function taskChange(
   };
 }
 
-function formatChange(row: FeedRow): Change {
+function formatChange(row: FeedRow, actor: McpActor, mentionables: Mentionable[]): Change {
+  const after = row.source === 'comment' ? row.fields[1] : null;
+  const mentions = after ? commentMentions(after, mentionables) : [];
   const detail =
     row.source === 'task'
       ? taskChange(row.kind, row.fields)
@@ -124,6 +139,15 @@ function formatChange(row: FeedRow): Change {
       taskTitle: row.task_title,
     },
     actor: { userId: row.user_id, viaToken: row.via_token_name },
+    ...(after
+      ? {
+          comment: {
+            replyToId: row.reply_to_id,
+            mentions,
+            mentionsYou: mentionsToken(mentions, actor),
+          },
+        }
+      : {}),
     createdAt: new Date(row.created_at).toISOString(),
   };
 }
@@ -181,7 +205,8 @@ function readBatch(
     'task',
     sql`task_activity`,
     sql`
-    a.task_id AS entity_id, 'task'::text AS entity_type, ${taskFields} AS fields, ${taskMetadata}
+    a.task_id AS entity_id, 'task'::text AS entity_type, ${taskFields} AS fields, ${taskMetadata},
+    NULL::uuid AS reply_to_id
   `,
     taskJoins,
     sql`AND EXISTS (
@@ -194,16 +219,18 @@ function readBatch(
     sql`comment_activity`,
     sql`
     a.comment_id AS entity_id, 'comment'::text AS entity_type,
-    jsonb_build_array(a.before_body, a.after_body) AS fields, ${taskMetadata}
+    jsonb_build_array(a.before_body, a.after_body) AS fields, ${taskMetadata},
+    c.reply_to_id
   `,
-    taskJoins,
+    sql`${taskJoins} LEFT JOIN comments c ON c.id = a.comment_id AND c.workspace_id = a.workspace_id`,
   );
   const structure = page(
     'structure',
     sql`structure_activity`,
     sql`
     a.entity_id, a.entity_type, a.changes AS fields,
-    NULL::uuid AS task_id, a.project_key, NULL::text AS task_title, NULL::integer AS task_number
+    NULL::uuid AS task_id, a.project_key, NULL::text AS task_title, NULL::integer AS task_number,
+    NULL::uuid AS reply_to_id
   `,
   );
   return tx.execute<FeedRow>(sql`
@@ -259,7 +286,14 @@ export function listChanges(actor: McpActor, input: McpInput<'list_changes'>): P
         paging?.last,
         input.limit + 1,
       );
-      const changes = rows.slice(0, input.limit).map(formatChange);
+      const page = rows.slice(0, input.limit);
+      // Mentions are read against the workspace's participants now, once per page.
+      const mentionables = page.some(
+        (row) => row.source === 'comment' && row.fields[1] !== null && mayMention(row.fields[1]),
+      )
+        ? mentionIndex(await workspaceMentionables(tx, actor.workspaceId))
+        : [];
+      const changes = page.map((row) => formatChange(row, actor, mentionables));
       if (rows.length <= input.limit)
         return { changes, cursor: checkpoint(through), hasMore: false };
 

@@ -1,5 +1,6 @@
 import { type Description, descriptionSchema } from '@throw/shared';
 import { useSyncExternalStore } from 'react';
+import { z } from 'zod';
 import { getSignedInUser } from './auth';
 import { getServerUrl } from './serverUrl';
 
@@ -53,4 +54,30 @@ function subscribe(listener: () => void) {
 export function useHasCommentDraft(taskId: string) {
   // The raw string is a stable snapshot; parsing in getSnapshot would loop React renders.
   return read(useSyncExternalStore(subscribe, () => localStorage.getItem(key(taskId)))) !== null;
+}
+
+// The comment a new comment replies to, kept beside its draft until it is posted or cancelled.
+const replyKey = (taskId: string) => `${key(taskId)}:reply`;
+const replyIdSchema = z.uuid();
+
+export function storeCommentReply(taskId: string, commentId: string | null) {
+  try {
+    if (commentId) localStorage.setItem(replyKey(taskId), commentId);
+    else localStorage.removeItem(replyKey(taskId));
+  } catch {
+    // Storage can be full or blocked: the reply is then lost with the page, as an edit is.
+  }
+  for (const listener of listeners) listener();
+}
+
+/** The comment the task's new comment replies to, following other tabs too. */
+export function useCommentReply(taskId: string) {
+  const raw = useSyncExternalStore(subscribe, () => {
+    try {
+      return localStorage.getItem(replyKey(taskId));
+    } catch {
+      return null;
+    }
+  });
+  return raw && replyIdSchema.safeParse(raw).success ? raw : null;
 }

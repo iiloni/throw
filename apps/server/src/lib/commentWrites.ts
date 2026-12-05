@@ -5,11 +5,21 @@ import { uuidv7 } from 'uuidv7';
 import { db, type Transaction } from '../db/client';
 import { commentActivity, comments, tasks } from '../db/schema';
 import { enqueueWebhooks } from '../webhooks/enqueue';
+import { mentionsIn } from './mentionables';
 import { currentTxid } from './txid';
 import { memberWorkspaces } from './workspaces';
 import type { WriteActor } from './writeActor';
 
-export function createComment(actor: WriteActor, body: CreateComment) {
+/**
+ * Writes a comment. A reply's comment must be on the same task (`reply-elsewhere`). One that
+ * is not there, deleted while the reply waited in an outbox, leaves a plain comment, as its
+ * deletion would have; `strictReply` (MCP, which is online) refuses it instead.
+ */
+export function createComment(
+  actor: WriteActor,
+  { replyToId, ...body }: CreateComment,
+  { strictReply = false } = {},
+) {
   const { userId, workspaceId, viaTokenName, tokenId } = actor;
   return db.transaction(async (tx) => {
     // A purge cannot remove the task between this read and the insert.
@@ -25,6 +35,23 @@ export function createComment(actor: WriteActor, body: CreateComment) {
       .for('key share', { of: tasks });
     if (!task) return 'not-found';
     const { number, ...scope } = task;
+    let reply: string | null = null;
+    if (replyToId) {
+      // Held until the insert, so its deletion waits for the reply or clears it after.
+      const [target] = await tx
+        .select({ taskId: comments.taskId })
+        .from(comments)
+        .where(
+          and(
+            eq(comments.id, replyToId),
+            inArray(comments.workspaceId, memberWorkspaces(tx, userId, workspaceId)),
+          ),
+        )
+        .for('key share');
+      if (target && target.taskId !== body.taskId) return 'reply-elsewhere';
+      if (!target && strictReply) return 'reply-not-found';
+      reply = target ? replyToId : null;
+    }
     // Concurrent retries can both hold key-share on the task. The comment's id
     // arbitrates the insert, and a replay never changes its timestamp or author.
     const [inserted] = await tx
@@ -32,6 +59,7 @@ export function createComment(actor: WriteActor, body: CreateComment) {
       .values({
         ...body,
         ...scope,
+        replyToId: reply,
         userId,
         viaTokenName,
         viaTokenId: tokenId,
@@ -54,7 +82,7 @@ export function createComment(actor: WriteActor, body: CreateComment) {
         txid: inserted.txid,
         createdAt: inserted.createdAt,
       });
-      await announceComment(tx, actor, 'created', { ...inserted, number });
+      await announceComment(tx, actor, 'created', { ...inserted, number }, inserted.body);
       return currentTxid(tx);
     }
     const [existing] = await tx
@@ -75,7 +103,16 @@ function announceComment(
   tx: Transaction,
   actor: WriteActor,
   kind: 'created' | 'updated' | 'deleted',
-  comment: { workspaceId: string; projectId: string; taskId: string; number: number },
+  comment: {
+    id: string;
+    workspaceId: string;
+    projectId: string;
+    taskId: string;
+    number: number;
+    replyToId: string | null;
+  },
+  /** The body after the change; none for a deletion. */
+  body: CommentBody | null,
 ) {
   return enqueueWebhooks(tx, actor, {
     event: `comment.${kind}`,
@@ -85,6 +122,15 @@ function announceComment(
     kind,
     taskId: comment.taskId,
     taskNumber: comment.number,
+    // Names only, never text (ADR 0015): enough for an agent to tell it is being asked.
+    comment: async () =>
+      body === null
+        ? { id: comment.id }
+        : {
+            id: comment.id,
+            replyToId: comment.replyToId,
+            mentions: (await mentionsIn(tx, comment.workspaceId, [body]))[0]!,
+          },
   });
 }
 
@@ -124,7 +170,7 @@ async function recordCommentEdit(
   comment: typeof comments.$inferSelect & { number: number },
   body: CommentBody | null,
 ) {
-  await announceComment(tx, actor, body === null ? 'deleted' : 'updated', comment);
+  await announceComment(tx, actor, body === null ? 'deleted' : 'updated', comment, body);
   return tx.insert(commentActivity).values({
     id: uuidv7(),
     workspaceId: comment.workspaceId,

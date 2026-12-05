@@ -1,5 +1,6 @@
 import { type ComponentProps, lazy, memo, Suspense, useContext } from 'react';
 import { TaskEditorReadyContext } from '@/components/Board/taskMotionContext';
+import { MentionScope } from '@/components/Mentions/Mentions';
 import { TaskReferenceScope } from '@/components/TaskReferences/TaskReferences';
 import { DescriptionPreview } from './DescriptionPreview';
 
@@ -11,10 +12,13 @@ const Editor = memo(
 
 export function LazyDescriptionEditor({
   referencesFor,
+  mentionsIn,
   ...props
 }: ComponentProps<typeof Editor> & {
   /** The task this text belongs to: its `#KEY-N` references resolve in that task's workspace. */
   referencesFor?: string;
+  /** A comment's workspace: its `@mentions` are drawn, and `@` offers who to name. */
+  mentionsIn?: string;
 }) {
   const ready = useContext(TaskEditorReadyContext);
   const preview = <DescriptionPreview document={props.initialContent} />;
@@ -25,9 +29,14 @@ export function LazyDescriptionEditor({
       <Editor {...props} />
     </Suspense>
   );
-  return referencesFor ? (
-    <TaskReferenceScope taskId={referencesFor}>{editor}</TaskReferenceScope>
+  const scoped = mentionsIn ? (
+    <MentionScope workspaceId={mentionsIn}>{editor}</MentionScope>
   ) : (
     editor
+  );
+  return referencesFor ? (
+    <TaskReferenceScope taskId={referencesFor}>{scoped}</TaskReferenceScope>
+  ) : (
+    scoped
   );
 }
