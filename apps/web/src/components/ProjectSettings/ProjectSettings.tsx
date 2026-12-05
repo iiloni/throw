@@ -14,8 +14,10 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { WorkflowInstructions } from '@/components/WorkflowInstructions/WorkflowInstructions';
 import { useLocalRowsReady, useProjects, useStatuses, useTasks } from '@/lib/collections';
+import { useCustomProjectIconsSupport } from '@/lib/compatibility';
 import { haptics } from '@/lib/haptics';
 import { useLaunchScreenReady } from '@/lib/launchScreen';
+import { uploadProjectIcon } from '@/lib/projectIcons';
 import { type SettingsSection as ProjectSection, projectKeyIssue } from '@/lib/projectSettings';
 import {
   changeProjectKey,
@@ -26,7 +28,7 @@ import {
   updateProject,
 } from '@/lib/projects';
 import { statusesOf } from '@/lib/statuses';
-import { useAwaitingSync } from '@/lib/syncStatus';
+import { useAwaitingSync, useSyncStatus } from '@/lib/syncStatus';
 import { holdUpdateReload } from '@/lib/useUpdateReloadBlocked';
 import { StatusSettings } from './StatusSettings';
 
@@ -107,6 +109,8 @@ export function ProjectSettings({
  */
 function ProjectAppearance({ project }: { project: Project }) {
   const [draft, setDraft] = useState<string | null>(null);
+  const customIcons = useCustomProjectIconsSupport();
+  const { offline } = useSyncStatus();
   const unsaved = draft !== null && draft.trim() !== project.name;
   useEffect(() => (unsaved ? holdUpdateReload() : undefined), [unsaved]);
   const commit = () => {
@@ -159,6 +163,11 @@ function ProjectAppearance({ project }: { project: Project }) {
           onChange={(icon) => {
             if (icon !== project.icon) updateProject(project.id, { icon });
           }}
+          upload={
+            customIcons
+              ? { offline, onUpload: (image) => uploadProjectIcon(project.id, image) }
+              : undefined
+          }
         />
       </div>
     </SettingsSection>

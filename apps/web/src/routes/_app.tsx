@@ -5,6 +5,7 @@ import { AppShell } from '@/components/AppShell/AppShell';
 import { drag, isPrimed } from '@/components/Board/drag';
 import { board, useScrollbarSetting } from '@/components/Board/state';
 import { GpuWarmup } from '@/components/GpuWarmup/GpuWarmup';
+import { ProjectIconsProvider } from '@/components/ProjectIcon/ProjectIconsProvider';
 import { TaskReferencesProvider } from '@/components/TaskReferences/TaskReferences';
 import { arrivedBySwitching, followAccountChanges } from '@/lib/accounts';
 import { getAuthToken, getSignedInUser } from '@/lib/auth';
@@ -41,7 +42,10 @@ function App() {
     <>
       {/* Task references (`#KEY-N`) resolve against the signed-in user's synced tasks. */}
       <TaskReferencesProvider>
-        <AppShell />
+        {/* Uploaded project icons, synced to this account's device store (THR-189). */}
+        <ProjectIconsProvider>
+          <AppShell />
+        </ProjectIconsProvider>
       </TaskReferencesProvider>
       <GpuWarmup skip={taskOpen} />
     </>

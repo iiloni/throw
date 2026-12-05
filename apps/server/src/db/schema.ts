@@ -8,6 +8,7 @@ import type {
   GithubDeliveryStatus,
   Priority,
   PriorityNames,
+  ProjectIconContentType,
   Size,
   StatusCategory,
   TagIconName,
@@ -258,6 +259,33 @@ export const projects = pgTable(
     updatedAt: updatedAt(),
   },
   (table) => [index().on(table.workspaceId), uniqueIndex().on(table.workspaceId, table.key)],
+);
+
+/**
+ * A project's uploaded icon (THR-189): one small square PNG or WebP, base64 in `data`, synced
+ * to devices so it shows offline. `hash` is what `projects.icon` names as `custom:<hash>`; the
+ * row goes when the project picks a built-in icon or is purged.
+ */
+export const projectIcons = pgTable(
+  'project_icons',
+  {
+    projectId: uuid()
+      .primaryKey()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    workspaceId: uuid()
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    hash: text().notNull(),
+    contentType: text().$type<ProjectIconContentType>().notNull(),
+    data: text().notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    index().on(table.workspaceId),
+    check('project_icons_content_type', sql`${table.contentType} IN ('image/png', 'image/webp')`),
+    check('project_icons_data_length', sql`char_length(${table.data}) <= 90000`),
+  ],
 );
 
 // Rows below a project carry its workspace for membership filters (ADR 0004) and its project

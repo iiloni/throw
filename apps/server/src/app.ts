@@ -118,6 +118,7 @@ export function createApp() {
       mcpOauth: true,
       workflowInstructions: true,
       commentReactions: true,
+      customProjectIcons: true,
     });
   });
 

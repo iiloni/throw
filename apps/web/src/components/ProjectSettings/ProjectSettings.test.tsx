@@ -36,7 +36,23 @@ vi.mock('@/lib/collections', () => ({
   useStatuses: () => ({ statuses: [], isLoading: false }),
   useTasks: () => ({ tasks: [], isLoading: false }),
 }));
-vi.mock('@/lib/syncStatus', () => ({ useAwaitingSync: () => false }));
+const sync = vi.hoisted(() => ({ offline: false }));
+vi.mock('@/lib/syncStatus', () => ({
+  useAwaitingSync: () => false,
+  useSyncStatus: () => sync,
+}));
+const server = vi.hoisted(() => ({ customProjectIcons: true }));
+vi.mock('@/lib/compatibility', async (original) => ({
+  ...(await original<typeof import('@/lib/compatibility')>()),
+  useCustomProjectIconsSupport: () => server.customProjectIcons,
+}));
+const icons = vi.hoisted(() => ({ uploadProjectIcon: vi.fn() }));
+vi.mock('@/lib/projectIcons', () => icons);
+const image = vi.hoisted(() => ({ prepareProjectIcon: vi.fn() }));
+vi.mock('@/lib/projectIconImage', async (original) => ({
+  ...(await original<typeof import('@/lib/projectIconImage')>()),
+  prepareProjectIcon: image.prepareProjectIcon,
+}));
 vi.mock('@/components/AppShell/shell', () => ({ useShell: () => ({ selectWorkspace: vi.fn() }) }));
 vi.mock('@/components/TagManager/TagManager', () => ({ TagManager: () => null }));
 vi.mock('@/components/ManagementSurface/ManagementSurface', () => ({
@@ -60,6 +76,9 @@ import { ProjectSettings } from './ProjectSettings';
 import { StatusSettings } from './StatusSettings';
 
 beforeEach(() => {
+  server.customProjectIcons = true;
+  sync.offline = false;
+  icons.uploadProjectIcon.mockReset();
   for (const action of Object.values(actions)) action.mockReset();
   for (const action of Object.values(statusActions)) if ('mockReset' in action) action.mockReset();
 });
@@ -211,4 +230,42 @@ it('saves appearance as it changes, and a name only once left with a real change
   expect(actions.updateProject).toHaveBeenLastCalledWith(project.id, { color: 'blue' });
   fireEvent.click(screen.getByRole('button', { name: 'Home icon' }));
   expect(actions.updateProject).toHaveBeenLastCalledWith(project.id, { icon: 'house' });
+});
+
+it('uploads an image as the project’s icon where the server keeps them', async () => {
+  const prepared = new Blob(['webp'], { type: 'image/webp' });
+  image.prepareProjectIcon.mockResolvedValue(prepared);
+  icons.uploadProjectIcon.mockResolvedValue(undefined);
+  URL.createObjectURL = vi.fn(() => 'blob:preview');
+  URL.revokeObjectURL = vi.fn();
+  render(<ProjectSettings project={project} section="general" />);
+  const file = new File(['png'], 'logo.png', { type: 'image/png' });
+  fireEvent.change(screen.getByLabelText('Project icon image'), { target: { files: [file] } });
+  await vi.waitFor(() =>
+    expect(icons.uploadProjectIcon).toHaveBeenCalledWith(project.id, prepared),
+  );
+});
+
+it('offers no upload to a server without custom icons, and none offline', () => {
+  server.customProjectIcons = false;
+  const { unmount } = render(<ProjectSettings project={project} section="general" />);
+  expect(screen.queryByRole('button', { name: 'Upload image' })).not.toBeInTheDocument();
+  unmount();
+  server.customProjectIcons = true;
+  sync.offline = true;
+  render(<ProjectSettings project={project} section="general" />);
+  expect(screen.getByRole('button', { name: 'Upload image' })).toBeDisabled();
+});
+
+it('removes an uploaded image by choosing a bundled icon or none', () => {
+  render(
+    <ProjectSettings
+      project={{ ...project, icon: `custom:${'d'.repeat(32)}` }}
+      section="general"
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Home icon' }));
+  expect(actions.updateProject).toHaveBeenLastCalledWith(project.id, { icon: 'house' });
+  fireEvent.click(screen.getByRole('button', { name: 'Remove image' }));
+  expect(actions.updateProject).toHaveBeenLastCalledWith(project.id, { icon: null });
 });

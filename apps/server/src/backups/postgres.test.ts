@@ -88,3 +88,11 @@ it('backs up comment reactions and syncs them to members without the token id', 
   expect(shape.columns).not.toContain('via_token_id');
   expect(shape.columns).toContain('via_token_name');
 });
+
+it('backs up project icons and syncs them to members through an explicit column list', () => {
+  const shape = SHAPES['project-icons']!;
+  expect(CREDENTIAL_TABLES).not.toContain(shape.table);
+  expect(shape.table).toBe('project_icons');
+  expect(shape.where).toBe(SHAPES.projects!.where);
+  expect(shape.columns).toEqual(['project_id', 'workspace_id', 'hash', 'content_type', 'data']);
+});

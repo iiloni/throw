@@ -1,12 +1,14 @@
 import {
   type CreateProject,
+  customProjectIconHash,
   EMPTY_PRIORITY_NAMES,
+  isCustomProjectIcon,
   settleProjectKey,
   type UpdateProject,
 } from '@throw/shared';
 import { and, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import type { Transaction } from '../db/client';
-import { projects, statuses, workspaces } from '../db/schema';
+import { projectIcons, projects, statuses, workspaces } from '../db/schema';
 import { recordStructure } from './structureActivity';
 import { lockTagTree } from './tagTree';
 import { currentTxid } from './txid';
@@ -71,6 +73,8 @@ export class StarterStatusIdTaken extends Error {}
 
 export async function createProject(tx: Transaction, actor: WriteActor, body: CreateProject) {
   const { key, statuses: firstStatuses, priorityNames, ...project } = body;
+  // A new project has no uploaded image to name.
+  if (isCustomProjectIcon(project.icon)) return 'invalid-icon';
   if (!(await lockProjectWorkspace(tx, actor, project.workspaceId))) return 'no-workspace';
   if (await findProject(tx, actor, project.id)) return null;
 
@@ -148,6 +152,19 @@ export async function updateProject(
         ),
       );
     if (clash) return 'key-taken';
+  }
+  if (changes.icon !== undefined && changes.icon !== project.icon) {
+    if (isCustomProjectIcon(changes.icon)) {
+      // Only the image stored for this project can be named, as `setProjectIcon` does.
+      const [stored] = await tx
+        .select({ hash: projectIcons.hash })
+        .from(projectIcons)
+        .where(eq(projectIcons.projectId, id));
+      if (stored?.hash !== customProjectIconHash(changes.icon)) return 'invalid-icon';
+    } else {
+      // A bundled icon or none replaces the uploaded image, which nothing else names.
+      await tx.delete(projectIcons).where(eq(projectIcons.projectId, id));
+    }
   }
 
   const set = {
