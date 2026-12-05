@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
+import { MentionsContext } from '@/components/Mentions/Mentions';
 import { buildReferenceIndex } from '@/components/TaskReferences/referenceIndex';
 import {
   TaskReferenceIndexContext,
@@ -7,7 +8,7 @@ import {
 } from '@/components/TaskReferences/TaskReferences';
 import { DescriptionPreview } from './DescriptionPreview';
 
-vi.mock('@/lib/collections', () => ({}));
+vi.mock('@/lib/collections', () => ({ signedInUserId: 'me' }));
 
 it('paints text and formatting from a BlockNote draft without loading the editor', () => {
   render(
@@ -103,4 +104,30 @@ it('draws resolved task references and leaves code, links and unknown keys as te
   expect(
     references.map((element) => [element.textContent, element.getAttribute('data-task-ref')]),
   ).toEqual([['#thr-2', 'THR-2']]);
+});
+
+it('draws the @mentions of known members and agents, leaving the rest as text', () => {
+  const { container } = render(
+    <MentionsContext.Provider
+      value={[
+        { kind: 'agent', name: 'Throw Orchestrator', userId: null },
+        { kind: 'person', name: 'Itai', userId: 'me' },
+      ]}
+    >
+      <DescriptionPreview
+        document={[
+          {
+            type: 'paragraph',
+            content: [{ type: 'text', text: '@throw orchestrator, ask @Itai or @Nobody' }],
+          },
+        ]}
+      />
+    </MentionsContext.Provider>,
+  );
+  const mentions = [...container.querySelectorAll('.mention')];
+  expect(mentions.map((mention) => mention.textContent)).toEqual(['@throw orchestrator', '@Itai']);
+  expect(mentions[0]).toHaveAttribute('data-mention', 'agent');
+  // The person reading it is the one addressed.
+  expect(mentions[1]).toHaveAttribute('data-self');
+  expect(container).toHaveTextContent('@throw orchestrator, ask @Itai or @Nobody');
 });

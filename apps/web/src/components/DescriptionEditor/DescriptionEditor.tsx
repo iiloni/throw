@@ -11,12 +11,14 @@ import { useCreateBlockNote } from '@blocknote/react';
 import { BlockNoteView } from '@blocknote/shadcn';
 import type { Description } from '@throw/shared';
 import { type MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { useMentions } from '@/components/Mentions/Mentions';
 import { TaskReferenceLayer } from '@/components/TaskReferences/TaskReferenceCard';
 import { useTaskReferences } from '@/components/TaskReferences/TaskReferences';
 import { useResolvedTheme } from '@/lib/theme';
 import { CodeLanguagePicker } from './CodeLanguagePicker';
 import { codeBlock, syntaxHighlighting } from './codeBlock';
 import { pasteCode } from './codePaste';
+import { DescriptionMentionMenu } from './DescriptionMentionMenu';
 import { DescriptionSideMenuController } from './DescriptionSideMenu';
 import { DescriptionSlashMenu } from './DescriptionSlashMenu';
 import { DescriptionTaskMenu } from './DescriptionTaskMenu';
@@ -26,6 +28,7 @@ import {
   type TextStyle,
   touchEditor,
 } from './editorControls';
+import { mentionPlugin, refreshMentions } from './mentionPlugin';
 import {
   type ReferenceResolver,
   referenceAtCaret,
@@ -104,13 +107,20 @@ export function DescriptionEditor({
       );
     },
   };
+  // A comment's @mentions, under a `MentionScope`; other text has none.
+  const mentions = useMentions();
+  const mentionables = useRef(mentions);
+  mentionables.current = mentions;
   const editor = useCreateBlockNote({
     schema: descriptionEditorSchema,
     extensions: [
       syntaxHighlighting,
       createExtension({
         key: 'taskReferences',
-        prosemirrorPlugins: [taskReferencePlugin(() => resolver.current)],
+        prosemirrorPlugins: [
+          taskReferencePlugin(() => resolver.current),
+          mentionPlugin(() => mentionables.current),
+        ],
       }),
     ],
     pasteHandler: pasteCode,
@@ -141,6 +151,11 @@ export function DescriptionEditor({
     const view = editor.prosemirrorView;
     if (view) refreshTaskReferences(view);
   }, [editor, references]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: redraw when the names change
+  useEffect(() => {
+    const view = editor.prosemirrorView;
+    if (view) refreshMentions(view);
+  }, [editor, mentions]);
   // On a desktop, the caret resting inside a reference shows its card, as hovering does.
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const [caretReference, setCaretReference] = useState<Element | null>(null);
@@ -245,6 +260,7 @@ export function DescriptionEditor({
       >
         <DescriptionSlashMenu />
         {references && <DescriptionTaskMenu references={references} />}
+        {editable && mentions && <DescriptionMentionMenu mentionables={mentions} />}
         {sideMenu && !coarsePointer && <DescriptionSideMenuController />}
       </BlockNoteView>
       {references && (

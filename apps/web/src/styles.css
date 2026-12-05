@@ -241,6 +241,24 @@
   text-decoration-color: color-mix(in oklab, var(--foreground) 35%, transparent);
 }
 /*
+ * An @mention of a workspace member or agent, drawn over its own text in comments
+ * (mentionPlugin) and their preview. Quieter than a task reference: it names someone and
+ * goes nowhere. One naming the person signed in stands out, as it is addressed to them.
+ */
+.mention {
+  border-radius: 0.375em;
+  padding: 0.05em 0.3em;
+  background: color-mix(in oklab, var(--foreground) 8%, transparent);
+  color: var(--foreground);
+  font-weight: 500;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.mention[data-self] {
+  background: color-mix(in oklab, var(--brand) 18%, transparent);
+  color: var(--brand-link);
+}
+/*
  * The block handle sits in the card's padding beside the text (DescriptionSideMenu), so it
  * is narrower than BlockNote's: its grip, not its box, should take the gutter's middle.
  */

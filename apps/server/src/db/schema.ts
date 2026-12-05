@@ -443,13 +443,23 @@ export const comments = pgTable(
     userId: text().references(() => user.id, { onDelete: 'set null' }),
     viaTokenName: text(),
     viaTokenId: uuid(),
+    /**
+     * The comment on the same task this one replies to, checked when it is written and never
+     * changed. A reply outlives it as a plain comment.
+     */
+    replyToId: uuid().references((): AnyPgColumn => comments.id, { onDelete: 'set null' }),
     txid: writingTxid(),
     /** A BlockNote document. */
     body: jsonb().$type<CommentBody>().notNull(),
     createdAt: createdAt(),
     editedAt: timestamp({ withTimezone: true }),
   },
-  (table) => [index().on(table.workspaceId, table.txid, table.id), index().on(table.taskId)],
+  (table) => [
+    index().on(table.workspaceId, table.txid, table.id),
+    index().on(table.taskId),
+    // Deleting a comment finds its replies to clear them.
+    index().on(table.replyToId),
+  ],
 );
 
 /**

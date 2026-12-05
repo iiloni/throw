@@ -34,13 +34,17 @@ function requireOwnComment(id: string) {
 }
 
 /**
- * Writes a comment on a task, offline too. It has no time until the server receives it, and
- * the timeline shows it last until then. Returns its id.
+ * Writes a comment on a task, offline too, as a reply to `replyToId` (another comment on the
+ * same task) if given. It has no time until the server receives it, and the timeline shows it
+ * last until then. Returns its id.
  */
-export function addComment(taskId: string, body: CommentBody) {
+export function addComment(taskId: string, body: CommentBody, replyToId: string | null = null) {
   const task = tasksCollection.get(taskId);
   if (!task) throw new Error('Task not found');
   const valid = commentBodySchema.parse(body);
+  // One deleted while the reply was written leaves a plain comment, as the server would.
+  const target = replyToId ? commentsCollection.get(replyToId) : undefined;
+  if (target && target.taskId !== taskId) throw new Error('A reply must be on the same task');
   const id = uuidv7();
   write(() =>
     commentsCollection.insert({
@@ -50,6 +54,7 @@ export function addComment(taskId: string, body: CommentBody) {
       taskId,
       // The author the server will set.
       userId: signedInUserId,
+      replyToId: target ? target.id : null,
       body: valid,
       createdAt: null,
       editedAt: null,

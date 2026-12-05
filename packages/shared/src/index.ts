@@ -9,6 +9,7 @@ export * from './invites';
 export * from './mcp';
 export * from './mcpOauth';
 export * from './mcpTokens';
+export * from './mentions';
 export * from './position';
 export * from './priorities';
 export * from './projectIcons';

@@ -1,4 +1,4 @@
-import type { CommentBody, Description } from '@throw/shared';
+import type { Comment, CommentBody, Description } from '@throw/shared';
 import { SendHorizontal } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { LazyDescriptionEditor } from '@/components/DescriptionEditor/LazyDescriptionEditor';
@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { readCommentDraft, storeCommentDraft } from '@/lib/commentDrafts';
 import { holdUpdateReload } from '@/lib/useUpdateReloadBlocked';
 import { cn } from '@/lib/utils';
+import { ReplyBanner } from './CommentReply';
 import { hasCommentText } from './history';
 import { commentSurface } from './timelineParts';
 
@@ -24,9 +25,17 @@ export function CommentComposer({
   onCancel,
   bare = false,
   taskId = draftFor,
+  mentionsIn,
+  replyTo = null,
+  onClearReply,
   className,
 }: {
   className?: string;
+  /** The workspace whose members and agents `@` offers. */
+  mentionsIn?: string;
+  /** The comment a new comment replies to, shown above the text until it is let go. */
+  replyTo?: Comment | null;
+  onClearReply?: () => void;
   initialContent?: Description;
   draftFor?: string;
   onSave: (body: CommentBody) => void;
@@ -81,9 +90,11 @@ export function CommentComposer({
         save();
       }}
     >
+      {onClearReply && <ReplyBanner target={replyTo} onClear={onClearReply} />}
       <LazyDescriptionEditor
         initialContent={start}
         referencesFor={taskId}
+        mentionsIn={mentionsIn}
         editable
         sideMenu={false}
         // The footer under the caret: Cancel and Send stay in view as lines are added.

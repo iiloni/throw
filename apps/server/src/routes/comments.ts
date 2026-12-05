@@ -21,6 +21,8 @@ export const commentRoutes = new Hono<AppEnv>()
     // Also a task purged while the comment waited in an outbox: it is dropped with a notice.
     if (result === 'not-found') return c.json({ error: 'Task not found' }, 404);
     if (result === 'taken') return c.json({ error: 'Comment id is in use' }, 409);
+    if (result === 'reply-elsewhere')
+      return c.json({ error: 'A reply must be on the same task as its comment' }, 422);
     if (result === 'replayed') return c.json({ txid: null });
     return c.json({ txid: result }, 201);
   })

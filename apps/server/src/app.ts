@@ -119,6 +119,7 @@ export function createApp() {
       workflowInstructions: true,
       commentReactions: true,
       customProjectIcons: true,
+      commentReplies: true,
     });
   });
 

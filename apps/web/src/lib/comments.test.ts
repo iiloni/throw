@@ -173,3 +173,33 @@ describe('reacting to a comment offline', () => {
     expect(() => comments.toggleReaction(commentId, 'ok')).toThrow();
   });
 });
+
+describe('replying to a comment offline', () => {
+  const OTHER = id(5);
+  tasksCollection.insert({ id: OTHER, workspaceId: id(2), projectId: id(3) } as Task);
+
+  it('names the comment it replies to, and sends it', () => {
+    const original = comments.addComment(TASK, text('Can you check?'));
+    const reply = comments.addComment(TASK, text('Checked'), original);
+    expect(commentsCollection.get(reply)?.replyToId).toBe(original);
+    expect(commentCreateRequest(lastMutation().modified)).toEqual({
+      id: reply,
+      taskId: TASK,
+      body: text('Checked'),
+      replyToId: original,
+    });
+  });
+
+  it('posts a plain comment when the comment it answered has gone', () => {
+    const reply = comments.addComment(TASK, text('Late'), id(77));
+    expect(commentsCollection.get(reply)?.replyToId).toBeNull();
+    expect(commentCreateRequest(lastMutation().modified)).not.toHaveProperty('replyToId');
+  });
+
+  it('refuses a reply on another task', () => {
+    const original = comments.addComment(OTHER, text('Elsewhere'));
+    fake.written.length = 0;
+    expect(() => comments.addComment(TASK, text('Here'), original)).toThrow(/same task/);
+    expect(fake.written).toHaveLength(0);
+  });
+});

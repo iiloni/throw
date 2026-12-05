@@ -19,6 +19,7 @@ export const compatibilitySchema = protocolRangeSchema.safeExtend({
   workflowInstructions: z.boolean().default(false),
   commentReactions: z.boolean().default(false),
   customProjectIcons: z.boolean().default(false),
+  commentReplies: z.boolean().default(false),
 });
 
 export const SUPPORTED_API_PROTOCOLS: ProtocolRange = { min: 1, max: API_PROTOCOL_VERSION };

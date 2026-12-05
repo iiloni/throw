@@ -111,8 +111,14 @@ export function statusUpdateRequest(changes: Partial<Status>): UpdateStatus | nu
   return Object.keys(body).length === 0 ? null : updateStatusSchema.parse(body);
 }
 
+/** A reply names its comment; a plain comment leaves the field out for older servers. */
 export function commentCreateRequest(comment: Comment): CreateComment {
-  return createCommentSchema.parse({ id: comment.id, taskId: comment.taskId, body: comment.body });
+  return createCommentSchema.parse({
+    id: comment.id,
+    taskId: comment.taskId,
+    body: comment.body,
+    ...(comment.replyToId ? { replyToId: comment.replyToId } : {}),
+  });
 }
 
 /** Adding a reaction. The server sets its scope from the comment and its reactor. */

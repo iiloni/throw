@@ -1,5 +1,7 @@
 import {
   type ActivityChange,
+  type CommentMention,
+  commentExcerpt,
   descriptionSchema,
   type McpInput,
   type McpOutput,
@@ -43,10 +45,45 @@ import {
 import { publicLink } from '../github/linkData';
 import { publicRelease } from '../github/releases';
 import type { McpActor } from '../lib/mcpTokens';
+import { mentionsIn } from '../lib/mentionables';
 import { memberWorkspaces } from '../lib/workspaces';
 import { blocksToMarkdown } from './markdown';
 
 export class ToolError extends Error {}
+
+/** Whether `mentions` name the agent behind this connection's token. */
+export function mentionsToken(mentions: readonly CommentMention[], actor: McpActor) {
+  const name = actor.viaTokenName?.trim().toLocaleLowerCase('en');
+  return (
+    !!name &&
+    mentions.some(
+      (mention) => mention.kind === 'agent' && mention.name.toLocaleLowerCase('en') === name,
+    )
+  );
+}
+
+type RepliedComment = NonNullable<McpOutput<'get_task'>['comments']['items'][number]['replyTo']>;
+
+/** Who wrote each comment the page's replies answer, and how it starts, wherever it is. */
+async function repliedComments(
+  actor: McpActor,
+  page: readonly { replyToId: string | null }[],
+): Promise<Map<string, RepliedComment>> {
+  const ids = [...new Set(page.flatMap(({ replyToId }) => (replyToId ? [replyToId] : [])))];
+  if (ids.length === 0) return new Map();
+  const rows = await db
+    .select({
+      id: comments.id,
+      userId: comments.userId,
+      viaTokenName: comments.viaTokenName,
+      body: comments.body,
+    })
+    .from(comments)
+    .where(and(inArray(comments.id, ids), inArray(comments.workspaceId, workspacesFor(actor))));
+  return new Map(
+    rows.map(({ body, ...row }) => [row.id, { ...row, excerpt: commentExcerpt(body) }]),
+  );
+}
 
 type ReactionGroup = McpOutput<'get_task'>['comments']['items'][number]['reactions'][number];
 
@@ -522,6 +559,7 @@ export async function getTask(
           createdAt: timeForCursor(comments.createdAt),
           editedAt: comments.editedAt,
           body: comments.body,
+          replyToId: comments.replyToId,
         })
         .from(comments)
         .where(
@@ -586,10 +624,18 @@ export async function getTask(
     ]);
 
   const commentPage = timelinePage(commentRows, input.comments.limit);
-  const reactions = await reactionsOn(
-    actor,
-    commentPage.items.map(({ id }) => id),
-  );
+  const [reactions, repliedTo, mentions] = await Promise.all([
+    reactionsOn(
+      actor,
+      commentPage.items.map(({ id }) => id),
+    ),
+    repliedComments(actor, commentPage.items),
+    mentionsIn(
+      db,
+      actor.workspaceId,
+      commentPage.items.map(({ body }) => body),
+    ),
+  ]);
   const historyPage = timelinePage(historyRows, input.history.limit);
   const { description, ...row } = task;
   return {
@@ -605,11 +651,14 @@ export async function getTask(
     subtasks: uuidPage(subtaskRows.map(summarize), input.subtasks),
     comments: {
       ...commentPage,
-      items: commentPage.items.map(({ body, editedAt, ...item }) => ({
+      items: commentPage.items.map(({ body, editedAt, ...item }, index) => ({
         ...item,
         body: blocksToMarkdown(body),
         editedAt: editedAt?.toISOString() ?? null,
         reactions: reactions.get(item.id) ?? [],
+        replyTo: (item.replyToId && repliedTo.get(item.replyToId)) || null,
+        mentions: mentions[index]!,
+        mentionsYou: mentionsToken(mentions[index]!, actor),
       })),
     },
     history: {

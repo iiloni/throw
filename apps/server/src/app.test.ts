@@ -69,6 +69,7 @@ describe('protocol gate', () => {
       workflowInstructions: true,
       commentReactions: true,
       customProjectIcons: true,
+      commentReplies: true,
     });
   });
 
