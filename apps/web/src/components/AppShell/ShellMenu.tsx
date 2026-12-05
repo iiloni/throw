@@ -12,20 +12,24 @@ import {
 import {
   AnimatePresence,
   motion,
+  Reorder,
   useMotionValueEvent,
   useReducedMotion,
   useTransform,
 } from 'motion/react';
 import { DropdownMenu } from 'radix-ui';
-import { type HTMLAttributes, type ReactNode, type Ref, useState } from 'react';
+import { type HTMLAttributes, type ReactNode, type Ref, useRef, useState } from 'react';
+import { RailReorderItem } from '@/components/AppShell/RailReorder';
 import { MAX_PULL, switcherPull } from '@/components/AppShell/SwitcherPull';
 import { useShell } from '@/components/AppShell/shell';
 import { Hint } from '@/components/Hint/Hint';
 import { ProjectIcon } from '@/components/ProjectIcon/ProjectIcon';
 import { ScrollBox } from '@/components/ui/scroll-area';
 import { springs } from '@/lib/motion';
+import { useHeldOrder } from '@/lib/reorder';
 import { cn } from '@/lib/utils';
 import { QUIET_MODE_DESCRIPTION, useWebhookQuietMode } from '@/lib/webhookQuietMode';
+import { moveWorkspace } from '@/lib/workspaces';
 
 const itemClass =
   'flex min-h-11 cursor-pointer items-center gap-3 rounded-xl px-3 text-sm outline-none focus:bg-accent data-[highlighted]:bg-accent';
@@ -40,6 +44,9 @@ export function ShellMenu({
   titleClassName?: string;
 }) {
   const shell = useShell();
+  // A mouse drags the menu's workspaces into a new order (THR-28).
+  const order = useHeldOrder(shell.workspaces, moveWorkspace);
+  const list = useRef<HTMLDivElement>(null);
   const title = phone
     ? shell.settings
       ? 'Settings'
@@ -100,13 +107,33 @@ export function ShellMenu({
             <DropdownMenu.Label className="px-3 pt-2 pb-1 text-xs text-muted-foreground">
               Workspaces
             </DropdownMenu.Label>
-            {shell.workspaces.map((workspace) => (
-              <MenuItem key={workspace.id} onSelect={() => shell.selectWorkspace(workspace.id)}>
-                <Layers aria-hidden className="size-4 shrink-0" />
-                <span className="min-w-0 flex-1 truncate">{workspace.name}</span>
-                {shell.workspace?.id === workspace.id && <Check aria-hidden className="size-4" />}
-              </MenuItem>
-            ))}
+            <Reorder.Group
+              ref={list}
+              as="div"
+              axis="y"
+              values={order.rows}
+              onReorder={order.reorder}
+              data-workspace-order=""
+            >
+              {order.rows.map((workspace) => (
+                <RailReorderItem
+                  key={workspace.id}
+                  value={workspace}
+                  enabled={order.rows.length > 1}
+                  within={list}
+                  onDrop={() => order.drop(workspace.id)}
+                  className="rounded-xl"
+                >
+                  <MenuItem onSelect={() => shell.selectWorkspace(workspace.id)}>
+                    <Layers aria-hidden className="size-4 shrink-0" />
+                    <span className="min-w-0 flex-1 truncate">{workspace.name}</span>
+                    {shell.workspace?.id === workspace.id && (
+                      <Check aria-hidden className="size-4" />
+                    )}
+                  </MenuItem>
+                </RailReorderItem>
+              ))}
+            </Reorder.Group>
             <MenuItem onSelect={() => shell.openForm({ kind: 'new-workspace' })}>
               <Plus aria-hidden className="size-4" />
               New workspace

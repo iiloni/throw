@@ -56,6 +56,11 @@ export type ShellState = {
   /** The open workspace's settings. */
   goWorkspaceSettings: () => void;
   goTrash: (project?: Project) => void;
+  /**
+   * Deletes a workspace for good and leaves it for the next one in the list, or for the
+   * create-workspace prompt when it was the last (THR-28).
+   */
+  deleteWorkspace: (id: string) => void;
 };
 export const ShellContext = createContext<ShellState | null>(null);
 export function useShell() {

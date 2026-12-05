@@ -1,5 +1,13 @@
 import type { Project } from '@throw/shared';
-import { ExternalLink, type LucideIcon, Pencil, SlidersHorizontal, Trash2 } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  ExternalLink,
+  type LucideIcon,
+  Pencil,
+  SlidersHorizontal,
+  Trash2,
+} from 'lucide-react';
 import { DropdownMenu } from 'radix-ui';
 import type { ReactNode } from 'react';
 import { type ShellState, useShell } from '@/components/AppShell/shell';
@@ -13,6 +21,8 @@ import {
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
 import { pagePath } from '@/lib/auth';
+import { moveProject } from '@/lib/projects';
+import { neighbours, stepped } from '@/lib/reorder';
 
 type ProjectAction = { key: string; label: string; icon: LucideIcon; onSelect: () => void };
 
@@ -21,12 +31,37 @@ export function projectBoardPath(project: Project) {
   return `/w/${project.workspaceId}/p/${project.id}?view=board`;
 }
 
+/** Moves a project one place up or down among its workspace's projects in navigation. */
+export function stepProject(projects: readonly Project[], id: string, by: 1 | -1) {
+  const order = stepped(projects, id, by);
+  if (!order) return;
+  const { before, after } = neighbours(order, id);
+  moveProject(id, before, after);
+}
+
 /**
  * What a project row offers, in its rail menu and on a right click alike. The first group goes
- * to the project's pages, the second acts on the project.
+ * to the project's pages, the second acts on the project, and the third moves it in the rail,
+ * which keyboards reach this way rather than by dragging.
  */
 export function projectActions(shell: ShellState, project: Project): ProjectAction[][] {
-  return [
+  const index = shell.projects.findIndex((item) => item.id === project.id);
+  const moves: ProjectAction[] = [];
+  if (index > 0)
+    moves.push({
+      key: 'up',
+      label: 'Move up',
+      icon: ArrowUp,
+      onSelect: () => stepProject(shell.projects, project.id, -1),
+    });
+  if (index >= 0 && index < shell.projects.length - 1)
+    moves.push({
+      key: 'down',
+      label: 'Move down',
+      icon: ArrowDown,
+      onSelect: () => stepProject(shell.projects, project.id, 1),
+    });
+  const groups: ProjectAction[][] = [
     [
       {
         key: 'settings',
@@ -57,6 +92,8 @@ export function projectActions(shell: ShellState, project: Project): ProjectActi
       },
     ],
   ];
+  if (moves.length > 0) groups.push(moves);
+  return groups;
 }
 
 const dropdownItemClass =

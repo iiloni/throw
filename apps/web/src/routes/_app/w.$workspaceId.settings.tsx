@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { useShell } from '@/components/AppShell/shell';
 import { WorkspaceSettings } from '@/components/WorkspaceSettings/WorkspaceSettings';
-import { useLocalRowsReady } from '@/lib/collections';
+import { useLocalRowsReady, useProjects } from '@/lib/collections';
 import { useLaunchScreenReady } from '@/lib/launchScreen';
 
 export const Route = createFileRoute('/_app/w/$workspaceId/settings')({
@@ -10,6 +10,7 @@ export const Route = createFileRoute('/_app/w/$workspaceId/settings')({
 });
 function Page() {
   const shell = useShell();
+  const { projects } = useProjects();
   const localReady = useLocalRowsReady('workspaces', 'projects');
   const waiting = shell.awaitingWorkspaces;
   useLaunchScreenReady(localReady && !waiting);
@@ -25,5 +26,18 @@ function Page() {
         Workspace unavailable. Choose another workspace from the navigation menu.
       </p>
     );
-  return <WorkspaceSettings key={shell.workspace.id} workspace={shell.workspace} />;
+  const { workspace } = shell;
+  return (
+    <WorkspaceSettings
+      key={workspace.id}
+      workspace={workspace}
+      workspaces={shell.workspaces}
+      projects={shell.projects}
+      trashed={
+        projects.filter((item) => item.workspaceId === workspace.id && item.deletedAt !== null)
+          .length
+      }
+      onDelete={() => shell.deleteWorkspace(workspace.id)}
+    />
+  );
 }

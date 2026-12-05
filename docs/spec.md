@@ -1077,6 +1077,17 @@ from navigation opens its board; the shell remembers the last project separately
 workspace. Projects append by position. Deleting a project requires confirmation and moves
 it to the trash (see [Project](#project)), where it can be restored or removed for good.
 
+Projects and workspaces keep the order the user gives them (2026-12-05). A mouse drags a
+project in the desktop rail, or a workspace in the rail's workspace menu, once it has been
+pressed and held still for a moment, so a click or a hurried press never drags it; a project's menu also moves it up or down.
+Workspace settings list the workspace's projects and the user's workspaces with handles that
+drag by touch or move with the arrow keys, which is how a phone reorders them. Workspace
+settings also delete the workspace for good, with every project, task, comment and history
+entry in it and its webhooks, agent access and GitHub connections. There is no trash for a
+workspace, so its name is typed to confirm. The user then lands on the next workspace in the
+list, or on the prompt to create one when it was the last. Deleting works offline through the
+outbox like any other write.
+
 The project board uses synced tasks, statuses and tags, with the backlog in the
 drawer on a phone. Cards resolve their primary tag's root color with `taskTagColor` and
 show its tags as badges; a partially synced tag tree leaves the card neutral. The drawer
