@@ -339,7 +339,7 @@ function SettingsDock({
         onClick={() => onPickingChange(true)}
         whileTap={{ scale: 0.97 }}
         transition={springs.snappy}
-        className="flex h-[var(--dock-height)] w-full min-w-0 items-center gap-3 rounded-[var(--dock-radius)] bg-foreground/[0.06] px-4 text-left font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring/70"
+        className="flex h-[var(--dock-height)] w-full min-w-0 items-center gap-3 rounded-dock bg-foreground/[0.06] px-4 text-left font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring/70"
       >
         <Icon aria-hidden className="size-5 shrink-0 text-muted-foreground" />
         <span className="min-w-0 flex-1 truncate">{label}</span>

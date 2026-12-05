@@ -30,7 +30,7 @@ type Workspaces = WebhooksResponse['workspaces'];
 const when = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 const selectClass =
-  'min-h-11 rounded-lg border border-input bg-background px-3 text-base focus-visible:outline-2 focus-visible:outline-ring';
+  'min-h-11 rounded-xl border border-input bg-background px-3 text-base focus-visible:outline-2 focus-visible:outline-ring';
 
 export function Webhooks() {
   const settings = useContext(WebhookSettingsContext);

@@ -109,7 +109,7 @@ export function CommentComposer({
             !writing && 'opacity-0',
           )}
         >
-          <kbd className="rounded-md bg-foreground/[0.07] px-1.5 py-px font-sans text-[0.6875rem]">
+          <kbd className="rounded-mini bg-foreground/[0.07] px-1.5 py-px font-sans text-[0.6875rem]">
             {apple ? '⌘' : 'Ctrl'} ↵
           </kbd>
           to {verb}

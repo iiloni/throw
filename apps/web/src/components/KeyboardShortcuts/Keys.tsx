@@ -27,7 +27,7 @@ export function Keys({
           // biome-ignore lint/suspicious/noArrayIndexKey: a chord's keys never reorder.
           key={index}
           aria-hidden
-          className="inline-flex h-5 min-w-5 items-center justify-center rounded-[0.3125rem] bg-foreground/[0.08] px-1 font-medium font-sans text-[0.6875rem] text-muted-foreground leading-none shadow-[inset_0_-1px_0_oklch(0_0_0/0.08)]"
+          className="inline-flex h-5 min-w-5 items-center justify-center rounded-mini bg-foreground/[0.08] px-1 font-medium font-sans text-[0.6875rem] text-muted-foreground leading-none shadow-[inset_0_-1px_0_oklch(0_0_0/0.08)]"
         >
           {key}
         </kbd>

@@ -107,7 +107,7 @@ export function GithubPullMark({
           aria-label="Pull requests"
           // Above the drawer, dialogs and the palette, as hints are.
           className={cn(
-            'glass-thick z-[75] flex w-[min(18rem,calc(100vw-2rem))] flex-col gap-0.5 rounded-2xl p-1.5 text-foreground',
+            'glass-thick z-[75] flex w-[min(18rem,calc(100vw-2rem))] flex-col gap-0.5 rounded-3xl p-2 text-foreground',
             'fade-in-0 origin-(--radix-hover-card-content-transform-origin) animate-in duration-200 ease-(--ease-emphasized) motion-safe:zoom-in-95',
           )}
         >

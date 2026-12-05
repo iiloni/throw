@@ -186,7 +186,7 @@ const dockButton = (content: ReactNode) => (
 function DockSample() {
   return (
     <div className="absolute inset-x-0 bottom-0 mx-auto max-w-md">
-      <div className="glass-thick relative rounded-t-[1.75rem] px-3 pt-3 pb-[calc(var(--safe-bottom)+0.5rem)] shadow-[0_-8px_24px_-12px_oklch(0_0_0/0.25)]">
+      <div className="glass-thick relative rounded-t-sheet px-3 pt-3 pb-[calc(var(--safe-bottom)+0.5rem)] shadow-[0_-8px_24px_-12px_oklch(0_0_0/0.25)]">
         <div className="flex h-[var(--dock-height)] items-center gap-2 pl-2">
           <span className="flex-1 truncate font-bold font-display text-xl tracking-[-0.01em]">
             Aa Bb
@@ -199,7 +199,7 @@ function DockSample() {
         </div>
       </div>
       <div className="absolute inset-x-3 bottom-[var(--dock-bottom)] flex items-center gap-2">
-        <div className="glass grid h-[var(--dock-height)] flex-1 auto-cols-fr grid-flow-col gap-1 rounded-[var(--dock-radius)] p-1">
+        <div className="glass grid h-[var(--dock-height)] flex-1 auto-cols-fr grid-flow-col gap-1 rounded-dock p-1">
           {dockButton(<StatusGlyph category="backlog" />)}
           {dockButton(<PriorityIcon priority={1} />)}
           {dockButton(<Flag />)}
@@ -207,7 +207,7 @@ function DockSample() {
           {dockButton(<Tag />)}
           {dockButton(<MessageSquare />)}
         </div>
-        <div className="glass flex rounded-[var(--dock-radius)] p-1">
+        <div className="glass flex rounded-dock p-1">
           <span className="flex size-[calc(var(--dock-height)-0.5rem)] items-center justify-center">
             <Plus className="size-6" />
           </span>

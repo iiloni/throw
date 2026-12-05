@@ -95,7 +95,7 @@ export function ScrollToBottom({
               onJump();
             }}
             tooltipSide="top"
-            className="size-11 rounded-[calc(var(--dock-radius)-0.25rem)] [&_svg]:size-5"
+            className="size-11 rounded-dock-inset [&_svg]:size-5"
           >
             <ArrowDown />
           </IconButton>

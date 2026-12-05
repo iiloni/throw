@@ -553,7 +553,7 @@ export function AppShell() {
                                   side="right"
                                   sideOffset={8}
                                   collisionPadding={12}
-                                  className="shell-menu glass-thick z-40 min-w-52 rounded-2xl p-2"
+                                  className="shell-menu glass-thick z-40 min-w-52 rounded-3xl p-2"
                                 >
                                   <ProjectDropdownItems project={item} />
                                 </DropdownMenu.Content>

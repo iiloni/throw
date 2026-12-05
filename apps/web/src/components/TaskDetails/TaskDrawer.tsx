@@ -100,7 +100,7 @@ export function TaskDrawer({ task, statuses }: { task: Task; statuses: Status[] 
       data-task-drawer=""
       className="relative mt-3 flex h-[var(--dock-height)] shrink-0 justify-center"
     >
-      <div className="glass absolute bottom-0 z-10 flex w-full max-w-md flex-col overflow-hidden rounded-[var(--dock-radius)]">
+      <div className="glass absolute bottom-0 z-10 flex w-full max-w-md flex-col overflow-hidden rounded-dock">
         <div className="order-last">
           <TaskDockRow>
             <TaskControls

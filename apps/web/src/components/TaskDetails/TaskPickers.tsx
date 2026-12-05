@@ -49,7 +49,7 @@ import { cn } from '@/lib/utils';
  * checked. The whole row is the radio, so a tap anywhere on it picks.
  */
 const target =
-  'relative flex min-w-0 cursor-pointer select-none items-center gap-2.5 rounded-[calc(var(--dock-radius)-0.25rem)] border-2 font-medium text-sm outline-none transition-colors duration-200 has-[:checked]:border-brand has-[:checked]:bg-foreground/[0.08] has-[:checked]:text-foreground has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/70 border-transparent bg-foreground/[0.04] text-foreground/80 hover:bg-foreground/[0.07]';
+  'relative flex min-w-0 cursor-pointer select-none items-center gap-2.5 rounded-dock-inset border-2 font-medium text-sm outline-none transition-colors duration-200 has-[:checked]:border-brand has-[:checked]:bg-foreground/[0.08] has-[:checked]:text-foreground has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/70 border-transparent bg-foreground/[0.04] text-foreground/80 hover:bg-foreground/[0.07]';
 const radio = 'absolute inset-0 cursor-pointer appearance-none rounded-[inherit] opacity-0';
 
 function Picked({ checked }: { checked: boolean }) {

@@ -90,7 +90,7 @@ export function AppIconPicker() {
             </button>
           </div>
         ) : (
-          <div role="status" className="size-20 rounded-2xl bg-foreground/5">
+          <div role="status" className="size-20 rounded-[22%] bg-foreground/5">
             <span className="sr-only">Loading app icon preview…</span>
           </div>
         )}

@@ -161,7 +161,7 @@ function DesktopSearch({ dismiss, onClose, onCaptureTitle, actions }: InnerProps
       />
       <div className="pointer-events-none relative mx-auto flex h-full w-full max-w-xl flex-col justify-end px-3 pt-[12vh] pb-8">
         <motion.div
-          className="glass-thick pointer-events-auto mb-3 flex max-h-[min(62dvh,38rem)] min-h-0 flex-[0_1_auto] flex-col overflow-hidden rounded-[28px]"
+          className="glass-thick pointer-events-auto mb-3 flex max-h-[min(62dvh,38rem)] min-h-0 flex-[0_1_auto] flex-col overflow-hidden rounded-sheet"
           initial={{ opacity: 0, y: reduced ? 0 : 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={reduced ? { duration: 0 } : { ...springs.smooth, delay: 0.05 }}
@@ -203,7 +203,7 @@ function ScopePanel({ search }: { search: SearchState }) {
         {search.filtersOpen && (
           <FilterCard
             key="filters"
-            className="mb-3 flex max-h-[50dvh] flex-col overflow-hidden rounded-[var(--dock-radius)]"
+            className="mb-3 flex max-h-[50dvh] flex-col overflow-hidden rounded-dock"
           >
             <ScrollArea edges className="flex min-h-0 flex-1 flex-col [--scrollbar-inset:0.75rem]">
               <ScrollAreaViewport className="h-auto w-full min-h-0 flex-1">
@@ -243,7 +243,7 @@ function DesktopCapture({ seed, dismiss, onClose, actions }: InnerProps) {
         exit={{ ...hidden, transition: reduced ? { duration: 0 } : springs.smooth }}
         transition={reduced ? { duration: 0 } : springs.bouncy}
         style={{ transformOrigin: 'center top' }}
-        className="absolute inset-x-3 top-[18vh] mx-auto flex max-h-[70dvh] max-w-lg flex-col overflow-hidden rounded-[28px] bg-card text-card-foreground shadow-[0_24px_60px_-12px_oklch(0_0_0/0.45)]"
+        className="absolute inset-x-3 top-[18vh] mx-auto flex max-h-[70dvh] max-w-lg flex-col overflow-hidden rounded-sheet bg-card text-card-foreground shadow-[0_24px_60px_-12px_oklch(0_0_0/0.45)]"
       >
         <CaptureContent actions={actions} seed={seed} dismiss={dismiss} disabled={!present} />
       </motion.section>
@@ -263,7 +263,7 @@ function PhoneSurface({ mode, seed, dismiss, onClose, onCaptureTitle, actions }:
       <div aria-hidden onClick={onClose} className="absolute inset-0 bg-black/25" />
       <section
         aria-label={mode === 'search' ? 'Search' : 'New task'}
-        className="glass-thick absolute inset-x-0 top-[calc(var(--safe-top)+0.5rem)] bottom-[var(--keyboard)] mx-auto flex w-full max-w-md flex-col overflow-hidden rounded-t-[1.75rem] pr-[var(--safe-right)] pl-[var(--safe-left)]"
+        className="glass-thick absolute inset-x-0 top-[calc(var(--safe-top)+0.5rem)] bottom-[var(--keyboard)] mx-auto flex w-full max-w-md flex-col overflow-hidden rounded-t-sheet pr-[var(--safe-right)] pl-[var(--safe-left)]"
       >
         {mode === 'search' ? (
           <PhoneSearch
