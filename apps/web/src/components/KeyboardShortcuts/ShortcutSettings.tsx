@@ -337,7 +337,7 @@ function Recorder({
           {held.map((key) => (
             <kbd
               key={key}
-              className="inline-flex h-5 min-w-5 items-center justify-center rounded-[0.3125rem] bg-foreground/[0.08] px-1 font-sans text-[0.6875rem]"
+              className="inline-flex h-5 min-w-5 items-center justify-center rounded-mini bg-foreground/[0.08] px-1 font-sans text-[0.6875rem]"
             >
               {key}
             </kbd>

@@ -66,7 +66,7 @@ export function BottomSheet({
               }}
             >
               <motion.div
-                className="glass-thick fixed inset-x-3 bottom-[calc(var(--keyboard)+max(var(--safe-bottom),0.75rem))] z-50 mx-auto flex max-h-[min(85dvh,calc(100dvh-var(--keyboard)-var(--safe-top)-max(var(--safe-bottom),0.75rem)-1rem))] max-w-md flex-col rounded-[28px] pb-4 outline-none md:top-1/2 md:bottom-auto md:-translate-y-1/2"
+                className="glass-thick fixed inset-x-3 bottom-[calc(var(--keyboard)+max(var(--safe-bottom),0.75rem))] z-50 mx-auto flex max-h-[min(85dvh,calc(100dvh-var(--keyboard)-var(--safe-top)-max(var(--safe-bottom),0.75rem)-1rem))] max-w-md flex-col rounded-sheet pb-4 outline-none md:top-1/2 md:bottom-auto md:-translate-y-1/2"
                 initial={{ y: reduced ? 0 : desktop ? 16 : '110%', opacity: desktop ? 0 : 1 }}
                 animate={{ y: 0, opacity: 1 }}
                 exit={{ y: reduced ? 0 : desktop ? 16 : '110%', opacity: desktop ? 0 : 1 }}

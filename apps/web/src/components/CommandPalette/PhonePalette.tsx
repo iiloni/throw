@@ -422,7 +422,7 @@ function CaptureControls({
     <div
       role="toolbar"
       aria-label="New task controls"
-      className="rounded-[var(--dock-radius)] bg-foreground/[0.06]"
+      className="rounded-dock bg-foreground/[0.06]"
     >
       <ControlButtons
         status={status}

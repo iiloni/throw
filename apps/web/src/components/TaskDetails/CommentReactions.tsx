@@ -345,7 +345,7 @@ export function CommentReactions({
         align="start"
         side="bottom"
         aria-label="Add reaction"
-        className="w-auto p-1.5"
+        className="w-auto p-2"
         // The card's own triggers toggle the picker; Radix would otherwise close and reopen it.
         onInteractOutside={(event) => {
           if (

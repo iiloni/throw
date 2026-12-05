@@ -567,18 +567,18 @@ function PrototypeTaskScreen({ task }: { task: Task }) {
             <TaskBody key={task.id} task={task} underDock />
           </motion.div>
           <div className="pointer-events-none absolute inset-x-0 bottom-[var(--dock-bottom)] flex items-center gap-2 px-3">
-            <div className="glass pointer-events-auto flex rounded-[var(--dock-radius)] p-1">
+            <div className="glass pointer-events-auto flex rounded-dock p-1">
               <IconButton
                 label="Back to the board"
                 onClick={close}
-                className="size-[calc(var(--dock-height)-0.5rem)] rounded-[calc(var(--dock-radius)-0.25rem)] [&_svg]:size-6"
+                className="size-[calc(var(--dock-height)-0.5rem)] rounded-dock-inset [&_svg]:size-6"
               >
                 <ArrowLeft />
               </IconButton>
             </div>
             <span className="flex-1" />
             {status && (
-              <div className="glass pointer-events-auto flex rounded-[var(--dock-radius)] p-1">
+              <div className="glass pointer-events-auto flex rounded-dock p-1">
                 <StatusMenu
                   project={project}
                   value={status.id}
@@ -586,7 +586,7 @@ function PrototypeTaskScreen({ task }: { task: Task }) {
                 >
                   <button
                     type="button"
-                    className="flex h-[calc(var(--dock-height)-0.5rem)] items-center gap-2 rounded-[calc(var(--dock-radius)-0.25rem)] px-4 font-medium text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/60"
+                    className="flex h-[calc(var(--dock-height)-0.5rem)] items-center gap-2 rounded-dock-inset px-4 font-medium text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/60"
                   >
                     <StatusGlyph category={status.category} className="size-4" />
                     {status.name}

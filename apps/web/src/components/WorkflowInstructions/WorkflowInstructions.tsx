@@ -56,7 +56,7 @@ export function WorkflowInstructions({ value, placeholder, description, onSave }
           aria-invalid={over > 0}
           // A drag here places the caret or selects, so it must not pull settings away.
           data-no-pull=""
-          className="field-sizing-content max-h-[60dvh] min-h-40 w-full min-w-0 resize-none rounded-md border border-input bg-transparent px-3 py-2 text-base leading-relaxed shadow-xs outline-none transition-[color,box-shadow] placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive md:text-sm"
+          className="field-sizing-content max-h-[60dvh] min-h-40 w-full min-w-0 resize-none rounded-xl border border-input bg-transparent px-3 py-2 text-base leading-relaxed shadow-xs outline-none transition-[color,box-shadow] placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive md:text-sm"
           onChange={(event) => setDraft(event.target.value)}
           onBlur={save}
           onKeyDown={(event) => {

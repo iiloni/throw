@@ -336,7 +336,7 @@ export function SearchField({
 }) {
   const activeOption = search.activeKey ? `${search.id}-${search.activeKey}` : undefined;
   return (
-    <div className="glass relative flex h-[var(--dock-height)] min-w-0 flex-1 items-center gap-2 rounded-[var(--dock-radius)] pr-1.5 pl-4">
+    <div className="glass relative flex h-[var(--dock-height)] min-w-0 flex-1 items-center gap-2 rounded-dock pr-1.5 pl-4">
       <Search className="size-6 shrink-0" aria-hidden />
       <input
         ref={inputRef}
@@ -367,7 +367,7 @@ export function SearchField({
           onClick={onClose}
           whileTap={{ scale: 0.88 }}
           transition={springs.snappy}
-          className="flex size-[3.25rem] shrink-0 items-center justify-center rounded-[calc(var(--dock-radius)-0.375rem)] bg-foreground/[0.08] outline-none focus-visible:ring-2 focus-visible:ring-ring/70"
+          className="flex size-[3.25rem] shrink-0 items-center justify-center rounded-dock-well bg-foreground/[0.08] outline-none focus-visible:ring-2 focus-visible:ring-ring/70"
         >
           <X className="size-5" aria-hidden />
         </motion.button>
@@ -398,7 +398,7 @@ export function FilterButton({ search }: { search: SearchState }) {
         whileTap={{ scale: 0.88 }}
         transition={springs.snappy}
         className={cn(
-          'glass relative flex size-[var(--dock-height)] shrink-0 items-center justify-center rounded-[var(--dock-radius)] outline-none transition-colors duration-300 focus-visible:ring-2 focus-visible:ring-ring/70',
+          'glass relative flex size-[var(--dock-height)] shrink-0 items-center justify-center rounded-dock outline-none transition-colors duration-300 focus-visible:ring-2 focus-visible:ring-ring/70',
           search.filtersOpen || active ? 'text-brand-link' : 'text-foreground',
         )}
       >
@@ -832,7 +832,7 @@ export function PhoneSearchContent({
               <FilterCard
                 key="filters"
                 solid
-                className="flex max-h-[calc(100cqh-1.5rem)] flex-col overflow-hidden rounded-[var(--dock-radius)] shadow-[0_10px_30px_-10px_var(--glass-shadow)] [--board-filter-view-max:min(24rem,calc(100cqh-6.75rem))]"
+                className="flex max-h-[calc(100cqh-1.5rem)] flex-col overflow-hidden rounded-dock shadow-[0_10px_30px_-10px_var(--glass-shadow)] [--board-filter-view-max:min(24rem,calc(100cqh-6.75rem))]"
               >
                 <ScrollArea
                   edges

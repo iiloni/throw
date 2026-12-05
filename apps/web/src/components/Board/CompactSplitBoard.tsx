@@ -639,7 +639,7 @@ function CompactDock({
         className="flex w-full max-w-md items-end"
         style={{ y }}
       >
-        <div className="glass-thick pointer-events-auto min-w-0 flex-1 overflow-hidden rounded-[var(--dock-radius)]">
+        <div className="glass-thick pointer-events-auto min-w-0 flex-1 overflow-hidden rounded-dock">
           <AnimatedHeight>
             <AnimatePresence initial={false}>{children}</AnimatePresence>
           </AnimatedHeight>
@@ -673,7 +673,7 @@ function CreateButton({ label, onCreate }: { label: string; onCreate: () => void
         }}
         whileTap={{ scale: 0.88 }}
         transition={springs.snappy}
-        className="flex size-[var(--dock-height)] items-center justify-center rounded-[var(--dock-radius)] bg-brand text-brand-foreground shadow-[0_8px_24px_-6px_color-mix(in_oklab,var(--brand)_45%,transparent),inset_0_1px_0_rgb(255_255_255/0.35)] outline-none focus-visible:ring-2 focus-visible:ring-ring/70"
+        className="flex size-[var(--dock-height)] items-center justify-center rounded-dock bg-brand text-brand-foreground shadow-[0_8px_24px_-6px_color-mix(in_oklab,var(--brand)_45%,transparent),inset_0_1px_0_rgb(255_255_255/0.35)] outline-none focus-visible:ring-2 focus-visible:ring-ring/70"
       >
         <Plus className="size-7" strokeWidth={2.25} aria-hidden />
       </motion.button>
@@ -751,7 +751,7 @@ function DockTabs({
     >
       <motion.span
         aria-hidden
-        className="pointer-events-none absolute inset-y-0 left-0 rounded-[calc(var(--dock-radius)-0.25rem)] bg-foreground/[0.08] shadow-[inset_0_1px_0_var(--glass-highlight)]"
+        className="pointer-events-none absolute inset-y-0 left-0 rounded-dock-inset bg-foreground/[0.08] shadow-[inset_0_1px_0_var(--glass-highlight)]"
         style={{ width: `${100 / tabs.length}%` }}
         initial={false}
         animate={{ x: `${index * 100}%` }}
@@ -772,7 +772,7 @@ function DockTabs({
             tabIndex={selected ? 0 : -1}
             onClick={() => !selected && onChange(item.value)}
             className={cn(
-              'relative flex min-w-0 items-center justify-center gap-1.5 rounded-[calc(var(--dock-radius)-0.25rem)] px-2 font-medium text-sm outline-none transition-colors duration-200 focus-visible:ring-2 focus-visible:ring-ring/70',
+              'relative flex min-w-0 items-center justify-center gap-1.5 rounded-dock-inset px-2 font-medium text-sm outline-none transition-colors duration-200 focus-visible:ring-2 focus-visible:ring-ring/70',
               selected ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
             )}
           >

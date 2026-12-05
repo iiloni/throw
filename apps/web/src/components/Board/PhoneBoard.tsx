@@ -515,7 +515,7 @@ function DonePocket({ status, shown }: { status: Status; shown: boolean }) {
 type BoardPage = 'closed' | 'settings' | 'search';
 
 export const dockButton =
-  'relative flex size-[var(--dock-height)] shrink-0 items-center justify-center rounded-[var(--dock-radius)] outline-none focus-visible:ring-2 focus-visible:ring-ring/70';
+  'relative flex size-[var(--dock-height)] shrink-0 items-center justify-center rounded-dock outline-none focus-visible:ring-2 focus-visible:ring-ring/70';
 
 /**
  * The backlog in the shell's drawer (ADR 0009). Collapsed, its header is the dock: the backlog's
@@ -599,7 +599,7 @@ function BoardDrawer({
           goTo(detent === 'closed' ? 'half' : 'closed');
         }}
         className={cn(
-          'flex h-[var(--dock-height)] min-w-0 flex-1 items-center gap-3 rounded-[var(--dock-radius)] px-4 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/70',
+          'flex h-[var(--dock-height)] min-w-0 flex-1 items-center gap-3 rounded-dock px-4 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/70',
           detent === 'closed' && 'bg-foreground/[0.06]',
         )}
       >
@@ -746,7 +746,7 @@ function CardStack({ count }: { count: number }) {
           // biome-ignore lint/suspicious/noArrayIndexKey: the stack's layers are positions, not items.
           key={index}
           className={cn(
-            'absolute inset-y-0 w-5 rounded-[5px] border border-border bg-card shadow-sm',
+            'absolute inset-y-0 w-5 rounded-mini border border-border bg-card shadow-sm',
             depth === 0 && 'border-dashed bg-transparent shadow-none',
           )}
           initial={false}

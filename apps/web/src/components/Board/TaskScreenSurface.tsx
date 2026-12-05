@@ -95,6 +95,7 @@ export function TaskScreenSurface({ task, covered = false }: { task: Task; cover
   const height = useTransform(() =>
     lerp(card.get()?.height ?? viewport.get().height, viewport.get().height, progress.get()),
   );
+  // Dragged down, the screen rounds toward a sheet's corners (`--radius-sheet`, 28px).
   const borderRadius = useTransform(() =>
     lerp(card.get()?.radius ?? 0, 28 * Math.min(1, Math.abs(dragY.get()) / 80), progress.get()),
   );

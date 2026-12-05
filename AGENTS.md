@@ -556,6 +556,9 @@ If clients write to it, add it to `writableCollections` and `send()` in `collect
 - Style with Tailwind utilities and the tokens in `apps/web/src/styles.css`. Tokens already
   handle dark mode via `light-dark()`, so avoid `dark:` variants. The tokens are Catch's;
   keep the two apps' look in step unless the spec says otherwise.
+- Corners take a tier from the radius hierarchy at the top of `@theme inline` in
+  `styles.css` (sheet, panel, dock, card, compact control, chip, keycap), never an arbitrary
+  value, and nested surfaces stay concentric (`inner = outer - padding`).
 - Motion and touch are part of the product (see the principles in `docs/spec.md`). Design
   for touch first: no hover-only controls on mobile widths.
 - Controls appear only when they are usable. Do not add UI that advertises capability.

@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils';
 // As Catch's note toolbar: inset in the dock so their corners follow its corners, and only
 // the one whose panel is open takes a surface.
 const control =
-  'relative flex size-full items-center justify-center rounded-[calc(var(--dock-radius)-0.25rem)] text-foreground/80 outline-none transition-colors duration-200 hover:bg-foreground/[0.05] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/70 aria-expanded:bg-foreground/[0.08] aria-expanded:text-foreground aria-expanded:shadow-[inset_0_1px_0_var(--glass-highlight)] [&_svg]:size-6! [&_svg]:shrink-0';
+  'relative flex size-full items-center justify-center rounded-dock-inset text-foreground/80 outline-none transition-colors duration-200 hover:bg-foreground/[0.05] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/70 aria-expanded:bg-foreground/[0.08] aria-expanded:text-foreground aria-expanded:shadow-[inset_0_1px_0_var(--glass-highlight)] [&_svg]:size-6! [&_svg]:shrink-0';
 
 export type ControlProps = Pick<
   ButtonHTMLAttributes<HTMLButtonElement>,

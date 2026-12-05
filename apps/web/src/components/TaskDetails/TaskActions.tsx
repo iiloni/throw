@@ -20,7 +20,7 @@ import { promoteSubtask, sendTask } from '@/lib/tasks';
 
 // The rows of the dock's other panels, as Catch's move picker draws them.
 const action =
-  'h-12 justify-start gap-2.5 rounded-[calc(var(--dock-radius)-0.25rem)] bg-foreground/[0.04] px-4 text-foreground/80 hover:bg-foreground/[0.07] hover:text-foreground [&_svg]:size-4';
+  'h-12 justify-start gap-2.5 rounded-dock-inset bg-foreground/[0.04] px-4 text-foreground/80 hover:bg-foreground/[0.07] hover:text-foreground [&_svg]:size-4';
 
 /**
  * Link another task or GitHub, move it under another task or out of its parent, close or
@@ -147,7 +147,7 @@ export function TaskActions({
         <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 z-50 bg-black/30" />
           <Dialog.Content
-            className="glass-thick fixed top-1/2 left-1/2 z-[60] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-3xl p-6 outline-none"
+            className="glass-thick fixed top-1/2 left-1/2 z-[60] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-sheet p-6 outline-none"
             onOpenAutoFocus={(event) => {
               event.preventDefault();
               linkRef.current?.focus();

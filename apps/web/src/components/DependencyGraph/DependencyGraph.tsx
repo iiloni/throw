@@ -277,7 +277,7 @@ function DesktopGraph({ children }: { children: ReactNode }) {
 const glassGroup =
   'glass flex items-center gap-0.5 rounded-2xl p-1 shadow-[0_1px_3px_oklch(0_0_0/0.08)]';
 const groupButton =
-  'flex h-8 items-center gap-1.5 rounded-xl px-2.5 text-xs outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/60';
+  'flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/60';
 
 /** The open work in sight, how it stands, and how long its longest chain runs. */
 function GraphSummary({
@@ -419,7 +419,7 @@ function ZoomControls({
   };
   return (
     <div role="toolbar" aria-label="Zoom" className={glassGroup}>
-      <IconButton label="Zoom out" className="size-8 rounded-xl" onClick={() => zoom(0.8)}>
+      <IconButton label="Zoom out" className="size-8 rounded-lg" onClick={() => zoom(0.8)}>
         <Minus />
       </IconButton>
       <Hint label="Reset zoom" side="bottom">
@@ -432,10 +432,10 @@ function ZoomControls({
           {percent}%
         </button>
       </Hint>
-      <IconButton label="Zoom in" className="size-8 rounded-xl" onClick={() => zoom(1.25)}>
+      <IconButton label="Zoom in" className="size-8 rounded-lg" onClick={() => zoom(1.25)}>
         <Plus />
       </IconButton>
-      <IconButton label="Fit to view" className="size-8 rounded-xl" onClick={onFit}>
+      <IconButton label="Fit to view" className="size-8 rounded-lg" onClick={onFit}>
         <Maximize />
       </IconButton>
     </div>
@@ -581,7 +581,7 @@ function PhoneGraph({
         }}
         whileTap={{ scale: 0.97 }}
         transition={springs.snappy}
-        className="flex h-[var(--dock-height)] min-w-0 flex-1 items-center gap-3 rounded-[var(--dock-radius)] bg-foreground/[0.06] px-4 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/70"
+        className="flex h-[var(--dock-height)] min-w-0 flex-1 items-center gap-3 rounded-dock bg-foreground/[0.06] px-4 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/70"
       >
         <SlidersHorizontal aria-hidden className="size-5 shrink-0 text-muted-foreground" />
         <span className="truncate font-bold font-display text-lg tracking-[-0.01em]">Graph</span>

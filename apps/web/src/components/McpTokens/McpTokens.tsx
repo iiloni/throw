@@ -221,7 +221,7 @@ function CreateToken({
             <select
               value={workspaceId}
               onChange={(event) => setWorkspaceId(event.target.value)}
-              className="min-h-11 rounded-lg border border-input bg-background px-3 text-base focus-visible:outline-2 focus-visible:outline-ring"
+              className="min-h-11 rounded-xl border border-input bg-background px-3 text-base focus-visible:outline-2 focus-visible:outline-ring"
               required
               disabled={busy}
             >

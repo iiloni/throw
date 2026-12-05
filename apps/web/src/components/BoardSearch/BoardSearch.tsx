@@ -167,7 +167,7 @@ export function BoardSearch() {
               {capture.error && (
                 <p
                   role="alert"
-                  className="glass pointer-events-auto mb-3 rounded-[1.25rem] px-4 py-2.5 text-destructive text-sm"
+                  className="glass pointer-events-auto mb-3 rounded-bubble px-4 py-2.5 text-destructive text-sm"
                 >
                   {capture.error}
                 </p>
@@ -256,7 +256,7 @@ export const BoardSearchSidebar = memo(function BoardSearchSidebar() {
               {capture.error && (
                 <p
                   role="alert"
-                  className="glass mb-3 rounded-[1.25rem] px-4 py-2.5 text-destructive text-sm"
+                  className="glass mb-3 rounded-bubble px-4 py-2.5 text-destructive text-sm"
                 >
                   {capture.error}
                 </p>
@@ -287,7 +287,7 @@ function FilterPanel({ open }: { open: boolean }) {
       {open && (
         <FilterCard
           key="filters"
-          className="mb-3 rounded-[var(--dock-radius)] shadow-[0_10px_30px_-10px_var(--glass-shadow)]"
+          className="mb-3 rounded-dock shadow-[0_10px_30px_-10px_var(--glass-shadow)]"
         >
           <section
             id="board-filter-panel"
@@ -319,7 +319,7 @@ function Chips({ onClear }: { onClear?: () => void }) {
           transition={reduced ? { duration: 0 } : springs.smooth}
         >
           {/* Removing a chip leaves focus, and the keyboard, in the field. */}
-          <div {...keepFocus} className="glass mb-3 rounded-[1.25rem] px-2.5 py-2">
+          <div {...keepFocus} className="glass mb-3 rounded-bubble px-2.5 py-2">
             <ActiveFilters state={state} onClear={onClear} />
           </div>
         </motion.div>
@@ -374,7 +374,7 @@ function SearchField({
   }
 
   return (
-    <div className="glass relative flex h-[var(--dock-height)] min-w-0 flex-1 items-center gap-2 rounded-[var(--dock-radius)] pr-1.5 pl-4">
+    <div className="glass relative flex h-[var(--dock-height)] min-w-0 flex-1 items-center gap-2 rounded-dock pr-1.5 pl-4">
       <Search className="size-6 shrink-0" aria-hidden />
       <input
         data-board-search-input=""
@@ -407,7 +407,7 @@ function SearchField({
           onClick={onClose}
           whileTap={{ scale: 0.88 }}
           transition={springs.snappy}
-          className="flex size-[3.25rem] shrink-0 items-center justify-center rounded-[calc(var(--dock-radius)-0.375rem)] bg-foreground/[0.08] outline-none focus-visible:ring-2 focus-visible:ring-ring/70"
+          className="flex size-[3.25rem] shrink-0 items-center justify-center rounded-dock-well bg-foreground/[0.08] outline-none focus-visible:ring-2 focus-visible:ring-ring/70"
         >
           <X className="size-5" aria-hidden />
         </motion.button>
@@ -437,7 +437,7 @@ function FilterButton({ open, onToggle }: { open: boolean; onToggle: () => void 
         whileTap={{ scale: 0.88 }}
         transition={springs.snappy}
         className={cn(
-          'glass relative flex size-[var(--dock-height)] shrink-0 items-center justify-center rounded-[var(--dock-radius)] outline-none transition-colors duration-300 focus-visible:ring-2 focus-visible:ring-ring/70',
+          'glass relative flex size-[var(--dock-height)] shrink-0 items-center justify-center rounded-dock outline-none transition-colors duration-300 focus-visible:ring-2 focus-visible:ring-ring/70',
           open || chosen ? 'text-brand-link' : 'text-foreground',
         )}
       >

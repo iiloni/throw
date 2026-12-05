@@ -171,7 +171,7 @@ export function SearchSelect({
         <div
           id={listId}
           data-search-select
-          className="mt-2 flex flex-col gap-2 rounded-2xl border border-border bg-background/40 p-2"
+          className="mt-2 flex flex-col gap-2 rounded-3xl border border-border bg-background/40 p-2"
           onKeyDown={(event) => {
             if (event.key !== 'Escape') return;
             // Ahead of the drawer, which would close the whole form.
