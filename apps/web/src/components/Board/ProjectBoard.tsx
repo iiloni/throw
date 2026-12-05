@@ -10,7 +10,9 @@ import { type TaskPanel, taskDrawerContent } from '@/components/TaskDetails/Task
 import { TaskDetails } from '@/components/TaskDetails/TaskDetails';
 import { useBlockersByTask } from '@/components/TaskRelations/TaskRelations';
 import {
+  signedInUserId,
   useActivity,
+  useComments,
   useGithubReleases,
   useLocalRowsReady,
   useProjects,
@@ -22,6 +24,7 @@ import {
   useTaskRelations,
   useTasks,
 } from '@/lib/collections';
+import { commentsSeenKey, useCommentsSeen } from '@/lib/commentsSeen';
 import { pullRequestsByTask, useShownGithubLinks } from '@/lib/githubLinks';
 import { boardReleases } from '@/lib/githubReleases';
 import { useLaunchScreenReady } from '@/lib/launchScreen';
@@ -31,6 +34,7 @@ import { createTask } from '@/lib/tasks';
 import { BoardAnnouncer } from './BoardAnnouncer';
 import { boardRelations, TaskBlockersContext } from './blockers';
 import { taskScreens, taskWrites, useBoardBoundary } from './boundary';
+import { commentCountsByTask, TaskCommentsContext } from './comments';
 import { DesktopBoard } from './DesktopBoard';
 import { DragOverlay } from './DragOverlay';
 import { BoardDrawerBridge } from './drawerBridge';
@@ -65,6 +69,12 @@ export function ProjectBoard({
   const { links: githubLinks } = useTaskGithubLinks();
   const shownGithub = useShownGithubLinks(githubLinks);
   const pulls = useMemo(() => pullRequestsByTask(shownGithub), [shownGithub]);
+  const comments = useComments();
+  const commentsSeen = useCommentsSeen(commentsSeenKey(signedInUserId));
+  const commentCounts = useMemo(
+    () => commentCountsByTask(comments, signedInUserId, commentsSeen),
+    [comments, commentsSeen],
+  );
   const { releases } = useGithubReleases();
   const { bindings } = useTaskGithubReleases();
   const { projects: allProjects } = useProjects();
@@ -176,53 +186,55 @@ export function ProjectBoard({
     <TaskContentContext.Provider value={taskContent}>
       <TaskBlockersContext.Provider value={blockers}>
         <TaskPullRequestsContext.Provider value={pulls}>
-          <SelectionContentContext.Provider value={selectionContent}>
-            <BoardDrawerBridge>
-              <div className="relative h-full" aria-busy={awaitingTasks}>
-                {!phone && <h1 className="sr-only">{project.name}</h1>}
-                {shell.view === 'graph' ? (
-                  <DependencyGraph
-                    phone={phone}
-                    title={
-                      <h1 aria-label={project.name} className="min-w-0">
-                        <ShellMenu phone titleClassName="text-[1.75rem]" />
-                      </h1>
-                    }
-                    syncIndicator={<SyncIndicator />}
-                  />
-                ) : phone ? (
-                  <PhoneBoard
-                    projectMenu={
-                      <h1 aria-label={project.name} className="min-w-0">
-                        <ShellMenu phone titleClassName="text-[1.75rem]" />
-                      </h1>
-                    }
-                    syncIndicator={<SyncIndicator />}
-                    onBacklogChange={(open) =>
-                      shell.selectProject(
-                        project.workspaceId,
-                        project.id,
-                        open ? 'backlog' : 'board',
-                        true,
-                      )
-                    }
-                    initialBacklog={shell.view === 'backlog'}
-                    palette
-                  />
-                ) : (
-                  <DesktopBoard />
-                )}
-                <AnimatePresence>
-                  {phone &&
-                    screens.map((task) => (
-                      <TaskScreen key={task.id} task={task} covered={task !== openTask} />
-                    ))}
-                </AnimatePresence>
-                <DragOverlay />
-                <BoardAnnouncer />
-              </div>
-            </BoardDrawerBridge>
-          </SelectionContentContext.Provider>
+          <TaskCommentsContext.Provider value={commentCounts}>
+            <SelectionContentContext.Provider value={selectionContent}>
+              <BoardDrawerBridge>
+                <div className="relative h-full" aria-busy={awaitingTasks}>
+                  {!phone && <h1 className="sr-only">{project.name}</h1>}
+                  {shell.view === 'graph' ? (
+                    <DependencyGraph
+                      phone={phone}
+                      title={
+                        <h1 aria-label={project.name} className="min-w-0">
+                          <ShellMenu phone titleClassName="text-[1.75rem]" />
+                        </h1>
+                      }
+                      syncIndicator={<SyncIndicator />}
+                    />
+                  ) : phone ? (
+                    <PhoneBoard
+                      projectMenu={
+                        <h1 aria-label={project.name} className="min-w-0">
+                          <ShellMenu phone titleClassName="text-[1.75rem]" />
+                        </h1>
+                      }
+                      syncIndicator={<SyncIndicator />}
+                      onBacklogChange={(open) =>
+                        shell.selectProject(
+                          project.workspaceId,
+                          project.id,
+                          open ? 'backlog' : 'board',
+                          true,
+                        )
+                      }
+                      initialBacklog={shell.view === 'backlog'}
+                      palette
+                    />
+                  ) : (
+                    <DesktopBoard />
+                  )}
+                  <AnimatePresence>
+                    {phone &&
+                      screens.map((task) => (
+                        <TaskScreen key={task.id} task={task} covered={task !== openTask} />
+                      ))}
+                  </AnimatePresence>
+                  <DragOverlay />
+                  <BoardAnnouncer />
+                </div>
+              </BoardDrawerBridge>
+            </SelectionContentContext.Provider>
+          </TaskCommentsContext.Provider>
         </TaskPullRequestsContext.Provider>
       </TaskBlockersContext.Provider>
     </TaskContentContext.Provider>

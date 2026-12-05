@@ -472,6 +472,14 @@ and a closed card does not add a relative timestamp. It shows its priority only
 when the [setting](#board-settings) asks for it, since the card's place in the column
 already says it. It does not show the description.
 
+A card with comments shows a quiet count beside its identifier: a speech bubble and the number,
+at the identifier's weight, left out while there are none (THR-197). Comments from someone
+else, or from an agent through one of the person's tokens, written since the task's comments
+were last on screen fill the bubble and count in jade, at the same width, and the count says
+how many are new (“3 comments, 1 new”). What has been read is kept per account on the device,
+with no server record; a device starts its record when it first shows a board, so earlier
+comments do not all read as new. The parent pill is what gives way on a crowded footer.
+
 Subtask progress is an expandable underlay, like link and media previews on a Catch card.
 Folded, it shows one pip per subtask and a count. Unfolded, it lists the subtasks:
 
