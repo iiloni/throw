@@ -48,6 +48,11 @@ export type Seen = {
   flow: boolean;
   /** The list it is in, or null for a card in flight. */
   list: Element | null;
+  /**
+   * Where its list stood when it was read. A place that stays in its list is measured from
+   * there, so a whole column carried along (a rail beside it opening or closing) moves nothing.
+   */
+  listAt: { x: number; y: number };
   /** Where its list places it, without any shift still springing it there. */
   rect: Box;
   /** Running its own first entry (lib/entryMotion.ts). */
@@ -99,8 +104,8 @@ export function planRearrangement(
       continue;
     }
     if (was.list === now.list) {
-      const dx = was.rect.x - now.rect.x;
-      const dy = was.rect.y - now.rect.y;
+      const dx = was.rect.x - was.listAt.x - (now.rect.x - now.listAt.x);
+      const dy = was.rect.y - was.listAt.y - (now.rect.y - now.listAt.y);
       if (now.flow && (Math.abs(dx) >= 0.5 || Math.abs(dy) >= 0.5))
         shifts.push({ kind: 'shift', key, dx, dy, lead: false });
       continue;
@@ -165,6 +170,17 @@ function frameOf(element: Element) {
 
 function collect(): Snapshot {
   const found = new Map<string, Found>();
+  const listsAt = new Map<Element, { x: number; y: number }>();
+  const listAt = (list: Element | null) => {
+    if (!list) return { x: 0, y: 0 };
+    let at = listsAt.get(list);
+    if (!at) {
+      const { x, y } = boxOf(list);
+      at = { x, y };
+      listsAt.set(list, at);
+    }
+    return at;
+  };
   const add = (element: HTMLElement, key: string, card: boolean, flow: boolean) => {
     if (found.has(key)) return;
     const box = card
@@ -180,11 +196,13 @@ function collect(): Snapshot {
     const rect = offset
       ? { ...placed, x: placed.x - offset.x.get(), y: placed.y - offset.y.get() }
       : placed;
+    const list = element.closest('[data-drop-list]');
     found.set(key, {
       key,
       card,
       flow,
-      list: element.closest('[data-drop-list]'),
+      list,
+      listAt: listAt(list),
       rect,
       entering: element.querySelector('[data-entering]') !== null,
       element,
@@ -212,7 +230,13 @@ function collect(): Snapshot {
     const at = found.get(key);
     const face = flight.copy.firstElementChild;
     if (at && face instanceof HTMLElement)
-      found.set(key, { ...at, list: null, box: face, face: boxOf(flight.copy) });
+      found.set(key, {
+        ...at,
+        list: null,
+        listAt: { x: 0, y: 0 },
+        box: face,
+        face: boxOf(flight.copy),
+      });
   }
   return { found, lists: new Set(document.querySelectorAll('[data-drop-list]')) };
 }
