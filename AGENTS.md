@@ -198,7 +198,11 @@ menu, a bulk move, the keyboard carry, sync, a filter) is animated from the old 
 `Board/rearrange.tsx`: a class component in `CardList` reads `[data-rearrange]` places in
 `getSnapshotBeforeUpdate` and again after the commit, springs what changed place
 (`springs.smooth`), flies a card between visible columns as a still copy, and lets one go into
-its folded column or fade. A held card settles it all at once, and reduced motion skips it. A selection (Ctrl/⌘/Shift click or right
+its folded column or fade. A held card settles it all at once, and reduced motion skips it.
+A dragged selection lands card by card (`Board/landing.ts`): behind the lead's copy, each other
+card leaves the stack on a copy of its own, staggered, for its landed place (or its list's edge,
+or its status's tile), while `rearrange.tsx` springs the cards around them and leaves the landing
+ones alone; the real cards show once every copy is home. A selection (Ctrl/⌘/Shift click or right
 click on desktop, long press on a phone) is edited together through `Board/SelectionActions.tsx`:
 the desktop `SelectionBar` and the phone `MovePanel` share its controls, and the boundaries
 supply the priority, size and tag panels and the trash action (`components/BulkActions`) through

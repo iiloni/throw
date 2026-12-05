@@ -59,6 +59,75 @@ test.describe('desktop', () => {
       .toEqual([board.status('Review'), '3']);
   });
 
+  test('a selection dropped on another column fans out, each card flying to where it landed', async ({
+    page,
+  }) => {
+    const board = await fixture(page);
+    const titles = ['Earlier position', 'Later position', 'Low priority'];
+    for (const title of titles) await card(page, title).click({ modifiers: ['ControlOrMeta'] });
+    await expect(page.getByText('3 selected', { exact: true })).toBeVisible();
+    const review = page.getByRole('region', { name: 'Review', exact: true });
+    await carry(page, card(page, 'Earlier position'), [review], { drop: false });
+    await expect(review.getByText('Move 3 here')).toBeVisible();
+    const ids = titles.map((title) => board.ids[title]!);
+    // Every frame of the landing: how many copies fly, how far each travels, and whether a card
+    // ever shows beside its own copy. The watch starts before the release, which a browser could
+    // otherwise run only once a landing this short is over.
+    type Landing = { copies: number; doubled: string[]; travelled: number[] };
+    await page.evaluate((ids) => {
+      const started = performance.now();
+      let copies = 0;
+      const travel = new Map<string, { first: DOMRect; last: DOMRect }>();
+      const doubled = new Set<string>();
+      (window as unknown as { landing: Promise<Landing> }).landing = new Promise((resolve) => {
+        requestAnimationFrame(function sample(now) {
+          const flying = [...document.querySelectorAll<HTMLElement>('[data-landing-copy]')];
+          copies = Math.max(copies, flying.length);
+          for (const copy of flying) {
+            const id = copy.dataset.landingCopy!;
+            const rect = copy.getBoundingClientRect();
+            const seen = travel.get(id);
+            travel.set(id, { first: seen?.first ?? rect, last: rect });
+            const real = document.querySelector(`[data-card-id="${id}"]:not([data-overlay])`);
+            if (real && getComputedStyle(real).visibility !== 'hidden') doubled.add(id);
+          }
+          if (now - started < 1400) requestAnimationFrame(sample);
+          else
+            resolve({
+              copies,
+              doubled: [...doubled],
+              travelled: ids
+                .slice(1)
+                .map((id) => travel.get(id))
+                .map((seen) =>
+                  seen ? Math.hypot(seen.last.x - seen.first.x, seen.last.y - seen.first.y) : 0,
+                ),
+            });
+        });
+      });
+    }, ids);
+    await page.mouse.up();
+    const landing = await page.evaluate(
+      () => (window as unknown as { landing: Promise<Landing> }).landing,
+    );
+    expect(landing.copies).toBe(2);
+    expect(landing.doubled).toEqual([]);
+    for (const distance of landing.travelled) expect(distance).toBeGreaterThan(40);
+    await expect(page.locator('[data-landing-copy]')).toHaveCount(0);
+    for (const title of titles)
+      await expect(review.getByRole('article', { name: new RegExp(`${title}$`) })).toBeVisible();
+    // Each copy came to rest on its card.
+    await expect
+      .poll(async () => (await cardIds(page, 'Review')).filter((id) => ids.includes(id!)).length)
+      .toBe(3);
+    await expect
+      .poll(async () => {
+        const rows = await Promise.all(ids.map((id) => taskRow(page, board.headers, id)));
+        return rows.map((row) => row?.status_id);
+      })
+      .toEqual(ids.map(() => board.status('Review')));
+  });
+
   test('a card just picked up leaves its column as it was until it moves, and a drop then puts it back', async ({
     page,
   }) => {
