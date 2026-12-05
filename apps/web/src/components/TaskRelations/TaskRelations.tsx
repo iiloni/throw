@@ -490,7 +490,7 @@ function RelationKinds({
   );
 }
 
-function PickerOption({
+export function PickerOption({
   id,
   row,
   query,

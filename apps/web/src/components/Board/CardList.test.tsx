@@ -33,6 +33,8 @@ function held(listId: ListId, ids: string[], moved: boolean, priority = 3): Drag
     touch: false,
     over: false,
     page: 0,
+    nest: null,
+    promote: false,
     moved,
   };
 }

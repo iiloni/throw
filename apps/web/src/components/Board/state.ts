@@ -18,6 +18,7 @@ import type { BoardData } from './model';
 import {
   CATEGORIES,
   type Category,
+  canNest,
   categoryTarget,
   compareClosed,
   compareTasks,
@@ -35,6 +36,7 @@ import {
   resolveSend,
   sendToStatus,
   statusById,
+  subtasksOf,
   type Task,
   targetCategory,
 } from './model';
@@ -435,6 +437,13 @@ export type BoardActions = {
   /** False when the move could not be queued, such as for a task purged meanwhile. */
   place(taskId: string, place: Place): boolean;
   send(taskIds: string[], statusId: string): boolean;
+  /** Makes a task a subtask of another, dropped onto its card. False when it cannot. */
+  nest?(taskId: string, parentId: string): boolean;
+  /**
+   * Makes a subtask a task of its own, dragged out of its parent: at a place, or at the top of
+   * its priority in a status. False when it cannot.
+   */
+  promote?(taskId: string, to: Place | { statusId: string }): boolean;
 };
 
 type Received = [data: BoardData, actions: BoardActions, awaitingTasks: boolean];
@@ -791,6 +800,109 @@ export function sendTasks(taskIds: string[], target: string) {
   setTasks(tasks);
   const actions = board.get().actions;
   if (actions && !sends.every(({ statusId, moving }) => actions.send(moving, statusId))) revert();
+}
+
+/**
+ * Where a subtask dragged out of its parent lands at `index` in a list's priority zone, as a
+ * task of its own. A category's list keeps the subtask's status when that status is in it;
+ * a list with no single status otherwise takes nothing. Null when it cannot be placed there.
+ */
+export function promotionPlace(
+  taskId: string,
+  listId: ListId,
+  priority: Priority,
+  index: number,
+): Place | null {
+  const state = board.get();
+  const { project, tasks } = current(state);
+  const task = tasks.find((item) => item.id === taskId);
+  if (!task || task.parentId === null) return null;
+  const category = targetCategory(listId);
+  const statusId =
+    listStatusId(listId) ??
+    (category !== null && statusById(project, task.statusId)?.category === category
+      ? task.statusId
+      : undefined);
+  if (statusId === undefined) return null;
+  if (sortedByField(state)) {
+    const position = positionAtTopOf(tasks, statusId, priority);
+    return { statusId, priority, position };
+  }
+  const peers = listTasks(state, listId).filter((item) => item.priority === priority);
+  const at = Math.max(0, Math.min(index, peers.length));
+  return {
+    statusId,
+    priority,
+    position: positionBetween(peers[at - 1]?.position ?? null, peers[at]?.position ?? null),
+  };
+}
+
+function positionAtTopOf(tasks: Task[], statusId: string, priority: Priority) {
+  const first = tasks
+    .filter(
+      (item) => item.statusId === statusId && item.priority === priority && item.parentId === null,
+    )
+    .sort(compareTasks)[0];
+  return positionBetween(null, first?.position ?? null);
+}
+
+/** Makes a subtask a task of its own at `place`, shown there at once, as a drop does. */
+export function promoteToPlace(taskId: string, place: Place) {
+  const { project } = current();
+  const tasks = syncedTasks();
+  const task = tasks.find((item) => item.id === taskId);
+  if (!task || task.parentId === null) return;
+  setTasks(
+    tasks.map((item) =>
+      item.id === taskId ? moveTo(project, { ...item, parentId: null }, place) : item,
+    ),
+  );
+  const actions = board.get().actions;
+  if (actions && actions.promote?.(taskId, place) !== true) revert();
+}
+
+/** Makes a subtask a task of its own in a status, at the top of its priority. */
+export function promoteToStatus(taskId: string, statusId: string) {
+  const { project } = current();
+  const tasks = syncedTasks();
+  const task = tasks.find((item) => item.id === taskId);
+  if (!task || task.parentId === null) return;
+  const place = {
+    statusId,
+    priority: task.priority,
+    position: positionAtTopOf(tasks, statusId, task.priority),
+  };
+  setTasks(
+    tasks.map((item) =>
+      item.id === taskId ? moveTo(project, { ...item, parentId: null }, place) : item,
+    ),
+  );
+  const actions = board.get().actions;
+  if (actions && actions.promote?.(taskId, { statusId }) !== true) revert();
+}
+
+/**
+ * Makes a task a subtask of the card it was dropped on. It joins the end of that card's
+ * subtasks and keeps its status and priority.
+ */
+export function nestUnder(taskId: string, parentId: string) {
+  const data = current();
+  if (!canNest(data, taskId, parentId)) return false;
+  const tasks = syncedTasks();
+  const last = subtasksOf(tasks, parentId).at(-1);
+  setTasks(
+    tasks.map((item) =>
+      item.id === taskId
+        ? { ...item, parentId, position: positionBetween(last?.position ?? null, null) }
+        : item,
+    ),
+  );
+  const actions = board.get().actions;
+  if (actions && actions.nest?.(taskId, parentId) !== true) {
+    revert();
+    return false;
+  }
+  return true;
 }
 
 export function setSubtaskStatus(taskId: string, statusId: string) {

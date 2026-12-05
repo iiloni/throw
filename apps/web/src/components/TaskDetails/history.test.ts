@@ -61,14 +61,21 @@ describe('history lines', () => {
     [change('size', null, 3), { kind: 'size', label: 'Size', to: 'M' }],
     [change('size', 2, 4), { kind: 'size', label: 'Size', from: 'S', to: 'L' }],
     [change('size', 3, null), { kind: 'size', label: 'Size', from: 'M', to: 'None' }],
-    [change('parentId', null, 'parent'), { kind: 'parent', label: 'Parent', to: 'TASK-2' }],
+    [
+      change('parentId', null, 'parent'),
+      { kind: 'parent', label: 'Made a subtask of', to: 'TASK-2' },
+    ],
     [
       change('parentId', 'parent', null),
-      { kind: 'parent', label: 'Parent', from: 'TASK-2', to: 'None' },
+      { kind: 'parent', label: 'Promoted from a subtask of', subject: 'TASK-2' },
+    ],
+    [
+      change('parentId', 'parent', 'gone'),
+      { kind: 'parent', label: 'Moved under', from: 'TASK-2', to: 'Unavailable parent' },
     ],
     [
       change('parentId', null, 'gone'),
-      { kind: 'parent', label: 'Parent', to: 'Unavailable parent' },
+      { kind: 'parent', label: 'Made a subtask of', to: 'Unavailable parent' },
     ],
     [
       change('primaryTagId', null, 'tag', { requestedName: 'Launch' }),

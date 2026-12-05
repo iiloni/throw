@@ -8,7 +8,7 @@ import {
 } from '@throw/shared';
 import { Flag, MoreHorizontal, Scaling, Tag } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { type KeyboardEventHandler, type ReactNode, useEffect } from 'react';
+import { type KeyboardEventHandler, type ReactNode, useEffect, useMemo } from 'react';
 import { PriorityGlyph, StatusGlyph } from '@/components/Board/glyphs';
 import { type Project, priorityName } from '@/components/Board/model';
 import { leaveTask } from '@/components/Board/state';
@@ -19,20 +19,33 @@ import { FormattingBar } from '@/components/FormattingBar/FormattingBar';
 import { GithubLinkPicker } from '@/components/TaskGithubLinks/GithubLinkPicker';
 import { useCanLinkGithub } from '@/components/TaskGithubLinks/useCanLinkGithub';
 import { RelationPicker } from '@/components/TaskRelations/TaskRelations';
-import { useTags, useTaskTags } from '@/lib/collections';
+import { useTags, useTasks, useTaskTags } from '@/lib/collections';
 import { useTaskSizeSupport } from '@/lib/compatibility';
 import { springs } from '@/lib/motion';
 import { type ShortcutId, useShortcut } from '@/lib/shortcuts';
+import { parentCandidates } from '@/lib/tasks';
+import { ParentPicker } from './ParentPicker';
 import { TaskActions } from './TaskActions';
 import { PriorityPicker, SizePicker, StatusPicker, TaskTagsPicker } from './TaskPickers';
 
-export type TaskPanel = 'status' | 'priority' | 'size' | 'tags' | 'relations' | 'github' | 'more';
-/** The panels that link the task to something, which have no dock control of their own. */
-export type LinkPanel = 'relations' | 'github';
+export type TaskPanel =
+  | 'status'
+  | 'priority'
+  | 'size'
+  | 'tags'
+  | 'relations'
+  | 'github'
+  | 'parent'
+  | 'more';
+/**
+ * The panels that link the task to something (another task, GitHub, a parent), which have no
+ * dock control of their own and are opened from More or the task itself.
+ */
+export type LinkPanel = 'relations' | 'github' | 'parent';
 export type DockPanel = Exclude<TaskPanel, LinkPanel>;
 
 export const isLinkPanel = (panel: TaskPanel): panel is LinkPanel =>
-  panel === 'relations' || panel === 'github';
+  panel === 'relations' || panel === 'github' || panel === 'parent';
 /** Panels that scroll their own lists beneath fixed controls. */
 export const scrollsItself = (panel: TaskPanel) => isLinkPanel(panel) || panel === 'tags';
 
@@ -43,6 +56,7 @@ export const panelTitle: Record<TaskPanel, string> = {
   tags: 'Tags',
   relations: 'Link a task',
   github: 'Link to GitHub',
+  parent: 'Move under a task',
   more: 'More',
 };
 
@@ -308,6 +322,7 @@ export function TaskPanelContent({
     return <RelationPicker task={task} onPicked={onDone} onClose={onClose} />;
   if (panel === 'github')
     return <GithubLinkPicker task={task} onPicked={onDone} onClose={onClose} />;
+  if (panel === 'parent') return <ParentPicker task={task} onPicked={onDone} onClose={onClose} />;
   return <MorePanel task={task} statuses={statuses} onDone={onDone} onLink={onLink} />;
 }
 
@@ -323,6 +338,8 @@ function MorePanel({
   onLink(panel: LinkPanel): void;
 }) {
   const canLinkGithub = useCanLinkGithub(task.projectId);
+  const { tasks } = useTasks();
+  const canMoveUnder = useMemo(() => parentCandidates(task, tasks).length > 0, [task, tasks]);
   return (
     <TaskActions
       task={task}
@@ -330,6 +347,7 @@ function MorePanel({
       onDone={onDone}
       onLink={() => onLink('relations')}
       onLinkGithub={canLinkGithub ? () => onLink('github') : undefined}
+      onMoveUnder={canMoveUnder ? () => onLink('parent') : undefined}
     />
   );
 }

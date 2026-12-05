@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { mockBoards } from './mockData';
 import {
+  canNest,
   compareTasks,
   groupByPriority,
   type Priority,
@@ -82,5 +83,52 @@ describe('groupByPriority', () => {
     const groups = groupByPriority(column(tasks, 'Testing'));
     expect(groups.map((group) => group.priority)).toEqual([1, 2, 3, 4, 5]);
     expect(groups[0]?.tasks).toEqual([]);
+  });
+});
+
+describe('canNest', () => {
+  const task = (id: string, fields: Partial<Task> = {}): Task => ({
+    id,
+    number: null,
+    title: id,
+    statusId: status('Building'),
+    priority: 3,
+    size: null,
+    position: 'a0',
+    primaryTagId: null,
+    secondaryTagIds: [],
+    parentId: null,
+    closedAt: null,
+    ...fields,
+  });
+  const data = {
+    project,
+    tasks: [
+      task('parent'),
+      task('child', { parentId: 'parent' }),
+      task('loose'),
+      task('other'),
+      task('kitchen', { projectId: 'kitchen' }),
+      task('garden', { projectId: 'garden' }),
+      task('garden-2', { projectId: 'garden' }),
+    ],
+    hiddenTasks: [task('binned-child', { parentId: 'other' })],
+  };
+
+  it('takes a top-level task, or a subtask to another parent, under a top-level task', () => {
+    expect(canNest(data, 'loose', 'parent')).toBe(true);
+    expect(canNest(data, 'child', 'loose')).toBe(true);
+    expect(canNest(data, 'garden', 'garden-2')).toBe(true);
+  });
+
+  it('keeps subtasks one level deep, in one project, and away from themselves', () => {
+    expect(canNest(data, 'loose', 'child')).toBe(false);
+    expect(canNest(data, 'parent', 'loose')).toBe(false);
+    // A subtask in the trash still makes its parent one.
+    expect(canNest(data, 'other', 'loose')).toBe(false);
+    expect(canNest(data, 'child', 'parent')).toBe(false);
+    expect(canNest(data, 'loose', 'loose')).toBe(false);
+    expect(canNest(data, 'kitchen', 'garden')).toBe(false);
+    expect(canNest(data, 'loose', 'gone')).toBe(false);
   });
 });

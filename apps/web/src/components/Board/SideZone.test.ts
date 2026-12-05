@@ -47,6 +47,8 @@ function heldFrom(origin: string, taskId: string): DragState {
     touch: false,
     over: false,
     page: 0,
+    nest: null,
+    promote: false,
     moved: true,
   };
 }
@@ -376,6 +378,8 @@ describe('canCollapseGalleryOnEscape', () => {
       touch: false,
       over: false,
       page: 0,
+      nest: null,
+      promote: false,
       moved: true,
     });
     expect(canCollapseGalleryOnEscape('backlog', escapeEvent(), fullState())).toBe(false);

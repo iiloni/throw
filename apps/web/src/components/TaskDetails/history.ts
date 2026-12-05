@@ -209,6 +209,12 @@ export function changeLine(change: ActivityChange, context: HistoryContext): His
       return change.requested
         ? { ...base, label: 'Moved to trash' }
         : { ...base, kind: 'restore', label: 'Restored from trash' };
+    // Said as what happened to the task: it became a subtask, a task again, or moved.
+    case 'parentId':
+      if (change.previous === null) return { ...base, label: 'Made a subtask of', to: wanted };
+      if (change.requested === null)
+        return { ...base, label: 'Promoted from a subtask of', subject: stood };
+      return { ...base, label: 'Moved under', from: stood, to: wanted };
     case 'secondaryTags':
       return {
         ...base,

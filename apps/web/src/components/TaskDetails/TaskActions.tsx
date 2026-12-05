@@ -1,22 +1,31 @@
 import { isClosedCategory, type Status, type Task } from '@throw/shared';
-import { Check, Copy, GitPullRequest, Link2, RotateCcw } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  CornerDownRight,
+  CornerLeftUp,
+  GitPullRequest,
+  Link2,
+  RotateCcw,
+} from 'lucide-react';
 import { Dialog } from 'radix-ui';
 import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { ariaShortcut, ShortcutKeys } from '@/components/KeyboardShortcuts/Keys';
 import { Button } from '@/components/ui/button';
 import { useBackHandler } from '@/lib/backButton';
-import { feelStatusChange } from '@/lib/haptics';
+import { feelStatusChange, haptics } from '@/lib/haptics';
 import { getServerUrl } from '@/lib/serverUrl';
-import { sendTask } from '@/lib/tasks';
+import { promoteSubtask, sendTask } from '@/lib/tasks';
 
 // The rows of the dock's other panels, as Catch's move picker draws them.
 const action =
   'h-12 justify-start gap-2.5 rounded-[calc(var(--dock-radius)-0.25rem)] bg-foreground/[0.04] px-4 text-foreground/80 hover:bg-foreground/[0.07] hover:text-foreground [&_svg]:size-4';
 
 /**
- * Link another task or GitHub, close or reopen the task, and copy its link. Content only:
- * whatever hosts it closes it from `onDone` and returns focus to what opened it.
+ * Link another task or GitHub, move it under another task or out of its parent, close or
+ * reopen it, and copy its link. Content only: whatever hosts it closes it from `onDone` and
+ * returns focus to what opened it.
  */
 export function TaskActions({
   task,
@@ -24,6 +33,7 @@ export function TaskActions({
   onDone,
   onLink,
   onLinkGithub,
+  onMoveUnder,
 }: {
   task: Task;
   statuses: Status[];
@@ -31,6 +41,8 @@ export function TaskActions({
   onLink?: () => void;
   /** Given while the project has anything on GitHub to link to. */
   onLinkGithub?: () => void;
+  /** Given while some task of its project can take it as a subtask. */
+  onMoveUnder?: () => void;
 }) {
   const [link, setLink] = useState<string | null>(null);
   const linkRef = useRef<HTMLInputElement>(null);
@@ -63,6 +75,30 @@ export function TaskActions({
           <Button variant="ghost" className={action} onClick={onLinkGithub}>
             <GitPullRequest />
             Link to GitHub
+          </Button>
+        )}
+        {task.parentId !== null && (
+          <Button
+            variant="ghost"
+            className={action}
+            onClick={() => {
+              try {
+                promoteSubtask(task.id);
+                haptics.success();
+              } catch {
+                toast.error('The subtask could not be promoted. Try again.');
+              }
+              onDone();
+            }}
+          >
+            <CornerLeftUp />
+            Promote to task
+          </Button>
+        )}
+        {onMoveUnder && (
+          <Button variant="ghost" className={action} onClick={onMoveUnder}>
+            <CornerDownRight />
+            {task.parentId === null ? 'Make subtask of…' : 'Move to another parent…'}
           </Button>
         )}
         {target && (
