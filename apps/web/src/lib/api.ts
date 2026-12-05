@@ -19,6 +19,7 @@ import type {
   TxidResponse,
   UpdateComment,
   UpdateGithubConnection,
+  UpdateMcpToken,
   UpdateProject,
   UpdateStatus,
   UpdateTag,
@@ -36,6 +37,7 @@ import {
   githubReleasesResponseSchema,
   githubReleaseWriteSchema,
   type linkGithubRequestSchema,
+  mcpTokenSchema,
   mcpTokensResponseSchema,
   oauthCallbackSchema,
   oauthConsentSchema,
@@ -149,6 +151,12 @@ export const api = {
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(20_000),
     }).then(createMcpTokenResponseSchema.parse),
+  renameMcpToken: (id: string, body: UpdateMcpToken) =>
+    request<unknown>(`/mcp-tokens/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    }).then(mcpTokenSchema.parse),
   revokeMcpToken: (id: string) =>
     apiResponse(`/mcp-tokens/${id}`, {
       method: 'DELETE',

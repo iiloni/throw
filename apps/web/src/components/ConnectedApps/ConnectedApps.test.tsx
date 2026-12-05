@@ -33,9 +33,10 @@ function show(workspaces = [{ id: workspaceId, name: 'Studio' }]) {
   return render(
     <McpSettingsContext
       value={{
-        state: { status: 'ready', inventory: { tokens: [], workspaces } },
+        state: { status: 'ready', inventory: { tokens: [], workspaces, canRename: true } },
         retry: vi.fn(),
         added: vi.fn(),
+        renamed: vi.fn(),
         removed: vi.fn(),
       }}
     >

@@ -1,20 +1,32 @@
-import { createMcpTokenSchema, type McpToken, type McpTokensResponse } from '@throw/shared';
+import {
+  createMcpTokenSchema,
+  type McpToken,
+  type McpTokensResponse,
+  updateMcpTokenSchema,
+} from '@throw/shared';
 import { Copy, KeyRound, Plus } from 'lucide-react';
 import { type FormEvent, useCallback, useContext, useId, useRef, useState } from 'react';
 import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurface';
 import { SettingsRow, SettingsSection } from '@/components/SettingsSection/SettingsSection';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { api } from '@/lib/api';
+import { ApiError, api } from '@/lib/api';
 import { McpSettingsContext } from '@/lib/mcpSettings';
 import { getServerUrl } from '@/lib/serverUrl';
 
 export function McpTokens() {
   const settings = useContext(McpSettingsContext);
   if (!settings) return null;
-  const { state, retry, added, removed } = settings;
+  const { state, retry, added, renamed, removed } = settings;
   if (state.status === 'ready')
-    return <TokenList inventory={state.inventory} onCreate={added} onRevoke={removed} />;
+    return (
+      <TokenList
+        inventory={state.inventory}
+        onCreate={added}
+        onRename={renamed}
+        onRevoke={removed}
+      />
+    );
   return (
     <SettingsSection title="MCP tokens">
       {state.status === 'loading' ? (
@@ -40,13 +52,16 @@ export function McpTokens() {
 function TokenList({
   inventory,
   onCreate,
+  onRename,
   onRevoke,
 }: {
   inventory: McpTokensResponse;
   onCreate: (token: McpToken) => void;
+  onRename: (token: McpToken) => void;
   onRevoke: (id: string) => void;
 }) {
   const [creating, setCreating] = useState(false);
+  const [renaming, setRenaming] = useState<McpToken | null>(null);
   const [revoking, setRevoking] = useState<McpToken | null>(null);
   const endpoint = `${getServerUrl()}/api/mcp`;
   const workspaceNames = new Map(inventory.workspaces.map(({ id, name }) => [id, name]));
@@ -64,6 +79,17 @@ function TokenList({
             label={<span className="break-all">{token.name}</span>}
             description={workspaceNames.get(token.workspaceId) ?? 'Workspace access ended'}
           >
+            {inventory.canRename && (
+              <Button
+                type="button"
+                variant="ghost"
+                className="min-h-11 shrink-0"
+                aria-label={`Rename ${token.name}`}
+                onClick={() => setRenaming(token)}
+              >
+                Rename
+              </Button>
+            )}
             <Button
               type="button"
               variant="ghost"
@@ -102,6 +128,14 @@ function TokenList({
           workspaces={inventory.workspaces}
           onCreate={onCreate}
           onClose={() => setCreating(false)}
+        />
+      )}
+      {renaming && (
+        <RenameToken
+          token={renaming}
+          onRename={onRename}
+          onRevoked={onRevoke}
+          onClose={() => setRenaming(null)}
         />
       )}
       {revoking && (
@@ -247,6 +281,113 @@ function CreateToken({
           </div>
         </form>
       )}
+    </ManagementSurface>
+  );
+}
+
+function RenameToken({
+  token,
+  onRename,
+  onRevoked,
+  onClose,
+}: {
+  token: McpToken;
+  onRename: (token: McpToken) => void;
+  /** The token was revoked elsewhere, so the list drops it. */
+  onRevoked: (id: string) => void;
+  onClose: () => void;
+}) {
+  const [name, setName] = useState(token.name);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [revoked, setRevoked] = useState(false);
+  const nameId = useId();
+  const errorId = useId();
+  const nameField = useRef<HTMLInputElement>(null);
+  const selected = useRef(false);
+  const close = () => {
+    if (!busy) onClose();
+  };
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || revoked) return;
+    const body = updateMcpTokenSchema.safeParse({ name });
+    if (!body.success) {
+      setError('Enter a name of up to 80 characters.');
+      return;
+    }
+    if (body.data.name === token.name) {
+      onClose();
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      onRename(await api.renameMcpToken(token.id, body.data));
+      onClose();
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 404) {
+        onRevoked(token.id);
+        setRevoked(true);
+        setError('This token has been revoked.');
+      } else {
+        setError('Could not rename the token. Check your connection and try again.');
+      }
+      setBusy(false);
+    }
+  }
+
+  return (
+    <ManagementSurface
+      open
+      title="Rename MCP token"
+      onClose={close}
+      initialFocusRef={nameField}
+      fit
+    >
+      <form onSubmit={submit} className="flex flex-col gap-4 px-4 pb-4">
+        <label htmlFor={nameId} className="flex flex-col gap-2 text-sm font-medium">
+          Token name
+          <Input
+            id={nameId}
+            ref={nameField}
+            value={name}
+            onChange={(event) => {
+              setName(event.target.value);
+              setError('');
+            }}
+            // The whole name is selected on arrival, so typing replaces it.
+            onFocus={(event) => {
+              if (selected.current) return;
+              selected.current = true;
+              event.currentTarget.select();
+            }}
+            autoComplete="off"
+            maxLength={80}
+            required
+            disabled={busy || revoked}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? errorId : undefined}
+          />
+        </label>
+        <p className="break-words text-muted-foreground text-sm">
+          Clients keep their access. Their changes from now on show the new name.
+        </p>
+        {error && (
+          <p id={errorId} role="alert" className="text-destructive text-sm">
+            {error}
+          </p>
+        )}
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button type="button" variant="secondary" disabled={busy} onClick={close}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={busy || revoked || !name.trim()}>
+            {busy ? 'Renaming…' : 'Rename token'}
+          </Button>
+        </div>
+      </form>
     </ManagementSurface>
   );
 }
