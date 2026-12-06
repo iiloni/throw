@@ -182,11 +182,11 @@ const dockButton = (content: ReactNode) => (
   </span>
 );
 
-/** The phone's drawer under a task: its thick glass sheet, the dock's controls and a button. */
+/** The phone's drawer under a task: its glass sheet, the dock's controls and a button. */
 function DockSample() {
   return (
     <div className="absolute inset-x-0 bottom-0 mx-auto max-w-md">
-      <div className="glass-thick relative rounded-t-[1.75rem] px-3 pt-3 pb-[calc(var(--safe-bottom)+0.5rem)] shadow-[0_-8px_24px_-12px_oklch(0_0_0/0.25)]">
+      <div className="glass-drawer relative rounded-t-[1.75rem] px-3 pt-3 pb-[calc(var(--safe-bottom)+0.5rem)] shadow-[0_-8px_24px_-12px_oklch(0_0_0/0.25)]">
         <div className="flex h-[var(--dock-height)] items-center gap-2 pl-2">
           <span className="flex-1 truncate font-bold font-display text-xl tracking-[-0.01em]">
             Aa Bb

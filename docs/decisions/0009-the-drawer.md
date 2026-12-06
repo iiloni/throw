@@ -99,8 +99,10 @@ pickers as pages under the dock, as an open task's do, and the card rides above 
 card is the drawer's: it draws it, dims the board behind it, and closes it on Back, Escape
 or a tap outside. It is not a second sheet; nothing else floats above the drawer.
 
-**One material.** The drawer is `glass-thick` at every height and for every content. The
-closed sheet's opaque background goes.
+**One material.** The drawer is one glass at every height and for every content
+(`glass-drawer`): Catch's light dock glass at rest, thickening as it rises over the board so a
+page's text stays crisp while the board still shows through, frosted. The floating move target
+and the compact board's dock are Catch's dock glass. The closed sheet's opaque background goes.
 
 **Desktop has no drawer.** At 768 CSS pixels and wider, the rail, the backlog and closed
 rails and the split task pane stay as they are. Board settings opens as a panel from the
