@@ -95,6 +95,12 @@ export default defineConfig(({ command }) => ({
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },
   optimizeDeps: {
+    // Scan the source on every start. The cache outlives the container in its volume, and
+    // Vite trusts it while the lockfile is unchanged, so a branch that newly imports an
+    // installed package is only caught as pages load: Vite then rebuilds the dependencies,
+    // fails their pending requests (504 Outdated Optimize Dep) and reloads every page, and
+    // one that misses the reload stays blank. A fresh scan finds them before any page does.
+    force: true,
     // Its SQLite worker is a file next to it, found through `import.meta.url`; pre-bundling
     // would move the module away from it.
     exclude: ['@tanstack/browser-db-sqlite-persistence'],
