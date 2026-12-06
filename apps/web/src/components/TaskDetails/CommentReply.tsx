@@ -6,9 +6,6 @@ import { useMentionNames } from '@/lib/mentionables';
 import { curves, springs } from '@/lib/motion';
 import { speaker } from './timelineParts';
 
-/** How long a comment jumped to stays lit before it fades back: about a reading glance. */
-const FLASH_MS = 1200;
-
 /**
  * Brings the comment `id` into view in the list `from` sits in (a task may draw its comments
  * twice, in its card and its activity pane), focuses it and lights its card briefly.
@@ -28,7 +25,10 @@ export function jumpToComment(from: HTMLElement, id: string, reducedMotion: bool
         { backgroundColor: lit, offset: 0.35 },
         { backgroundColor: rest, offset: 1 },
       ],
-      { duration: FLASH_MS, easing: `cubic-bezier(${curves.enter.ease.join(',')})` },
+      {
+        duration: curves.flash.duration * 1000,
+        easing: `cubic-bezier(${curves.flash.ease.join(',')})`,
+      },
     );
   }
   return true;

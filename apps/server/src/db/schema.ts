@@ -148,9 +148,8 @@ export const workspaces = pgTable('workspaces', {
   updatedAt: updatedAt(),
 });
 
-/** Workspace-scoped credentials used only by the external MCP endpoint. */
 /**
- * An agent someone connects to a workspace through MCP (docs/data-model.md, "Agents"). Its
+ * An agent someone connects to a workspace through MCP (docs/data-model.md, "Agent"). Its
  * tokens come and go as it reconnects, while comments mention the agent itself. A new token
  * joins its owner's agent of the same name in the workspace, or starts one.
  */
@@ -170,6 +169,7 @@ export const agents = pgTable(
   (table) => [uniqueIndex().on(table.workspaceId, table.userId, table.name)],
 );
 
+/** Workspace-scoped credentials used only by the external MCP endpoint. */
 export const mcpTokens = pgTable(
   'mcp_tokens',
   {

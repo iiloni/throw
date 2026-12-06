@@ -1,19 +1,10 @@
-import { type MentionTarget, parseMentionHref } from '@throw/shared';
+import { parseMentionHref } from '@throw/shared';
 import type { Node } from 'prosemirror-model';
 import { Plugin, PluginKey } from 'prosemirror-state';
 import { Decoration, DecorationSet } from 'prosemirror-view';
-import { isSelf } from '@/lib/mentionSuggestions';
+import { mentionAttributes } from './mentionAttributes';
 
 const key = new PluginKey<DecorationSet>('mentions');
-
-/** The attributes a mention is drawn with, here and in the preview. */
-export function mentionAttributes(target: MentionTarget) {
-  return {
-    class: 'mention',
-    'data-mention': target.kind,
-    ...(isSelf(target) ? { 'data-self': '' } : {}),
-  };
-}
 
 // BlockNote's own test of a link address (not exported), which a mention's fails.
 const ALLOWED =

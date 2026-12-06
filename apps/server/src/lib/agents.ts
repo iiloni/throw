@@ -1,4 +1,4 @@
-import { and, eq, ne } from 'drizzle-orm';
+import { and, eq, ne, sql } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import type { Transaction } from '../db/client';
 import { agents, mcpTokens } from '../db/schema';
@@ -6,25 +6,23 @@ import { agents, mcpTokens } from '../db/schema';
 /**
  * The agent a new token connects as (docs/data-model.md, "Agent"): its owner's agent of that
  * name in the workspace, or a new one. Run in the transaction that inserts the token.
+ *
+ * The upsert locks the agent it returns until that transaction ends, so a rename of the
+ * agent's only other token (`renameTokenAgent`) either waits and then sees this token, or
+ * renames the agent first and this inserts a new one under the name.
  */
 export async function agentFor(
   tx: Transaction,
-  owner: { userId: string; workspaceId: string; name: string },
+  { userId, workspaceId, name }: { userId: string; workspaceId: string; name: string },
 ) {
-  await tx
-    .insert(agents)
-    .values({ id: uuidv7(), ...owner })
-    .onConflictDoNothing({ target: [agents.workspaceId, agents.userId, agents.name] });
   const [agent] = await tx
-    .select({ id: agents.id })
-    .from(agents)
-    .where(
-      and(
-        eq(agents.workspaceId, owner.workspaceId),
-        eq(agents.userId, owner.userId),
-        eq(agents.name, owner.name),
-      ),
-    );
+    .insert(agents)
+    .values({ id: uuidv7(), userId, workspaceId, name })
+    .onConflictDoUpdate({
+      target: [agents.workspaceId, agents.userId, agents.name],
+      set: { name: sql`excluded.name` },
+    })
+    .returning({ id: agents.id });
   return agent!.id;
 }
 
@@ -68,7 +66,9 @@ export async function renameTokenAgent(
     await tx.update(agents).set({ name }).where(eq(agents.id, token.agentId));
     return token.agentId;
   }
-  const agentId = taken?.id ?? (await agentFor(tx, { ...token, name }));
+  const agentId =
+    taken?.id ??
+    (await agentFor(tx, { userId: token.userId, workspaceId: token.workspaceId, name }));
   await tx.update(mcpTokens).set({ agentId }).where(eq(mcpTokens.id, token.id));
   return agentId;
 }

@@ -105,10 +105,22 @@ test('a person replies to an agent and mentions it, and the agent reads both', a
   const questionItem = page.locator(`[id="history-${asked.commentId}"]`).first();
   const question = questionItem.getByRole('article');
   await expect(question).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  const composer = page.getByRole('region', { name: 'Comment editor' });
+
+  // A reply left with nothing written does not outlive its composer: a later comment
+  // starts plain.
   await question.hover();
   await question.getByRole('button', { name: 'Reply' }).click();
+  await expect(composer).toContainText('Replying to Throw Orchestrator');
+  await page.reload();
+  await expect(question).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  await page.getByRole('button', { name: 'Write a comment…' }).first().click();
+  await expect(composer.locator('[contenteditable="true"]')).toBeFocused();
+  await expect(composer).not.toContainText('Replying to');
+  await composer.getByRole('button', { name: 'Cancel' }).click();
 
-  const composer = page.getByRole('region', { name: 'Comment editor' });
+  await question.hover();
+  await question.getByRole('button', { name: 'Reply' }).click();
   await expect(composer).toContainText(
     'Replying to Throw Orchestrator · Should the outbox retry forever?',
   );

@@ -5,7 +5,7 @@ import { useTaskReferences } from '@/components/TaskReferences/TaskReferences';
 import { splitTaskReferences } from '@/lib/taskReferences';
 import { cn } from '@/lib/utils';
 import { codeLanguageIconProps, codeLanguageName } from './codeLanguages';
-import { mentionAttributes } from './mentionPlugin';
+import { mentionAttributes } from './mentionAttributes';
 
 type Json = Record<string, unknown>;
 const object = (value: unknown): value is Json => value !== null && typeof value === 'object';

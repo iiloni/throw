@@ -49,7 +49,14 @@ export function createComment(
         )
         .for('key share');
       if (target && target.taskId !== body.taskId) return 'reply-elsewhere';
-      if (!target && strictReply) return 'reply-not-found';
+      if (!target && strictReply) {
+        // A retry of a reply that was written, whose target has gone since, is a replay.
+        const [written] = await tx
+          .select({ taskId: comments.taskId })
+          .from(comments)
+          .where(eq(comments.id, body.id));
+        return written?.taskId === body.taskId ? 'replayed' : 'reply-not-found';
+      }
       reply = target ? replyToId : null;
     }
     // Concurrent retries can both hold key-share on the task. The comment's id

@@ -301,6 +301,16 @@ describe.skipIf(!testPostgres)(
         addCommentTool(token, { task: taskId, body: 'Nope', replyToId: uuidv7() }),
       ).rejects.toBeInstanceOf(ToolError);
 
+      // A retried reply whose comment was deleted after it was written is a replay.
+      const doomed = uuidv7();
+      await ok(await comment('Soon gone', undefined, taskId, doomed), 201);
+      const operationId = uuidv7();
+      const sent = { task: taskId, body: 'Answer', replyToId: doomed, operationId };
+      const first = await addCommentTool(token, sent);
+      await ok(await request(`comments/${doomed}`, 'DELETE'));
+      expect(await addCommentTool(token, sent)).toEqual(first);
+      await ok(await request(`comments/${first.commentId}`, 'DELETE'));
+
       // The owner asks the agent something, picking it from the app's list.
       await ok(
         await comment(
@@ -454,6 +464,17 @@ describe.skipIf(!testPostgres)(
       await rename('Shipper', 'Pair');
       expect(await agentId('Pair')).toBe(pair);
       expect(await agentRow(builder)).toBe('Shipper');
+
+      // A shared token renamed over and over keeps finding or making agents of its own ids.
+      for (const [from, to] of [
+        ['Pair', 'Pair desktop'],
+        ['Pair desktop', 'Pair'],
+        ['Pair', 'Pair again'],
+      ] as const)
+        await rename(from, to);
+      const again = await agentId('Pair again');
+      expect(again).not.toBe(tokens.get('Pair again'));
+      expect(await agentRow(again)).toBe('Pair again');
     });
   },
 );

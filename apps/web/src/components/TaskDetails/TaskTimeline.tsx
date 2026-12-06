@@ -17,7 +17,12 @@ import { useTabSwipe } from '@/components/SegmentedTabs/useTabSwipe';
 import { Button } from '@/components/ui/button';
 import { ScrollArea, ScrollAreaViewport, ScrollBar } from '@/components/ui/scroll-area';
 import { signedInUserId, useTaskCommentReactions, useTaskTimeline } from '@/lib/collections';
-import { storeCommentReply, useCommentReply, useHasCommentDraft } from '@/lib/commentDrafts';
+import {
+  readCommentDraft,
+  storeCommentReply,
+  useCommentReply,
+  useHasCommentDraft,
+} from '@/lib/commentDrafts';
 import { addComment } from '@/lib/comments';
 import { commentsSeenKey, useMarkCommentsSeen } from '@/lib/commentsSeen';
 import { useCommentReactionsSupport, useCommentRepliesSupport } from '@/lib/compatibility';
@@ -261,6 +266,17 @@ export function TaskTimeline({
   const setComposingFor = composer ? composer.set : setOwnComposingFor;
   const composing = composingFor === task.id;
   const hasDraft = useHasCommentDraft(task.id);
+  // A reply is kept only beside a draft or an open composer: one closed empty, however it
+  // closed (a task switch, the pane, a reload), lets its target go, so a later comment does
+  // not quietly start as that reply.
+  useEffect(() => {
+    const id = task.id;
+    const letGo = () => {
+      if (!readCommentDraft(id)) storeCommentReply(id, null);
+    };
+    if (!composing) return letGo();
+    return letGo;
+  }, [composing, task.id]);
   const [stored, setTab] = usePersistentState('throw-task-timeline-tab', tabSchema, 'comments');
   const [lastBase, setLastBase] = useState<'comments' | 'history'>(
     stored === 'history' ? 'history' : 'comments',
