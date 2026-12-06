@@ -643,9 +643,12 @@ ids. Do not add a dependency on Catch's repository; the two release independentl
   insets and keyboard animations on Android;
   Capacitor SystemBars inset handling is disabled to avoid competing owners. Android Back
   dismisses open sheets through `lib/backButton.ts` before navigating history.
-- Android WebView can drop the page's tiles while the app is in the background and then show
-  only its background on return until the first touch. `MainActivity` asks for a fresh frame on
-  every warm resume (`ResumeRepaint.java`); keep that in place when changing its lifecycle.
+- Android WebView can lose the page's frame while its window comes back from the background and
+  then show only its background until something in the page changes, such as a touch.
+  Invalidating the view does not help: Chromium draws only what is damaged. `ResumeRepaint.java`
+  pauses the WebView while its window is hidden and resumes it once the window has drawn, which
+  redraws the whole page, and `lib/resumeRepaint.ts` keeps frames coming for a second after.
+  Nothing else should call the WebView's `onPause` or `onResume`.
 - On a phone every sheet is the drawer (ADR 0009): one shell-owned glass surface whose
   collapsed header is the dock. Show content in it rather than adding a sheet, overlay or
   `BottomSheet`. Desktop has no drawer: use the rail, a panel sized to the window or a
