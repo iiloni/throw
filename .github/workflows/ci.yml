@@ -146,11 +146,11 @@ jobs:
     needs: reuse
     if: needs.reuse.outputs.run_checks == 'true' && needs.reuse.outputs.run_e2e == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy: &e2e-shards
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     env:
       PROJECT: desktop
     steps: &e2e-steps
@@ -213,7 +213,7 @@ jobs:
     needs: reuse
     if: needs.reuse.outputs.run_checks == 'true' && needs.reuse.outputs.run_e2e == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy: *e2e-shards
     env:
       PROJECT: android

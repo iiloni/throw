@@ -5,7 +5,7 @@ validation. Every PR update targeting `main` runs lint, type checks, unit tests 
 The `run e2e` label requests the full suite on a draft without merge approval. The
 `merge on pass` label means functionality and design are approved and the agent may
 merge once all required checks pass. Either label requests the Docker-backed test suite with
-two desktop shards, two mobile shards, the API tests and the unit tests run beside a real
+three desktop shards, three mobile shards, the API tests and the unit tests run beside a real
 Postgres. Each shard gets its own stack and one Playwright worker. The API and container unit
 tests run once on the first mobile shard. Playwright logs each test's result and duration.
 Mobile E2E emulates Android in Chromium.
