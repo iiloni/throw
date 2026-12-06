@@ -402,6 +402,6 @@ test.describe('the board beside a task on a narrow desktop', () => {
     await expect(card(page, 'Pick apples')).toBeInViewport();
     await page.getByRole('button', { name: 'Back to the board', exact: true }).click();
     await expect(compactBoard(page)).toHaveCount(0);
-    await expect(page.getByRole('region', { name: 'Doing', exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Active', exact: true })).toBeVisible();
   });
 });

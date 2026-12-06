@@ -412,7 +412,7 @@ motion.
   into one from the keyboard, or opening one of its tasks, opens it.
 - A right click on a desktop column's header or strip opens its menu (2026-11-26): add a task
   to it, fold or open it, fold the other columns, open them all, and edit its status in the
-  project's status settings. The cross-project board's lanes span projects, so their menu
+  project's status settings. The cross-project board's columns span projects, so their menu
   only folds. A right click on a card still selects it.
 - A phone shows one column at a time and shares the project's folded columns: the pager skips
   them, so a column rarely visited costs no swipe. The current column folds from a control
@@ -716,38 +716,44 @@ A board over every project in the workspace **(assumed scope)**, at `/w/:workspa
 It uses the project board's cards, drag, selection, keyboard carry and task
 view, so it reads and moves the same way.
 
-- **Mirrored lanes (2026-12-06).** Its columns mirror the statuses of the projects it shows: a
-  status of the same name in the same category is one column, a lane, across every project that
-  has it, so projects that share a workflow (such as Ideas → Next → Implementation → Review →
-  Merging → Done) read as one board of that workflow. Names match ignoring case, spacing and
-  Unicode forms; the lane takes the first shown project's spelling and color. Lanes run in the
-  order work moves (backlog, active, done, cancelled), and within a category the projects' own
-  orders are merged in project order: a status only some projects have stands after the one it
-  follows in theirs (before the one it leads to, if it leads), so a diverging workflow adds its
-  own lanes in place rather than scattering them. Done shows every closed task (no time window).
+- **Mirrored lanes (2026-12-06).** Columns run in the order work moves (backlog, active, done,
+  cancelled), and each category mirrors the statuses of the projects the board shows where they
+  match. When every shown project with statuses in a category has the same ones there, by name,
+  each is one column, a lane, across the projects, so projects that share a workflow (such as
+  Ideas → Next → Implementation → Review → Merging → Done) read as one board of that workflow.
+  Names match ignoring case, spacing and Unicode forms; a lane takes the first shown project's
+  spelling, color and order. Where the shown projects' statuses in a category differ (one has a
+  status another lacks, or names it otherwise), that category is one column of all their
+  statuses there, named for the category, whose cards name their own status. So a project with
+  a simpler workflow among others turns the categories where it differs into single columns, and
+  choosing projects that share a workflow mirrors it again. Done shows every closed task (no
+  time window).
 - **Projects (2026-12-06).** The board shows every project, or any set of them chosen from its
   filters' Projects section, which mirrors only theirs. The choice is kept on the device per
   workspace, so leaving the board or reloading it keeps it; closing the search keeps it too, and
   Clear all or each project's chip lets it go. A chosen project that is gone, or not synced yet,
   is left out until it returns; with none of them left the board shows every project.
-- Lanes fold as a project board's active columns do (2026-11-22), on a desktop as strips and on
-  a phone as handles on the flow track the pager skips, remembered on the device by lane, so a
-  folded Review stays folded in every workspace and under any filter. A lane never folded or
-  opened follows what its category was set to before lanes; cancelled lanes start folded.
+- Columns fold as a project board's active columns do (2026-11-22), on a desktop as strips and
+  on a phone as handles on the flow track the pager skips, remembered on the device by lane or
+  category, so a folded Review stays folded in every workspace and under any filter. A column
+  never folded or opened follows what its category was set to before lanes; cancelled columns
+  start folded.
 - Cards are colored by project, because tag colors mean different things in each project.
   For the same reason their tag badges are neutral (2026-11-19).
-  Each card names its own project's identifier; its lane names its status.
+  Each card names its own project's identifier, and its status where its column is a whole
+  category's; a lane names it otherwise.
 - Columns are banded vertically by priority rank. A band is labelled with the rank's name
   when every project names it the same, and with the default name otherwise. On wide
   displays a column lays its cards out as a masonry grid within each band. Within a band,
   cards keep their project's order; cards of different projects interleave in no promised
   order.
-- A card dropped on a lane goes to its own project's status of that name. While a single card
-  is held over a lane, the lane shows that status as its dropzone, or, where the card's project
-  has no status of that name, says so and where the card would go instead: its project's default
-  status in the lane's category, or nowhere when it is in that category already. A selection
-  moves the same way, each card on its own. A folded lane stays a strip under a held card and
-  takes it the same way. A selection spanning projects can change priority, size and the trash
+- A card dropped on a lane goes to its own project's status of that name; while a single card
+  is held over a lane, the lane shows that status as its dropzone. Over a whole category's column
+  it shows the card's own project's statuses in the category to choose from, and a card dropped
+  on the column itself goes to its project's default status there, or stays where it is if it is
+  in that category already. A project with no status in a lane's name (one with no statuses in
+  that category) leaves its cards where they are. A selection moves the same way, each card on
+  its own. A folded column stays a strip under a held card and takes it the same way. A selection spanning projects can change priority, size and the trash
   together, but not tags.
 - Moving a card here changes its status only. Priority and order belong to the project
   board, where cards can be placed between others; keyboard carry still moves a card between
@@ -757,10 +763,10 @@ view, so it reads and moves the same way.
   with the task's own project's statuses, tags and subtasks.
 - New work is captured through the palette, which asks which project it belongs to. With one
   project chosen, the search's Ctrl/⌘Enter captures into it.
-- On a phone the board pages through its lanes as the project board pages through statuses,
-  opening on the first active lane. The move drawer offers the held cards' project statuses
-  when they share one project, and their projects' lanes when they do not. Beside a task on a
-  narrow desktop or an unfolded foldable, the compact board pages through the same lanes.
+- On a phone the board pages through its columns as the project board pages through statuses,
+  opening on the first active one. The move drawer offers the held cards' project statuses
+  when they share one project, and their projects' columns when they do not. Beside a task on a
+  narrow desktop or an unfolded foldable, the compact board pages through the same columns.
 
 ## The dependency graph
 

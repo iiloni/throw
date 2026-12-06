@@ -538,8 +538,9 @@ test.describe('desktop', () => {
     await expect
       .poll(() => cardIds(page, 'Doing'))
       .toEqual([board.ids['Water tomatoes'], board.ids['Prune roses']]);
-    // Only Garden's statuses are mirrored: Kitchen's Tasting lane goes with Kitchen.
+    // Garden alone mirrors its own statuses: Kitchen's Tasting goes with Kitchen.
     await expect(page.getByRole('region', { name: 'Tasting', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Active', exact: true })).toHaveCount(0);
     await expect(chips(page).getByRole('button', { name: 'Remove Garden filter' })).toBeVisible();
     await section(page, 'Size');
     await filters(page)
@@ -548,11 +549,12 @@ test.describe('desktop', () => {
     await expect(
       page.getByRole('region', { name: 'Doing', exact: true }).getByRole('article'),
     ).toHaveCount(2);
+    // Both projects again: their active statuses differ, so they share one Active column.
     await chips(page).getByRole('button', { name: 'Remove Garden filter' }).click();
     await expect(
-      page.getByRole('region', { name: 'Doing', exact: true }).getByRole('article'),
-    ).toHaveCount(4);
-    await expect(page.getByRole('region', { name: 'Tasting', exact: true })).toBeVisible();
+      page.getByRole('region', { name: 'Active', exact: true }).getByRole('article'),
+    ).toHaveCount(5);
+    await expect(page.getByRole('region', { name: 'Doing', exact: true })).toHaveCount(0);
     // With no project chosen, Ctrl/⌘Enter hands the words to the capture window.
     await field(page).fill('Capture from the bar');
     await field(page).press('ControlOrMeta+Enter');
@@ -587,9 +589,9 @@ test.describe('desktop', () => {
       'true',
     );
     await expect(chips(page).getByRole('button', { name: 'Remove Kitchen filter' })).toBeVisible();
-    await expect(page.getByRole('region', { name: 'Tasting', exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Active', exact: true })).toBeVisible();
     await page.reload();
-    await expect(page.getByRole('region', { name: 'Doing', exact: true })).toBeVisible({
+    await expect(page.getByRole('region', { name: 'Active', exact: true })).toBeVisible({
       timeout: 30_000,
     });
     await openBar(page);
@@ -792,14 +794,14 @@ test.describe('desktop', () => {
     await filters(page)
       .getByRole('button', { name: /^Blocked,/ })
       .click();
-    await expect.poll(() => cardIds(page, 'Doing')).toEqual([board.ids['Water tomatoes']]);
+    await expect.poll(() => cardIds(page, 'Active')).toEqual([board.ids['Water tomatoes']]);
     await filters(page)
       .getByRole('button', { name: /^Blocked,/ })
       .click();
     await filters(page)
       .getByRole('button', { name: /^Blocking,/ })
       .click();
-    await expect.poll(() => cardIds(page, 'Doing')).toEqual([board.ids['Bake bread']]);
+    await expect.poll(() => cardIds(page, 'Active')).toEqual([board.ids['Bake bread']]);
     // Scoped to Garden, the blocker in Kitchen is out of sight.
     await section(page, 'Projects');
     await filters(page)

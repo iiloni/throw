@@ -4,14 +4,9 @@ import type { ReactNode } from 'react';
 import { ScrollBox } from '@/components/ui/scroll-area';
 import { feelStatusChange } from '@/lib/haptics';
 import { StatusGlyph } from './glyphs';
-import { CATEGORIES, type Category, type Project } from './model';
+import { CATEGORIES, CATEGORY_NAMES, type Project } from './model';
 
-export const CATEGORY_NAMES: Record<Category, string> = {
-  backlog: 'Backlog',
-  active: 'Active',
-  done: 'Done',
-  cancelled: 'Cancelled',
-};
+export { CATEGORY_NAMES };
 
 /** A menu of the project's statuses, grouped by category. */
 export function StatusMenu({

@@ -119,16 +119,16 @@ test.describe('desktop context menus', () => {
     });
   });
 
-  test('lanes on the workspace board only fold', async ({ page }) => {
+  test('columns on the workspace board only fold', async ({ page }) => {
     await workspaceFixture(page);
-    await page.getByRole('button', { name: 'Collapse Doing column', exact: true }).click({
+    await page.getByRole('button', { name: 'Collapse Active column', exact: true }).click({
       button: 'right',
     });
     await expect(item(page, 'Collapse column')).toBeVisible();
     await expect(item(page, 'Add task')).toHaveCount(0);
     await expect(item(page, 'Edit status…')).toHaveCount(0);
     await item(page, 'Collapse column').click();
-    await expect(page.getByRole('button', { name: 'Expand Doing column' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Expand Active column' })).toBeVisible();
   });
 
   test('a right click on a card still selects it rather than opening a menu', async ({ page }) => {

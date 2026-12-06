@@ -21,6 +21,13 @@ import type { BoardReleases } from '@/lib/githubReleases';
 export type Category = 'backlog' | 'active' | 'done' | 'cancelled';
 export const CATEGORIES: Category[] = ['backlog', 'active', 'done', 'cancelled'];
 
+export const CATEGORY_NAMES: Record<Category, string> = {
+  backlog: 'Backlog',
+  active: 'Active',
+  done: 'Done',
+  cancelled: 'Cancelled',
+};
+
 export type Status = {
   id: string;
   name: string;
@@ -143,10 +150,13 @@ export function columnCategory(id: string): Category | null {
   return targetCategory(id) ?? targetLane(id)?.category ?? null;
 }
 
-/** A lane as a column: named and colored as the first shown project to have it names it. */
+/**
+ * A workspace board column: a lane, named and colored as the first shown project to have it
+ * names it, or a whole category where the shown projects' statuses there differ.
+ */
 export type Lane = Status & {
-  id: LaneTarget;
-  /** Its statuses in the shown projects, one per project that has it. */
+  id: LaneTarget | CategoryTarget;
+  /** Its statuses in the shown projects: one per project that has a lane, all of a category's. */
   statusIds: string[];
   /** The shown projects that have it, in board order. */
   projectIds: string[];
@@ -166,12 +176,12 @@ export function shownMembers(project: Project, projectIds: readonly string[]): P
 const lanesByProject = new WeakMap<Project, Map<string, Lane[]>>();
 
 /**
- * The shown projects' statuses mirrored into one set of columns: a lane for each name a status
- * has within its category, in the order work moves (backlog, active, done, cancelled). Within
- * a category the projects' own orders are merged, in project order: each project's statuses keep
- * their order, and a status only some projects have stands after the one it follows in theirs
- * (or before the one it leads to, or at the category's end). So projects that share a workflow
- * show it as one board, and a project with lanes of its own adds them in place.
+ * The shown projects' statuses as one set of columns, in the order work moves (backlog,
+ * active, done, cancelled). Where every shown project with statuses in a category has the same
+ * ones there, by name, the category shows them mirrored: a lane for each name, in the
+ * projects' order merged. Where they differ, the category is one column of all its statuses,
+ * whose cards name their own status. So projects that share a workflow show it as one board,
+ * and ones that do not still line up by category.
  */
 export function workspaceLanes(project: Project, projectIds: readonly string[] = []): Lane[] {
   let cache = lanesByProject.get(project);
@@ -185,46 +195,69 @@ export function workspaceLanes(project: Project, projectIds: readonly string[] =
   const members = shownMembers(project, projectIds);
   const lanes: Lane[] = [];
   for (const category of CATEGORIES) {
-    const order: Lane[] = [];
-    for (const member of members) {
-      const own = member.statuses.filter((status) => status.category === category);
-      let after = -1;
-      for (const [index, status] of own.entries()) {
-        const id = laneOf(status);
-        let at = order.findIndex((lane) => lane.id === id);
-        if (at < 0) {
-          // After the lane it follows in its project; leading its project's statuses, before
-          // the first of them the board has already, or else at the end.
-          const next = own
-            .slice(index + 1)
-            .map((later) => order.findIndex((lane) => lane.id === laneOf(later)))
-            .find((found) => found >= 0);
-          at = after >= 0 ? after + 1 : (next ?? order.length);
-          order.splice(at, 0, {
-            id,
-            name: status.name.trim(),
-            category,
-            color: status.color ?? null,
-            isDefault: false,
-            statusIds: [],
-            projectIds: [],
-          });
-        }
-        const lane = order[at]!;
-        lane.statusIds.push(status.id);
-        if (!lane.projectIds.includes(member.id)) lane.projectIds.push(member.id);
-        after = Math.max(after, at);
-      }
-    }
-    lanes.push(...order);
+    const order = mirrored(members, category);
+    const having = members.filter((member) =>
+      member.statuses.some((status) => status.category === category),
+    );
+    if (order.every((lane) => lane.projectIds.length === having.length)) lanes.push(...order);
+    else
+      lanes.push({
+        id: categoryTarget(category),
+        name: CATEGORY_NAMES[category],
+        category,
+        color: null,
+        isDefault: false,
+        statusIds: having.flatMap((member) =>
+          member.statuses.filter((status) => status.category === category).map((s) => s.id),
+        ),
+        projectIds: having.map((member) => member.id),
+      });
   }
   cache.set(cacheKey, lanes);
   return lanes;
 }
 
+/**
+ * A category's lanes across `members`: one per status name, with the projects' own orders
+ * merged in project order. Each project's statuses keep their order, and a status only some
+ * have stands after the one it follows in theirs (or before the one it leads to, or at the end).
+ */
+function mirrored(members: Project[], category: Category): Lane[] {
+  const order: Lane[] = [];
+  for (const member of members) {
+    const own = member.statuses.filter((status) => status.category === category);
+    let after = -1;
+    for (const [index, status] of own.entries()) {
+      const id = laneOf(status);
+      let at = order.findIndex((lane) => lane.id === id);
+      if (at < 0) {
+        const next = own
+          .slice(index + 1)
+          .map((later) => order.findIndex((lane) => lane.id === laneOf(later)))
+          .find((found) => found >= 0);
+        at = after >= 0 ? after + 1 : (next ?? order.length);
+        order.splice(at, 0, {
+          id,
+          name: status.name.trim(),
+          category,
+          color: status.color ?? null,
+          isDefault: false,
+          statusIds: [],
+          projectIds: [],
+        });
+      }
+      const lane = order[at]!;
+      lane.statusIds.push(status.id);
+      if (!lane.projectIds.includes(member.id)) lane.projectIds.push(member.id);
+      after = Math.max(after, at);
+    }
+  }
+  return order;
+}
+
 const laneByStatus = new WeakMap<Project, Map<string, LaneTarget>>();
 
-/** The lane a status of the board shows in, worked out once per board. */
+/** The lane a status of the board mirrors into, worked out once per board. */
 export function statusLane(project: Project, statusId: string): LaneTarget | null {
   let lanes = laneByStatus.get(project);
   if (!lanes) {
@@ -232,6 +265,26 @@ export function statusLane(project: Project, statusId: string): LaneTarget | nul
     laneByStatus.set(project, lanes);
   }
   return lanes.get(statusId) ?? null;
+}
+
+const columnByStatus = new WeakMap<Lane[], Map<string, Lane['id']>>();
+
+/**
+ * The column a status shows in on a workspace board scoped to `projectIds`: its lane, or its
+ * category's column. A status of a project the scope leaves out takes its lane.
+ */
+export function statusColumn(
+  project: Project,
+  projectIds: readonly string[],
+  statusId: string,
+): Lane['id'] | null {
+  const lanes = workspaceLanes(project, projectIds);
+  let columns = columnByStatus.get(lanes);
+  if (!columns) {
+    columns = new Map(lanes.flatMap((lane) => lane.statusIds.map((id) => [id, lane.id] as const)));
+    columnByStatus.set(lanes, columns);
+  }
+  return columns.get(statusId) ?? statusLane(project, statusId);
 }
 
 /**

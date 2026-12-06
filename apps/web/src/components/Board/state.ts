@@ -25,7 +25,6 @@ import {
   isCard,
   isClosed,
   type LaneTarget,
-  laneOf,
   movedElsewhere,
   moveTo,
   type Place,
@@ -36,6 +35,7 @@ import {
   resolveSend,
   sendToStatus,
   statusById,
+  statusColumn,
   statusLane,
   subtasksOf,
   type Task,
@@ -174,12 +174,13 @@ function setCollapsed(project: Project, columnId: string, value: boolean) {
 
 /**
  * The desktop column a task's card shows in, when it is one that folds: an active status's
- * column on a project board, its status's lane on the workspace board.
+ * column on a project board, its status's lane or category on the workspace board as the
+ * projects it shows (`projectIds`) mirror it.
  */
-export function foldingColumnOf(project: Project, task: Task) {
+export function foldingColumnOf(project: Project, task: Task, projectIds: readonly string[] = []) {
   const status = statusById(project, task.statusId);
   if (!status) return null;
-  if (project.members !== undefined) return laneOf(status);
+  if (project.members !== undefined) return statusColumn(project, projectIds, status.id);
   return status.category === 'active' ? status.id : null;
 }
 
@@ -194,7 +195,7 @@ function expandColumnOf(state: BoardState, taskId: string) {
   const { project, tasks } = current(state);
   const task = tasks.find((item) => item.id === taskId);
   if (!task || !isCard(current(state), task, state.subtasksAsCards)) return;
-  const column = foldingColumnOf(project, task);
+  const column = foldingColumnOf(project, task, state.filter.projectIds);
   if (column) setCollapsed(project, column, false);
 }
 

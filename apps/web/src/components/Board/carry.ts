@@ -3,13 +3,13 @@ import { SORT_FIELD_NAMES, sortOrder } from './filter';
 import {
   identifier,
   isClosed,
-  laneOf,
   moveTo,
   type Priority,
   priorityName,
   projectOf,
   sendToStatus,
   statusById,
+  statusColumn,
 } from './model';
 import {
   board,
@@ -46,7 +46,9 @@ function describe(taskId: string) {
   const workspace = project.members !== undefined;
   const resorted = sortedByField(state);
   const banded = !resorted && (workspace || !isClosed(status.category));
-  const list = workspace ? laneOf(status) : (listOf(taskId) ?? 'closed');
+  const list = workspace
+    ? (statusColumn(project, state.filter.projectIds, status.id) ?? 'closed')
+    : (listOf(taskId) ?? 'closed');
   const zone = listTasks(state, list).filter((item) => !banded || item.priority === task.priority);
   const place = zone.findIndex((item) => item.id === taskId) + 1;
   const rank = banded

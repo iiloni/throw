@@ -10,7 +10,7 @@ import { haptics } from '@/lib/haptics';
 import { springs } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { drag, holding, makingWay } from './drag';
-import { type Lane, priorityName, workspaceLanes } from './model';
+import { type Lane, priorityName, targetCategory, workspaceLanes } from './model';
 import { DOCK_SPACE, dockButton, FlowTrack, MovePanel, PeekEdge, pageClass } from './PhoneBoard';
 import {
   bandsOf,
@@ -190,7 +190,7 @@ const LanePage = memo(function LanePage({ lane }: { lane: Lane }) {
                 )}
                 {band.tasks.map((task) => (
                   <div key={task.id} data-slot={task.id} className="relative pb-3">
-                    <TaskCard task={task} />
+                    <TaskCard task={task} showStatus={targetCategory(target) !== null} />
                   </div>
                 ))}
               </section>

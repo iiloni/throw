@@ -25,7 +25,7 @@ import { cn } from '@/lib/utils';
 import { CardList } from './CardList';
 import { drag, makingWay, PAGE_HOLD_MS, pageStride } from './drag';
 import { GALLERY_INSET, ZoneGallery } from './Gallery';
-import { type Status, statusLane } from './model';
+import { type Status, statusColumn } from './model';
 import { FlowTrack, PeekEdge, pageClass } from './PhoneBoard';
 import { StatusFilter, ZONES, zoneStatuses } from './SideZone';
 import { StatusTile } from './StatusTile';
@@ -381,7 +381,7 @@ function openStatusOf(state: BoardState) {
     hiddenTasks.find((task) => task.id === id)?.statusId ??
     null;
   if (statusId === null || project.members === undefined) return statusId;
-  return statusLane(project, statusId);
+  return statusColumn(project, state.filter.projectIds, statusId);
 }
 
 /** The compact board's view holding a status's tasks. */

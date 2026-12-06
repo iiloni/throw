@@ -8,6 +8,7 @@ import {
   resolveSend,
   type Status,
   shownMembers,
+  statusColumn,
   statusKey,
   type Task,
   targetLane,
@@ -148,39 +149,80 @@ describe('mirrored lanes', () => {
     });
   });
 
-  it('merges diverging workflows in place, each project keeping its order', () => {
-    const lanes = workspaceLanes(workspace([thr, cat, dia]));
+  it('mirrors a category whose statuses match however they are spelled or ordered', () => {
+    const bou = project('bou', [
+      ...playbook('bou').slice(0, 2),
+      // Review before Implementation, and spelled its own way.
+      status('bou', ' review ', 'active'),
+      status('bou', 'IMPLEMENTATION', 'active'),
+      ...playbook('bou').slice(4),
+    ]);
+    const lanes = workspaceLanes(workspace([thr, bou]));
+    // The first project's order stands.
     expect(names(lanes)).toEqual([
       'Ideas',
-      'Backlog',
       'Next',
       'Implementation',
       'Review',
       'Merging',
-      // Cat's own lane stands after the one it follows there.
-      'QA',
-      'Doing',
       'Done',
       'Cancelled',
     ]);
-    expect(lanes.find((lane) => lane.name === 'Merging')?.statusIds).toEqual([
-      'thr-merging',
-      'cat-merging',
+    expect(lanes.find((lane) => lane.name === 'Review')?.statusIds).toEqual([
+      'thr-review',
+      'bou-review',
     ]);
   });
 
-  it('mirrors only the projects the filter shows, or all of them for none or stale ids', () => {
-    const board = workspace([thr, cat, dia]);
-    expect(names(workspaceLanes(board, ['dia']))).toEqual([
-      'Backlog',
-      'Doing',
+  it('shows a whole category as one column where the projects’ statuses there differ', () => {
+    const lanes = workspaceLanes(workspace([thr, cat, dia]));
+    expect(lanes.map((lane) => lane.id)).toEqual([
+      'category:backlog',
+      'category:active',
+      'lane:done:done',
+      'lane:cancelled:cancelled',
+    ]);
+    expect(names(lanes)).toEqual(['Backlog', 'Active', 'Done', 'Cancelled']);
+    expect(lanes[1]).toMatchObject({
+      category: 'active',
+      projectIds: ['thr', 'cat', 'dia'],
+      statusIds: [
+        'thr-next',
+        'thr-implementation',
+        'thr-review',
+        'thr-merging',
+        'cat-next',
+        'cat-implementation',
+        'cat-review',
+        'cat-merging',
+        'cat-qa',
+        'dia-doing',
+      ],
+    });
+    // One extra status is enough to differ; the categories that match stay mirrored.
+    expect(names(workspaceLanes(workspace([thr, cat])))).toEqual([
+      'Ideas',
+      'Active',
       'Done',
       'Cancelled',
     ]);
-    expect(shownMembers(board, ['gone']).map((member) => member.id)).toEqual(['thr', 'cat', 'dia']);
-    expect(shownMembers(board, ['gone', 'cat']).map((member) => member.id)).toEqual(['cat']);
-    // The same scope gives the same lanes, so columns keep their identity across renders.
-    expect(workspaceLanes(board, ['dia'])).toBe(workspaceLanes(board, ['dia']));
+  });
+
+  it('leaves out a project with no statuses in a category when comparing it', () => {
+    const plain = project('pla', playbook('pla').slice(0, 6));
+    expect(names(workspaceLanes(workspace([thr, plain])))).toContain('Cancelled');
+    expect(
+      workspaceLanes(workspace([thr, plain])).find((lane) => lane.category === 'cancelled'),
+    ).toMatchObject({ id: 'lane:cancelled:cancelled', projectIds: ['thr'] });
+  });
+
+  it('places each status in its column for the projects shown', () => {
+    const board = workspace([thr, cat, dia]);
+    expect(statusColumn(board, [], 'dia-doing')).toBe('category:active');
+    expect(statusColumn(board, ['dia'], 'dia-doing')).toBe('lane:active:doing');
+    expect(statusColumn(board, [], 'cat-done')).toBe('lane:done:done');
+    // A project the scope leaves out keeps its own lane.
+    expect(statusColumn(board, ['thr'], 'cat-qa')).toBe('lane:active:qa');
   });
 
   it('sends each card to its own project’s status of the lane, or its default in the category', () => {
@@ -204,6 +246,14 @@ describe('mirrored lanes', () => {
     expect(
       resolveSend(board, tasks, ['b'], laneOf({ name: 'Merging', category: 'active' })),
     ).toEqual([{ statusId: 'cat-merging', taskIds: ['b'] }]);
+    // A whole category takes each card to its project's default there, unless it is in it.
+    expect(resolveSend(board, tasks, ['a', 'b', 'c'], 'category:active')).toEqual([
+      { statusId: 'dia-doing', taskIds: ['c'] },
+    ]);
+    expect(resolveSend(board, tasks, ['a', 'c'], 'category:done')).toEqual([
+      { statusId: 'thr-done', taskIds: ['a'] },
+      { statusId: 'dia-done', taskIds: ['c'] },
+    ]);
   });
 });
 
@@ -227,11 +277,15 @@ describe('the workspace board with lanes', () => {
     receiveBoard(data(), actions);
   });
 
-  it('lists and counts a lane’s cards across projects', () => {
+  it('lists and counts a column’s cards across projects', () => {
     expect(listTasks(board.get(), review).map((item) => item.id)).toEqual(['a', 'b']);
     expect(countIn(board.get(), review)).toBe(2);
     expect(countIn(board.get(), laneOf({ name: 'Merging', category: 'active' }))).toBe(1);
-    expect(foldingColumnOf(current().project, current().tasks[2]!)).toBe('lane:active:doing');
+    expect(countIn(board.get(), 'category:active')).toBe(4);
+    expect(foldingColumnOf(current().project, current().tasks[2]!)).toBe('category:active');
+    expect(foldingColumnOf(current().project, current().tasks[2]!, ['dia'])).toBe(
+      'lane:active:doing',
+    );
   });
 
   it('chooses several projects, keeps them per workspace and mirrors only theirs', () => {

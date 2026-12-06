@@ -98,8 +98,9 @@ export const cardIds = (page: Page, region: string) =>
 
 /**
  * A fresh account whose workspace has two projects for the cross-project board: Kitchen (teal)
- * and Garden (orange). They share the lanes Ideas, Doing, Done and Cancelled, and Kitchen has a
- * Tasting lane of its own. `statusIds` names each status by its project: `Kitchen/Done`.
+ * and Garden (orange). They share Ideas, Done and Cancelled, which the board mirrors as lanes, and
+ * Kitchen's active statuses (Doing and Tasting) differ from Garden's (Doing), so together they
+ * show one Active column. `statusIds` names each status by its project: `Kitchen/Done`.
  */
 export async function workspaceFixture(page: Page) {
   const account = await signUp(page);
@@ -192,7 +193,7 @@ export async function workspaceFixture(page: Page) {
     }
   }
   await page.goto(`/w/${workspaceId}/board`);
-  await expect(page.getByRole('region', { name: 'Doing', exact: true })).toBeVisible({
+  await expect(page.getByRole('region', { name: 'Active', exact: true })).toBeVisible({
     timeout: APP_LOAD_TIMEOUT,
   });
   await expect(page.getByRole('article', { name: /Water tomatoes$/ })).toBeVisible();

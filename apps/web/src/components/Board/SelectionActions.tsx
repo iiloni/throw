@@ -36,9 +36,9 @@ export function selectedTasks(state: BoardState): Task[] {
 
 /**
  * The statuses cards can be sent to: their project's. On the workspace board, cards from
- * several projects are sent to their projects' statuses mirrored as lanes: each lands in its
- * own project's status of that name, or its default status in the lane's category where its
- * project has none.
+ * several projects are sent to those projects' columns: a lane lands each in its own project's
+ * status of that name, and a category where their statuses differ, in its project's default
+ * there.
  */
 export function moveTargets(project: Project, moving: Task[]): Status[] {
   if (!project.members) return project.statuses;

@@ -357,15 +357,12 @@ export function ColumnHeader({
   name,
   count,
   category,
-  detail,
   onCollapse,
 }: {
   name: string;
   count: number;
   /** Shown beside the name on category columns and colored status columns. */
   category?: Category;
-  /** Drawn after the count, such as the projects a workspace board lane belongs to. */
-  detail?: ReactNode;
   onCollapse: () => void;
 }) {
   const held = drag.use();
@@ -398,7 +395,6 @@ export function ColumnHeader({
               <span className="rounded-full bg-foreground/[0.07] px-2 py-0.5 text-muted-foreground text-xs tabular-nums">
                 {count}
               </span>
-              {detail}
               <span className="flex-1" />
               <ChevronsRightLeft
                 aria-hidden

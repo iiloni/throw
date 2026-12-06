@@ -6,7 +6,6 @@ import {
   SEARCH_SIDEBAR_MIN,
   SEARCH_SPACE,
 } from '@/components/BoardSearch/BoardSearch';
-import { ProjectIcon } from '@/components/ProjectIcon/ProjectIcon';
 import { ScrollArea, ScrollAreaViewport, ScrollBar } from '@/components/ui/scroll-area';
 import { cn } from '@/lib/utils';
 import { BoardColumn, ColumnHeader } from './BoardColumn';
@@ -36,8 +35,8 @@ import {
   laneStatus,
   priorityName,
   projectOf,
-  shownMembers,
   statusById,
+  targetCategory,
   workspaceLanes,
 } from './model';
 import { StatusTile } from './StatusTile';
@@ -53,29 +52,7 @@ import {
 } from './state';
 import { TaskCard } from './TaskCard';
 
-/**
- * The projects a lane belongs to, where not every shown project has it: a workflow of its own
- * among others, named by its projects' icons in their colors.
- */
-function LaneProjects({ lane }: { lane: Lane }) {
-  const state = board.use();
-  const { project } = current(state);
-  const shown = shownMembers(project, state.filter.projectIds);
-  if (lane.projectIds.length >= shown.length) return null;
-  const owners = shown.filter((member) => lane.projectIds.includes(member.id));
-  const names = owners.map((member) => member.name).join(', ');
-  return (
-    <span role="img" aria-label={`Only in ${names}`} className="flex shrink-0 items-center gap-1">
-      {owners.map((member) => (
-        <span key={member.id} data-color={member.color} className="flex">
-          <ProjectIcon name={member.icon} className="size-3.5 text-tint-accent" />
-        </span>
-      ))}
-    </span>
-  );
-}
-
-/** The lane a board opens on: its first active one, or its first. */
+/** The column a board opens on: its first active one, or its first. */
 export function firstLane(lanes: Lane[]) {
   return (lanes.find((lane) => lane.category === 'active') ?? lanes[0])?.id ?? null;
 }
@@ -179,8 +156,9 @@ export function WorkspaceDesktopBoard() {
  * One lane across the shown projects: each project's status of its name. Under a single held
  * card it turns, in place, into that card's own status of the lane, or where the card's project
  * has none, says where the card would go instead (its project's default status in the lane's
- * category, unless it is in that category already). Under several, the column takes them all,
- * each as it would alone. Folded, its strip takes either as the column would.
+ * category, unless it is in that category already). A whole category's column turns into the
+ * card's own project's statuses there. Under several, the column takes them all, each as it
+ * would alone. Folded, its strip takes either as the column would.
  */
 function LaneColumn({
   lane,
@@ -197,17 +175,24 @@ function LaneColumn({
   const { project, tasks } = current(state);
   const target = lane.id;
   const listId: ListId = target;
+  // A whole category, where the shown projects' statuses differ there.
+  const whole = targetCategory(target) !== null;
   const dragging = makingWay(held);
   const aimed = dragging ? held.target : null;
   const lead = dragging && held.ids.length === 1 ? tasks.find((t) => t.id === held.ids[0]) : null;
   const own = lead ? projectOf(project, lead) : null;
-  const exact = own?.statuses.find((status) => laneOf(status) === target);
+  const choices =
+    whole && own ? own.statuses.filter((status) => status.category === lane.category) : [];
+  const exact = whole ? undefined : own?.statuses.find((status) => laneOf(status) === target);
   // Without a status of the lane's name, the card goes where the lane itself sends it: its
   // project's default in the category, or nowhere when it is in that category already.
-  const instead = lead && own && !exact ? laneStatus(own, lead, target) : null;
+  const instead = lead && own && !whole && !exact ? laneStatus(own, lead, target) : null;
   const holding = lead && own ? statusById(own, lead.statusId) : undefined;
   const over =
-    aimed?.kind === 'status' && (aimed.statusId === target || aimed.statusId === exact?.id);
+    aimed?.kind === 'status' &&
+    (aimed.statusId === target ||
+      aimed.statusId === exact?.id ||
+      choices.some((status) => status.id === aimed.statusId));
   const count = countIn(state, target);
   const name = lane.name;
   const bands = bandsOf(state, listTasks(state, listId));
@@ -221,13 +206,7 @@ function LaneColumn({
       className="board-column relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-3xl"
     >
       {onCollapse && (
-        <ColumnHeader
-          name={name}
-          count={count}
-          category={lane.category}
-          detail={<LaneProjects lane={lane} />}
-          onCollapse={onCollapse}
-        />
+        <ColumnHeader name={name} count={count} category={lane.category} onCollapse={onCollapse} />
       )}
       <ScrollArea edges className="card-scroller min-h-0 flex-1 [--scrollbar-inset:0.5rem]">
         <ScrollAreaViewport data-autoscroll="">
@@ -249,7 +228,7 @@ function LaneColumn({
                 <div className="gap-3 [column-width:16rem]">
                   {band.tasks.map((task) => (
                     <div key={task.id} data-slot={task.id} className="break-inside-avoid pb-3">
-                      <TaskCard task={task} />
+                      <TaskCard task={task} showStatus={whole} />
                     </div>
                   ))}
                 </div>
@@ -275,9 +254,15 @@ function LaneColumn({
             transition={{ duration: reduced ? 0 : 0.14 }}
           >
             <p className="px-1 font-semibold text-[0.6875rem] text-muted-foreground uppercase tracking-[0.06em]">
-              {own ? (exact ? `${own.name} · ${exact.name}` : `${own.name} has no ${name}`) : name}
+              {own
+                ? whole || exact
+                  ? `${own.name} · ${exact?.name ?? name}`
+                  : `${own.name} has no ${name}`
+                : name}
             </p>
-            {exact ? (
+            {whole && lead ? (
+              choices.map((status) => <StatusTile key={status.id} status={status} />)
+            ) : exact ? (
               <StatusTile status={exact} />
             ) : lead ? (
               <p className="flex flex-1 items-center justify-center rounded-2xl border border-brand bg-accent px-4 text-center font-medium text-sm">

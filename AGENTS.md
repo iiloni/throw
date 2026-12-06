@@ -32,10 +32,12 @@ Its project board uses the shared Board
 components on synced tasks and statuses, and the cross-project board
 (`Board/WorkspaceBoard.tsx`) adapts every project of the workspace into one virtual project
 (`workspaceBoardData` in `Board/selection.ts`; a task's own project comes from `projectOf`)
-whose columns are lanes: the shown projects' statuses mirrored by category and normalized
-name (`workspaceLanes`, `laneOf` and `laneStatus` in `Board/model.ts`). A lane's id,
-`lane:<category>:<name>`, is its drop target and fold key; a drop sends each card to its own
-project's status of that name, or its default in the category (`resolveSend`). Its Projects
+whose columns mirror the shown projects' statuses (`workspaceLanes` in `Board/model.ts`): a
+category whose statuses match by normalized name across them is a lane per status
+(`lane:<category>:<name>`, `laneOf`), and one that differs is a single `category:<category>`
+column. A column's id is its drop target and fold key, and `statusColumn` finds a status's
+column for the scope; a drop sends each card to its own project's status of a lane's name, or
+its default in the category (`resolveSend`, `laneStatus`). Its Projects
 filter is `BoardFilter.projectIds`, kept per workspace on the device by `Board/state.ts`
 (`throw-board-projects:<board id>`), and only the chosen projects' statuses are mirrored.
 Task actions live in `apps/web/src/lib/tasks.ts` and `statuses.ts`. The task pane edits
