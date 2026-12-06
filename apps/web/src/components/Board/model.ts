@@ -21,6 +21,13 @@ import type { BoardReleases } from '@/lib/githubReleases';
 export type Category = 'backlog' | 'active' | 'done' | 'cancelled';
 export const CATEGORIES: Category[] = ['backlog', 'active', 'done', 'cancelled'];
 
+export const CATEGORY_NAMES: Record<Category, string> = {
+  backlog: 'Backlog',
+  active: 'Active',
+  done: 'Done',
+  cancelled: 'Cancelled',
+};
+
 export type Status = {
   id: string;
   name: string;
@@ -109,6 +116,282 @@ export function targetCategory(statusId: string): Category | null {
   return CATEGORIES.includes(category) ? category : null;
 }
 
+/**
+ * A mirrored status column on the workspace board: every shown project's status of one name
+ * within one category (spec, "The cross-project board"). Its id names the category and the
+ * status's name as compared, so a status belongs to it by itself, wherever it comes from.
+ */
+export type LaneTarget = `lane:${Category}:${string}`;
+
+/** Statuses match across projects by name, ignoring case, spacing and Unicode forms. */
+export function statusKey(name: string) {
+  return name.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+/**
+ * The lane a status mirrors into. The name is encoded, so the id carries no spaces or quotes:
+ * columns list ids in space-separated attributes and select them by attribute.
+ */
+export function laneOf(status: Pick<Status, 'name' | 'category'>): LaneTarget {
+  return `lane:${status.category}:${encodeURIComponent(statusKey(status.name))}`;
+}
+
+export function targetLane(id: string): { category: Category; key: string } | null {
+  if (!id.startsWith('lane:')) return null;
+  const rest = id.slice('lane:'.length);
+  const at = rest.indexOf(':');
+  if (at < 0) return null;
+  const category = rest.slice(0, at) as Category;
+  return CATEGORIES.includes(category) ? { category, key: rest.slice(at + 1) } : null;
+}
+
+/** The category a workspace board column stands for: a whole category's, or a lane's. */
+export function columnCategory(id: string): Category | null {
+  return targetCategory(id) ?? targetLane(id)?.category ?? null;
+}
+
+/**
+ * A workspace board column: a lane, named and colored as the first shown project to have it
+ * names it, or a whole category where the shown projects' statuses there differ.
+ */
+export type Lane = Status & {
+  id: LaneTarget | CategoryTarget;
+  /** Its statuses in the shown projects: one per project that has a lane, all of a category's. */
+  statusIds: string[];
+  /** The shown projects that have it, in board order. */
+  projectIds: string[];
+};
+
+/**
+ * The members a workspace board shows: those its project filter chose that still exist, or
+ * every one when it chose none (or none of them is left).
+ */
+export function shownMembers(project: Project, projectIds: readonly string[]): Project[] {
+  const members = project.members ?? [project];
+  if (projectIds.length === 0) return members;
+  const chosen = members.filter((member) => projectIds.includes(member.id));
+  return chosen.length > 0 ? chosen : members;
+}
+
+const lanesByProject = new WeakMap<Project, Map<string, Lane[]>>();
+
+/**
+ * The shown projects' statuses as one set of columns, in the order work moves (backlog,
+ * active, done, cancelled). Where every shown project with statuses in a category has the same
+ * ones there, by name, the category shows them mirrored: a lane for each name, in the
+ * projects' order merged. Where they differ, the category is one column of all its statuses,
+ * whose cards name their own status. So projects that share a workflow show it as one board,
+ * and ones that do not still line up by category.
+ */
+export function workspaceLanes(project: Project, projectIds: readonly string[] = []): Lane[] {
+  let cache = lanesByProject.get(project);
+  if (!cache) {
+    cache = new Map();
+    lanesByProject.set(project, cache);
+  }
+  const cacheKey = projectIds.join(' ');
+  const known = cache.get(cacheKey);
+  if (known) return known;
+  const members = shownMembers(project, projectIds);
+  const lanes: Lane[] = [];
+  for (const category of CATEGORIES) {
+    const order = mirrored(members, category);
+    const having = members.filter((member) =>
+      member.statuses.some((status) => status.category === category),
+    );
+    if (order.every((lane) => lane.projectIds.length === having.length)) lanes.push(...order);
+    else
+      lanes.push({
+        id: categoryTarget(category),
+        name: CATEGORY_NAMES[category],
+        category,
+        color: null,
+        isDefault: false,
+        statusIds: having.flatMap((member) =>
+          member.statuses.filter((status) => status.category === category).map((s) => s.id),
+        ),
+        projectIds: having.map((member) => member.id),
+      });
+  }
+  cache.set(cacheKey, lanes);
+  return lanes;
+}
+
+/**
+ * A category's lanes across `members`: one per status name, with the projects' own orders
+ * merged in project order. Each project's statuses keep their order, and a status only some
+ * have stands after the one it follows in theirs (or before the one it leads to, or at the end).
+ */
+function mirrored(members: Project[], category: Category): Lane[] {
+  const order: Lane[] = [];
+  for (const member of members) {
+    const own = member.statuses.filter((status) => status.category === category);
+    let after = -1;
+    for (const [index, status] of own.entries()) {
+      const id = laneOf(status);
+      let at = order.findIndex((lane) => lane.id === id);
+      if (at < 0) {
+        const next = own
+          .slice(index + 1)
+          .map((later) => order.findIndex((lane) => lane.id === laneOf(later)))
+          .find((found) => found >= 0);
+        at = after >= 0 ? after + 1 : (next ?? order.length);
+        order.splice(at, 0, {
+          id,
+          name: status.name.trim(),
+          category,
+          color: status.color ?? null,
+          isDefault: false,
+          statusIds: [],
+          projectIds: [],
+        });
+      }
+      const lane = order[at]!;
+      lane.statusIds.push(status.id);
+      if (!lane.projectIds.includes(member.id)) lane.projectIds.push(member.id);
+      after = Math.max(after, at);
+    }
+  }
+  return order;
+}
+
+const laneByStatus = new WeakMap<Project, Map<string, LaneTarget>>();
+
+/** The lane a status of the board mirrors into, worked out once per board. */
+export function statusLane(project: Project, statusId: string): LaneTarget | null {
+  let lanes = laneByStatus.get(project);
+  if (!lanes) {
+    lanes = new Map(project.statuses.map((status) => [status.id, laneOf(status)]));
+    laneByStatus.set(project, lanes);
+  }
+  return lanes.get(statusId) ?? null;
+}
+
+const columnByStatus = new WeakMap<Lane[], Map<string, Lane['id']>>();
+
+/**
+ * The column a status shows in on a workspace board scoped to `projectIds`: its lane, or its
+ * category's column. A status of a project the scope leaves out takes its lane.
+ */
+export function statusColumn(
+  project: Project,
+  projectIds: readonly string[],
+  statusId: string,
+): Lane['id'] | null {
+  const lanes = workspaceLanes(project, projectIds);
+  let columns = columnByStatus.get(lanes);
+  if (!columns) {
+    columns = new Map(lanes.flatMap((lane) => lane.statusIds.map((id) => [id, lane.id] as const)));
+    columnByStatus.set(lanes, columns);
+  }
+  return columns.get(statusId) ?? statusLane(project, statusId);
+}
+
+/**
+ * Where a lane takes a task of `own`: its status of the lane's name, or, when the project has
+ * none, its default status in the lane's category. Null for a task already in that category
+ * with no such status, which stays where it is, and for a project with no status there.
+ */
+export function laneStatus(own: Project, task: Pick<Task, 'statusId'>, lane: string) {
+  const target = targetLane(lane);
+  if (!target) return null;
+  const exact = own.statuses.find((status) => laneOf(status) === lane);
+  if (exact) return exact;
+  if (statusById(own, task.statusId)?.category === target.category) return null;
+  return defaultStatus(own, target.category) ?? null;
+}
+
+const alignedBoards = new WeakMap<BoardData, Map<string, BoardData | null>>();
+
+/**
+ * The workspace board as one project's board, when every category's statuses match across the
+ * projects it shows (`workspaceLanes` mirrors them all as lanes): the lanes are its statuses,
+ * by their ids, and each task and shown project names its status by its lane. So the project
+ * board's layout (a backlog rail, active columns, a closed rail) takes it as it is, and its
+ * moves name lanes, which `alignedWrites` turns back into each task's own status. Null while
+ * the statuses of some category differ. The same data and scope give the same board.
+ */
+export function alignedBoard(data: BoardData, projectIds: readonly string[]): BoardData | null {
+  const workspace = data.project;
+  if (!workspace.members) return null;
+  let cache = alignedBoards.get(data);
+  if (!cache) {
+    cache = new Map();
+    alignedBoards.set(data, cache);
+  }
+  const key = projectIds.join(' ');
+  const known = cache.get(key);
+  if (known !== undefined) return known;
+  const columns = workspaceLanes(workspace, projectIds);
+  const lanes = columns.filter(
+    (column): column is Lane & { id: LaneTarget } => targetLane(column.id) !== null,
+  );
+  let aligned: BoardData | null = null;
+  if (lanes.length > 0 && lanes.length === columns.length) {
+    const laneById = new Map(lanes.flatMap((lane) => lane.statusIds.map((id) => [id, lane])));
+    const shown = new Set(lanes.flatMap((lane) => lane.projectIds));
+    const statuses: Status[] = lanes.map((lane) => ({
+      id: lane.id,
+      name: lane.name,
+      category: lane.category,
+      color: lane.color,
+      // The first project to have the lane leads its category, so its defaults stand.
+      isDefault: statusById(workspace, lane.statusIds[0]!)?.isDefault ?? false,
+    }));
+    const asLane = (status: Status): Status => {
+      const lane = laneById.get(status.id);
+      return lane ? { ...status, id: lane.id, name: lane.name, color: lane.color } : status;
+    };
+    const members: Project[] = workspace.members.map((member) =>
+      shown.has(member.id) ? { ...member, statuses: member.statuses.map(asLane) } : member,
+    );
+    const onLane = (task: Task) => {
+      const lane = laneById.get(task.statusId);
+      return lane ? { ...task, statusId: lane.id } : task;
+    };
+    const project = { ...workspace, statuses, members };
+    // A blocker names its own status, so the lanes know theirs by both.
+    laneByStatus.set(
+      project,
+      new Map([
+        ...lanes.map((lane) => [lane.id, lane.id] as const),
+        ...[...laneById].map(([id, lane]) => [id, lane.id] as const),
+      ]),
+    );
+    aligned = {
+      ...data,
+      project,
+      tasks: data.tasks.map(onLane),
+      hiddenTasks: data.hiddenTasks?.map(onLane),
+    };
+  }
+  cache.set(key, aligned);
+  return aligned;
+}
+
+/** Whether a board is the workspace board as one project's board (`alignedBoard`). */
+export function isAligned(project: Project) {
+  return (
+    project.members !== undefined &&
+    project.statuses.length > 0 &&
+    project.statuses.every((status) => targetLane(status.id) !== null)
+  );
+}
+
+/**
+ * The status a lane takes a task to in its own project, from the workspace board's own data:
+ * its status of the lane's name. Any other id is a status already.
+ */
+export function ownStatusId(data: BoardData, taskId: string, statusId: string) {
+  if (targetLane(statusId) === null) return statusId;
+  const task = [...data.tasks, ...(data.hiddenTasks ?? [])].find((item) => item.id === taskId);
+  if (!task) return statusId;
+  return (
+    projectOf(data.project, task).statuses.find((status) => laneOf(status) === statusId)?.id ??
+    statusId
+  );
+}
+
 export function defaultStatus(project: Project, category: Category) {
   const statuses = project.statuses.filter((status) => status.category === category);
   return statuses.find((status) => status.isDefault) ?? statuses[0];
@@ -117,7 +400,8 @@ export function defaultStatus(project: Project, category: Category) {
 /**
  * Splits a send into one per status it reaches. A category target sends each task to its own
  * project's default status in that category, and leaves a task already in the category where
- * it is: putting a card back in its own column is not a move.
+ * it is: putting a card back in its own column is not a move. A lane sends each task to its
+ * own project's status of the lane's name, or where the project has none, as its category would.
  */
 export function resolveSend(
   project: Project,
@@ -126,15 +410,18 @@ export function resolveSend(
   statusId: string,
 ): { statusId: string; taskIds: string[] }[] {
   const category = targetCategory(statusId);
-  if (!category) return [{ statusId, taskIds }];
+  const lane = targetLane(statusId);
+  if (!category && !lane) return [{ statusId, taskIds }];
   const sends = new Map<string, string[]>();
   for (const id of taskIds) {
     const task = tasks.find((item) => item.id === id);
     if (!task) continue;
     const own = projectOf(project, task);
-    if (statusById(own, task.statusId)?.category === category) continue;
-    const target = defaultStatus(own, category);
-    if (!target) continue;
+    let target: Status | null | undefined;
+    if (lane) target = laneStatus(own, task, statusId);
+    else if (category && statusById(own, task.statusId)?.category !== category)
+      target = defaultStatus(own, category);
+    if (!target || target.id === task.statusId) continue;
     sends.set(target.id, [...(sends.get(target.id) ?? []), id]);
   }
   return [...sends].map(([target, ids]) => ({ statusId: target, taskIds: ids }));

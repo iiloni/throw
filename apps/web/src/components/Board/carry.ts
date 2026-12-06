@@ -1,8 +1,8 @@
 import { sizeLabel } from '@throw/shared';
 import { SORT_FIELD_NAMES, sortOrder } from './filter';
 import {
-  categoryTarget,
   identifier,
+  isAligned,
   isClosed,
   moveTo,
   type Priority,
@@ -10,6 +10,7 @@ import {
   projectOf,
   sendToStatus,
   statusById,
+  statusColumn,
 } from './model';
 import {
   board,
@@ -43,10 +44,12 @@ function describe(taskId: string) {
   if (!task || !status) return '';
   // On the workspace board a card's place is counted in the column it shows in, whose
   // closed columns are banded by priority as well.
-  const workspace = project.members !== undefined;
+  const workspace = project.members !== undefined && !isAligned(project);
   const resorted = sortedByField(state);
   const banded = !resorted && (workspace || !isClosed(status.category));
-  const list = workspace ? categoryTarget(status.category) : (listOf(taskId) ?? 'closed');
+  const list = workspace
+    ? (statusColumn(project, state.filter.projectIds, status.id) ?? 'closed')
+    : (listOf(taskId) ?? 'closed');
   const zone = listTasks(state, list).filter((item) => !banded || item.priority === task.priority);
   const place = zone.findIndex((item) => item.id === taskId) + 1;
   const rank = banded
@@ -63,7 +66,10 @@ function listOf(taskId: string): ListId | null {
   const status = task && statusById(project, task.statusId);
   if (!status) return null;
   // The workspace board mixes projects in a column, so a card is ordered within its status.
-  if (status.category === 'active' || (project.members && !isClosed(status.category)))
+  if (
+    status.category === 'active' ||
+    (project.members && !isAligned(project) && !isClosed(status.category))
+  )
     return `status:${status.id}`;
   return status.category === 'backlog' ? 'backlog' : 'closed';
 }

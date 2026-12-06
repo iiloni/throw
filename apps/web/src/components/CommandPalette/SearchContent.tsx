@@ -92,9 +92,13 @@ export function useSearch({
   const [chosenFilter, setChosenFilter] = useState('');
   const onBoard = useBoardOnScreen(shell);
   // On the cross-project board the scope is the board's own, so it narrows the board as well.
-  const projectFilter = board?.id ?? (onBoard ? (onBoard.filter.projectId ?? '') : chosenFilter);
+  // The palette chooses one project; several chosen on the board read as none here, while the
+  // board's own filter (`allowed`) still keeps the results to them.
+  const boardScope = onBoard?.filter.projectIds ?? [];
+  const projectFilter =
+    board?.id ?? (onBoard ? (boardScope.length === 1 ? boardScope[0]! : '') : chosenFilter);
   const setProjectFilter = (value: string) =>
-    onBoard ? setFilter({ projectId: value || null }) : setChosenFilter(value);
+    onBoard ? setFilter({ projectIds: value ? [value] : [] }) : setChosenFilter(value);
   const boardData = onBoard && current(onBoard);
   const boardFilter = onBoard?.filter;
   // The board's sizes and tags narrow the results as they narrow its cards; the words are

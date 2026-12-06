@@ -119,7 +119,7 @@ test.describe('desktop context menus', () => {
     });
   });
 
-  test('category columns on the workspace board only fold', async ({ page }) => {
+  test('columns on the workspace board only fold', async ({ page }) => {
     await workspaceFixture(page);
     await page.getByRole('button', { name: 'Collapse Active column', exact: true }).click({
       button: 'right',

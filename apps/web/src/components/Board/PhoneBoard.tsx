@@ -83,6 +83,9 @@ export function PhoneBoard({
   onReset,
   onBacklogChange,
   onReturnBoard,
+  onCreate,
+  onCaptureTitle,
+  search,
 }: {
   projectMenu?: ReactNode;
   syncIndicator?: ReactNode;
@@ -92,6 +95,17 @@ export function PhoneBoard({
   onReset?: () => void;
   onBacklogChange?: (open: boolean) => void;
   onReturnBoard?: () => void;
+  /**
+   * Capture through the shell's palette, which asks which project a task belongs to, as the
+   * workspace board's does; search still opens in the drawer.
+   */
+  onCreate?: () => void;
+  onCaptureTitle?: (title: string) => void;
+  /**
+   * Whether search is open, kept by the boundary: the workspace board keeps it open while a
+   * project chosen from it swaps this board for its mirrored one, and back.
+   */
+  search?: { open: boolean; onOpen: (open: boolean) => void };
 }) {
   const state = board.use();
   const { project } = current(state);
@@ -104,11 +118,21 @@ export function PhoneBoard({
     isCollapsed,
     setCollapsed,
   });
-  const [drawerPage, setDrawerPage] = useState<BoardPage | null>(null);
-  const closePage = useCallback(() => setDrawerPage(null), []);
+  const [ownPage, setOwnPage] = useState<BoardPage | null>(null);
+  const drawerPage: BoardPage | null = search?.open ? 'search' : ownPage;
+  const onSearchOpen = search?.onOpen;
+  const setDrawerPage = useCallback(
+    (next: BoardPage | null) => {
+      onSearchOpen?.(next === 'search');
+      setOwnPage(onSearchOpen && next === 'search' ? null : next);
+    },
+    [onSearchOpen],
+  );
+  const closePage = useCallback(() => setDrawerPage(null), [setDrawerPage]);
   const phonePalette = usePhonePalette({
     project,
     onSearchPage: (open) => setDrawerPage(open ? 'search' : null),
+    onCaptureTitle,
   });
   const capture = phonePalette.capture;
   // A page, the capture card or an open task covers the board; the drawer above it is theirs
@@ -210,6 +234,7 @@ export function PhoneBoard({
         onSearch={palette ? () => setDrawerPage('search') : undefined}
         onChange={onBacklogChange}
         onCreate={(inBacklog) => {
+          if (onCreate) return onCreate();
           // Capture lands where a new card would: the backlog while it is open, else this column.
           if (palette) return capture.open(inBacklog ? undefined : pages[page]?.id);
           onReturnBoard?.();

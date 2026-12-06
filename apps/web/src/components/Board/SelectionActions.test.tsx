@@ -101,12 +101,10 @@ describe('what a selection can change together', () => {
     expect(selectionTabs(workspace, one, content)).toContain('tags');
     expect(selectionProject(workspace, both)).toBeNull();
     expect(selectionTabs(workspace, both, content)).not.toContain('tags');
-    // Several projects share no status, so they move by category.
+    // Several projects move by their statuses mirrored as lanes.
     expect(moveTargets(workspace, both).map((status) => status.id)).toEqual([
-      'category:backlog',
-      'category:active',
-      'category:done',
-      'category:cancelled',
+      'lane:backlog:todo',
+      'lane:done:done',
     ]);
     expect(moveTargets(workspace, one)).toBe(kitchen.statuses);
   });

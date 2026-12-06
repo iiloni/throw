@@ -388,7 +388,7 @@ test.describe('the board beside a task on a narrow desktop', () => {
     await expect(card(page, 'Idea for later')).toBeInViewport();
   });
 
-  test('the cross-project board pages through its categories beside a task', async ({ page }) => {
+  test('the cross-project board pages through its lanes beside a task', async ({ page }) => {
     await page.setViewportSize(FOLDABLE);
     await workspaceFixture(page);
     await card(page, 'Prune roses').click();

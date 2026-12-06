@@ -32,13 +32,16 @@ import { useDesktop } from '@/lib/media';
 import { useAwaitingSync } from '@/lib/syncStatus';
 import { BoardAnnouncer } from './BoardAnnouncer';
 import { boardRelations, TaskBlockersContext } from './blockers';
-import { taskScreens, taskWrites, useBoardBoundary } from './boundary';
+import { alignedWrites, taskScreens, taskWrites, useBoardBoundary } from './boundary';
 import { commentCountsByTask, TaskCommentsContext } from './comments';
+import { DesktopBoard } from './DesktopBoard';
 import { DragOverlay } from './DragOverlay';
 import { BoardDrawerBridge } from './drawerBridge';
 import { TaskPullRequestsContext } from './githubLinks';
+import { alignedBoard, isAligned } from './model';
+import { PhoneBoard } from './PhoneBoard';
 import { secondaryTagsByTask, updatedAtByTask, workspaceBoardData } from './selection';
-import { board, canOpenTask } from './state';
+import { board, canOpenTask, current } from './state';
 import { TaskScreen } from './TaskView';
 import { SelectionContentContext, TaskContentContext } from './taskContent';
 import { useTaskUrl } from './taskUrl';
@@ -58,22 +61,25 @@ function useSameRows<T>(rows: T[]): T[] {
 
 /**
  * Every project of a workspace on one board, adapted at this boundary as the project board
- * is: one column per category, cards in their project's color, and moves that go to each
- * card's own project's statuses (spec, "The cross-project board").
+ * is: cards in their project's color, and moves that go to each card's own project's statuses
+ * (spec, "The cross-project board"). Where the projects it shows share their statuses, it is
+ * their board in a project board's layout (`alignedBoard`); where they differ, its columns
+ * mirror what they share and gather the rest by category.
  */
 export function WorkspaceBoard({
   workspaceId,
   projects: given,
   task,
   onCreate,
-  onSearch,
+  onCaptureTitle,
 }: {
   workspaceId: string;
   projects: ProjectRow[];
   /** The task in the URL's `task` parameter. */
   task?: string;
   onCreate: () => void;
-  onSearch: () => void;
+  /** Words the phone's search found no task for, for capture to ask which project they go to. */
+  onCaptureTitle: (title: string) => void;
 }) {
   const projects = useSameRows(given);
   const graph = useShell().view === 'graph';
@@ -138,12 +144,23 @@ export function WorkspaceBoard({
     bindings,
     shownGithub,
   ]);
+  // The scope the board holds for this workspace, once it holds this workspace.
+  const scope = state.projectId === data.project.id ? state.filter.projectIds : null;
+  const aligned = scope && alignedBoard(data, scope);
+  const shown = aligned ?? data;
+  const writes = useMemo(
+    () => (aligned && scope ? alignedWrites(data, scope) : taskWrites),
+    [aligned, data, scope],
+  );
   const awaiting = useAwaitingSync(loadingStatuses, data.project.statuses.length);
   const awaitingTasks = useAwaitingSync(loadingTasks, data.tasks.length);
   const [taskPage, setTaskPage] = useState<{ taskId: string; panel: TaskPanel } | null>(null);
+  // Search on a phone stays open while a project chosen from it changes the board's layout.
+  const [searchOpen, setSearchOpen] = useState(false);
+  const search = useMemo(() => ({ open: searchOpen, onOpen: setSearchOpen }), [searchOpen]);
   if (taskPage && taskPage.taskId !== state.openTaskId) setTaskPage(null);
   // New work is captured through the palette, which asks which project it belongs to.
-  useBoardBoundary(data, taskWrites, awaitingTasks);
+  useBoardBoundary(shown, writes, awaitingTasks);
   // Whether the board holds this page's data, and whether its tasks have caught up.
   const ready = state.projectId === data.project.id && state.actions !== null && !awaitingTasks;
   useTaskUrl(task, ready, !loadingTasks);
@@ -177,6 +194,13 @@ export function WorkspaceBoard({
       </p>
     );
   const { openTask, screens } = taskScreens(data, state);
+  // The layout follows what the board holds, so it never draws data meant for the other.
+  const projectLayout = isAligned(current(state).project);
+  const title = (
+    <h1 aria-label="All projects" className="min-w-0">
+      <ShellMenu phone titleClassName="text-[1.75rem]" />
+    </h1>
+  );
   const rowOf = (id: string | undefined) => tasks.find((row) => row.id === id);
   const projectRow = (projectId: string | undefined) =>
     projects.find((project) => project.id === projectId);
@@ -224,24 +248,28 @@ export function WorkspaceBoard({
                   {graph ? (
                     <DependencyGraph
                       phone={phone}
-                      title={
-                        <h1 aria-label="All projects" className="min-w-0">
-                          <ShellMenu phone titleClassName="text-[1.75rem]" />
-                        </h1>
-                      }
+                      title={title}
                       syncIndicator={<SyncIndicator />}
+                    />
+                  ) : phone && projectLayout ? (
+                    <PhoneBoard
+                      projectMenu={title}
+                      syncIndicator={<SyncIndicator />}
+                      palette
+                      onCreate={onCreate}
+                      onCaptureTitle={onCaptureTitle}
+                      search={search}
                     />
                   ) : phone ? (
                     <WorkspacePhoneBoard
-                      title={
-                        <h1 aria-label="All projects" className="min-w-0">
-                          <ShellMenu phone titleClassName="text-[1.75rem]" />
-                        </h1>
-                      }
+                      title={title}
                       syncIndicator={<SyncIndicator />}
-                      onSearch={onSearch}
                       onCreate={onCreate}
+                      onCaptureTitle={onCaptureTitle}
+                      search={search}
                     />
+                  ) : projectLayout ? (
+                    <DesktopBoard />
                   ) : (
                     <WorkspaceDesktopBoard />
                   )}

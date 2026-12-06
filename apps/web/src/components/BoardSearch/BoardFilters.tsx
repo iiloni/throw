@@ -51,6 +51,7 @@ import {
   narrowed,
   setFilter,
   setSort,
+  toggleProjectFilter,
 } from '@/components/Board/state';
 import { ProjectIcon } from '@/components/ProjectIcon/ProjectIcon';
 import { SegmentedTabs } from '@/components/SegmentedTabs/SegmentedTabs';
@@ -390,32 +391,41 @@ function SizeControls({ filter, counts }: { filter: BoardFilter; counts: FacetCo
   );
 }
 
+/**
+ * The workspace board's projects, any of which can be chosen together: the board then shows
+ * them alone and mirrors their statuses. Kept on the device for the workspace.
+ */
 function ProjectControls({
   members,
-  projectId,
+  projectIds,
   counts,
+  inline = false,
 }: {
   members: readonly Project[];
-  projectId: string | null;
-  /** Shown on the inline sidebar, where each project chip shows how many cards it leaves. */
-  counts?: ReadonlyMap<string, number>;
+  projectIds: readonly string[];
+  /** How many cards each project would leave, given the rest of the filter. */
+  counts: ReadonlyMap<string, number>;
+  /** Drawn on the docked sidebar's calmer pills rather than the filter card's chips. */
+  inline?: boolean;
 }) {
   return (
     <div className="flex flex-wrap gap-1.5">
       {members.map((member) => {
-        const on = projectId === member.id;
+        const on = projectIds.includes(member.id);
         return (
           <button
             key={member.id}
             type="button"
             data-color={member.color}
+            data-keep-focus={`project:${member.id}`}
             aria-pressed={on}
+            aria-label={`${member.name}, ${tasksLabel(counts.get(member.id) ?? 0)}`}
             onClick={() => {
               haptics.selection();
-              setFilter({ projectId: on ? null : member.id });
+              toggleProjectFilter(member.id);
             }}
             className={cn(
-              counts
+              inline
                 ? cn(
                     chipBase,
                     on
@@ -428,9 +438,7 @@ function ProjectControls({
           >
             <ProjectIcon name={member.icon} className="size-4 shrink-0 text-tint-accent" />
             <span className="truncate">{member.name}</span>
-            {counts && (
-              <span className="text-xs tabular-nums opacity-60">{counts.get(member.id) ?? 0}</span>
-            )}
+            <span className="text-xs tabular-nums opacity-60">{counts.get(member.id) ?? 0}</span>
           </button>
         );
       })}
@@ -496,7 +504,11 @@ export function BoardFilters({ className }: { className?: string }) {
             {tab === 'links' && <RelationControls filter={filter} counts={counts} />}
             {tab === 'release' && <ReleaseControls data={data} filter={filter} counts={counts} />}
             {tab === 'group' && workspace && (
-              <ProjectControls members={project.members ?? []} projectId={filter.projectId} />
+              <ProjectControls
+                members={project.members ?? []}
+                projectIds={filter.projectIds}
+                counts={counts.projects}
+              />
             )}
             {tab === 'group' && !workspace && (
               <div className="flex flex-col">
@@ -579,7 +591,7 @@ export function BoardFilters({ className }: { className?: string }) {
                 icon={workspace ? Folder : Tags}
                 active={
                   workspace
-                    ? filter.projectId !== null
+                    ? filter.projectIds.length > 0
                     : filter.tagIds.length > 0 || filter.untagged
                 }
               />
@@ -878,7 +890,7 @@ export function ActiveFilters({
 }) {
   const { project, releases } = current(state);
   const { filter, sort } = state;
-  const scope = project.members?.find((member) => member.id === filter.projectId);
+  const scope = (project.members ?? []).filter((member) => filter.projectIds.includes(member.id));
   const words = filter.query.trim();
   function removeTag(id: string) {
     haptics.selection();
@@ -921,21 +933,24 @@ export function ActiveFilters({
             </button>
           </FilterChip>
         )}
-        {scope && (
-          <FilterChip key="project">
+        {scope.map((member) => (
+          <FilterChip key={`project:${member.id}`}>
             <button
               type="button"
-              data-color={scope.color}
-              aria-label={`Remove ${scope.name} filter`}
-              onClick={() => setFilter({ projectId: null })}
+              data-color={member.color}
+              aria-label={`Remove ${member.name} filter`}
+              onClick={() => {
+                haptics.selection();
+                toggleProjectFilter(member.id);
+              }}
               className={badge}
             >
-              <ProjectIcon name={scope.icon} className="size-3.5 text-tint-accent" />
-              {scope.name}
+              <ProjectIcon name={member.icon} className="size-3.5 text-tint-accent" />
+              {member.name}
               <X className="size-3.5" aria-hidden />
             </button>
           </FilterChip>
-        )}
+        ))}
         {filter.tagIds.length > 1 && (
           <FilterChip key="match">
             <span className="px-0.5 text-muted-foreground text-xs">
@@ -1149,8 +1164,9 @@ export function SidebarFilters({ className }: { className?: string }) {
             <FilterSection title="Projects">
               <ProjectControls
                 members={project.members ?? []}
-                projectId={filter.projectId}
+                projectIds={filter.projectIds}
                 counts={counts.projects}
+                inline
               />
             </FilterSection>
           )

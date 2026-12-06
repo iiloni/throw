@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom';
 import { settingsSectionSchema } from './projectSettings';
 import { SETTINGS_TABS } from './settings';
 
@@ -6,12 +7,14 @@ import { SETTINGS_TABS } from './settings';
  * - `forward` / `back` slide the page a short way in the direction of travel, as Catch's do;
  * - `fade` cross-fades one board into another when the project or workspace changes;
  * - `enter` lets a page with no place in an order rise softly into view;
- * - `inner` changes only the open page beside a settings list that stays put.
+ * - `inner` changes only the open page beside a settings list that stays put;
+ * - `layout` cross-fades one board between its layouts, as `fade` does between boards, without
+ *   its cards settling in again (`crossFadeLayout`).
  *
  * On a phone, `docked` joins one of them when both pages show the dock, which stays live
  * through the transition and blurs the pages moving under it.
  */
-export type PageTransition = 'forward' | 'back' | 'fade' | 'enter' | 'inner';
+export type PageTransition = 'forward' | 'back' | 'fade' | 'enter' | 'inner' | 'layout';
 type Transition = [PageTransition] | [PageTransition, 'docked'];
 
 type Location = { pathname: string; search: unknown };
@@ -148,4 +151,28 @@ export function measurePageInset() {
     '--page-inset',
     `${rail ? Math.round(rail.getBoundingClientRect().right) : 0}px`,
   );
+}
+
+/**
+ * Cross-fades the page through `update` when it swaps a board's layout for another, as the
+ * workspace board does when the projects it shows come to share their statuses or stop
+ * sharing them. The old page is captured as it is, so neither layout draws the other's data.
+ * Where the engine has no transition types, or the page is not on screen, it changes in place.
+ */
+export function crossFadeLayout(update: () => void, wide: boolean) {
+  const supported =
+    typeof document !== 'undefined' &&
+    typeof document.startViewTransition === 'function' &&
+    typeof CSS !== 'undefined' &&
+    CSS.supports?.('selector(:active-view-transition-type(a))') &&
+    document.visibilityState === 'visible';
+  if (!supported) {
+    update();
+    return;
+  }
+  measurePageInset();
+  document.startViewTransition({
+    update: () => flushSync(update),
+    types: wide ? ['layout'] : ['layout', 'docked'],
+  });
 }

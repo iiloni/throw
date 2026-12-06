@@ -8,7 +8,15 @@ import { createContext, useContext, useEffect, useSyncExternalStore } from 'reac
 import { isDesktop } from '@/lib/media';
 import { createStore } from '@/lib/store';
 import { drag, LONG_PRESS_MS } from './drag';
-import { type BoardRelations, type Category, type Project, targetCategory } from './model';
+import {
+  type BoardRelations,
+  type Category,
+  isAligned,
+  type Project,
+  statusLane,
+  targetCategory,
+  targetLane,
+} from './model';
 import { board } from './state';
 
 /** An open, untrashed task blocking another task, as the board needs it. */
@@ -521,10 +529,12 @@ export function blockerMatchesColumn(
 ) {
   if (!spotlight || !project) return false;
   const category = targetCategory(columnId);
+  const lane = targetLane(columnId) !== null;
   return spotlight.blockers.some((blocker) => {
     if (!blockerOnBoard(blocker, project)) return false;
     const place = blockerLocation(blocker, subtasksAsCards);
     if (visible && !visible.has(place.cardId)) return false;
+    if (lane) return statusLane(project, place.statusId) === columnId;
     return category ? place.category === category : place.statusId === columnId;
   });
 }
@@ -536,9 +546,9 @@ export function blockerMatchesBacklog(
   subtasksAsCards: boolean,
   visible: ReadonlySet<string> | null,
 ) {
-  if (!spotlight || project.members !== undefined) return false;
+  if (!spotlight || (project.members !== undefined && !isAligned(project))) return false;
   return spotlight.blockers.some((blocker) => {
-    if (blocker.projectId !== project.id) return false;
+    if (!blockerOnBoard(blocker, project)) return false;
     const place = blockerLocation(blocker, subtasksAsCards);
     if (visible && !visible.has(place.cardId)) return false;
     return place.category === 'backlog';
@@ -558,7 +568,8 @@ export function blockerMatchesStatus(
     if (!blockerOnBoard(blocker, project)) return false;
     const place = blockerLocation(blocker, subtasksAsCards);
     if (visible && !visible.has(place.cardId)) return false;
-    return place.statusId === statusId;
+    // On the workspace board as one project's, statuses are its lanes.
+    return (isAligned(project) ? statusLane(project, place.statusId) : place.statusId) === statusId;
   });
 }
 

@@ -52,10 +52,16 @@ export type PhoneCapture = {
 export function usePhonePalette({
   project,
   onSearchPage,
+  onCaptureTitle,
 }: {
   /** The board's project, for its priority names. */
   project: Project;
   onSearchPage: (open: boolean) => void;
+  /**
+   * Takes words search has no project for, as the workspace board's search does, so capture
+   * can ask which project they belong to. Without it they go to this board's own capture.
+   */
+  onCaptureTitle?: (title: string) => void;
 }): { search: DrawerPage; capture: PhoneCapture } {
   const dismiss: Dismiss = useRef(null);
   const searchInput = useRef<HTMLInputElement>(null);
@@ -99,7 +105,8 @@ export function usePhonePalette({
           // A project board always has somewhere to put a title, so this is a fallback.
           onCaptureTitle={(seed) => {
             onSearchPage(false);
-            open(undefined, seed);
+            if (onCaptureTitle) onCaptureTitle(seed);
+            else open(undefined, seed);
           }}
         />
       ),

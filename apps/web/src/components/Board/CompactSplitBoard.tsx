@@ -25,7 +25,7 @@ import { cn } from '@/lib/utils';
 import { CardList } from './CardList';
 import { drag, makingWay, PAGE_HOLD_MS, pageStride } from './drag';
 import { GALLERY_INSET, ZoneGallery } from './Gallery';
-import type { Status } from './model';
+import { type Status, statusColumn } from './model';
 import { FlowTrack, PeekEdge, pageClass } from './PhoneBoard';
 import { StatusFilter, ZONES, zoneStatuses } from './SideZone';
 import { StatusTile } from './StatusTile';
@@ -368,16 +368,20 @@ export function useDockScroll(
   return enabled && hidden;
 }
 
-/** The status of the task open beside the board, if it is among the board's tasks. */
+/**
+ * The status of the task open beside the board, if it is among the board's tasks: on the
+ * workspace board, the lane it shows in.
+ */
 function openStatusOf(state: BoardState) {
-  const { tasks, hiddenTasks = [] } = current(state);
+  const { project, tasks, hiddenTasks = [] } = current(state);
   const id = state.openTaskId;
   if (id === null) return null;
-  return (
+  const statusId =
     tasks.find((task) => task.id === id)?.statusId ??
     hiddenTasks.find((task) => task.id === id)?.statusId ??
-    null
-  );
+    null;
+  if (statusId === null || project.members === undefined) return statusId;
+  return statusColumn(project, state.filter.projectIds, statusId);
 }
 
 /** The compact board's view holding a status's tasks. */

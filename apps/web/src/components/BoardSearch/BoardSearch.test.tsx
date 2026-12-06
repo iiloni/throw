@@ -358,7 +358,15 @@ describe('the docked search sidebar', () => {
     const kitchen = within(projectsRegion).getByRole('button', { name: /Kitchen/ });
     expect(kitchen).toHaveTextContent('1');
     fireEvent.click(kitchen);
-    expect(board.get().filter.projectId).toBe('project-2');
+    expect(board.get().filter.projectIds).toEqual(['project-2']);
+    const garden = within(projectsRegion).getByRole('button', { name: new RegExp(project.name) });
+    fireEvent.click(garden);
+    expect(board.get().filter.projectIds).toEqual(['project-2', project.id]);
+    expect(
+      JSON.parse(localStorage.getItem(`throw-board-projects:workspace:${project.workspaceId}`)!),
+    ).toEqual(['project-2', project.id]);
+    fireEvent.click(kitchen);
+    expect(board.get().filter.projectIds).toEqual([project.id]);
   });
 
   it('tracks docked open state and collapses without clearing active filters', () => {

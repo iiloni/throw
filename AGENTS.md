@@ -31,8 +31,20 @@ carried card, and stays still with reduced motion.
 Its project board uses the shared Board
 components on synced tasks and statuses, and the cross-project board
 (`Board/WorkspaceBoard.tsx`) adapts every project of the workspace into one virtual project
-whose columns are categories (`workspaceBoardData` in `Board/selection.ts`; a task's own
-project comes from `projectOf`, and category drop targets are `category:<name>`).
+(`workspaceBoardData` in `Board/selection.ts`; a task's own project comes from `projectOf`)
+whose columns mirror the shown projects' statuses (`workspaceLanes` in `Board/model.ts`): a
+category whose statuses match by normalized name across them is a lane per status
+(`lane:<category>:<name>`, `laneOf`), and one that differs is a single `category:<category>`
+column. A column's id is its drop target and fold key, and `statusColumn` finds a status's
+column for the scope; a drop sends each card to its own project's status of a lane's name, or
+its default in the category (`resolveSend`, `laneStatus`). When every category is lanes,
+`alignedBoard` hands the store a board whose statuses (and tasks' and members' statuses) are the
+lane ids, which the boundary draws with the project board's `DesktopBoard` / `PhoneBoard`
+(`isAligned`); `alignedWrites` in `Board/boundary.ts` turns lane ids back into each task's own
+status (`ownStatusId`). A scope change that swaps the two layouts cross-fades through a `layout`
+view transition (`crossFadeLayout` in `lib/pageTransition.ts`, started from `Board/state.ts`). Its Projects
+filter is `BoardFilter.projectIds`, kept per workspace on the device by `Board/state.ts`
+(`throw-board-projects:<board id>`), and only the chosen projects' statuses are mirrored.
 Task actions live in `apps/web/src/lib/tasks.ts` and `statuses.ts`. The task pane edits
 fields and text-only BlockNote descriptions (a touch screen formats from Catch's
 `FormattingBar` in the dock, through `DescriptionEditor/editorControls.ts`), keeps
