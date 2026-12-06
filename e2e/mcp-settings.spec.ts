@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { APP_LOAD_TIMEOUT, signUp } from './helpers';
 
-test('create a workspace MCP token, reveal it once and revoke it in Settings', async ({
+test('create a workspace MCP token, reveal it once, rename it and revoke it in Settings', async ({
   page,
   isMobile,
 }) => {
@@ -32,7 +32,28 @@ test('create a workspace MCP token, reveal it once and revoke it in Settings', a
   await expect(page.getByText('Review agent', { exact: true })).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'MCP token' })).toHaveCount(0);
 
-  await page.getByRole('button', { name: 'Revoke Review agent' }).click();
+  await page.getByRole('button', { name: 'Rename Review agent' }).click();
+  const rename = page.getByRole('dialog', { name: 'Rename MCP token' });
+  const name = rename.getByLabel('Token name');
+  await expect(name).toBeFocused();
+  await expect(name).toHaveValue('Review agent');
+  await name.press('Escape');
+  await expect(rename).toBeHidden();
+  await page.getByRole('button', { name: 'Rename Review agent' }).click();
+  await expect(name).toBeFocused();
+  // The name arrives selected, so typing replaces it.
+  await name.pressSequentially('Release agent');
+  await expect(name).toHaveValue('Release agent');
+  await name.press('Enter');
+  await expect(rename).toBeHidden();
+  await expect(page.getByText('Release agent', { exact: true })).toBeVisible();
+  await expect(page.getByText('Review agent', { exact: true })).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByText('Release agent', { exact: true })).toBeVisible({
+    timeout: APP_LOAD_TIMEOUT,
+  });
+
+  await page.getByRole('button', { name: 'Revoke Release agent' }).click();
   await page
     .getByRole('dialog', { name: 'Revoke MCP token' })
     .getByRole('button', { name: 'Revoke token' })

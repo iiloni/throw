@@ -11,6 +11,9 @@ export const createMcpTokenSchema = z.strictObject({
     .regex(/^[^\p{Cc}\p{Cf}]+$/u),
 });
 
+/** Renames a static token; the same name rules as creating one. */
+export const updateMcpTokenSchema = createMcpTokenSchema.pick({ name: true });
+
 export const mcpTokenSchema = createMcpTokenSchema.extend({
   id: z.uuid(),
   createdAt: timestampSchema,
@@ -19,6 +22,8 @@ export const mcpTokenSchema = createMcpTokenSchema.extend({
 export const mcpTokensResponseSchema = z.object({
   tokens: z.array(mcpTokenSchema),
   workspaces: z.array(z.object({ id: z.uuid(), name: z.string() })),
+  /** Whether the server renames tokens (`PATCH /api/mcp-tokens/:id`); an older one omits it. */
+  canRename: z.boolean().default(false),
 });
 
 export const createMcpTokenResponseSchema = z.object({
@@ -27,5 +32,6 @@ export const createMcpTokenResponseSchema = z.object({
 });
 
 export type CreateMcpToken = z.infer<typeof createMcpTokenSchema>;
+export type UpdateMcpToken = z.infer<typeof updateMcpTokenSchema>;
 export type McpToken = z.infer<typeof mcpTokenSchema>;
 export type McpTokensResponse = z.infer<typeof mcpTokensResponseSchema>;
