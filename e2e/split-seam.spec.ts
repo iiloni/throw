@@ -89,7 +89,7 @@ const NARROW = { width: 900, height: 800 };
  * With no task open, columns that run on past the board's right end fade there too, as they
  * do at its start: before a sticky closed rail, or at the window's edge without one.
  */
-async function assertShutSide(page: Page, { stickyClosed = false } = {}) {
+async function assertShutSide(page: Page, { stickyClosed = false, roomy = ROOMY } = {}) {
   const seam = scroller(page);
   await expect(page.locator('[data-task-pane-frame]')).toHaveCount(0);
   await expect(seam).not.toHaveAttribute('data-more-right');
@@ -114,7 +114,7 @@ async function assertShutSide(page: Page, { stickyClosed = false } = {}) {
   await viewport(seam).evaluate((element) => element.scrollTo({ left: 0 }));
 
   // Given room again, the columns fit and the fade eases out.
-  await page.setViewportSize(ROOMY);
+  await page.setViewportSize(roomy);
   await expect(seam).not.toHaveAttribute('data-more-right');
   await expect.poll(() => fade(seam, 'right')).toBe(0);
 }
@@ -122,9 +122,9 @@ async function assertShutSide(page: Page, { stickyClosed = false } = {}) {
 async function assertSides(
   page: Page,
   opener: Locator,
-  { stickyClosed = false, stickyBacklog = false } = {},
+  { stickyClosed = false, stickyBacklog = false, roomy = ROOMY } = {},
 ) {
-  await assertShutSide(page, { stickyClosed });
+  await assertShutSide(page, { stickyClosed, roomy });
   const seam = scroller(page);
 
   await opener.click();
@@ -225,8 +225,10 @@ test.describe('board side fades', () => {
   });
 
   test('fade the workspace board at its end, the open task and its start', async ({ page }) => {
-    await page.setViewportSize(ROOMY);
+    // Its five lanes (one of them folded) need more room than a project board's columns.
+    const roomy = { width: 1920, height: 800 };
+    await page.setViewportSize(roomy);
     await workspaceFixture(page);
-    await assertSides(page, card(page, 'Bake bread'));
+    await assertSides(page, card(page, 'Bake bread'), { roomy });
   });
 });

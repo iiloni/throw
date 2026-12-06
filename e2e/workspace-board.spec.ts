@@ -47,8 +47,8 @@ test.describe('desktop', () => {
     expect(regions).toEqual(['Critical', 'Default', 'Low']);
     expect(await titles(page, 'Tasting')).toEqual(['Taste the soup']);
     // A lane only some projects have names them.
-    await expect(column(page, 'Tasting').getByTitle('Only in Kitchen')).toBeVisible();
-    await expect(column(page, 'Doing').getByTitle(/^Only in/)).toHaveCount(0);
+    await expect(column(page, 'Tasting').getByLabel('Only in Kitchen')).toBeVisible();
+    await expect(column(page, 'Doing').getByLabel(/^Only in/)).toHaveCount(0);
     expect(await titles(page, 'Ideas')).toEqual(['Plan the beds', 'Sharpen knives']);
     await expect(card(page, 'Water tomatoes')).toHaveAttribute('data-color', 'orange');
     await expect(card(page, 'Bake bread')).toHaveAttribute('data-color', 'teal');
@@ -328,6 +328,12 @@ test('the phone folds lanes from the flow track and remembers them', async ({
   await expect(card(page, 'Wash up')).toBeInViewport();
   await page.getByRole('button', { name: 'Collapse Done column' }).click();
   await expect(columns.getByRole('button', { name: 'Expand Done column, 2 tasks' })).toBeVisible();
+  // The lane before it takes its place, as nothing open follows it.
+  await expect(columns.getByRole('button', { name: /^Tasting, 1 task$/ })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
+  await expect(card(page, 'Taste the soup')).toBeInViewport();
   await cancelled.click();
   await expect(columns.getByRole('button', { name: /^Cancelled, 1 task$/ })).toHaveAttribute(
     'aria-current',

@@ -65,12 +65,7 @@ function LaneProjects({ lane }: { lane: Lane }) {
   const owners = shown.filter((member) => lane.projectIds.includes(member.id));
   const names = owners.map((member) => member.name).join(', ');
   return (
-    <span
-      role="img"
-      aria-label={`Only in ${names}`}
-      title={`Only in ${names}`}
-      className="flex shrink-0 items-center gap-1"
-    >
+    <span role="img" aria-label={`Only in ${names}`} className="flex shrink-0 items-center gap-1">
       {owners.map((member) => (
         <span key={member.id} data-color={member.color} className="flex">
           <ProjectIcon name={member.icon} className="size-3.5 text-tint-accent" />
