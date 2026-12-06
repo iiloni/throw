@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
+import { type APIRequestContext, expect, type Locator, type Page, test } from '@playwright/test';
 import { STARTER_STATUSES } from '../packages/shared/src/statuses';
 import {
   webhookQuietModeSchema,
@@ -94,6 +94,16 @@ async function quietModeControl(page: Page, isMobile: boolean) {
 }
 const isOn = (isMobile: boolean) => (isMobile ? 'aria-checked' : 'aria-pressed');
 
+/** Presses the toggle and waits for the server to take it: the control flips before it does. */
+async function toggleQuietMode(page: Page, control: Locator) {
+  const saved = page.waitForResponse(
+    (response) =>
+      response.url().includes('/api/webhooks/quiet-mode') && response.request().method() === 'PUT',
+  );
+  await control.click();
+  expect((await saved).status()).toBe(200);
+}
+
 test('quiet mode holds webhooks, folds the batch and sends its net effect when turned off', async ({
   page,
   isMobile,
@@ -158,7 +168,7 @@ test('quiet mode holds webhooks, folds the batch and sends its net effect when t
     const control = await quietModeControl(page, isMobile);
     await expect(control).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
     await expect(control).toHaveAttribute(isOn(isMobile), 'false');
-    await control.click();
+    await toggleQuietMode(page, control);
     await expect(control).toHaveAttribute(isOn(isMobile), 'true');
     const state = await request.get(`/api/webhooks/quiet-mode?workspaceId=${workspaceId}`, {
       headers: account.headers,
@@ -185,7 +195,7 @@ test('quiet mode holds webhooks, folds the batch and sends its net effect when t
       await expect(page.locator('[data-quiet-mode-mark]')).toBeVisible();
     }
     const again = await quietModeControl(page, isMobile);
-    await again.click();
+    await toggleQuietMode(page, again);
     await expect(again).toHaveAttribute(isOn(isMobile), 'false');
 
     const sent = await receiver.next(({ payload }) => payload.taskId === named);

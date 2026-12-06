@@ -88,6 +88,25 @@ describe('useWebhookQuietMode', () => {
     expect(result.current).toMatchObject({ quiet: true });
   });
 
+  it('never lets a read sent while a toggle saves replace its answer', async () => {
+    const { result } = await shown(mode(false));
+    let answer: (value: WebhookQuietMode) => void = () => {};
+    server.set.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    act(() => result.current!.toggle());
+    // Read by the server before the write landed, answered after it.
+    let stale: (value: WebhookQuietMode) => void = () => {};
+    server.read.mockReturnValueOnce(new Promise((resolve) => (stale = resolve)));
+    act(() => refreshWebhookQuietMode(workspaceId));
+    await act(async () => answer(mode(true)));
+    const calls = server.read.mock.calls.length;
+    server.read.mockResolvedValue(mode(true));
+    await act(async () => stale(mode(false)));
+    expect(result.current).toMatchObject({ quiet: true, saving: false });
+    // It asks again once that read is back, for whatever it was sent for.
+    await waitFor(() => expect(server.read.mock.calls.length).toBe(calls + 1));
+    expect(result.current).toMatchObject({ quiet: true });
+  });
+
   it('asks once more when asked while a read is on its way', async () => {
     const { result } = await shown(mode(false, 1));
     let first: (value: WebhookQuietMode) => void = () => {};

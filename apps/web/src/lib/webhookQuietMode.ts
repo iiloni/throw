@@ -85,6 +85,10 @@ async function toggle(workspaceId: string) {
   });
   try {
     const mode = await api.setWebhookQuietMode({ workspaceId, quiet });
+    // A read sent while this was saving may have been answered before the write landed: drop
+    // it, and ask again after it so whatever else it was asked for still arrives.
+    generations.set(workspaceId, (generations.get(workspaceId) ?? 0) + 1);
+    if (loading.has(workspaceId)) askAgain.add(workspaceId);
     put(workspaceId, { status: 'ready', mode, saving: false });
     channel?.postMessage(workspaceId);
   } catch {
