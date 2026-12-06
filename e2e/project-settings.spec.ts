@@ -487,6 +487,12 @@ test('opening a task while settings are still loading goes to its project board'
       (await import('/src/lib/tasks.ts')).createTask(projectId, { title: 'Open while loading' }),
     fixture.projectId,
   );
+  // A page load drops a write still on its way to the server, so the board would never see it.
+  await synced
+    .poll(async () =>
+      (await shapeRows(page.request, 'tasks', fixture.headers)).some((row) => row.id === taskId),
+    )
+    .toBe(true);
   await page.goto(`${fixture.board}?view=board`);
   await expect(page.getByRole('article', { name: /Open while loading/ })).toBeVisible({
     timeout: APP_LOAD_TIMEOUT,
