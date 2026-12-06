@@ -134,6 +134,9 @@ apart from the relation picker: it links a pasted address or `#123` while the pr
 (`lib/githubLinks.ts`) and binds the project's releases (`lib/releaseBindings.ts`), online only.
 Board cards show a pull request mark from `TaskPullRequestsContext` (`Board/githubLinks.ts`),
 previewed on hover with a mouse.
+Board cards count their comments from `TaskCommentsContext` (`Board/comments.ts`), filled in
+jade while some are unread. Read is device-local per account (`lib/commentsSeen.ts`): the
+timeline marks a task's comments read while its Comments tab shows them.
 The activity log syncs to devices and comments are built (`lib/comments.ts`), with a
 timeline query in `collections.ts` and the task's tabs in `TaskDetails/TaskTimeline.tsx`. The
 History tab's newest-first rail is `TaskDetails/TaskHistory.tsx`, worded by `history.ts`; comment
