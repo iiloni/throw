@@ -70,10 +70,7 @@ export function HistoryToolbar({
                 run?.();
               }}
               tooltipSide={floating ? 'top' : 'bottom'}
-              className={cn(
-                '[&_svg]:size-5',
-                floating ? 'size-11 rounded-[calc(var(--dock-radius)-0.25rem)]' : 'size-10',
-              )}
+              className={cn('[&_svg]:size-5', floating ? 'size-11 rounded-dock-inset' : 'size-10')}
             >
               <Icon />
             </IconButton>

@@ -525,11 +525,44 @@
   --font-display: "Bricolage Grotesque Variable", "Figtree Variable", ui-sans-serif, sans-serif;
 }
 
+/*
+ * Corner radii. Every surface takes one of these tiers, so peers match on every screen. The
+ * scale is Catch's: the shadcn steps around `--radius`, Tailwind's 2xl and 3xl, and the dock's
+ * rounded rectangle, with the special shapes named below.
+ *
+ *   28px  rounded-sheet       sheets and dialogs: the drawer's top, BottomSheet, the palette
+ *   24px  rounded-3xl         panels: board columns and rails, the task pane's card and side
+ *                             column, menus and popovers, graph group frames
+ *   22px  rounded-dock        the dock, glass bars beside it, controls as tall as it
+ *   20px  rounded-bubble      2.5rem glass bars that wrap: toasts, the search bar's notices
+ *   16px  rounded-2xl / -xl   cards and everything at a card's scale: task, comment and graph
+ *                             cards, settings groups, rows, fields, buttons, menu items (2xl
+ *                             for surfaces, xl for controls and rows; both are 16px)
+ *   12px  rounded-lg          compact controls (32px or less) and controls inset in a 16px track
+ *   10px  rounded-md          chips: tags, counts, badges, tooltips
+ *    8px  rounded-sm          marks within text and lines of a dense list
+ *    5px  rounded-mini        keycaps and card glyphs
+ *   22%   rounded-[22%]       project and app icon images, as a launcher draws them
+ *   pill  rounded-full        pills, avatars, dots and round icon buttons
+ *
+ * Nested surfaces stay concentric: where a control sits close inside a rounded surface, its
+ * radius is the surface's less the inset (`inner = outer - padding`): items in a 24px menu
+ * padded 0.5rem are 16px, tabs in a 16px track padded 0.25rem are 12px, and controls inset in
+ * the dock take rounded-dock-inset (0.25rem in) or rounded-dock-well (0.375rem in). Content
+ * padded more than about 0.5rem takes its own tier instead. Text-sized marks in the editor
+ * (inline code, task references) use em so they scale with the type.
+ */
 @theme inline {
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
+  --radius-sheet: 1.75rem;
+  --radius-dock: var(--dock-radius);
+  --radius-dock-inset: calc(var(--dock-radius) - 0.25rem);
+  --radius-dock-well: calc(var(--dock-radius) - 0.375rem);
+  --radius-bubble: 1.25rem;
+  --radius-mini: 0.3125rem;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -882,7 +915,7 @@ body:has(section.board-column[data-column-color]) .column-strip {
   transition: height 220ms var(--ease-emphasized);
 }
 .board-gap > div {
-  border-radius: 1rem;
+  border-radius: var(--radius-2xl);
   background: color-mix(in oklab, var(--foreground) 7%, transparent);
 }
 
@@ -948,7 +981,7 @@ body:has(section.board-column[data-column-color]) .column-strip {
 .zone-header[data-mode="rail"] .zone-header-face {
   height: 2.25rem;
   margin-bottom: 0.5rem;
-  border-radius: 0.875rem;
+  border-radius: var(--radius-xl);
   background: color-mix(in oklab, var(--foreground) 7%, transparent);
   padding-inline: 0.75rem;
 }
@@ -993,7 +1026,7 @@ body:has(section.board-column[data-column-color]) .column-strip {
  */
 .search-rail-connected {
   background-color: var(--search-surface);
-  border-radius: 1rem 0 0 1rem;
+  border-radius: var(--radius-2xl) 0 0 var(--radius-2xl);
 }
 .search-rail-connected::before,
 .search-rail-connected::after {
@@ -1359,7 +1392,7 @@ html:active-view-transition [data-drawer]:not([data-sunk]) {
  */
 /* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
 html:active-view-transition-type(docked)::view-transition-group(dock) {
-  border-radius: 1.75rem 1.75rem 0 0;
+  border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
   backdrop-filter: blur(32px) saturate(180%);
 
   @media (prefers-reduced-transparency: reduce) {

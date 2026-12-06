@@ -856,7 +856,7 @@ function SelectionDock({ reduced }: { reduced: boolean }) {
   return (
     <div
       ref={root}
-      className="glass-thick pointer-events-auto flex w-full max-w-md flex-col overflow-hidden rounded-[var(--dock-radius)]"
+      className="glass-thick pointer-events-auto flex w-full max-w-md flex-col overflow-hidden rounded-dock"
     >
       {/* After the panel in the flow, so Tab reaches the panel from the control that opened it. */}
       <div className="order-last flex h-[var(--dock-height)] items-center gap-1 pr-1.5 pl-4">

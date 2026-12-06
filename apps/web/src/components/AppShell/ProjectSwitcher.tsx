@@ -320,7 +320,7 @@ function PairCount({ count }: { count: number }) {
 }
 
 const tileClass =
-  'relative flex min-h-[6.5rem] flex-col items-start justify-between gap-3 rounded-[1.25rem] p-3.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring';
+  'relative flex min-h-[6.5rem] flex-col items-start justify-between gap-3 rounded-2xl p-3.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
 function Tile({
   label,

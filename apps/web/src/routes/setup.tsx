@@ -49,7 +49,7 @@ function SetupPage() {
       </h1>
       <form
         onSubmit={submit}
-        className="flex w-full max-w-sm flex-col gap-3 rounded-lg border bg-card p-6"
+        className="flex w-full max-w-sm flex-col gap-3 rounded-3xl border bg-card p-6"
       >
         <h2 className="font-display font-bold text-2xl">Connect to your server</h2>
         <Input

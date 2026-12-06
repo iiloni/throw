@@ -126,7 +126,7 @@ function ContextMenuTrigger({
   );
 }
 
-const surface = 'context-menu glass-thick z-50 flex flex-col overflow-hidden rounded-2xl';
+const surface = 'context-menu glass-thick z-50 flex flex-col overflow-hidden rounded-3xl';
 
 function ContextMenuContent({
   className,
@@ -144,7 +144,7 @@ function ContextMenuContent({
       >
         <ScrollBox
           className="max-h-[min(70dvh,var(--radix-context-menu-content-available-height))] [--scrollbar-inset:0.75rem]"
-          viewportClassName="p-1.5"
+          viewportClassName="p-2"
         >
           {children}
         </ScrollBox>
@@ -265,7 +265,7 @@ function ContextMenuSubContent({
       >
         <ScrollBox
           className="max-h-[min(70dvh,var(--radix-context-menu-content-available-height))] [--scrollbar-inset:0.75rem]"
-          viewportClassName="p-1.5"
+          viewportClassName="p-2"
         >
           {children}
         </ScrollBox>

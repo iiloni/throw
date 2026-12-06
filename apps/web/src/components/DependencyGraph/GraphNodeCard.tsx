@@ -199,7 +199,7 @@ export const GraphGroupFrame = memo(function GraphGroupFrame({
       exit={reduced ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0 }}
       transition={reduced ? { duration: 0 } : springs.smooth}
       className={cn(
-        'pointer-events-none absolute top-0 left-0 rounded-[1.375rem] border',
+        'pointer-events-none absolute top-0 left-0 rounded-3xl border',
         node.color ? 'border-tint-accent/25 bg-tint/40' : 'border-border bg-foreground/[0.025]',
         critical && 'ring-2 ring-priority-high/80',
         open && 'ring-2 ring-brand',
@@ -223,7 +223,7 @@ export const GraphGroupFrame = memo(function GraphGroupFrame({
         onBlur={() => onFocusNode(null)}
         onKeyDown={(event) => onKeyDown(event, node.id)}
         style={{ height: header }}
-        className="pointer-events-auto flex w-full min-w-0 cursor-pointer select-none items-center gap-2 rounded-t-[1.375rem] px-3.5 text-left text-foreground/70 text-xs outline-none transition-colors [-webkit-touch-callout:none] hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/60"
+        className="pointer-events-auto flex w-full min-w-0 cursor-pointer select-none items-center gap-2 rounded-t-3xl px-3.5 text-left text-foreground/70 text-xs outline-none transition-colors [-webkit-touch-callout:none] hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/60"
       >
         <StatusGlyph
           category={node.category}

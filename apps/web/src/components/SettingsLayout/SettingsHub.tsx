@@ -84,7 +84,7 @@ export function SettingsHub({
             badge: (
               <span
                 data-color={project.color}
-                className="flex size-5 shrink-0 items-center justify-center rounded-md bg-tint text-tint-accent"
+                className="flex size-5 shrink-0 items-center justify-center rounded-sm bg-tint text-tint-accent"
               >
                 <ProjectIcon name={project.icon} className="size-3.5" />
               </span>

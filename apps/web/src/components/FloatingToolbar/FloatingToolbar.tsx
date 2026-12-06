@@ -13,7 +13,7 @@ export function FloatingToolbar({
   label,
   from,
   className,
-  surfaceClassName = 'rounded-[var(--dock-radius)]',
+  surfaceClassName = 'rounded-dock',
   children,
 }: {
   label: string;

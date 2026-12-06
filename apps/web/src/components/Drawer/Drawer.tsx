@@ -579,7 +579,7 @@ export function Drawer({
         // painted drawer instead of painting it again, with all its cards, on every frame. A
         // transform, unlike opacity or a filter, leaves the glass blurring the board behind it.
         className={cn(
-          'fixed inset-x-0 top-[calc(var(--safe-top)+0.5rem)] mx-auto flex w-full max-w-md flex-col rounded-t-[1.75rem] border border-transparent outline-none will-change-transform',
+          'fixed inset-x-0 top-[calc(var(--safe-top)+0.5rem)] mx-auto flex w-full max-w-md flex-col rounded-t-sheet border border-transparent outline-none will-change-transform',
           raised ? 'z-[45]' : 'z-30',
           // Over a card, the drawer keeps its full height and the keyboard rides under the dock
           // until a page reaches past it, so a picker settles low, by the fingers.
@@ -614,7 +614,7 @@ export function Drawer({
                 if (paged) onClosePage();
               }}
               // Sits behind the drawer's -z-10 glass so the card's shadow never paints over the dock.
-              className="absolute inset-x-3 bottom-full -z-20 mb-3 flex max-h-[calc(100dvh-var(--keyboard)-var(--safe-top)-var(--dock-height)-3rem)] flex-col overflow-hidden rounded-[28px] bg-card text-card-foreground shadow-[0_24px_60px_-12px_oklch(0_0_0/0.45)]"
+              className="absolute inset-x-3 bottom-full -z-20 mb-3 flex max-h-[calc(100dvh-var(--keyboard)-var(--safe-top)-var(--dock-height)-3rem)] flex-col overflow-hidden rounded-sheet bg-card text-card-foreground shadow-[0_24px_60px_-12px_oklch(0_0_0/0.45)]"
               // Grows out of the dock's create button, below the card's bottom-right corner.
               style={{
                 transformOrigin: 'calc(100% - 2rem) calc(100% + 3rem)',
@@ -812,7 +812,7 @@ function MoveFooter({
         data-drop-expand={present ? '' : undefined}
         style={{ height }}
         className={cn(
-          'glass-thick overflow-hidden rounded-t-[1.75rem] shadow-[0_-8px_24px_-12px_oklch(0_0_0/0.25)]',
+          'glass-thick overflow-hidden rounded-t-sheet shadow-[0_-8px_24px_-12px_oklch(0_0_0/0.25)]',
           present && 'pointer-events-auto',
         )}
       >
