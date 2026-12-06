@@ -16,16 +16,16 @@ import {
 } from './filter';
 import type { BoardData } from './model';
 import {
-  CATEGORIES,
   type Category,
   canNest,
-  categoryTarget,
   compareClosed,
   compareTasks,
   DEFAULT_PRIORITY,
   groupByPriority,
   isCard,
   isClosed,
+  type LaneTarget,
+  laneOf,
   movedElsewhere,
   moveTo,
   type Place,
@@ -36,9 +36,12 @@ import {
   resolveSend,
   sendToStatus,
   statusById,
+  statusLane,
   subtasksOf,
   type Task,
   targetCategory,
+  targetLane,
+  workspaceLanes,
 } from './model';
 import { rememberTaskOrigin } from './taskTransition';
 
@@ -106,10 +109,11 @@ export function setSubtasksAsCards(value: boolean) {
 }
 
 /**
- * Desktop columns folded to a strip, kept on the device as Catch keeps its deck's. A project
- * board keeps the ids of its folded active statuses under its own key, which a phone's pager
- * also skips. The workspace board keeps one flag per category, which its phone pages share
- * for Done and Cancelled only.
+ * Columns folded to a strip, kept on the device as Catch keeps its deck's. A project board
+ * keeps the ids of its folded active statuses under its own key, which a phone's pager also
+ * skips. The workspace board keeps a flag per lane, by its id (a category and a status name),
+ * so a lane stays folded across workspaces and filters; a lane never folded or opened follows
+ * the flag its category had before lanes, which leaves Cancelled folded at first.
  */
 const collapsedSchema = z.array(z.string());
 const foldedSchema = z.object({
@@ -119,37 +123,45 @@ const foldedSchema = z.object({
   cancelled: z.boolean().default(true),
 });
 const FOLDED_KEY = 'throw-workspace-board-folded';
+const lanesFoldedSchema = z.record(z.string(), z.boolean());
+const LANES_FOLDED_KEY = 'throw-workspace-board-lanes-folded';
 const collapsedKey = (projectId: string) => `throw-board-collapsed:${projectId}`;
 const storedFolded = () => readPreference(FOLDED_KEY, foldedSchema, foldedSchema.parse({}));
 
-/** Done starts open and Cancelled folded; a choice to fold or open either stays on the device. */
-export function useFoldedColumns() {
-  return usePersistentState(FOLDED_KEY, foldedSchema, foldedSchema.parse({}));
+const storedLanesFolded = () => readPreference(LANES_FOLDED_KEY, lanesFoldedSchema, {});
+
+/** Whether a workspace board column is folded: its own choice, or its category's from before. */
+function laneFolded(
+  columnId: string,
+  lanes: Record<string, boolean>,
+  folded: z.infer<typeof foldedSchema>,
+) {
+  const category = targetCategory(columnId) ?? targetLane(columnId)?.category ?? null;
+  if (category === null) return false;
+  return lanes[columnId] ?? folded[category];
 }
 
 /**
  * Which columns of the board shown are folded. A column is an active status's id on a project
- * board, or a category target (`category:done`) on the workspace board.
+ * board, or a lane (`lane:active:review`) on the workspace board.
  */
 export function useCollapsedColumns(project: Project) {
   const [ids] = usePersistentState(collapsedKey(project.id), collapsedSchema, []);
-  const [folded] = useFoldedColumns();
+  const [folded] = usePersistentState(FOLDED_KEY, foldedSchema, foldedSchema.parse({}));
+  const [lanes] = usePersistentState(LANES_FOLDED_KEY, lanesFoldedSchema, {});
   const workspace = project.members !== undefined;
   return {
-    isCollapsed: (columnId: string) => {
-      const category = targetCategory(columnId);
-      return workspace ? category !== null && folded[category] : ids.includes(columnId);
-    },
+    isCollapsed: (columnId: string) =>
+      workspace ? laneFolded(columnId, lanes, folded) : ids.includes(columnId),
     setCollapsed: (columnId: string, value: boolean) => setCollapsed(project, columnId, value),
   };
 }
 
 function setCollapsed(project: Project, columnId: string, value: boolean) {
   if (project.members !== undefined) {
-    const category = targetCategory(columnId);
-    const folded = storedFolded();
-    if (category && folded[category] !== value)
-      writePreference(FOLDED_KEY, { ...folded, [category]: value });
+    const lanes = storedLanesFolded();
+    if (laneFolded(columnId, lanes, storedFolded()) !== value)
+      writePreference(LANES_FOLDED_KEY, { ...lanes, [columnId]: value });
     return;
   }
   const ids = readPreference(collapsedKey(project.id), collapsedSchema, []);
@@ -162,12 +174,12 @@ function setCollapsed(project: Project, columnId: string, value: boolean) {
 
 /**
  * The desktop column a task's card shows in, when it is one that folds: an active status's
- * column on a project board, the category's on the workspace board.
+ * column on a project board, its status's lane on the workspace board.
  */
 export function foldingColumnOf(project: Project, task: Task) {
   const status = statusById(project, task.statusId);
   if (!status) return null;
-  if (project.members !== undefined) return categoryTarget(status.category);
+  if (project.members !== undefined) return laneOf(status);
   return status.category === 'active' ? status.id : null;
 }
 
@@ -269,6 +281,35 @@ export function setTaskPaneExpanded(expanded: boolean) {
  */
 export const taskPaneResize = createStore<number | null>(null);
 
+/**
+ * The workspace board's project filter, kept on the device per workspace board (spec, "The
+ * cross-project board"), so leaving the board or reloading it keeps the projects chosen. The
+ * board's filter holds the chosen projects that still exist; what is stored keeps the rest, so a
+ * project that syncs late or comes back is chosen again.
+ */
+const projectScopeSchema = z.array(z.string());
+const projectScopeKey = (boardId: string) => `throw-board-projects:${boardId}`;
+
+function storedScope(data: BoardData): string[] {
+  const members = data.project.members;
+  if (!members) return [];
+  const ids = readPreference(projectScopeKey(data.project.id), projectScopeSchema, []);
+  return ids.filter((id) => members.some((member) => member.id === id));
+}
+
+function sameIds(a: readonly string[], b: readonly string[]) {
+  return a.length === b.length && a.every((id, index) => id === b[index]);
+}
+
+/** Keeps a changed project filter for the workspace board on screen. */
+function keepScope(state: BoardState, projectIds: string[]) {
+  const data = shown(state);
+  if (!data?.project.members) return;
+  const key = projectScopeKey(data.project.id);
+  if (!sameIds(readPreference(key, projectScopeSchema, []), projectIds))
+    writePreference(key, projectIds);
+}
+
 export type BoardState = {
   boards: BoardData[];
   /** Null only in the mock prototype. The drag step will extend this boundary. */
@@ -302,7 +343,10 @@ export type BoardState = {
   announcement: string;
   /** A task just created, whose title is waiting to be written. */
   newTaskId: string | null;
-  /** Search and filters narrowing the cards shown; view state, never kept. */
+  /**
+   * Search and filters narrowing the cards shown; view state, never kept, but for the
+   * workspace board's project filter, which the device keeps.
+   */
   filter: BoardFilter;
   /** The columns' order: the board's own, or the temporary size sort. */
   sort: BoardSort;
@@ -464,7 +508,13 @@ export function receiveBoard(data: BoardData, actions: BoardActions, awaitingTas
   if (before.projectId !== data.project.id || before.actions === null) {
     added = null;
     fresh = null;
-    board.set({ ...initialBoard([data]), actions, awaitingTasks });
+    const initial = initialBoard([data]);
+    board.set({
+      ...initial,
+      filter: { ...initial.filter, projectIds: storedScope(data) },
+      actions,
+      awaitingTasks,
+    });
   } else {
     const exists = (id: string) => data.tasks.some((task) => task.id === id);
     const canOpen = (id: string) => canOpenTask(id, data);
@@ -477,6 +527,10 @@ export function receiveBoard(data: BoardData, actions: BoardActions, awaitingTas
       taskTrail: open ? before.taskTrail.filter(canOpen) : [],
       expanded: before.expanded.filter(exists),
       selection: before.selection.filter(exists),
+      // Projects that sync, go or come back join or leave the chosen ones as they do.
+      ...(data.project.members && !sameIds(storedScope(data), before.filter.projectIds)
+        ? { filter: { ...before.filter, projectIds: storedScope(data) } }
+        : {}),
       // A card carried from the keyboard that another device trashed or purged is dropped.
       ...(before.carrying && !exists(before.carrying.taskId)
         ? { carrying: null, announcement: 'The carried task was removed on another device.' }
@@ -578,7 +632,12 @@ export function selectProject(projectId: string) {
  * Lists are where cards can be placed: one per active status, plus the backlog gallery.
  * The closed zone is ordered by time, so cards are sent to it, never placed in it.
  */
-export type ListId = 'backlog' | 'closed' | `status:${string}` | `category:${Category}`;
+export type ListId =
+  | 'backlog'
+  | 'closed'
+  | `status:${string}`
+  | `category:${Category}`
+  | LaneTarget;
 
 export function listStatusId(listId: ListId) {
   return listId.startsWith('status:') ? listId.slice('status:'.length) : undefined;
@@ -625,15 +684,20 @@ export function bandsOf(
 export function listTasks(state: BoardState, listId: ListId): Task[] {
   const data = current(state);
   const { project, tasks } = data;
-  const category = targetCategory(listId);
+  const lane = targetLane(listId);
+  const category = targetCategory(listId) ?? lane?.category ?? null;
   const statusIds =
     listId === 'backlog'
       ? statusIdsIn(project, ['backlog'], state.backlogFilter)
       : listId === 'closed'
         ? statusIdsIn(project, ['done', 'cancelled'], state.closedFilter)
-        : category
-          ? statusIdsIn(project, [category], null)
-          : [listStatusId(listId)];
+        : lane
+          ? project.statuses
+              .filter((status) => statusLane(project, status.id) === listId)
+              .map((status) => status.id)
+          : category
+            ? statusIdsIn(project, [category], null)
+            : [listStatusId(listId)];
   const visible = visibleIds(state);
   const order = sortOrder(state.sort);
   const banded = category !== null && isClosed(category);
@@ -666,15 +730,19 @@ export function listTasks(state: BoardState, listId: ListId): Task[] {
 export function shownTasks(state: BoardState): Task[] {
   const { project } = current(state);
   const lists: ListId[] = project.members
-    ? CATEGORIES.map((category) => categoryTarget(category))
+    ? workspaceLanes(project, state.filter.projectIds).map((lane) => lane.id)
     : project.statuses.map((status) => `status:${status.id}` as const);
   return lists.flatMap((list) => listTasks(state, list));
 }
 
-/** The cards in a status, or in every status of a category target, as the filter leaves them. */
+/**
+ * The cards in a status, or in every status of a category target or lane, as the filter
+ * leaves them.
+ */
 export function countIn(state: BoardState, statusId: string) {
   const category = targetCategory(statusId);
   if (category) return listTasks(state, `category:${category}`).length;
+  if (targetLane(statusId)) return listTasks(state, statusId as LaneTarget).length;
   const visible = visibleIds(state);
   const data = current(state);
   return data.tasks.filter(
@@ -688,15 +756,27 @@ export function countIn(state: BoardState, statusId: string) {
 /** Narrows the board. Choosing tags or Untagged takes the other away, as in Catch. */
 export function setFilter(change: Partial<BoardFilter>) {
   update((state) => ({ filter: { ...state.filter, ...change } }));
+  if (change.projectIds) keepScope(board.get(), change.projectIds);
+}
+
+/** Adds a project to the workspace board's filter, or takes it away. */
+export function toggleProjectFilter(projectId: string) {
+  const { projectIds } = board.get().filter;
+  setFilter({
+    projectIds: projectIds.includes(projectId)
+      ? projectIds.filter((id) => id !== projectId)
+      : [...projectIds, projectId],
+  });
 }
 
 export function setSort(sort: BoardSort) {
   update({ sort });
 }
 
-/** Shows every card again in the board's own order. */
+/** Shows every card again in the board's own order, of every project. */
 export function clearFilters() {
   update({ filter: EMPTY_FILTER, sort: 'priority' });
+  keepScope(board.get(), []);
 }
 
 /** Search or a filter narrows the board, or a sort reorders it. */
@@ -732,9 +812,16 @@ export function collapseSearch() {
   if (board.get().searching) update({ searching: false });
 }
 
-/** Closes the bar, and with it the search, its filters and the sort. */
+/**
+ * Closes the bar, and with it the search, its filters and the sort. The workspace board's
+ * projects stay chosen: they are the board's view, kept on the device, not a passing search.
+ */
 export function closeSearch() {
-  update({ searching: false, filter: EMPTY_FILTER, sort: 'priority' });
+  update((state) => ({
+    searching: false,
+    filter: { ...EMPTY_FILTER, projectIds: state.filter.projectIds },
+    sort: 'priority',
+  }));
 }
 
 /**
@@ -820,7 +907,8 @@ export function promotionPlace(
   const category = targetCategory(listId);
   const statusId =
     listStatusId(listId) ??
-    (category !== null && statusById(project, task.statusId)?.category === category
+    ((category !== null && statusById(project, task.statusId)?.category === category) ||
+    (targetLane(listId) !== null && statusLane(project, task.statusId) === listId)
       ? task.statusId
       : undefined);
   if (statusId === undefined) return null;

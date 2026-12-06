@@ -713,7 +713,14 @@ describe('a narrowed board', () => {
     expect(activeFilterCount(board.get())).toBe(6);
     expect(narrowed(board.get())).toBe(true);
 
-    setFilter({ query: '', tagIds: [], untagged: true, sizes: [], unsized: false, projectId: 'p' });
+    setFilter({
+      query: '',
+      tagIds: [],
+      untagged: true,
+      sizes: [],
+      unsized: false,
+      projectIds: ['p'],
+    });
     setSort('priority');
     expect(activeFilterCount(board.get())).toBe(2);
     expect(narrowed(board.get())).toBe(true);

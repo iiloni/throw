@@ -6,6 +6,7 @@ import {
   SEARCH_SIDEBAR_MIN,
   SEARCH_SPACE,
 } from '@/components/BoardSearch/BoardSearch';
+import { ProjectIcon } from '@/components/ProjectIcon/ProjectIcon';
 import { ScrollArea, ScrollAreaViewport, ScrollBar } from '@/components/ui/scroll-area';
 import { cn } from '@/lib/utils';
 import { BoardColumn, ColumnHeader } from './BoardColumn';
@@ -30,14 +31,15 @@ import { drag, makingWay } from './drag';
 import { PriorityIcon } from './glyphs';
 import { LayoutMorph } from './LayoutMorph';
 import {
-  CATEGORIES,
-  type Category,
-  categoryTarget,
+  type Lane,
+  laneOf,
+  laneStatus,
   priorityName,
   projectOf,
+  shownMembers,
   statusById,
+  workspaceLanes,
 } from './model';
-import { CATEGORY_NAMES } from './StatusMenu';
 import { StatusTile } from './StatusTile';
 import {
   bandsOf,
@@ -51,32 +53,53 @@ import {
 } from './state';
 import { TaskCard } from './TaskCard';
 
-/** The categories a phone folds away: closed work. Desktop folds any column. */
-/** The categories as the compact board's pages, in the order work moves. */
-const COLUMNS = CATEGORIES.map((category) => ({
-  id: categoryTarget(category),
-  name: CATEGORY_NAMES[category],
-  category,
-  isDefault: true,
-}));
+/**
+ * The projects a lane belongs to, where not every shown project has it: a workflow of its own
+ * among others, named by its projects' icons in their colors.
+ */
+function LaneProjects({ lane }: { lane: Lane }) {
+  const state = board.use();
+  const { project } = current(state);
+  const shown = shownMembers(project, state.filter.projectIds);
+  if (lane.projectIds.length >= shown.length) return null;
+  const owners = shown.filter((member) => lane.projectIds.includes(member.id));
+  const names = owners.map((member) => member.name).join(', ');
+  return (
+    <span
+      role="img"
+      aria-label={`Only in ${names}`}
+      title={`Only in ${names}`}
+      className="flex shrink-0 items-center gap-1"
+    >
+      {owners.map((member) => (
+        <span key={member.id} data-color={member.color} className="flex">
+          <ProjectIcon name={member.icon} className="size-3.5 text-tint-accent" />
+        </span>
+      ))}
+    </span>
+  );
+}
 
-export function foldableCategory(category: string): 'done' | 'cancelled' | null {
-  return category === 'done' || category === 'cancelled' ? category : null;
+/** The lane a board opens on: its first active one, or its first. */
+export function firstLane(lanes: Lane[]) {
+  return (lanes.find((lane) => lane.category === 'active') ?? lanes[0])?.id ?? null;
 }
 
 /**
- * The cross-project board on a wide screen: Backlog, Active, Done and Cancelled side by side,
- * each banded by priority. A wide column lays each band out as a masonry grid.
+ * The cross-project board on a wide screen: the shown projects' statuses mirrored as lanes side
+ * by side, in the order work moves, each banded by priority. A wide column lays each band out
+ * as a masonry grid.
  */
 export function WorkspaceDesktopBoard() {
   useSpotlightCleanup();
   const state = board.use();
   const { project } = current(state);
+  const lanes = workspaceLanes(project, state.filter.projectIds);
   const [frame, frameWidth] = useWidth();
   const { isCollapsed, setCollapsed } = useCollapsedColumns(project);
   const docked = frameWidth >= SEARCH_SIDEBAR_MIN;
   const paneSpace = usePaneSpace(state, frameWidth);
-  // Beside a task on a narrow window or an unfolded foldable, one category a page, as on a phone.
+  // Beside a task on a narrow window or an unfolded foldable, one lane a page, as on a phone.
   const restWidth = boardRestWidth({
     frameWidth,
     rowWidth: 0,
@@ -104,11 +127,11 @@ export function WorkspaceDesktopBoard() {
             {compact ? (
               <CompactFrame width={restWidth}>
                 <CompactPager
-                  columns={COLUMNS}
+                  columns={lanes}
                   handoff={handoff}
-                  start={categoryTarget('active')}
-                  origin={(column) => column.category}
-                  page={(column) => <CategoryColumn category={column.category} />}
+                  start={firstLane(lanes)}
+                  origin={(column) => column.id}
+                  page={(column) => <LaneColumn lane={column as Lane} />}
                 />
               </CompactFrame>
             ) : (
@@ -123,29 +146,25 @@ export function WorkspaceDesktopBoard() {
                   data-autoscroll-x=""
                   className="[&>div]:!flex-row [&>div]:h-full [&>div]:gap-3 [&>div]:px-6"
                 >
-                  {CATEGORIES.map((category, index) => {
-                    const target = categoryTarget(category);
-                    return (
-                      <BoardColumn
-                        key={category}
-                        columnId={target}
-                        name={CATEGORY_NAMES[category]}
-                        category={category}
-                        count={countIn(state, target)}
-                        collapsed={isCollapsed(target)}
-                        onToggle={(value) => setCollapsed(target, value)}
-                        index={index}
-                        className="min-w-[18rem] max-w-[200rem] grow basis-[18rem]"
-                      >
-                        {() => (
-                          <CategoryColumn
-                            category={category}
-                            onCollapse={() => setCollapsed(target, true)}
-                          />
-                        )}
-                      </BoardColumn>
-                    );
-                  })}
+                  {lanes.map((lane, index) => (
+                    <BoardColumn
+                      key={lane.id}
+                      columnId={lane.id}
+                      homes={lane.statusIds}
+                      color={lane.color}
+                      name={lane.name}
+                      category={lane.category}
+                      count={countIn(state, lane.id)}
+                      collapsed={isCollapsed(lane.id)}
+                      onToggle={(value) => setCollapsed(lane.id, value)}
+                      index={index}
+                      className="min-w-[18rem] max-w-[200rem] grow basis-[18rem]"
+                    >
+                      {() => (
+                        <LaneColumn lane={lane} onCollapse={() => setCollapsed(lane.id, true)} />
+                      )}
+                    </BoardColumn>
+                  ))}
                 </ScrollAreaViewport>
                 <ScrollBar orientation="horizontal" />
               </ScrollArea>
@@ -162,15 +181,17 @@ export function WorkspaceDesktopBoard() {
 }
 
 /**
- * One category across every project. Under a single held card it turns, in place, into that
- * card's own project's statuses for the category; under several, the column takes them all,
- * each to its project's default status there. Folded, its strip takes either at the default.
+ * One lane across the shown projects: each project's status of its name. Under a single held
+ * card it turns, in place, into that card's own status of the lane, or where the card's project
+ * has none, says where the card would go instead (its project's default status in the lane's
+ * category, unless it is in that category already). Under several, the column takes them all,
+ * each as it would alone. Folded, its strip takes either as the column would.
  */
-function CategoryColumn({
-  category,
+function LaneColumn({
+  lane,
   onCollapse,
 }: {
-  category: Category;
+  lane: Lane;
   /** Without it, no header: the compact board names the column in its flow track, and folds it there. */
   onCollapse?: () => void;
 }) {
@@ -179,31 +200,39 @@ function CategoryColumn({
   const held = drag.use();
   const reduced = useReducedMotion();
   const { project, tasks } = current(state);
-  const target = categoryTarget(category);
+  const target = lane.id;
   const listId: ListId = target;
   const dragging = makingWay(held);
   const aimed = dragging ? held.target : null;
-  const over =
-    aimed?.kind === 'status' &&
-    (aimed.statusId === target || statusById(project, aimed.statusId)?.category === category);
   const lead = dragging && held.ids.length === 1 ? tasks.find((t) => t.id === held.ids[0]) : null;
-  const choices = lead
-    ? projectOf(project, lead).statuses.filter((status) => status.category === category)
-    : [];
+  const own = lead ? projectOf(project, lead) : null;
+  const exact = own?.statuses.find((status) => laneOf(status) === target);
+  // Without a status of the lane's name, the card goes where the lane itself sends it: its
+  // project's default in the category, or nowhere when it is in that category already.
+  const instead = lead && own && !exact ? laneStatus(own, lead, target) : null;
+  const holding = lead && own ? statusById(own, lead.statusId) : undefined;
+  const over =
+    aimed?.kind === 'status' && (aimed.statusId === target || aimed.statusId === exact?.id);
   const count = countIn(state, target);
-  const name = CATEGORY_NAMES[category];
+  const name = lane.name;
   const bands = bandsOf(state, listTasks(state, listId));
 
   return (
     <section
       aria-label={name}
       data-drop-status={target}
-      data-status-home={target}
+      data-status-home={[target, ...lane.statusIds].join(' ')}
       data-over={over ? '' : undefined}
       className="board-column relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-3xl"
     >
       {onCollapse && (
-        <ColumnHeader name={name} count={count} category={category} onCollapse={onCollapse} />
+        <ColumnHeader
+          name={name}
+          count={count}
+          category={lane.category}
+          detail={<LaneProjects lane={lane} />}
+          onCollapse={onCollapse}
+        />
       )}
       <ScrollArea edges className="card-scroller min-h-0 flex-1 [--scrollbar-inset:0.5rem]">
         <ScrollAreaViewport data-autoscroll="">
@@ -225,7 +254,7 @@ function CategoryColumn({
                 <div className="gap-3 [column-width:16rem]">
                   {band.tasks.map((task) => (
                     <div key={task.id} data-slot={task.id} className="break-inside-avoid pb-3">
-                      <TaskCard task={task} showStatus />
+                      <TaskCard task={task} />
                     </div>
                   ))}
                 </div>
@@ -251,10 +280,14 @@ function CategoryColumn({
             transition={{ duration: reduced ? 0 : 0.14 }}
           >
             <p className="px-1 font-semibold text-[0.6875rem] text-muted-foreground uppercase tracking-[0.06em]">
-              {lead ? `${projectOf(project, lead).name} · ${name}` : name}
+              {own ? (exact ? `${own.name} · ${exact.name}` : `${own.name} has no ${name}`) : name}
             </p>
-            {lead ? (
-              choices.map((status) => <StatusTile key={status.id} status={status} />)
+            {exact ? (
+              <StatusTile status={exact} />
+            ) : lead ? (
+              <p className="flex flex-1 items-center justify-center rounded-2xl border border-brand bg-accent px-4 text-center font-medium text-sm">
+                {instead ? `Move to ${instead.name}` : `Stays in ${holding?.name ?? 'its status'}`}
+              </p>
             ) : (
               <p className="flex flex-1 items-center justify-center rounded-2xl border border-brand bg-accent px-4 text-center font-medium text-sm">
                 Move {held?.ids.length} to {name.toLowerCase()}

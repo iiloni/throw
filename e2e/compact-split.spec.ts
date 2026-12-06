@@ -388,7 +388,7 @@ test.describe('the board beside a task on a narrow desktop', () => {
     await expect(card(page, 'Idea for later')).toBeInViewport();
   });
 
-  test('the cross-project board pages through its categories beside a task', async ({ page }) => {
+  test('the cross-project board pages through its lanes beside a task', async ({ page }) => {
     await page.setViewportSize(FOLDABLE);
     await workspaceFixture(page);
     await card(page, 'Prune roses').click();
@@ -402,6 +402,6 @@ test.describe('the board beside a task on a narrow desktop', () => {
     await expect(card(page, 'Pick apples')).toBeInViewport();
     await page.getByRole('button', { name: 'Back to the board', exact: true }).click();
     await expect(compactBoard(page)).toHaveCount(0);
-    await expect(page.getByRole('region', { name: 'Active', exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Doing', exact: true })).toBeVisible();
   });
 });

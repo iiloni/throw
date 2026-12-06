@@ -97,8 +97,9 @@ export const cardIds = (page: Page, region: string) =>
     .evaluateAll((cards) => cards.map((card) => card.getAttribute('data-card-id')));
 
 /**
- * A fresh account whose workspace has two projects with differently named statuses, for the
- * cross-project board: Kitchen (teal) and Garden (orange).
+ * A fresh account whose workspace has two projects for the cross-project board: Kitchen (teal)
+ * and Garden (orange). They share the lanes Ideas, Doing, Done and Cancelled, and Kitchen has a
+ * Tasting lane of its own. `statusIds` names each status by its project: `Kitchen/Done`.
  */
 export async function workspaceFixture(page: Page) {
   const account = await signUp(page);
@@ -114,19 +115,19 @@ export async function workspaceFixture(page: Page) {
       color: 'teal',
       position: 'a0',
       statuses: [
-        ['Kitchen ideas', 'backlog', 'a0', true],
-        ['Cooking', 'active', 'a0', true],
+        ['Ideas', 'backlog', 'a0', true],
+        ['Doing', 'active', 'a0', true],
         ['Tasting', 'active', 'a1', false],
-        ['Served', 'done', 'a0', true],
-        ['Binned', 'cancelled', 'a0', true],
+        ['Done', 'done', 'a0', true],
+        ['Cancelled', 'cancelled', 'a0', true],
       ],
       tasks: [
-        ['Sharpen knives', 'Kitchen ideas', 3],
-        ['Bake bread', 'Cooking', 1],
-        ['Simmer stock', 'Cooking', 3],
+        ['Sharpen knives', 'Ideas', 3],
+        ['Bake bread', 'Doing', 1],
+        ['Simmer stock', 'Doing', 3],
         ['Taste the soup', 'Tasting', 3],
-        ['Wash up', 'Served', 3],
-        ['Flambé', 'Binned', 3],
+        ['Wash up', 'Done', 3],
+        ['Flambé', 'Cancelled', 3],
       ],
     },
     {
@@ -135,16 +136,16 @@ export async function workspaceFixture(page: Page) {
       color: 'orange',
       position: 'a1',
       statuses: [
-        ['Garden ideas', 'backlog', 'a0', true],
-        ['Growing', 'active', 'a0', true],
-        ['Harvested', 'done', 'a0', true],
-        ['Gave up', 'cancelled', 'a0', true],
+        ['Ideas', 'backlog', 'a0', true],
+        ['Doing', 'active', 'a0', true],
+        ['Done', 'done', 'a0', true],
+        ['Cancelled', 'cancelled', 'a0', true],
       ],
       tasks: [
-        ['Plan the beds', 'Garden ideas', 2],
-        ['Water tomatoes', 'Growing', 1],
-        ['Prune roses', 'Growing', 4],
-        ['Pick apples', 'Harvested', 3],
+        ['Plan the beds', 'Ideas', 2],
+        ['Water tomatoes', 'Doing', 1],
+        ['Prune roses', 'Doing', 4],
+        ['Pick apples', 'Done', 3],
       ],
     },
   ] as const;
@@ -153,7 +154,7 @@ export async function workspaceFixture(page: Page) {
     projectIds[seed.name] = projectId;
     const statuses = seed.statuses.map(([name, category, position, isDefault]) => {
       const id = randomUUID();
-      statusIds[name] = id;
+      statusIds[`${seed.name}/${name}`] = id;
       return { id, name, category, position, isDefault };
     });
     const created = await page.request.post('/api/projects', {
@@ -178,7 +179,7 @@ export async function workspaceFixture(page: Page) {
           id,
           projectId,
           title,
-          statusId: statusIds[status],
+          statusId: statusIds[`${seed.name}/${status}`],
           priority,
           position: 'a0',
           parentId: null,
@@ -191,7 +192,7 @@ export async function workspaceFixture(page: Page) {
     }
   }
   await page.goto(`/w/${workspaceId}/board`);
-  await expect(page.getByRole('region', { name: 'Active', exact: true })).toBeVisible({
+  await expect(page.getByRole('region', { name: 'Doing', exact: true })).toBeVisible({
     timeout: APP_LOAD_TIMEOUT,
   });
   await expect(page.getByRole('article', { name: /Water tomatoes$/ })).toBeVisible();

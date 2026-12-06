@@ -156,7 +156,7 @@ test('board settings open in the switcher and apply to the board behind', async 
       id: randomUUID(),
       projectId: projectIds.Kitchen,
       title: 'Knead the dough',
-      statusId: statusIds.Cooking,
+      statusId: statusIds['Kitchen/Doing'],
       priority: 1,
       position: 'a0',
       parentId: ids['Bake bread'],

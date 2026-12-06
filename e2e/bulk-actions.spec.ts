@@ -162,15 +162,19 @@ test.describe('desktop', () => {
     await expect
       .poll(async () => (await rows(page, board.headers, ids)).map((row) => row?.priority))
       .toEqual(['4', '4', '4']);
-    // Several projects move by category, each to its own default status there.
+    // Several projects move by their mirrored lanes, each to its own project's status.
     await bar.getByRole('button', { name: 'Change status' }).click();
     await page
       .getByRole('region', { name: 'Status' })
-      .locator('[data-drop-status="category:done"]')
+      .locator('[data-drop-status="lane:done:done"]')
       .click();
     await expect
       .poll(async () => (await rows(page, board.headers, ids)).map((row) => row?.status_id))
-      .toEqual([board.statusIds.Served, board.statusIds.Served, board.statusIds.Harvested]);
+      .toEqual([
+        board.statusIds['Kitchen/Done'],
+        board.statusIds['Kitchen/Done'],
+        board.statusIds['Garden/Done'],
+      ]);
   });
 });
 

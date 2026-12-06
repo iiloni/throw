@@ -11,23 +11,45 @@ const titles = (page: Page, name: string) => names(column(page, name).getByRole(
 const band = (page: Page, name: string, priority: string) =>
   names(column(page, name).getByRole('region', { name: priority }).getByRole('article'));
 
+const middle = async (target: Locator): Promise<[number, number]> => {
+  const box = (await target.boundingBox())!;
+  return [box.x + box.width / 2, box.y + box.height / 2];
+};
+const lanes = (page: Page) =>
+  page
+    .locator('[data-column]')
+    .evaluateAll((items) => items.map((item) => item.getAttribute('data-column')));
+
 test.describe('desktop', () => {
   test.skip(({ isMobile }) => isMobile, 'The phone has its own test');
 
-  test('every project meets in category columns, banded by priority and colored by project', async ({
+  test('the projects’ statuses mirror into lanes, banded by priority and colored by project', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await workspaceFixture(page);
+    // Shared statuses meet in one lane; Kitchen's own Tasting stands where Kitchen has it.
+    expect(await lanes(page)).toEqual([
+      'lane:backlog:ideas',
+      'lane:active:doing',
+      'lane:active:tasting',
+      'lane:done:done',
+      'lane:cancelled:cancelled',
+    ]);
     // Bands by priority, across projects.
     await expect(card(page, 'Prune roses')).toBeVisible();
-    expect(await band(page, 'Active', 'Critical')).toEqual(['Bake bread', 'Water tomatoes']);
-    expect(await band(page, 'Active', 'Default')).toEqual(['Simmer stock', 'Taste the soup']);
-    expect(await band(page, 'Active', 'Low')).toEqual(['Prune roses']);
-    const regions = await column(page, 'Active')
+    expect(await band(page, 'Doing', 'Critical')).toEqual(['Bake bread', 'Water tomatoes']);
+    expect(await band(page, 'Doing', 'Default')).toEqual(['Simmer stock']);
+    expect(await band(page, 'Doing', 'Low')).toEqual(['Prune roses']);
+    const regions = await column(page, 'Doing')
       .getByRole('region')
       .evaluateAll((items) => items.map((item) => item.getAttribute('aria-label')));
     expect(regions).toEqual(['Critical', 'Default', 'Low']);
+    expect(await titles(page, 'Tasting')).toEqual(['Taste the soup']);
+    // A lane only some projects have names them.
+    await expect(column(page, 'Tasting').getByTitle('Only in Kitchen')).toBeVisible();
+    await expect(column(page, 'Doing').getByTitle(/^Only in/)).toHaveCount(0);
+    expect(await titles(page, 'Ideas')).toEqual(['Plan the beds', 'Sharpen knives']);
     await expect(card(page, 'Water tomatoes')).toHaveAttribute('data-color', 'orange');
     await expect(card(page, 'Bake bread')).toHaveAttribute('data-color', 'teal');
     await expect(card(page, 'Water tomatoes')).toContainText('GDN-');
@@ -40,30 +62,41 @@ test.describe('desktop', () => {
     await expect(card(page, 'Flambé')).toBeVisible({ timeout: 30_000 });
   });
 
-  test('a held card offers its own project’s statuses, and the column takes it to the default', async ({
+  test('a held card goes to its own status of a lane, and chooses where its project has none', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     const board = await workspaceFixture(page);
-    // Onto one of Kitchen's active statuses, from its own column.
-    await carry(page, card(page, 'Simmer stock'), [column(page, 'Done'), column(page, 'Active')], {
+    // Onto Kitchen's Tasting, from its own Doing lane.
+    await carry(page, card(page, 'Simmer stock'), [column(page, 'Done'), column(page, 'Tasting')], {
       drop: false,
     });
-    const tasting = page.locator(`[data-drop-status="${board.statusIds.Tasting}"]`);
-    await expect(column(page, 'Active')).toContainText('Kitchen · Active');
-    // Garden's statuses are not offered for a Kitchen card.
-    await expect(page.locator(`[data-drop-status="${board.statusIds.Growing}"]`)).toHaveCount(0);
+    await expect(column(page, 'Tasting')).toContainText('Kitchen · Tasting');
+    const tasting = page.locator(`[data-drop-status="${board.statusIds['Kitchen/Tasting']}"]`);
     const box = (await tasting.boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 8 });
     await page.waitForTimeout(150);
     await page.mouse.up();
     await expect
       .poll(async () => (await taskRow(page, board.headers, board.ids['Simmer stock']!))?.status_id)
-      .toBe(board.statusIds.Tasting);
-    // Onto the Done column but no status: Garden's default done status.
+      .toBe(board.statusIds['Kitchen/Tasting']);
+    await expect(
+      column(page, 'Tasting').getByRole('article', { name: /Simmer stock$/ }),
+    ).toBeVisible();
+
+    // Garden has no Tasting: the lane says the card would stay in its own active status.
     await expect(page.locator('[data-overlay]')).toHaveCount(0);
-    await carry(page, card(page, 'Water tomatoes'), [column(page, 'Done')], { drop: false });
+    await carry(page, card(page, 'Water tomatoes'), [column(page, 'Tasting')], { drop: false });
+    await expect(column(page, 'Tasting')).toContainText('Garden has no Tasting');
+    await expect(column(page, 'Tasting')).toContainText('Stays in Doing');
+    await expect(column(page, 'Doing')).not.toContainText('Garden · Doing');
+    await expect(
+      page.locator(`[data-drop-status="${board.statusIds['Kitchen/Tasting']}"]`),
+    ).toHaveCount(0);
+    // On to Done, where Garden has its own: dropped on the lane, it lands there.
+    await page.mouse.move(...(await middle(column(page, 'Done'))), { steps: 8 });
     const label = column(page, 'Done').getByText('Garden · Done');
+    await expect(label).toBeVisible();
     const at = (await label.boundingBox())!;
     await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2, { steps: 6 });
     await page.waitForTimeout(150);
@@ -72,7 +105,7 @@ test.describe('desktop', () => {
       .poll(
         async () => (await taskRow(page, board.headers, board.ids['Water tomatoes']!))?.status_id,
       )
-      .toBe(board.statusIds.Harvested);
+      .toBe(board.statusIds['Garden/Done']);
     await expect(
       column(page, 'Done').getByRole('article', { name: /Water tomatoes$/ }),
     ).toBeVisible();
@@ -81,7 +114,7 @@ test.describe('desktop', () => {
   test('a card just picked up keeps its column until it moves', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await workspaceFixture(page);
-    const active = column(page, 'Active');
+    const doing = column(page, 'Doing');
     const start = (await card(page, 'Simmer stock').boundingBox())!;
     const x = start.x + start.width / 2;
     const y = start.y + start.height / 2;
@@ -90,16 +123,16 @@ test.describe('desktop', () => {
     await page.mouse.move(x + 4, y + 8, { steps: 4 });
     await expect(page.locator('[data-overlay]')).toBeVisible();
     await page.waitForTimeout(300);
-    // Its own column does not turn into its statuses under a card that has not moved.
-    await expect(active).not.toContainText('Kitchen · Active');
+    // Its own column does not turn into its status under a card that has not moved.
+    await expect(doing).not.toContainText('Kitchen · Doing');
     await page.mouse.move(x, y + 40, { steps: 6 });
-    await expect(active).toContainText('Kitchen · Active');
+    await expect(doing).toContainText('Kitchen · Doing');
     await page.keyboard.press('Escape');
     await page.mouse.up();
     await expect(page.locator('[data-overlay]')).toHaveCount(0);
   });
 
-  test('a selection across projects moves to a category, each to its own default status', async ({
+  test('a selection across projects moves to a lane, each to its own project’s status', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -111,16 +144,56 @@ test.describe('desktop', () => {
       .getByRole('toolbar', { name: 'Selected tasks' })
       .getByRole('button', { name: 'Change status' })
       .click();
-    await page
-      .getByRole('region', { name: 'Status', exact: true })
-      .locator('[data-drop-status="category:done"]')
-      .click();
+    const targets = page.getByRole('region', { name: 'Status', exact: true });
+    // The lanes of the selected cards' projects, Kitchen's Tasting among them.
+    await expect(targets.locator('[data-drop-status="lane:active:tasting"]')).toBeVisible();
+    await targets.locator('[data-drop-status="lane:done:done"]').click();
     await expect
       .poll(async () => [
         (await taskRow(page, board.headers, board.ids['Bake bread']!))?.status_id,
         (await taskRow(page, board.headers, board.ids['Prune roses']!))?.status_id,
       ])
-      .toEqual([board.statusIds.Served, board.statusIds.Harvested]);
+      .toEqual([board.statusIds['Kitchen/Done'], board.statusIds['Garden/Done']]);
+  });
+
+  test('choosing projects mirrors only theirs, and the device keeps the choice', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const board = await workspaceFixture(page);
+    await page.keyboard.press('ControlOrMeta+k');
+    await page
+      .getByRole('search', { name: 'Search the board', exact: true })
+      .getByRole('button', { name: 'Filter and sort', exact: true })
+      .click();
+    await page
+      .getByRole('tablist', { name: 'Filter type' })
+      .getByRole('tab', { name: 'Projects', exact: true })
+      .click();
+    const filters = page.getByRole('region', { name: 'Filters and sort' });
+    await filters.getByRole('button', { name: 'Garden, 4 tasks', exact: true }).click();
+    await expect.poll(() => lanes(page)).not.toContain('lane:active:tasting');
+    await expect(card(page, 'Bake bread')).toHaveCount(0);
+    // Closing the search leaves the board on Garden.
+    await page
+      .getByRole('search', { name: 'Search the board', exact: true })
+      .getByRole('button', { name: 'Close search', exact: true })
+      .click();
+    await expect(page.getByRole('search', { name: 'Search the board' })).toHaveCount(0);
+    await expect(card(page, 'Water tomatoes')).toBeVisible();
+    await expect(card(page, 'Bake bread')).toHaveCount(0);
+    // As do leaving the board and reloading it.
+    await page.goto(`/w/${board.workspaceId}/p/${board.projectIds.Kitchen}`);
+    await expect(card(page, 'Bake bread')).toBeVisible({ timeout: 30_000 });
+    await page.goto(`/w/${board.workspaceId}/board`);
+    await expect(card(page, 'Water tomatoes')).toBeVisible({ timeout: 30_000 });
+    await expect(card(page, 'Bake bread')).toHaveCount(0);
+    expect(await lanes(page)).toEqual([
+      'lane:backlog:ideas',
+      'lane:active:doing',
+      'lane:done:done',
+      'lane:cancelled:cancelled',
+    ]);
   });
 
   test('a card opens its task beside the board, from its own project', async ({ page }) => {
@@ -164,7 +237,7 @@ test.describe('desktop', () => {
 test.describe('phone', () => {
   test.skip(({ isMobile, browserName }) => !isMobile || browserName !== 'chromium', 'Touch input');
 
-  test('swiping right over a workspace card turns to the previous category instead of closing it', async ({
+  test('swiping right over a workspace card turns to the previous lane instead of closing it', async ({
     page,
   }) => {
     const board = await workspaceFixture(page);
@@ -176,7 +249,7 @@ test.describe('phone', () => {
     await touch.press(start, 30);
     await touch.move({ x: box.x + box.width - 24, y: start.y }, 250);
     await touch.lift();
-    await expect(columns.getByRole('button', { name: 'Backlog' })).toHaveAttribute(
+    await expect(columns.getByRole('button', { name: /^Ideas,/ })).toHaveAttribute(
       'aria-current',
       'page',
     );
@@ -186,12 +259,13 @@ test.describe('phone', () => {
     );
   });
 
-  test('the board pages through categories and the move drawer follows the cards’ projects', async ({
+  test('the board pages through lanes and the move drawer follows the cards’ projects', async ({
     page,
   }) => {
     const board = await workspaceFixture(page);
     const columns = page.getByRole('navigation', { name: 'Columns' });
-    await expect(columns.getByRole('button', { name: 'Active' })).toHaveAttribute(
+    // It opens on the first active lane.
+    await expect(columns.getByRole('button', { name: /^Doing,/ })).toHaveAttribute(
       'aria-current',
       'page',
     );
@@ -205,21 +279,27 @@ test.describe('phone', () => {
         .getByRole('toolbar', { name: 'Selected tasks' })
         .getByRole('button', { name: 'Change status' }),
     );
-    await expect(page.locator(`[data-drop-status="${board.statusIds.Tasting}"]`)).toBeVisible();
-    await expect(page.locator(`[data-drop-status="${board.statusIds.Growing}"]`)).toHaveCount(0);
-    // A Garden card joins: the drawer offers categories.
+    await expect(
+      page.locator(`[data-drop-status="${board.statusIds['Kitchen/Tasting']}"]`),
+    ).toBeVisible();
+    await expect(
+      page.locator(`[data-drop-status="${board.statusIds['Garden/Doing']}"]`),
+    ).toHaveCount(0);
+    // A Garden card joins: the drawer offers both projects' lanes.
     await touch.tap(card(page, 'Water tomatoes'));
     await expect(page.getByText('2 selected')).toBeVisible();
-    await expect(page.locator(`[data-drop-status="${board.statusIds.Tasting}"]`)).toHaveCount(0);
-    await touch.tap(page.locator('[data-drop-status="category:done"]').last());
+    await expect(
+      page.locator(`[data-drop-status="${board.statusIds['Kitchen/Tasting']}"]`),
+    ).toHaveCount(0);
+    await touch.tap(page.locator('[data-drop-status="lane:done:done"]').last());
     await expect
       .poll(async () => [
         (await taskRow(page, board.headers, board.ids['Bake bread']!))?.status_id,
         (await taskRow(page, board.headers, board.ids['Water tomatoes']!))?.status_id,
       ])
-      .toEqual([board.statusIds.Served, board.statusIds.Harvested]);
-    await columns.getByRole('button', { name: 'Done' }).click();
-    await expect(columns.getByRole('button', { name: 'Done' })).toHaveAttribute(
+      .toEqual([board.statusIds['Kitchen/Done'], board.statusIds['Garden/Done']]);
+    await columns.getByRole('button', { name: /^Done,/ }).click();
+    await expect(columns.getByRole('button', { name: /^Done,/ })).toHaveAttribute(
       'aria-current',
       'page',
     );
@@ -227,7 +307,7 @@ test.describe('phone', () => {
   });
 });
 
-test('the phone remembers folding and reopening both closed categories', async ({
+test('the phone folds lanes from the flow track and remembers them', async ({
   page,
   isMobile,
   browserName,
@@ -241,22 +321,54 @@ test('the phone remembers folding and reopening both closed categories', async (
     await tab.click();
     await expect(tab).toHaveAttribute('aria-current', 'page');
   };
+  // Cancelled starts folded: a handle the pager skips, which opens it.
+  const cancelled = columns.getByRole('button', { name: 'Expand Cancelled column, 1 task' });
+  await expect(cancelled).toBeVisible();
   await turn('Done');
   await expect(card(page, 'Wash up')).toBeInViewport();
-  await column(page, 'Done').getByRole('button', { name: 'Fold done' }).click();
-  await expect(card(page, 'Wash up')).toHaveCount(0);
-
-  await turn('Cancelled');
-  const cancelled = column(page, 'Cancelled');
-  await cancelled.getByRole('button', { name: 'Show 1 cancelled' }).click();
+  await page.getByRole('button', { name: 'Collapse Done column' }).click();
+  await expect(columns.getByRole('button', { name: 'Expand Done column, 2 tasks' })).toBeVisible();
+  await cancelled.click();
+  await expect(columns.getByRole('button', { name: /^Cancelled, 1 task$/ })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
   await expect(card(page, 'Flambé')).toBeInViewport();
-  await cancelled.getByRole('button', { name: 'Fold cancelled' }).click();
-  await expect(card(page, 'Flambé')).toHaveCount(0);
 
   await page.reload();
-  await turn('Done');
-  await column(page, 'Done').getByRole('button', { name: 'Show 2 done' }).click();
-  await expect(card(page, 'Wash up')).toBeInViewport();
+  await expect(columns.getByRole('button', { name: 'Expand Done column, 2 tasks' })).toBeVisible({
+    timeout: 30_000,
+  });
   await turn('Cancelled');
-  await expect(cancelled.getByRole('button', { name: 'Show 1 cancelled' })).toBeInViewport();
+  await expect(card(page, 'Flambé')).toBeInViewport();
+});
+
+test('the phone chooses projects from its search and keeps them', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'Phone layout');
+  await workspaceFixture(page);
+  await page.getByRole('button', { name: 'Search all projects' }).click();
+  await page.getByRole('button', { name: 'Filter and sort', exact: true }).click();
+  await page
+    .getByRole('tablist', { name: 'Filter type' })
+    .getByRole('tab', { name: 'Projects', exact: true })
+    .click();
+  // Several can be chosen; this one keeps Garden alone.
+  const kitchen = page.getByRole('button', { name: 'Kitchen, 6 tasks', exact: true });
+  await page.getByRole('button', { name: 'Garden, 4 tasks', exact: true }).click();
+  await kitchen.click();
+  await expect(kitchen).toHaveAttribute('aria-pressed', 'true');
+  await kitchen.click();
+  await expect(kitchen).toHaveAttribute('aria-pressed', 'false');
+  await page.getByRole('button', { name: 'Close search', exact: true }).click();
+  const columns = page.getByRole('navigation', { name: 'Columns' });
+  await expect(columns.getByRole('button', { name: /^Tasting,/ })).toHaveCount(0);
+  await expect(columns.getByRole('button', { name: /^Doing, 2 tasks$/ })).toBeVisible();
+  await expect(
+    page.locator('header').getByRole('button', { name: 'Remove Garden filter' }),
+  ).toBeVisible();
+  await page.reload();
+  await expect(columns.getByRole('button', { name: /^Doing, 2 tasks$/ })).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(card(page, 'Bake bread')).toHaveCount(0);
 });

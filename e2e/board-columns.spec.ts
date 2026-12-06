@@ -118,7 +118,7 @@ test.describe('desktop', () => {
     await expect(card(page, 'Review this')).toBeVisible();
   });
 
-  test('the workspace board folds any category, and a folded one takes cards at the default status', async ({
+  test('the workspace board folds any lane, and a folded one takes cards at their own status', async ({
     page,
   }) => {
     const board = await workspaceFixture(page);
@@ -136,7 +136,7 @@ test.describe('desktop', () => {
       .poll(
         async () => (await taskRow(page, board.headers, board.ids['Water tomatoes']!))?.status_id,
       )
-      .toBe(board.statusIds.Harvested);
+      .toBe(board.statusIds['Garden/Done']);
     await page.reload();
     await expect(expand(page, 'Done')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
     await expand(page, 'Done').click();
