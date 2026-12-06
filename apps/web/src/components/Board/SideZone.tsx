@@ -791,7 +791,7 @@ export function SideZone({ zone, geometry }: { zone: Zone; geometry: RailGeometr
               <div className="column-head flex h-14 shrink-0 items-center gap-2 pr-2.5 pl-5">
                 <h2 className="font-display font-semibold text-lg tracking-[-0.01em]">{title}</h2>
                 <span className="flex-1 text-muted-foreground text-sm tabular-nums">{count}</span>
-                {zone === 'backlog' && state.actions && (
+                {zone === 'backlog' && state.actions?.create && (
                   <IconButton label="New task in the backlog" onClick={() => createTask()}>
                     <Plus />
                   </IconButton>

@@ -37,7 +37,11 @@ category whose statuses match by normalized name across them is a lane per statu
 (`lane:<category>:<name>`, `laneOf`), and one that differs is a single `category:<category>`
 column. A column's id is its drop target and fold key, and `statusColumn` finds a status's
 column for the scope; a drop sends each card to its own project's status of a lane's name, or
-its default in the category (`resolveSend`, `laneStatus`). Its Projects
+its default in the category (`resolveSend`, `laneStatus`). When every category is lanes,
+`alignedBoard` hands the store a board whose statuses (and tasks' and members' statuses) are the
+lane ids, which the boundary draws with the project board's `DesktopBoard` / `PhoneBoard`
+(`isAligned`); `alignedWrites` in `Board/boundary.ts` turns lane ids back into each task's own
+status (`ownStatusId`). Its Projects
 filter is `BoardFilter.projectIds`, kept per workspace on the device by `Board/state.ts`
 (`throw-board-projects:<board id>`), and only the chosen projects' statuses are mirrored.
 Task actions live in `apps/web/src/lib/tasks.ts` and `statuses.ts`. The task pane edits

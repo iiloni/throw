@@ -83,6 +83,8 @@ export function PhoneBoard({
   onReset,
   onBacklogChange,
   onReturnBoard,
+  onSearch,
+  onCreate,
 }: {
   projectMenu?: ReactNode;
   syncIndicator?: ReactNode;
@@ -92,6 +94,9 @@ export function PhoneBoard({
   onReset?: () => void;
   onBacklogChange?: (open: boolean) => void;
   onReturnBoard?: () => void;
+  /** Search and capture elsewhere, as the workspace board's palette does, asking for a project. */
+  onSearch?: () => void;
+  onCreate?: () => void;
 }) {
   const state = board.use();
   const { project } = current(state);
@@ -207,9 +212,10 @@ export function PhoneBoard({
         initialOpen={initialBacklog}
         searchPage={phonePalette.search}
         capture={capture}
-        onSearch={palette ? () => setDrawerPage('search') : undefined}
+        onSearch={onSearch ?? (palette ? () => setDrawerPage('search') : undefined)}
         onChange={onBacklogChange}
         onCreate={(inBacklog) => {
+          if (onCreate) return onCreate();
           // Capture lands where a new card would: the backlog while it is open, else this column.
           if (palette) return capture.open(inBacklog ? undefined : pages[page]?.id);
           onReturnBoard?.();

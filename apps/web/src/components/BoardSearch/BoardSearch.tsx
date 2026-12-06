@@ -69,11 +69,18 @@ function useDismiss(root: RefObject<HTMLElement | null>, searching: boolean) {
 }
 
 /**
+ * The filter card's open state. The workspace board changes layout as its projects are chosen
+ * (`alignedBoard`), which mounts the search afresh, so the card keeps it outside.
+ */
+const filterCardOpen = createStore(false);
+
+/**
  * The filter card's open state, as Catch's: it closes with the search, and when the board is
  * used, by a press anywhere outside the search.
  */
 function useFilterCard(root: RefObject<HTMLElement | null>, searching: boolean) {
-  const [open, setOpen] = useState(false);
+  const open = filterCardOpen.use();
+  const setOpen = filterCardOpen.set;
   useEffect(() => {
     if (!searching) setOpen(false);
   }, [searching]);
@@ -86,6 +93,31 @@ function useFilterCard(root: RefObject<HTMLElement | null>, searching: boolean) 
     return () => document.removeEventListener('pointerdown', away, true);
   }, [open, root]);
   return [open, setOpen] as const;
+}
+
+/** The search control focused as the search last went away under it, to focus again. */
+let keptFocus: string | null = null;
+
+/**
+ * Keeps focus on the same control when the search mounts again in place, as it does when the
+ * workspace board changes layout under a project chosen from it.
+ */
+function useKeptFocus(root: RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    const key = keptFocus;
+    keptFocus = null;
+    if (key)
+      root.current
+        ?.querySelector<HTMLElement>(`[data-keep-focus="${key}"]`)
+        ?.focus({ preventScroll: true });
+    return () => {
+      // An unmounting tree is still in the document here, with focus where it was.
+      const element = root.current;
+      const active = document.activeElement;
+      if (element && active instanceof HTMLElement && element.contains(active))
+        keptFocus = active.closest('[data-keep-focus]')?.getAttribute('data-keep-focus') ?? null;
+    };
+  }, [root]);
 }
 
 /**
@@ -103,6 +135,7 @@ export function BoardSearch() {
   const [panel, setPanel] = useFilterCard(root, searching);
   const capture = useCapture();
   const dismiss = useDismiss(root, searching);
+  useKeptFocus(root);
 
   // The columns pad their ends by the bar's height, so nothing is left beneath it for good.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the bar mounts and unmounts with `searching`
@@ -198,6 +231,7 @@ export const BoardSearchSidebar = memo(function BoardSearchSidebar() {
   const searching = state.searching;
   const capture = useCapture();
   const dismiss = useDismiss(root, searching);
+  useKeptFocus(root);
 
   useLayoutEffect(() => {
     searchSidebarOpen.set(searching);
@@ -378,6 +412,7 @@ function SearchField({
       <Search className="size-6 shrink-0" aria-hidden />
       <input
         data-board-search-input=""
+        data-keep-focus="field"
         type="search"
         aria-label="Search tasks"
         aria-describedby="board-search-summary"

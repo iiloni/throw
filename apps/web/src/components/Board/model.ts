@@ -301,6 +301,97 @@ export function laneStatus(own: Project, task: Pick<Task, 'statusId'>, lane: str
   return defaultStatus(own, target.category) ?? null;
 }
 
+const alignedBoards = new WeakMap<BoardData, Map<string, BoardData | null>>();
+
+/**
+ * The workspace board as one project's board, when every category's statuses match across the
+ * projects it shows (`workspaceLanes` mirrors them all as lanes): the lanes are its statuses,
+ * by their ids, and each task and shown project names its status by its lane. So the project
+ * board's layout (a backlog rail, active columns, a closed rail) takes it as it is, and its
+ * moves name lanes, which `alignedWrites` turns back into each task's own status. Null while
+ * the statuses of some category differ. The same data and scope give the same board.
+ */
+export function alignedBoard(data: BoardData, projectIds: readonly string[]): BoardData | null {
+  const workspace = data.project;
+  if (!workspace.members) return null;
+  let cache = alignedBoards.get(data);
+  if (!cache) {
+    cache = new Map();
+    alignedBoards.set(data, cache);
+  }
+  const key = projectIds.join(' ');
+  const known = cache.get(key);
+  if (known !== undefined) return known;
+  const columns = workspaceLanes(workspace, projectIds);
+  const lanes = columns.filter(
+    (column): column is Lane & { id: LaneTarget } => targetLane(column.id) !== null,
+  );
+  let aligned: BoardData | null = null;
+  if (lanes.length > 0 && lanes.length === columns.length) {
+    const laneById = new Map(lanes.flatMap((lane) => lane.statusIds.map((id) => [id, lane])));
+    const shown = new Set(lanes.flatMap((lane) => lane.projectIds));
+    const statuses: Status[] = lanes.map((lane) => ({
+      id: lane.id,
+      name: lane.name,
+      category: lane.category,
+      color: lane.color,
+      // The first project to have the lane leads its category, so its defaults stand.
+      isDefault: statusById(workspace, lane.statusIds[0]!)?.isDefault ?? false,
+    }));
+    const asLane = (status: Status): Status => {
+      const lane = laneById.get(status.id);
+      return lane ? { ...status, id: lane.id, name: lane.name, color: lane.color } : status;
+    };
+    const members: Project[] = workspace.members.map((member) =>
+      shown.has(member.id) ? { ...member, statuses: member.statuses.map(asLane) } : member,
+    );
+    const onLane = (task: Task) => {
+      const lane = laneById.get(task.statusId);
+      return lane ? { ...task, statusId: lane.id } : task;
+    };
+    const project = { ...workspace, statuses, members };
+    // A blocker names its own status, so the lanes know theirs by both.
+    laneByStatus.set(
+      project,
+      new Map([
+        ...lanes.map((lane) => [lane.id, lane.id] as const),
+        ...[...laneById].map(([id, lane]) => [id, lane.id] as const),
+      ]),
+    );
+    aligned = {
+      ...data,
+      project,
+      tasks: data.tasks.map(onLane),
+      hiddenTasks: data.hiddenTasks?.map(onLane),
+    };
+  }
+  cache.set(key, aligned);
+  return aligned;
+}
+
+/** Whether a board is the workspace board as one project's board (`alignedBoard`). */
+export function isAligned(project: Project) {
+  return (
+    project.members !== undefined &&
+    project.statuses.length > 0 &&
+    project.statuses.every((status) => targetLane(status.id) !== null)
+  );
+}
+
+/**
+ * The status a lane takes a task to in its own project, from the workspace board's own data:
+ * its status of the lane's name. Any other id is a status already.
+ */
+export function ownStatusId(data: BoardData, taskId: string, statusId: string) {
+  if (targetLane(statusId) === null) return statusId;
+  const task = [...data.tasks, ...(data.hiddenTasks ?? [])].find((item) => item.id === taskId);
+  if (!task) return statusId;
+  return (
+    projectOf(data.project, task).statuses.find((status) => laneOf(status) === statusId)?.id ??
+    statusId
+  );
+}
+
 export function defaultStatus(project: Project, category: Category) {
   const statuses = project.statuses.filter((status) => status.category === category);
   return statuses.find((status) => status.isDefault) ?? statuses[0];

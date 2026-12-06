@@ -417,6 +417,7 @@ function ProjectControls({
             key={member.id}
             type="button"
             data-color={member.color}
+            data-keep-focus={`project:${member.id}`}
             aria-pressed={on}
             aria-label={`${member.name}, ${tasksLabel(counts.get(member.id) ?? 0)}`}
             onClick={() => {

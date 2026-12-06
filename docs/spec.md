@@ -728,6 +728,14 @@ view, so it reads and moves the same way.
   a simpler workflow among others turns the categories where it differs into single columns, and
   choosing projects that share a workflow mirrors it again. Done shows every closed task (no
   time window).
+- **One board where the projects align (2026-12-07).** When every category matches, as it always
+  does for one project, the board takes a project board's layout: the mirrored backlog statuses
+  in the backlog rail (the drawer on a phone), the active ones as columns, the done and
+  cancelled ones in the closed rail, each as a project board draws its statuses. Cards are
+  placed as on a project board, so a drop between cards also sets the card's priority and order,
+  each in its own project. Shown one project alone, it adds tasks to that project where a project
+  board would; across several, new work is captured through the palette, which asks for the
+  project. Where some category differs, the board keeps the mirrored columns below.
 - **Projects (2026-12-06).** The board shows every project, or any set of them chosen from its
   filters' Projects section, which mirrors only theirs. The choice is kept on the device per
   workspace, so leaving the board or reloading it keeps it; closing the search keeps it too, and
@@ -755,10 +763,11 @@ view, so it reads and moves the same way.
   that category) leaves its cards where they are. A selection moves the same way, each card on
   its own. A folded column stays a strip under a held card and takes it the same way. A selection spanning projects can change priority, size and the trash
   together, but not tags.
-- Moving a card here changes its status only. Priority and order belong to the project
-  board, where cards can be placed between others; keyboard carry still moves a card between
-  priority bands, and left and right walk its own project's statuses, as on the project board
-  **(decision, 2026-11-18)**.
+- In the mirrored columns, moving a card changes its status only. Priority and order belong to
+  the project board, where cards can be placed between others; keyboard carry still moves a card
+  between priority bands, and left and right walk its own project's statuses, as on the project
+  board **(decision, 2026-11-18)**. Aligned projects' boards place cards as a project board does
+  (above).
 - A card opens its task in place: beside the board on a desktop, as a task screen on a phone,
   with the task's own project's statuses, tags and subtasks.
 - New work is captured through the palette, which asks which project it belongs to. With one

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { expect, type Locator, type Page, test } from '@playwright/test';
 import { card, carry, finger, settled, taskRow, workspaceFixture } from './board-helpers';
 
@@ -19,6 +20,74 @@ const lanes = (page: Page) =>
   page
     .locator('[data-column]')
     .evaluateAll((items) => items.map((item) => item.getAttribute('data-column')));
+
+type Fixture = Awaited<ReturnType<typeof workspaceFixture>>;
+
+/** A third project whose statuses are Garden's, each spelled its own way. */
+async function addOrchard(page: Page, board: Fixture) {
+  const projectId = randomUUID();
+  const statusIds: Record<string, string> = {};
+  const statuses = (
+    [
+      ['ideas', 'backlog', true],
+      ['DOING', 'active', true],
+      ['Done', 'done', true],
+      ['Cancelled', 'cancelled', true],
+    ] as const
+  ).map(([name, category, isDefault]) => {
+    const id = randomUUID();
+    statusIds[name.toLowerCase()] = id;
+    return { id, name, category, position: 'a0', isDefault };
+  });
+  const created = await page.request.post('/api/projects', {
+    headers: board.headers,
+    data: {
+      id: projectId,
+      workspaceId: board.workspaceId,
+      name: 'Orchard',
+      key: 'ORC',
+      color: 'green',
+      icon: null,
+      position: 'a2',
+      statuses,
+    },
+  });
+  expect(created.status()).toBe(201);
+  const ids: Record<string, string> = {};
+  for (const [title, status, priority] of [
+    ['Graft the pear', 'ideas', 3],
+    ['Net the cherries', 'doing', 2],
+    ['Picked plums', 'done', 3],
+  ] as const) {
+    const id = randomUUID();
+    const response = await page.request.post('/api/tasks', {
+      headers: board.headers,
+      data: {
+        id,
+        projectId,
+        title,
+        statusId: statusIds[status],
+        priority,
+        position: 'a0',
+        parentId: null,
+        description: null,
+        descriptionVersion: null,
+      },
+    });
+    expect(response.status()).toBe(201);
+    ids[title] = id;
+  }
+  return { projectId, statusIds, ids };
+}
+
+/** Chooses the board's projects as its filter would, and loads the board again. */
+async function choose(page: Page, board: Fixture, projectIds: string[]) {
+  await page.evaluate(([key, ids]) => localStorage.setItem(key, JSON.stringify(ids)), [
+    `throw-board-projects:workspace:${board.workspaceId}`,
+    projectIds,
+  ] as const);
+  await page.reload();
+}
 
 test.describe('desktop', () => {
   test.skip(({ isMobile }) => isMobile, 'The phone has its own test');
@@ -165,9 +234,7 @@ test.describe('desktop', () => {
       .toEqual([board.statusIds['Kitchen/Done'], board.statusIds['Garden/Done']]);
   });
 
-  test('choosing projects mirrors only theirs, and the device keeps the choice', async ({
-    page,
-  }) => {
+  test('choosing projects shows only theirs, and the device keeps the choice', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     const board = await workspaceFixture(page);
     await page.keyboard.press('ControlOrMeta+k');
@@ -198,9 +265,54 @@ test.describe('desktop', () => {
     await page.goto(`/w/${board.workspaceId}/board`);
     await expect(card(page, 'Water tomatoes')).toBeVisible({ timeout: 30_000 });
     await expect(card(page, 'Bake bread')).toHaveCount(0);
+    // One project is a project board: its backlog and closed work in rails.
+    expect(await lanes(page)).toEqual(['lane:active:doing']);
+    await expect(page.getByRole('complementary', { name: 'Backlog' })).toBeVisible();
+  });
+
+  test('projects that share their statuses show as one project board', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const board = await workspaceFixture(page);
+    const orchard = await addOrchard(page, board);
+    await choose(page, board, [board.projectIds.Garden!, orchard.projectId]);
+    await expect(column(page, 'Doing')).toBeVisible({ timeout: 30_000 });
+    expect(await lanes(page)).toEqual(['lane:active:doing']);
+    expect(await titles(page, 'Doing')).toEqual([
+      'Net the cherries',
+      'Prune roses',
+      'Water tomatoes',
+    ]);
+    await expect(card(page, 'Net the cherries')).toHaveAttribute('data-color', 'green');
+    await expect(card(page, 'Net the cherries')).toContainText('ORC-');
+    await expect(page.getByRole('complementary', { name: 'Backlog' })).toBeVisible();
+    await expect(card(page, 'Bake bread')).toHaveCount(0);
+
+    // A selection across both goes to each one's own Done.
+    await card(page, 'Water tomatoes').click({ modifiers: ['ControlOrMeta'] });
+    await card(page, 'Net the cherries').click({ modifiers: ['ControlOrMeta'] });
+    await expect(page.getByText('2 selected')).toBeVisible();
+    await page
+      .getByRole('toolbar', { name: 'Selected tasks' })
+      .getByRole('button', { name: 'Change status' })
+      .click();
+    await page
+      .getByRole('region', { name: 'Status', exact: true })
+      .locator('[data-drop-status="lane:done:done"]')
+      .click();
+    await expect
+      .poll(async () => [
+        (await taskRow(page, board.headers, board.ids['Water tomatoes']!))?.status_id,
+        (await taskRow(page, board.headers, orchard.ids['Net the cherries']!))?.status_id,
+      ])
+      .toEqual([board.statusIds['Garden/Done'], orchard.statusIds.done]);
+    await expect(column(page, 'Doing').getByRole('article')).toHaveCount(1);
+
+    // With Kitchen, whose active statuses differ, the board mirrors what they share again.
+    await choose(page, board, []);
+    await expect(column(page, 'Active')).toBeVisible({ timeout: 30_000 });
     expect(await lanes(page)).toEqual([
       'lane:backlog:ideas',
-      'lane:active:doing',
+      'category:active',
       'lane:done:done',
       'lane:cancelled:cancelled',
     ]);
@@ -358,6 +470,40 @@ test('the phone folds lanes from the flow track and remembers them', async ({
   });
   await turn('Cancelled');
   await expect(card(page, 'Flambé')).toBeInViewport();
+});
+
+test('the phone shows projects that share their statuses as one project board', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile, 'Phone layout');
+  const board = await workspaceFixture(page);
+  const orchard = await addOrchard(page, board);
+  await choose(page, board, [board.projectIds.Garden!, orchard.projectId]);
+  const columns = page.getByRole('navigation', { name: 'Columns' });
+  await expect(columns.getByRole('button', { name: /^Doing, 3 tasks$/ })).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(page.getByRole('button', { name: /^Backlog 2$/ })).toBeVisible();
+  const touch = await finger(page);
+  await touch.press(card(page, 'Water tomatoes'));
+  await touch.lift();
+  await expect(page.getByText('1 selected')).toBeVisible();
+  await touch.tap(card(page, 'Net the cherries'));
+  await expect(page.getByText('2 selected')).toBeVisible();
+  await touch.tap(
+    page
+      .getByRole('toolbar', { name: 'Selected tasks' })
+      .getByRole('button', { name: 'Change status' }),
+  );
+  await touch.tap(page.locator('[data-drop-status="lane:done:done"]').last());
+  await expect
+    .poll(async () => [
+      (await taskRow(page, board.headers, board.ids['Water tomatoes']!))?.status_id,
+      (await taskRow(page, board.headers, orchard.ids['Net the cherries']!))?.status_id,
+    ])
+    .toEqual([board.statusIds['Garden/Done'], orchard.statusIds.done]);
+  await expect(columns.getByRole('button', { name: /^Doing, 1 task$/ })).toBeVisible();
 });
 
 test('the phone chooses projects from its search and keeps them', async ({ page, isMobile }) => {

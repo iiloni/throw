@@ -265,7 +265,7 @@ export const CardList = memo(function CardList({
                 </Fragment>
               );
             })}
-            {state.actions && (
+            {state.actions?.create && (
               <button
                 type="button"
                 data-rearrange={`add:${listId}`}

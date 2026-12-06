@@ -25,7 +25,7 @@ import { cn } from '@/lib/utils';
 import { useColumnSpotlightBlocker } from './blockers';
 import { drag, makingWay } from './drag';
 import { StatusGlyph } from './glyphs';
-import { type Category, columnCategory, type Project, workspaceLanes } from './model';
+import { type Category, columnCategory, isAligned, type Project, workspaceLanes } from './model';
 import {
   board,
   createTask,
@@ -243,7 +243,7 @@ function FoldAllItems({
   const { isCollapsed, setCollapsed } = useCollapsedColumns(project);
   const state = board.use();
   const columns =
-    project.members !== undefined
+    project.members !== undefined && !isAligned(project)
       ? workspaceLanes(project, state.filter.projectIds).map((lane) => lane.id)
       : project.statuses.filter((item) => item.category === 'active').map((item) => item.id);
   const others = columns.filter((id) => id !== columnId);

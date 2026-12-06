@@ -1,15 +1,20 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { alignedWrites } from './boundary';
 import { facetCounts } from './filter';
 import {
+  alignedBoard,
   type BoardData,
   type Category,
+  isAligned,
   laneOf,
+  ownStatusId,
   type Project,
   resolveSend,
   type Status,
   shownMembers,
   statusColumn,
   statusKey,
+  statusLane,
   type Task,
   targetLane,
   workspaceLanes,
@@ -351,5 +356,86 @@ describe('the workspace board with lanes', () => {
     expect(
       promotionPlace('sub', laneOf({ name: 'Ideas', category: 'backlog' }), 3, 0),
     ).toMatchObject({ statusId: 'thr-ideas', priority: 3 });
+  });
+});
+
+describe('the workspace board as one project’s board', () => {
+  const bou = project('bou', [
+    ...playbook('bou').slice(0, 3),
+    // Spelled its own way, still the same lane.
+    status('bou', ' review ', 'active'),
+    ...playbook('bou').slice(4),
+  ]);
+  const data = (): BoardData => ({
+    project: workspace([thr, bou, dia]),
+    tasks: [
+      task('a', 'thr', 'thr-review'),
+      task('b', 'bou', 'bou-review'),
+      task('c', 'dia', 'dia-doing'),
+      task('i', 'bou', 'bou-ideas'),
+    ],
+  });
+
+  it('takes the lanes as its statuses while the shown projects’ statuses all match', () => {
+    const given = data();
+    expect(alignedBoard(given, [])).toBeNull();
+    expect(alignedBoard(given, ['thr', 'dia'])).toBeNull();
+    const aligned = alignedBoard(given, ['thr', 'bou'])!;
+    expect(aligned).toBe(alignedBoard(given, ['thr', 'bou']));
+    expect(isAligned(aligned.project)).toBe(true);
+    expect(isAligned(given.project)).toBe(false);
+    expect(aligned.project.statuses.map((item) => [item.id, item.name, item.isDefault])).toEqual([
+      ['lane:backlog:ideas', 'Ideas', true],
+      ['lane:active:next', 'Next', true],
+      ['lane:active:implementation', 'Implementation', false],
+      ['lane:active:review', 'Review', false],
+      ['lane:active:merging', 'Merging', false],
+      ['lane:done:done', 'Done', true],
+      ['lane:cancelled:cancelled', 'Cancelled', true],
+    ]);
+    expect(aligned.tasks.map((item) => item.statusId)).toEqual([
+      'lane:active:review',
+      'lane:active:review',
+      // A project the board does not show keeps its own.
+      'dia-doing',
+      'lane:backlog:ideas',
+    ]);
+    const own = aligned.project.members!.find((member) => member.id === 'bou')!;
+    expect(own.statuses.find((item) => item.id === 'lane:active:review')?.name).toBe('Review');
+    // A blocker's own status finds its lane.
+    expect(statusLane(aligned.project, 'bou-review')).toBe('lane:active:review');
+    // One project alone always matches itself.
+    expect(isAligned(alignedBoard(given, ['dia'])!.project)).toBe(true);
+  });
+
+  it('writes each move to the task’s own status of the lane', () => {
+    const given = data();
+    const writes = alignedWrites(given, ['thr', 'bou']);
+    expect(writes.create).toBeUndefined();
+    expect(alignedWrites(given, ['bou']).create).toBeTypeOf('function');
+    expect(ownStatusId(given, 'b', 'lane:active:merging')).toBe('bou-merging');
+    expect(ownStatusId(given, 'a', 'lane:done:done')).toBe('thr-done');
+    expect(ownStatusId(given, 'a', 'thr-next')).toBe('thr-next');
+  });
+
+  it('moves, lists and counts by lane on the board', () => {
+    const sent: [string[], string][] = [];
+    localStorage.clear();
+    localStorage.setItem('throw-board-projects:workspace:w', JSON.stringify(['thr', 'bou']));
+    board.set(initialBoard());
+    const given = data();
+    receiveBoard(alignedBoard(given, ['thr', 'bou'])!, {
+      rename: () => {},
+      place: () => true,
+      send: (ids, statusId) => (sent.push([ids, statusId]), true),
+    });
+    expect(listTasks(board.get(), 'status:lane:active:review').map((item) => item.id)).toEqual([
+      'a',
+      'b',
+    ]);
+    expect(listTasks(board.get(), 'backlog').map((item) => item.id)).toEqual(['i']);
+    expect(countIn(board.get(), 'lane:active:review')).toBe(2);
+    sendTasks(['a', 'i'], 'lane:active:merging');
+    expect(sent).toEqual([[['a', 'i'], 'lane:active:merging']]);
   });
 });

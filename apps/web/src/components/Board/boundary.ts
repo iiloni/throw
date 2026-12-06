@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect } from 'react';
 import { flushTaskDescription } from '@/lib/descriptionEditing';
 import {
+  createTask,
   discardUntouchedTask,
   moveTask,
   nestTask,
@@ -11,7 +12,7 @@ import {
 } from '@/lib/tasks';
 import { putBack } from './carry';
 import { configureDrag, drag } from './drag';
-import type { BoardData, Place } from './model';
+import { type BoardData, laneOf, ownStatusId, type Place, shownMembers } from './model';
 import {
   type BoardActions,
   type BoardState,
@@ -47,6 +48,38 @@ export const taskWrites = {
   nest: (id: string, parentId: string) => attempt(() => nestTask(id, parentId)),
   promote: (id: string, to: Place | { statusId: string }) => attempt(() => promoteSubtask(id, to)),
 } satisfies Omit<BoardActions, 'create'>;
+
+/**
+ * The workspace board's writes while it is one project's board (`alignedBoard`): a move to a
+ * lane goes to each task's own status of that name, from the workspace's own `data`. Shown one
+ * project alone, it adds tasks to that project as a project board does; across several, new
+ * work is captured through the palette, which asks which project it belongs to.
+ */
+export function alignedWrites(data: BoardData, projectIds: readonly string[]): BoardActions {
+  const own = (id: string, statusId: string) => ownStatusId(data, id, statusId);
+  const shown = shownMembers(data.project, projectIds);
+  const only = shown.length === 1 ? shown[0]! : null;
+  return {
+    ...taskWrites,
+    place: (id, place) => taskWrites.place(id, { ...place, statusId: own(id, place.statusId) }),
+    send: (ids, statusId) => {
+      const sends = new Map<string, string[]>();
+      for (const id of ids) {
+        const target = own(id, statusId);
+        sends.set(target, [...(sends.get(target) ?? []), id]);
+      }
+      return [...sends].map(([target, group]) => taskWrites.send(group, target)).every(Boolean);
+    },
+    promote: (id, to) => taskWrites.promote(id, { ...to, statusId: own(id, to.statusId) }),
+    ...(only && {
+      create: (statusId?: string) =>
+        createTask(only.id, {
+          statusId: statusId && only.statuses.find((status) => laneOf(status) === statusId)?.id,
+          title: 'New task',
+        }),
+    }),
+  };
+}
 
 /**
  * What a board's boundary does around the data it adapts: hands it to the board, applies the
