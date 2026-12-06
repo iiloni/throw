@@ -805,9 +805,12 @@ export function SelectionBar() {
         <motion.div
           key="selection"
           className="pointer-events-none absolute inset-x-0 bottom-[calc(var(--board-search-space,0px)+max(1.25rem,calc(var(--safe-bottom)+0.75rem)))] z-30 flex justify-center px-6"
-          initial={{ y: reduced ? 0 : 24, opacity: 0 }}
-          animate={{ y: 0, opacity: 1 }}
-          exit={{ y: reduced ? 0 : 24, opacity: 0 }}
+          // Only the glass fades: a fading ancestor would leave it nothing behind to blur, so
+          // the board would read sharply through it until the fade ended.
+          variants={{ away: { y: reduced ? 0 : 24 }, shown: { y: 0 } }}
+          initial="away"
+          animate="shown"
+          exit="away"
           transition={reduced ? { duration: 0 } : springs.snappy}
         >
           <SelectionDock reduced={!!reduced} />
@@ -854,9 +857,11 @@ function SelectionDock({ reduced }: { reduced: boolean }) {
     };
   }, [tab, collapse]);
   return (
-    <div
+    <motion.div
       ref={root}
-      className="glass-thick pointer-events-auto flex w-full max-w-md flex-col overflow-hidden rounded-[var(--dock-radius)]"
+      className="glass pointer-events-auto flex w-full max-w-md flex-col overflow-hidden rounded-[var(--dock-radius)]"
+      variants={{ away: { opacity: 0 }, shown: { opacity: 1 } }}
+      transition={reduced ? { duration: 0 } : springs.snappy}
     >
       {/* After the panel in the flow, so Tab reaches the panel from the control that opened it. */}
       <div className="order-last flex h-[var(--dock-height)] items-center gap-1 pr-1.5 pl-4">
@@ -907,7 +912,7 @@ function SelectionDock({ reduced }: { reduced: boolean }) {
           </SelectionPanelFrame>
         )}
       </AnimatePresence>
-    </div>
+    </motion.div>
   );
 }
 

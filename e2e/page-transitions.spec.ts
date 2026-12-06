@@ -98,7 +98,7 @@ test('boards cross-fade, ordered pages slide, and the rail and dock stay put', a
   const fade = await nextTransition(page, count);
   expect(fade.types).toEqual(docked('fade'));
   expect(fade.names).toContain(live);
-  if (isMobile) expect(fade.dockBlur).toContain('blur(32px)');
+  if (isMobile) expect(fade.dockBlur).toContain('blur(24px)');
   expect(fade.animations).toContain('::view-transition-new(root) page-fade-in');
   expect(fade.animations.some((name) => /\((rail|dock)\)/.test(name))).toBe(false);
   await expect(card(page, 'Bake bread')).toBeVisible();
@@ -122,7 +122,7 @@ test('boards cross-fade, ordered pages slide, and the rail and dock stay put', a
   }
   const forward = await nextTransition(page, count);
   expect(forward.types).toEqual(docked('forward'));
-  if (isMobile) expect(forward.dockBlur).toContain('blur(32px)');
+  if (isMobile) expect(forward.dockBlur).toContain('blur(24px)');
   expect(forward.animations).toContain('::view-transition-new(root) page-from-right');
   await expect(page.getByLabel('Project name', { exact: true })).toBeVisible();
 

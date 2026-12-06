@@ -639,7 +639,7 @@ function CompactDock({
         className="flex w-full max-w-md items-end"
         style={{ y }}
       >
-        <div className="glass-thick pointer-events-auto min-w-0 flex-1 overflow-hidden rounded-[var(--dock-radius)]">
+        <div className="glass pointer-events-auto min-w-0 flex-1 overflow-hidden rounded-[var(--dock-radius)]">
           <AnimatedHeight>
             <AnimatePresence initial={false}>{children}</AnimatePresence>
           </AnimatedHeight>
