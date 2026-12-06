@@ -66,7 +66,24 @@ export default defineConfig({
     { name: 'api', grep: apiTests },
     // Opt in for affected cases without adding another browser to every local or CI run.
     ...(process.env.E2E_FIREFOX === '1'
-      ? [{ name: 'firefox', grepInvert: apiTests, use: { ...devices['Desktop Firefox'] } }]
+      ? [
+          {
+            name: 'firefox',
+            grepInvert: apiTests,
+            use: {
+              ...devices['Desktop Firefox'],
+              launchOptions: {
+                // The local store asks for persistent storage on load. Chromium answers that
+                // silently; Firefox opens a permission panel over the top of the page, which
+                // takes the mouse there, so a hover under it leaves the page at once.
+                firefoxUserPrefs: {
+                  'dom.storageManager.prompt.testing': true,
+                  'dom.storageManager.prompt.testing.allow': false,
+                },
+              },
+            },
+          },
+        ]
       : []),
   ],
 });
