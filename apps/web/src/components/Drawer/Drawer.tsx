@@ -814,10 +814,13 @@ function MoveFooter({
     <motion.div
       aria-hidden={!present || undefined}
       inert={!present}
-      initial={reduced ? false : { y: 24, opacity: 0 }}
-      animate={{ y: 0, opacity: 1 }}
-      exit={{ y: reduced ? 0 : 24, opacity: 0 }}
-      transition={reduced ? { duration: 0 } : springs.snappy}
+      // It rises from below the screen's edge rather than fading: glass under a fading ancestor
+      // has nothing behind it to blur, and fading itself it is thin, so either way the list
+      // would read through it until the fade ended.
+      initial={reduced ? false : { y: '100%' }}
+      animate={{ y: 0 }}
+      exit={{ y: reduced ? 0 : '100%' }}
+      transition={reduced ? { duration: 0 } : springs.pane}
     >
       <motion.div
         data-drop-expand={present ? '' : undefined}
