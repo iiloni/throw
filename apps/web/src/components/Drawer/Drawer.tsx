@@ -31,6 +31,13 @@ import { useDrawerGesture } from './useDrawerGesture';
 
 export type Detent = 'closed' | 'half' | 'full';
 
+/**
+ * How far the drawer rises above its dock before its glass is as thick as it gets
+ * (`glass-drawer`): the dock keeps Catch's light glass, and a page or list risen over the
+ * board thickens enough to read.
+ */
+const GLASS_THICKENS_OVER = 160;
+
 /** Content that takes the drawer over until it is closed (ADR 0009). */
 export type DrawerPage = {
   /** Names the page; a new key is a new page. */
@@ -189,6 +196,9 @@ export function Drawer({
   // room, unless the page has a field of its own being typed in, which needs both.
   const closedAt = useRef(0);
   const reveal = useTransform(y, (at) => `${closedAt.current - at}px`);
+  const thickness = useTransform(y, (at) =>
+    Math.min(1, Math.max(0, (closedAt.current - at) / GLASS_THICKENS_OVER)),
+  );
   // Holds the floating move target at the foot of the screen, wherever the drawer rests.
   const onScreen = useTransform(y, (at) => -at);
   const [typingInPage, setTypingInPage] = useState(false);
@@ -594,10 +604,11 @@ export function Drawer({
         )}
       >
         {/* The glass continues behind the keyboard's corners while the form stays above it. */}
-        <div
+        <motion.div
           aria-hidden
+          style={{ '--drawer-glass': thickness } as MotionStyle}
           className={cn(
-            'glass-thick pointer-events-none absolute -inset-x-px -top-px -z-10 rounded-[inherit]',
+            'glass-drawer pointer-events-none absolute -inset-x-px -top-px -z-10 rounded-[inherit]',
             pageAboveKeyboard && !page.fit
               ? 'bottom-[calc(-1px-min(var(--keyboard),1.25rem))]'
               : '-bottom-px',
@@ -812,7 +823,7 @@ function MoveFooter({
         data-drop-expand={present ? '' : undefined}
         style={{ height }}
         className={cn(
-          'glass-thick overflow-hidden rounded-t-[1.75rem] shadow-[0_-8px_24px_-12px_oklch(0_0_0/0.25)]',
+          'glass overflow-hidden rounded-t-[1.75rem] shadow-[0_-8px_24px_-12px_oklch(0_0_0/0.25)]',
           present && 'pointer-events-auto',
         )}
       >
