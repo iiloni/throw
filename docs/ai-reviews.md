@@ -91,7 +91,10 @@ gh pr comment <number> --body '@cubic-dev-ai incremental review'
 Apply the label through the GitHub UI, a normal `gh` login, or a GitHub App/PAT.
 Labels applied with an Actions `GITHUB_TOKEN` do not start another Actions
 workflow. The workflow itself uses its built-in token only to post the review
-request; it does not check out or execute PR code, including code from forks.
+request; it does not check out or execute PR code. It runs on `pull_request`,
+because GitHub blocks `pull_request_target` on public repositories by default, so
+a PR from a fork gets a read-only token: the workflow skips it with a notice, and
+a maintainer posts `@cubic-dev-ai review this PR` by hand instead.
 Retries of the same workflow run do not post duplicate requests. Removing the
 label does not cancel a request already posted; use cubic's **Cancel AI review**
 control to stop a running review.
@@ -133,10 +136,14 @@ existing process for returning to draft and obtaining renewed approval.
 
 ## Troubleshooting
 
-- **No workflow run:** confirm the workflow is on `main`, the PR targets `main`,
-  and the label was newly added using an account other than Actions' built-in
-  token. Remove and reapply it. Check the workflow notices for permission or
-  stale-PR skips.
+- **No workflow run:** confirm the PR targets `main`, has no merge conflicts
+  (`pull_request` runs need GitHub's merge commit), and the label was newly added
+  using an account other than Actions' built-in token. Remove and reapply it.
+  Check the workflow notices for fork, permission or stale-PR skips.
+- **Startup failure:** a run that fails before any job starts names its cause in
+  the run page's annotations. One that says GitHub restricts `pull_request_target`
+  comes from a workflow still on that trigger; the label workflow must use
+  `pull_request`.
 - **The request posted but cubic is silent:** confirm the App has access to Throw,
   draft reviews are allowed, and there are no YAML validation or quota warnings
   in cubic's settings. The AI reviews switch can stay off for manual requests.

@@ -1,7 +1,10 @@
 name: AI review
 
+# GitHub blocks pull_request_target on public repositories by default (enforced
+# 2026-12-02), and this job needs no secrets. A same-repository pull_request run
+# gets the write permission below; a fork's run is read-only, so it is skipped.
 on:
-  pull_request_target:
+  pull_request:
     branches: [main]
     types: [labeled]
 
@@ -20,11 +23,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # Use the base branch's workflow without checking out or executing PR code.
-      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+      # Only posts a comment: PR code is never checked out or executed.
+      - name: Post review request
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         with:
           script: |
             const repo = context.repo;
+            if (context.payload.pull_request.head.repo?.full_name !== `${repo.owner}/${repo.repo}`) {
+              core.notice('Fork PRs get a read-only token. Comment @cubic-dev-ai review this PR instead.');
+              return;
+            }
+
             const { data: access } = await github.rest.repos.getCollaboratorPermissionLevel({
               ...repo,
               username: context.payload.sender.login,
