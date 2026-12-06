@@ -99,17 +99,29 @@ describe('folded columns', () => {
     expect(screen.getByText('folded')).toBeInTheDocument();
   });
 
-  it('keeps one flag per category on the workspace board, Cancelled folded at first', () => {
+  it('keeps a flag per lane on the workspace board, cancelled lanes folded at first', () => {
     const workspace = { ...current().project, members: [] };
     const { result } = renderHook(() => useCollapsedColumns(workspace));
-    expect(result.current.isCollapsed('category:cancelled')).toBe(true);
-    expect(result.current.isCollapsed('category:active')).toBe(false);
-    act(() => result.current.setCollapsed('category:active', true));
-    expect(result.current.isCollapsed('category:active')).toBe(true);
-    expect(JSON.parse(localStorage.getItem('throw-workspace-board-folded')!)).toMatchObject({
-      active: true,
-      cancelled: true,
+    expect(result.current.isCollapsed('lane:cancelled:cancelled')).toBe(true);
+    expect(result.current.isCollapsed('lane:active:review')).toBe(false);
+    act(() => result.current.setCollapsed('lane:active:review', true));
+    expect(result.current.isCollapsed('lane:active:review')).toBe(true);
+    expect(result.current.isCollapsed('lane:active:next')).toBe(false);
+    act(() => result.current.setCollapsed('lane:cancelled:cancelled', false));
+    expect(result.current.isCollapsed('lane:cancelled:cancelled')).toBe(false);
+    expect(JSON.parse(localStorage.getItem('throw-workspace-board-lanes-folded')!)).toEqual({
+      'lane:active:review': true,
+      'lane:cancelled:cancelled': false,
     });
+  });
+
+  it('follows the category a workspace board folded before it had lanes', () => {
+    localStorage.setItem('throw-workspace-board-folded', JSON.stringify({ done: true }));
+    const workspace = { ...current().project, members: [] };
+    const { result } = renderHook(() => useCollapsedColumns(workspace));
+    expect(result.current.isCollapsed('lane:done:done')).toBe(true);
+    expect(result.current.isCollapsed('lane:done:shipped')).toBe(true);
+    expect(result.current.isCollapsed('lane:active:review')).toBe(false);
   });
 });
 

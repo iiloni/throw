@@ -478,7 +478,9 @@ function useCapture() {
       createBoardTask();
       return;
     }
-    const projectId = project.members ? state.filter.projectId : project.id;
+    // On the workspace board, words become a task where one project alone is chosen.
+    const scope = state.filter.projectIds;
+    const projectId = project.members ? (scope.length === 1 ? scope[0] : null) : project.id;
     if (!projectId) {
       shell.openPalette('capture', words);
       return;

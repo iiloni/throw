@@ -88,7 +88,8 @@ async function open(page: Page) {
 }
 async function openWorkspace(page: Page, workspaceId: string) {
   await page.goto(`/w/${workspaceId}/board`);
-  await expect(page.getByRole('region', { name: 'Active', exact: true })).toBeVisible({
+  // Its projects name their active statuses after the category: one lane, `active`.
+  await expect(page.getByRole('region', { name: 'active', exact: true })).toBeVisible({
     timeout: APP_LOAD_TIMEOUT,
   });
   await page.keyboard.press('ControlOrMeta+k');

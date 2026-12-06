@@ -31,8 +31,13 @@ carried card, and stays still with reduced motion.
 Its project board uses the shared Board
 components on synced tasks and statuses, and the cross-project board
 (`Board/WorkspaceBoard.tsx`) adapts every project of the workspace into one virtual project
-whose columns are categories (`workspaceBoardData` in `Board/selection.ts`; a task's own
-project comes from `projectOf`, and category drop targets are `category:<name>`).
+(`workspaceBoardData` in `Board/selection.ts`; a task's own project comes from `projectOf`)
+whose columns are lanes: the shown projects' statuses mirrored by category and normalized
+name (`workspaceLanes`, `laneOf` and `laneStatus` in `Board/model.ts`). A lane's id,
+`lane:<category>:<name>`, is its drop target and fold key; a drop sends each card to its own
+project's status of that name, or its default in the category (`resolveSend`). Its Projects
+filter is `BoardFilter.projectIds`, kept per workspace on the device by `Board/state.ts`
+(`throw-board-projects:<board id>`), and only the chosen projects' statuses are mirrored.
 Task actions live in `apps/web/src/lib/tasks.ts` and `statuses.ts`. The task pane edits
 fields and text-only BlockNote descriptions (a touch screen formats from Catch's
 `FormattingBar` in the dock, through `DescriptionEditor/editorControls.ts`), keeps

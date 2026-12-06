@@ -58,8 +58,11 @@ export type BoardFilter = {
   releaseIds: string[];
   /** Merged work no shipped release holds yet, as MCP's `unreleased` reads it. */
   unreleased: boolean;
-  /** The workspace board's project scope. */
-  projectId: string | null;
+  /**
+   * The workspace board's project scope: any of these projects, or every one when empty. Kept
+   * on the device per workspace, unlike the rest (spec, "The cross-project board").
+   */
+  projectIds: string[];
 };
 
 export const EMPTY_FILTER: BoardFilter = {
@@ -72,7 +75,7 @@ export const EMPTY_FILTER: BoardFilter = {
   relations: [],
   releaseIds: [],
   unreleased: false,
-  projectId: null,
+  projectIds: [],
 };
 
 /** Anything beyond the query: what the filter button marks and the chips list. */
@@ -85,7 +88,7 @@ export function chosenFilters(filter: BoardFilter) {
     filter.relations.length +
     filter.releaseIds.length +
     Number(filter.unreleased) +
-    Number(filter.projectId !== null)
+    filter.projectIds.length
   );
 }
 
@@ -210,7 +213,8 @@ export function matchesFilter(
   query: PreparedQuery | null = prepareQuery(filter.query),
   links: BoardLinks = {},
 ) {
-  if (filter.projectId !== null && task.projectId !== filter.projectId) return false;
+  if (filter.projectIds.length > 0 && !filter.projectIds.includes(task.projectId ?? ''))
+    return false;
   if (!matchesSize(task, filter)) return false;
   if (!matchesRelations(task, filter, links.relations)) return false;
   if (!matchesReleases(task, filter, links.releases)) return false;
@@ -315,7 +319,7 @@ export function facetCounts(
   const unreleased = new Set<string>();
   const anyTag = { ...filter, tagIds: [], untagged: false };
   const anySize = { ...filter, sizes: [], unsized: false };
-  const anyProject = { ...filter, projectId: null };
+  const anyProject = { ...filter, projectIds: [] };
   const anyRelation = { ...filter, relations: [] };
   const anyRelease = { ...filter, releaseIds: [], unreleased: false };
   const linked = data.relations;
