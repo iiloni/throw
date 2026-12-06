@@ -18,7 +18,8 @@ which stays mounted as screens change: each board, the dependency graph and sett
 their dock, pages and move target with `useDrawerSlot`, and management forms lend it pages
 through `ManagementSurface`. On a phone the title, or a pull down from
 the top of a board, opens the shell's project switcher as a drawer page
-(`AppShell/ProjectSwitcher.tsx`, `AppShell/SwitcherPull.tsx`). Page changes animate through the router's
+(`AppShell/ProjectSwitcher.tsx`, `AppShell/SwitcherPull.tsx`); on a board its footer opens
+`BoardSettingsControls` as one of its own views. Page changes animate through the router's
 view transitions (`lib/pageTransition.ts`, ADR 0013): boards cross-fade, ordered pages
 slide, and content enters once per document with `useEntryMotion` (`lib/entryMotion.ts`),
 except that a board switched to settles its content in on every visit.
@@ -133,6 +134,9 @@ apart from the relation picker: it links a pasted address or `#123` while the pr
 (`lib/githubLinks.ts`) and binds the project's releases (`lib/releaseBindings.ts`), online only.
 Board cards show a pull request mark from `TaskPullRequestsContext` (`Board/githubLinks.ts`),
 previewed on hover with a mouse.
+Board cards count their comments from `TaskCommentsContext` (`Board/comments.ts`), filled in
+jade while some are unread. Read is device-local per account (`lib/commentsSeen.ts`): the
+timeline marks a task's comments read while its Comments tab shows them.
 The activity log syncs to devices and comments are built (`lib/comments.ts`), with a
 timeline query in `collections.ts` and the task's tabs in `TaskDetails/TaskTimeline.tsx`. The
 History tab's newest-first rail is `TaskDetails/TaskHistory.tsx`, worded by `history.ts`; comment
@@ -212,7 +216,11 @@ menu, a bulk move, the keyboard carry, sync, a filter) is animated from the old 
 `Board/rearrange.tsx`: a class component in `CardList` reads `[data-rearrange]` places in
 `getSnapshotBeforeUpdate` and again after the commit, springs what changed place
 (`springs.smooth`), flies a card between visible columns as a still copy, and lets one go into
-its folded column or fade. A held card settles it all at once, and reduced motion skips it. A selection (Ctrl/⌘/Shift click or right
+its folded column or fade. A held card settles it all at once, and reduced motion skips it.
+A dragged selection lands card by card (`Board/landing.ts`): behind the lead's copy, each other
+card leaves the stack on a copy of its own, staggered, for its landed place (or its list's edge,
+or its status's tile), while `rearrange.tsx` springs the cards around them and leaves the landing
+ones alone; the real cards show once every copy is home. A selection (Ctrl/⌘/Shift click or right
 click on desktop, long press on a phone) is edited together through `Board/SelectionActions.tsx`:
 the desktop `SelectionBar` and the phone `MovePanel` share its controls, and the boundaries
 supply the priority, size and tag panels and the trash action (`components/BulkActions`) through

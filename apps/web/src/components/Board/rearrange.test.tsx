@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_CHANGES, planRearrangement, type Seen } from './rearrange';
+import type { DragState } from './drag';
+import { heldBack, landingCards, MAX_CHANGES, planRearrangement, type Seen } from './rearrange';
 
 const build = document.createElement('section');
 const review = document.createElement('section');
@@ -140,5 +141,38 @@ describe('planRearrangement', () => {
     const before = places(...Array.from({ length: 20 }, (_, i) => seen(`t${i}`, build, i * 92)));
     const plan = planRearrangement(before, new Map(), everywhere);
     expect(plan).toHaveLength(MAX_CHANGES);
+  });
+});
+
+describe('a held selection landing', () => {
+  const held = (ids: string[], phase: DragState['phase']) =>
+    ({ ids, phase }) as unknown as DragState;
+
+  it('holds the board still while a card is held, or one card lands', () => {
+    expect(heldBack(null)).toBe(false);
+    expect(heldBack(held(['a'], 'dragging'))).toBe(true);
+    expect(heldBack(held(['a', 'b'], 'dragging'))).toBe(true);
+    expect(heldBack(held(['a'], 'landing'))).toBe(true);
+    expect(heldBack(held(['a', 'b'], 'landing'))).toBe(false);
+    expect(landingCards(held(['a'], 'landing'))).toEqual(new Set());
+  });
+
+  it('makes room for the landing cards without moving them, which fly on their own', () => {
+    const landing = landingCards(held(['x', 'y'], 'landing'));
+    const before = places(seen('a', review, 0), seen('b', review, 92), seen('x', build, 0));
+    const after = places(
+      seen('x', review, 0),
+      seen('y', review, 92),
+      seen('a', review, 184),
+      seen('b', review, 276),
+    );
+    const plan = planRearrangement(before, after, {
+      ...everywhere,
+      hidden: (key) => landing.has(key),
+    });
+    expect(plan.map((change) => [change.kind, change.key])).toEqual([
+      ['shift', 'a'],
+      ['shift', 'b'],
+    ]);
   });
 });

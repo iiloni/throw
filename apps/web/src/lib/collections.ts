@@ -1044,6 +1044,13 @@ export function useActivity() {
 }
 const emptyActivity: ActivityEntry[] = [];
 
+/** Every synced comment, for the boards' comment counts. Comments always sync. */
+export function useComments() {
+  const { data } = useLiveQuery((q) => q.from({ comment: commentsCollection }));
+  return useSteadyRows(data ?? emptyComments);
+}
+const emptyComments: Comment[] = [];
+
 /** One project's secondary tag assignments, for its board's cards. */
 export function useProjectTaskTags(projectId: string) {
   const { data } = useLiveQuery(

@@ -6,7 +6,8 @@ const listeners = new Set<() => void>();
 // Devices that deny storage or exhaust their quota keep preferences for this session.
 const sessionPreferences = new Map<string, string>();
 
-function preferenceSnapshot(key: string) {
+/** A stored preference's raw JSON, as `usePersistentState` reads it; null when unset. */
+export function preferenceSnapshot(key: string) {
   const session = sessionPreferences.get(key);
   if (session !== undefined) return session;
   try {

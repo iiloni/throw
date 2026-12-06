@@ -1,5 +1,5 @@
 import { sizeLabel } from '@throw/shared';
-import { Ban, Check, CornerDownRight } from 'lucide-react';
+import { Ban, Check, CornerDownRight, MessageCircle } from 'lucide-react';
 import { animate, motion, useMotionValue, useReducedMotion } from 'motion/react';
 import {
   type KeyboardEvent,
@@ -32,6 +32,7 @@ import {
 } from './blockers';
 import { ARROW_DIRECTIONS, focusNextCard } from './cardFocus';
 import { carryAcross, carryVertically, pickUp, putBack, setDown } from './carry';
+import { commentMarkLabel, type TaskCommentCount, useTaskComments } from './comments';
 import { consumeDragClick, drag, isPrimed, pressCard } from './drag';
 import { useTaskPullRequests } from './githubLinks';
 import { PriorityGlyph, StatusGlyph } from './glyphs';
@@ -215,6 +216,36 @@ function ParentMark({
   );
 }
 
+/**
+ * A card's comment count, as quiet as its identifier: shown only once there is a comment, and
+ * no wider for being unread. Comments from others, or from an agent, since the task's comments
+ * were last read on this device fill the bubble in the brand's jade.
+ */
+export function CommentMark({ count, hint }: { count: TaskCommentCount; hint: boolean }) {
+  const unread = count.unread > 0;
+  const label = commentMarkLabel(count);
+  const mark = (
+    <span
+      role="img"
+      aria-label={label}
+      data-comment-mark={unread ? 'unread' : 'read'}
+      data-color={unread ? 'mint' : undefined}
+      className={cn(
+        '-m-1 flex shrink-0 items-center gap-0.5 rounded-md p-1 font-medium tabular-nums',
+        unread && 'text-tint-accent',
+      )}
+    >
+      <MessageCircle
+        aria-hidden
+        className="size-3 shrink-0"
+        fill={unread ? 'currentColor' : 'none'}
+      />
+      <span aria-hidden>{count.total}</span>
+    </span>
+  );
+  return hint ? <Hint label={label.charAt(0).toUpperCase() + label.slice(1)}>{mark}</Hint> : mark;
+}
+
 /** What a card says: the title, then one quiet line of everything else. */
 export function TaskCardFace({
   project,
@@ -254,6 +285,7 @@ export function TaskCardFace({
   const blockers = useTaskBlockers(task.id);
   const blocked = blockers.length > 0 && task.closedAt === null;
   const pulls = useTaskPullRequests(task.id);
+  const comments = useTaskComments(task.id);
   const spotlightActive = useSpotlightActiveFor(task.id, spotlight);
   const scope = useMemo(
     () => (spotlightOwner ? { owner: spotlightOwner, blocked: [task.id] } : undefined),
@@ -309,6 +341,7 @@ export function TaskCardFace({
           </Hint>
         )}
         {pulls.length > 0 && <GithubPullMark pulls={pulls} interactive={links} />}
+        {comments && comments.total > 0 && <CommentMark count={comments} hint={links} />}
         {parent && parentMark !== 'none' && (
           <ParentMark project={project} task={task} parent={parent} link={parentMark === 'link'} />
         )}

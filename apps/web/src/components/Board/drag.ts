@@ -5,6 +5,24 @@ import { dropIndex } from '@/lib/masonry';
 import { springs } from '@/lib/motion';
 import { createStore } from '@/lib/store';
 import type { MasonryData } from './Gallery';
+import {
+  chase,
+  clearLanding,
+  LANDING_MS,
+  type LandingAim,
+  type LandingCopy,
+  landingAim,
+  landingCopies,
+  landingDelay,
+  landingOrder,
+  landingPose,
+  makeCopy,
+  poseOf,
+  STACK_LAYERS,
+  setPose,
+  showsIn,
+  stackLayer,
+} from './landing';
 import { canNest, type Priority } from './model';
 import {
   board,
@@ -96,6 +114,16 @@ export type DragState = {
 
 export const drag = createStore<DragState | null>(null);
 
+/** A held selection is landing: its cards' copies are flying home and the board makes way. */
+export function landingSelection(state: DragState | null) {
+  return state?.phase === 'landing' && state.ids.length > 1;
+}
+
+// Whatever ends a landing ends its copies' flights with it.
+drag.subscribe(() => {
+  if (!drag.get()) clearLanding();
+});
+
 /** A held card the board makes way for: zones fold, rails and dropzones appear. */
 export function makingWay(state: DragState | null): state is DragState {
   return state?.phase === 'dragging' && state.moved;
@@ -146,6 +174,8 @@ const MOUSE_SLOP = 6;
 export const MAKE_WAY_DISTANCE = 24;
 export const MAKE_WAY_TOUCH_DISTANCE = 32;
 const RAIL_DWELL_MS = 220;
+/** The most time one frame of a landing moves things by, however long the frame took. */
+const MAX_FRAME_MS = 34;
 /** How long a column takes to fold its zones into rails. */
 const FOLD_MS = 300;
 const EDGE = 64;
@@ -930,7 +960,7 @@ function finish(commit: boolean) {
   if (!wasTouch) swallowClick();
   if (target) feel('success');
   drag.set({ ...state, phase: 'landing', target: null, rail: null });
-  land(lead, target?.kind === 'status' ? target.statusId : null);
+  land(lead, target?.kind === 'status' ? target.statusId : null, null, state.ids.slice(1));
 }
 
 function settle() {
@@ -939,35 +969,142 @@ function settle() {
   drag.set(null);
 }
 
+/** The real card for a task, not a copy of it. */
+function realCard(taskId: string) {
+  return document.querySelector<HTMLElement>(
+    `[data-card-id="${CSS.escape(taskId)}"]:not([data-overlay])`,
+  );
+}
+
+/** What stands for a status that shows no cards: its dropzone, or its folded column. */
+function statusHome(statusId: string) {
+  return (
+    // Not into a tile of a move target fading out (inert) as the drag ends.
+    document.querySelector<HTMLElement>(
+      `[data-drop-status="${CSS.escape(statusId)}"]:not([inert] *)`,
+    ) ?? document.querySelector<HTMLElement>(`[data-status-home~="${CSS.escape(statusId)}"]`)
+  );
+}
+
+function boxOf(element: Element) {
+  const rect = element.getBoundingClientRect();
+  return { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
+}
+
+/**
+ * Where a landing selection's copy of `taskId` is headed: its card when that is on screen, the
+ * edge of its list when the card landed out of sight, or what stands for `statusId`.
+ */
+function aimFor(taskId: string, statusId: string | null): LandingAim {
+  const card = realCard(taskId);
+  const scroller =
+    card?.closest('[data-slot="scroll-area-viewport"]') ?? card?.closest('[data-drop-list]');
+  const view = { x: 0, y: 0, width: innerWidth, height: innerHeight };
+  let frame = scroller ? boxOf(scroller) : null;
+  if (frame) {
+    const x = Math.max(frame.x, 0);
+    const y = Math.max(frame.y, 0);
+    const width = Math.min(frame.x + frame.width, view.width) - x;
+    const height = Math.min(frame.y + frame.height, view.height) - y;
+    frame = width >= 8 && height >= 8 ? { x, y, width, height } : null;
+  }
+  const box = card ? boxOf(card) : null;
+  let shown = Boolean(box && box.width > 0 && showsIn(box, frame));
+  if (shown && box && frame && scroller && typeof document.elementFromPoint === 'function') {
+    // Not under a drawer or the dock: what is drawn at its middle belongs to its list.
+    const x = Math.min(Math.max(box.x + box.width / 2, frame.x + 1), frame.x + frame.width - 1);
+    const y = Math.min(Math.max(box.y + box.height / 2, frame.y + 1), frame.y + frame.height - 1);
+    const hit = document.elementFromPoint(x, y);
+    shown = hit === null || scroller.contains(hit);
+  }
+  const home = !card && statusId ? statusHome(statusId) : null;
+  return landingAim({
+    card: box && box.width > 0 ? box : null,
+    shown,
+    frame,
+    home: home ? boxOf(home) : null,
+  });
+}
+
+/**
+ * Copies for the cards of a selection landing behind the lead, each where the stack drew its
+ * layer. Those deeper than the stack's layers wait unseen under the last and show as they go.
+ */
+function startCopies(trailing: string[], statusId: string | null): LandingCopy[] {
+  const x = overlayPosition.x.get();
+  const y = overlayPosition.y.get();
+  const width = overlayWidth.get();
+  const order = landingOrder(trailing, (id) => aimFor(id, statusId).kind === 'card');
+  const copies = order.map((id, index) => {
+    const depth = index + 1;
+    const layer = stackLayer(depth);
+    return makeCopy(id, depth, {
+      x: x + layer.x,
+      y: y + layer.y,
+      width,
+      rotate: layer.rotate,
+      scale: 1,
+      opacity: depth <= STACK_LAYERS ? 1 : 0,
+    });
+  });
+  landingCopies.set(copies);
+  return copies;
+}
+
 /**
  * Flies the held copy to where its card now is. The column is still unfolding, so the copy
  * chases the card's live position instead of animating to a rectangle measured once. A card
  * made a subtask shrinks into its parent's card (`intoId`), unless it is still a card itself.
+ * The rest of a held selection (`trailing`) fans out from the stack behind it, each to its own
+ * card (`landing.ts`), and the landing ends when the last is home.
  */
-function land(taskId: string, statusId: string | null, intoId: string | null = null) {
+function land(
+  taskId: string,
+  statusId: string | null,
+  intoId: string | null = null,
+  trailing: string[] = [],
+) {
   if (reducedMotion()) return settle();
   const started = performance.now();
   let last = started;
+  let leadHome = false;
+  // Made on the first frame, once the drop is drawn and their cards can be found.
+  let copies: LandingCopy[] | null = trailing.length > 0 ? null : [];
+  let copiesAt = started;
+  const home = new Set<string>();
   const step = (now: number) => {
     const state = drag.get();
     if (state?.phase !== 'landing') return;
-    const card = document.querySelector<HTMLElement>(
-      `[data-card-id="${CSS.escape(taskId)}"]:not([data-overlay])`,
-    );
+    // A frame slowed by the drop's own render moves things a frame's worth, not all the way.
+    const elapsed = Math.min(now - last, MAX_FRAME_MS);
+    last = now;
+    // Drawn where the stack was, before the lead copy leaves it, and leaving from the next frame.
+    if (copies === null) {
+      copies = startCopies(trailing, statusId);
+      copiesAt = now;
+    }
+    if (!leadHome) leadHome = flyLead(state, now - started, elapsed);
+    for (const copy of copies) {
+      const since = now - copiesAt - landingDelay(copy.depth);
+      if (since <= 0) continue;
+      const pose = poseOf(copy);
+      // Copies that have arrived still follow their cards, which may yet be moving.
+      const next = chase(
+        pose,
+        landingPose(aimFor(copy.id, statusId), pose, state.height),
+        Math.min(elapsed, since),
+      );
+      setPose(copy, next.pose);
+      if ((next.arrived && since > 120) || since > LANDING_MS) home.add(copy.id);
+    }
+    if (leadHome && home.size === copies.length) return settle();
+    requestAnimationFrame(step);
+  };
+  /** One frame of the lead copy's flight; true once it is home. */
+  const flyLead = (state: DragState, since: number, elapsed: number) => {
+    const card = realCard(taskId);
     // Sent to a status that shows no cards: the copy shrinks into whatever stands for it.
-    const home = card
-      ? null
-      : intoId
-        ? document.querySelector<HTMLElement>(
-            `[data-card-id="${CSS.escape(intoId)}"]:not([data-overlay])`,
-          )
-        : !statusId
-          ? null
-          : // Not into a tile of a move target fading out (inert) as the drag ends.
-            (document.querySelector<HTMLElement>(
-              `[data-drop-status="${CSS.escape(statusId)}"]:not([inert] *)`,
-            ) ??
-            document.querySelector<HTMLElement>(`[data-status-home~="${CSS.escape(statusId)}"]`));
+    const home = card ? null : intoId ? realCard(intoId) : statusId ? statusHome(statusId) : null;
     if (!card && !state.swallowed) drag.set({ ...state, swallowed: true });
     let x = overlayPosition.x.get();
     let y = overlayPosition.y.get();
@@ -983,16 +1120,14 @@ function land(taskId: string, statusId: string | null, intoId: string | null = n
       toX = rect.left + rect.width / 2 - overlayWidth.get() / 2;
       toY = rect.top + rect.height / 2 - state.height / 2;
     }
-    const ease = 1 - Math.exp(-(now - last) / 60);
-    last = now;
+    const ease = 1 - Math.exp(-elapsed / 60);
     x += (toX - x) * ease;
     y += (toY - y) * ease;
     overlayPosition.x.set(x);
     overlayPosition.y.set(y);
     const arrived =
       Math.hypot(toX - x, toY - y) < 0.75 && Math.abs(overlayWidth.get() - widthTarget) < 0.75;
-    if ((arrived && now - started > 120) || now - started > 560) return settle();
-    requestAnimationFrame(step);
+    return (arrived && since > 120) || since > LANDING_MS;
   };
   requestAnimationFrame(step);
 }

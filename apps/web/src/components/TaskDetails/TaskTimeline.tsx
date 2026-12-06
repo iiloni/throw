@@ -19,6 +19,7 @@ import { ScrollArea, ScrollAreaViewport, ScrollBar } from '@/components/ui/scrol
 import { signedInUserId, useTaskCommentReactions, useTaskTimeline } from '@/lib/collections';
 import { storeCommentReply, useCommentReply, useHasCommentDraft } from '@/lib/commentDrafts';
 import { addComment } from '@/lib/comments';
+import { commentsSeenKey, useMarkCommentsSeen } from '@/lib/commentsSeen';
 import { useCommentReactionsSupport, useCommentRepliesSupport } from '@/lib/compatibility';
 import { haptics } from '@/lib/haptics';
 import { getServerUrl } from '@/lib/serverUrl';
@@ -365,6 +366,13 @@ export function TaskTimeline({
       if (section.current) focusComposer(section.current);
     },
     [task.id, setComposingFor],
+  );
+  // Comments on screen are read: the task's card stops marking them new.
+  useMarkCommentsSeen(
+    commentsSeenKey(signedInUserId),
+    task.id,
+    comments.map((item) => item.comment),
+    active && tab === 'comments' && shown === 'comments',
   );
   const entries = timeline.flatMap((item) => (item.type === 'entry' ? [item.entry] : []));
   const empty = (text: string) => (

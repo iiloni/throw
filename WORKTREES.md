@@ -4,14 +4,18 @@ Every checkout runs its own Docker Compose stack: the app container (API + Vite 
 reload), Postgres and Electric, each with its own volumes. Project names and host ports are
 generated per checkout, so several agents can work and run migrations without touching each
 other's data. With `flock` installed, each worktree runs one `check`, `test`, `build`,
-`production-smoke` or `e2e` at a time. These commands share a pool of numbered locks in
-the Git common directory. Hosts with at least 12 logical CPUs and 24 GiB of
-OS-reported RAM get two slots across all five commands. Smaller hosts and failed
-resource detection use one. A run waiting for a host slot lists the occupied slots and
-retries until one opens. Exiting releases the locks. Without `flock`, these commands
-run immediately in every checkout.
-Set `THROW_TEST_SLOTS` to a positive integer in each worktree's shell to change the
-shared limit. Use the same value across worktrees.
+`production-smoke` or `e2e` at a time. These commands also take a slot from one host-wide
+pool shared with the companion repos (Catch, Bounce and Dial), so test runs from every
+checkout of every repo on the host count against the same limit. The pool's locks live in
+`$DEV_TURN_DIR`, by default `$XDG_RUNTIME_DIR/dev-turn-slots-<uid>` (or under `$TMPDIR` or
+`/tmp` without a runtime directory). Hosts with at least 12 logical CPUs and 24 GiB of
+OS-reported RAM get a quarter of their logical CPUs in slots, up to four (three on 12
+threads, four on 16 or more). Smaller hosts and failed resource detection use one.
+Runs waiting for a slot queue in arrival order: the first in line lists the occupied slots
+and takes the next one to open, and the others wait behind it. Exiting releases the locks.
+Without `flock`, these commands run immediately in every checkout.
+Set `DEV_TEST_SLOTS` to a positive integer to change the shared limit, using the same value
+in every repo; `THROW_TEST_SLOTS` still works and takes precedence in Throw.
 
 Only the app is published to the host, on one port per worktree. Postgres and Electric stay
 on the stack's private network. The pnpm download cache (`throw-pnpm-store`) is the only
