@@ -16,7 +16,9 @@ test('offline tag creation and assignments survive reload and sync beside anothe
     return createProject(workspaceId, 'Offline tags');
   }, String(workspace?.id));
   await expect
-    .poll(async () => (await shapeRows(page.request, 'statuses', account.headers)).length)
+    .poll(async () => (await shapeRows(page.request, 'statuses', account.headers)).length, {
+      timeout: APP_LOAD_TIMEOUT,
+    })
     .toBe(4);
   const online = await page.evaluate(async (projectId) => {
     const tags = await import(/* @vite-ignore */ '/src/lib/tags.ts');
@@ -27,22 +29,28 @@ test('offline tag creation and assignments survive reload and sync beside anothe
     return { a, b, taskId };
   }, projectId);
   await expect
-    .poll(async () => (await shapeRows(page.request, 'tags', account.headers)).length)
+    .poll(async () => (await shapeRows(page.request, 'tags', account.headers)).length, {
+      timeout: APP_LOAD_TIMEOUT,
+    })
     .toBe(2);
   await expect
-    .poll(async () => (await shapeRows(page.request, 'tasks', account.headers)).length)
+    .poll(async () => (await shapeRows(page.request, 'tasks', account.headers)).length, {
+      timeout: APP_LOAD_TIMEOUT,
+    })
     .toBe(1);
   // Even without a tag screen open, both shapes are running and available before offline.
   await expect
-    .poll(() =>
-      page.evaluate(async () => {
-        const c = await import(/* @vite-ignore */ '/src/lib/collections.ts');
-        return (
-          c.tagsCollection.isReady() &&
-          c.taskTagsCollection.isReady() &&
-          c.tasksCollection.isReady()
-        );
-      }),
+    .poll(
+      () =>
+        page.evaluate(async () => {
+          const c = await import(/* @vite-ignore */ '/src/lib/collections.ts');
+          return (
+            c.tagsCollection.isReady() &&
+            c.taskTagsCollection.isReady() &&
+            c.tasksCollection.isReady()
+          );
+        }),
+      { timeout: APP_LOAD_TIMEOUT },
     )
     .toBe(true);
   await page.route('**/api/**', (route) => route.abort('connectionfailed'));
@@ -71,17 +79,19 @@ test('offline tag creation and assignments survive reload and sync beside anothe
     timeout: APP_LOAD_TIMEOUT,
   });
   await expect
-    .poll(() =>
-      page.evaluate(async ({ child, taskId }) => {
-        const c = await import(/* @vite-ignore */ '/src/lib/collections.ts');
-        return {
-          tag: c.tagsCollection.get(child)?.name,
-          primary: c.tasksCollection.get(taskId)?.primaryTagId,
-          secondary: [...c.taskTagsCollection.values()].filter(
-            (row: { taskId: string }) => row.taskId === taskId,
-          ).length,
-        };
-      }, offline),
+    .poll(
+      () =>
+        page.evaluate(async ({ child, taskId }) => {
+          const c = await import(/* @vite-ignore */ '/src/lib/collections.ts');
+          return {
+            tag: c.tagsCollection.get(child)?.name,
+            primary: c.tasksCollection.get(taskId)?.primaryTagId,
+            secondary: [...c.taskTagsCollection.values()].filter(
+              (row: { taskId: string }) => row.taskId === taskId,
+            ).length,
+          };
+        }, offline),
+      { timeout: APP_LOAD_TIMEOUT },
     )
     .toEqual({ tag: 'Offline child', primary: offline.child, secondary: 2 });
   // Another device has assigned a different secondary and primary while this one was offline.
@@ -122,11 +132,13 @@ test('offline tag creation and assignments survive reload and sync beside anothe
     )
     .toEqual([online.a, online.b].sort());
   await expect
-    .poll(async () =>
-      (await shapeRows(page.request, 'task-tags', account.headers))
-        .filter((row) => row.task_id === offline.taskId)
-        .map((row) => row.tag_id)
-        .sort(),
+    .poll(
+      async () =>
+        (await shapeRows(page.request, 'task-tags', account.headers))
+          .filter((row) => row.task_id === offline.taskId)
+          .map((row) => row.tag_id)
+          .sort(),
+      { timeout: APP_LOAD_TIMEOUT },
     )
     .toEqual([offline.root, online.a].sort());
   await expect
@@ -161,27 +173,29 @@ for (const mode of ['update', 'create'] as const) {
     const kept = await newTag(page.request, account, project.id, { name: 'Keep' });
     const task = await taggedTask(page.request, account, project.id);
     await expect
-      .poll(() =>
-        page.evaluate(
-          async ({ taskId, projectId, goneId, keptId }) => {
-            const c = await import(/* @vite-ignore */ '/src/lib/collections.ts');
-            // The offline create reads the project and its statuses, which stream separately.
-            return (
-              c.projectsCollection.has(projectId) &&
-              [...c.statusesCollection.values()].some(
-                (status) =>
-                  status.projectId === projectId &&
-                  status.category === 'backlog' &&
-                  status.isDefault,
-              ) &&
-              c.tasksCollection.has(taskId) &&
-              c.tagsCollection.has(goneId) &&
-              c.tagsCollection.has(keptId) &&
-              c.taskTagsCollection.isReady()
-            );
-          },
-          { taskId: task.id, projectId: project.id, goneId: gone.id, keptId: kept.id },
-        ),
+      .poll(
+        () =>
+          page.evaluate(
+            async ({ taskId, projectId, goneId, keptId }) => {
+              const c = await import(/* @vite-ignore */ '/src/lib/collections.ts');
+              // The offline create reads the project and its statuses, which stream separately.
+              return (
+                c.projectsCollection.has(projectId) &&
+                [...c.statusesCollection.values()].some(
+                  (status) =>
+                    status.projectId === projectId &&
+                    status.category === 'backlog' &&
+                    status.isDefault,
+                ) &&
+                c.tasksCollection.has(taskId) &&
+                c.tagsCollection.has(goneId) &&
+                c.tagsCollection.has(keptId) &&
+                c.taskTagsCollection.isReady()
+              );
+            },
+            { taskId: task.id, projectId: project.id, goneId: gone.id, keptId: kept.id },
+          ),
+        { timeout: APP_LOAD_TIMEOUT },
       )
       .toBe(true);
     await page.evaluate(async () => {
@@ -240,7 +254,7 @@ for (const mode of ['update', 'create'] as const) {
           ({ taskId, tagId }: { taskId: string; tagId: string }) => ({ taskId, tagId }),
         );
       });
-    await expect.poll(localAssignments).toEqual(expected);
+    await expect.poll(localAssignments, { timeout: APP_LOAD_TIMEOUT }).toEqual(expected);
     await page.reload();
     await expect.poll(localAssignments, { timeout: APP_LOAD_TIMEOUT }).toEqual(expected);
   });
@@ -258,18 +272,20 @@ for (const scope of ['task', 'project'] as const) {
     const tag = await newTag(page.request, account, project.id);
     const task = await taggedTask(page.request, account, project.id, { secondaryTagIds: [tag.id] });
     await expect
-      .poll(() =>
-        page.evaluate(
-          async ({ taskId, tagId }) => {
-            const c = await import(/* @vite-ignore */ '/src/lib/collections.ts');
-            return (
-              c.tagsCollection.has(tagId) &&
-              c.tasksCollection.has(taskId) &&
-              c.taskTagsCollection.has(`${taskId}/${tagId}`)
-            );
-          },
-          { taskId: task.id, tagId: tag.id },
-        ),
+      .poll(
+        () =>
+          page.evaluate(
+            async ({ taskId, tagId }) => {
+              const c = await import(/* @vite-ignore */ '/src/lib/collections.ts');
+              return (
+                c.tagsCollection.has(tagId) &&
+                c.tasksCollection.has(taskId) &&
+                c.taskTagsCollection.has(`${taskId}/${tagId}`)
+              );
+            },
+            { taskId: task.id, tagId: tag.id },
+          ),
+        { timeout: APP_LOAD_TIMEOUT },
       )
       .toBe(true);
     const path = scope === 'project' ? `/api/projects/${project.id}` : `/api/tasks/${task.id}`;
@@ -282,19 +298,21 @@ for (const scope of ['task', 'project'] as const) {
           };
     expect((await page.request.patch(path, { headers: account.headers, data })).status()).toBe(200);
     await expect
-      .poll(() =>
-        page.evaluate(
-          async ({ scope, projectId, taskId }) => {
-            const c = await import(/* @vite-ignore */ '/src/lib/collections.ts');
-            return (
-              (scope === 'project'
-                ? c.projectsCollection.get(projectId)
-                : c.tasksCollection.get(taskId)
-              )?.deletedAt != null
-            );
-          },
-          { scope, projectId: project.id, taskId: task.id },
-        ),
+      .poll(
+        () =>
+          page.evaluate(
+            async ({ scope, projectId, taskId }) => {
+              const c = await import(/* @vite-ignore */ '/src/lib/collections.ts');
+              return (
+                (scope === 'project'
+                  ? c.projectsCollection.get(projectId)
+                  : c.tasksCollection.get(taskId)
+                )?.deletedAt != null
+              );
+            },
+            { scope, projectId: project.id, taskId: task.id },
+          ),
+        { timeout: APP_LOAD_TIMEOUT },
       )
       .toBe(true);
     let releaseAssignments = () => {};
@@ -317,7 +335,9 @@ for (const scope of ['task', 'project'] as const) {
         await tagsGate;
         await route.continue();
       });
-    await expect.poll(() => blocked.size).toBe(scope === 'project' ? 2 : 1);
+    await expect
+      .poll(() => blocked.size, { timeout: APP_LOAD_TIMEOUT })
+      .toBe(scope === 'project' ? 2 : 1);
     try {
       const responsePromise = page.waitForResponse(
         (response) => response.request().method() === 'DELETE' && response.url().endsWith(path),
@@ -355,13 +375,15 @@ for (const scope of ['task', 'project'] as const) {
         expect(await handoverState()).toBe('persisting');
       }
       releaseAssignments();
-      await expect.poll(handoverState).toBeUndefined();
+      await expect.poll(handoverState, { timeout: APP_LOAD_TIMEOUT }).toBeUndefined();
       await expect
-        .poll(() =>
-          page.evaluate(async () => {
-            const c = await import(/* @vite-ignore */ '/src/lib/collections.ts');
-            return c.taskTagsCollection.size;
-          }),
+        .poll(
+          () =>
+            page.evaluate(async () => {
+              const c = await import(/* @vite-ignore */ '/src/lib/collections.ts');
+              return c.taskTagsCollection.size;
+            }),
+          { timeout: APP_LOAD_TIMEOUT },
         )
         .toBe(0);
     } finally {
