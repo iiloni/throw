@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { API_PROTOCOL_HEADER, mcpTools, STARTER_STATUSES } from '@throw/shared';
+import { API_PROTOCOL_HEADER, mcpTools, mentionLink, STARTER_STATUSES } from '@throw/shared';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
 import { uuidv7 } from 'uuidv7';
@@ -10,7 +10,13 @@ import { migrationsFolder } from '../db/migrations';
 
 const testPostgres = process.env.THROW_TEST_POSTGRES;
 const signupResponse = z.object({ user: z.object({ id: z.string() }) });
-const body = (text: string) => [{ type: 'paragraph', content: [{ type: 'text', text }] }];
+const text = (value: string) => ({ type: 'text', text: value, styles: {} });
+const body = (...content: (string | object)[]) => [
+  {
+    type: 'paragraph',
+    content: content.map((part) => (typeof part === 'string' ? text(part) : part)),
+  },
+];
 
 // Run inside the worktree stack. Each suite migrates and drops its own empty database.
 describe.skipIf(!testPostgres)(
@@ -30,6 +36,7 @@ describe.skipIf(!testPostgres)(
     let taskId: string;
     let otherTaskId: string;
     let commentId: string;
+    const tokens = new Map<string, string>();
 
     function request(path: string, method = 'GET', payload?: unknown, as = owner) {
       return app.request(`http://localhost:3000/api/${path}`, {
@@ -83,11 +90,16 @@ describe.skipIf(!testPostgres)(
       );
       return id;
     }
-    const comment = (text: string, replyToId?: string | null, on = taskId, id = uuidv7()) =>
+    const comment = (
+      written: string | ReturnType<typeof body>,
+      replyToId?: string | null,
+      on = taskId,
+      id = uuidv7(),
+    ) =>
       request('comments', 'POST', {
         id,
         taskId: on,
-        body: body(text),
+        body: typeof written === 'string' ? body(written) : written,
         ...(replyToId === undefined ? {} : { replyToId }),
       });
     async function replyOf(id: string) {
@@ -98,8 +110,20 @@ describe.skipIf(!testPostgres)(
       userId: owner.id,
       workspaceId,
       viaTokenName: name,
-      tokenId: uuidv7(),
+      tokenId: tokens.get(name)!,
     });
+    async function connect(name: string) {
+      const made = await ok(await request('mcp-tokens', 'POST', { name, workspaceId }), 201);
+      const id = (made.metadata as { id: string }).id;
+      tokens.set(name, id);
+      return id;
+    }
+    async function agentId(name: string) {
+      const [row] = await sql`SELECT agent_id FROM mcp_tokens WHERE id = ${tokens.get(name)!}`;
+      return row!.agent_id as string;
+    }
+    const mentionOf = async (name: string) =>
+      mentionLink({ kind: 'agent', id: await agentId(name), name });
 
     beforeAll(async () => {
       control = postgres(testPostgres!);
@@ -138,10 +162,7 @@ describe.skipIf(!testPostgres)(
         }),
         201,
       );
-      // Agents are named by the workspace's tokens, whoever holds them.
-      for (const name of ['Throw Orchestrator', 'Throw', 'T3 Code'])
-        await sql`INSERT INTO mcp_tokens (id, user_id, workspace_id, name)
-        VALUES (${uuidv7()}, ${owner.id}, ${workspaceId}, ${name})`;
+      for (const name of ['Throw Orchestrator', 'Throw', 'T3 Code']) await connect(name);
     }, 60_000);
     beforeEach(async () => {
       taskId = await createTask('Talk it over');
@@ -214,16 +235,39 @@ describe.skipIf(!testPostgres)(
       const listed = await ok(await request(`workspaces/${workspaceId}/mentionables`));
       expect(listed).toEqual({
         mentionables: [
-          { kind: 'person', name: 'Itai', userId: owner.id },
-          { kind: 'agent', name: 'T3 Code', userId: null },
-          { kind: 'agent', name: 'Throw', userId: null },
-          { kind: 'agent', name: 'Throw Orchestrator', userId: null },
+          { kind: 'person', id: owner.id, name: 'Itai', connected: true },
+          { kind: 'agent', id: await agentId('T3 Code'), name: 'T3 Code', connected: true },
+          { kind: 'agent', id: await agentId('Throw'), name: 'Throw', connected: true },
+          {
+            kind: 'agent',
+            id: await agentId('Throw Orchestrator'),
+            name: 'Throw Orchestrator',
+            connected: true,
+          },
         ],
       });
       await ok(
         await request(`workspaces/${workspaceId}/mentionables`, 'GET', undefined, stranger),
         404,
       );
+    });
+
+    it('keeps an agent across its tokens, and joins a new token of its name to it', async () => {
+      const first = await agentId('Throw');
+      const again = await connect('Throw');
+      expect(await agentId('Throw')).toBe(first);
+      const revoke = async (id: string) =>
+        expect((await request(`mcp-tokens/${id}`, 'DELETE')).status).toBe(204);
+      await revoke(again);
+      const remaining = await sql`SELECT id FROM mcp_tokens WHERE agent_id = ${first}`;
+      for (const { id } of remaining) await revoke(id);
+      // With no token left the agent stays, so its mentions still name it.
+      const { mentionables } = (await ok(
+        await request(`workspaces/${workspaceId}/mentionables`),
+      )) as { mentionables: { id: string; connected: boolean }[] };
+      expect(mentionables.find(({ id }) => id === first)).toMatchObject({ connected: false });
+      await connect('Throw');
+      expect(await agentId('Throw')).toBe(first);
     });
 
     it('replies and mentions through MCP, and reads them back on get_task', async () => {
@@ -240,6 +284,16 @@ describe.skipIf(!testPostgres)(
         }),
       );
       expect(await replyOf(reply.commentId)).toBe(commentId);
+      const [stored] = await sql`SELECT body FROM comments WHERE id = ${reply.commentId}`;
+      expect(stored!.body[0].content).toEqual([
+        text('Done, '),
+        mentionLink({ kind: 'person', id: owner.id, name: 'Itai' }),
+        text('. Handing off to '),
+        await mentionOf('T3 Code'),
+        text(' and '),
+        { type: 'text', text: '@Throw', styles: { code: true } },
+        text(' (not this one).'),
+      ]);
       await expect(
         addCommentTool(token, { task: otherTaskId, body: 'Nope', replyToId: commentId }),
       ).rejects.toBeInstanceOf(ToolError);
@@ -247,14 +301,27 @@ describe.skipIf(!testPostgres)(
         addCommentTool(token, { task: taskId, body: 'Nope', replyToId: uuidv7() }),
       ).rejects.toBeInstanceOf(ToolError);
 
-      // The owner asks the agent something, by its name.
-      await ok(await comment('@throw orchestrator please check', reply.commentId), 201);
+      // The owner asks the agent something, picking it from the app's list.
+      await ok(
+        await comment(
+          body(await mentionOf('Throw Orchestrator'), ' please check'),
+          reply.commentId,
+        ),
+        201,
+      );
+      // People and agents are named as they are now, wherever the mention was written.
+      await sql`UPDATE "user" SET name = 'Itai L' WHERE id = ${owner.id}`;
       const read = mcpTools.get_task.output.parse(
         await getTask(token, mcpTools.get_task.input.parse({ task: taskId })),
       );
+      await sql`UPDATE "user" SET name = 'Itai' WHERE id = ${owner.id}`;
       const [question, answer, original] = read.comments.items;
       expect(answer).toMatchObject({
         id: reply.commentId,
+        body: {
+          markdown: 'Done, @Itai L. Handing off to @T3 Code and `@Throw` (not this one).',
+          lossy: false,
+        },
         replyToId: commentId,
         replyTo: {
           id: commentId,
@@ -263,21 +330,31 @@ describe.skipIf(!testPostgres)(
           excerpt: 'Can you look at the sync?',
         },
         mentions: [
-          { kind: 'person', name: 'Itai' },
-          { kind: 'agent', name: 'T3 Code' },
+          { kind: 'person', id: owner.id, name: 'Itai L' },
+          { kind: 'agent', id: await agentId('T3 Code'), name: 'T3 Code' },
         ],
         mentionsYou: false,
       });
       expect(question).toMatchObject({
+        body: { markdown: '@Throw Orchestrator please check', lossy: false },
         replyToId: reply.commentId,
         replyTo: {
           viaTokenName: 'Throw Orchestrator',
-          excerpt: expect.stringMatching(/^Done, @Itai/),
+          excerpt: 'Done, @Itai L. Handing off to @T3 Code and @Throw (not this one).',
         },
         mentions: [{ kind: 'agent', name: 'Throw Orchestrator' }],
         mentionsYou: true,
       });
       expect(original).toMatchObject({ replyToId: null, replyTo: null, mentions: [] });
+      // Another agent is not the one mentioned.
+      const other = mcpTools.get_task.output.parse(
+        await getTask(agent('T3 Code'), mcpTools.get_task.input.parse({ task: taskId })),
+      );
+      expect(other.comments.items.map(({ mentionsYou }) => mentionsYou)).toEqual([
+        false,
+        true,
+        false,
+      ]);
     });
 
     it('carries reply and mention details to list_changes and webhooks, never the text', async () => {
@@ -287,14 +364,23 @@ describe.skipIf(!testPostgres)(
       const { listChanges } = await import('../mcp/listChanges');
       const { cursor } = await listChanges(agent(), mcpTools.list_changes.input.parse({}));
       const id = uuidv7();
-      await ok(await comment('@Throw Orchestrator can you take this?', commentId, taskId, id), 201);
+      const orchestrator = await mentionOf('Throw Orchestrator');
+      await ok(
+        await comment(body(orchestrator, ' can you take this?'), commentId, taskId, id),
+        201,
+      );
       await ok(await request(`comments/${id}`, 'DELETE'));
 
       const payloads = (
         await sql`SELECT payload FROM webhook_deliveries WHERE webhook_id = ${webhookId} ORDER BY id`
       ).map(({ payload }) => payload as Record<string, unknown>);
+      const mention = {
+        kind: 'agent',
+        id: await agentId('Throw Orchestrator'),
+        name: 'Throw Orchestrator',
+      };
       expect(payloads.map((payload) => payload.comment)).toEqual([
-        { id, replyToId: commentId, mentions: [{ kind: 'agent', name: 'Throw Orchestrator' }] },
+        { id, replyToId: commentId, mentions: [mention] },
         { id },
       ]);
       expect(JSON.stringify(payloads)).not.toContain('can you take this');
@@ -308,11 +394,18 @@ describe.skipIf(!testPostgres)(
           {
             // Deleted since, so it no longer replies to anything.
             replyToId: null,
-            mentions: [{ kind: 'agent', name: 'Throw Orchestrator' }],
+            mentions: [mention],
             mentionsYou: true,
           },
         ],
         ['deleted', undefined],
+      ]);
+      expect(changes[0]!.changes).toEqual([
+        {
+          field: 'body',
+          before: null,
+          after: { markdown: '@Throw Orchestrator can you take this?', lossy: false },
+        },
       ]);
     });
   },

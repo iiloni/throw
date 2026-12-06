@@ -129,7 +129,7 @@ function announceComment(
         : {
             id: comment.id,
             replyToId: comment.replyToId,
-            mentions: (await mentionsIn(tx, comment.workspaceId, [body]))[0]!,
+            mentions: (await mentionsIn(tx, comment.workspaceId, [body])).mentions[0]!,
           },
   });
 }

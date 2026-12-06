@@ -8,7 +8,8 @@ import { STARTER_STATUSES } from '../packages/shared/src/statuses';
 import { APP_LOAD_TIMEOUT, shapeRows, signUp } from './helpers';
 
 // Replies and @mentions in comments (docs/data-model.md, "Comment" and "Mentions"): a person
-// answers an agent's comment and names it, and the agent reads both through MCP.
+// answers an agent's comment and names it, the agent reads both through MCP and names the
+// person back, and a rename carries through to every mention.
 
 async function connect(token: string) {
   const client = new Client({ name: 'Throw replies test', version: '1.0.0' });
@@ -39,8 +40,17 @@ async function call<T extends McpToolName>(
   return mcpTools[name].output.parse(result.structuredContent) as McpOutput<T>;
 }
 
+async function rename(page: Page, headers: Record<string, string>, name: string) {
+  const response = await page.request.post('/api/auth/update-user', {
+    headers: { ...headers, Origin: new URL(test.info().project.use.baseURL!).origin },
+    data: { name },
+  });
+  expect(response.ok(), await response.text()).toBe(true);
+}
+
 async function fixture(page: Page) {
   const account = await signUp(page);
+  await rename(page, account.headers, 'Robin');
   const [workspace] = await shapeRows(page.request, 'workspaces', account.headers);
   const workspaceId = String(workspace!.id);
   const projectId = randomUUID();
@@ -141,17 +151,36 @@ test('a person replies to an agent and mentions it, and the agent reads both', a
     .toEqual({
       replyToId: asked.commentId,
       excerpt: 'Should the outbox retry forever?',
-      mentions: [{ kind: 'agent', name: 'Throw Orchestrator' }],
+      mentions: [{ kind: 'agent', id: expect.any(String), name: 'Throw Orchestrator' }],
       mentionsYou: true,
     });
 
-  // An agent's reply shows its quote too.
+  // An agent's reply shows its quote too, and its `@Name` names the person it means.
   await call(agent, 'add_comment', {
     task: f.taskId,
-    body: 'Taking it.',
+    body: 'Taking it, @Robin.',
     replyToId: (await call(agent, 'get_task', { task: f.taskId })).comments.items[0]!.id,
   });
-  const taken = page.getByRole('article').filter({ hasText: 'Taking it.' });
+  const taken = page.getByRole('article').filter({ hasText: 'Taking it' });
   await expect(taken.getByRole('button', { name: /^Reply to You: No, back off/ })).toBeVisible();
+  const you = taken.locator('.mention');
+  await expect(you).toHaveText('@Robin');
+  await expect(you).toHaveAttribute('data-self', '');
+  // A mention is stored as a link, but goes nowhere.
+  const popups: unknown[] = [];
+  page.on('popup', (popup) => popups.push(popup));
+  const address = page.url();
+  await you.click();
+  await expect(taken).toBeVisible();
+  expect(page.url()).toBe(address);
+  expect(popups).toEqual([]);
+
+  // A mention keeps who it names: after a rename it reads as their name now, everywhere.
+  await rename(page, f.headers, 'Robin Lee');
+  await page.reload();
+  await expect(you).toHaveText('@Robin Lee', { timeout: APP_LOAD_TIMEOUT });
+  const [latest] = (await call(agent, 'get_task', { task: f.taskId })).comments.items;
+  expect(latest!.body.markdown).toBe('Taking it, @Robin Lee.');
+  expect(latest!.mentions).toEqual([{ kind: 'person', id: f.user.id, name: 'Robin Lee' }]);
   await agent.close();
 });

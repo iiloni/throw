@@ -330,11 +330,13 @@ beside it on the task, each under its own tab.
   starts), and pressing the quote scrolls to that comment and lights it briefly. Reply sits
   with each comment's actions; it opens the composer with the comment above the text, where
   it can be let go. A reply whose comment is deleted becomes a plain comment.
-- A comment can mention a member or agent of the workspace by writing `@` and their name.
-  Typing `@` offers them (agents by their tokens' names); a mention stays plain text, drawn
-  as a quiet pill, stronger where it names the person reading it. Agents see whom a comment
-  mentions, and whether it names them, through MCP and webhooks. Mentions send no
-  notifications yet; this is groundwork for teams.
+- A comment can mention a member or agent of the workspace: typing `@` offers them, and
+  picking one keeps who it is, so the mention follows them through a rename and always
+  reads as their name now. It is drawn as a quiet pill, stronger where it names the person
+  reading it. An agent is the identity a person's MCP connections share (reconnecting under
+  the same name keeps it), and agents writing through MCP mention by typing `@` and a name.
+  Agents see whom a comment mentions, and whether it names them, through MCP and webhooks.
+  Mentions send no notifications yet; this is groundwork for teams.
 
 ### Closed and deleted tasks
 

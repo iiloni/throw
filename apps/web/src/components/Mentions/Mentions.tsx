@@ -2,10 +2,10 @@ import type { Mentionable } from '@throw/shared';
 import { createContext, type ReactNode, useContext } from 'react';
 import { useMentionables } from '@/lib/mentionables';
 
-/** The participants text below can @mention, longest name first; null where it mentions none. */
-export const MentionsContext = createContext<Mentionable[] | null>(null);
+/** Who text below can @mention; null where it offers no one. */
+export const MentionsContext = createContext<readonly Mentionable[] | null>(null);
 
-/** Text in `workspaceId` (a comment): its @mentions are drawn, and `@` offers who to name. */
+/** Text in `workspaceId` (a comment): `@` offers its members and agents to mention. */
 export function MentionScope({
   workspaceId,
   children,

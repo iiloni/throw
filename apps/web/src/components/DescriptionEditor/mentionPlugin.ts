@@ -1,75 +1,89 @@
-import { findMentions, type Mentionable } from '@throw/shared';
+import { type MentionTarget, parseMentionHref } from '@throw/shared';
 import type { Node } from 'prosemirror-model';
 import { Plugin, PluginKey } from 'prosemirror-state';
-import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view';
+import { Decoration, DecorationSet } from 'prosemirror-view';
 import { isSelf } from '@/lib/mentionSuggestions';
 
 const key = new PluginKey<DecorationSet>('mentions');
 
-// Stands in for text a mention may not run through: code, a link, a hard break.
-const BARRIER = '￼';
-
 /** The attributes a mention is drawn with, here and in the preview. */
-export function mentionAttributes(mentionable: Mentionable) {
+export function mentionAttributes(target: MentionTarget) {
   return {
     class: 'mention',
-    'data-mention': mentionable.kind,
-    ...(isSelf(mentionable) ? { 'data-self': '' } : {}),
+    'data-mention': target.kind,
+    ...(isSelf(target) ? { 'data-self': '' } : {}),
   };
 }
 
-function decorate(doc: Node, index: readonly Mentionable[] | null) {
-  if (!index?.length) return DecorationSet.empty;
+// BlockNote's own test of a link address (not exported), which a mention's fails.
+const ALLOWED =
+  /^(?:(?:http|https|ftp|ftps|mailto|tel|callto|sms|cid|xmpp):|[^a-z]|[a-z0-9+.-]+(?:[^a-z+.\-:]|$))/i;
+const WHITESPACE = /[\0-\x20\s]/g;
+
+/**
+ * Which link addresses the editor keeps: BlockNote's, and mentions, which it would otherwise
+ * draw without their address.
+ */
+export const isValidLink = (href: string) =>
+  !href || ALLOWED.test(href.replace(WHITESPACE, '')) || parseMentionHref(href) !== null;
+
+const mentionAnchor = (target: EventTarget | null) =>
+  target instanceof Element ? target.closest('a[href^="throw-mention:"]') : null;
+
+/**
+ * A click on a link in an editable editor: a mention goes nowhere, any other link opens in a
+ * new window, as BlockNote's own handler does.
+ */
+export function openLink(event: MouseEvent) {
+  if (mentionAnchor(event.target)) return true;
+  const anchor =
+    event.target instanceof Element
+      ? event.target.closest<HTMLAnchorElement>('a[data-inline-content-type="link"]')
+      : null;
+  if (!anchor?.href) return false;
+  window.open(anchor.href, anchor.target || '_blank');
+  return true;
+}
+
+function decorate(doc: Node) {
   const decorations: Decoration[] = [];
   doc.descendants((node, pos) => {
-    if (node.type.spec.code) return false;
-    if (!node.isTextblock) return true;
-    let text = '';
-    const positions: number[] = [];
-    node.forEach((child, offset) => {
-      const usable =
-        child.isText &&
-        !child.marks.some((mark) => mark.type.spec.code || mark.type.name === 'link');
-      if (!usable || !child.text) {
-        text += BARRIER;
-        positions.push(-1);
-        return;
-      }
-      text += child.text;
-      for (let i = 0; i < child.text.length; i++) positions.push(pos + 1 + offset + i);
-    });
-    for (const match of findMentions(text, index)) {
-      const from = positions[match.start]!;
-      const to = positions[match.end - 1]! + 1;
+    if (!node.isText) return true;
+    const link = node.marks.find((mark) => mark.type.name === 'link');
+    const target = link && parseMentionHref(link.attrs.href);
+    if (target)
       decorations.push(
-        Decoration.inline(from, to, {
-          ...mentionAttributes(match.mentionable),
+        Decoration.inline(pos, pos + node.nodeSize, {
+          ...mentionAttributes(target),
           spellcheck: 'false',
         }),
       );
-    }
     return false;
   });
-  return DecorationSet.create(doc, decorations);
+  return decorations.length ? DecorationSet.create(doc, decorations) : DecorationSet.empty;
 }
 
 /**
- * Draws each `@Name` of a known participant as a mention, leaving the text untouched, so the
- * stored document and its Markdown hold only `@Name` (see `@throw/shared`'s `mentions.ts`).
- * `read` is asked on every change; `refreshMentions` asks it again after the list changed.
+ * Draws each mention, a link to `throw-mention:` (see `@throw/shared`'s `mentions.ts`), as a
+ * pill, and keeps a click on one from following it.
  */
-export function mentionPlugin(read: () => readonly Mentionable[] | null) {
+export function mentionPlugin() {
   return new Plugin<DecorationSet>({
     key,
     state: {
-      init: (_config, state) => decorate(state.doc, read()),
-      apply: (tr, set, _old, state) =>
-        tr.docChanged || tr.getMeta(key) ? decorate(state.doc, read()) : set,
+      init: (_config, state) => decorate(state.doc),
+      apply: (tr, set, _old, state) => (tr.docChanged ? decorate(state.doc) : set),
     },
-    props: { decorations: (state) => key.getState(state) },
+    props: {
+      decorations: (state) => key.getState(state),
+      handleDOMEvents: {
+        // A read-only editor leaves links to the browser, which would try the address.
+        click(_view, event) {
+          if (!mentionAnchor(event.target)) return false;
+          event.preventDefault();
+          return true;
+        },
+      },
+    },
   });
-}
-
-export function refreshMentions(view: EditorView) {
-  view.dispatch(view.state.tr.setMeta(key, true).setMeta('addToHistory', false));
 }

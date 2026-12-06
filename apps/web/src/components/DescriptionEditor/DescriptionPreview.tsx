@@ -1,7 +1,6 @@
-import { type Description, type Mentionable, splitMentions } from '@throw/shared';
+import { type Description, parseMentionHref } from '@throw/shared';
 import { Copy, Download } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { useMentions } from '@/components/Mentions/Mentions';
 import { useTaskReferences } from '@/components/TaskReferences/TaskReferences';
 import { splitTaskReferences } from '@/lib/taskReferences';
 import { cn } from '@/lib/utils';
@@ -14,47 +13,14 @@ const object = (value: unknown): value is Json => value !== null && typeof value
 /** The category of the task a reference names, or undefined where it names none. */
 type Resolve = (identifier: string) => string | undefined;
 
-/** How text is drawn: its task references and @mentions, or plain where it has neither. */
-type Draw = { resolve: Resolve | null; mentions: readonly Mentionable[] | null };
-const plain: Draw = { resolve: null, mentions: null };
-
-function mentionProps(mentionable: Mentionable) {
-  const { class: className, ...data } = mentionAttributes(mentionable);
-  return { className, ...data };
-}
-
-/** Plain text with its @mentions drawn as the editor draws them (mentionPlugin). */
-function mentioned(text: string, mentions: readonly Mentionable[] | null, key: number): ReactNode {
-  if (!mentions?.length) return text;
-  const segments = splitMentions(text, mentions);
-  if (segments.length === 1 && segments[0]!.kind === 'text') return text;
-  return (
-    <span key={key}>
-      {segments.map((segment, index) =>
-        segment.kind === 'text' ? (
-          segment.text
-        ) : (
-          // biome-ignore lint/suspicious/noArrayIndexKey: the segments of one fixed string
-          <span key={index} {...mentionProps(segment.mentionable)}>
-            {segment.text}
-          </span>
-        ),
-      )}
-    </span>
-  );
-}
-
-/**
- * Plain text with its task references and mentions drawn as the editor draws them
- * (taskReferencePlugin, mentionPlugin).
- */
-function referenced(text: string, { resolve, mentions }: Draw): ReactNode {
-  if (!resolve) return mentioned(text, mentions, 0);
+/** Plain text with its task references drawn as the editor draws them (taskReferencePlugin). */
+function referenced(text: string, resolve: Resolve | null): ReactNode {
+  if (!resolve) return text;
   const segments = splitTaskReferences(text, (identifier) => resolve(identifier) !== undefined);
-  if (segments.length === 1 && segments[0]!.kind === 'text') return mentioned(text, mentions, 0);
+  if (segments.length === 1 && segments[0]!.kind === 'text') return text;
   return segments.map((segment, index) =>
     segment.kind === 'text' ? (
-      mentioned(segment.text, mentions, index)
+      segment.text
     ) : (
       <span
         // biome-ignore lint/suspicious/noArrayIndexKey: the segments of one fixed string
@@ -71,14 +37,24 @@ function referenced(text: string, { resolve, mentions }: Draw): ReactNode {
 
 // Catch's NotePreview, narrowed to description text. Links stay inert during the morph, and
 // so do task references.
-function inline(content: unknown, draw: Draw, key = 0): ReactNode {
-  if (typeof content === 'string') return referenced(content, draw);
-  if (Array.isArray(content)) return content.map((item, index) => inline(item, draw, index));
+function inline(content: unknown, resolve: Resolve | null, key = 0): ReactNode {
+  if (typeof content === 'string') return referenced(content, resolve);
+  if (Array.isArray(content)) return content.map((item, index) => inline(item, resolve, index));
   if (!object(content)) return null;
+  const mentioned = content.type === 'link' ? parseMentionHref(content.href) : null;
+  if (mentioned) {
+    // A mention, drawn as the editor draws it (mentionPlugin).
+    const { class: className, ...data } = mentionAttributes(mentioned);
+    return (
+      <span key={key} className={className} {...data}>
+        {inline(content.content, null)}
+      </span>
+    );
+  }
   if (content.type === 'link')
     return (
       <span key={key} className="underline">
-        {inline(content.content, plain)}
+        {inline(content.content, null)}
       </span>
     );
   if (typeof content.text !== 'string') return null;
@@ -95,15 +71,15 @@ function inline(content: unknown, draw: Draw, key = 0): ReactNode {
           'rounded-[0.375em] bg-foreground/10 px-[0.4em] pt-[0.12em] pb-[0.05em] font-mono text-[0.9em]',
       )}
     >
-      {styles.code ? content.text : referenced(content.text, draw)}
+      {styles.code ? content.text : referenced(content.text, resolve)}
     </span>
   );
 }
 
-function block(row: Json, index: number, draw: Draw): ReactNode {
+function block(row: Json, index: number, resolve: Resolve | null): ReactNode {
   const props = object(row.props) ? row.props : {};
   // Code is about its characters: a reference written in it stays text, as in the editor.
-  const text = inline(row.content, row.type === 'codeBlock' ? plain : draw) ?? <br />;
+  const text = inline(row.content, row.type === 'codeBlock' ? null : resolve) ?? <br />;
   let body: ReactNode;
   switch (row.type) {
     case 'heading':
@@ -189,7 +165,7 @@ function block(row: Json, index: number, draw: Draw): ReactNode {
               {Array.isArray(row.cells)
                 ? row.cells.map((cell, index) => (
                     <span key={String(index)}>
-                      {inline(object(cell) && 'content' in cell ? cell.content : cell, draw)}
+                      {inline(object(cell) && 'content' in cell ? cell.content : cell, resolve)}
                     </span>
                   ))
                 : null}
@@ -210,7 +186,7 @@ function block(row: Json, index: number, draw: Draw): ReactNode {
       {body}
       {Array.isArray(row.children) && (
         <div className="pl-5">
-          {row.children.filter(object).map((child, index) => block(child, index, draw))}
+          {row.children.filter(object).map((child, index) => block(child, index, resolve))}
         </div>
       )}
     </div>
@@ -220,7 +196,6 @@ function block(row: Json, index: number, draw: Draw): ReactNode {
 /** Match the editor's first painted text while its heavy module waits for the morph. */
 export function DescriptionPreview({ document }: { document: Description }) {
   const references = useTaskReferences();
-  const mentions = useMentions();
   const resolve: Resolve | null =
     references &&
     ((identifier) => {
@@ -229,7 +204,7 @@ export function DescriptionPreview({ document }: { document: Description }) {
     });
   return (
     <div className="min-h-12 whitespace-pre-wrap text-[0.9375rem] leading-[1.65]">
-      {document?.slice(0, 200).map((row, index) => block(row, index, { resolve, mentions }))}
+      {document?.slice(0, 200).map((row, index) => block(row, index, resolve))}
     </div>
   );
 }

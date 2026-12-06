@@ -2,25 +2,27 @@ import { z } from 'zod';
 import type { CommentBody } from './comments';
 
 /**
- * `@mentions` in comments (docs/data-model.md, "Mentions"). A mention is plain text, `@` and
- * a participant's name as it was when it was written, so Markdown, MCP and older clients read
- * and write it unchanged. Only a name the workspace knows now is a mention: the app draws it
- * as a pill, and the server lists it on the comment for agents and webhooks.
+ * `@mentions` in comments (docs/data-model.md, "Mentions"). A mention names who it is for by
+ * id, a member's account or an agent (`agents`), so it keeps pointing at them however they
+ * are renamed, and is drawn with their name as it is now.
  *
- * Participants are the workspace's members, by their account name, and its agents, by the
- * names of the MCP tokens they connect with. Names can hold spaces (`@Throw Orchestrator`),
- * so a mention is found by matching known names, longest first, never by a pattern alone.
+ * In a comment's body a mention is a link to `throw-mention:<kind>:<id>` whose text is `@` and
+ * the name it was written with. Older apps show it as a link with that text, where a new kind
+ * of inline content would stop them opening the comment, and the name stands in for anyone no
+ * longer in the workspace. Agents writing Markdown through MCP type `@Name`, which the server
+ * turns into a mention of the one participant with that name.
  */
 
 export const mentionKindSchema = z.enum(['person', 'agent']);
 export type MentionKind = z.infer<typeof mentionKindSchema>;
 
-/** Someone a comment can mention. */
+/** Someone a comment can mention: a member by user id, or an agent by its `agents` id. */
 export const mentionableSchema = z.object({
   kind: mentionKindSchema,
+  id: z.string().min(1),
   name: z.string().min(1),
-  /** The member's account, for a person. Agents are named by their tokens alone. */
-  userId: z.string().nullable(),
+  /** False for an agent with no connected token: mentions still name it, the picker hides it. */
+  connected: z.boolean(),
 });
 export type Mentionable = z.infer<typeof mentionableSchema>;
 
@@ -30,18 +32,159 @@ export const mentionablesResponseSchema = z.object({
 });
 export type MentionablesResponse = z.infer<typeof mentionablesResponseSchema>;
 
-/** A mention found in a comment, as the server reports it to agents and webhooks. */
-export const commentMentionSchema = mentionableSchema.pick({ kind: true, name: true });
+/** A mention in a comment as agents and webhooks see it, with the name it has now. */
+export const commentMentionSchema = mentionableSchema.pick({ kind: true, id: true, name: true });
 export type CommentMention = z.infer<typeof commentMentionSchema>;
 
-/** One `@Name` in a run of text, by its offsets in that text. */
-export type MentionMatch = {
-  /** Offset of the `@`. */
-  start: number;
-  /** Offset just past the name. */
-  end: number;
-  mentionable: Mentionable;
-};
+/** Who a mention is for. */
+export type MentionTarget = { kind: MentionKind; id: string };
+
+const SCHEME = 'throw-mention:';
+
+export const mentionKey = ({ kind, id }: MentionTarget) => `${kind}:${id}`;
+
+/** The link address a mention of `target` is stored as. */
+export const mentionHref = (target: MentionTarget) =>
+  `${SCHEME}${target.kind}:${encodeURIComponent(target.id)}`;
+
+/** Who a link address mentions, or null for any other link. */
+export function parseMentionHref(href: unknown): MentionTarget | null {
+  if (typeof href !== 'string' || !href.startsWith(SCHEME)) return null;
+  const [kind, id, ...rest] = href.slice(SCHEME.length).split(':');
+  const parsed = mentionKindSchema.safeParse(kind);
+  if (!parsed.success || !id || rest.length) return null;
+  try {
+    const decoded = decodeURIComponent(id);
+    return decoded ? { kind: parsed.data, id: decoded } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The text a mention is written with. */
+export const mentionText = (name: string) => `@${name}`;
+
+/** A mention of `target` as BlockNote inline content. */
+export function mentionLink(target: MentionTarget & { name: string }) {
+  return {
+    type: 'link',
+    href: mentionHref(target),
+    content: [{ type: 'text', text: mentionText(target.name), styles: {} }],
+  };
+}
+
+/** The name each participant has now, or undefined for anyone the reader does not know. */
+export type MentionNames = (target: MentionTarget) => string | undefined;
+
+/** Looks names up in a list of participants. */
+export function mentionNames(mentionables: readonly Mentionable[]): MentionNames {
+  const names = new Map(mentionables.map((m) => [mentionKey(m), m.name]));
+  return (target) => names.get(mentionKey(target));
+}
+
+type Node = Record<string, unknown>;
+const isNode = (value: unknown): value is Node =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+const textOf = (content: unknown): string =>
+  Array.isArray(content)
+    ? content
+        .map((item) => (isNode(item) && typeof item.text === 'string' ? item.text : ''))
+        .join('')
+    : typeof content === 'string'
+      ? content
+      : '';
+
+/** The name a mention link was written with, without its `@`. */
+export const writtenName = (link: Node) => textOf(link.content).replace(/^@/, '').trim();
+
+/** Calls `visit` with every inline item of a body: block content, table cells and children. */
+function eachInline(body: CommentBody, visit: (item: Node, parent: unknown[]) => void) {
+  function inline(content: unknown) {
+    if (Array.isArray(content)) for (const item of content) if (isNode(item)) visit(item, content);
+  }
+  function block(value: unknown) {
+    if (!isNode(value)) return;
+    const { content } = value;
+    if (Array.isArray(content)) inline(content);
+    else if (isNode(content) && Array.isArray(content.rows))
+      for (const row of content.rows)
+        if (isNode(row) && Array.isArray(row.cells))
+          for (const cell of row.cells) inline(isNode(cell) ? cell.content : cell);
+    if (Array.isArray(value.children)) for (const child of value.children) block(child);
+  }
+  for (const value of body) block(value);
+}
+
+/**
+ * Who a comment mentions, once each in the order first mentioned, named as `names` knows them
+ * now, or as they were written for anyone it does not.
+ */
+export function commentMentions(body: CommentBody, names?: MentionNames): CommentMention[] {
+  const seen = new Set<string>();
+  const mentions: CommentMention[] = [];
+  eachInline(body, (item) => {
+    if (item.type !== 'link') return;
+    const target = parseMentionHref(item.href);
+    if (!target || seen.has(mentionKey(target))) return;
+    seen.add(mentionKey(target));
+    const name = names?.(target) ?? writtenName(item);
+    if (name) mentions.push({ ...target, name });
+  });
+  return mentions;
+}
+
+/**
+ * The body with each mention's text set to its participant's name now, for showing or editing.
+ * The same body comes back when nothing changed.
+ */
+export function withMentionNames(body: CommentBody, names: MentionNames): CommentBody {
+  let changed = false;
+  function inline(content: unknown): unknown {
+    if (!Array.isArray(content)) return content;
+    let copy: unknown[] | null = null;
+    content.forEach((item, index) => {
+      if (!isNode(item) || item.type !== 'link') return;
+      const target = parseMentionHref(item.href);
+      const name = target && names(target);
+      if (!name || textOf(item.content) === mentionText(name)) return;
+      copy ??= [...content];
+      copy[index] = { ...item, content: [{ type: 'text', text: mentionText(name), styles: {} }] };
+    });
+    if (copy) changed = true;
+    return copy ?? content;
+  }
+  function block(value: unknown): unknown {
+    if (!isNode(value)) return value;
+    const { content, children } = value;
+    let next: Node = value;
+    if (Array.isArray(content)) {
+      const updated = inline(content);
+      if (updated !== content) next = { ...next, content: updated };
+    } else if (isNode(content) && Array.isArray(content.rows)) {
+      const before: unknown[] = content.rows;
+      const rows = before.map((row) => {
+        if (!isNode(row) || !Array.isArray(row.cells)) return row;
+        const cells: unknown[] = row.cells;
+        const updated = cells.map((cell) => {
+          if (!isNode(cell)) return inline(cell);
+          const inner = inline(cell.content);
+          return inner === cell.content ? cell : { ...cell, content: inner };
+        });
+        return updated.some((cell, i) => cell !== cells[i]) ? { ...row, cells: updated } : row;
+      });
+      if (rows.some((row, i) => row !== before[i]))
+        next = { ...next, content: { ...content, rows } };
+    }
+    if (Array.isArray(children)) {
+      const updated = children.map(block);
+      if (updated.some((child, i) => child !== children[i])) next = { ...next, children: updated };
+    }
+    return next;
+  }
+  const updated = body.map((value) => block(value) as CommentBody[number]);
+  return changed ? updated : body;
+}
 
 // An `@` straight after a letter, digit or another `@` is part of something else, such as an
 // email address. A letter or digit straight after the name makes it another, longer word.
@@ -53,29 +196,31 @@ export function canStartMention(before: string) {
   return !BEFORE.test(before);
 }
 
-/** The text a picked participant is written as. */
-export const mentionText = (name: string) => `@${name}`;
-
 const fold = (text: string) => text.toLocaleLowerCase('en');
 
 /**
- * Participants with usable names, one per name (a person before an agent of the same name),
- * longest name first so `@Throw Orchestrator` wins over `@Throw`.
+ * Participants a typed `@Name` can only mean one of: names two participants share are left
+ * out. Longest name first, so `@Throw Orchestrator` wins over `@Throw`.
  */
 export function mentionIndex(mentionables: readonly Mentionable[]): Mentionable[] {
-  const byName = new Map<string, Mentionable>();
+  const byName = new Map<string, Mentionable | null>();
   for (const mentionable of mentionables) {
     const name = mentionable.name.trim();
     if (!name) continue;
     const key = fold(name);
     const held = byName.get(key);
-    if (!held || (held.kind === 'agent' && mentionable.kind === 'person'))
-      byName.set(key, { ...mentionable, name });
+    if (held === undefined) byName.set(key, { ...mentionable, name });
+    else if (held && mentionKey(held) !== mentionKey(mentionable)) byName.set(key, null);
   }
-  return [...byName.values()].sort((a, b) => b.name.length - a.name.length);
+  return [...byName.values()]
+    .filter((mentionable) => mentionable !== null)
+    .sort((a, b) => b.name.length - a.name.length);
 }
 
-/** Every mention of a known participant in `text`. `index` comes from `mentionIndex`. */
+/** One typed `@Name` in a run of text, by its offsets in that text. */
+export type MentionMatch = { start: number; end: number; mentionable: Mentionable };
+
+/** Every typed `@Name` of a participant in `index` (from `mentionIndex`) in plain text. */
 export function findMentions(text: string, index: readonly Mentionable[]): MentionMatch[] {
   const matches: MentionMatch[] = [];
   if (index.length === 0) return matches;
@@ -98,86 +243,84 @@ export function findMentions(text: string, index: readonly Mentionable[]): Menti
   return matches;
 }
 
-/** A stretch of text: plain, or a mention, each kept as it was written. */
-export type MentionSegment =
-  | { kind: 'text'; text: string }
-  | { kind: 'mention'; text: string; mentionable: Mentionable };
-
-/** Splits plain text into text and mentions of the participants in `index`. */
-export function splitMentions(text: string, index: readonly Mentionable[]): MentionSegment[] {
-  const segments: MentionSegment[] = [];
-  let at = 0;
-  for (const match of findMentions(text, index)) {
-    if (match.start > at) segments.push({ kind: 'text', text: text.slice(at, match.start) });
-    segments.push({
-      kind: 'mention',
-      text: text.slice(match.start, match.end),
-      mentionable: match.mentionable,
+/**
+ * Turns typed `@Name`s into mentions, as the server does for Markdown from MCP. Code and link
+ * text stay as written, and so does a name `index` does not hold.
+ */
+export function linkMentions(body: CommentBody, index: readonly Mentionable[]): CommentBody {
+  if (index.length === 0) return body;
+  function inline(content: unknown): unknown {
+    if (!Array.isArray(content)) return content;
+    return content.flatMap((item) => {
+      if (!isNode(item) || item.type !== 'text' || typeof item.text !== 'string') return [item];
+      const styles = isNode(item.styles) ? item.styles : {};
+      if (styles.code) return [item];
+      const matches = findMentions(item.text, index);
+      if (matches.length === 0) return [item];
+      const parts: unknown[] = [];
+      let at = 0;
+      for (const { start, end, mentionable } of matches) {
+        if (start > at) parts.push({ ...item, text: item.text.slice(at, start) });
+        parts.push(mentionLink(mentionable));
+        at = end;
+      }
+      if (at < item.text.length) parts.push({ ...item, text: item.text.slice(at) });
+      return parts;
     });
-    at = match.end;
   }
-  if (at < text.length || segments.length === 0)
-    segments.push({ kind: 'text', text: text.slice(at) });
-  return segments;
+  function block(value: unknown): unknown {
+    if (!isNode(value) || value.type === 'codeBlock') return value;
+    const { content, children } = value;
+    return {
+      ...value,
+      ...(Array.isArray(content) ? { content: inline(content) } : {}),
+      ...(Array.isArray(children) ? { children: children.map(block) } : {}),
+    };
+  }
+  return body.map((value) => block(value) as CommentBody[number]);
 }
 
-type Node = Record<string, unknown>;
-const isNode = (value: unknown): value is Node =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
+/** Whether a comment holds a typed `@` that `linkMentions` might turn into a mention. */
+export function mayLinkMentions(body: CommentBody) {
+  let found = false;
+  eachInline(body, (item) => {
+    if (item.type === 'text' && typeof item.text === 'string' && item.text.includes('@'))
+      found = true;
+  });
+  return found;
+}
 
 /**
- * A comment's text, one string per text block, leaving out code (which is about its
- * characters) and link labels (which already go somewhere), as the app's editor does.
+ * A comment's first words on one line, for a reply's quote, with mentions named as `names`
+ * knows them now.
  */
-export function commentTextBlocks(body: CommentBody): string[] {
+export function commentExcerpt(body: CommentBody, max = 140, names?: MentionNames) {
   const blocks: string[] = [];
-  function inline(content: unknown): string {
-    if (!Array.isArray(content)) return '';
+  function block(value: unknown) {
+    if (!isNode(value)) return;
     let text = '';
-    for (const item of content) {
-      if (!isNode(item)) continue;
-      const styles = isNode(item.styles) ? item.styles : {};
-      if (item.type === 'text' && typeof item.text === 'string' && !styles.code) text += item.text;
-      // A barrier: a mention never runs through a link, code or a hard break.
-      else text += '\n';
-    }
-    return text;
+    const add = (content: unknown) => {
+      if (!Array.isArray(content)) return;
+      for (const item of content) {
+        if (!isNode(item)) continue;
+        if (item.type === 'link') {
+          const target = parseMentionHref(item.href);
+          const name = target && names?.(target);
+          text += name ? mentionText(name) : textOf(item.content);
+        } else if (typeof item.text === 'string') text += item.text;
+      }
+      text += ' ';
+    };
+    const { content } = value;
+    if (Array.isArray(content)) add(content);
+    else if (isNode(content) && Array.isArray(content.rows))
+      for (const row of content.rows)
+        if (isNode(row) && Array.isArray(row.cells))
+          for (const cell of row.cells) add(isNode(cell) ? cell.content : cell);
+    blocks.push(text);
+    if (Array.isArray(value.children)) for (const child of value.children) block(child);
   }
-  function visit(block: unknown) {
-    if (!isNode(block)) return;
-    if (block.type !== 'codeBlock') {
-      const { content } = block;
-      if (Array.isArray(content)) blocks.push(inline(content));
-      else if (isNode(content) && Array.isArray(content.rows))
-        for (const row of content.rows)
-          if (isNode(row) && Array.isArray(row.cells))
-            for (const cell of row.cells) blocks.push(inline(isNode(cell) ? cell.content : cell));
-    }
-    if (Array.isArray(block.children)) for (const child of block.children) visit(child);
-  }
-  for (const block of body) visit(block);
-  return blocks;
-}
-
-/** The participants a comment mentions, once each, in the order first mentioned. */
-export function commentMentions(
-  body: CommentBody,
-  index: readonly Mentionable[],
-): CommentMention[] {
-  const seen = new Set<string>();
-  const mentions: CommentMention[] = [];
-  for (const text of commentTextBlocks(body))
-    for (const { mentionable } of findMentions(text, index)) {
-      const key = fold(mentionable.name);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      mentions.push({ kind: mentionable.kind, name: mentionable.name });
-    }
-  return mentions;
-}
-
-/** A comment's first words on one line, for a reply's quote. */
-export function commentExcerpt(body: CommentBody, max = 140) {
-  const text = commentTextBlocks(body).join(' ').replace(/\s+/g, ' ').trim();
+  for (const value of body) block(value);
+  const text = blocks.join(' ').replace(/\s+/g, ' ').trim();
   return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
 }

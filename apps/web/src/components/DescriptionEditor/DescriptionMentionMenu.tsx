@@ -4,7 +4,7 @@ import {
   type SuggestionMenuProps,
   useBlockNoteEditor,
 } from '@blocknote/react';
-import { canStartMention, type Mentionable, mentionText } from '@throw/shared';
+import { canStartMention, type Mentionable, mentionHref, mentionText } from '@throw/shared';
 import { Bot, UserRound } from 'lucide-react';
 import type { Transaction } from 'prosemirror-state';
 import { useCallback, useEffect, useRef } from 'react';
@@ -19,9 +19,9 @@ function shouldOpen(tr: Transaction) {
 }
 
 /**
- * Typing `@` in a comment offers the workspace's members and agents, and picking one writes
- * `@Name` as plain text. A query nothing matches closes the menu, so Enter is never kept from
- * the text.
+ * Typing `@` in a comment offers the workspace's members and agents, and picking one writes a
+ * mention of them: `@Name`, linked to who it names (`mentionLink` in `@throw/shared`). A query
+ * nothing matches closes the menu, so Enter is never kept from the text.
  */
 export function DescriptionMentionMenu({ mentionables }: { mentionables: readonly Mentionable[] }) {
   const editor = useBlockNoteEditor();
@@ -31,7 +31,10 @@ export function DescriptionMentionMenu({ mentionables }: { mentionables: readonl
   );
   const insert = useCallback(
     (item: Mentionable) => {
-      editor.insertInlineContent(`${mentionText(item.name)} `);
+      editor.insertInlineContent([
+        { type: 'link', href: mentionHref(item), content: mentionText(item.name) },
+        ' ',
+      ]);
     },
     [editor],
   );
@@ -68,7 +71,7 @@ function MentionSuggestionMenu({
     >
       {items.map((item, index) => (
         <MentionSuggestion
-          key={`${item.kind}:${item.name}`}
+          key={`${item.kind}:${item.id}`}
           item={item}
           index={index}
           selected={index === selectedIndex}

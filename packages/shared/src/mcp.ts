@@ -122,7 +122,7 @@ const commentMentions = z
   .array(commentMentionSchema)
   .default([])
   .describe(
-    'The workspace members (person, by account name) and agents (agent, by token name) the comment @mentions, in the order first mentioned.',
+    'The workspace members (person, by user id) and agents (agent, by agent id) the comment @mentions, with their names now, in the order first mentioned.',
   );
 const comment = z.object({
   id: uuid,
@@ -149,7 +149,7 @@ const comment = z.object({
   mentionsYou: z
     .boolean()
     .default(false)
-    .describe('The comment @mentions this connection’s token by name.'),
+    .describe('The comment @mentions the agent this connection’s token belongs to.'),
   reactions: z
     .array(reactionGroup)
     .default([])
@@ -261,7 +261,7 @@ const feedChange = z.object({
         .nullable()
         .describe('The comment it replies to, while that comment still exists.'),
       mentions: commentMentions,
-      mentionsYou: z.boolean().describe('Its text after this change @mentions your token.'),
+      mentionsYou: z.boolean().describe('After this change it @mentions your agent.'),
     })
     .optional()
     .describe('For a comment created or updated: what it replies to and whom it mentions.'),
@@ -579,7 +579,7 @@ export const mcpTools = {
       operationId,
       task: taskRef,
       body: markdown.describe(
-        'Markdown. Mention a workspace member or agent by writing @ and their name, such as @Throw Orchestrator.',
+        'Markdown. Mention a workspace member or agent by writing @ and their name, such as @Throw Orchestrator; a name two participants share, or none, stays text.',
       ),
       replyToId: uuid
         .optional()

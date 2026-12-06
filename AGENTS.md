@@ -146,13 +146,16 @@ A comment can reply to another on its task (`comments.reply_to_id`, cleared when
 goes; `addComment`'s `replyToId`, behind the `commentReplies` capability): the list stays flat,
 each reply opening with a quote that jumps to its comment, and the composer's reply banner
 (`TaskDetails/CommentReply.tsx`; the target is kept beside the draft in `lib/commentDrafts.ts`).
-`@Name` mentions are plain text matched against the workspace's members and MCP token names
-(`mentions.ts` in `@throw/shared`, used by both apps). Comments draw them with
-`DescriptionEditor/mentionPlugin.ts` under `MentionScope` (`LazyDescriptionEditor`'s
-`mentionsIn`) and offer them after `@` (`DescriptionMentionMenu.tsx`), from
+A mention keeps who it names: a link to `throw-mention:<kind>:<id>` in the body (a member's
+user id, or an agent's id from `agents`, which a person's MCP tokens of one name share), shown
+with their name now (`mentions.ts` in `@throw/shared`, used by both apps; `withMentionNames`).
+Comments draw them with `DescriptionEditor/mentionPlugin.ts`, which also lets the editor keep
+and not follow those links, and offer them after `@` (`DescriptionMentionMenu.tsx`) under
+`MentionScope` (`LazyDescriptionEditor`'s `mentionsIn`), from
 `GET /api/workspaces/:id/mentionables` kept per device (`lib/mentionables.ts`). MCP's
-`add_comment` takes `replyToId`; `get_task`, `list_changes` and comment webhooks report
-`replyToId` and `mentions` (`mentionsYou` for the calling token).
+`add_comment` takes `replyToId` and links typed `@Name`s (`lib/mentionables.ts` on the
+server); `get_task`, `list_changes` and comment webhooks report `replyToId` and `mentions`
+(`mentionsYou` for the agent behind the calling token).
 Tags have their data layer and reusable controls in `components/Tag*`, with a real-data `/prototype/tags` workshop in
 development only. The board color helper is `taskTagColor` in `@throw/shared`. The task
 pane picks and lists tags, and its unified Tags panel (Primary / Secondary tabs) makes new

@@ -2,6 +2,7 @@ import { type Comment, commentExcerpt } from '@throw/shared';
 import { Reply, X } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { IconButton } from '@/components/IconButton/IconButton';
+import { useMentionNames } from '@/lib/mentionables';
 import { curves, springs } from '@/lib/motion';
 import { speaker } from './timelineParts';
 
@@ -45,8 +46,12 @@ export function ReplyQuote({ target }: { target: Comment | null }) {
         Original comment deleted
       </p>
     );
+  return <Quote target={target} reducedMotion={reducedMotion} />;
+}
+
+function Quote({ target, reducedMotion }: { target: Comment; reducedMotion: boolean }) {
   const name = speaker(target);
-  const excerpt = commentExcerpt(target.body);
+  const excerpt = commentExcerpt(target.body, 140, useMentionNames(target.workspaceId));
   return (
     <button
       type="button"
@@ -96,7 +101,7 @@ export function ReplyBanner({ target, onClear }: { target: Comment | null; onCle
             <p className="min-w-0 flex-1 truncate">
               <span className="text-muted-foreground">Replying to </span>
               <span className="font-medium">{speaker(target)}</span>
-              <span className="text-muted-foreground"> · {commentExcerpt(target.body)}</span>
+              <span className="text-muted-foreground"> · {<Excerpt target={target} />}</span>
             </p>
             <IconButton
               label="Cancel reply"
@@ -110,4 +115,8 @@ export function ReplyBanner({ target, onClear }: { target: Comment | null; onCle
       )}
     </AnimatePresence>
   );
+}
+
+function Excerpt({ target }: { target: Comment }) {
+  return commentExcerpt(target.body, 140, useMentionNames(target.workspaceId));
 }

@@ -7,9 +7,14 @@ import {
 } from '@blocknote/core';
 import { HistoryExtension, SuggestionMenu } from '@blocknote/core/extensions';
 import { en } from '@blocknote/core/locales';
-import { useCreateBlockNote } from '@blocknote/react';
+import {
+  LinkToolbar,
+  LinkToolbarController,
+  type LinkToolbarProps,
+  useCreateBlockNote,
+} from '@blocknote/react';
 import { BlockNoteView } from '@blocknote/shadcn';
-import type { Description } from '@throw/shared';
+import { type Description, parseMentionHref } from '@throw/shared';
 import { type MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { useMentions } from '@/components/Mentions/Mentions';
 import { TaskReferenceLayer } from '@/components/TaskReferences/TaskReferenceCard';
@@ -28,7 +33,7 @@ import {
   type TextStyle,
   touchEditor,
 } from './editorControls';
-import { mentionPlugin, refreshMentions } from './mentionPlugin';
+import { isValidLink, mentionPlugin, openLink } from './mentionPlugin';
 import {
   type ReferenceResolver,
   referenceAtCaret,
@@ -107,22 +112,20 @@ export function DescriptionEditor({
       );
     },
   };
-  // A comment's @mentions, under a `MentionScope`; other text has none.
+  // Who a comment can @mention, under a `MentionScope`; other text offers no one.
   const mentions = useMentions();
-  const mentionables = useRef(mentions);
-  mentionables.current = mentions;
   const editor = useCreateBlockNote({
     schema: descriptionEditorSchema,
     extensions: [
       syntaxHighlighting,
       createExtension({
         key: 'taskReferences',
-        prosemirrorPlugins: [
-          taskReferencePlugin(() => resolver.current),
-          mentionPlugin(() => mentionables.current),
-        ],
+        prosemirrorPlugins: [taskReferencePlugin(() => resolver.current), mentionPlugin()],
       }),
     ],
+    // Mentions are links to `throw-mention:`, which BlockNote would draw without an address
+    // and open on a click.
+    links: { isValidLink, onClick: openLink },
     pasteHandler: pasteCode,
     initialContent: initialContent?.length
       ? (initialContent as (typeof descriptionEditorSchema.PartialBlock)[])
@@ -151,11 +154,6 @@ export function DescriptionEditor({
     const view = editor.prosemirrorView;
     if (view) refreshTaskReferences(view);
   }, [editor, references]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: redraw when the names change
-  useEffect(() => {
-    const view = editor.prosemirrorView;
-    if (view) refreshMentions(view);
-  }, [editor, mentions]);
   // On a desktop, the caret resting inside a reference shows its card, as hovering does.
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const [caretReference, setCaretReference] = useState<Element | null>(null);
@@ -253,11 +251,13 @@ export function DescriptionEditor({
         formattingToolbar={!coarsePointer}
         sideMenu={false}
         slashMenu={false}
+        linkToolbar={false}
         portalElements={portalElements}
         onChange={() => onChange?.(editor.document as Description)}
         onClick={openCodeLanguage}
         className="task-editor"
       >
+        <LinkToolbarController linkToolbar={TextLinkToolbar} />
         <DescriptionSlashMenu />
         {references && <DescriptionTaskMenu references={references} />}
         {editable && mentions && <DescriptionMentionMenu mentionables={mentions} />}
@@ -379,4 +379,9 @@ function readState(editor: Editor): FormattingState {
     canUndo: history ? editor.canExec(history.undoCommand) : false,
     canRedo: history ? editor.canExec(history.redoCommand) : false,
   };
+}
+
+/** BlockNote's toolbar for a link, which a mention, written as one, goes without. */
+function TextLinkToolbar(props: LinkToolbarProps) {
+  return parseMentionHref(props.url) ? null : <LinkToolbar {...props} />;
 }

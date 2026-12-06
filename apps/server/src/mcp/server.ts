@@ -227,7 +227,7 @@ export function throwMcpServer(actor: McpActor, instructions?: string) {
   register(
     'get_task',
     mcpTools.get_task,
-    'Read a task by UUID or current key (such as THR-12), its Markdown description and version, its relations to other tasks (blocked is true while a blocking task is open), and pages of subtasks, comments with their emoji reactions, and history. A comment that replies to another carries replyToId and a short replyTo quote; mentions lists whom it @mentions, and mentionsYou is true when it names your token.',
+    'Read a task by UUID or current key (such as THR-12), its Markdown description and version, its relations to other tasks (blocked is true while a blocking task is open), and pages of subtasks, comments with their emoji reactions, and history. A comment that replies to another carries replyToId and a short replyTo quote; mentions lists whom it @mentions (by id, with their names now), and mentionsYou is true when it names the agent your token belongs to.',
     getTask,
     true,
   );

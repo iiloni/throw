@@ -2,17 +2,17 @@ import {
   type ActivityChange,
   type ActivityKind,
   type CommentBody,
+  type CommentMention,
   commentMentions,
   type McpInput,
   type McpOutput,
-  type Mentionable,
-  mentionIndex,
+  type MentionNames,
 } from '@throw/shared';
 import { type SQL, sql } from 'drizzle-orm';
 import { db, type Transaction } from '../db/client';
 import type { HistoryField, structureActivity } from '../db/schema';
 import type { McpActor } from '../lib/mcpTokens';
-import { mayMention, workspaceMentionables } from '../lib/mentionables';
+import { mentionsIn, mentionsYou } from '../lib/mentionables';
 import { memberWorkspaces } from '../lib/workspaces';
 import {
   type ChangeCursor,
@@ -24,7 +24,6 @@ import {
   snapshotBounds,
 } from './changeCursor';
 import { blocksToMarkdown } from './markdown';
-import { mentionsToken } from './read';
 
 type Output = McpOutput<'list_changes'>;
 type Change = Output['changes'][number];
@@ -104,9 +103,13 @@ function taskChange(
   };
 }
 
-function formatChange(row: FeedRow, actor: McpActor, mentionables: Mentionable[]): Change {
+function formatChange(
+  row: FeedRow,
+  names: MentionNames | undefined,
+  you: (mentions: readonly CommentMention[]) => boolean,
+): Change {
   const after = row.source === 'comment' ? row.fields[1] : null;
-  const mentions = after ? commentMentions(after, mentionables) : [];
+  const mentions = after ? commentMentions(after, names) : [];
   const detail =
     row.source === 'task'
       ? taskChange(row.kind, row.fields)
@@ -116,8 +119,8 @@ function formatChange(row: FeedRow, actor: McpActor, mentionables: Mentionable[]
             changes: [
               {
                 field: 'body',
-                before: row.fields[0] === null ? null : blocksToMarkdown(row.fields[0]),
-                after: row.fields[1] === null ? null : blocksToMarkdown(row.fields[1]),
+                before: row.fields[0] === null ? null : blocksToMarkdown(row.fields[0], names),
+                after: row.fields[1] === null ? null : blocksToMarkdown(row.fields[1], names),
               },
             ],
           }
@@ -144,7 +147,7 @@ function formatChange(row: FeedRow, actor: McpActor, mentionables: Mentionable[]
           comment: {
             replyToId: row.reply_to_id,
             mentions,
-            mentionsYou: mentionsToken(mentions, actor),
+            mentionsYou: you(mentions),
           },
         }
       : {}),
@@ -287,13 +290,13 @@ export function listChanges(actor: McpActor, input: McpInput<'list_changes'>): P
         input.limit + 1,
       );
       const page = rows.slice(0, input.limit);
-      // Mentions are read against the workspace's participants now, once per page.
-      const mentionables = page.some(
-        (row) => row.source === 'comment' && row.fields[1] !== null && mayMention(row.fields[1]),
-      )
-        ? mentionIndex(await workspaceMentionables(tx, actor.workspaceId))
-        : [];
-      const changes = page.map((row) => formatChange(row, actor, mentionables));
+      // Mentions are named as the workspace's participants are now, read once per page.
+      const bodies = page.flatMap((row) =>
+        row.source === 'comment' ? row.fields.filter((body) => body !== null) : [],
+      );
+      const { mentions, names } = await mentionsIn(tx, actor.workspaceId, bodies);
+      const you = await mentionsYou(tx, actor, mentions);
+      const changes = page.map((row) => formatChange(row, names, you));
       if (rows.length <= input.limit)
         return { changes, cursor: checkpoint(through), hasMore: false };
 

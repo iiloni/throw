@@ -4,8 +4,18 @@ import { isSelf, mentionSuggestions } from './mentionSuggestions';
 
 vi.mock('./collections', () => ({ signedInUserId: 'me' }));
 
-const person = (name: string, userId: string): Mentionable => ({ kind: 'person', name, userId });
-const agent = (name: string): Mentionable => ({ kind: 'agent', name, userId: null });
+const person = (name: string, id: string): Mentionable => ({
+  kind: 'person',
+  id,
+  name,
+  connected: true,
+});
+const agent = (name: string, connected = true): Mentionable => ({
+  kind: 'agent',
+  id: name.toLowerCase(),
+  name,
+  connected,
+});
 const everyone = [
   person('Itai', 'me'),
   person('Sam Throwe', 'sam'),
@@ -13,11 +23,12 @@ const everyone = [
   agent('Throw Orchestrator'),
   agent('T3 Code'),
   agent('Release bot'),
+  agent('Retired bot', false),
 ];
 const names = (query: string) => mentionSuggestions(everyone, query).map(({ name }) => name);
 
 describe('mentionSuggestions', () => {
-  it('offers everyone but the writer, people first', () => {
+  it('offers everyone but the writer and agents with no token, people first', () => {
     expect(names('')).toEqual([
       'Sam Throwe',
       'Release bot',
@@ -42,6 +53,6 @@ describe('mentionSuggestions', () => {
   it('knows the writer only as a person with their account', () => {
     expect(isSelf(person('Itai', 'me'))).toBe(true);
     expect(isSelf(person('Itai', 'other'))).toBe(false);
-    expect(isSelf(agent('me'))).toBe(false);
+    expect(isSelf({ kind: 'agent', id: 'me' })).toBe(false);
   });
 });

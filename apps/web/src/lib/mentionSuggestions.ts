@@ -1,18 +1,16 @@
-import type { Mentionable } from '@throw/shared';
+import type { Mentionable, MentionTarget } from '@throw/shared';
 import { signedInUserId } from './collections';
 
-/** Whether a participant is the person signed in on this device. */
-export const isSelf = (mentionable: Mentionable) =>
-  mentionable.kind === 'person' &&
-  mentionable.userId !== null &&
-  mentionable.userId === signedInUserId;
+/** Whether a mention is of the person signed in on this device. */
+export const isSelf = (target: MentionTarget) =>
+  target.kind === 'person' && target.id === signedInUserId;
 
 const fold = (text: string) => text.toLocaleLowerCase('en');
 
 /**
  * The participants `query` (what follows the `@`) could be naming: names that start with it
  * first, then names with a word that does, then any that hold it; people before agents, then
- * by name. Never the person writing. A query no name holds, such as a picked name and the
+ * by name. Never the person writing, nor an agent with no connected token. A query no name holds, such as a picked name and the
  * sentence going on, offers nothing, so the menu closes and Enter stays a new line.
  */
 export function mentionSuggestions(mentionables: readonly Mentionable[], query: string) {
@@ -26,7 +24,7 @@ export function mentionSuggestions(mentionables: readonly Mentionable[], query: 
   };
   const kind = (mentionable: Mentionable) => (mentionable.kind === 'person' ? 0 : 1);
   return mentionables
-    .filter((mentionable) => !isSelf(mentionable))
+    .filter((mentionable) => mentionable.connected && !isSelf(mentionable))
     .map((mentionable) => ({ mentionable, rank: rank(mentionable) }))
     .filter(({ rank }) => rank >= 0)
     .sort(

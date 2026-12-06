@@ -303,12 +303,15 @@ Added with THR-196 (2026-12-05), as a start on agents and people addressing each
 comments. A comment can reply to another on the same task (`replyToId`, see
 `docs/data-model.md`); `add_comment` checks it and refuses one that is not on the task, and
 `get_task` returns `replyToId` with a `replyTo` quote (author, token and a one-line excerpt)
-so an agent reads a reply without paging back for its comment. Mentions stay plain `@Name`
-text in Markdown. `get_task` lists the members (`person`, by account name) and agents
-(`agent`, by MCP token name) a comment names, and `mentionsYou` is true when it names the
-calling token, so an agent can pick out what was asked of it. Mentions are read against the
-workspace's current members and tokens, so renaming or revoking a token changes which old
-comments count as mentioning it.
+so an agent reads a reply without paging back for its comment.
+
+A mention keeps who it names, a member (`person`, by user id) or an agent (`agent`, by the
+id of the agent its tokens share; see `docs/data-model.md`, "Agent"). Markdown reads it as
+`@` and the participant's current name. An agent mentions by typing `@Name` in
+`add_comment`; the server links the name to the one participant who has it, and leaves a
+name it cannot place as text. `get_task` lists each comment's `mentions` (`kind`, `id`,
+`name`), and `mentionsYou` is true when one names the agent behind the calling token, so an
+agent can pick out what was asked of it, across reconnects under the same name.
 
 ## Change feed
 
@@ -324,7 +327,7 @@ value. Description changes carry versions. Set `includeOwn: true` to see the cal
 token's writes. Comment reactions are acknowledgements rather than changes and are not in
 the feed; `get_task` lists them, with `byYou` marking the calling token's own. A comment
 created or edited carries `comment: { replyToId, mentions, mentionsYou }`: the comment it
-replies to while that still exists, and whom its text @mentions now. Attribution uses IDs for filtering, so two credentials with the same name
+replies to while that still exists, and whom it @mentions, with their names now. Attribution uses IDs for filtering, so two credentials with the same name
 remain distinct. Pre-migration entries only have names and remain visible by default.
 
 Rows store the full writing transaction ID (`xid8`). An opaque `v1.` cursor holds the

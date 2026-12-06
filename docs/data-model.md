@@ -451,28 +451,44 @@ Created, edited and deleted by clients through the outbox, like projects are tod
 
 ## Mentions
 
-`@Name` in a comment's text names a workspace participant (THR-196). Like `#KEY-N`, it is
-plain text in the stored document and in Markdown, never a node or an id, so MCP, Markdown,
-offline writes and older clients read and write it unchanged.
+A mention names a workspace participant in a comment by who they are, not by spelling
+(THR-196): it keeps pointing at them through renames and is shown with their name now.
 
-- **Participants** are the workspace's members, by account name (`person`), and its agents,
-  by the names of the workspace's MCP tokens, whoever holds them (`agent`).
-  `GET /api/workspaces/:id/mentionables` lists them for members; a device keeps the last
-  answer to draw mentions offline, and before its first answer uses the signed-in person and
-  the agents that have commented.
-- **Matching** (`mentions.ts` in `packages/shared`, used by both apps): an `@` at the start
-  of a word (not in an address such as `a@b.dev`) followed by a known name, in any case and
-  ending at a word boundary. Names can hold spaces, so the longest known name wins
-  (`@Throw Orchestrator` over `@Throw`). Code and link text never mention.
-- **Read against the names as they are now.** Nothing is stored about a mention: a renamed
-  account or token stops matching old text, and a token's name, once revoked, only matches
-  through another token of that name. One name held by a person and an agent is the person.
-- **Shown** as a quiet pill in comments (the editor and its preview), stronger where it names
-  the person reading. Typing `@` in a comment offers the participants other than the writer.
-- **Reported, not delivered.** `get_task` lists each comment's `mentions` and `mentionsYou`
-  for the calling token; `list_changes` and comment webhooks list them for a created or
-  edited comment (ADR 0014, ADR 0015). There are no notifications or inboxes yet; a mention
-  is something an agent filtering the feed or a webhook can act on.
+- **Participants** are the workspace's members, by user id (`person`), and its members'
+  agents, by agent id (`agent`; see [Agent](#agent)). `GET /api/workspaces/:id/mentionables`
+  lists them for members, each with its current name and whether an agent has a connected
+  token; a device keeps the last answer for offline use.
+- **Stored** in the comment's body as a BlockNote link to `throw-mention:<kind>:<id>` whose
+  text is `@` and the name at the time (`mentionLink` in `packages/shared`'s `mentions.ts`,
+  used by both apps). A new inline node type would stop older apps opening the comment
+  (BlockNote refuses a document with an unknown node); a link loads anywhere. Older apps
+  show it as a link with that text, drawn without its address, so clicking it there opens
+  the current page in a new tab. The app accepts the address (`isValidLink` in
+  `mentionPlugin.ts`) and a click on a mention goes nowhere.
+- **Written** from the `@` menu in a comment, which offers the members other than the writer
+  and agents with a connected token. Over MCP an agent types `@Name` in Markdown, and the
+  server links it to the one participant with that name, in any case, longest name first
+  (`@Throw Orchestrator` over `@Throw`). A name two participants share, an unknown name and
+  text in code or a link stay text.
+- **Shown with the name now**: the app sets each mention's text from the device's list
+  before drawing or editing a comment (`withMentionNames`), and draws it as a quiet pill,
+  stronger where it names the person reading. MCP reads it as `@` and the current name.
+  Someone no longer in the workspace keeps the name they were mentioned by.
+- **Reported, not delivered.** `get_task` lists each comment's `mentions` (`kind`, `id`,
+  current `name`) and `mentionsYou` for the agent behind the calling token; `list_changes`
+  and comment webhooks list them for a created or edited comment (ADR 0014, ADR 0015).
+  There are no notifications or inboxes yet; a mention is something an agent filtering the
+  feed or a webhook can act on.
+
+## Agent
+
+Who a person connects to a workspace through MCP (`agents`): an owner, a workspace and a
+name, unique for that owner in that workspace. Each MCP token, static or OAuth, belongs to
+one (`mcp_tokens.agent_id`). A new token joins its owner's agent of the same name in the
+workspace, or starts one, so an agent that reconnects is still the agent its mentions name.
+Revoking a token leaves its agent, which stays mentionable by id and listed with
+`connected: false`. Agents are backed up with the workspace; their tokens never are.
+Choosing an agent for a token, renaming and merging agents are THR-201.
 
 ## Comment reaction
 

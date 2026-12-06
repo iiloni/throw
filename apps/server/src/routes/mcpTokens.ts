@@ -11,6 +11,7 @@ import { z } from 'zod';
 import type { AppEnv } from '../context';
 import { db } from '../db/client';
 import { mcpTokens, workspaces } from '../db/schema';
+import { agentFor } from '../lib/agents';
 import { newMcpCredential } from '../lib/mcpTokens';
 import { requireUser } from '../lib/requireUser';
 import { memberWorkspaces } from '../lib/workspaces';
@@ -64,7 +65,14 @@ export const mcpTokenRoutes = new Hono<AppEnv>()
       const { token, digest } = newMcpCredential();
       const [row] = await tx
         .insert(mcpTokens)
-        .values({ id: uuidv7(), userId, workspaceId, name, digest })
+        .values({
+          id: uuidv7(),
+          userId,
+          workspaceId,
+          agentId: await agentFor(tx, { userId, workspaceId, name }),
+          name,
+          digest,
+        })
         .returning(metadata);
       return { token, metadata: { ...row!, createdAt: row!.createdAt.toISOString() } };
     });

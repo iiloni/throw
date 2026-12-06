@@ -1,18 +1,22 @@
-import { type Mentionable, mentionableSchema, mentionIndex } from '@throw/shared';
+import {
+  type Mentionable,
+  type MentionNames,
+  mentionableSchema,
+  mentionNames,
+} from '@throw/shared';
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { z } from 'zod';
 import { api } from './api';
-import { getSignedInUser } from './auth';
-import { commentsCollection, signedInUserId } from './collections';
+import { signedInUserId } from './collections';
 import { useCommentRepliesSupport } from './compatibility';
 import { getServerUrl } from './serverUrl';
 import { readPreference, writePreference } from './storage';
 
 /**
  * Who a comment can @mention in each workspace (docs/data-model.md, "Mentions"): its members
- * and agents, as the server last listed them. The list is kept on the device so comments draw
- * their mentions offline; before the first answer, the signed-in person and the agents that
- * have commented stand in.
+ * and agents, as the server last listed them. The list is kept on the device so `@` offers
+ * them offline and mentions show their names now; until it arrives, a mention shows the name
+ * it was written with.
  */
 
 const listSchema = z.array(mentionableSchema);
@@ -62,31 +66,23 @@ export function refreshMentionables(workspaceId: string) {
   return request;
 }
 
-/** Before the server has answered: the person signed in, and agents that have commented. */
-function standIns(workspaceId: string): Mentionable[] {
-  const user = getSignedInUser();
-  const agents = new Set<string>();
-  for (const comment of commentsCollection.values())
-    if (comment.workspaceId === workspaceId && comment.viaTokenName)
-      agents.add(comment.viaTokenName);
-  return [
-    ...(user ? [{ kind: 'person' as const, name: user.name, userId: user.id }] : []),
-    ...[...agents].map((name) => ({ kind: 'agent' as const, name, userId: null })),
-  ];
-}
-
 /**
- * The workspace's participants, longest name first (`mentionIndex`), or an empty list without
- * a workspace. Refreshed from the server while it has mentions (`commentReplies`).
+ * The workspace's participants as last listed, or an empty list without a workspace or before
+ * the first answer. Refreshed from the server while it has mentions (`commentReplies`).
  */
-export function useMentionables(workspaceId: string | null): Mentionable[] {
+export function useMentionables(workspaceId: string | null): readonly Mentionable[] {
   const supported = useCommentRepliesSupport();
   const list = useSyncExternalStore(subscribe, () => (workspaceId ? stored(workspaceId) : null));
   useEffect(() => {
     if (workspaceId && supported) void refreshMentionables(workspaceId);
   }, [workspaceId, supported]);
-  return useMemo(
-    () => (workspaceId ? mentionIndex(list ?? standIns(workspaceId)) : []),
-    [workspaceId, list],
-  );
+  return list ?? NONE;
+}
+
+const NONE: readonly Mentionable[] = [];
+
+/** The names the workspace's participants have now, for showing mentions (`withMentionNames`). */
+export function useMentionNames(workspaceId: string | null): MentionNames {
+  const list = useMentionables(workspaceId);
+  return useMemo(() => mentionNames(list), [list]);
 }

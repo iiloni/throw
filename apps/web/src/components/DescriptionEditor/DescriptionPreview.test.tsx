@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
+import { mentionLink } from '@throw/shared';
 import { expect, it, vi } from 'vitest';
-import { MentionsContext } from '@/components/Mentions/Mentions';
 import { buildReferenceIndex } from '@/components/TaskReferences/referenceIndex';
 import {
   TaskReferenceIndexContext,
@@ -106,28 +106,26 @@ it('draws resolved task references and leaves code, links and unknown keys as te
   ).toEqual([['#thr-2', 'THR-2']]);
 });
 
-it('draws the @mentions of known members and agents, leaving the rest as text', () => {
+it('draws mentions as the editor does, marking the one addressed to the reader', () => {
   const { container } = render(
-    <MentionsContext.Provider
-      value={[
-        { kind: 'agent', name: 'Throw Orchestrator', userId: null },
-        { kind: 'person', name: 'Itai', userId: 'me' },
+    <DescriptionPreview
+      document={[
+        {
+          type: 'paragraph',
+          content: [
+            mentionLink({ kind: 'agent', id: 'a1', name: 'Throw Orchestrator' }),
+            { type: 'text', text: ', ask ', styles: {} },
+            mentionLink({ kind: 'person', id: 'me', name: 'Itai' }),
+            { type: 'text', text: ' or @Nobody', styles: {} },
+          ],
+        },
       ]}
-    >
-      <DescriptionPreview
-        document={[
-          {
-            type: 'paragraph',
-            content: [{ type: 'text', text: '@throw orchestrator, ask @Itai or @Nobody' }],
-          },
-        ]}
-      />
-    </MentionsContext.Provider>,
+    />,
   );
   const mentions = [...container.querySelectorAll('.mention')];
-  expect(mentions.map((mention) => mention.textContent)).toEqual(['@throw orchestrator', '@Itai']);
+  expect(mentions.map((mention) => mention.textContent)).toEqual(['@Throw Orchestrator', '@Itai']);
   expect(mentions[0]).toHaveAttribute('data-mention', 'agent');
-  // The person reading it is the one addressed.
+  expect(mentions[0]).not.toHaveAttribute('data-self');
   expect(mentions[1]).toHaveAttribute('data-self');
-  expect(container).toHaveTextContent('@throw orchestrator, ask @Itai or @Nobody');
+  expect(container).toHaveTextContent('@Throw Orchestrator, ask @Itai or @Nobody');
 });

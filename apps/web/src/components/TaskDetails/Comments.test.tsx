@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import type { Comment, CommentReaction } from '@throw/shared';
+import { type Comment, type CommentReaction, mentionLink, type mentionNames } from '@throw/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CommentComposer } from './CommentComposer';
 import { CommentList, CommentPrompt } from './Comments';
@@ -18,6 +18,7 @@ const fake = vi.hoisted(() => ({
   editComment: vi.fn(),
   toggleReaction: vi.fn(() => true),
   desktop: true,
+  mentionables: [] as Parameters<typeof mentionNames>[0],
 }));
 
 vi.mock('@/lib/collections', () => ({ signedInUserId: 'me' }));
@@ -27,6 +28,13 @@ vi.mock('@/lib/comments', () => ({
   toggleReaction: fake.toggleReaction,
 }));
 vi.mock('@/lib/media', () => ({ useDesktop: () => fake.desktop }));
+vi.mock('@/lib/mentionables', async () => {
+  const { mentionNames } = await import('@throw/shared');
+  const { useMemo } = await import('react');
+  return {
+    useMentionNames: () => useMemo(() => mentionNames(fake.mentionables), []),
+  };
+});
 vi.mock('@/lib/haptics', () => ({
   haptics: { warning: vi.fn(), success: vi.fn(), toggle: vi.fn() },
 }));
@@ -39,10 +47,12 @@ vi.mock('@/components/DescriptionEditor/LazyDescriptionEditor', () => ({
     initialContent,
     editable,
   }: {
-    initialContent: { content: { text: string }[] }[] | null;
+    initialContent: { content: { text?: string; content?: { text: string }[] }[] }[] | null;
     editable?: boolean;
   }) => {
-    const text = initialContent?.[0]?.content[0]?.text ?? '';
+    const text = (initialContent?.[0]?.content ?? [])
+      .map((item) => item.text ?? item.content?.map((part) => part.text).join('') ?? '')
+      .join('');
     return editable ? <div contentEditable data-testid="editor" /> : <p>{text}</p>;
   },
 }));
@@ -158,6 +168,38 @@ describe('replies', () => {
     id: '018f0000-0000-7000-8000-000000000012',
     replyToId: question.id,
     body: body('No, back off'),
+  });
+
+  it('shows mentions, in a comment and its quote, with the names people have now', () => {
+    const asked = comment({
+      id: '018f0000-0000-7000-8000-000000000013',
+      userId: 'someone',
+      body: [
+        {
+          type: 'paragraph',
+          content: [
+            mentionLink({ kind: 'agent', id: 'a1', name: 'Old bot' }),
+            { type: 'text', text: ' and ', styles: {} },
+            mentionLink({ kind: 'person', id: 'gone', name: 'Former member' }),
+          ],
+        },
+      ],
+    });
+    fake.mentionables = [{ kind: 'agent', id: 'a1', name: 'Throw Orchestrator', connected: false }];
+    render(
+      <CommentList
+        loading={false}
+        comments={list([asked, comment({ id: answer.id, replyToId: asked.id })])}
+      />,
+    );
+    fake.mentionables = [];
+    const card = screen.getByRole('article', { name: 'Another member commented' });
+    // Someone no longer in the workspace keeps the name they were mentioned by.
+    expect(card).toHaveTextContent('@Throw Orchestrator and @Former member');
+    const reply = screen.getByRole('article', { name: 'You commented' });
+    expect(
+      within(reply).getByRole('button', { name: /^Reply to Another member: @Throw Orchestrator/ }),
+    ).toBeInTheDocument();
   });
 
   it('offers Reply on every comment where the server takes replies', () => {

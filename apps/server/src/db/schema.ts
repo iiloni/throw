@@ -149,6 +149,27 @@ export const workspaces = pgTable('workspaces', {
 });
 
 /** Workspace-scoped credentials used only by the external MCP endpoint. */
+/**
+ * An agent someone connects to a workspace through MCP (docs/data-model.md, "Agents"). Its
+ * tokens come and go as it reconnects, while comments mention the agent itself. A new token
+ * joins its owner's agent of the same name in the workspace, or starts one.
+ */
+export const agents = pgTable(
+  'agents',
+  {
+    id: uuid().primaryKey(),
+    userId: text()
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    workspaceId: uuid()
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    name: text().notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [uniqueIndex().on(table.workspaceId, table.userId, table.name)],
+);
+
 export const mcpTokens = pgTable(
   'mcp_tokens',
   {
@@ -159,6 +180,9 @@ export const mcpTokens = pgTable(
     workspaceId: uuid()
       .notNull()
       .references(() => workspaces.id, { onDelete: 'cascade' }),
+    agentId: uuid()
+      .notNull()
+      .references(() => agents.id, { onDelete: 'cascade' }),
     name: text().notNull(),
     digest: text().unique(),
     clientId: text(),
@@ -166,7 +190,7 @@ export const mcpTokens = pgTable(
     resource: text(),
     createdAt: createdAt(),
   },
-  (table) => [index().on(table.userId), index().on(table.workspaceId)],
+  (table) => [index().on(table.userId), index().on(table.workspaceId), index().on(table.agentId)],
 );
 
 export const oauthClients = pgTable('oauth_clients', {
