@@ -71,14 +71,15 @@ export function WorkspaceBoard({
   projects: given,
   task,
   onCreate,
-  onSearch,
+  onCaptureTitle,
 }: {
   workspaceId: string;
   projects: ProjectRow[];
   /** The task in the URL's `task` parameter. */
   task?: string;
   onCreate: () => void;
-  onSearch: () => void;
+  /** Words the phone's search found no task for, for capture to ask which project they go to. */
+  onCaptureTitle: (title: string) => void;
 }) {
   const projects = useSameRows(given);
   const graph = useShell().view === 'graph';
@@ -154,6 +155,9 @@ export function WorkspaceBoard({
   const awaiting = useAwaitingSync(loadingStatuses, data.project.statuses.length);
   const awaitingTasks = useAwaitingSync(loadingTasks, data.tasks.length);
   const [taskPage, setTaskPage] = useState<{ taskId: string; panel: TaskPanel } | null>(null);
+  // Search on a phone stays open while a project chosen from it changes the board's layout.
+  const [searchOpen, setSearchOpen] = useState(false);
+  const search = useMemo(() => ({ open: searchOpen, onOpen: setSearchOpen }), [searchOpen]);
   if (taskPage && taskPage.taskId !== state.openTaskId) setTaskPage(null);
   // New work is captured through the palette, which asks which project it belongs to.
   useBoardBoundary(shown, writes, awaitingTasks);
@@ -251,15 +255,18 @@ export function WorkspaceBoard({
                     <PhoneBoard
                       projectMenu={title}
                       syncIndicator={<SyncIndicator />}
-                      onSearch={onSearch}
+                      palette
                       onCreate={onCreate}
+                      onCaptureTitle={onCaptureTitle}
+                      search={search}
                     />
                   ) : phone ? (
                     <WorkspacePhoneBoard
                       title={title}
                       syncIndicator={<SyncIndicator />}
-                      onSearch={onSearch}
                       onCreate={onCreate}
+                      onCaptureTitle={onCaptureTitle}
+                      search={search}
                     />
                   ) : projectLayout ? (
                     <DesktopBoard />

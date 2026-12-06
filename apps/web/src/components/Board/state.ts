@@ -2,6 +2,7 @@ import { positionBetween } from '@throw/shared';
 import { useEffect } from 'react';
 import { z } from 'zod';
 import { isDesktop } from '@/lib/media';
+import { crossFadeLayout } from '@/lib/pageTransition';
 import { readPreference, usePersistentState, writePreference } from '@/lib/storage';
 import { createStore } from '@/lib/store';
 import {
@@ -756,8 +757,32 @@ export function countIn(state: BoardState, statusId: string) {
 
 /** Narrows the board. Choosing tags or Untagged takes the other away, as in Catch. */
 export function setFilter(change: Partial<BoardFilter>) {
-  update((state) => ({ filter: { ...state.filter, ...change } }));
-  if (change.projectIds) keepScope(board.get(), change.projectIds);
+  const apply = () => {
+    update((state) => ({ filter: { ...state.filter, ...change } }));
+    if (change.projectIds) keepScope(board.get(), change.projectIds);
+  };
+  if (change.projectIds) changeScope(change.projectIds, apply);
+  else apply();
+}
+
+/** Whether the workspace board shows these projects as one project's board (`alignedBoard`). */
+function alignedScope(project: Project, projectIds: readonly string[]) {
+  return workspaceLanes(project, projectIds).every((lane) => targetLane(lane.id) !== null);
+}
+
+/**
+ * Changes the workspace board's projects, cross-fading when the change swaps its layout: the
+ * projects come to share every status, or stop sharing them.
+ */
+function changeScope(projectIds: readonly string[], change: () => void) {
+  const state = board.get();
+  const { project } = current(state);
+  if (
+    project.members !== undefined &&
+    alignedScope(project, state.filter.projectIds) !== alignedScope(project, projectIds)
+  )
+    crossFadeLayout(change, isDesktop());
+  else change();
 }
 
 /** Adds a project to the workspace board's filter, or takes it away. */
@@ -776,8 +801,10 @@ export function setSort(sort: BoardSort) {
 
 /** Shows every card again in the board's own order, of every project. */
 export function clearFilters() {
-  update({ filter: EMPTY_FILTER, sort: 'priority' });
-  keepScope(board.get(), []);
+  changeScope([], () => {
+    update({ filter: EMPTY_FILTER, sort: 'priority' });
+    keepScope(board.get(), []);
+  });
 }
 
 /** Search or a filter narrows the board, or a sort reorders it. */

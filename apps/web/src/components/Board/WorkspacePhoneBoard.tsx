@@ -1,7 +1,8 @@
 import { Plus, Search } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { memo, type ReactNode, useContext } from 'react';
+import { memo, type ReactNode, useCallback, useContext } from 'react';
 import { NarrowedBar } from '@/components/BoardSearch/BoardFilters';
+import { usePhonePalette } from '@/components/CommandPalette/PhonePalette';
 import { DockFace } from '@/components/Drawer/DockFace';
 import { useDrawerSlot } from '@/components/Drawer/DrawerHost';
 import { ScrollArea, ScrollAreaViewport, ScrollBar } from '@/components/ui/scroll-area';
@@ -32,19 +33,23 @@ import { firstLane } from './WorkspaceDesktopBoard';
  * the order work moves, with the flow track under the title. Lanes fold as a project board's
  * columns do, shared with the desktop board, and the board opens on its first active lane. A
  * card is moved as on a project board: held and carried to the edge to turn the page, or onto
- * the move drawer for its project's statuses. Search and capture cover every project, from the
- * dock.
+ * the move drawer for its project's statuses. Search covers every project and opens in the
+ * drawer, as a project board's does; capture asks which project, from the dock.
  */
 export function WorkspacePhoneBoard({
   title,
   syncIndicator,
-  onSearch,
   onCreate,
+  onCaptureTitle,
+  search: searchState,
 }: {
   title: ReactNode;
   syncIndicator?: ReactNode;
-  onSearch: () => void;
   onCreate: () => void;
+  /** Whether search is open, kept by the boundary across the board's two layouts. */
+  search: { open: boolean; onOpen: (open: boolean) => void };
+  /** Takes words search found no task for, so capture can ask which project they go to. */
+  onCaptureTitle: (title: string) => void;
 }) {
   const state = board.use();
   const held = drag.use();
@@ -61,7 +66,10 @@ export function WorkspacePhoneBoard({
   const raised = useTaskSurfaceShown();
   const dragging = held?.phase === 'dragging';
   const pick = state.selection.length > 0 && !dragging && !fingerDown;
-  const covered = state.openTaskId !== null;
+  const { open: searching, onOpen: setSearching } = searchState;
+  const closeSearch = useCallback(() => setSearching(false), [setSearching]);
+  const { search } = usePhonePalette({ project, onSearchPage: setSearching, onCaptureTitle });
+  const covered = state.openTaskId !== null || searching;
   useBackHandler(state.selection.length > 0, () => update({ selection: [] }));
 
   const dock = (
@@ -70,7 +78,7 @@ export function WorkspacePhoneBoard({
         type="button"
         onClick={() => {
           haptics.toggle();
-          onSearch();
+          setSearching(true);
         }}
         whileTap={{ scale: 0.97 }}
         transition={springs.snappy}
@@ -109,8 +117,8 @@ export function WorkspacePhoneBoard({
     ),
     move: !task && (makingWay(held) || pick) ? <MovePanel pick={pick} /> : null,
     gesturesDisabled: held !== null || fingerDown || (!!task && !task.page),
-    page: task ? task.page : null,
-    onClosePage: task ? task.closePage : undefined,
+    page: task ? task.page : searching ? search : null,
+    onClosePage: task ? task.closePage : searching ? closeSearch : undefined,
     raised: !!task || raised,
   });
 

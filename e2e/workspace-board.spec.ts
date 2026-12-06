@@ -307,9 +307,39 @@ test.describe('desktop', () => {
       .toEqual([board.statusIds['Garden/Done'], orchard.statusIds.done]);
     await expect(column(page, 'Doing').getByRole('article')).toHaveCount(1);
 
-    // With Kitchen, whose active statuses differ, the board mirrors what they share again.
-    await choose(page, board, []);
-    await expect(column(page, 'Active')).toBeVisible({ timeout: 30_000 });
+    // With Kitchen, whose active statuses differ, the board mirrors what they share again,
+    // cross-fading from one layout to the other.
+    await page.evaluate(() => {
+      const types: string[] = [];
+      Object.assign(window, { transitionTypes: types });
+      const start = document.startViewTransition.bind(document);
+      document.startViewTransition = (options) => {
+        if (typeof options === 'object' && options && 'types' in options)
+          types.push(...(options.types ?? []));
+        return start(options);
+      };
+    });
+    await page.keyboard.press('ControlOrMeta+k');
+    await page
+      .getByRole('search', { name: 'Search the board', exact: true })
+      .getByRole('button', { name: 'Filter and sort', exact: true })
+      .click();
+    await page
+      .getByRole('tablist', { name: 'Filter type' })
+      .getByRole('tab', { name: 'Projects', exact: true })
+      .click();
+    await page
+      .getByRole('region', { name: 'Filters and sort' })
+      .getByRole('button', { name: /^Kitchen,/ })
+      .click();
+    await expect(column(page, 'Active')).toBeVisible();
+    expect(
+      await page.evaluate(
+        () => (window as Window & { transitionTypes?: string[] }).transitionTypes,
+      ),
+    ).toEqual(['layout']);
+    // The filter card stays open through the change.
+    await expect(page.getByRole('region', { name: 'Filters and sort' })).toBeVisible();
     expect(await lanes(page)).toEqual([
       'lane:backlog:ideas',
       'category:active',
@@ -456,7 +486,8 @@ test('the phone folds lanes from the flow track and remembers them', async ({
     'aria-current',
     'page',
   );
-  await expect(card(page, 'Bake bread')).toBeInViewport();
+  // Once the pager has come to rest there, as a person would see it before tapping on.
+  await expect(await settled(card(page, 'Bake bread'))).toBeInViewport({ ratio: 1 });
   await cancelled.click();
   await expect(columns.getByRole('button', { name: /^Cancelled, 1 task$/ })).toHaveAttribute(
     'aria-current',
@@ -522,7 +553,8 @@ test('the phone chooses projects from its search and keeps them', async ({ page,
   await expect(kitchen).toHaveAttribute('aria-pressed', 'true');
   await kitchen.click();
   await expect(kitchen).toHaveAttribute('aria-pressed', 'false');
-  await page.getByRole('button', { name: 'Close search', exact: true }).click();
+  // Search is a page of the drawer, as on a project board, and stays open as the layout changes.
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
   const columns = page.getByRole('navigation', { name: 'Columns' });
   // Garden's statuses alone all mirror, so Active turns into its Doing.
   await expect(columns.getByRole('button', { name: /^Tasting,/ })).toHaveCount(0);

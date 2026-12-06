@@ -735,7 +735,9 @@ view, so it reads and moves the same way.
   placed as on a project board, so a drop between cards also sets the card's priority and order,
   each in its own project. Shown one project alone, it adds tasks to that project where a project
   board would; across several, new work is captured through the palette, which asks for the
-  project. Where some category differs, the board keeps the mirrored columns below.
+  project. Where some category differs, the board keeps the mirrored columns below. Choosing or
+  dropping a project that changes which layout the board takes cross-fades the board from one
+  to the other, as switching boards does, with the cards already in place.
 - **Projects (2026-12-06).** The board shows every project, or any set of them chosen from its
   filters' Projects section, which mirrors only theirs. The choice is kept on the device per
   workspace, so leaving the board or reloading it keeps it; closing the search keeps it too, and
