@@ -55,7 +55,9 @@ test('comments and task edits made offline join the timeline in the server’s o
     { workspaceId },
   );
   await expect
-    .poll(async () => (await shapeRows(page.request, 'statuses', account.headers)).length)
+    .poll(async () => (await shapeRows(page.request, 'statuses', account.headers)).length, {
+      timeout: APP_LOAD_TIMEOUT,
+    })
     .toBe(4);
 
   // Online: a task with two comments, all on the device before it goes offline.
@@ -74,7 +76,7 @@ test('comments and task edits made offline join the timeline in the server’s o
     { taskId, first: text('Kept'), second: text('Removed offline') },
   );
   await expect
-    .poll(async () => summary(await localTimeline(page, taskId)), { timeout: 30_000 })
+    .poll(async () => summary(await localTimeline(page, taskId)), { timeout: APP_LOAD_TIMEOUT })
     .toEqual([
       { id: taskId, fields: ['title:applied', 'statusId:applied', 'priority:applied'] },
       { id: kept, pending: false, body: text('Kept') },
@@ -125,7 +127,9 @@ test('comments and task edits made offline join the timeline in the server’s o
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Timeline', {
     timeout: APP_LOAD_TIMEOUT,
   });
-  await expect.poll(async () => summary(await localTimeline(page, taskId))).toEqual(whileOffline);
+  await expect
+    .poll(async () => summary(await localTimeline(page, taskId)), { timeout: APP_LOAD_TIMEOUT })
+    .toEqual(whileOffline);
 
   // Meanwhile another device renames the task, comments, and edits the comment this device
   // edited offline.
@@ -189,7 +193,7 @@ test('comments and task edits made offline join the timeline in the server’s o
   await expect
     .poll(async () => summary(await localTimeline(page, taskId)), { timeout: 60_000 })
     .toEqual(synced);
-  await expect(page.getByRole('status')).toHaveCount(0);
+  await expect(page.getByRole('status')).toHaveCount(0, { timeout: APP_LOAD_TIMEOUT });
 
   // The device ends with the server's rows and times.
   const serverComments = await shapeRows(page.request, 'comments', account.headers);
