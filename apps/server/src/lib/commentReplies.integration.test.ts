@@ -408,5 +408,52 @@ describe.skipIf(!testPostgres)(
         },
       ]);
     });
+
+    it('takes an agent along when its only token is renamed, and moves a shared one', async () => {
+      const rename = async (name: string, to: string) => {
+        const response = await request(`mcp-tokens/${tokens.get(name)!}`, 'PATCH', { name: to });
+        expect(response.status, await response.text()).toBe(200);
+        tokens.set(to, tokens.get(name)!);
+      };
+      const agentRow = async (id: string) =>
+        (await sql`SELECT name FROM agents WHERE id = ${id}`)[0]?.name as string | undefined;
+
+      // Its only token: the agent is renamed with it, and so are its mentions.
+      await connect('Builder');
+      const builder = await agentId('Builder');
+      const id = uuidv7();
+      await ok(await comment(body(await mentionOf('Builder'), ' ship it'), null, taskId, id), 201);
+      await rename('Builder', 'Shipper');
+      expect(await agentId('Shipper')).toBe(builder);
+      expect(await agentRow(builder)).toBe('Shipper');
+      const { getTask } = await import('../mcp/read');
+      const read = mcpTools.get_task.output.parse(
+        await getTask(agent('Shipper'), mcpTools.get_task.input.parse({ task: taskId })),
+      );
+      expect(read.comments.items[0]).toMatchObject({
+        id,
+        body: { markdown: '@Shipper ship it' },
+        mentions: [{ kind: 'agent', id: builder, name: 'Shipper' }],
+        mentionsYou: true,
+      });
+
+      // One of an agent's tokens: it moves to the new name's agent, and the rest stay.
+      const first = await connect('Pair');
+      const second = await connect('Pair');
+      const pair = await agentId('Pair');
+      tokens.set('Pair', first);
+      await rename('Pair', 'Pair laptop');
+      const moved = await agentId('Pair laptop');
+      expect(moved).not.toBe(pair);
+      expect(await agentRow(pair)).toBe('Pair');
+      expect(await agentRow(moved)).toBe('Pair laptop');
+      const [stays] = await sql`SELECT agent_id FROM mcp_tokens WHERE id = ${second}`;
+      expect(stays!.agent_id).toBe(pair);
+
+      // A name the owner's other agent already has: the token joins that agent.
+      await rename('Shipper', 'Pair');
+      expect(await agentId('Pair')).toBe(pair);
+      expect(await agentRow(builder)).toBe('Shipper');
+    });
   },
 );

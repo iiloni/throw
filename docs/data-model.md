@@ -486,9 +486,13 @@ Who a person connects to a workspace through MCP (`agents`): an owner, a workspa
 name, unique for that owner in that workspace. Each MCP token, static or OAuth, belongs to
 one (`mcp_tokens.agent_id`). A new token joins its owner's agent of the same name in the
 workspace, or starts one, so an agent that reconnects is still the agent its mentions name.
-Revoking a token leaves its agent, which stays mentionable by id and listed with
-`connected: false`. Agents are backed up with the workspace; their tokens never are.
-Choosing an agent for a token, renaming and merging agents are THR-201.
+Until THR-201 names agents apart from their tokens (a token's name for its machine, an
+agent's for the role mentions show), an agent's name follows its tokens'. Renaming a static
+token renames its agent when it is the agent's only token, so its mentions follow it; a
+token whose agent has others, or whose owner already has an agent of the new name, moves
+to that name's agent instead (`renameTokenAgent`). Revoking a token leaves its agent, which
+stays mentionable by id and listed with `connected: false`. Agents are backed up with the
+workspace; their tokens never are.
 
 ## Comment reaction
 

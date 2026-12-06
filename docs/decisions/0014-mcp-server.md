@@ -39,7 +39,9 @@ API reads metadata and returns the raw token only in the uncached creation respo
 `PATCH /api/mcp-tokens/:id` renames one of the user's static tokens (never an OAuth grant)
 with the creation name rules. The verifier reads the name on each request, so later writes
 carry the new `viaTokenName` while history keeps the name it was written under. The token list
-says `canRename`, and Settings offers Rename only where it is true.
+says `canRename`, and Settings offers Rename only where it is true. A rename takes the
+token's agent along where it is the agent's only token, so mentions of it follow; see
+`docs/data-model.md`, "Agent".
 
 Better Auth's API-key plugin has hashed keys and rate limiting, and can verify keys with
 session creation disabled. Throw needs one mandatory workspace scope and a credential
