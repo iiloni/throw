@@ -816,11 +816,12 @@ function MoveFooter({
       inert={!present}
       // It rises from below the screen's edge rather than fading: glass under a fading ancestor
       // has nothing behind it to blur, and fading itself it is thin, so either way the list
-      // would read through it until the fade ended.
+      // would read through it until the fade ended. Snappy, as the desktop selection bar: its
+      // overshoot lifts the panel off the edge by a pixel or two at most.
       initial={reduced ? false : { y: '100%' }}
       animate={{ y: 0 }}
       exit={{ y: reduced ? 0 : '100%' }}
-      transition={reduced ? { duration: 0 } : springs.pane}
+      transition={reduced ? { duration: 0 } : springs.snappy}
     >
       <motion.div
         data-drop-expand={present ? '' : undefined}
