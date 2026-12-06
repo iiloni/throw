@@ -352,28 +352,42 @@ test.describe('desktop rails', () => {
     await settled(card(page, 'Pane four'));
     const wide = await widthOf(backlog);
     // Every frame of the pane opening: the gallery's width, and the room its row leaves it
-    // beside the closed strip and the gaps either side.
+    // beside the closed strip and the gaps either side. Sampling runs until the gallery has
+    // narrowed and it and its cards have held still for a while, however long a loaded host
+    // takes to open the pane, with a ceiling that leaves a failure to narrow to the checks.
     const frames = page.evaluate(
-      () =>
+      (wide) =>
         new Promise<{ width: number; room: number; card: number }[]>((resolve) => {
           const aside = document.querySelector<HTMLElement>('aside[data-origin="backlog"]')!;
           const row = aside.parentElement!;
           const last = [...aside.querySelectorAll<HTMLElement>('[data-slot]')].at(-1)!;
           const seen: { width: number; room: number; card: number }[] = [];
           const started = performance.now();
+          let still = started;
           // Read once each frame has been laid out and drawn, not part way through one.
-          const sample = (now: number) =>
+          const sample = () =>
             setTimeout(() => {
-              seen.push({
+              const now = performance.now();
+              const frame = {
                 width: aside.getBoundingClientRect().width,
                 room: row.getBoundingClientRect().width - 64 - 40,
                 card: last.getBoundingClientRect().left,
-              });
-              if (now - started < 1200) requestAnimationFrame(sample);
+              };
+              const previous = seen.at(-1);
+              seen.push(frame);
+              if (
+                !previous ||
+                frame.width >= wide - 200 ||
+                Math.abs(frame.width - previous.width) > 0.5 ||
+                Math.abs(frame.card - previous.card) > 0.5
+              )
+                still = now;
+              if (now - still < 300 && now - started < 10_000) requestAnimationFrame(sample);
               else resolve(seen);
             });
           requestAnimationFrame(sample);
         }),
+      wide,
     );
     await card(page, 'Pane one').click();
     const seen = await frames;
