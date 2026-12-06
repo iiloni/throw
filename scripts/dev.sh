@@ -47,37 +47,57 @@ confirm() {
 }
 
 # Keep operations on one stack serial (e2e recreates its app), then claim a
-# host slot. Keep the descriptors open until the command finishes. Never
-# unlink lock files: a waiter could still be locking the original inode.
+# slot in the host-wide pool that Throw's companion repos share. Waiters queue
+# on one gate lock, so the earliest takes the next free slot. Keep the
+# descriptors open until the command finishes. Never unlink lock files: a
+# waiter could still be locking the original inode.
 wait_for_turn() {
     if ! command -v flock >/dev/null; then
         echo "flock not found; running $1 without waiting for other worktrees." >&2
         return
     fi
-    local slots=${THROW_TEST_SLOTS-} common checkout lock slot status
-    if [[ -z ${THROW_TEST_SLOTS+x} ]]; then
-        slots=$(node -p 'const os = require("node:os"); os.cpus().length >= 12 && os.totalmem() >= 24 * 1024 ** 3 ? 2 : 1' 2>/dev/null) || slots=1
+    local slots setting turn_dir checkout lock slot status
+    if [[ -n ${THROW_TEST_SLOTS+x} ]]; then
+        slots=$THROW_TEST_SLOTS setting=THROW_TEST_SLOTS
+    elif [[ -n ${DEV_TEST_SLOTS+x} ]]; then
+        slots=$DEV_TEST_SLOTS setting=DEV_TEST_SLOTS
+    else
+        setting="The detected slot count"
+        slots=$(node -p 'const os = require("node:os"); os.cpus().length >= 12 && os.totalmem() >= 24 * 1024 ** 3 ? Math.min(4, Math.floor(os.cpus().length / 4)) : 1' 2>/dev/null) || slots=1
     fi
     if [[ ! $slots =~ ^[1-9][0-9]*$ ]] || ! [ "$slots" -gt 0 ] 2>/dev/null; then
-        echo "THROW_TEST_SLOTS must be a positive integer." >&2
+        echo "$setting must be a positive integer (THROW_TEST_SLOTS takes precedence over DEV_TEST_SLOTS)." >&2
+        return 2
+    fi
+
+    turn_dir=${DEV_TURN_DIR:-${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/dev-turn-slots-$(id -u)}
+    mkdir -p -m 700 "$turn_dir"
+    if [[ ! -O $turn_dir ]]; then
+        echo "$turn_dir belongs to another user; set DEV_TURN_DIR to a directory of your own." >&2
         return 2
     fi
 
     checkout=$(git -C "$repo_root" rev-parse --absolute-git-dir)
-    common=$(git -C "$repo_root" rev-parse --path-format=absolute --git-common-dir)
     exec 8>>"$checkout/throw-turn.lock"
     if ! flock -n 8; then
         echo "Waiting for another run in $repo_root."
         flock 8
     fi
 
+    exec 7>>"$turn_dir/queue.lock"
+    if ! flock -n 7; then
+        echo "Queued behind earlier runs for a dev test slot."
+        flock 7
+    fi
     local announced=false holders=()
     while :; do
         for ((slot=1; slot<=slots; slot++)); do
-            lock="$common/throw-turn-slot-$slot.lock"
+            lock="$turn_dir/slot-$slot.lock"
             exec 9>>"$lock"
             if flock -n 9; then
                 echo "$1 in $repo_root since $(date +%H:%M)" >"$lock"
+                # Let the next run in line take the head of the queue.
+                exec 7>&-
                 return 0
             else
                 status=$?
@@ -89,7 +109,7 @@ wait_for_turn() {
             fi
         done
         if ! $announced; then
-            echo "Waiting for a free Throw test slot. Active runs:"
+            echo "Waiting for a free dev test slot. Active runs:"
             printf '%s\n' "${holders[@]}"
             announced=true
         fi
@@ -341,8 +361,10 @@ Usage: ./scripts/dev.sh <command>
   reset [-y]          Delete this worktree's volumes and start fresh
   destroy [-y]        Stop the stack and host processes, delete volumes and built images
 
-check, test, build, production-smoke and e2e share one slot across worktrees, or two
-on hosts with at least 12 logical CPUs and 24 GiB RAM. Set THROW_TEST_SLOTS to override.
+check, test, build, production-smoke and e2e queue for a host-wide pool of test slots
+shared with the companion repos ($DEV_TURN_DIR, default $XDG_RUNTIME_DIR/dev-turn-slots-<uid>).
+The pool has one slot, or a quarter of the logical CPUs up to four on hosts with at least
+12 logical CPUs and 24 GiB RAM. Set DEV_TEST_SLOTS (or THROW_TEST_SLOTS, which wins) to override.
 USAGE
         ;;
     *)
