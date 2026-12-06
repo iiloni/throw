@@ -1,5 +1,14 @@
-import type { Comment, CommentReaction } from '@throw/shared';
-import { Bot, CloudUpload, Pencil, PenLine, SmilePlus, Trash2, UserRound } from 'lucide-react';
+import { type Comment, type CommentReaction, withMentionNames } from '@throw/shared';
+import {
+  Bot,
+  CloudUpload,
+  Pencil,
+  PenLine,
+  Reply,
+  SmilePlus,
+  Trash2,
+  UserRound,
+} from 'lucide-react';
 import {
   AnimatePresence,
   motion,
@@ -26,11 +35,13 @@ import { signedInUserId } from '@/lib/collections';
 import { deleteComment, editComment } from '@/lib/comments';
 import { haptics } from '@/lib/haptics';
 import { useDesktop } from '@/lib/media';
+import { useMentionNames } from '@/lib/mentionables';
 import { animateSteadySpring, curves, springs, stopSteady } from '@/lib/motion';
 import type { TimelineItem } from '@/lib/timeline';
 import { cn } from '@/lib/utils';
 import { CommentComposer } from './CommentComposer';
 import { CommentReactions, ReactionTray } from './CommentReactions';
+import { ReplyQuote } from './CommentReply';
 import { relativeTime, relativeTimeChange } from './history';
 import { author, commentSurface, fullTime } from './timelineParts';
 
@@ -291,11 +302,17 @@ const CommentCard = memo(function CommentCard({
   comment,
   pending,
   reactions,
+  replyTarget,
+  onReply,
 }: {
   comment: Comment;
   pending: boolean;
   /** Its reactions, or null where the server keeps none (ADR 0003), which hides them. */
   reactions: readonly CommentReaction[] | null;
+  /** The comment it replies to, null if that is gone, or undefined for a plain comment. */
+  replyTarget: Comment | null | undefined;
+  /** Starts a reply to it; absent where the server takes no replies. */
+  onReply?: (commentId: string) => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -308,7 +325,11 @@ const CommentCard = memo(function CommentCard({
   const canReact = reactions !== null && !pending && !editing && !deleting;
   // Once there are reactions, the row's own button adds one; the header's stands in before.
   const headerReact = canReact && reactions.length === 0;
-  const actions = (own && !editing && !deleting) || headerReact;
+  const canReply = onReply !== undefined && !editing && !deleting;
+  const actions = (own && !editing && !deleting) || headerReact || canReply;
+  // Mentions show their participants' names now, whatever they were written with.
+  const names = useMentionNames(comment.workspaceId);
+  const body = useMemo(() => withMentionNames(comment.body, names), [comment.body, names]);
   return (
     <article
       aria-label={`${author(comment.userId)} commented`}
@@ -353,6 +374,18 @@ const CommentCard = memo(function CommentCard({
               picking && 'pointer-fine:opacity-100',
             )}
           >
+            {canReply && (
+              <IconButton
+                label="Reply"
+                className="text-muted-foreground hover:text-foreground pointer-coarse:size-10 [&_svg]:size-3.5"
+                onClick={() => {
+                  setPicking(false);
+                  onReply(comment.id);
+                }}
+              >
+                <Reply />
+              </IconButton>
+            )}
             {headerReact && (
               <IconButton
                 label="Add reaction"
@@ -394,13 +427,15 @@ const CommentCard = memo(function CommentCard({
           </span>
         )}
       </div>
+      {replyTarget !== undefined && <ReplyQuote target={replyTarget} />}
       <Swap swapKey={editing ? 'edit' : 'view'} reveal={editing}>
         <div className="pt-1.5">
           {editing ? (
             <CommentComposer
               bare
-              initialContent={comment.body}
+              initialContent={body}
               taskId={comment.taskId}
+              mentionsIn={comment.workspaceId}
               onSave={(body) => {
                 editComment(comment.id, body);
                 haptics.success();
@@ -411,9 +446,10 @@ const CommentCard = memo(function CommentCard({
           ) : (
             <div className="comment-body">
               <LazyDescriptionEditor
-                key={JSON.stringify(comment.body)}
-                initialContent={comment.body}
+                key={JSON.stringify(body)}
+                initialContent={body}
                 referencesFor={comment.taskId}
+                mentionsIn={comment.workspaceId}
               />
             </div>
           )}
@@ -543,11 +579,18 @@ export function CommentList({
   comments,
   loading,
   reactions = null,
+  onReply,
 }: {
   comments: CommentEntry[];
   loading: boolean;
   reactions?: readonly CommentReaction[] | null;
+  /** Starts a reply to a comment; absent where the server takes no replies. */
+  onReply?: (commentId: string) => void;
 }) {
+  const byId = useMemo(
+    () => new Map(comments.map((item) => [item.id, item.comment] as const)),
+    [comments],
+  );
   const byComment = useMemo(() => {
     const map = new Map<string, CommentReaction[]>();
     for (const reaction of reactions ?? []) {
@@ -571,6 +614,10 @@ export function CommentList({
               comment={item.comment}
               pending={item.pending}
               reactions={reactions === null ? null : (byComment.get(item.id) ?? noReactions)}
+              replyTarget={
+                item.comment.replyToId ? (byId.get(item.comment.replyToId) ?? null) : undefined
+              }
+              onReply={onReply}
             />
           </CommentItem>
         ))}

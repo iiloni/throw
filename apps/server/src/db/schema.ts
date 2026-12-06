@@ -148,6 +148,27 @@ export const workspaces = pgTable('workspaces', {
   updatedAt: updatedAt(),
 });
 
+/**
+ * An agent someone connects to a workspace through MCP (docs/data-model.md, "Agent"). Its
+ * tokens come and go as it reconnects, while comments mention the agent itself. A new token
+ * joins its owner's agent of the same name in the workspace, or starts one.
+ */
+export const agents = pgTable(
+  'agents',
+  {
+    id: uuid().primaryKey(),
+    userId: text()
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    workspaceId: uuid()
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    name: text().notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [uniqueIndex().on(table.workspaceId, table.userId, table.name)],
+);
+
 /** Workspace-scoped credentials used only by the external MCP endpoint. */
 export const mcpTokens = pgTable(
   'mcp_tokens',
@@ -159,6 +180,9 @@ export const mcpTokens = pgTable(
     workspaceId: uuid()
       .notNull()
       .references(() => workspaces.id, { onDelete: 'cascade' }),
+    agentId: uuid()
+      .notNull()
+      .references(() => agents.id, { onDelete: 'cascade' }),
     name: text().notNull(),
     digest: text().unique(),
     clientId: text(),
@@ -166,7 +190,7 @@ export const mcpTokens = pgTable(
     resource: text(),
     createdAt: createdAt(),
   },
-  (table) => [index().on(table.userId), index().on(table.workspaceId)],
+  (table) => [index().on(table.userId), index().on(table.workspaceId), index().on(table.agentId)],
 );
 
 export const oauthClients = pgTable('oauth_clients', {
@@ -443,13 +467,23 @@ export const comments = pgTable(
     userId: text().references(() => user.id, { onDelete: 'set null' }),
     viaTokenName: text(),
     viaTokenId: uuid(),
+    /**
+     * The comment on the same task this one replies to, checked when it is written and never
+     * changed. A reply outlives it as a plain comment.
+     */
+    replyToId: uuid().references((): AnyPgColumn => comments.id, { onDelete: 'set null' }),
     txid: writingTxid(),
     /** A BlockNote document. */
     body: jsonb().$type<CommentBody>().notNull(),
     createdAt: createdAt(),
     editedAt: timestamp({ withTimezone: true }),
   },
-  (table) => [index().on(table.workspaceId, table.txid, table.id), index().on(table.taskId)],
+  (table) => [
+    index().on(table.workspaceId, table.txid, table.id),
+    index().on(table.taskId),
+    // Deleting a comment finds its replies to clear them.
+    index().on(table.replyToId),
+  ],
 );
 
 /**

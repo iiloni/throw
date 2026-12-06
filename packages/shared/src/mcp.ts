@@ -8,6 +8,7 @@ import {
   releaseBindingResponseSchema,
   taskGithubLinkSchema,
 } from './github';
+import { commentMentionSchema } from './mentions';
 import { positionSchema } from './position';
 import { prioritySchema } from './priorities';
 import { projectKeySchema, projectSchema, storedProjectKeySchema } from './projects';
@@ -117,6 +118,12 @@ const reactionGroup = z.object({
   ),
   byYou: z.boolean().describe('This connection’s token has reacted with this emoji.'),
 });
+const commentMentions = z
+  .array(commentMentionSchema)
+  .default([])
+  .describe(
+    'The workspace members (person, by user id) and agents (agent, by agent id) the comment @mentions, with their names now, in the order first mentioned.',
+  );
 const comment = z.object({
   id: uuid,
   userId: z.string().nullable(),
@@ -124,6 +131,25 @@ const comment = z.object({
   createdAt: timestampSchema,
   editedAt: timestampSchema.nullable(),
   body: textDocument,
+  replyToId: uuid
+    .nullable()
+    .default(null)
+    .describe('The comment on this task this one replies to; null if none, or once it is deleted.'),
+  replyTo: z
+    .object({
+      id: uuid,
+      userId: z.string().nullable(),
+      viaTokenName: z.string().nullable(),
+      excerpt: z.string().describe('The start of its text, on one line.'),
+    })
+    .nullable()
+    .default(null)
+    .describe('Who wrote the comment replied to and how it starts, wherever it is in the pages.'),
+  mentions: commentMentions,
+  mentionsYou: z
+    .boolean()
+    .default(false)
+    .describe('The comment @mentions the agent this connection’s token belongs to.'),
   reactions: z
     .array(reactionGroup)
     .default([])
@@ -229,6 +255,16 @@ const feedChange = z.object({
       reason: z.enum(['stale', 'invalid', 'replaced']).optional(),
     }),
   ),
+  comment: z
+    .object({
+      replyToId: uuid
+        .nullable()
+        .describe('The comment it replies to, while that comment still exists.'),
+      mentions: commentMentions,
+      mentionsYou: z.boolean().describe('After this change it @mentions your agent.'),
+    })
+    .optional()
+    .describe('For a comment created or updated: what it replies to and whom it mentions.'),
   createdAt: timestampSchema,
 });
 
@@ -539,7 +575,16 @@ export const mcpTools = {
     }),
   },
   add_comment: {
-    input: z.strictObject({ operationId, task: taskRef, body: markdown }),
+    input: z.strictObject({
+      operationId,
+      task: taskRef,
+      body: markdown.describe(
+        'Markdown. Mention a workspace member or agent by writing @ and their name, such as @Throw Orchestrator; a name two participants share, or none, stays text.',
+      ),
+      replyToId: uuid
+        .optional()
+        .describe('A comment id on the same task, from get_task, to reply to it.'),
+    }),
     output: z.object({ task: taskReference, commentId: uuid, operationId: z.uuidv7() }),
   },
   add_comment_reaction: {

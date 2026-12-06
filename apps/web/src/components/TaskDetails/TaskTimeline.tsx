@@ -17,10 +17,15 @@ import { useTabSwipe } from '@/components/SegmentedTabs/useTabSwipe';
 import { Button } from '@/components/ui/button';
 import { ScrollArea, ScrollAreaViewport, ScrollBar } from '@/components/ui/scroll-area';
 import { signedInUserId, useTaskCommentReactions, useTaskTimeline } from '@/lib/collections';
-import { useHasCommentDraft } from '@/lib/commentDrafts';
+import {
+  readCommentDraft,
+  storeCommentReply,
+  useCommentReply,
+  useHasCommentDraft,
+} from '@/lib/commentDrafts';
 import { addComment } from '@/lib/comments';
 import { commentsSeenKey, useMarkCommentsSeen } from '@/lib/commentsSeen';
-import { useCommentReactionsSupport } from '@/lib/compatibility';
+import { useCommentReactionsSupport, useCommentRepliesSupport } from '@/lib/compatibility';
 import { haptics } from '@/lib/haptics';
 import { getServerUrl } from '@/lib/serverUrl';
 import { useShortcut } from '@/lib/shortcuts';
@@ -252,6 +257,8 @@ export function TaskTimeline({
   const { timeline, isLoading } = useTaskTimeline(task.id);
   const reactions = useTaskCommentReactions(task.id);
   const reactionsSupported = useCommentReactionsSupport();
+  const repliesSupported = useCommentRepliesSupport();
+  const replyToId = useCommentReply(task.id);
   const pane = variant === 'pane';
   // Which task the composer is open for: the timeline stays mounted as the pane switches tasks.
   const [ownComposingFor, setOwnComposingFor] = useState<string | null>(null);
@@ -259,6 +266,17 @@ export function TaskTimeline({
   const setComposingFor = composer ? composer.set : setOwnComposingFor;
   const composing = composingFor === task.id;
   const hasDraft = useHasCommentDraft(task.id);
+  // A reply is kept only beside a draft or an open composer: one closed empty, however it
+  // closed (a task switch, the pane, a reload), lets its target go, so a later comment does
+  // not quietly start as that reply.
+  useEffect(() => {
+    const id = task.id;
+    const letGo = () => {
+      if (!readCommentDraft(id)) storeCommentReply(id, null);
+    };
+    if (!composing) return letGo();
+    return letGo;
+  }, [composing, task.id]);
   const [stored, setTab] = usePersistentState('throw-task-timeline-tab', tabSchema, 'comments');
   const [lastBase, setLastBase] = useState<'comments' | 'history'>(
     stored === 'history' ? 'history' : 'comments',
@@ -353,6 +371,18 @@ export function TaskTimeline({
     setFocusing(null);
   }, [focusing, shown, laidOut]);
   const comments = timeline.filter((item) => item.type === 'comment');
+  // A reply whose comment was deleted meanwhile is posted as a plain comment.
+  const replyTarget = replyToId
+    ? (comments.find((item) => item.id === replyToId)?.comment ?? null)
+    : null;
+  const reply = useCallback(
+    (commentId: string) => {
+      storeCommentReply(task.id, commentId);
+      setComposingFor(task.id);
+      if (section.current) focusComposer(section.current);
+    },
+    [task.id, setComposingFor],
+  );
   // Comments on screen are read: the task's card stops marking them new.
   useMarkCommentsSeen(
     commentsSeenKey(signedInUserId),
@@ -428,6 +458,7 @@ export function TaskTimeline({
           comments={comments}
           loading={isLoading}
           reactions={reactionsSupported ? reactions : null}
+          onReply={repliesSupported ? reply : undefined}
         />
         <CommentPrompt
           composing={composing}
@@ -438,12 +469,19 @@ export function TaskTimeline({
               key={task.id}
               bare
               draftFor={task.id}
+              mentionsIn={task.workspaceId}
+              replyTo={repliesSupported ? replyTarget : null}
+              onClearReply={() => storeCommentReply(task.id, null)}
               onSave={(body) => {
-                addComment(task.id, body);
+                addComment(task.id, body, repliesSupported ? (replyTarget?.id ?? null) : null);
+                storeCommentReply(task.id, null);
                 haptics.success();
                 setComposingFor(null);
               }}
-              onCancel={() => setComposingFor(null)}
+              onCancel={() => {
+                storeCommentReply(task.id, null);
+                setComposingFor(null);
+              }}
             />
           }
         />

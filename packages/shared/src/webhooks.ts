@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { commentMentionSchema } from './mentions';
 import { statusCategorySchema } from './statuses';
 import { timestampSchema } from './sync';
 
@@ -179,6 +180,14 @@ export const webhookPayloadSchema = z.object({
   statusTo: z
     .object({ id: z.uuid(), name: z.string(), category: statusCategorySchema })
     .nullable()
+    .optional(),
+  /** A comment event's comment: what it replies to and whom it mentions (not on deletes). */
+  comment: z
+    .object({
+      id: z.uuid(),
+      replyToId: z.uuid().nullable().optional(),
+      mentions: z.array(commentMentionSchema).optional(),
+    })
     .optional(),
   occurredAt: timestampSchema,
 });

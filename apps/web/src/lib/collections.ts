@@ -454,7 +454,7 @@ export const commentsCollection = createCollection(
       getKey: (comment) => comment.id,
       shapeOptions: shapeOptions('comments'),
     }),
-    2,
+    3,
   ),
 );
 

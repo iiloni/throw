@@ -10,6 +10,7 @@ import {
   type TaskChanges,
 } from '@throw/shared';
 import { uuidv7 } from 'uuidv7';
+import { db } from '../db/client';
 import {
   addCommentReaction,
   findCommentReaction,
@@ -17,6 +18,7 @@ import {
 } from '../lib/commentReactionWrites';
 import { createComment } from '../lib/commentWrites';
 import type { McpActor } from '../lib/mcpTokens';
+import { linkTypedMentions } from '../lib/mentionables';
 import {
   createTaskRelation,
   deleteTaskRelation,
@@ -144,11 +146,21 @@ export async function addCommentTool(
   const task = await requireTask(actor, input.task);
   const operationId = input.operationId ?? uuidv7();
   const commentId = writeId(actor, operationId, 'comment');
-  const body = markdownToBlocks(input.body);
-  if (!hasCommentText(body)) throw new ToolError('Write some text for the comment.');
-  const result = await createComment(actor, { id: commentId, taskId: task.id, body });
+  const typed = markdownToBlocks(input.body);
+  if (!hasCommentText(typed)) throw new ToolError('Write some text for the comment.');
+  // An agent types `@Name`; the comment keeps who that names, as the app's picker does.
+  const body = await linkTypedMentions(db, actor.workspaceId, typed);
+  const result = await createComment(
+    actor,
+    { id: commentId, taskId: task.id, body, replyToId: input.replyToId },
+    { strictReply: true },
+  );
   if (result === 'not-found') throw new ToolError('Task not found.');
   if (result === 'taken') throw new ToolError('That operation ID is already in use.');
+  if (result === 'reply-elsewhere' || result === 'reply-not-found')
+    throw new ToolError(
+      'The comment to reply to is not on this task. Use a comment id from this task’s get_task.',
+    );
   return { task, commentId, operationId };
 }
 

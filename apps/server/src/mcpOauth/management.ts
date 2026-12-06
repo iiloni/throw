@@ -22,6 +22,7 @@ import {
   taskActivity,
   workspaces,
 } from '../db/schema';
+import { agentFor } from '../lib/agents';
 import { requireUser } from '../lib/requireUser';
 import { memberWorkspaces } from '../lib/workspaces';
 import { digest, fresh, future, resource } from './tokens';
@@ -133,6 +134,7 @@ export const oauthManagement = new Hono<AppEnv>()
         id: grantId,
         userId,
         workspaceId,
+        agentId: await agentFor(tx, { userId, workspaceId, name }),
         name,
         clientId: row.clientId,
         clientName: row.clientName,

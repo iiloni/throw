@@ -41,6 +41,8 @@ export type WebhookChange = {
    * window compares them to tell a net change from one that was undone.
    */
   values?: readonly ActivityChange[];
+  /** A comment event's details, read only when a webhook follows the change. */
+  comment?: () => Promise<NonNullable<WebhookPayload['comment']>>;
 };
 
 export function buildPayload(
@@ -50,7 +52,7 @@ export function buildPayload(
   projectKey: string | null,
   occurredAt: Date,
 ): WebhookPayload {
-  const { taskNumber, projectKey: _key, ...rest } = change;
+  const { taskNumber, projectKey: _key, comment: _comment, ...rest } = change;
   return {
     deliveryId,
     event: rest.event,
@@ -365,7 +367,11 @@ export async function enqueueWebhooks(tx: Transaction, actor: EventActor, change
       );
     projectKey = project?.key ?? null;
   }
-  const payloadFor = (id: string) => buildPayload(id, change, actor, projectKey, occurredAt);
+  const comment = matching.length && change.comment ? await change.comment() : undefined;
+  const payloadFor = (id: string): WebhookPayload => ({
+    ...buildPayload(id, change, actor, projectKey, occurredAt),
+    ...(comment ? { comment } : {}),
+  });
   const { quiet, folding: waiting, direct } = queuePlan(matching, key);
   const rows = direct.map(({ target, waitSeconds }) => {
     const id = uuidv7();

@@ -1,8 +1,13 @@
+import type { Comment } from '@throw/shared';
 import { signedInUserId } from '@/lib/collections';
 
 /** Who wrote a comment or made a change, as the timeline names them. */
 export const author = (id: string | null) =>
   id !== null && id === signedInUserId ? 'You' : id ? 'Another member' : 'Deleted member';
+
+/** Who a reply's quote names: the agent for an agent's comment, otherwise its author. */
+export const speaker = (comment: Pick<Comment, 'userId' | 'viaTokenName'>) =>
+  comment.viaTokenName || author(comment.userId);
 
 export { fullTime } from './history';
 

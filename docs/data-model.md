@@ -1,7 +1,7 @@
 # Task data model
 
 Status: agreed with the owner on 2026-10-13. Projects, statuses, priorities, keys, tasks,
-subtasks, tags, task relations, the trash, the conflict rule, the log's sync and comments
+subtasks, tags, task relations, the trash, the conflict rule, the log's sync, comments with replies and mentions
 are built; the
 timeline has a data layer but no view. Decisions taken while building it are under
 [Implementation notes](#implementation-notes).
@@ -426,6 +426,7 @@ Created, edited and deleted by clients through the outbox, like projects are tod
 | `taskId` | Fixed | |
 | `userId` | Server | The author. |
 | `viaTokenName` | Server | The MCP token name at posting time, or null for an app comment. |
+| `replyToId` | Client | Fixed. The comment on the same task this one replies to, or null. Cleared when that comment is deleted. |
 | `body` | Client | BlockNote JSON, text only, as the description **(default)**. |
 | `createdAt` | Server | When the server received it. Empty on the device until it syncs. |
 | `editedAt` | Server | Empty until the body is edited. |
@@ -436,6 +437,62 @@ Created, edited and deleted by clients through the outbox, like projects are tod
   tasks does not apply.
 - Comment edits and deletions are not recorded in the activity log.
 - A comment on a purged task answers 404 and is dropped with a notice.
+- **Replies** (THR-196). A reply names the comment it answers, which must be on the same
+  task: one on another task answers 422. Comments stay one flat list in server order, and a
+  reply opens with a one-line quote of its comment rather than nesting under it. A reply to a
+  reply is allowed. The target is never changed by an edit.
+- **A reply outlives its comment.** Deleting a comment clears `replyToId` on its replies
+  (`ON DELETE SET NULL`), which become plain comments, and a reply queued in an outbox for a
+  comment deleted meanwhile is kept as a plain comment rather than refused. MCP, which is
+  online, refuses a `replyToId` it cannot find on the task instead. A device that still shows
+  a reply whose comment has gone draws "Original comment deleted" until the change syncs.
+- Servers without replies (ADR 0003) say so through the `commentReplies` capability; the app
+  then offers no Reply and sends no `replyToId`, which their strict schema would refuse.
+
+## Mentions
+
+A mention names a workspace participant in a comment by who they are, not by spelling
+(THR-196): it keeps pointing at them through renames and is shown with their name now.
+
+- **Participants** are the workspace's members, by user id (`person`), and its members'
+  agents, by agent id (`agent`; see [Agent](#agent)). `GET /api/workspaces/:id/mentionables`
+  lists them for members, each with its current name and whether an agent has a connected
+  token; a device keeps the last answer for offline use.
+- **Stored** in the comment's body as a BlockNote link to `throw-mention:<kind>:<id>` whose
+  text is `@` and the name at the time (`mentionLink` in `packages/shared`'s `mentions.ts`,
+  used by both apps). A new inline node type would stop older apps opening the comment
+  (BlockNote refuses a document with an unknown node); a link loads anywhere. Older apps
+  show it as a link with that text, drawn without its address, so clicking it there opens
+  the current page in a new tab. The app accepts the address (`isValidLink` in
+  `mentionPlugin.ts`) and a click on a mention goes nowhere.
+- **Written** from the `@` menu in a comment, which offers the members other than the writer
+  and agents with a connected token. Over MCP an agent types `@Name` in Markdown, and the
+  server links it to the one participant with that name, in any case, longest name first
+  (`@Throw Orchestrator` over `@Throw`). A name two participants share, an unknown name and
+  text in code or a link stay text.
+- **Shown with the name now**: the app sets each mention's text from the device's list
+  before drawing or editing a comment (`withMentionNames`), and draws it as a quiet pill,
+  stronger where it names the person reading. MCP reads it as `@` and the current name.
+  Someone no longer in the workspace keeps the name they were mentioned by.
+- **Reported, not delivered.** `get_task` lists each comment's `mentions` (`kind`, `id`,
+  current `name`) and `mentionsYou` for the agent behind the calling token; `list_changes`
+  and comment webhooks list them for a created or edited comment (ADR 0014, ADR 0015).
+  There are no notifications or inboxes yet; a mention is something an agent filtering the
+  feed or a webhook can act on.
+
+## Agent
+
+Who a person connects to a workspace through MCP (`agents`): an owner, a workspace and a
+name, unique for that owner in that workspace. Each MCP token, static or OAuth, belongs to
+one (`mcp_tokens.agent_id`). A new token joins its owner's agent of the same name in the
+workspace, or starts one, so an agent that reconnects is still the agent its mentions name.
+Until THR-201 names agents apart from their tokens (a token's name for its machine, an
+agent's for the role mentions show), an agent's name follows its tokens'. Renaming a static
+token renames its agent when it is the agent's only token, so its mentions follow it; a
+token whose agent has others, or whose owner already has an agent of the new name, moves
+to that name's agent instead (`renameTokenAgent`). Revoking a token leaves its agent, which
+stays mentionable by id and listed with `connected: false`. Agents are backed up with the
+workspace; their tokens never are.
 
 ## Comment reaction
 

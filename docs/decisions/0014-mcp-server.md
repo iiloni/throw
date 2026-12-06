@@ -39,7 +39,9 @@ API reads metadata and returns the raw token only in the uncached creation respo
 `PATCH /api/mcp-tokens/:id` renames one of the user's static tokens (never an OAuth grant)
 with the creation name rules. The verifier reads the name on each request, so later writes
 carry the new `viaTokenName` while history keeps the name it was written under. The token list
-says `canRename`, and Settings offers Rename only where it is true.
+says `canRename`, and Settings offers Rename only where it is true. A rename takes the
+token's agent along where it is the agent's only token, so mentions of it follow; see
+`docs/data-model.md`, "Agent".
 
 Better Auth's API-key plugin has hashed keys and rate limiting, and can verify keys with
 session creation disabled. Throw needs one mandatory workspace scope and a credential
@@ -159,11 +161,11 @@ project key changes. Key resolution follows [ADR 0007](0007-task-identifiers.md)
 | `update_tag` | Rename a tag, edit its appearance or change its parent. |
 | `move_tag` | Place a tag before or after a sibling under the same parent. |
 | `list_tasks` | List tasks or search their titles, descriptions and current keys. Filter by project, status or category, priority, size, tag, parent and trash state. Exclude effectively trashed tasks by default. |
-| `get_task` | Read a task, its relations and whether an open task blocks it, and its subtasks, comments (with their reactions grouped by emoji) and history, with cursors for those sections. |
+| `get_task` | Read a task, its relations and whether an open task blocks it, and its subtasks, comments (with their reactions grouped by emoji, what each replies to and whom it @mentions) and history, with cursors for those sections. |
 | `create_task` | Create a task in a project or create a subtask by supplying its parent. |
 | `update_task` | Edit the title, description, priority or size, or trash or restore the task. |
 | `move_task` | Change status or place a task relative to an existing neighbor in the destination lane. The server computes the position with the existing fractional ordering. |
-| `add_comment` | Post a comment on a task. |
+| `add_comment` | Post a comment on a task, optionally as a reply (`replyToId`) to another comment on the same task. |
 | `add_comment_reaction` | React to a comment with one emoji, as the calling token. Answers `existing` if the token already has. |
 | `remove_comment_reaction` | Take the calling token's emoji off a comment. Answers `absent` if it was not there. |
 | `set_task_tags` | Set or clear the primary tag and add or remove individual secondary tags. |
@@ -301,6 +303,22 @@ uses it, so there is no implicit task reassignment. A project purge is represent
 single project deletion that covers all its remaining children. Structure entries survive
 project purges and are retained for the lifetime of their workspace.
 
+### Replies and mentions
+
+Added with THR-196 (2026-12-05), as a start on agents and people addressing each other in
+comments. A comment can reply to another on the same task (`replyToId`, see
+`docs/data-model.md`); `add_comment` checks it and refuses one that is not on the task, and
+`get_task` returns `replyToId` with a `replyTo` quote (author, token and a one-line excerpt)
+so an agent reads a reply without paging back for its comment.
+
+A mention keeps who it names, a member (`person`, by user id) or an agent (`agent`, by the
+id of the agent its tokens share; see `docs/data-model.md`, "Agent"). Markdown reads it as
+`@` and the participant's current name. An agent mentions by typing `@Name` in
+`add_comment`; the server links the name to the one participant who has it, and leaves a
+name it cannot place as text. `get_task` lists each comment's `mentions` (`kind`, `id`,
+`name`), and `mentionsYou` is true when one names the agent behind the calling token, so an
+agent can pick out what was asked of it, across reconnects under the same name.
+
 ## Change feed
 
 Start a session with `list_changes({})`, save its cursor, then read the board with
@@ -313,7 +331,9 @@ changes uses the current task title and key. The field changes carry historical 
 For refused task fields, `after` is the value that stood and `requested` is the refused
 value. Description changes carry versions. Set `includeOwn: true` to see the calling
 token's writes. Comment reactions are acknowledgements rather than changes and are not in
-the feed; `get_task` lists them, with `byYou` marking the calling token's own. Attribution uses IDs for filtering, so two credentials with the same name
+the feed; `get_task` lists them, with `byYou` marking the calling token's own. A comment
+created or edited carries `comment: { replyToId, mentions, mentionsYou }`: the comment it
+replies to while that still exists, and whom it @mentions, with their names now. Attribution uses IDs for filtering, so two credentials with the same name
 remain distinct. Pre-migration entries only have names and remain visible by default.
 
 Rows store the full writing transaction ID (`xid8`). An opaque `v1.` cursor holds the

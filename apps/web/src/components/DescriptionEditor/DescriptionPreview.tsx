@@ -1,10 +1,11 @@
-import type { Description } from '@throw/shared';
+import { type Description, parseMentionHref } from '@throw/shared';
 import { Copy, Download } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTaskReferences } from '@/components/TaskReferences/TaskReferences';
 import { splitTaskReferences } from '@/lib/taskReferences';
 import { cn } from '@/lib/utils';
 import { codeLanguageIconProps, codeLanguageName } from './codeLanguages';
+import { mentionAttributes } from './mentionAttributes';
 
 type Json = Record<string, unknown>;
 const object = (value: unknown): value is Json => value !== null && typeof value === 'object';
@@ -40,6 +41,16 @@ function inline(content: unknown, resolve: Resolve | null, key = 0): ReactNode {
   if (typeof content === 'string') return referenced(content, resolve);
   if (Array.isArray(content)) return content.map((item, index) => inline(item, resolve, index));
   if (!object(content)) return null;
+  const mentioned = content.type === 'link' ? parseMentionHref(content.href) : null;
+  if (mentioned) {
+    // A mention, drawn as the editor draws it (mentionPlugin).
+    const { class: className, ...data } = mentionAttributes(mentioned);
+    return (
+      <span key={key} className={className} {...data}>
+        {inline(content.content, null)}
+      </span>
+    );
+  }
   if (content.type === 'link')
     return (
       <span key={key} className="underline">

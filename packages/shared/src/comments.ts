@@ -19,6 +19,12 @@ export const commentSchema = z.object({
   /** The author, set by the server. Null once their account is deleted. */
   userId: z.string().nullable(),
   viaTokenName: z.string().nullish(),
+  /**
+   * The comment on the same task this one replies to, set when it is written and never
+   * changed. Null for a plain comment, and once the comment replied to is deleted. Missing
+   * from an older server's rows.
+   */
+  replyToId: z.uuid().nullish(),
   body: commentBodySchema,
   /**
    * When the server received the comment. Null on the device until a comment written there
@@ -33,6 +39,10 @@ export type Comment = z.infer<typeof commentSchema>;
 /** Writing a comment. The server sets the workspace, project and author from the task. */
 export const createCommentSchema = commentSchema
   .pick({ id: true, taskId: true, body: true })
+  .extend({
+    /** Sent only to a server with the `commentReplies` capability; older ones refuse it. */
+    replyToId: z.uuid().nullable().optional(),
+  })
   .strict();
 export type CreateComment = z.infer<typeof createCommentSchema>;
 

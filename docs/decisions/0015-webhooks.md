@@ -51,7 +51,11 @@ signing secret as UTF-8. The body is:
 
 `taskId`/`taskKey` appear for task and comment events, `statusTo` when a status changed,
 and `changedFields` for task and structure events (`project.name`, `status.isDefault`, …),
-so a receiver can filter without reading the feed. Shared Zod schemas in
+so a receiver can filter without reading the feed. Comment events also carry `comment`: its `id`,
+and for a created or edited comment its `replyToId` (or null) and the `mentions` in it
+(`[{ "kind": "agent", "id": "…", "name": "Throw Orchestrator" }]`, with current names), so an
+agent can tell it was asked something without reading the feed. The text stays out (added
+2026-12-05). Shared Zod schemas in
 `packages/shared/src/webhooks.ts` describe the request and response bodies.
 
 ### What is announced

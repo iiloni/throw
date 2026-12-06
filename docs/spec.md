@@ -324,6 +324,19 @@ beside it on the task, each under its own tab.
   desktop and in place under the comment on a phone, where it also lists who reacted. A pill's
   tooltip names the reactors as comments do: `You`, or `via Throw Orchestrator` for an agent's.
   Reactions work offline, are not history, and send no webhooks.
+- A comment can reply to another on the task (THR-196), mainly so a person and the agents
+  working on a task can answer each other. Comments stay one list in the order they arrived:
+  a reply opens with a one-line quote of the comment it answers (who wrote it and how it
+  starts), and pressing the quote scrolls to that comment and lights it briefly. Reply sits
+  with each comment's actions; it opens the composer with the comment above the text, where
+  it can be let go. A reply whose comment is deleted becomes a plain comment.
+- A comment can mention a member or agent of the workspace: typing `@` offers them, and
+  picking one keeps who it is, so the mention follows them through a rename and always
+  reads as their name now. It is drawn as a quiet pill, stronger where it names the person
+  reading it. An agent is the identity a person's MCP connections share (reconnecting under
+  the same name keeps it), and agents writing through MCP mention by typing `@` and a name.
+  Agents see whom a comment mentions, and whether it names them, through MCP and webhooks.
+  Mentions send no notifications yet; this is groundwork for teams.
 
 ### Closed and deleted tasks
 

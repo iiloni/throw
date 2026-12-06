@@ -52,6 +52,11 @@ export const curves = {
   fold: { duration: 0.35, ease: [0.3, 0, 0.6, 0.85] as const },
   /** Reduced motion's stand-in for a surface's transform: a short fade in place. */
   fade: { duration: 0.2, ease: [0.4, 0, 0.2, 1] as const },
+  /**
+   * Something just brought into view, such as the comment a reply's quote goes to, lit and
+   * faded back: held long enough for a reading glance, on `enter`'s gentle curve.
+   */
+  flash: { duration: 1.2, ease: [0.25, 0.1, 0.25, 1] as const },
 } satisfies Record<string, Transition>;
 
 const steady = new WeakMap<MotionValue<number>, () => void>();

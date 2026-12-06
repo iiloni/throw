@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import type { Comment, CommentReaction } from '@throw/shared';
+import { type Comment, type CommentReaction, mentionLink, type mentionNames } from '@throw/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { CommentComposer } from './CommentComposer';
 import { CommentList, CommentPrompt } from './Comments';
 
 vi.stubGlobal(
@@ -17,6 +18,7 @@ const fake = vi.hoisted(() => ({
   editComment: vi.fn(),
   toggleReaction: vi.fn(() => true),
   desktop: true,
+  mentionables: [] as Parameters<typeof mentionNames>[0],
 }));
 
 vi.mock('@/lib/collections', () => ({ signedInUserId: 'me' }));
@@ -26,6 +28,13 @@ vi.mock('@/lib/comments', () => ({
   toggleReaction: fake.toggleReaction,
 }));
 vi.mock('@/lib/media', () => ({ useDesktop: () => fake.desktop }));
+vi.mock('@/lib/mentionables', async () => {
+  const { mentionNames } = await import('@throw/shared');
+  const { useMemo } = await import('react');
+  return {
+    useMentionNames: () => useMemo(() => mentionNames(fake.mentionables), []),
+  };
+});
 vi.mock('@/lib/haptics', () => ({
   haptics: { warning: vi.fn(), success: vi.fn(), toggle: vi.fn() },
 }));
@@ -38,10 +47,12 @@ vi.mock('@/components/DescriptionEditor/LazyDescriptionEditor', () => ({
     initialContent,
     editable,
   }: {
-    initialContent: { content: { text: string }[] }[] | null;
+    initialContent: { content: { text?: string; content?: { text: string }[] }[] }[] | null;
     editable?: boolean;
   }) => {
-    const text = initialContent?.[0]?.content[0]?.text ?? '';
+    const text = (initialContent?.[0]?.content ?? [])
+      .map((item) => item.text ?? item.content?.map((part) => part.text).join('') ?? '')
+      .join('');
     return editable ? <div contentEditable data-testid="editor" /> : <p>{text}</p>;
   },
 }));
@@ -144,6 +155,105 @@ it('offers to resume a draft, and opens the composer in its place', () => {
   rerender(<CommentPrompt composing hasDraft onCompose={onCompose} composer={<p>Composer</p>} />);
   expect(screen.getByText('Composer')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Resume comment draft' })).toBeNull();
+});
+
+describe('replies', () => {
+  const question = comment({
+    id: '018f0000-0000-7000-8000-000000000011',
+    userId: 'someone',
+    viaTokenName: 'Throw Orchestrator',
+    body: body('Should the sync retry forever?'),
+  });
+  const answer = comment({
+    id: '018f0000-0000-7000-8000-000000000012',
+    replyToId: question.id,
+    body: body('No, back off'),
+  });
+
+  it('shows mentions, in a comment and its quote, with the names people have now', () => {
+    const asked = comment({
+      id: '018f0000-0000-7000-8000-000000000013',
+      userId: 'someone',
+      body: [
+        {
+          type: 'paragraph',
+          content: [
+            mentionLink({ kind: 'agent', id: 'a1', name: 'Old bot' }),
+            { type: 'text', text: ' and ', styles: {} },
+            mentionLink({ kind: 'person', id: 'gone', name: 'Former member' }),
+          ],
+        },
+      ],
+    });
+    fake.mentionables = [{ kind: 'agent', id: 'a1', name: 'Throw Orchestrator', connected: false }];
+    render(
+      <CommentList
+        loading={false}
+        comments={list([asked, comment({ id: answer.id, replyToId: asked.id })])}
+      />,
+    );
+    fake.mentionables = [];
+    const card = screen.getByRole('article', { name: 'Another member commented' });
+    // Someone no longer in the workspace keeps the name they were mentioned by.
+    expect(card).toHaveTextContent('@Throw Orchestrator and @Former member');
+    const reply = screen.getByRole('article', { name: 'You commented' });
+    expect(
+      within(reply).getByRole('button', { name: /^Reply to Another member: @Throw Orchestrator/ }),
+    ).toBeInTheDocument();
+  });
+
+  it('offers Reply on every comment where the server takes replies', () => {
+    const onReply = vi.fn();
+    render(<CommentList loading={false} comments={list([question])} onReply={onReply} />);
+    const card = screen.getByRole('article', { name: 'Another member commented' });
+    fireEvent.click(within(card).getByRole('button', { name: 'Reply' }));
+    expect(onReply).toHaveBeenCalledWith(question.id);
+  });
+
+  it('leaves Reply out where the server takes none', () => {
+    render(<CommentList loading={false} comments={list([question])} />);
+    expect(screen.queryByRole('button', { name: 'Reply' })).toBeNull();
+  });
+
+  it('quotes the comment replied to, and goes to it', () => {
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    render(<CommentList loading={false} comments={list([question, answer])} />);
+    const reply = screen.getByRole('article', { name: 'You commented' });
+    const quote = within(reply).getByRole('button', {
+      name: 'Reply to Throw Orchestrator: Should the sync retry forever?. Show that comment',
+    });
+    expect(quote).toHaveTextContent('Throw OrchestratorShould the sync retry forever?');
+    fireEvent.click(quote);
+    const target = document.getElementById(`history-${question.id}`)!;
+    expect(scrollIntoView).toHaveBeenCalledWith(expect.objectContaining({ block: 'center' }));
+    expect(document.activeElement).toBe(target);
+  });
+
+  it('says so quietly when the comment replied to is gone', () => {
+    render(<CommentList loading={false} comments={list([answer])} />);
+    expect(screen.getByText('Original comment deleted')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Show that comment/ })).toBeNull();
+  });
+
+  it('shows what a new comment replies to above it, until let go', () => {
+    const onClearReply = vi.fn();
+    render(
+      <CommentComposer
+        draftFor={answer.taskId}
+        replyTo={question}
+        onClearReply={onClearReply}
+        onSave={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    const editor = screen.getByRole('region', { name: 'Comment editor' });
+    expect(editor).toHaveTextContent(
+      'Replying to Throw Orchestrator · Should the sync retry forever?',
+    );
+    fireEvent.click(within(editor).getByRole('button', { name: 'Cancel reply' }));
+    expect(onClearReply).toHaveBeenCalled();
+  });
 });
 
 const reaction = (n: number, emoji: string, fields: Partial<CommentReaction> = {}) =>

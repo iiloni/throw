@@ -176,6 +176,7 @@ export const SHAPES: Record<string, { table: string; columns: string[]; where: s
       'task_id',
       'user_id',
       'via_token_name',
+      'reply_to_id',
       'body',
       'created_at',
       'edited_at',

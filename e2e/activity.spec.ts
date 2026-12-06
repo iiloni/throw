@@ -168,6 +168,7 @@ test('the log and comments are visible and writable only to members of their wor
         created_at: expect.any(String),
         edited_at: null,
         via_token_name: null,
+        reply_to_id: null,
       },
     ]);
 });

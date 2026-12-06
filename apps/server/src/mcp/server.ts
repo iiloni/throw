@@ -227,7 +227,7 @@ export function throwMcpServer(actor: McpActor, instructions?: string) {
   register(
     'get_task',
     mcpTools.get_task,
-    'Read a task by UUID or current key (such as THR-12), its Markdown description and version, its relations to other tasks (blocked is true while a blocking task is open), and pages of subtasks, comments with their emoji reactions, and history.',
+    'Read a task by UUID or current key (such as THR-12), its Markdown description and version, its relations to other tasks (blocked is true while a blocking task is open), and pages of subtasks, comments with their emoji reactions, and history. A comment that replies to another carries replyToId and a short replyTo quote; mentions lists whom it @mentions (by id, with their names now), and mentionsYou is true when it names the agent your token belongs to.',
     getTask,
     true,
   );
@@ -270,7 +270,7 @@ export function throwMcpServer(actor: McpActor, instructions?: string) {
   register(
     'add_comment',
     mcpTools.add_comment,
-    'Post a Markdown comment on a task using its UUID or current key. Reuse an operation ID when retrying the same comment.',
+    'Post a Markdown comment on a task using its UUID or current key. Pass replyToId (a comment id on the same task, from get_task) to reply to that comment; the app quotes it above yours. Mention a workspace member or agent with @ and their name. Reuse an operation ID when retrying the same comment.',
     addCommentTool,
   );
   register(
