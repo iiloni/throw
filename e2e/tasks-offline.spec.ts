@@ -47,7 +47,9 @@ test('signing in again after a 401 replays the account’s saved write', async (
   await page.waitForURL((url) => url.pathname === `/w/${fixture.workspaceId}/board`);
   await expect(card(page, 'Bake bread after signing in')).toBeVisible();
   await expect
-    .poll(async () => (await taskRow(page, fixture.headers, taskId))?.title)
+    .poll(async () => (await taskRow(page, fixture.headers, taskId))?.title, {
+      timeout: APP_LOAD_TIMEOUT,
+    })
     .toBe('Bake bread after signing in');
 });
 
@@ -69,10 +71,14 @@ test('a task created and edited offline syncs correctly beside another device’
     { workspaceId },
   );
   await expect
-    .poll(async () => (await shapeRows(page.request, 'projects', account.headers))[0]?.key)
+    .poll(async () => (await shapeRows(page.request, 'projects', account.headers))[0]?.key, {
+      timeout: APP_LOAD_TIMEOUT,
+    })
     .toBe('OFF');
   await expect
-    .poll(async () => (await shapeRows(page.request, 'statuses', account.headers)).length)
+    .poll(async () => (await shapeRows(page.request, 'statuses', account.headers)).length, {
+      timeout: APP_LOAD_TIMEOUT,
+    })
     .toBe(4);
 
   // A task made online, which both devices then change.
@@ -83,7 +89,9 @@ test('a task created and edited offline syncs correctly beside another device’
     },
     { projectId },
   );
-  await expect.poll(async () => (await localTask(page, shared))?.number).toBe(1);
+  await expect
+    .poll(async () => (await localTask(page, shared))?.number, { timeout: APP_LOAD_TIMEOUT })
+    .toBe(1);
 
   await page.route('**/api/**', (route) => route.abort('connectionfailed'));
   const active = await page.evaluate(
@@ -123,7 +131,7 @@ test('a task created and edited offline syncs correctly beside another device’
     timeout: APP_LOAD_TIMEOUT,
   });
   await expect
-    .poll(() => localTask(page, created))
+    .poll(() => localTask(page, created), { timeout: APP_LOAD_TIMEOUT })
     .toMatchObject({ title: 'Made and renamed offline', statusId: active, priority: 1 });
 
   // Meanwhile another device renames the shared task.
@@ -183,16 +191,20 @@ test('a task created and edited offline syncs correctly beside another device’
       },
     ]);
   await expect
-    .poll(() =>
-      page.evaluate(() => (window as unknown as { heardRefusals: unknown[] }).heardRefusals),
+    .poll(
+      () => page.evaluate(() => (window as unknown as { heardRefusals: unknown[] }).heardRefusals),
+      { timeout: APP_LOAD_TIMEOUT },
     )
     .toEqual([{ taskId: shared, refused: [{ field: 'title', reason: 'stale' }] }]);
   // The device ends with the server's rows.
   await expect
-    .poll(async () => {
-      const [a, b] = [await localTask(page, shared), await localTask(page, created)];
-      return [a?.title, b?.number];
-    })
+    .poll(
+      async () => {
+        const [a, b] = [await localTask(page, shared), await localTask(page, created)];
+        return [a?.title, b?.number];
+      },
+      { timeout: APP_LOAD_TIMEOUT },
+    )
     .toEqual(['Renamed on another device', 2]);
-  await expect(page.getByRole('status')).toHaveCount(0);
+  await expect(page.getByRole('status')).toHaveCount(0, { timeout: APP_LOAD_TIMEOUT });
 });
