@@ -38,6 +38,7 @@ describe('client compatibility transport', () => {
     const url = 'https://throw.example/api/shapes/task-github-links';
     fetcher.mockResolvedValueOnce(json(compatible));
     const { githubLinksShapeFetch } = await import('./shapeFetch');
+    (await import('./startupPhases')).startupPhases.releaseRemoteSync();
     const { checkCompatibility } = await import('./compatibility');
     const pending = githubLinksShapeFetch(url);
     await checkCompatibility();
@@ -56,6 +57,7 @@ describe('client compatibility transport', () => {
     const url = 'https://throw.example/api/shapes/github-releases';
     fetcher.mockResolvedValueOnce(json(compatible));
     const { githubReleasesShapeFetch } = await import('./shapeFetch');
+    (await import('./startupPhases')).startupPhases.releaseRemoteSync();
     const { checkCompatibility } = await import('./compatibility');
     const pending = githubReleasesShapeFetch(url);
     await checkCompatibility();

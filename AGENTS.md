@@ -691,6 +691,12 @@ ids. Do not add a dependency on Catch's repository; the two release independentl
 - A collection syncs only while something reads it, unless it sets `startSync: true` and
   `gcTime: 0` as statuses and tasks do. A write to one that is not syncing waits the full
   hand-over time for a transaction it never streams.
+- A cold start is phased (`lib/startupPhases.ts`, THR-214): the critical collections a board
+  paints from (`CRITICAL_COLLECTIONS`, workspaces and projects first) read the device's SQLite
+  first, while `shapeFetch` holds every Electric request and the other collections, which
+  `collections.ts` starts afterwards (`syncedLater`), hold their SQLite calls. A new collection
+  a board's first paint needs joins `CRITICAL_COLLECTIONS`. `useLocalRowsReady` counts a
+  collection only once its stored rows are committed, not at the metadata commit before them.
 - Electric streams an update for any write to a row, even one that changes no synced column.
   A task update that changes nothing must skip the `UPDATE` and answer `{ txid: null }`.
 - Raw shape messages (what `shapeRows` returns) hold every value as a string: booleans are

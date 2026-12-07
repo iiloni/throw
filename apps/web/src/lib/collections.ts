@@ -80,6 +80,7 @@ import {
   projectIconsShapeFetch,
   shapeFetch,
 } from './shapeFetch';
+import { CRITICAL_COLLECTIONS, startupPhases } from './startupPhases';
 import { noteLocalWrite, useSteadyRows } from './steadyRows';
 import {
   addPendingWrite,
@@ -108,6 +109,7 @@ import {
 // shows and edits its data without a connection (ADR 0002).
 const user = await resolveSignedInUser();
 const database = user ? await openLocalDatabase(user.id) : null;
+if (database) startupPhases.beginStartup();
 
 /** Who this device's writes come from, as the server will record it. */
 export const signedInUserId = user?.id ?? null;
@@ -120,22 +122,14 @@ const memoryOnly: PersistedCollectionPersistence = {
     ensureIndex: async () => {},
   },
 };
-const persistence = database?.persistence ?? memoryOnly;
 
 const trackLocalRows = database !== null && Capacitor.getPlatform() === 'android';
-const localRowsReady = new Set<string>();
-const localRowsListeners = new Set<() => void>();
-
-function subscribeToLocalRows(listener: () => void) {
-  localRowsListeners.add(listener);
-  return () => localRowsListeners.delete(listener);
-}
 
 /** For cold start, wait for SQLite even if the device was already offline or the table is empty. */
 export function useLocalRowsReady(...collections: string[]) {
   return useSyncExternalStore(
-    subscribeToLocalRows,
-    () => !trackLocalRows || collections.every((id) => localRowsReady.has(id)),
+    startupPhases.subscribe,
+    () => !trackLocalRows || startupPhases.isReady(collections),
   );
 }
 
@@ -149,36 +143,22 @@ export function useLocalRowsReady(...collections: string[]) {
  * collection and sync it again, rather than reading rows of the old shape.
  */
 function persisted<TOptions extends object>(options: TOptions, schemaVersion: number): TOptions {
+  const id = (options as { id?: string }).id ?? '';
   const wrapped = persistedCollectionOptions({
     ...(options as PersistedSyncWrappedOptions<object, string | number>),
-    persistence,
+    // Collections outside the critical set touch the device only once its rows are in.
+    persistence: database
+      ? startupPhases.persistenceFor(
+          database.persistence,
+          id,
+          !(CRITICAL_COLLECTIONS as readonly string[]).includes(id),
+        )
+      : memoryOnly,
     schemaVersion,
   });
-  if (trackLocalRows) {
-    const sync = wrapped.sync.sync;
-    // Eager persistence publishes its baseline in a commit, including for empty tables.
-    // The collection's normal ready state also waits for Electric to catch up.
-    wrapped.sync = {
-      ...wrapped.sync,
-      sync: (params) => {
-        const id = params.collection.id;
-        const ready = () => {
-          if (localRowsReady.has(id)) return;
-          localRowsReady.add(id);
-          for (const listener of localRowsListeners) listener();
-        };
-        return sync({
-          ...params,
-          commit: (signal) => {
-            const committed = params.commit(signal);
-            if (committed === true) ready();
-            else void committed.then(ready, () => {});
-            return committed;
-          },
-        });
-      },
-    };
-  }
+  // Eager persistence publishes its baseline in a commit, including for empty tables.
+  // The collection's normal ready state also waits for Electric to catch up.
+  if (database) wrapped.sync = startupPhases.trackSync(wrapped.sync);
   return wrapped as unknown as TOptions;
 }
 
@@ -192,12 +172,27 @@ const shapeOptions = (shape: string) => ({
 });
 
 /**
+ * Keeps a collection syncing whether or not anything on screen reads it, so its rows are on
+ * the device before the user goes offline, and a write's hand-over (`awaitTxId`) always has a
+ * stream to wait on.
+ */
+const alwaysSynced = { startSync: true, gcTime: 0 } as const;
+
+/**
+ * Collections outside a board's first paint: kept syncing like `alwaysSynced`, but started
+ * once the critical collections have read the device (`startBackgroundCollections`).
+ */
+const syncedLater = { gcTime: 0 } as const;
+
+/**
  * The workspaces the signed-in user belongs to, synced from Postgres through Electric.
- * Change them through `write`, never directly.
+ * Change them through `write`, never directly. Workspaces and projects start first, so a cold
+ * start reads them from the device ahead of every other collection (THR-214).
  */
 export const workspacesCollection = createCollection(
   persisted(
     electricCollectionOptions({
+      ...alwaysSynced,
       id: 'workspaces',
       schema: workspaceSchema,
       getKey: (workspace) => workspace.id,
@@ -211,6 +206,7 @@ export const workspacesCollection = createCollection(
 export const projectsCollection = createCollection(
   persisted(
     electricCollectionOptions({
+      ...alwaysSynced,
       id: 'projects',
       schema: projectSchema,
       getKey: (project) => project.id,
@@ -227,8 +223,7 @@ export const projectsCollection = createCollection(
 export const projectIconsCollection = createCollection(
   persisted(
     electricCollectionOptions({
-      startSync: true,
-      gcTime: 0,
+      ...syncedLater,
       id: 'project-icons',
       schema: projectIconSchema,
       getKey: (icon) => icon.projectId,
@@ -255,13 +250,6 @@ export function awaitProjectIconTxid(txid: number) {
     ),
   );
 }
-
-/**
- * Keeps a collection syncing whether or not anything on screen reads it, so its rows are on
- * the device before the user goes offline, and a write's hand-over (`awaitTxId`) always has a
- * stream to wait on. Workspaces and projects need none: the shell always reads them.
- */
-const alwaysSynced = { startSync: true, gcTime: 0 } as const;
 
 /** The statuses of those projects. */
 export const statusesCollection = createCollection(
@@ -322,7 +310,7 @@ export const taskTagsCollection = createCollection(
 export const taskGithubLinksCollection = createCollection(
   persisted(
     electricCollectionOptions({
-      ...alwaysSynced,
+      ...syncedLater,
       id: 'task-github-links',
       schema: taskGithubLinkSchema,
       getKey: (link) => link.id,
@@ -334,7 +322,7 @@ export const taskGithubLinksCollection = createCollection(
 export const githubReleasesCollection = createCollection(
   persisted(
     electricCollectionOptions({
-      ...alwaysSynced,
+      ...syncedLater,
       id: 'github-releases',
       schema: githubReleaseSchema,
       getKey: (link) => link.id,
@@ -346,7 +334,7 @@ export const githubReleasesCollection = createCollection(
 export const taskGithubReleasesCollection = createCollection(
   persisted(
     electricCollectionOptions({
-      ...alwaysSynced,
+      ...syncedLater,
       id: 'task-github-releases',
       schema: taskGithubReleaseSchema,
       getKey: (link) => link.id,
@@ -434,7 +422,7 @@ export const taskRelationsCollection = createCollection(
 export const activityCollection = createCollection(
   persisted(
     electricCollectionOptions({
-      ...alwaysSynced,
+      ...syncedLater,
       id: 'task_activity',
       schema: activityEntrySchema,
       getKey: (entry) => entry.id,
@@ -448,7 +436,7 @@ export const activityCollection = createCollection(
 export const commentsCollection = createCollection(
   persisted(
     electricCollectionOptions({
-      ...alwaysSynced,
+      ...syncedLater,
       id: 'comments',
       schema: commentSchema,
       getKey: (comment) => comment.id,
@@ -465,7 +453,7 @@ export const commentsCollection = createCollection(
 export const commentReactionsCollection = createCollection(
   persisted(
     electricCollectionOptions({
-      ...alwaysSynced,
+      ...syncedLater,
       id: 'comment-reactions',
       schema: commentReactionSchema,
       getKey: (reaction) => reaction.id,
@@ -477,6 +465,25 @@ export const commentReactionsCollection = createCollection(
     1,
   ),
 );
+
+const backgroundCollections = [
+  projectIconsCollection,
+  taskGithubLinksCollection,
+  githubReleasesCollection,
+  taskGithubReleasesCollection,
+  activityCollection,
+  commentsCollection,
+  commentReactionsCollection,
+];
+
+/** Starts the collections a board's first paint does not need, and lets Electric catch up. */
+function startBackgroundCollections() {
+  startupPhases.releaseRemoteSync();
+  for (const collection of backgroundCollections) collection.startSyncImmediate();
+}
+// Without a database there is nothing local to read first.
+if (database) void startupPhases.criticalRows.then(startBackgroundCollections);
+else startBackgroundCollections();
 
 const writableCollections = {
   workspaces: workspacesCollection,
@@ -959,7 +966,8 @@ export async function clearLocalData() {
 /** The signed-in user's workspaces, unordered, and whether they are still loading. */
 export function useWorkspaces() {
   const { data = [], isLoading } = useLiveQuery((q) => q.from({ workspace: workspacesCollection }));
-  return { workspaces: data, isLoading };
+  // A must-refetch on resume empties workspaces a moment, which would drop the shell to Loading.
+  return { workspaces: useSteadyRows(data), isLoading };
 }
 
 /**
