@@ -38,6 +38,13 @@ export type Detent = 'closed' | 'half' | 'full';
  */
 const GLASS_THICKENS_OVER = 160;
 
+/**
+ * Glass the floating move target carries on below the screen's edge, out of sight. Its spring's
+ * overshoot and the drawer's offset and counter-offset rounding apart on a dense screen would
+ * otherwise each open a sliver under it, with the list showing through unblurred.
+ */
+const FOOTER_SKIRT = 32;
+
 /** Content that takes the drawer over until it is closed (ADR 0009). */
 export type DrawerPage = {
   /** Names the page; a new key is a new page. */
@@ -732,9 +739,10 @@ export function Drawer({
           ) : (
             children
           )}
+          {/* Out over the drawer's transparent border, as its glass is, to the screen's edges. */}
           <motion.div
-            className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col justify-end"
-            style={{ y: onScreen }}
+            className="pointer-events-none absolute -inset-x-px flex flex-col justify-end"
+            style={{ y: onScreen, bottom: -1 - FOOTER_SKIRT }}
           >
             <AnimatePresence initial={false}>
               {grooming && (
@@ -817,17 +825,20 @@ function MoveFooter({
       // It rises from below the screen's edge rather than fading: glass under a fading ancestor
       // has nothing behind it to blur, and fading itself it is thin, so either way the list
       // would read through it until the fade ended. Snappy, as the desktop selection bar: its
-      // overshoot lifts the panel off the edge by a pixel or two at most.
+      // overshoot lifts the panel a little, into the skirt below the screen's edge.
       initial={reduced ? false : { y: '100%' }}
       animate={{ y: 0 }}
       exit={{ y: reduced ? 0 : '100%' }}
       transition={reduced ? { duration: 0 } : springs.snappy}
     >
+      {/* The height is the content's: the top border and the skirt lie outside it, and no
+          border runs along the foot to draw a seam at the screen's edge. */}
       <motion.div
         data-drop-expand={present ? '' : undefined}
-        style={{ height }}
+        // Inline: `glass` sets the whole border after a `border-b-0` utility.
+        style={{ height, paddingBottom: FOOTER_SKIRT, borderBottomWidth: 0 }}
         className={cn(
-          'glass overflow-hidden rounded-t-[1.75rem] shadow-[0_-8px_24px_-12px_oklch(0_0_0/0.25)]',
+          'glass box-content overflow-hidden rounded-t-[1.75rem] shadow-[0_-8px_24px_-12px_oklch(0_0_0/0.25)]',
           present && 'pointer-events-auto',
         )}
       >
