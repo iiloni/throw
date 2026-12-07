@@ -54,6 +54,12 @@ export function createStartupPhases() {
   const listeners = new Set<() => void>();
   let released = false;
   let release = () => {};
+  let begin = () => {};
+  // The wait's clock starts with the collections, not when this module loads: opening the
+  // device's database comes between, and can take a while on a cold Android start.
+  const begun = new Promise<void>((resolve) => {
+    begin = resolve;
+  });
   const remoteSync = new Promise<void>((resolve) => {
     release = () => {
       released = true;
@@ -67,19 +73,27 @@ export function createStartupPhases() {
     for (const listener of listeners) listener();
   };
 
-  /** Resolves once every one of `ids` has its local rows in its collection, or on timeout. */
+  /**
+   * Resolves once every one of `ids` has its local rows in its collection, or `timeoutMs`
+   * after the collections began starting (`beginStartup`).
+   */
   function whenReady(ids: readonly string[], timeoutMs = LOCAL_ROWS_TIMEOUT_MS) {
     return new Promise<void>((resolve) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let done = false;
       const check = () => {
         if (!ids.every((id) => ready.has(id))) return;
         finish();
       };
       const finish = () => {
+        done = true;
         clearTimeout(timer);
         listeners.delete(check);
         resolve();
       };
-      const timer = setTimeout(finish, timeoutMs);
+      void begun.then(() => {
+        if (!done) timer = setTimeout(finish, timeoutMs);
+      });
       listeners.add(check);
       check();
     });
@@ -120,6 +134,9 @@ export function createStartupPhases() {
     /** Every critical collection's local rows are in, or the wait timed out. */
     criticalRows,
     whenReady,
+
+    /** The collections are starting: the wait for their local rows is timed from here. */
+    beginStartup: () => begin(),
 
     /** Whether each collection has committed the rows it read from the device. */
     isReady: (ids: readonly string[]) => ids.every((id) => ready.has(id)),

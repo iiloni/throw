@@ -131,6 +131,7 @@ describe('startup order', () => {
     const persistence: PersistedCollectionPersistence = { adapter: recording };
 
     const phases = createStartupPhases();
+    phases.beginStartup();
     let remote = false;
     void phases.waitForRemoteSync().then(() => (remote = true));
     // A background collection is read first if anything shows it, yet still waits its turn.
@@ -155,6 +156,10 @@ describe('startup order', () => {
     const phases = createStartupPhases();
     let done = false;
     void phases.criticalRows.then(() => (done = true));
+    // Opening the device's database first does not count against the wait.
+    await vi.advanceTimersByTimeAsync(LOCAL_ROWS_TIMEOUT_MS * 2);
+    expect(done).toBe(false);
+    phases.beginStartup();
     await vi.advanceTimersByTimeAsync(LOCAL_ROWS_TIMEOUT_MS - 1);
     expect(done).toBe(false);
     await vi.advanceTimersByTimeAsync(1);

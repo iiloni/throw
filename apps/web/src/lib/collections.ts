@@ -109,6 +109,7 @@ import {
 // shows and edits its data without a connection (ADR 0002).
 const user = await resolveSignedInUser();
 const database = user ? await openLocalDatabase(user.id) : null;
+if (database) startupPhases.beginStartup();
 
 /** Who this device's writes come from, as the server will record it. */
 export const signedInUserId = user?.id ?? null;

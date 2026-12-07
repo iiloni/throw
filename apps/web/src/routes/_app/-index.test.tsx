@@ -19,7 +19,8 @@ vi.mock('@tanstack/react-router', async (importOriginal) => ({
     select({ location: { pathname: router.pathname }, isLoading: router.isLoading }),
 }));
 vi.mock('@/components/AppShell/shell', () => ({ useShell: () => shell.current }));
-vi.mock('@/lib/collections', () => ({ useLocalRowsReady: () => true }));
+const local = vi.hoisted(() => ({ ready: true }));
+vi.mock('@/lib/collections', () => ({ useLocalRowsReady: () => local.ready }));
 vi.mock('@/lib/launchScreen', () => ({ useLaunchScreenReady: () => {} }));
 
 const { Route } = await import('./index');
@@ -43,6 +44,7 @@ beforeEach(() => {
   router.navigate.mockReset();
   router.pathname = '/';
   router.isLoading = false;
+  local.ready = true;
 });
 
 it('opens the remembered board straight away, before any rows are in', async () => {
@@ -50,6 +52,7 @@ it('opens the remembered board straight away, before any rows are in', async () 
     remembered: { workspaceId: 'home', projects: { home: 'kitchen', work: 'launch' } },
     awaitingWorkspaces: true,
   };
+  local.ready = false;
   await renderHome();
   expect(router.navigate).toHaveBeenCalledTimes(1);
   expect(router.navigate).toHaveBeenCalledWith({
