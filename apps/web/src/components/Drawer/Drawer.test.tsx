@@ -371,6 +371,14 @@ describe('Drawer motion', () => {
     const { rerender } = render(view(true, 'half'));
     // The list and its dock stay in view, the selection at their foot.
     expect(inFooter()).toBe(true);
+    // Its glass carries on past the screen's foot, with no border there to draw a seam
+    // (THR-213), and spans the drawer's transparent border to its edges.
+    const glass = selection().closest<HTMLElement>('[data-drop-expand]')!;
+    expect(glass.style.borderBottomWidth).toBe('0px');
+    expect(Number.parseFloat(glass.style.paddingBottom)).toBeGreaterThan(0);
+    const foot = glass.parentElement!.parentElement!;
+    expect(Number.parseFloat(foot.style.bottom)).toBeLessThan(-1);
+    expect(foot.className).toContain('-inset-x-px');
     expect(screen.getByText('Dock').closest('[hidden]')).toBeNull();
     await settled();
     expect(offset()).toBe(HALF);

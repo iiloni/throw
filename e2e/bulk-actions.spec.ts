@@ -292,11 +292,45 @@ test.describe('phone', () => {
     const floating = page.locator('[data-drawer] [data-drop-expand]');
     await page.getByRole('button', { name: /^Backlog \d+$/ }).click();
     await expect(drawer).toHaveAttribute('data-detent', 'half');
+    // Every frame the floating glass is drawn, from its first, rising in on its spring.
+    await page.evaluate(() => {
+      const frames: { top: number; bottom: number; left: number; right: number }[][] = [];
+      (window as unknown as { footerFrames: typeof frames }).footerFrames = frames;
+      const sample = () => {
+        const glass = document.querySelector('[data-drawer] [data-drop-expand]');
+        const surface = document.querySelector('[data-drawer]');
+        if (glass && surface) frames.push([glass, surface].map((at) => at.getBoundingClientRect()));
+        requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
+    });
     await touch.press(card(page, 'Idea for later'));
     await touch.lift();
     // The backlog stays half open with the selection floating at its foot, not sunk under it.
     await expect(page.getByText('1 selected')).toBeVisible();
     await expect(floating).toBeVisible();
+    await page.waitForTimeout(800);
+    // It rises from below the screen and stays reaching past its foot, overshoot and all, and
+    // from the drawer's one edge to the other: no list shows beneath or beside it (THR-213).
+    const frames = await page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            footerFrames: { top: number; bottom: number; left: number; right: number }[][];
+          }
+        ).footerFrames,
+    );
+    const viewport = await page.evaluate(() => window.innerHeight);
+    expect(frames.length).toBeGreaterThan(10);
+    for (const [glass, surface] of frames) {
+      expect(glass!.bottom).toBeGreaterThanOrEqual(viewport);
+      expect(Math.abs(glass!.left - surface!.left)).toBeLessThan(0.5);
+      expect(Math.abs(glass!.right - surface!.right)).toBeLessThan(0.5);
+    }
+    // Its glass has no border along the foot to draw a seam at the screen's edge.
+    expect(
+      await floating.first().evaluate((glass) => getComputedStyle(glass).borderBottomWidth),
+    ).toBe('0px');
     await touch.tap(card(page, 'Planned first'));
     await expect(page.getByText('2 selected')).toBeVisible();
     await expect(drawer).toHaveAttribute('data-detent', 'half');
@@ -323,6 +357,7 @@ test.describe('phone', () => {
     expect(heights.size).toBeGreaterThan(3);
     const bottoms = seen.map(({ bottom }) => bottom);
     expect(Math.max(...bottoms) - Math.min(...bottoms)).toBeLessThanOrEqual(1);
+    expect(Math.min(...bottoms)).toBeGreaterThanOrEqual(viewport);
     await expect(glass).toBeVisible();
 
     // Sending lets the selection go, and the backlog is as it was.
