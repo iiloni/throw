@@ -1,12 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { compatibleShapeFetch } from './compatibility';
 import { shapeFetch } from './shapeFetch';
+import { startupPhases } from './startupPhases';
 
 vi.mock('./compatibility', () => ({ compatibleShapeFetch: vi.fn() }));
 const fetcher = vi.mocked(compatibleShapeFetch);
 const liveUrl = 'http://throw.example/api/shapes/projects?live=true&handle=projects&offset=0_1';
 
 beforeEach(() => {
+  // The cold start's local reads are done; `waits for the device's rows` covers the wait.
+  startupPhases.releaseRemoteSync();
   vi.useFakeTimers();
   vi.stubEnv('DEV', true);
   // Remote HTTP dev URLs lack randomUUID, while getRandomValues remains available.
@@ -141,5 +144,25 @@ describe('development shape transport', () => {
     await shapeFetch(liveUrl);
     expect(fetcher).toHaveBeenCalledWith(liveUrl, undefined);
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('cold start', () => {
+  it("waits for the device's rows before Electric's catch-up, unless the stream closes", async () => {
+    vi.stubEnv('DEV', false);
+    vi.resetModules();
+    const fresh = await import('./shapeFetch');
+    const { startupPhases: phases } = await import('./startupPhases');
+    const pending = fresh.shapeFetch(liveUrl);
+    const controller = new AbortController();
+    const abandoned = fresh.shapeFetch(liveUrl, { signal: controller.signal });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(fetcher).not.toHaveBeenCalled();
+    controller.abort(new DOMException('Stream closed', 'AbortError'));
+    await expect(abandoned).rejects.toMatchObject({ name: 'AbortError' });
+    phases.releaseRemoteSync();
+    await pending;
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(fetcher).toHaveBeenCalledWith(liveUrl, undefined);
   });
 });
