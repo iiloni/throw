@@ -74,10 +74,27 @@ export function useColumnPager(
   // The column on screen, and the one a tap on a folded column asked to turn to.
   const shown = useRef<string | undefined>(pages[first]?.id);
   const turning = useRef<string | null>(null);
+  // A board can mount a moment before its columns arrive (a cold start reads workspaces and
+  // projects before statuses): it opens on `start` once they do.
+  const opening = useRef(pages.length === 0);
   const pageKey = pages.map(({ id }) => id).join(' ');
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the pages themselves change
   useLayoutEffect(() => {
     const element = pagerRef.current;
+    if (opening.current) {
+      if (pages.length === 0) return;
+      opening.current = false;
+      const index = Math.max(
+        0,
+        pages.findIndex(({ id }) => id === start),
+      );
+      if (element && index > 0) {
+        element.scrollTo({ left: index * pageStride(element), behavior: 'instant' });
+        placePager(index);
+      }
+      shown.current = pages[index]?.id;
+      return;
+    }
     const anchor = pages.findIndex(({ id }) => id === shown.current);
     const target = pages.findIndex(({ id }) => id === turning.current);
     turning.current = null;
