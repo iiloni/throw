@@ -1186,12 +1186,20 @@ export function useLinkPreviews(workspaceId: string) {
 }
 
 const emptyReminders: Reminder[] = [];
+const noReminders: ReadonlyMap<string, Reminder> = new Map();
 
-/** The user's reminders by task, for board cards. */
+/**
+ * The user's reminders by task, for board cards. Most tasks have none, and the collection
+ * arrives after the board has drawn: while it holds none, every card keeps the same value, so
+ * its arrival redraws no card, least of all one in motion.
+ */
 export function useReminders(): ReadonlyMap<string, Reminder> {
   const { data = emptyReminders } = useLiveQuery((q) => q.from({ reminder: remindersCollection }));
   const rows = useSteadyRows(data);
-  return useMemo(() => new Map(rows.map((row) => [row.taskId, row])), [rows]);
+  return useMemo(
+    () => (rows.length === 0 ? noReminders : new Map(rows.map((row) => [row.taskId, row]))),
+    [rows],
+  );
 }
 
 /** One task's reminder for the signed-in user, if they set one. */
