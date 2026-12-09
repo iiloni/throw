@@ -1,39 +1,20 @@
 import { randomUUID } from 'node:crypto';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { expect, type Page, test } from '@playwright/test';
 import { agentsResponseSchema } from '../packages/shared/src/agents';
 import { mcpTools } from '../packages/shared/src/mcp';
 import { createMcpTokenResponseSchema } from '../packages/shared/src/mcpTokens';
 import { STARTER_STATUSES } from '../packages/shared/src/statuses';
-import { APP_LOAD_TIMEOUT, shapeRows, signUp } from './helpers';
+import { APP_LOAD_TIMEOUT, connectMcp, postMcp, shapeRows, signUp } from './helpers';
 
 // Agents named apart from their tokens (THR-201, docs/data-model.md "Agent"): Settings → Agents
 // gives one a role, a look and instructions, pauses it, moves its tokens and merges it, and its
 // comments wear its name and color whichever token wrote them.
 
-async function connect(token: string) {
-  const client = new Client({ name: 'Throw agents test', version: '1.0.0' });
-  await client.connect(
-    new StreamableHTTPClientTransport(new URL('/api/mcp', test.info().project.use.baseURL), {
-      requestInit: { headers: { Authorization: `Bearer ${token}` } },
-      // All test accounts share the runner's IP. The server rejects a 429 before dispatch.
-      fetch: async (input, init) => {
-        const response = await fetch(input, init);
-        const seconds = Number(response.headers.get('Retry-After'));
-        if (response.status !== 429 || !(seconds > 0 && seconds <= 60)) return response;
-        await response.body?.cancel();
-        await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
-        return fetch(input, init);
-      },
-    }),
-  );
-  return client;
-}
+const connect = (token: string) => connectMcp(token, 'Throw agents test');
 
 /** What an MCP client's next request gets: 200, or 403 while its agent is paused. */
 async function initializeStatus(page: Page, token: string) {
-  const response = await page.request.post('/api/mcp', {
+  const response = await postMcp(page.request, {
     headers: {
       Authorization: `Bearer ${token}`,
       Accept: 'application/json, text/event-stream',
