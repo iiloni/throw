@@ -1,10 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { type McpOutput, type McpToolName, mcpTools } from '../packages/shared/src/mcp';
 import { createMcpTokenResponseSchema } from '../packages/shared/src/mcpTokens';
-import { APP_LOAD_TIMEOUT, createAccount, shapeRows, signUp } from './helpers';
+import { APP_LOAD_TIMEOUT, connectMcp, createAccount, shapeRows, signUp } from './helpers';
 
 type Headers = Record<string, string>;
 const CATEGORIES = ['backlog', 'active', 'done', 'cancelled'] as const;
@@ -230,12 +229,7 @@ test('MCP agents add, read and remove relations by key, and follow them in the f
   });
   expect(tokenResponse.status()).toBe(201);
   const { token } = createMcpTokenResponseSchema.parse(await tokenResponse.json());
-  const client = new Client({ name: 'Throw relations test', version: '1.0.0' });
-  await client.connect(
-    new StreamableHTTPClientTransport(new URL('/api/mcp', test.info().project.use.baseURL), {
-      requestInit: { headers: { Authorization: `Bearer ${token}` } },
-    }),
-  );
+  const client = await connectMcp(token, 'Throw relations test');
   try {
     const start = await call(client, 'list_changes');
     const operationId = '019abcd0-abcd-7abc-8abc-abcdefabcdef';

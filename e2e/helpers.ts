@@ -1,3 +1,5 @@
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import {
   type APIRequestContext,
   type APIResponse,
@@ -264,4 +266,65 @@ export async function switcherItem(page: Page, name: string, { workspace = false
   return page
     .getByRole('dialog', { name: 'Workspaces' })
     .getByRole('button', { name, exact: true });
+}
+
+/** Throw's MCP endpoint on the stack under test. */
+export const mcpEndpoint = () => new URL('/api/mcp', test.info().project.use.baseURL);
+
+// Every test account shares the runner's IP, which the MCP endpoint limits per address before
+// it reads the credential (`apps/server/src/mcp/http.ts`). Parallel specs can spend that
+// window, so MCP requests wait out a 429 as a client would, within a bounded budget.
+const MCP_RATE_LIMIT_RETRIES = 5;
+const MAX_RETRY_AFTER_SECONDS = 60;
+
+function rateLimitWait(status: number, retryAfter: string | null | undefined) {
+  if (status !== 429) return null;
+  const seconds = Number(retryAfter);
+  return seconds > 0 && seconds <= MAX_RETRY_AFTER_SECONDS ? seconds * 1000 : null;
+}
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Sends an MCP request with `send`, again while the server answers 429 with a usable
+ * `Retry-After`. `send` builds the request each time, so a streamed body can be sent again.
+ */
+export async function retryMcpRateLimit(send: () => Promise<Response>) {
+  for (let attempt = 0; ; attempt++) {
+    const response = await send();
+    const wait = rateLimitWait(response.status, response.headers.get('Retry-After'));
+    if (wait === null || attempt === MCP_RATE_LIMIT_RETRIES) return response;
+    await response.body?.cancel();
+    await pause(wait);
+  }
+}
+
+/** `fetch` for MCP requests, waiting out the shared IP's rate limit. */
+export const mcpFetch = (url: string | URL, init?: RequestInit) =>
+  retryMcpRateLimit(() => fetch(url, init));
+
+/** POSTs to the MCP endpoint through Playwright's `request`, waiting out its rate limit. */
+export async function postMcp(
+  request: APIRequestContext,
+  options: NonNullable<Parameters<APIRequestContext['post']>[1]>,
+) {
+  for (let attempt = 0; ; attempt++) {
+    const response = await request.post('/api/mcp', options);
+    const wait = rateLimitWait(response.status(), response.headers()['retry-after']);
+    if (wait === null || attempt === MCP_RATE_LIMIT_RETRIES) return response;
+    await response.dispose();
+    await pause(wait);
+  }
+}
+
+/** An MCP client connected with `token`, whose requests wait out the rate limit. */
+export async function connectMcp(token: string, name: string) {
+  const client = new Client({ name, version: '1.0.0' });
+  await client.connect(
+    new StreamableHTTPClientTransport(mcpEndpoint(), {
+      requestInit: { headers: { Authorization: `Bearer ${token}` } },
+      fetch: mcpFetch,
+    }),
+  );
+  return client;
 }
