@@ -22,7 +22,7 @@ export async function verifyAccess(token: string) {
     .select(credentialColumns)
     .from(oauthTickets)
     .innerJoin(mcpTokens, eq(mcpTokens.id, oauthTickets.grantId))
-    .innerJoin(agents, eq(agents.id, mcpTokens.agentId))
+    .leftJoin(agents, eq(agents.id, mcpTokens.agentId))
     .where(
       and(
         eq(oauthTickets.digest, digest(token)),

@@ -67,6 +67,52 @@ before tiers keep `full` access to every project, so nothing changed for existin
 tool reads or writes an agent's own access, and `initialize` states it after the agent's
 identity when it is narrower than full access everywhere.
 
+**A token can be shared by several agents (THR-237).** A harness that runs several roles
+(an orchestrator, a reviewer) through one MCP connection would otherwise need a token per role
+and a client entry per token. Each token or OAuth app has an agent scope
+(`mcp_tokens.agent_scope`): `pinned` (the default, and every token before THR-237) acts as its
+one agent (`agent_id`) as above; `selected` acts as any agent of an allowlist
+(`mcp_token_agents`); `all` as any of its owner's agents in its workspace, now and later.
+A shared token's `agent_id` is its optional default agent. On a shared token's connection
+every tool takes `asAgent` (the agent's name, in any case, or id), resolved on each call among
+the token's agents (always its owner's, in its workspace) or falling back on the default. A call
+with no agent, one it cannot act as, or a paused one answers a tool error that names the
+agents it can act as and points at `list_agents`, a read-only tool only shared tokens list,
+which returns the default and each agent's subtitle, pause, access, projects and role
+instructions. Each call then runs as the resolved agent exactly as a pinned token's would:
+its tier and projects (`toolRefusal`, `inScope`), attribution (`viaAgentId`, with the token's
+name), `mentionsYou` and `byYou` on comments, `list_changes({ mentionedOnly })` and the
+self-suppression of mention webhooks. `list_changes` leaves out only the writes the token made
+as that agent (comment and structure history record `via_agent_id` too, backfilled from the
+comment or token), so agents sharing a token follow each other, and a page cursor carries
+the agent it was read as. A pause refuses only that agent's calls; the connection stays, unlike
+a pinned token's 403. `initialize` keeps the orientation and workspace layers and replaces the
+agent's layers with a short roster (name, subtitle, tier and projects, paused, default) and how
+to use `asAgent`; each agent's role instructions come from `list_agents`. A pinned token's tools,
+instructions and 403 are unchanged. Reactions follow the agent too: a reactor is the person
+through the token as one agent (`comment_reactions.via_agent_id`, in its uniqueness), so each
+agent adds, removes and sees `byYou` on its own, and `get_task` names each reactor's `agent`.
+The synced reactions shape leaves the column out for now, so the app still names a reactor by
+its token, twice when two agents on one token react alike; showing the agent there is THR-238's.
+Operation ids stay the credential's: a client never reuses one across agents, and keeping them
+leaves a pinned token's replay identity as it was.
+
+Creation (`POST /api/mcp-tokens`), approval and `PATCH` (`/api/mcp-tokens/:id` for a static
+token, `/api/mcp-oauth/grants/:id` for an app) take `agentScope`, `allowedAgentIds` (with
+`selected` only) and `agent`: required for `pinned` (or the token's own name, as before), and
+for a shared token an optional default, null for none, which a `selected` token names among its
+agents by id. Every agent must be the owner's in the token's workspace, or the request is
+refused with a 422 and changes nothing; a refused approval leaves the consent request to retry.
+A `PATCH` that changes agents states the whole grant. Lists answer `agentGrants` beside the
+tokens and apps (`tokenId`, `agentScope`, nullable `agentId`, `allowedAgentIds`), since older
+apps read each token strictly; the `multiAgentTokens` capability says a server takes them.
+Settings → Agents lists shared ones under each agent they reach as `sharedConnections`, apart
+from its pinned `connections`, and moves only pinned ones. Deleting an agent is still refused
+while tokens are pinned to it (`deleteAgent` deletes any a caller left, as the check requires),
+and leaves shared ones without it:
+`agent_id` is set null and its allowlist rows cascade, while a check keeps a pinned token's agent.
+A merge repoints pinned tokens, defaults and allowlists (without duplicates).
+
 Better Auth's API-key plugin has hashed keys and rate limiting, and can verify keys with
 session creation disabled. Throw needs one mandatory workspace scope and a credential
 lifecycle owned by Settings and the backup code. A dedicated table and verifier keep
@@ -240,7 +286,8 @@ with every project.
 workspace's instructions, then who the connection acts as (its agent's name and role), then
 its access tier and projects when they are narrower than full access everywhere (THR-215), and
 the agent's role instructions when it has some. They are edited in Settings → Agents and, like the
-others, no tool writes them.
+others, no tool writes them. A token shared by several agents (THR-237) gets a roster of
+them in place of the agent's layers, and reads their role instructions with `list_agents`.
 
 **Read-only over MCP.** No tool input takes instructions, and the strict inputs refuse them, so
 an agent cannot rewrite its own guardrails. People edit them in Workspace settings

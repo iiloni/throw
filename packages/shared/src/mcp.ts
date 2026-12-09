@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { activityChangeSchema } from './activity';
+import { agentAccessSchema } from './agents';
 import { reactionEmojiSchema } from './commentReactions';
 import {
   githubReleaseSchema,
@@ -120,9 +121,14 @@ const reactionGroup = z.object({
         .string()
         .nullable()
         .describe('The token the person reacted through, or null for their own reaction.'),
+      agent: agentRef,
     }),
   ),
-  byYou: z.boolean().describe('This connection’s token has reacted with this emoji.'),
+  byYou: z
+    .boolean()
+    .describe(
+      'The agent this connection acts as has reacted with this emoji, through this connection’s token.',
+    ),
 });
 const commentMentions = z
   .array(commentMentionSchema)
@@ -634,6 +640,43 @@ export const mcpTools = {
   },
 };
 
+/**
+ * The agent one call of a shared token acts as (THR-237): a name (any case) or id from
+ * list_agents. Tools take it only on a shared token's connection.
+ */
+export const asAgentSchema = z.string().trim().min(1).max(80);
+
+const listedAgent = z.object({
+  id: uuid,
+  name: z.string(),
+  subtitle: z.string().nullable(),
+  paused: z.boolean().describe('Calls as a paused agent are refused until its people resume it.'),
+  access: agentAccessSchema,
+  projectScope: z.enum(['all', 'selected']),
+  projectIds: z
+    .array(uuid)
+    .nullable()
+    .describe('The projects it reaches; null for every project in the workspace.'),
+  instructions: z
+    .string()
+    .nullable()
+    .describe('Its role instructions, written by its people. Follow them when acting as it.'),
+});
+
+/** Tools only a shared token's connection lists (THR-237). */
+export const mcpAgentTools = {
+  list_agents: {
+    input: z.strictObject({}),
+    output: z.object({
+      defaultAgentId: uuid
+        .nullable()
+        .describe('The agent a call without asAgent acts as; null when every call names one.'),
+      agents: z.array(listedAgent),
+    }),
+  },
+};
+
 export type McpToolName = keyof typeof mcpTools;
 export type McpInput<T extends McpToolName> = z.output<(typeof mcpTools)[T]['input']>;
 export type McpOutput<T extends McpToolName> = z.output<(typeof mcpTools)[T]['output']>;
+export type McpAgentToolOutput = z.output<(typeof mcpAgentTools)['list_agents']['output']>;

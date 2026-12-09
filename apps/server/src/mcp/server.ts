@@ -1,10 +1,17 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { changeCursorErrorSchema, mcpTools } from '@throw/shared';
-import type { z } from 'zod';
+import { asAgentSchema, changeCursorErrorSchema, mcpAgentTools, mcpTools } from '@throw/shared';
+import { z } from 'zod';
 import { addGithubLink, LinkError, removeGithubLink } from '../github/manualLinks';
 import { listReleases, setReleaseBinding } from '../github/releases';
-import type { McpActor } from '../lib/mcpTokens';
+import {
+  actAs,
+  defaultAgent,
+  isShared,
+  type McpActor,
+  type SharedCredential,
+  tokenAgents,
+} from '../lib/mcpCredential';
 import { StarterStatusIdTaken } from '../lib/projectWrites';
 import { StatusIdTaken } from '../lib/statusWrites';
 import { TagError } from '../lib/tagWrites';
@@ -45,9 +52,49 @@ import {
   updateTaskTool,
 } from './write';
 
-/** `instructions` go out in the reply to `initialize`, the only message that carries them. */
-export function throwMcpServer(actor: McpActor, instructions?: string) {
+const failed = (text: string): CallToolResult => ({
+  isError: true,
+  content: [{ type: 'text', text }],
+});
+
+/**
+ * `instructions` go out in the reply to `initialize`, the only message that carries them. A
+ * token pinned to one agent acts as it on every call. On a shared token (THR-237) every tool
+ * also takes `asAgent`, resolved on each call among the token's agents, and `list_agents`
+ * lists them.
+ */
+export function throwMcpServer(connection: McpActor | SharedCredential, instructions?: string) {
   const server = new McpServer({ name: 'Throw', version: '1.0.0' }, { instructions });
+  const shared = isShared(connection) ? connection : null;
+  // Required in the schema without a default, so schema-driven clients send it; a call that
+  // still leaves it out is told how to call again.
+  const asAgent = shared?.defaultAgentId
+    ? asAgentSchema
+        .optional()
+        .describe(
+          'The agent this call acts as: its name or id from list_agents. Leave it out to act as this connection’s default agent.',
+        )
+    : z
+        .string({
+          error: (issue) =>
+            issue.input === undefined
+              ? 'This connection is shared by several agents and has no default, so pass asAgent with the name or id of the agent this call acts as. list_agents lists them.'
+              : undefined,
+        })
+        .trim()
+        .min(1)
+        .max(80)
+        .describe(
+          'The agent this call acts as, by its name or id from list_agents. This connection has no default agent.',
+        );
+
+  /** The actor a call acts as, with the arguments its tool reads, or why it cannot act. */
+  async function actorFor(args: unknown) {
+    if (!shared) return { actor: connection as McpActor, args };
+    const { asAgent: named, ...rest } = args as { asAgent?: string };
+    const acting = actAs(shared, await tokenAgents(shared), named);
+    return 'refusal' in acting ? acting : { actor: acting, args: rest };
+  }
 
   function register<Input extends z.ZodObject, Output extends z.ZodObject>(
     name: keyof typeof mcpTools,
@@ -56,7 +103,9 @@ export function throwMcpServer(actor: McpActor, instructions?: string) {
     handler: (actor: McpActor, input: z.output<Input>) => Promise<z.input<Output>>,
     readOnly = false,
   ) {
-    const inputSchema: z.ZodObject = contract.input;
+    const inputSchema: z.ZodObject = shared
+      ? contract.input.safeExtend({ asAgent })
+      : contract.input;
     const outputSchema: z.ZodObject = contract.output;
     server.registerTool(
       name,
@@ -85,10 +134,19 @@ export function throwMcpServer(actor: McpActor, instructions?: string) {
             name === 'unbind_task_release',
         },
       },
-      async (args: unknown): Promise<CallToolResult> => {
+      async (input: unknown): Promise<CallToolResult> => {
+        let acting: Awaited<ReturnType<typeof actorFor>>;
+        try {
+          acting = await actorFor(input);
+        } catch {
+          console.error(`Throw MCP tool ${name} could not read its agents.`);
+          return failed('Throw could not complete the tool call.');
+        }
+        if ('refusal' in acting) return failed(acting.refusal);
+        const { actor, args } = acting;
         // Every tool stays listed, so a refused call says why rather than that it is unknown.
         const refusal = toolRefusal(actor, name);
-        if (refusal) return { isError: true, content: [{ type: 'text', text: refusal }] };
+        if (refusal) return failed(refusal);
         try {
           const result = await handler(actor, contract.input.parse(args));
           const structuredContent = outputSchema.parse(result);
@@ -119,15 +177,7 @@ export function throwMcpServer(actor: McpActor, instructions?: string) {
             error instanceof MarkdownError ||
             error instanceof TagError;
           if (!expected) console.error(`Throw MCP tool ${name} failed.`);
-          return {
-            isError: true,
-            content: [
-              {
-                type: 'text',
-                text: expected ? error.message : 'Throw could not complete the tool call.',
-              },
-            ],
-          };
+          return failed(expected ? error.message : 'Throw could not complete the tool call.');
         }
       },
     );
@@ -331,5 +381,42 @@ export function throwMcpServer(actor: McpActor, instructions?: string) {
       },
     );
   }
+  if (shared) listAgentsTool(server, shared);
   return server;
+}
+
+/** `list_agents`, on a shared token's connection: who each of its calls can act as. */
+function listAgentsTool(server: McpServer, credential: SharedCredential) {
+  const { input, output } = mcpAgentTools.list_agents;
+  server.registerTool(
+    'list_agents',
+    {
+      description:
+        'List the agents this connection can act as, with the default (the agent a call without asAgent acts as), and each one’s access, projects and role instructions. Pass an agent’s name or id as asAgent on any other tool to act as it, and follow its role instructions while you do. A paused agent’s calls are refused until its people resume it.',
+      inputSchema: input,
+      outputSchema: output,
+      annotations: {
+        readOnlyHint: true,
+        idempotentHint: true,
+        openWorldHint: false,
+        destructiveHint: false,
+      },
+    },
+    async (): Promise<CallToolResult> => {
+      try {
+        const roster = await tokenAgents(credential);
+        const structuredContent = output.parse({
+          defaultAgentId: defaultAgent(credential, roster)?.id ?? null,
+          agents: roster,
+        });
+        return {
+          structuredContent,
+          content: [{ type: 'text', text: JSON.stringify(structuredContent) }],
+        };
+      } catch {
+        console.error('Throw MCP tool list_agents failed.');
+        return failed('Throw could not complete the tool call.');
+      }
+    },
+  );
 }

@@ -42,6 +42,7 @@ function show(inventory: Partial<McpTokensResponse> = {}) {
             tokens: [token],
             workspaces: [{ id: workspaceId, name: 'Studio' }],
             canRename: true,
+            agentGrants: [],
             ...inventory,
           },
         },

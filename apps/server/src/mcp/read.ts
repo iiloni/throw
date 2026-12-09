@@ -98,6 +98,7 @@ async function reactionsOn(actor: McpActor, commentIds: string[]) {
       userId: commentReactions.userId,
       viaTokenId: commentReactions.viaTokenId,
       viaTokenName: commentReactions.viaTokenName,
+      viaAgentId: commentReactions.viaAgentId,
     })
     .from(commentReactions)
     .where(
@@ -107,6 +108,10 @@ async function reactionsOn(actor: McpActor, commentIds: string[]) {
       ),
     )
     .orderBy(asc(commentReactions.createdAt), asc(commentReactions.id));
+  const agentOf = await agentNames(
+    actor,
+    rows.map(({ viaAgentId }) => viaAgentId),
+  );
   for (const row of rows) {
     const groups = byComment.get(row.commentId) ?? [];
     byComment.set(row.commentId, groups);
@@ -116,13 +121,24 @@ async function reactionsOn(actor: McpActor, commentIds: string[]) {
       groups.push(group);
     }
     group.count += 1;
-    group.reactors.push({ userId: row.userId, viaTokenName: row.viaTokenName });
-    if (row.userId === actor.userId && row.viaTokenId === actor.tokenId) group.byYou = true;
+    group.reactors.push({
+      userId: row.userId,
+      viaTokenName: row.viaTokenName,
+      agent: agentOf(row.viaAgentId),
+    });
+    // The agent this call acts as, through this token: on a shared token each agent its own.
+    if (
+      row.userId === actor.userId &&
+      row.viaTokenId === actor.tokenId &&
+      row.viaAgentId === actor.viaAgentId
+    )
+      group.byYou = true;
   }
   return byComment;
 }
 
-const workspacesFor = (actor: McpActor) => memberWorkspaces(db, actor.userId, actor.workspaceId);
+const workspacesFor = (actor: { userId: string; workspaceId: string }) =>
+  memberWorkspaces(db, actor.userId, actor.workspaceId);
 
 function uuidPage<T extends { id: string }>(rows: T[], { limit }: McpPageInput) {
   const items = rows.slice(0, limit);
@@ -135,7 +151,10 @@ function timelinePage<T extends { id: string; createdAt: string }>(rows: T[], li
   return { items, nextCursor: cursor ? { id: cursor.id, createdAt: cursor.createdAt } : null };
 }
 
-export async function listWorkspaces(actor: McpActor): Promise<McpOutput<'list_workspaces'>> {
+export async function listWorkspaces(actor: {
+  userId: string;
+  workspaceId: string;
+}): Promise<McpOutput<'list_workspaces'>> {
   const items = await db
     .select({
       id: workspaces.id,
@@ -170,6 +189,20 @@ export async function scopeProjects(actor: McpActor) {
     })
     .from(projects)
     .where(and(inArray(projects.workspaceId, workspacesFor(actor)), inScope(actor, projects.id)))
+    .orderBy(asc(projects.key));
+}
+
+/** Every project of a shared token's workspace (THR-237), to name its agents' projects. */
+export function workspaceProjects(credential: { userId: string; workspaceId: string }) {
+  return db
+    .select({
+      id: projects.id,
+      key: projects.key,
+      name: projects.name,
+      trashed: sql<boolean>`${projects.deletedAt} IS NOT NULL`,
+    })
+    .from(projects)
+    .where(inArray(projects.workspaceId, workspacesFor(credential)))
     .orderBy(asc(projects.key));
 }
 

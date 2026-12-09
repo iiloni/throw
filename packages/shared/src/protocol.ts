@@ -25,6 +25,11 @@ export const compatibilitySchema = protocolRangeSchema.safeExtend({
   agentAccess: z.boolean().default(false),
   /** The `link-previews` shape and `/api/link-previews` (ADR 0020). */
   linkPreviews: z.boolean().default(false),
+  /**
+   * Tokens and apps shared by several agents (THR-237): `agentScope`, `allowedAgentIds` and a
+   * nullable `agent` on creation, approval and `PATCH`, and `agentGrants` beside the lists.
+   */
+  multiAgentTokens: z.boolean().default(false),
 });
 
 export const SUPPORTED_API_PROTOCOLS: ProtocolRange = { min: 1, max: API_PROTOCOL_VERSION };

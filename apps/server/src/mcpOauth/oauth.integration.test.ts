@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   API_PROTOCOL_HEADER,
+  agentSchema,
   createMcpTokenResponseSchema,
   mcpTokenSchema,
   mcpTokensResponseSchema,
@@ -74,11 +75,11 @@ describe.skipIf(!base)('MCP OAuth against Postgres', () => {
       body: new URLSearchParams({ resource, client_id: client, ...values }),
     });
   }
-  async function approved() {
+  async function approved(grant: Record<string, unknown> = {}) {
     const { path, headers } = await pending();
     const approved = await post(
       `${path}/approve`,
-      { workspaceId: workspace, name: 'Agent' },
+      { workspaceId: workspace, name: 'Agent', ...grant },
       headers,
     );
     expect(approved.status).toBe(200);
@@ -383,8 +384,96 @@ describe.skipIf(!base)('MCP OAuth against Postgres', () => {
       'After rename',
     );
   });
+  it('approves an app for several agents and changes them later (THR-237)', async () => {
+    const agentId = async (name: string) =>
+      agentSchema.parse(
+        await (await post('/api/agents', { workspaceId: workspace, name }, owner())).json(),
+      ).id;
+    const lead = await agentId('Lead');
+    const critic = await agentId('Critic');
+    const grant = { workspaceId: workspace, name: 'Harness app', agentScope: 'selected' };
+    const { path, headers } = await pending();
+    // An agent that is not the person's refuses the approval and leaves the request to retry.
+    const refused = await post(
+      `${path}/approve`,
+      { ...grant, allowedAgentIds: [lead, uuidv7()] },
+      headers,
+    );
+    expect(refused.status).toBe(422);
+    const approval = await post(
+      `${path}/approve`,
+      { ...grant, allowedAgentIds: [lead, critic] },
+      headers,
+    );
+    expect(approval.status).toBe(200);
+    const code = new URL(oauthCallbackSchema.parse(await approval.json()).callbackUrl).searchParams;
+    const { access_token } = tokenPair.parse(
+      await (
+        await token({
+          grant_type: 'authorization_code',
+          code: code.get('code')!,
+          redirect_uri: redirect,
+          code_verifier: verifier,
+        })
+      ).json(),
+    );
+    expect(await call(access_token, 'list_agents', {})).toMatchObject({
+      defaultAgentId: null,
+      agents: [{ id: critic }, { id: lead }],
+    });
+    await call(access_token, 'list_projects', { asAgent: 'Critic' });
+
+    const apps = async () =>
+      oauthGrantsSchema.parse(
+        await (await request('/api/mcp-oauth/grants', { headers: owner() })).json(),
+      );
+    const { grants, agentGrants } = await apps();
+    const app = grants.find(({ name }) => name === 'Harness app')!;
+    expect(agentGrants).toContainEqual({
+      tokenId: app.id,
+      agentScope: 'selected',
+      agentId: null,
+      allowedAgentIds: [critic, lead],
+    });
+    const change = (body: unknown) =>
+      request(`/api/mcp-oauth/grants/${app.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+        headers: { 'Content-Type': 'application/json', ...owner() },
+      });
+    expect((await change({ agentScope: 'pinned', agent: { id: lead } })).status).toBe(204);
+    expect((await apps()).agentGrants).toContainEqual({
+      tokenId: app.id,
+      agentScope: 'pinned',
+      agentId: lead,
+      allowedAgentIds: [],
+    });
+    // An app keeps its name, and the static token route leaves apps alone.
+    expect((await change({ name: 'Renamed' })).status).toBe(400);
+    const asToken = await request(`/api/mcp-tokens/${app.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ agentScope: 'all' }),
+      headers: { 'Content-Type': 'application/json', ...owner() },
+    });
+    expect(asToken.status).toBe(404);
+    expect(
+      (
+        await change({
+          agentScope: 'selected',
+          allowedAgentIds: [lead, critic],
+          agent: { id: lead },
+        })
+      ).status,
+    ).toBe(204);
+  });
   it('omits OAuth secrets from archives and clears live grants when restoring', async () => {
-    await token(await approved());
+    // A grant shared by agents, so every credential table has rows of its own.
+    const archivist = agentSchema.parse(
+      await (
+        await post('/api/agents', { workspaceId: workspace, name: 'Archivist' }, owner())
+      ).json(),
+    ).id;
+    await token(await approved({ agentScope: 'selected', allowedAgentIds: [archivist] }));
     await pending();
     const dir = await mkdtemp(join(tmpdir(), 'throw-oauth-backup-'));
     const url = new URL(base!);
@@ -393,12 +482,19 @@ describe.skipIf(!base)('MCP OAuth against Postgres', () => {
     try {
       await dumpDatabase(url.href, archive);
       const catalog = execFileSync('pg_restore', ['--list', archive], { encoding: 'utf8' });
-      for (const table of ['mcp_tokens', 'oauth_clients', 'oauth_requests', 'oauth_tickets']) {
+      const tables = [
+        'mcp_tokens',
+        'mcp_token_agents',
+        'oauth_clients',
+        'oauth_requests',
+        'oauth_tickets',
+      ];
+      for (const table of tables) {
         expect(catalog).not.toContain(`TABLE DATA public ${table} `);
         expect(await sql`SELECT 1 FROM ${sql(table)} LIMIT 1`).toHaveLength(1);
       }
       await restoreDatabase(url.href, archive, { workDir: dir, migrationsFolder });
-      for (const table of ['mcp_tokens', 'oauth_clients', 'oauth_requests', 'oauth_tickets']) {
+      for (const table of tables) {
         expect(await sql`SELECT 1 FROM ${sql(table)} LIMIT 1`).toHaveLength(0);
       }
     } finally {

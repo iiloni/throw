@@ -72,3 +72,16 @@ test('refuses a credential whose agent is paused, naming the agent, without a si
   expect(response.headers.get('WWW-Authenticate')).toBeNull();
   expect(((await response.json()) as { error: string }).error).toContain('“Reviewer” is paused');
 });
+
+test('lets a shared token through while one of its agents is paused, refusing per call', async () => {
+  verify.mockResolvedValue({
+    tokenId: '0199a0a0-0000-7000-8000-000000000002',
+    userId: 'user',
+    workspaceId: 'workspace',
+    viaTokenName: 'Harness',
+    agentScope: 'selected',
+    defaultAgentId: null,
+  });
+  // Through to the method check, which a GET fails, rather than refused for a paused agent.
+  expect((await testClient()('192.0.2.3', 'Bearer x')).status).toBe(405);
+});

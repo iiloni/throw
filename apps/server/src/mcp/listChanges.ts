@@ -158,6 +158,18 @@ function formatChange(
 
 const MENTION_PATH = '$.** ? (@.type == "link" && @.href == $href)';
 
+/**
+ * Leaves out the caller's own writes: its token's, or on a token several agents share
+ * (THR-237), only those its token wrote as the agent the call acts as, so each agent follows
+ * what the others wrote through the same token.
+ */
+function ownWrites(excludeTokenId: string | null, actor: McpActor) {
+  if (!excludeTokenId) return sql``;
+  if (!actor.sharedToken) return sql`AND a.via_token_id IS DISTINCT FROM ${excludeTokenId}::uuid`;
+  return sql`AND (a.via_token_id IS DISTINCT FROM ${excludeTokenId}::uuid
+    OR a.via_agent_id IS DISTINCT FROM ${actor.viaAgentId}::uuid)`;
+}
+
 function readBatch(
   tx: Transaction,
   actor: McpActor,
@@ -208,7 +220,7 @@ function readBatch(
         AND a.txid < ${xmax}::xid8
         AND pg_visible_in_snapshot(a.txid, ${through}::pg_snapshot)
         AND ${lower} ${after} ${extra} ${scope}
-        ${excludeTokenId ? sql`AND a.via_token_id IS DISTINCT FROM ${excludeTokenId}::uuid` : sql``}
+        ${ownWrites(excludeTokenId, actor)}
       ORDER BY a.txid, a.feed_order, a.id LIMIT ${limit}
     )`;
   }
@@ -282,6 +294,7 @@ export function listChanges(actor: McpActor, input: McpInput<'list_changes'>): P
       };
       const excludeTokenId = input.includeOwn ? null : actor.tokenId;
       const { mentionedOnly } = input;
+      const agentId = actor.sharedToken ? actor.viaAgentId : undefined;
       const checkpoint = (snapshot: string) =>
         encodeChangeCursor({ ...scope, type: 'snapshot', snapshot });
       if (input.since === undefined)
@@ -297,7 +310,8 @@ export function listChanges(actor: McpActor, input: McpInput<'list_changes'>): P
           cursor.workspaceId !== scope.workspaceId ||
           (cursor.type === 'page' &&
             (cursor.excludeTokenId !== excludeTokenId ||
-              (cursor.mentionedOnly ?? false) !== mentionedOnly)) ||
+              (cursor.mentionedOnly ?? false) !== mentionedOnly ||
+              cursor.agentId !== agentId)) ||
           !cursorFitsSnapshot(cursor, state.snapshot)
         ) {
           throw new InvalidChangeCursor(checkpoint(state.snapshot));
@@ -338,6 +352,7 @@ export function listChanges(actor: McpActor, input: McpInput<'list_changes'>): P
           type: 'page',
           excludeTokenId,
           ...(mentionedOnly ? { mentionedOnly } : {}),
+          ...(agentId ? { agentId } : {}),
           base,
           through,
           last: { txid, order: feed_order, id, source },
