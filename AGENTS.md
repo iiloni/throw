@@ -134,10 +134,10 @@ the phone title carries a mark.
 GitHub repositories connect to a workspace, one connection per repository (ADR 0017, THR-233:
 `github_connections`), and any number of its projects follow each one
 (`project_github_connections`); a project's status rules are its own
-(`project_github_settings`), shared by every repository it follows. `github/connections.ts` holds
+(`project_github_settings`), shared by every repository it follows. `routes/github.ts` declares
 the workspace routes (`/api/integrations/github/workspaces/:workspaceId/connections`) and the
-project's bindings, rules and older single-repository routes, which act on the repository the
-project followed first. Project settings' GitHub page (`components/GithubConnection`) still uses
+project's bindings, rules and older single-repository routes, and `github/connections.ts`
+carries them out; the older routes act on the repository the project followed first. Project settings' GitHub page (`components/GithubConnection`) still uses
 those older routes. `apps/server/src/github` verifies GitHub's signed webhooks at
 `/api/integrations/github/webhooks/<token>`, deduplicates them by `X-GitHub-Delivery` once per
 connection and hands them to `githubHandlers` in `github/dispatch.ts` once per active project

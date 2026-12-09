@@ -72,13 +72,14 @@ export const githubReceiverStore: GithubReceiverStore = {
         .where(eq(githubConnections.id, connection.id))
         .for('no key update');
       // A project bound since the token was looked up waits for the next delivery; one unbound
-      // or purged meanwhile is left out.
+      // or purged meanwhile is left out, and an unbind from here on waits for this delivery.
       const bound = new Set(
         (
           await tx
             .select({ projectId: projectGithubConnections.projectId })
             .from(projectGithubConnections)
             .where(eq(projectGithubConnections.connectionId, connection.id))
+            .for('key share')
         ).map((row) => row.projectId),
       );
       const following = held

@@ -8,7 +8,9 @@ WITH demo AS (
   SELECT p.id, p.name FROM projects p JOIN workspace_members m ON m.workspace_id = p.workspace_id
   JOIN "user" u ON u.id = m.user_id WHERE u.email = 'admin@example.com'
 ), rows AS (
-  SELECT 'connection' AS kind, p.name, to_jsonb(c) AS data FROM github_connections c JOIN demo p ON c.project_id = p.id
+  SELECT 'connection' AS kind, p.name, to_jsonb(c) AS data FROM github_connections c
+    JOIN project_github_connections f ON f.connection_id = c.id JOIN demo p ON f.project_id = p.id
+  UNION ALL SELECT 'rules', p.name, to_jsonb(s) FROM project_github_settings s JOIN demo p ON s.project_id = p.id
   UNION ALL SELECT 'link', p.name, to_jsonb(l) FROM task_github_links l JOIN demo p ON l.project_id = p.id
   UNION ALL SELECT 'release', p.name, to_jsonb(r) FROM github_releases r JOIN demo p ON r.project_id = p.id
   UNION ALL SELECT 'binding', p.name, to_jsonb(b) FROM task_github_releases b JOIN demo p ON b.project_id = p.id

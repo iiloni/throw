@@ -285,7 +285,12 @@ async function seedThrowGithub(
     })
     .onConflictDoNothing()
     .returning({ id: githubConnections.id });
-  if (!created.length) return;
+  // Another project of the workspace connected the repository first, with its own secret, which
+  // github-sim could not sign for; the demo history would land in that project's connection.
+  if (!created.length) {
+    console.log(`Skipped the ${demoRepository} demo connection: the workspace already connects it`);
+    return;
+  }
   await tx.insert(projectGithubConnections).values({
     projectId: project.id,
     connectionId: connection.id,

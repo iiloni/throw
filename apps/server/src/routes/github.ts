@@ -69,7 +69,7 @@ export const githubRoutes = new Hono<AppEnv>()
     if (err instanceof LinkError) return c.json({ error: err.message }, err.status);
     if (err instanceof GithubConnectionError) return c.json({ error: err.message }, err.status);
     // Two connections to one repository made or renamed at once: the index refuses the second.
-    if (isPgError(err, PG_UNIQUE_VIOLATION))
+    if (isPgError(err, PG_UNIQUE_VIOLATION, 'github_connections_repository'))
       return c.json({ error: 'This workspace already connects that repository' }, 409);
     if (err instanceof BackfillError) return c.json({ error: err.message }, err.status);
     if (err instanceof GithubApiError) {

@@ -283,15 +283,15 @@ export const githubConnectionResponseSchema = z.object({
   statusRules: githubStatusRulesSchema.optional(),
 });
 
-/**
- * The webhook secret is returned once, when it is made. Connecting a project to a repository
- * the workspace already connects binds it to that connection, whose secret is not shown again:
- * `secret` is null then.
- */
+/** The webhook secret is returned once, when it is made. */
 export const githubConnectionSecretResponseSchema = z.object({
   secret: z.string(),
   connection: githubConnectionSchema,
 });
+/**
+ * Connecting a project to a repository the workspace already connects binds it to that
+ * connection, whose secret is not shown again: `secret` is null then.
+ */
 export const githubConnectResponseSchema = githubConnectionSecretResponseSchema.extend({
   secret: z.string().nullable(),
 });

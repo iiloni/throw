@@ -314,11 +314,18 @@ first connection, for every project that follows it. `DELETE` unbinds it; a conn
 project follows any more is deleted, so its URL stops answering, and a project left with none
 forgets its rules.
 
-This is an addition under [ADR 0003](0003-api-compatibility.md): the protocol stays at 1.
-A new app on an older server gets 404 and does not list the GitHub page; an older app never
-asks for the new routes. An older app connecting a project to a repository its workspace
-already connects gets `secret: null`, which it cannot read: it shows an error, though the
-project is connected, as it shows after a reload.
+The new routes and fields are additions under [ADR 0003](0003-api-compatibility.md). A new
+app on an older server gets 404 and does not list the GitHub page; an older app never asks
+for the new routes.
+
+One answer is not compatible: an older app connecting a project to a repository its
+workspace already connects gets `secret: null` where it expects a string, and shows an error.
+The protocol stays at 1 regardless. Raising it would lock every installed app out of the
+whole server for this one case, which an older server answered with a second connection and
+a new webhook, and whose failure is only the message: the connect is an online request, never
+queued in the outbox, it has succeeded, and the page shows the project connected after a
+reload, without a secret to copy because GitHub already has the connection's webhook. Updating
+the app removes the message; nothing needs upgrading in any order.
 
 ## Consequences
 
