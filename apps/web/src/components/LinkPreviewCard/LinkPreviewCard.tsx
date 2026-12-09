@@ -1,9 +1,22 @@
 import { type LinkPreview, linkDomain } from '@throw/shared';
-import { Globe, RefreshCw } from 'lucide-react';
+import { Copy, Globe, MoreVertical, RefreshCw, Share2 } from 'lucide-react';
 import type { CSSProperties } from 'react';
-import { IconButton } from '@/components/IconButton/IconButton';
-import { haptics } from '@/lib/haptics';
-import { assetUrl, linkTitle, type ResolvedLink, refreshLinkPreview } from '@/lib/linkPreviews';
+import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import {
+  assetUrl,
+  canShare,
+  copyLink,
+  linkTitle,
+  type ResolvedLink,
+  refreshLinkPreview,
+  shareLink,
+} from '@/lib/linkPreviews';
 import { cn } from '@/lib/utils';
 
 /** Tints an element with a link's site color (see `[data-link-tint]` in styles.css). */
@@ -40,7 +53,7 @@ export function SiteIcon({ link, className }: { link: ResolvedLink; className?: 
 function Thumbnail({ link }: { link: ResolvedLink }) {
   const imageHash = link.preview?.imageHash;
   return (
-    <div className="flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-link-accent/12">
+    <div className="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-link-accent/12">
       {imageHash ? (
         <img
           src={assetUrl(imageHash)}
@@ -50,17 +63,16 @@ function Thumbnail({ link }: { link: ResolvedLink }) {
           className="size-full object-cover"
         />
       ) : (
-        <SiteIcon link={link} className="size-6 rounded-md" />
+        <SiteIcon link={link} className="size-7 rounded-md" />
       )}
     </div>
   );
 }
 
 /**
- * A web link from the task's text as a quiet card: its page's image, title, description and
- * site, on the site's hue (ADR 0020). Tapping opens the link. Refresh fetches it again once the
- * server has a preview to refresh; before that (offline, or while it fetches) the card shows
- * the address.
+ * A web link from the task's text as Catch's link card: thumbnail, title and site, tinted with
+ * the site's color (ADR 0020). Tapping opens the link; the menu copies, shares or refreshes it.
+ * Before the server has a preview (offline, or while it fetches) the card shows the address.
  */
 export function LinkPreviewCard({
   link,
@@ -72,17 +84,17 @@ export function LinkPreviewCard({
   className?: string;
 }) {
   const { preview } = link;
-  const pending = preview?.status === 'pending';
+  const pending = !preview || preview.status === 'pending';
   const site = preview?.siteName ?? linkDomain(link.url);
-  const title = linkTitle(link);
+
   return (
     <article
       data-link-card={link.url}
       data-link-status={preview?.status ?? 'none'}
-      aria-label={title}
+      aria-label={linkTitle(link)}
       {...linkTint(preview)}
       className={cn(
-        'relative rounded-xl bg-link transition-colors hover:bg-[color-mix(in_oklch,var(--link-bg),var(--foreground)_4%)]',
+        'relative flex min-w-0 rounded-2xl bg-link text-card-foreground shadow-[0_1px_2px_oklch(0_0_0/0.06)] ring-1 ring-foreground/[0.06] ring-inset',
         className,
       )}
     >
@@ -91,49 +103,68 @@ export function LinkPreviewCard({
         target="_blank"
         rel="noopener noreferrer"
         draggable={false}
-        aria-label={`${title}. ${site}. Open link`}
-        className="flex min-h-11 min-w-0 items-start gap-3 rounded-xl p-2 pr-11 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/60"
+        className="flex min-w-0 flex-1 items-center gap-3 rounded-2xl p-2 pr-11 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
       >
         <Thumbnail link={link} />
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5 py-0.5">
-          <span
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <p
             className={cn(
-              'line-clamp-2 font-medium text-sm leading-snug [overflow-wrap:anywhere]',
-              !preview?.title && 'text-foreground/75',
+              'line-clamp-2 break-words font-medium text-sm leading-snug',
+              !preview?.title && 'text-muted-foreground',
             )}
           >
-            {title}
-          </span>
-          {preview?.description ? (
-            <span className="line-clamp-2 text-muted-foreground text-xs leading-snug">
-              {preview.description}
-            </span>
-          ) : pending && !preview?.title ? (
+            {linkTitle(link)}
+          </p>
+          {pending && preview?.title === undefined ? (
             <span
               aria-hidden
-              className="my-1 h-2.5 w-2/3 animate-pulse rounded-full bg-foreground/10 motion-reduce:animate-none"
+              className="h-3 w-2/3 animate-pulse rounded-full bg-foreground/10 motion-reduce:animate-none"
             />
           ) : null}
-          <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-muted-foreground text-xs">
+          <p className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-xs">
             <SiteIcon link={link} className="size-3.5" />
             <span className="truncate">{site}</span>
-          </span>
-        </span>
+          </p>
+        </div>
       </a>
-      {preview && (
-        <IconButton
-          label={pending ? 'Fetching preview' : 'Refresh preview'}
-          disabled={pending}
-          className="absolute top-1.5 right-1.5 z-10 size-8 rounded-lg text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground after:absolute after:-inset-1.5 disabled:opacity-60 [&_svg]:size-4"
-          onClick={() => {
-            haptics.selection();
-            void refreshLinkPreview(workspaceId, link.url);
-          }}
-        >
-          <RefreshCw className={cn(pending && 'animate-spin motion-reduce:animate-none')} />
-        </IconButton>
-      )}
+      <LinkMenu link={link} workspaceId={workspaceId} />
     </article>
+  );
+}
+
+function LinkMenu({ link, workspaceId }: { link: ResolvedLink; workspaceId: string }) {
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="Link options"
+          className="absolute top-1/2 right-1 size-9 -translate-y-1/2 rounded-full text-muted-foreground"
+          // Keeps focus (and the keyboard) in the description when the card sits under it.
+          onPointerDown={(event) => event.stopPropagation()}
+        >
+          <MoreVertical className="size-5" />
+        </Button>
+      </DropdownMenuTrigger>
+      {/* Above the task pane and the phone's drawer. */}
+      <DropdownMenuContent align="end" className="z-[80]">
+        <DropdownMenuItem onSelect={() => void copyLink(link.href)}>
+          <Copy /> Copy link
+        </DropdownMenuItem>
+        {canShare() && (
+          <DropdownMenuItem onSelect={() => shareLink(link)}>
+            <Share2 /> Share
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem
+          disabled={!link.preview || link.preview.status === 'pending'}
+          onSelect={() => void refreshLinkPreview(workspaceId, link.url)}
+        >
+          <RefreshCw /> Refresh preview
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -153,9 +184,9 @@ export function TaskLinkPreviews({
 }) {
   if (links.length === 0) return null;
   return (
-    <section aria-label="Web links" className={cn('flex flex-col gap-1', className)}>
+    <section aria-label="Web links" className={cn('flex flex-col gap-2', className)}>
       <h2 className="px-1 font-medium text-muted-foreground text-xs">Web links</h2>
-      <ul className="flex flex-col gap-1.5">
+      <ul className="flex flex-col gap-2">
         {links.map((link) => (
           <li key={link.url}>
             <LinkPreviewCard link={link} workspaceId={workspaceId} />

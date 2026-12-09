@@ -121,7 +121,6 @@ test('a web link in a task’s text previews in its side column or Links tab, an
     }
     const card = links.getByRole('article', { name: 'Field notes, take 1' });
     await expect(card).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
-    await expect(card).toContainText('What a link preview shows of a page.');
     await expect(card).toContainText('Pages');
     await expect(card).toHaveAttribute('data-link-hue', /^\d+$/);
     await expect(card.getByRole('link')).toHaveAttribute('href', `${article}#notes`);
@@ -140,7 +139,8 @@ test('a web link in a task’s text previews in its side column or Links tab, an
     await page.screenshot({ path: test.info().outputPath('link-previews.png') });
 
     // Refresh fetches the page again, which has changed since.
-    await card.getByRole('button', { name: 'Refresh preview' }).click();
+    await card.getByRole('button', { name: 'Link options' }).click();
+    await page.getByRole('menuitem', { name: 'Refresh preview' }).click();
     await expect(links.getByRole('article', { name: 'Field notes, take 2' })).toBeVisible({
       timeout: 20_000,
     });

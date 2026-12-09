@@ -10,7 +10,11 @@ vi.mock('@/lib/linkPreviews', async (original) => ({
   refreshLinkPreview: fake.refresh,
 }));
 vi.mock('@/lib/collections', () => ({ useLinkPreviews: vi.fn(), useTaskComments: vi.fn() }));
-vi.mock('@/lib/haptics', () => ({ haptics: { selection: vi.fn() } }));
+
+function openMenu() {
+  const trigger = screen.getByRole('button', { name: 'Link options' });
+  fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: 'mouse' });
+}
 
 afterEach(() => {
   cleanup();
@@ -39,12 +43,13 @@ const link = (value: LinkPreview | undefined): ResolvedLink => ({
 });
 
 describe('LinkPreviewCard', () => {
-  it('shows the page, tinted with its site hue, and opens the link as written', () => {
+  it('shows the page’s title and site, tinted with its hue, and opens the link as written', () => {
     const { container } = render(<LinkPreviewCard link={link(preview())} workspaceId="w" />);
     const card = screen.getByRole('article', { name: 'A post' });
     expect(card.dataset.linkHue).toBe('250');
     expect(card.style.getPropertyValue('--link-hue')).toBe('250');
-    expect(within(card).getByText('What the post says')).toBeTruthy();
+    // Catch's card leaves the page's description out.
+    expect(within(card).queryByText('What the post says')).toBeNull();
     expect(within(card).getByText('Example')).toBeTruthy();
     const anchor = within(card).getByRole('link');
     expect(anchor.getAttribute('href')).toBe('https://www.example.com/post#intro');
@@ -56,9 +61,11 @@ describe('LinkPreviewCard', () => {
     ]);
   });
 
-  it('refreshes its preview', () => {
+  it('copies the link and refreshes its preview from its menu', () => {
     render(<LinkPreviewCard link={link(preview({ status: 'failed' }))} workspaceId="w" />);
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh preview' }));
+    openMenu();
+    expect(screen.getByRole('menuitem', { name: 'Copy link' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Refresh preview' }));
     expect(fake.refresh).toHaveBeenCalledWith('w', 'https://www.example.com/post');
   });
 
@@ -67,7 +74,10 @@ describe('LinkPreviewCard', () => {
     const card = screen.getByRole('article', { name: 'example.com/post' });
     expect(card.dataset.linkHue).toBeUndefined();
     expect(within(card).getByText('example.com')).toBeTruthy();
-    expect(screen.queryByRole('button')).toBeNull();
+    openMenu();
+    expect(
+      screen.getByRole('menuitem', { name: 'Refresh preview' }).getAttribute('aria-disabled'),
+    ).toBe('true');
   });
 
   it('waits while the server fetches', () => {
@@ -77,8 +87,10 @@ describe('LinkPreviewCard', () => {
         workspaceId="w"
       />,
     );
-    const button = screen.getByRole('button', { name: 'Fetching preview' });
-    expect((button as HTMLButtonElement).disabled).toBe(true);
+    openMenu();
+    expect(
+      screen.getByRole('menuitem', { name: 'Refresh preview' }).getAttribute('aria-disabled'),
+    ).toBe('true');
   });
 });
 

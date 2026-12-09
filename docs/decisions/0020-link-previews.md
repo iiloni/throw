@@ -51,8 +51,11 @@ loud brand reads like a calm one and contrast holds.
 side column of a desktop pane at least 620 px wide (ADR 0012), and the Links tab on phones and
 narrower panes. A web link to a pull request or issue the task already has as a GitHub link
 is left out (`withoutGithubLinks` in `lib/linkPreviews.ts`), so one item never shows twice.
-Each card opens its link; Refresh fetches it again once the server has a row. Before that
-(offline, or an older server) the card shows the address. Cards stay off the board.
+Each card is Catch's link card (thumbnail, title and site on the site's hue) and opens its
+link; its menu copies or shares the link, and Refresh fetches it again once the server has a
+row. Before that (offline, or an older server) the card shows the address. Catch's note-only
+actions (a gallery face, hiding a preview, showing it in the note) have no task counterpart.
+Cards stay off the board.
 
 ## Consequences
 

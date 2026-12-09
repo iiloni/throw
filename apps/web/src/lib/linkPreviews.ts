@@ -124,6 +124,14 @@ export async function refreshLinkPreview(workspaceId: string, url: string) {
   }
 }
 
+export const canShare = () => typeof navigator !== 'undefined' && 'share' in navigator;
+
+export function shareLink(link: ResolvedLink) {
+  navigator.share({ url: link.href, title: link.preview?.title ?? undefined }).catch(() => {
+    // Dismissing the share sheet rejects; there is nothing to report.
+  });
+}
+
 export async function copyLink(href: string) {
   try {
     await navigator.clipboard.writeText(href);
