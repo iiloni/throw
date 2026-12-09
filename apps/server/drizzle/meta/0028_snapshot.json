@@ -1,5 +1,5 @@
 {
-  "id": "458d2802-157c-4e4e-bd1c-858e4172b628",
+  "id": "bcf0cb8f-d1ef-439a-ada9-4891a8f0f0cc",
   "prevId": "e0a426bd-f665-4610-9b56-e9f43c84e39c",
   "version": "7",
   "dialect": "postgresql",
@@ -154,6 +154,37 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "subtitle": {
+          "name": "subtitle",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "color": {
+          "name": "color",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "icon": {
+          "name": "icon",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "instructions": {
+          "name": "instructions",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "paused": {
+          "name": "paused",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "created_at": {
           "name": "created_at",
@@ -675,6 +706,12 @@
         },
         "via_token_id": {
           "name": "via_token_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "via_agent_id": {
+          "name": "via_agent_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
@@ -1613,181 +1650,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.link_preview_assets": {
-      "name": "link_preview_assets",
-      "schema": "",
-      "columns": {
-        "hash": {
-          "name": "hash",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "content_type": {
-          "name": "content_type",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "data": {
-          "name": "data",
-          "type": "bytea",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.link_previews": {
-      "name": "link_previews",
-      "schema": "",
-      "columns": {
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "url": {
-          "name": "url",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'pending'"
-        },
-        "title": {
-          "name": "title",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "description": {
-          "name": "description",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "site_name": {
-          "name": "site_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "image_hash": {
-          "name": "image_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "image_width": {
-          "name": "image_width",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "image_height": {
-          "name": "image_height",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "icon_hash": {
-          "name": "icon_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "hue": {
-          "name": "hue",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "fetched_at": {
-          "name": "fetched_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "link_previews_url_index": {
-          "name": "link_previews_url_index",
-          "columns": [
-            {
-              "expression": "url",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"link_previews\".\"status\" = 'pending'",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "link_previews_workspace_id_workspaces_id_fk": {
-          "name": "link_previews_workspace_id_workspaces_id_fk",
-          "tableFrom": "link_previews",
-          "tableTo": "workspaces",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "link_previews_workspace_id_url_pk": {
-          "name": "link_previews_workspace_id_url_pk",
-          "columns": [
-            "workspace_id",
-            "url"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "link_previews_status": {
-          "name": "link_previews_status",
-          "value": "\"link_previews\".\"status\" IN ('pending', 'ready', 'failed')"
-        }
-      },
-      "isRLSEnabled": false
-    },
     "public.mcp_structure_operations": {
       "name": "mcp_structure_operations",
       "schema": "",
@@ -1919,6 +1781,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "last_used_at": {
+          "name": "last_used_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -3117,6 +2985,12 @@
         },
         "via_token_id": {
           "name": "via_token_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "via_agent_id": {
+          "name": "via_agent_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": false

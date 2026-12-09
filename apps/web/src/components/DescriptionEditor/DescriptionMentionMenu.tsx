@@ -5,9 +5,10 @@ import {
   useBlockNoteEditor,
 } from '@blocknote/react';
 import { canStartMention, type Mentionable, mentionHref, mentionText } from '@throw/shared';
-import { Bot, UserRound } from 'lucide-react';
+import { UserRound } from 'lucide-react';
 import type { Transaction } from 'prosemirror-state';
 import { useCallback, useEffect, useRef } from 'react';
+import { AgentAvatar } from '@/components/AgentAvatar/AgentAvatar';
 import { mentionSuggestions } from '@/lib/mentionSuggestions';
 import { suggestionMenuFloatingOptions } from './DescriptionSlashMenu';
 
@@ -97,7 +98,6 @@ function MentionSuggestion({
   useEffect(() => {
     if (selected) ref.current?.scrollIntoView({ block: 'nearest' });
   }, [selected]);
-  const Icon = item.kind === 'agent' ? Bot : UserRound;
   return (
     // The editor keeps focus and drives the list from its keys, as BlockNote's items do.
     // biome-ignore lint/a11y/useKeyWithClickEvents: the editor's keys pick it (aria-activedescendant)
@@ -111,13 +111,25 @@ function MentionSuggestion({
       onClick={onPick}
       className="flex min-h-9 cursor-default select-none items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden hover:bg-accent aria-selected:bg-accent pointer-coarse:min-h-11"
     >
-      <span
-        aria-hidden
-        className="flex size-5 shrink-0 items-center justify-center rounded-full bg-foreground/[0.08] text-muted-foreground [&_svg]:size-3"
-      >
-        <Icon />
+      {item.kind === 'agent' ? (
+        <AgentAvatar agent={item} className="size-5 [&_svg]:size-3" />
+      ) : (
+        <span
+          aria-hidden
+          className="flex size-5 shrink-0 items-center justify-center rounded-full bg-foreground/[0.08] text-muted-foreground [&_svg]:size-3"
+        >
+          <UserRound />
+        </span>
+      )}
+      <span className="min-w-0 flex-1 truncate">
+        {item.name}
+        {item.subtitle && (
+          <span className="text-muted-foreground">
+            {' — '}
+            {item.subtitle}
+          </span>
+        )}
       </span>
-      <span className="min-w-0 flex-1 truncate">{item.name}</span>
       <span className="shrink-0 text-muted-foreground text-xs">
         {item.kind === 'agent' ? 'Agent' : 'Member'}
       </span>

@@ -206,11 +206,14 @@ describe.skipIf(!testPostgres)('link previews against Postgres', { timeout: 30_0
   it('queues the links an MCP agent writes in Markdown', async () => {
     const { createTaskTool, addCommentTool } = await import('../mcp/write');
     const made = await ok(await request('mcp-tokens', 'POST', { name: 'Agent', workspaceId }), 201);
+    const { id: tokenId } = made.metadata as { id: string };
+    const [token] = await sql`SELECT agent_id FROM mcp_tokens WHERE id = ${tokenId}`;
     const actor = {
       userId: owner.id,
       workspaceId,
       viaTokenName: 'Agent',
-      tokenId: (made.metadata as { id: string }).id,
+      tokenId,
+      viaAgentId: token!.agent_id as string,
     };
     const { task } = await createTaskTool(actor, {
       projectId,

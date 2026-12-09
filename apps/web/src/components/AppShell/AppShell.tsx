@@ -200,7 +200,8 @@ export function AppShell() {
   const isProjectSettings =
     routeId === '/_app/w/$workspaceId/p/$projectId_/settings' ||
     routeId === '/_app/w/$workspaceId/p/$projectId_/trash';
-  const isWorkspaceSettings = routeId === '/_app/w/$workspaceId/settings';
+  const isWorkspaceSettings =
+    routeId === '/_app/w/$workspaceId/settings' || routeId === '/_app/w/$workspaceId/agents';
   const settings = isAppSettings || isProjectSettings || isWorkspaceSettings;
   const inSettingsHub =
     isAppSettings || (isProjectSettings && !!project) || (isWorkspaceSettings && !!workspace);

@@ -2,7 +2,7 @@ import { type Comment, commentExcerpt } from '@throw/shared';
 import { Reply, X } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { IconButton } from '@/components/IconButton/IconButton';
-import { useMentionNames } from '@/lib/mentionables';
+import { useAgent, useMentionNames } from '@/lib/mentionables';
 import { curves, springs } from '@/lib/motion';
 import { speaker } from './timelineParts';
 
@@ -50,7 +50,7 @@ export function ReplyQuote({ target }: { target: Comment | null }) {
 }
 
 function Quote({ target, reducedMotion }: { target: Comment; reducedMotion: boolean }) {
-  const name = speaker(target);
+  const name = useSpeaker(target);
   const excerpt = commentExcerpt(target.body, 140, useMentionNames(target.workspaceId));
   return (
     <button
@@ -100,7 +100,9 @@ export function ReplyBanner({ target, onClear }: { target: Comment | null; onCle
             <Reply aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
             <p className="min-w-0 flex-1 truncate">
               <span className="text-muted-foreground">Replying to </span>
-              <span className="font-medium">{speaker(target)}</span>
+              <span className="font-medium">
+                <Speaker target={target} />
+              </span>
               <span className="text-muted-foreground"> · {<Excerpt target={target} />}</span>
             </p>
             <IconButton
@@ -119,4 +121,12 @@ export function ReplyBanner({ target, onClear }: { target: Comment | null; onCle
 
 function Excerpt({ target }: { target: Comment }) {
   return commentExcerpt(target.body, 140, useMentionNames(target.workspaceId));
+}
+
+function useSpeaker(target: Comment) {
+  return speaker(target, useAgent(target.workspaceId, target.viaAgentId)?.name);
+}
+
+function Speaker({ target }: { target: Comment }) {
+  return useSpeaker(target);
 }

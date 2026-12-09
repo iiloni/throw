@@ -18,6 +18,7 @@ import {
   settingsGroupsFor,
   settingsPageFor,
   useAdminAccess,
+  workspaceAgentsPage,
   workspaceSettingsPage,
 } from '@/lib/settings';
 import { useWebhookSettings, WebhookSettingsContext } from '@/lib/webhookSettings';
@@ -53,6 +54,12 @@ export function SettingsHub({
   const appPage = settingsPageFor(pathname);
   const showMcp = listed(mcp.state.status, appPage?.path === '/settings/mcp');
   const showWebhooks = listed(webhooks.state.status, appPage?.path === '/settings/webhooks');
+  // Agents come with a server whose token list offers them (THR-201).
+  const agentsOpen = routeId === '/_app/w/$workspaceId/agents';
+  const showAgents =
+    mcp.state.status === 'ready'
+      ? mcp.state.inventory.agents !== undefined
+      : listed(mcp.state.status, agentsOpen);
   // An admin page opened before the server confirms the role is not listed, so it is not shown
   // as the open one either.
   const appHidden =
@@ -99,7 +106,10 @@ export function SettingsHub({
             key: `workspace:${workspace.id}`,
             label: workspace.name,
             badge: <Layers aria-hidden className="size-4 shrink-0" />,
-            pages: [workspaceSettingsPage(workspace)],
+            pages: [
+              workspaceSettingsPage(workspace),
+              ...(showAgents ? [workspaceAgentsPage(workspace)] : []),
+            ],
           },
         ]
       : []),
@@ -118,6 +128,8 @@ export function SettingsHub({
     current = projectPages.find((page) => page.key === key) ?? null;
   } else if (routeId === '/_app/w/$workspaceId/settings' && workspace) {
     current = workspaceSettingsPage(workspace);
+  } else if (agentsOpen && workspace && showAgents) {
+    current = workspaceAgentsPage(workspace);
   } else if (!appHidden) {
     current = appPage;
   }

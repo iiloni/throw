@@ -11,6 +11,8 @@ export const oauthConsentSchema = z.object({
   redirectHost: z.string(),
   scope: z.literal('mcp'),
   workspaces: mcpTokensResponseSchema.shape.workspaces,
+  /** The person's agents in those workspaces. Absent on a server that takes no `agent`. */
+  agents: mcpTokensResponseSchema.shape.agents,
 });
 export const oauthGrantSchema = mcpTokenSchema.extend({
   clientId: z.string(),

@@ -1,13 +1,20 @@
 import type { McpToken, McpTokensResponse } from '@throw/shared';
-import { createContext, useEffect, useState } from 'react';
+import { createContext, useEffect, useRef, useState } from 'react';
 import { ApiError, api } from './api';
 
 type State =
   | { status: 'loading' | 'unavailable' | 'error' }
   | { status: 'ready'; inventory: McpTokensResponse };
 
+/** The agent a token or app acts as (THR-201), where the server names agents apart. */
+export function agentOf(inventory: McpTokensResponse, tokenId: string) {
+  return inventory.agents?.find(({ tokenIds }) => tokenIds.includes(tokenId)) ?? null;
+}
+
 export function useMcpSettings() {
   const [state, setState] = useState<State>({ status: 'loading' });
+  // Counts the changes made here, so a refresh sent before one never undoes it.
+  const changes = useRef(0);
 
   useEffect(() => {
     if (state.status !== 'loading') return;
@@ -34,18 +41,37 @@ export function useMcpSettings() {
     setState({ status: 'loading' });
   }
 
-  function added(token: McpToken) {
+  /** Reads the list again after agents change elsewhere in Settings (THR-201). */
+  function refresh() {
+    const since = changes.current;
+    void api.mcpTokens().then(
+      (inventory) => {
+        if (changes.current !== since) return;
+        setState((latest) => (latest.status === 'ready' ? { ...latest, inventory } : latest));
+      },
+      () => undefined,
+    );
+  }
+
+  // A new token can start an agent, so the server answers with the agents as they now are.
+  function added(token: McpToken, agents?: McpTokensResponse['agents']) {
+    changes.current += 1;
     setState((current) =>
       current.status === 'ready'
         ? {
             ...current,
-            inventory: { ...current.inventory, tokens: [...current.inventory.tokens, token] },
+            inventory: {
+              ...current.inventory,
+              tokens: [...current.inventory.tokens, token],
+              agents: agents ?? current.inventory.agents,
+            },
           }
         : current,
     );
   }
 
   function renamed(token: McpToken) {
+    changes.current += 1;
     setState((current) =>
       current.status === 'ready'
         ? {
@@ -60,6 +86,7 @@ export function useMcpSettings() {
   }
 
   function removed(id: string) {
+    changes.current += 1;
     setState((current) =>
       current.status === 'ready'
         ? {
@@ -73,7 +100,7 @@ export function useMcpSettings() {
     );
   }
 
-  return { state, retry, added, renamed, removed };
+  return { state, retry, refresh, added, renamed, removed };
 }
 
 export const McpSettingsContext = createContext<ReturnType<typeof useMcpSettings> | null>(null);

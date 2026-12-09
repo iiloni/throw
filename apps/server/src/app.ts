@@ -22,6 +22,7 @@ import { mcpEndpoint } from './mcp/http';
 import { oauthManagement } from './mcpOauth/management';
 import { publicOauth } from './mcpOauth/public';
 import { adminRoutes } from './routes/admin';
+import { agentRoutes } from './routes/agents';
 import { backupDownloadRoutes } from './routes/backups';
 import { commentReactionRoutes } from './routes/commentReactions';
 import { commentRoutes } from './routes/comments';
@@ -143,6 +144,7 @@ export function createApp() {
     .route('/admin', adminRoutes)
     .route('/mcp-oauth', oauthManagement)
     .route('/mcp-tokens', mcpTokenRoutes)
+    .route('/agents', agentRoutes)
     .route('/webhooks', webhookRoutes)
     .route('/integrations/github', githubRoutes)
     .route('/workspaces', workspaceRoutes)

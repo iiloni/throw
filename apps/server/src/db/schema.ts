@@ -151,9 +151,9 @@ export const workspaces = pgTable('workspaces', {
 });
 
 /**
- * An agent someone connects to a workspace through MCP (docs/data-model.md, "Agent"). Its
- * tokens come and go as it reconnects, while comments mention the agent itself. A new token
- * joins its owner's agent of the same name in the workspace, or starts one.
+ * An agent someone connects to a workspace through MCP (docs/data-model.md, "Agent"): a role,
+ * named apart from the tokens it connects with (THR-201). Its tokens come and go as it moves
+ * between machines, while comments mention, quote and badge the agent itself.
  */
 export const agents = pgTable(
   'agents',
@@ -166,6 +166,15 @@ export const agents = pgTable(
       .notNull()
       .references(() => workspaces.id, { onDelete: 'cascade' }),
     name: text().notNull(),
+    /** A short role line shown under its name. */
+    subtitle: text(),
+    /** A project color key and bundled icon name, for its pills and badges. */
+    color: text().$type<Color>(),
+    icon: text(),
+    /** Role instructions, read over MCP after the workspace's (ADR 0014). */
+    instructions: text(),
+    /** Refuses its clients' requests until resumed, keeping their tokens. */
+    paused: boolean().notNull().default(false),
     createdAt: createdAt(),
   },
   (table) => [uniqueIndex().on(table.workspaceId, table.userId, table.name)],
@@ -191,6 +200,8 @@ export const mcpTokens = pgTable(
     clientName: text(),
     resource: text(),
     createdAt: createdAt(),
+    /** When it last reached the MCP endpoint, written at most once a minute. */
+    lastUsedAt: timestamp({ withTimezone: true }),
   },
   (table) => [index().on(table.userId), index().on(table.workspaceId), index().on(table.agentId)],
 );
@@ -435,6 +446,8 @@ export const taskActivity = pgTable(
     userId: text().references(() => user.id, { onDelete: 'set null' }),
     viaTokenName: text(),
     viaTokenId: uuid(),
+    /** The agent the token acted as. Not a foreign key, as the token id is not. */
+    viaAgentId: uuid(),
     txid: writingTxid(),
     feedOrder: feedOrder(),
     kind: text().$type<ActivityKind>().notNull(),
@@ -469,6 +482,8 @@ export const comments = pgTable(
     userId: text().references(() => user.id, { onDelete: 'set null' }),
     viaTokenName: text(),
     viaTokenId: uuid(),
+    /** The agent the token acted as, which a merge of agents repoints. */
+    viaAgentId: uuid(),
     /**
      * The comment on the same task this one replies to, checked when it is written and never
      * changed. A reply outlives it as a plain comment.

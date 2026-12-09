@@ -22,7 +22,7 @@ import {
   taskActivity,
   workspaces,
 } from '../db/schema';
-import { agentFor } from '../lib/agents';
+import { agentOptions, chosenAgent } from '../lib/agents';
 import { requireUser } from '../lib/requireUser';
 import { memberWorkspaces } from '../lib/workspaces';
 import { digest, fresh, future, resource } from './tokens';
@@ -89,11 +89,15 @@ export const oauthManagement = new Hono<AppEnv>()
       .from(oauthRequests)
       .where(pending(c, c.req.valid('param').id));
     if (!row) return c.json({ error: 'Request expired or unavailable' }, 404);
-    const available = await db
-      .select({ id: workspaces.id, name: workspaces.name })
-      .from(workspaces)
-      .where(inArray(workspaces.id, memberWorkspaces(db, c.get('user')!.id)))
-      .orderBy(workspaces.name, workspaces.id);
+    const userId = c.get('user')!.id;
+    const [available, agents] = await Promise.all([
+      db
+        .select({ id: workspaces.id, name: workspaces.name })
+        .from(workspaces)
+        .where(inArray(workspaces.id, memberWorkspaces(db, userId)))
+        .orderBy(workspaces.name, workspaces.id),
+      agentOptions(db, userId),
+    ]);
     return c.json(
       oauthConsentSchema.parse({
         clientId: row.clientId,
@@ -102,6 +106,7 @@ export const oauthManagement = new Hono<AppEnv>()
         redirectHost: new URL(row.redirect).host,
         scope: 'mcp',
         workspaces: available,
+        agents,
       }),
     );
   })
@@ -114,7 +119,7 @@ export const oauthManagement = new Hono<AppEnv>()
   })
   .post('/requests/:id/approve', idParam, zValidator('json', oauthApprovalSchema), async (c) => {
     const userId = c.get('user')!.id;
-    const { name, workspaceId } = c.req.valid('json');
+    const { name, workspaceId, agent } = c.req.valid('json');
     const result = await db.transaction(async (tx) => {
       const [workspace] = await tx
         .select({ id: workspaces.id })
@@ -124,17 +129,22 @@ export const oauthManagement = new Hono<AppEnv>()
         )
         .for('key share');
       if (!workspace) return null;
+      const scope = { userId, workspaceId, tokenName: name };
+      // A chosen agent is checked before the request is spent; a named one is made after.
+      const picked = agent && 'id' in agent ? await chosenAgent(tx, scope, agent) : undefined;
+      if (picked === null) return 'no-agent' as const;
       const [row] = await tx
         .delete(oauthRequests)
         .where(pending(c, c.req.valid('param').id))
         .returning();
       if (!row) return null;
+      const agentId = picked ?? (await chosenAgent(tx, scope, agent))!;
       const grantId = randomUUID();
       await tx.insert(mcpTokens).values({
         id: grantId,
         userId,
         workspaceId,
-        agentId: await agentFor(tx, { userId, workspaceId, name }),
+        agentId,
         name,
         clientId: row.clientId,
         clientName: row.clientName,
@@ -151,6 +161,7 @@ export const oauthManagement = new Hono<AppEnv>()
       });
       return callback(row, code);
     });
+    if (result === 'no-agent') return c.json({ error: 'Agent not found in that workspace' }, 422);
     return result ? c.json(result) : c.json({ error: 'Request or workspace unavailable' }, 404);
   })
   .get('/grants', async (c) => {

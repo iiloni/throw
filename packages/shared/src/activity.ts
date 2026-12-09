@@ -58,6 +58,8 @@ export const activityEntrySchema = z.object({
   /** Who sent the write; null once their account is deleted. */
   userId: z.string().nullable(),
   viaTokenName: z.string().nullish(),
+  /** The agent the token acted as (THR-201). Missing from an older server's rows. */
+  viaAgentId: z.uuid().nullish(),
   kind: z.enum(SYNCED_ACTIVITY_KINDS),
   /** One item per field the write named. Device reorders are replay-only. */
   changes: z.array(activityChangeSchema),

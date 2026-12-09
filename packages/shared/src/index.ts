@@ -1,4 +1,5 @@
 export * from './activity';
+export * from './agents';
 export * from './backups';
 export * from './colors';
 export * from './commentReactions';

@@ -1,34 +1,18 @@
 import { randomUUID } from 'node:crypto';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { expect, type Page, test } from '@playwright/test';
 import { type McpOutput, type McpToolName, mcpTools } from '../packages/shared/src/mcp';
 import { createMcpTokenResponseSchema } from '../packages/shared/src/mcpTokens';
 import { STARTER_STATUSES } from '../packages/shared/src/statuses';
-import { APP_LOAD_TIMEOUT, shapeRows, signUp } from './helpers';
+import { APP_LOAD_TIMEOUT, connectMcp, shapeRows, signUp } from './helpers';
 
 // Emoji reactions on comments (docs/data-model.md, "Comment reaction"): a person's from the
 // task pane, and an agent's through MCP, shown apart.
 
 const body = (text: string) => [{ type: 'paragraph', content: [{ type: 'text', text }] }];
 
-async function connect(token: string) {
-  const client = new Client({ name: 'Throw reactions test', version: '1.0.0' });
-  await client.connect(
-    new StreamableHTTPClientTransport(new URL('/api/mcp', test.info().project.use.baseURL), {
-      requestInit: { headers: { Authorization: `Bearer ${token}` } },
-      // All test accounts share the runner's IP. The server rejects a 429 before dispatch.
-      fetch: async (input, init) => {
-        const response = await fetch(input, init);
-        const seconds = Number(response.headers.get('Retry-After'));
-        if (response.status !== 429 || !(seconds > 0 && seconds <= 60)) return response;
-        await response.body?.cancel();
-        await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
-        return fetch(input, init);
-      },
-    }),
-  );
-  return client;
+function connect(token: string) {
+  return connectMcp(token, 'Throw reactions test');
 }
 
 async function call<T extends McpToolName>(
