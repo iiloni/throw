@@ -98,17 +98,23 @@ test.describe('desktop', () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await workspaceFixture(page);
     // Both projects have Ideas, Done and Cancelled; only Kitchen has Tasting among its active.
-    expect(await lanes(page)).toEqual([
-      'lane:backlog:ideas',
-      'category:active',
-      'lane:done:done',
-      'lane:cancelled:cancelled',
-    ]);
+    await expect
+      .poll(() => lanes(page))
+      .toEqual([
+        'lane:backlog:ideas',
+        'category:active',
+        'lane:done:done',
+        'lane:cancelled:cancelled',
+      ]);
     // Bands by priority, across projects.
     await expect(card(page, 'Prune roses')).toBeVisible();
-    expect(await band(page, 'Active', 'Critical')).toEqual(['Bake bread', 'Water tomatoes']);
-    expect(await band(page, 'Active', 'Default')).toEqual(['Simmer stock', 'Taste the soup']);
-    expect(await band(page, 'Active', 'Low')).toEqual(['Prune roses']);
+    await expect
+      .poll(() => band(page, 'Active', 'Critical'))
+      .toEqual(['Bake bread', 'Water tomatoes']);
+    await expect
+      .poll(() => band(page, 'Active', 'Default'))
+      .toEqual(['Simmer stock', 'Taste the soup']);
+    await expect.poll(() => band(page, 'Active', 'Low')).toEqual(['Prune roses']);
     const regions = await column(page, 'Active')
       .getByRole('region')
       .evaluateAll((items) => items.map((item) => item.getAttribute('aria-label')));
@@ -117,11 +123,11 @@ test.describe('desktop', () => {
     await expect(card(page, 'Taste the soup')).toContainText('Tasting');
     await expect(card(page, 'Simmer stock')).toContainText('Doing');
     await expect(card(page, 'Sharpen knives')).not.toContainText('Ideas');
-    expect(await titles(page, 'Ideas')).toEqual(['Plan the beds', 'Sharpen knives']);
+    await expect.poll(() => titles(page, 'Ideas')).toEqual(['Plan the beds', 'Sharpen knives']);
     await expect(card(page, 'Water tomatoes')).toHaveAttribute('data-color', 'orange');
     await expect(card(page, 'Bake bread')).toHaveAttribute('data-color', 'teal');
     await expect(card(page, 'Water tomatoes')).toContainText('GDN-');
-    expect(await titles(page, 'Done')).toEqual(['Pick apples', 'Wash up']);
+    await expect.poll(() => titles(page, 'Done')).toEqual(['Pick apples', 'Wash up']);
     // Cancelled starts folded, and opening it is remembered.
     await expect(column(page, 'Cancelled').getByRole('article')).toHaveCount(0);
     await page.getByRole('button', { name: 'Expand Cancelled column' }).click();
@@ -266,7 +272,7 @@ test.describe('desktop', () => {
     await expect(card(page, 'Water tomatoes')).toBeVisible({ timeout: 30_000 });
     await expect(card(page, 'Bake bread')).toHaveCount(0);
     // One project is a project board: its backlog and closed work in rails.
-    expect(await lanes(page)).toEqual(['lane:active:doing']);
+    await expect.poll(() => lanes(page)).toEqual(['lane:active:doing']);
     await expect(page.getByRole('complementary', { name: 'Backlog' })).toBeVisible();
   });
 
@@ -276,12 +282,10 @@ test.describe('desktop', () => {
     const orchard = await addOrchard(page, board);
     await choose(page, board, [board.projectIds.Garden!, orchard.projectId]);
     await expect(column(page, 'Doing')).toBeVisible({ timeout: 30_000 });
-    expect(await lanes(page)).toEqual(['lane:active:doing']);
-    expect(await titles(page, 'Doing')).toEqual([
-      'Net the cherries',
-      'Prune roses',
-      'Water tomatoes',
-    ]);
+    await expect.poll(() => lanes(page)).toEqual(['lane:active:doing']);
+    await expect
+      .poll(() => titles(page, 'Doing'))
+      .toEqual(['Net the cherries', 'Prune roses', 'Water tomatoes']);
     await expect(card(page, 'Net the cherries')).toHaveAttribute('data-color', 'green');
     await expect(card(page, 'Net the cherries')).toContainText('ORC-');
     await expect(page.getByRole('complementary', { name: 'Backlog' })).toBeVisible();
@@ -340,12 +344,14 @@ test.describe('desktop', () => {
     ).toEqual(['layout']);
     // The filter card stays open through the change.
     await expect(page.getByRole('region', { name: 'Filters and sort' })).toBeVisible();
-    expect(await lanes(page)).toEqual([
-      'lane:backlog:ideas',
-      'category:active',
-      'lane:done:done',
-      'lane:cancelled:cancelled',
-    ]);
+    await expect
+      .poll(() => lanes(page))
+      .toEqual([
+        'lane:backlog:ideas',
+        'category:active',
+        'lane:done:done',
+        'lane:cancelled:cancelled',
+      ]);
   });
 
   test('a card opens its task beside the board, from its own project', async ({ page }) => {
