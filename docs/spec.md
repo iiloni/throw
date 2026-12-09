@@ -73,8 +73,8 @@ integrations.
 - Trash with restore.
 - Personal time reminders on tasks and subtasks. Each workspace member has their own
   one-time or recurring schedule, set from the task's dock and rung by Web Push in each
-  browser that turns notifications on (Settings → Notifications). Native Android alarms
-  follow in a later slice ([ADR 0021](decisions/0021-reminders.md)).
+  browser that turns notifications on (Settings → Notifications). The Android app rings cached
+  reminders offline and offers Snooze and Done ([ADR 0021](decisions/0021-reminders.md)).
 - Offline-first web app and Android app.
 - An MCP server for reading workspace data, managing tasks and their relations, and
   creating, editing and reordering projects, statuses and tags. The account holder grants access

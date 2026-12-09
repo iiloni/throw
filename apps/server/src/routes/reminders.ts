@@ -4,6 +4,7 @@ import {
   DEFAULT_REMINDER_TIMES,
   DEFAULT_SNOOZE_MINUTES,
   firstPending,
+  notificationSnoozeSchema,
   type ReminderAlarms,
   type ReminderSettings,
   reminderAlarm,
@@ -115,6 +116,27 @@ export const reminderRoutes = new Hono<AppEnv>()
     return c.json({
       alarms: rows.flatMap(({ reminder, title }) => reminderAlarm(reminder, title) ?? []),
     } satisfies ReminderAlarms);
+  })
+  .put('/:taskId/snooze', taskParam, zValidator('json', notificationSnoozeSchema), async (c) => {
+    const { taskId } = c.req.valid('param');
+    const until = new Date(c.req.valid('json').until);
+    const userId = c.get('user')!.id;
+    const result = await db.transaction(async (tx) => {
+      if (!(await memberTask(tx, userId, taskId))) return { txid: null };
+      const key = personalReminder(userId, taskId);
+      const [current] = await tx.select().from(reminders).where(key).for('update');
+      // A late delivery cannot recreate a cleared reminder, replay a spent snooze or pull a
+      // later one (from another device) earlier.
+      if (
+        !current ||
+        until <= new Date() ||
+        (current.snoozedUntil?.getTime() ?? 0) >= until.getTime()
+      )
+        return { txid: null };
+      await tx.update(reminders).set({ snoozedUntil: until, fireAt: until }).where(key);
+      return { txid: await currentTxid(tx) };
+    });
+    return c.json(result);
   })
   .put('/:taskId', taskParam, zValidator('json', saveReminderSchema), async (c) => {
     const userId = c.get('user')!.id;

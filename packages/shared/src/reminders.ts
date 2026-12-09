@@ -107,6 +107,11 @@ export const saveReminderSchema = reminderSchema.pick({
   recurrence: true,
   snoozedUntil: true,
 });
+/** A native notification has only a deadline, never a replacement schedule. */
+export const notificationSnoozeSchema = z.object({
+  until: z.number().int().positive().max(8.64e15),
+});
+
 export type SaveReminder = z.infer<typeof saveReminderSchema>;
 
 export type ReminderSchedule = Pick<Reminder, 'startsAt' | 'recurrence'>;
@@ -471,6 +476,7 @@ export function reminderAlarm(
     'taskId' | 'startsAt' | 'recurrence' | 'nextAt' | 'snoozedUntil' | 'timeZone'
   >,
   plainText: string,
+  includeSpent = false,
 ): ReminderAlarm | null {
   const times: string[] = [];
   if (reminder.nextAt) {
@@ -481,7 +487,7 @@ export function reminderAlarm(
     }
   }
   const snoozedUntil = reminder.snoozedUntil?.getTime() ?? null;
-  if (times.length === 0 && snoozedUntil === null) return null;
+  if (!includeSpent && times.length === 0 && snoozedUntil === null) return null;
   return {
     taskId: reminder.taskId,
     ...reminderText(plainText),

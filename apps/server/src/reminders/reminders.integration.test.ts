@@ -166,6 +166,22 @@ describe.skipIf(!base)('personal task reminders against Postgres', () => {
     expect(await json(path(), 'DELETE')).toEqual({ txid: null });
   });
 
+  it('applies only the personal notification snooze and leaves spent or removed reminders alone', async () => {
+    await json(path(), 'PUT', schedule);
+    const until = Date.now() + 30 * 60_000;
+    const snooze = (deadline = until, as = owner) =>
+      json(`${path()}/snooze`, 'PUT', { until: deadline }, as);
+    expect(await snooze(until, member)).toEqual({ txid: null });
+    expect(await snooze()).toEqual({ txid: expect.any(Number) });
+    expect(await snooze()).toEqual({ txid: null });
+    expect(await snooze(Date.now() - 1000)).toEqual({ txid: null });
+    expect(await snooze(until - 60_000)).toEqual({ txid: null });
+    expect(await row()).toMatchObject({ next_at: startsAt, fire_at: new Date(until) });
+    await json(path(), 'DELETE');
+    expect(await snooze()).toEqual({ txid: null });
+    expect(await row()).toBeUndefined();
+  });
+
   it('preserves first reports and partial settings and reschedules only floating wall times', async () => {
     expect(await json('reminders/settings')).toEqual({
       timeZone: null,

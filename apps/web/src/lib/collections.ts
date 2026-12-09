@@ -38,6 +38,8 @@ import {
   projectIconSchema,
   projectSchema,
   type Reminder,
+  type ReminderAlarm,
+  reminderAlarm,
   reminderSchema,
   type Status,
   type StoredProjectIcon,
@@ -89,7 +91,13 @@ import {
   shapeFetch,
 } from './shapeFetch';
 import { CRITICAL_COLLECTIONS, startupPhases } from './startupPhases';
-import { noteLocalWrite, useSteadyRows } from './steadyRows';
+import {
+  noteLocalWrite,
+  RESET_HOLD_MS,
+  type Steady,
+  steadyRows,
+  useSteadyRows,
+} from './steadyRows';
 import {
   addPendingWrite,
   getPendingWriteIds,
@@ -1187,6 +1195,45 @@ export function useLinkPreviews(workspaceId: string) {
 
 const emptyReminders: Reminder[] = [];
 const noReminders: ReadonlyMap<string, Reminder> = new Map();
+
+/** Publish a hydrated local snapshot, including changes to effective trash or notification titles. */
+export function watchReminderAlarms(listener: (alarms: ReminderAlarm[]) => void) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let recheck: ReturnType<typeof setTimeout> | undefined;
+  let steady: Steady<ReminderAlarm> = { rows: [], emptySince: null };
+  const changed = () => {
+    if (trackLocalRows && !startupPhases.isReady(['reminders', 'tasks', 'projects'])) return;
+    if (timer !== undefined) return;
+    timer = setTimeout(() => {
+      timer = undefined;
+      const alarms = [...remindersCollection.values()].flatMap((reminder) => {
+        const task = tasksCollection.get(reminder.taskId);
+        if (!task || task.deletedAt || projectsCollection.get(task.projectId)?.deletedAt !== null)
+          return [];
+        if (task.parentId && tasksCollection.get(task.parentId)?.deletedAt !== null) return [];
+        // A spent reminder can still be snoozed from its outstanding notification.
+        return reminderAlarm(reminder, task.title, true) ?? [];
+      });
+      // A reconnect that fetches a shape again empties it a moment before its rows return.
+      // Android would drop every timer in between, so keep the last alarms as the board does.
+      steady = steadyRows(steady, alarms, performance.now());
+      clearTimeout(recheck);
+      if (steady.emptySince === null) listener(alarms);
+      else recheck = setTimeout(changed, RESET_HOLD_MS - (performance.now() - steady.emptySince));
+    }, 250);
+  };
+  const stopReady = startupPhases.subscribe(changed);
+  const subscriptions = [remindersCollection, tasksCollection, projectsCollection].map(
+    (collection) => collection.subscribeChanges(changed),
+  );
+  changed();
+  return () => {
+    clearTimeout(timer);
+    clearTimeout(recheck);
+    stopReady();
+    for (const subscription of subscriptions) subscription.unsubscribe();
+  };
+}
 
 /**
  * The user's reminders by task, for board cards. Most tasks have none, and the collection

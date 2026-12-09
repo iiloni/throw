@@ -80,10 +80,31 @@ credentials follow the existing [backup policy](../backups.md).
 
 The server supplies up to sixteen upcoming wall times per active reminder from
 `GET /api/reminders/alarms`, including its fixed zone (or null) and snooze
-instant. The planned Android alarm service can use that response for hourly
-background refresh and schedule local alarms while offline. Native alarm delivery
-comes in the Android slice; until then the Android app's Notifications page says
-that reminders ring in a browser.
+instant. Android schedules the soonest instant for each reminder with AlarmManager.
+Floating wall times follow the phone's zone, including when travelling offline.
+Android rebuilds alarms after boot, app updates and clock or zone changes. It keeps
+the last rung instant and wall time for a day to suppress repeats from stale snapshots.
+On devices without exact-alarm access, Android may deliver an alarm late.
+
+Settings → Notifications enables local alarms on the phone. A persisted hourly network
+job refreshes the list while the app is closed. Android may defer the job to save battery.
+The job waits while the device has unsent edits and discards replies superseded by local changes.
+A notification tap opens its task. Done dismisses that occurrence. Snooze rings again
+locally after the account's chosen delay. The phone retains the deadline until the
+foreground app writes it through the outbox, or the hourly job sends it to
+`PUT /api/reminders/:taskId/snooze` before fetching the schedule. The latter updates
+only an existing personal reminder, and only to a later deadline than a snooze it already
+holds. Older servers can receive the snooze through the foreground outbox. A deadline that
+passes before either sends it has already rung on the phone, so it is dropped unsent.
+A cleared or trashed reminder stays cleared: the next foreground sync also withdraws its
+notification, so a stale Snooze cannot ring it again. While the app is open, a
+notification's Snooze reaches the outbox at once.
+
+The native service rings for the active account. Switching accounts cancels its alarms
+and posted notifications and removes its native bearer token. Unsent snoozes stay scoped
+to the departing account until it returns. Signing out also erases its pending snoozes.
+A 401 ends background refresh for that session. Android's Automatic clock setting
+follows the system's 12- or 24-hour clock.
 
 The web slice syncs `reminders` into a persisted collection and writes set, snooze
 and clear through the outbox, so they work offline; the device computes `nextAt`
