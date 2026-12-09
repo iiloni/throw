@@ -24,6 +24,15 @@ is tried again when a write links it again, at most daily, or from its card's Re
 (`POST /api/link-previews/refresh`, members only). `LINK_PREVIEWS=false` turns fetching off:
 links then show as their address.
 
+**Previewed as they are typed.** A description is saved only when its task closes, so the
+server has not seen a link while it is being written. The open task reads its links from the
+draft instead (`draftLinks`, which waits on an address still being typed at the end of its
+text), and once typing pauses for 600 ms asks the server to queue the ones without a row
+(`POST /api/link-previews`, members only, at most 20). It is a hint, like the webhooks' typing
+heartbeat: the save queues the same links, so a failed request stays silent. The server may
+fetch a link the writer then deletes before saving; the row holds only what the page shows
+anyone, and stays like a link removed from saved text.
+
 **Safe fetching.** Anyone who can write a task can make the server request a URL. Every
 request and redirect goes through the webhooks' address policy (ADR 0015) with no trusted
 hosts: every address a name resolves to must be public, and the socket is handed exactly the

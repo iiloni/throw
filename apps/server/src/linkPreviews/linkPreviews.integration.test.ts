@@ -309,6 +309,24 @@ describe.skipIf(!testPostgres)('link previews against Postgres', { timeout: 30_0
     expect(await statusOf(url)).toBe('pending');
   });
 
+  it('previews a draft’s links on request, for members only, leaving existing previews alone', async () => {
+    const fresh = 'https://draft.example/a';
+    const ready = 'https://draft.example/ready';
+    await sql`INSERT INTO link_previews (workspace_id, url, status, fetched_at)
+      VALUES (${workspaceId}, ${ready}, 'ready', now())`;
+    const body = { workspaceId, urls: [`${fresh}#top`, ready, 'mailto:a@b.c'] };
+    expect((await request('link-previews', 'POST', body, stranger)).status).toBe(404);
+    expect((await request('link-previews', 'POST', body, null)).status).toBe(401);
+    expect(await statusOf(fresh)).toBeUndefined();
+    const requested = await ok(await request('link-previews', 'POST', body));
+    expect(requested.queued).toEqual([fresh]);
+    expect(await statusOf(fresh)).toBe('pending');
+    expect(await statusOf(ready)).toBe('ready');
+    expect(
+      (await request('link-previews', 'POST', { workspaceId, urls: Array(21).fill(fresh) })).status,
+    ).toBe(400);
+  });
+
   it('queues nothing while link previews are off', async () => {
     const { env } = await import('../env');
     env.LINK_PREVIEWS = false;
@@ -317,6 +335,10 @@ describe.skipIf(!testPostgres)('link previews against Postgres', { timeout: 30_0
       expect(await statusOf('https://off.example/')).toBeUndefined();
       expect(
         (await request('link-previews/refresh', 'POST', { workspaceId, url: 'https://x.example/' }))
+          .status,
+      ).toBe(503);
+      expect(
+        (await request('link-previews', 'POST', { workspaceId, urls: ['https://x.example/'] }))
           .status,
       ).toBe(503);
     } finally {

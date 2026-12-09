@@ -1,5 +1,10 @@
 import { zValidator } from '@hono/zod-validator';
-import { linkAssetHashSchema, normalizeUrl, refreshLinkPreviewSchema } from '@throw/shared';
+import {
+  linkAssetHashSchema,
+  normalizeUrl,
+  refreshLinkPreviewSchema,
+  requestLinkPreviewsSchema,
+} from '@throw/shared';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
@@ -9,8 +14,8 @@ import { linkPreviewAssets, linkPreviews } from '../db/schema';
 import { env } from '../env';
 import { requireUser } from '../lib/requireUser';
 import { currentTxid } from '../lib/txid';
-import { memberWorkspaces } from '../lib/workspaces';
-import { LINK_PREVIEW_CHANNEL } from '../linkPreviews';
+import { isMember, memberWorkspaces } from '../lib/workspaces';
+import { LINK_PREVIEW_CHANNEL, trackUrls } from '../linkPreviews';
 
 /**
  * Thumbnails and icons are public web content named by the SHA-256 of their bytes, so `<img>`
@@ -40,6 +45,18 @@ export const linkPreviewAssetRoutes = new Hono<AppEnv>().get(
 
 export const linkPreviewRoutes = new Hono<AppEnv>()
   .use(requireUser)
+  // Previews the links of a description still being typed, which is saved only on close, so its
+  // cards fill in while it is open. A hint: the save queues the same links anyway.
+  .post('/', zValidator('json', requestLinkPreviewsSchema), async (c) => {
+    if (!env.LINK_PREVIEWS) return c.json({ error: 'Link previews are turned off' }, 503);
+    const userId = c.get('user')!.id;
+    const { workspaceId, urls } = c.req.valid('json');
+    const normalized = urls.map(normalizeUrl).filter((url) => url !== null);
+    if (!(await isMember(db, userId, workspaceId)))
+      return c.json({ error: 'Workspace not found' }, 404);
+    const queued = await db.transaction((tx) => trackUrls(tx, workspaceId, normalized));
+    return c.json({ queued });
+  })
   // Fetches a workspace's preview of a link again, as when the page changed or failed to load.
   .post('/refresh', zValidator('json', refreshLinkPreviewSchema), async (c) => {
     if (!env.LINK_PREVIEWS) return c.json({ error: 'Link previews are turned off' }, 503);

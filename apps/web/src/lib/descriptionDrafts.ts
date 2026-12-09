@@ -1,5 +1,5 @@
 import { type Description, descriptionSchema } from '@throw/shared';
-import { useSyncExternalStore } from 'react';
+import { useMemo, useSyncExternalStore } from 'react';
 import { z } from 'zod';
 import { getSignedInUser } from './auth';
 import { getServerUrl } from './serverUrl';
@@ -25,13 +25,17 @@ export function clearDescriptionDrafts(userId?: string) {
   for (const listener of listeners) listener();
 }
 
-export function readDescriptionDraft(taskId: string): DescriptionDraft | null {
+function parseDraft(raw: string | null): DescriptionDraft | null {
   try {
-    const parsed = draftSchema.safeParse(JSON.parse(localStorage.getItem(key(taskId)) ?? 'null'));
+    const parsed = draftSchema.safeParse(JSON.parse(raw ?? 'null'));
     return parsed.success ? parsed.data : null;
   } catch {
     return null;
   }
+}
+
+export function readDescriptionDraft(taskId: string): DescriptionDraft | null {
+  return parseDraft(localStorage.getItem(key(taskId)));
 }
 
 /** Drafts survive closing the pane, reloads and refused offline writes. */
@@ -48,6 +52,12 @@ function subscribe(listener: () => void) {
     listeners.delete(listener);
     window.removeEventListener('storage', listener);
   };
+}
+
+/** The stored draft's document, the same object until the draft changes. */
+export function useDescriptionDraftDocument(taskId: string) {
+  const raw = useSyncExternalStore(subscribe, () => localStorage.getItem(key(taskId)));
+  return useMemo(() => parseDraft(raw)?.document, [raw]);
 }
 
 export function useDescriptionDraft(taskId: string) {

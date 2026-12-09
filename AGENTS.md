@@ -149,7 +149,8 @@ The web links in a task's description and comments preview after its GitHub link
 synced `link-previews` rows (a background collection) and leaves out pull requests and issues the
 task already links, and `components/LinkPreviewCard` draws them on the site's hue
 (`[data-link-tint]`). The server's `linkPreviews` worker fills rows that task and comment writes
-queue (`trackLinks`), fetching through the webhooks' address policy, and serves the resized
+queue (`trackLinks`), or that an open description's draft requests as it is typed
+(`useRequestMissingPreviews`, `POST /api/link-previews`), fetching through the webhooks' address policy, and serves the resized
 images from `/api/link-previews/assets/:hash` without a session. `LINK_PREVIEWS=false` stops
 fetching; sharp is the image's one native dependency (see the Dockerfile's deploy).
 Board cards show a pull request mark from `TaskPullRequestsContext` (`Board/githubLinks.ts`),

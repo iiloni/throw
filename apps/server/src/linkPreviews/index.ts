@@ -113,22 +113,31 @@ const RETRY_FAILED_AFTER = sql`now() - interval '1 day'`;
  * worker. Failed previews linked again are retried, at most daily. Does nothing while
  * `LINK_PREVIEWS` is off.
  */
-export async function trackLinks(
+export function trackLinks(
   tx: Transaction,
   workspaceId: string,
   documents: readonly (readonly unknown[] | null | undefined)[],
 ): Promise<string[]> {
-  if (!env.LINK_PREVIEWS) return [];
-  const urls = [
-    ...new Set(
-      documents.flatMap((document) =>
-        extractLinks(document)
-          .slice(0, MAX_TASK_LINKS)
-          .map((link) => link.url),
-      ),
+  return trackUrls(
+    tx,
+    workspaceId,
+    documents.flatMap((document) =>
+      extractLinks(document)
+        .slice(0, MAX_TASK_LINKS)
+        .map((link) => link.url),
     ),
-    // In one order, so concurrent writes linking the same pages wait rather than deadlock.
-  ].sort();
+  );
+}
+
+/** `trackLinks` for normalized URLs, as a description still being typed names them. */
+export async function trackUrls(
+  tx: Transaction,
+  workspaceId: string,
+  links: readonly string[],
+): Promise<string[]> {
+  if (!env.LINK_PREVIEWS) return [];
+  // In one order, so concurrent writes linking the same pages wait rather than deadlock.
+  const urls = [...new Set(links)].sort();
   if (urls.length === 0) return [];
   const added = await tx
     .insert(linkPreviews)

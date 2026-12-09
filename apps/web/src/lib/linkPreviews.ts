@@ -6,11 +6,12 @@ import {
   type TaskLink,
   taskLinks,
 } from '@throw/shared';
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { toast } from 'sonner';
 import { api } from './api';
 import { useLinkPreviews, useTaskComments } from './collections';
-import { CompatibilityError } from './compatibility';
+import { CompatibilityError, useLinkPreviewsSupport } from './compatibility';
+import { useDescriptionDraftDocument } from './descriptionDrafts';
 import { getServerUrl } from './serverUrl';
 
 /**
@@ -64,33 +65,69 @@ const byCreation = (a: Comment, b: Comment) =>
   (a.createdAt ?? '\uffff').localeCompare(b.createdAt ?? '\uffff') || a.id.localeCompare(b.id);
 
 /**
- * A task's previewed links, its description's first and then its comments', without those its
- * GitHub links already show, each with its workspace's preview.
+ * A task's previewed links, its description's (or the draft's, while one is being written)
+ * first and then its comments', without those its GitHub links already show, each with its
+ * workspace's preview.
  */
 export function resolveTaskLinks(
   description: Task['description'],
   comments: readonly Comment[],
   previews: ReadonlyMap<string, LinkPreview>,
   github: readonly Pick<TaskGithubLink, 'repo' | 'number'>[] = [],
+  draft?: Task['description'],
 ): ResolvedLink[] {
   const bodies = [...comments].sort(byCreation).map((comment) => comment.body);
-  return withoutGithubLinks(taskLinks(description, bodies), github).map((link) => ({
+  return withoutGithubLinks(taskLinks(description, bodies, { draft }), github).map((link) => ({
     ...link,
     preview: previews.get(link.url),
   }));
 }
 
-/** `resolveTaskLinks` for an open task, kept up to date as its text and previews sync. */
+/** The pause in typing after which a draft's new links are sent for previews. */
+export const PREVIEW_REQUEST_DELAY_MS = 600;
+// Asked for in this page's life, by `linkPreviewKey`; a failed request is forgotten.
+const requested = new Set<string>();
+
+/**
+ * A description is saved only when its task closes, so the server has not seen the links being
+ * written into it. Once typing pauses, this asks it to preview the ones without a preview, and
+ * their cards fill in over sync while the task is open. A hint, like the typing heartbeat: the
+ * save queues the same links, so a failed request (offline, an older server) stays silent.
+ */
+export function useRequestMissingPreviews(workspaceId: string, links: readonly ResolvedLink[]) {
+  const supported = useLinkPreviewsSupport();
+  const missing = links
+    .filter((link) => !link.preview)
+    .map((link) => link.url)
+    .join('\n');
+  useEffect(() => {
+    if (!supported || !missing) return;
+    const timer = setTimeout(() => {
+      const keys = (url: string) => `${workspaceId} ${url}`;
+      const urls = missing.split('\n').filter((url) => !requested.has(keys(url)));
+      if (urls.length === 0) return;
+      for (const url of urls) requested.add(keys(url));
+      api.requestLinkPreviews({ workspaceId, urls }).catch(() => {
+        for (const url of urls) requested.delete(keys(url));
+      });
+    }, PREVIEW_REQUEST_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [supported, workspaceId, missing]);
+}
+
+/** `resolveTaskLinks` for an open task, kept up to date as its text, draft and previews change. */
 export function useTaskLinkPreviews(
   task: Pick<Task, 'id' | 'workspaceId' | 'description'>,
   github: readonly Pick<TaskGithubLink, 'repo' | 'number'>[],
 ) {
   const { comments, isLoading } = useTaskComments(task.id);
   const previews = useLinkPreviews(task.workspaceId);
+  const draft = useDescriptionDraftDocument(task.id);
   const links = useMemo(
-    () => resolveTaskLinks(task.description, comments, previews, github),
-    [task.description, comments, previews, github],
+    () => resolveTaskLinks(task.description, comments, previews, github, draft),
+    [task.description, comments, previews, github, draft],
   );
+  useRequestMissingPreviews(task.workspaceId, links);
   return { links, isLoading };
 }
 

@@ -45,7 +45,7 @@ async function previewRow(page: Page, headers: Record<string, string>, url: stri
   return rows.find((row) => row.url === url);
 }
 
-test('a web link in a task’s text previews in its side column or Links tab, and refreshes', async ({
+test('a web link in a task’s text previews in its side column or Links tab, refreshes, and previews as it is typed', async ({
   page,
   isMobile,
 }) => {
@@ -144,6 +144,23 @@ test('a web link in a task’s text previews in its side column or Links tab, an
     await expect(links.getByRole('article', { name: 'Field notes, take 2' })).toBeVisible({
       timeout: 20_000,
     });
+
+    // A link typed into the description previews while the task is still open, though the
+    // description is saved only when it closes.
+    const draftLink = pages.url('/article?draft');
+    const editor = pane
+      .getByRole('region', { name: 'Description', exact: true })
+      .locator('[contenteditable="true"]');
+    await editor.click();
+    await page.keyboard.press('ControlOrMeta+End');
+    await page.keyboard.type(` and ${draftLink} too`);
+    await expect(links.getByRole('article', { name: 'Field notes, take 3' })).toBeVisible({
+      timeout: 20_000,
+    });
+    const saved = await shapeRows(page.request, 'tasks', board.headers);
+    expect(JSON.stringify(saved.find((row) => row.id === taskId)?.description)).not.toContain(
+      '?draft',
+    );
   } finally {
     await pages.close();
   }

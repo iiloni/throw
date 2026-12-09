@@ -581,6 +581,10 @@ ADR 0020): one row per workspace and normalized URL (`link_previews`, synced as
   edit (from a device or MCP) adds a `pending` row for each new link in its text, at most 20
   per document, in its own transaction. A `failed` row linked again more than a day after its
   fetch goes back to `pending`. Nothing is queued while `LINK_PREVIEWS=false`.
+- **A draft asks for them.** `POST /api/link-previews` with `workspaceId` and up to 20 `urls`
+  queues a member's links as a write would, before the description holding them is saved, and
+  answers `{ queued }` with the URLs it added or retried; 404 for a workspace the user is not
+  in, 503 while fetching is off.
 - **Refresh** (`POST /api/link-previews/refresh` with `workspaceId` and `url`, online only)
   sets a member's row back to `pending` and answers `{ txid }`; 404 for a row the user cannot
   reach or that does not exist, 503 while fetching is off.

@@ -1,22 +1,40 @@
 import type { Comment, LinkPreview } from '@throw/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const fake = vi.hoisted(() => ({ refresh: vi.fn(), toast: vi.fn() }));
+const fake = vi.hoisted(() => ({
+  refresh: vi.fn(),
+  request: vi.fn(),
+  toast: vi.fn(),
+  supported: true,
+}));
 vi.mock('sonner', () => ({ toast: fake.toast }));
-vi.mock('./api', () => ({ api: { refreshLinkPreview: fake.refresh } }));
+vi.mock('./api', () => ({
+  api: { refreshLinkPreview: fake.refresh, requestLinkPreviews: fake.request },
+}));
 vi.mock('./collections', () => ({ useLinkPreviews: vi.fn(), useTaskComments: vi.fn() }));
 
+vi.mock('./compatibility', async (original) => ({
+  ...(await original<typeof import('./compatibility')>()),
+  useLinkPreviewsSupport: () => fake.supported,
+}));
+
+const { renderHook } = await import('@testing-library/react');
 const { CompatibilityError } = await import('./compatibility');
 const {
   assetUrl,
   githubItemKey,
   linkTitle,
+  PREVIEW_REQUEST_DELAY_MS,
   refreshLinkPreview,
   resolveTaskLinks,
+  useRequestMissingPreviews,
   withoutGithubLinks,
 } = await import('./linkPreviews');
 
 afterEach(() => {
+  vi.useRealTimers();
+  fake.supported = true;
+  fake.request.mockReset();
   fake.refresh.mockReset();
   fake.toast.mockReset();
 });
@@ -107,6 +125,68 @@ describe('resolveTaskLinks', () => {
     ]);
     expect(links[0]?.preview).toBeUndefined();
     expect(links[1]?.preview?.title).toBe('B');
+  });
+});
+
+describe('resolveTaskLinks with a draft', () => {
+  it('reads the draft in place of the saved description', () => {
+    const links = resolveTaskLinks(
+      doc('saved https://saved.example/ ok'),
+      [],
+      new Map(),
+      [],
+      doc('draft https://draft.example/ and typing https://drafting.exam'),
+    );
+    expect(links.map((link) => link.url)).toEqual(['https://draft.example/']);
+  });
+});
+
+describe('useRequestMissingPreviews', () => {
+  const resolved = (url: string, value?: LinkPreview) => ({ url, href: url, preview: value });
+
+  it('asks once typing pauses, for links without a preview, once each', async () => {
+    vi.useFakeTimers();
+    fake.request.mockResolvedValue({ queued: [] });
+    const { rerender } = renderHook(({ links }) => useRequestMissingPreviews('w1', links), {
+      initialProps: {
+        links: [resolved('https://a.example/'), resolved('https://b.example/', preview('b'))],
+      },
+    });
+    // Another change before the pause ends starts the wait again.
+    rerender({ links: [resolved('https://a.example/'), resolved('https://c.example/')] });
+    vi.advanceTimersByTime(PREVIEW_REQUEST_DELAY_MS - 1);
+    expect(fake.request).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(fake.request).toHaveBeenCalledExactlyOnceWith({
+      workspaceId: 'w1',
+      urls: ['https://a.example/', 'https://c.example/'],
+    });
+    rerender({ links: [resolved('https://c.example/'), resolved('https://a.example/')] });
+    vi.advanceTimersByTime(PREVIEW_REQUEST_DELAY_MS);
+    expect(fake.request).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks again after a request fails, and never on an older server', async () => {
+    vi.useFakeTimers();
+    fake.request.mockRejectedValueOnce(new Error('offline'));
+    const { rerender } = renderHook(({ links }) => useRequestMissingPreviews('w2', links), {
+      initialProps: { links: [resolved('https://d.example/')] },
+    });
+    await vi.advanceTimersByTimeAsync(PREVIEW_REQUEST_DELAY_MS);
+    expect(fake.request).toHaveBeenCalledTimes(1);
+    fake.request.mockResolvedValue({ queued: [] });
+    rerender({ links: [resolved('https://d.example/'), resolved('https://e.example/')] });
+    await vi.advanceTimersByTimeAsync(PREVIEW_REQUEST_DELAY_MS);
+    expect(fake.request).toHaveBeenLastCalledWith({
+      workspaceId: 'w2',
+      urls: ['https://d.example/', 'https://e.example/'],
+    });
+
+    fake.supported = false;
+    fake.request.mockClear();
+    renderHook(() => useRequestMissingPreviews('w3', [resolved('https://f.example/')]));
+    await vi.advanceTimersByTimeAsync(PREVIEW_REQUEST_DELAY_MS);
+    expect(fake.request).not.toHaveBeenCalled();
   });
 });
 

@@ -90,9 +90,16 @@ export function extractTextLinks(text: string): TaskLink[] {
   return collect(found.sort((a, b) => a.index - b.index).map((entry) => entry.href));
 }
 
-function visitInline(content: unknown, onHref: (href: string) => void) {
+/** `unfinished`: a bare address that ends its text, which may still be being typed. */
+type OnHref = (href: string, unfinished?: boolean) => void;
+
+function visitText(text: string, onHref: OnHref) {
+  for (const { index, url } of findBareUrls(text)) onHref(url, index + url.length === text.length);
+}
+
+function visitInline(content: unknown, onHref: OnHref) {
   if (typeof content === 'string') {
-    for (const { url } of findBareUrls(content)) onHref(url);
+    visitText(content, onHref);
     return;
   }
   if (Array.isArray(content)) {
@@ -105,7 +112,7 @@ function visitInline(content: unknown, onHref: (href: string) => void) {
     return;
   }
   if (typeof content.text === 'string') {
-    for (const { url } of findBareUrls(content.text)) onHref(url);
+    visitText(content.text, onHref);
     return;
   }
   // Table blocks hold rows of cells, each cell being inline content.
@@ -121,7 +128,7 @@ function visitInline(content: unknown, onHref: (href: string) => void) {
   visitInline(content.content, onHref);
 }
 
-function visitBlocks(blocks: readonly unknown[], onHref: (href: string) => void) {
+function visitBlocks(blocks: readonly unknown[], onHref: OnHref) {
   for (const block of blocks) {
     if (!isObject(block)) continue;
     visitInline(block.content, onHref);
@@ -134,24 +141,48 @@ function visitBlocks(blocks: readonly unknown[], onHref: (href: string) => void)
  * order, each once: link marks and bare addresses in text. Mentions are `throw-mention:`
  * links and are left out.
  */
-export function extractLinks(blocks: readonly unknown[] | null | undefined): TaskLink[] {
+export function extractLinks(
+  blocks: readonly unknown[] | null | undefined,
+  { unfinished = true }: { unfinished?: boolean } = {},
+): TaskLink[] {
   if (!blocks) return [];
   const hrefs: string[] = [];
-  visitBlocks(blocks, (href) => hrefs.push(href));
+  visitBlocks(blocks, (href, open) => {
+    if (unfinished || !open) hrefs.push(href);
+  });
   return collect(hrefs);
 }
 
 /**
- * A task's previewed links: its description's, then its comments' in the order given, each
- * once and at most `MAX_TASK_LINKS`.
+ * The links of a description being edited, before it is saved: its link marks and finished
+ * addresses, and an address that ends its text only if the saved description has it too. One
+ * still being typed (`https://exam`) gets no card and no fetch until the editor links it.
+ */
+export function draftLinks(
+  draft: readonly unknown[] | null | undefined,
+  saved: readonly unknown[] | null | undefined,
+): TaskLink[] {
+  const finished = new Set(extractLinks(draft, { unfinished: false }).map((link) => link.url));
+  const kept = new Set(extractLinks(saved).map((link) => link.url));
+  return extractLinks(draft).filter((link) => finished.has(link.url) || kept.has(link.url));
+}
+
+/**
+ * A task's previewed links: its description's (or, while one is open, its draft's), then its
+ * comments' in the order given, each once and at most `MAX_TASK_LINKS`.
  */
 export function taskLinks(
   description: readonly unknown[] | null | undefined,
   commentBodies: readonly (readonly unknown[] | null | undefined)[] = [],
+  { draft }: { draft?: readonly unknown[] | null } = {},
 ): TaskLink[] {
   const links = new Map<string, TaskLink>();
-  for (const document of [description, ...commentBodies]) {
-    for (const link of extractLinks(document)) {
+  const found = [
+    draft === undefined ? extractLinks(description) : draftLinks(draft, description),
+    ...commentBodies.map((body) => extractLinks(body)),
+  ];
+  for (const document of found) {
+    for (const link of document) {
       if (links.size >= MAX_TASK_LINKS) return [...links.values()];
       if (!links.has(link.url)) links.set(link.url, link);
     }
@@ -206,3 +237,13 @@ export const refreshLinkPreviewSchema = z.object({
   url: z.string().min(1).max(MAX_LINK_URL_LENGTH),
 });
 export type RefreshLinkPreview = z.infer<typeof refreshLinkPreviewSchema>;
+
+/**
+ * `POST /api/link-previews`: preview a workspace's links before the text holding them is saved,
+ * as a description is only on close. Links that already have a preview are left alone.
+ */
+export const requestLinkPreviewsSchema = z.object({
+  workspaceId: z.uuid(),
+  urls: z.array(z.string().min(1).max(MAX_LINK_URL_LENGTH)).min(1).max(MAX_TASK_LINKS),
+});
+export type RequestLinkPreviews = z.infer<typeof requestLinkPreviewsSchema>;

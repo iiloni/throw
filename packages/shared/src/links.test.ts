@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  draftLinks,
   extractLinks,
   extractTextLinks,
   findBareUrls,
@@ -8,6 +9,7 @@ import {
   MAX_TASK_LINKS,
   normalizeUrl,
   refreshLinkPreviewSchema,
+  requestLinkPreviewsSchema,
   taskLinks,
 } from './links';
 
@@ -128,6 +130,33 @@ describe('taskLinks', () => {
   });
 });
 
+describe('draftLinks', () => {
+  it('leaves out an address that may still be being typed, unless it was saved', () => {
+    const saved = [paragraph(text('Old https://kept.example/end'))];
+    const draft = [
+      paragraph(text('Old https://kept.example/end')),
+      paragraph(text('Done https://done.example/ and '), link('https://marked.example/')),
+      paragraph(text('Typing https://exam.ple')),
+    ];
+    expect(draftLinks(draft, saved).map((l) => l.url)).toEqual([
+      'https://kept.example/end',
+      'https://done.example/',
+      'https://marked.example/',
+    ]);
+    expect(extractLinks(draft).map((l) => l.url)).toContain('https://exam.ple/');
+  });
+
+  it('stand in for the description in a task’s links', () => {
+    const saved = [paragraph(link('https://gone.example/'))];
+    const draft = [paragraph(link('https://new.example/'))];
+    const comments = [[paragraph(text('see https://comment.example/'))]];
+    expect(taskLinks(saved, comments, { draft }).map((l) => l.url)).toEqual([
+      'https://new.example/',
+      'https://comment.example/',
+    ]);
+  });
+});
+
 describe('linkDomain', () => {
   it('drops www', () => {
     expect(linkDomain('https://www.example.com/a')).toBe('example.com');
@@ -156,5 +185,8 @@ describe('schemas', () => {
     expect(
       refreshLinkPreviewSchema.safeParse({ workspaceId: row.workspaceId, url: row.url }).success,
     ).toBe(true);
+    expect(
+      requestLinkPreviewsSchema.safeParse({ workspaceId: row.workspaceId, urls: [] }).success,
+    ).toBe(false);
   });
 });
