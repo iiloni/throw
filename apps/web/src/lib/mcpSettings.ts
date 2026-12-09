@@ -34,7 +34,17 @@ export function useMcpSettings() {
     setState({ status: 'loading' });
   }
 
+  // A token can start an agent (THR-201), so the list of them is read again behind it.
+  function refreshAgents() {
+    void api.mcpTokens().then(
+      (inventory) =>
+        setState((latest) => (latest.status === 'ready' ? { ...latest, inventory } : latest)),
+      () => undefined,
+    );
+  }
+
   function added(token: McpToken) {
+    if (token.agentId) refreshAgents();
     setState((current) =>
       current.status === 'ready'
         ? {

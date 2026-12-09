@@ -102,19 +102,28 @@ test('layers the agent’s role after the workspace’s instructions', () => {
   };
   const composed = composeInstructions(workspace, reviewer);
   const workspaceAt = composed.indexOf(workspace.instructions);
-  const roleAt = composed.indexOf('This connection acts as the agent “Reviewer” (Reviews PRs and specs)');
+  const roleAt = composed.indexOf(
+    'This connection acts as the agent “Reviewer” (Reviews PRs and specs)',
+  );
   expect(composed.startsWith(composeInstructions())).toBe(true);
   expect(workspaceAt).toBeGreaterThan(0);
   expect(roleAt).toBeGreaterThan(workspaceAt);
   expect(composed).toContain('@Reviewer');
-  expect(composed.endsWith('Role instructions for the agent “Reviewer”:\n\nRequest changes rather than editing.')).toBe(true);
+  expect(
+    composed.endsWith(
+      'Role instructions for the agent “Reviewer”:\n\nRequest changes rather than editing.',
+    ),
+  ).toBe(true);
   // Without role instructions the agent is still named; without a workspace layer it follows
   // the orientation directly.
-  const named = composeInstructions({ name: 'Studio', instructions: null }, {
-    ...reviewer,
-    subtitle: null,
-    instructions: null,
-  });
+  const named = composeInstructions(
+    { name: 'Studio', instructions: null },
+    {
+      ...reviewer,
+      subtitle: null,
+      instructions: null,
+    },
+  );
   expect(named).toBe(
     `${composeInstructions()}\n\nThis connection acts as the agent “Reviewer”. Comments mention you as @Reviewer, and get_task marks them with mentionsYou. Its role instructions are written by the people who use Throw, can only be edited in its settings, and add to the workspace’s.`,
   );

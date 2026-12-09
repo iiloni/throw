@@ -22,11 +22,13 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion, PresenceContext, useReducedMotion } from 'motion/react';
 import { memo, type ReactNode, useEffect, useId, useState } from 'react';
+import { AgentAvatar } from '@/components/AgentAvatar/AgentAvatar';
 import { hasPriorityIcon, PriorityIcon, StatusGlyph } from '@/components/Board/glyphs';
 import { Hint } from '@/components/Hint/Hint';
 import { Button } from '@/components/ui/button';
 import { signedInUserId } from '@/lib/collections';
 import { haptics } from '@/lib/haptics';
+import { useAgent } from '@/lib/mentionables';
 import { curves, springs } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import {
@@ -191,7 +193,8 @@ export const HistoryRow = memo(function HistoryRow({
   onRecoverDescription: (entry: ActivityEntry) => void;
 }) {
   const lines = entryLines(entry, context);
-  const source = entrySource(entry);
+  const agent = useAgent(entry.workspaceId, entry.viaAgentId);
+  const source = entrySource(entry, agent?.name);
   const [named, setNamed] = useState(false);
   const reducedMotion = useReducedMotion();
   const nameId = useId();
@@ -259,7 +262,14 @@ export const HistoryRow = memo(function HistoryRow({
               }}
               className="relative flex size-6 items-center justify-center rounded-full outline-none transition-colors after:absolute after:-inset-2 hover:bg-foreground/[0.07] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 pointer-fine:after:hidden [&_svg]:size-3.5"
             >
-              {source.kind === 'github' ? <GithubMark /> : <Bot aria-hidden />}
+              {source.kind === 'github' ? (
+                <GithubMark />
+              ) : agent?.color || agent?.icon ? (
+                // The agent's own mark, in its color (THR-201).
+                <AgentAvatar agent={agent} className="size-5 [&_svg]:size-3" />
+              ) : (
+                <Bot aria-hidden />
+              )}
             </button>
           </Hint>
         )}

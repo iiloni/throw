@@ -33,6 +33,8 @@ vi.mock('@/lib/mentionables', async () => {
   const { useMemo } = await import('react');
   return {
     useMentionNames: () => useMemo(() => mentionNames(fake.mentionables), []),
+    useAgent: (_workspaceId: string, agentId: string | null | undefined) =>
+      fake.mentionables.find((item) => item.kind === 'agent' && item.id === agentId) ?? null,
   };
 });
 vi.mock('@/lib/haptics', () => ({
@@ -103,6 +105,24 @@ it('names the author, the token an agent used and how long ago it synced', () =>
   // Only the author edits or deletes.
   const other = screen.getByRole('article', { name: 'Another member commented' });
   expect(within(other).queryAllByRole('button')).toHaveLength(0);
+});
+
+it('names an agent’s comment by its agent, in its color, with the token it came through', () => {
+  const agentId = '018f0000-0000-7000-8000-0000000000aa';
+  fake.mentionables = [
+    { kind: 'agent', id: agentId, name: 'Reviewer', connected: true, color: 'violet', icon: null },
+  ];
+  render(
+    <CommentList
+      loading={false}
+      comments={list([comment({ viaTokenName: 'T3 Code laptop', viaAgentId: agentId })])}
+    />,
+  );
+  const own = screen.getByRole('article', { name: 'You commented' });
+  const pill = within(own).getByText('Reviewer');
+  expect(pill.closest('[data-color]')).toHaveAttribute('data-color', 'violet');
+  expect(own).toHaveTextContent('via T3 Code laptop');
+  fake.mentionables = [];
 });
 
 it('marks a comment the server has not dated yet', () => {

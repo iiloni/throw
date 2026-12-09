@@ -1,7 +1,7 @@
 import type { AgentChoice } from '@throw/shared';
 import { and, asc, eq, inArray, like, sql } from 'drizzle-orm';
-import { uuidv7 } from 'uuidv7';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
+import { uuidv7 } from 'uuidv7';
 import type { Db, Transaction } from '../db/client';
 import { agents, commentActivity, comments, mcpTokens, taskActivity } from '../db/schema';
 import { memberWorkspaces } from './workspaces';

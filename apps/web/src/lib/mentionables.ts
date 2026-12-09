@@ -42,9 +42,13 @@ function subscribe(listener: () => void) {
   return () => listeners.delete(listener);
 }
 
-/** Asks the server for the workspace's participants, at most once a minute. */
-export function refreshMentionables(workspaceId: string) {
-  if (Date.now() - (fetchedAt.get(workspaceId) ?? 0) < FRESH_MS) return fetching.get(workspaceId);
+/**
+ * Asks the server for the workspace's participants, at most once a minute unless `force`d,
+ * as Settings does after changing an agent.
+ */
+export function refreshMentionables(workspaceId: string, force = false) {
+  if (!force && Date.now() - (fetchedAt.get(workspaceId) ?? 0) < FRESH_MS)
+    return fetching.get(workspaceId);
   const running = fetching.get(workspaceId);
   if (running) return running;
   const request = api
@@ -80,6 +84,30 @@ export function useMentionables(workspaceId: string | null): readonly Mentionabl
 }
 
 const NONE: readonly Mentionable[] = [];
+
+/**
+ * An agent as this device last heard of it, from any workspace's list: its name, role line
+ * and look, for drawing its mentions and the comments and changes it made (THR-201).
+ */
+export function agentLook(agentId: string | null | undefined): Mentionable | null {
+  if (!agentId) return null;
+  for (const list of lists.values())
+    for (const mentionable of list ?? [])
+      if (mentionable.kind === 'agent' && mentionable.id === agentId) return mentionable;
+  return null;
+}
+
+/**
+ * The agent a comment or change was made as, in its workspace, or null before the device has
+ * heard of it (or for one made in the app). Refreshes the workspace's list like the editor.
+ */
+export function useAgent(workspaceId: string, agentId: string | null | undefined) {
+  const list = useMentionables(agentId ? workspaceId : null);
+  return useMemo(
+    () => (agentId && list.find((item) => item.kind === 'agent' && item.id === agentId)) || null,
+    [list, agentId],
+  );
+}
 
 /** The names the workspace's participants have now, for showing mentions (`withMentionNames`). */
 export function useMentionNames(workspaceId: string | null): MentionNames {

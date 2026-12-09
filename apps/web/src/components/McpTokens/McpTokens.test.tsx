@@ -3,7 +3,7 @@ import type { McpToken, McpTokensResponse } from '@throw/shared';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { McpSettingsContext } from '@/lib/mcpSettings';
 
-const api = vi.hoisted(() => ({ renameMcpToken: vi.fn() }));
+const api = vi.hoisted(() => ({ renameMcpToken: vi.fn(), createMcpToken: vi.fn() }));
 vi.mock('@/lib/media', () => ({ useDesktop: () => true }));
 vi.mock('@/lib/api', () => ({
   api,
@@ -57,6 +57,7 @@ async function openRename() {
 
 beforeEach(() => {
   api.renameMcpToken.mockReset();
+  api.createMcpToken.mockReset();
   for (const handler of Object.values(handlers)) handler.mockReset();
 });
 
@@ -146,4 +147,59 @@ test('keeps the form open to try again after a failure, and drops a revoked toke
   expect(handlers.removed).toHaveBeenCalledWith(token.id);
   expect(field).toBeDisabled();
   expect(within(dialog).getByRole('button', { name: 'Rename token' })).toBeDisabled();
+});
+
+const agent = (id: string, name: string, paused = false) => ({
+  id,
+  workspaceId,
+  name,
+  subtitle: null,
+  color: null,
+  icon: null,
+  paused,
+});
+
+test('names the agent each token acts as, where the server names agents apart', () => {
+  show({
+    tokens: [{ ...token, agentId: '0199a0a0-0000-7000-8000-0000000000a1' }],
+    agents: [agent('0199a0a0-0000-7000-8000-0000000000a1', 'Reviewer')],
+  });
+  expect(screen.getByText('Studio · as Reviewer')).toBeInTheDocument();
+});
+
+test('creates a token for a chosen agent, or a new one named like the token', async () => {
+  const reviewer = agent('0199a0a0-0000-7000-8000-0000000000a1', 'Reviewer');
+  api.createMcpToken.mockResolvedValue({ token: 'throw_mcp_secret', metadata: token });
+  show({ agents: [reviewer] });
+  fireEvent.click(screen.getByRole('button', { name: 'Create token' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Create MCP token' });
+  fireEvent.change(within(dialog).getByLabelText(/Token name/), {
+    target: { value: 'T3 Code laptop' },
+  });
+  // A new agent by default, named like the token.
+  expect(
+    within(dialog).getByText('Comments and mentions will name it “T3 Code laptop”.'),
+  ).toBeInTheDocument();
+  fireEvent.change(within(dialog).getByLabelText('Agent'), { target: { value: reviewer.id } });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Create token' }));
+  await waitFor(() =>
+    expect(api.createMcpToken).toHaveBeenCalledWith({
+      workspaceId,
+      name: 'T3 Code laptop',
+      agent: { id: reviewer.id },
+    }),
+  );
+});
+
+test('sends no agent to a server that does not name them apart', async () => {
+  api.createMcpToken.mockResolvedValue({ token: 'throw_mcp_secret', metadata: token });
+  show();
+  fireEvent.click(screen.getByRole('button', { name: 'Create token' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Create MCP token' });
+  expect(within(dialog).queryByLabelText('Agent')).toBeNull();
+  fireEvent.change(within(dialog).getByLabelText(/Token name/), { target: { value: 'Laptop' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Create token' }));
+  await waitFor(() =>
+    expect(api.createMcpToken).toHaveBeenCalledWith({ workspaceId, name: 'Laptop' }),
+  );
 });

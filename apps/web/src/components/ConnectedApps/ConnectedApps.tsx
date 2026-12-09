@@ -19,6 +19,7 @@ export function ConnectedApps() {
   const [state, setState] = useState<State>({ status: 'loading' });
   const [revoking, setRevoking] = useState<OauthGrant | null>(null);
   const workspaceName = useWorkspaceName();
+  const agentName = useAgentName();
 
   useEffect(() => {
     if (state.status !== 'loading') return;
@@ -63,7 +64,13 @@ export function ConnectedApps() {
                 key={grant.id}
                 icon={AppWindow}
                 label={<span className="break-words">{grant.name}</span>}
-                description={<GrantDetails grant={grant} workspace={workspaceName(grant)} />}
+                description={
+                  <GrantDetails
+                    grant={grant}
+                    workspace={workspaceName(grant)}
+                    agent={agentName(grant)}
+                  />
+                }
               >
                 <Button
                   type="button"
@@ -123,8 +130,28 @@ function useWorkspaceName() {
     (workspaces.find(({ id }) => id === workspaceId)?.name ?? 'Workspace access ended');
 }
 
-function GrantDetails({ grant, workspace }: { grant: OauthGrant; workspace: string | null }) {
-  const app = [grant.clientName, oauthClientDomain(grant.clientId) ?? 'unverified', workspace];
+/** Names the agent a grant acts as (THR-201), where the server names agents apart. */
+function useAgentName() {
+  const settings = useContext(McpSettingsContext);
+  const agents = settings?.state.status === 'ready' ? settings.state.inventory.agents : undefined;
+  return ({ agentId }: OauthGrant) => agents?.find(({ id }) => id === agentId)?.name ?? null;
+}
+
+function GrantDetails({
+  grant,
+  workspace,
+  agent,
+}: {
+  grant: OauthGrant;
+  workspace: string | null;
+  agent: string | null;
+}) {
+  const app = [
+    grant.clientName,
+    oauthClientDomain(grant.clientId) ?? 'unverified',
+    workspace,
+    agent && `as ${agent}`,
+  ];
   const dates = [`Connected ${day.format(new Date(grant.createdAt))}`];
   if (grant.lastChangeAt) dates.push(`Last change ${when.format(new Date(grant.lastChangeAt))}`);
   else if (grant.lastChangeAt === null) dates.push('No changes yet');

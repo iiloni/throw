@@ -56,4 +56,3 @@ export function credentialOf(row: {
   const { tokenId, userId, workspaceId, viaTokenName, viaAgentId } = row;
   return { tokenId, userId, workspaceId, viaTokenName, viaAgentId };
 }
-

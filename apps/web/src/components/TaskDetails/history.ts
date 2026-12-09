@@ -280,10 +280,20 @@ export function leadLine(lines: readonly HistoryLine[]): HistoryLine | undefined
  * What a change was made through: the GitHub integration, whose changes have no user
  * (ADR 0017), or an MCP token (ADR 0014). Null for one made in the app.
  */
-export function entrySource(entry: Pick<ActivityEntry, 'userId' | 'viaTokenName'>) {
+export function entrySource(
+  entry: Pick<ActivityEntry, 'userId' | 'viaTokenName'>,
+  agentName?: string,
+) {
   if (!entry.viaTokenName) return null;
   const github = entry.userId === null && entry.viaTokenName === 'GitHub';
-  return { kind: github ? ('github' as const) : ('token' as const), name: entry.viaTokenName };
+  if (github) return { kind: 'github' as const, name: entry.viaTokenName };
+  // An agent's change names the agent (THR-201), and the token it came through when that
+  // is named otherwise.
+  const name =
+    agentName && agentName !== entry.viaTokenName
+      ? `${agentName} (${entry.viaTokenName})`
+      : (agentName ?? entry.viaTokenName);
+  return { kind: 'token' as const, name };
 }
 
 /** Entries newest first, under the day the server received them. Takes them oldest first. */

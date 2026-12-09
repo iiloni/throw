@@ -151,7 +151,9 @@ export const agentRoutes = new Hono<AppEnv>()
           await tx.update(agents).set(fields).where(eq(agents.id, id));
         return (await loadAgents(tx, userId, { ids: [id] }))[0]!;
       });
-      return updated ? c.json(agentSchema.parse(updated)) : c.json({ error: 'Agent not found' }, 404);
+      return updated
+        ? c.json(agentSchema.parse(updated))
+        : c.json({ error: 'Agent not found' }, 404);
     } catch (error) {
       if (isPgError(error, PG_UNIQUE_VIOLATION)) return c.json(nameTaken, 409);
       throw error;
@@ -186,7 +188,9 @@ export const agentRoutes = new Hono<AppEnv>()
       const [into] = await tx
         .select({ id: agents.id })
         .from(agents)
-        .where(and(eq(agents.id, intoId), inArray(agents.workspaceId, memberWorkspaces(tx, userId))));
+        .where(
+          and(eq(agents.id, intoId), inArray(agents.workspaceId, memberWorkspaces(tx, userId))),
+        );
       if (!into || !(await mergeAgents(tx, userId, { fromId: id, intoId }))) return null;
       return (await loadAgents(tx, userId, { ids: [intoId] }))[0] ?? null;
     });

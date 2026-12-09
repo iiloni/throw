@@ -3,8 +3,8 @@ import { and, eq, inArray } from 'drizzle-orm';
 import { db } from '../db/client';
 import { agents, mcpTokens } from '../db/schema';
 import { verifyAccess } from '../mcpOauth/tokens';
+import { credentialColumns, credentialOf, type McpCredential } from './mcpCredential';
 import { memberWorkspaces } from './workspaces';
-import { type McpCredential, credentialColumns, credentialOf } from './mcpCredential';
 
 const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 
