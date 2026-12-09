@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join as joinPath } from 'node:path';
 import {
   API_PROTOCOL_HEADER,
+  backupFileName,
   DEFAULT_REMINDER_TIMES,
   reminderAlarmsSchema,
   STARTER_STATUSES,
@@ -221,6 +222,61 @@ describe.skipIf(!base)('personal task reminders against Postgres', () => {
     },
   );
 
+  it.each(['task', 'parent', 'project'])(
+    'skips a claim while a %s trash write is uncommitted',
+    async (kind) => {
+      const parentId = taskId;
+      taskId = await task(parentId);
+      await json(path(), 'PUT', schedule);
+      const table = kind === 'project' ? 'projects' : 'tasks';
+      const id = kind === 'project' ? projectId : kind === 'parent' ? parentId : taskId;
+      try {
+        await sql.begin(async (tx) => {
+          await tx`UPDATE ${sql(table)} SET deleted_at=now() WHERE id=${id}`;
+          await fireDueReminders(new Date('2090-05-01T09:00:00Z'));
+          expect(await row()).toMatchObject({ next_at: startsAt, last_fired_at: null });
+        });
+      } finally {
+        await sql`UPDATE ${sql(table)} SET deleted_at=NULL WHERE id=${id}`;
+      }
+    },
+  );
+
+  it('drains an in-flight push before a live restore and admits no new claim meanwhile', async () => {
+    const push = await import('../push');
+    const operations = await import('../backups/operations');
+    const { runRestore } = await import('../backups/service');
+    const { BackupError } = await import('../backups/errors');
+    const restore = vi
+      .spyOn(operations, 'restoreBackup')
+      .mockRejectedValue(new BackupError('test restore'));
+    let finishDelivery!: (sent: number) => void;
+    const delivered = new Promise<number>((resolve) => {
+      finishDelivery = resolve;
+    });
+    const notify = vi.spyOn(push, 'notifyUser').mockReturnValue(delivered);
+    const now = new Date('2090-05-01T09:00:00Z');
+    try {
+      await json(path(), 'PUT', schedule);
+      const dispatch = fireDueReminders(now);
+      await vi.waitFor(() => expect(notify).toHaveBeenCalledOnce());
+      taskId = await task();
+      await json(path(), 'PUT', schedule);
+      const restoring = runRestore(backupFileName('manual', now), null);
+      await fireDueReminders(now);
+      expect(restore).not.toHaveBeenCalled();
+      expect(await row()).toMatchObject({ next_at: startsAt, last_fired_at: null });
+      finishDelivery(1);
+      await Promise.all([dispatch, restoring]);
+      expect(restore).toHaveBeenCalledOnce();
+      expect(notify).toHaveBeenCalledOnce();
+    } finally {
+      finishDelivery(1);
+      notify.mockRestore();
+      restore.mockRestore();
+    }
+  });
+
   it('replaying a spent snooze keeps the pending occurrence and the last ring', async () => {
     const snooze = new Date(Date.now() + 300_000);
     const body = { ...schedule, snoozedUntil: snooze.toISOString() };
@@ -261,6 +317,10 @@ describe.skipIf(!base)('personal task reminders against Postgres', () => {
     expect(
       (await request('push/subscriptions', 'POST', { endpoint: 'https://localhost/push', keys }))
         .status,
+    ).toBe(400);
+    const invalidKey = { ...keys, p256dh: `B${'A'.repeat(86)}` };
+    expect(
+      (await request('push/subscriptions', 'POST', { endpoint, keys: invalidKey })).status,
     ).toBe(400);
     await json('push/subscriptions', 'DELETE', { endpoint }, member);
     expect(await sql`SELECT user_id FROM push_subscriptions`).toMatchObject([

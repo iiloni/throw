@@ -1,3 +1,4 @@
+import { ECDH } from 'node:crypto';
 import { zValidator } from '@hono/zod-validator';
 import {
   type PushKey,
@@ -24,6 +25,14 @@ export const pushRoutes = new Hono<AppEnv>()
     const subscription = c.req.valid('json');
     if (!isPushEndpoint(subscription.endpoint)) {
       return c.json({ error: 'This browser uses a push service Throw does not know.' }, 400);
+    }
+    try {
+      // The shared schema validates the wire format. OpenSSL also checks curve membership.
+      const point = Buffer.from(subscription.keys.p256dh, 'base64url');
+      if (ECDH.convertKey(point, 'prime256v1', undefined, 'base64url') !== subscription.keys.p256dh)
+        return c.json({ error: 'Invalid subscription public key.' }, 400);
+    } catch {
+      return c.json({ error: 'Invalid subscription public key.' }, 400);
     }
     await saveSubscription(c.get('user')!.id, subscription);
     return c.json({ ok: true });

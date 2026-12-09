@@ -301,9 +301,14 @@ describe('what the server accepts', () => {
     expect(until('2026-13-01')).toBe(false);
   });
 
-  it('takes only push keys a browser could have made', () => {
+  it('checks the wire format of browser push keys', () => {
     const endpoint = 'https://fcm.googleapis.com/fcm/send/abc';
-    const keys = { p256dh: `B${'A'.repeat(86)}`, auth: 'A'.repeat(22) };
+    // A generated uncompressed P-256 public point, in browser base64url form.
+    const keys = {
+      p256dh:
+        'BOFBJAwXEDXT89X9j2IB_j90SliaWYQGQgIcCu-Fb6wCwEu4qcF2UUmlqQbWOe1GeOJ5W1xa_yi73cjRPl0D-Fg',
+      auth: 'A'.repeat(22),
+    };
     const accepts = (changed: object) =>
       pushSubscriptionSchema.safeParse({ endpoint, keys: { ...keys, ...changed } }).success;
     expect(accepts({})).toBe(true);

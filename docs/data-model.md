@@ -26,7 +26,8 @@ starting point and can change without a new decision.
   - *Server*: the server sets it when it applies the write. The device's optimistic row
     holds nothing for it (or a placeholder for a time) until the synced row arrives.
   - *Fixed*: set at creation and never changed.
-- The server dates task changes. A personal reminder carries the wall time or snooze instant chosen by its user.
+- The server dates changes to all tables using its own clock. A personal reminder is the
+  exception for scheduling inputs: the user chooses its wall time or snooze instant.
 - A create is safe to replay: one whose id the user already has answers `{ txid: null }`.
 
 ## Personal task reminder

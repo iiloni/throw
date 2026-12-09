@@ -46,9 +46,15 @@ Evening times, and preferred snooze length of 15, 30 (default) or 60 minutes.
 ## Delivery and recovery
 
 The server checks for due instants on startup and every ten seconds. It locks
-one eligible reminder, skips missed repeats, and commits the next wall time,
-next instant and last ring before sending. A crash between commit and delivery
-can lose that ring. A restart cannot send the same occurrence again.
+the reminder, task, parent and project while checking eligibility, skips missed
+repeats, and commits the next wall time, next instant and last ring before sending.
+Delivery is best effort. A crash, push service rejection, rate limit or timeout can
+lose that ring. The next tick and a process restart both use the committed schedule.
+
+An in-app backup restore closes admission to the scheduler, drops any push still
+being claimed and waits for in-flight deliveries before replacing the database.
+Restoring an older archive intentionally rewinds schedules. An occurrence already
+delivered before the restore can ring again if the archive still has it pending.
 
 A task in the trash, below a trashed parent, or in a trashed project keeps its
 schedule untouched. Restoring it makes it eligible at the next check. A ring
@@ -59,9 +65,9 @@ Browsers opt in per account and endpoint. The server encrypts the task title
 for the subscribing browser (RFC 8291) and signs a VAPID token (RFC 8292)
 using Node crypto. It checks HTTPS push hosts from Google, Mozilla, Apple or
 Microsoft both when accepting a subscription and when sending, and never
-follows redirects. A 404 or 410 retires the stale subscription. On sign-out the
-client deletes its account's subscription for that browser before ending the
-session. Other accounts and other devices keep theirs.
+follows redirects. A 404 or 410 retires the stale subscription. The server provides account-scoped unsubscribe for one browser.
+The web-client slice will call it before ending the session and handle offline
+sign-out. Other accounts and devices keep their subscriptions.
 
 The VAPID pair is generated on first use. Whole-server backups retain the pair,
 subscriptions, settings and reminders so restored servers can reach subscribed

@@ -32,6 +32,13 @@ function decrypt(body: Buffer, receiver: ReturnType<typeof createECDH>, auth: Bu
   return Buffer.concat([decipher.update(sealed.subarray(0, -16)), decipher.final()]);
 }
 
+const pushEndpoints = [
+  'https://fcm.googleapis.com/fcm/send/abc',
+  'https://updates.push.services.mozilla.com/wpush/v2/abc',
+  'https://web.push.apple.com/abc',
+  'https://wns2-by3p.notify.windows.com/w/?token=abc',
+];
+
 describe('web push', () => {
   it('encrypts a message only its subscription can read', () => {
     const receiver = createECDH('prime256v1');
@@ -58,17 +65,12 @@ describe('web push', () => {
     expect(() => encryptPush(Buffer.alloc(MAX_PUSH_PAYLOAD + 1), keys)).toThrow('too large');
   });
 
-  it('signs a token for the push service with the server key', () => {
+  it.each(pushEndpoints)('signs a token for %s with the server key', (endpoint) => {
     const keys = generateVapidKeys();
     expect(Buffer.from(keys.publicKey, 'base64url')).toHaveLength(65);
     expect(Buffer.from(keys.privateKey, 'base64url')).toHaveLength(32);
     const now = new Date('2026-10-05T09:00:00Z');
-    const header = vapidAuthorization(
-      'https://fcm.googleapis.com/fcm/send/abc',
-      keys,
-      'https://throw.example',
-      now,
-    );
+    const header = vapidAuthorization(endpoint, keys, 'https://throw.example', now);
     const match = /^vapid t=([\w-]+)\.([\w-]+)\.([\w-]+), k=([\w-]+)$/.exec(header);
     expect(match?.[4]).toBe(keys.publicKey);
     const [, head, claims, signature] = match ?? [];
@@ -77,7 +79,7 @@ describe('web push', () => {
       alg: 'ES256',
     });
     expect(JSON.parse(Buffer.from(claims ?? '', 'base64url').toString())).toEqual({
-      aud: 'https://fcm.googleapis.com',
+      aud: new URL(endpoint).origin,
       exp: now.getTime() / 1000 + 12 * 60 * 60,
       sub: 'https://throw.example',
     });
@@ -102,12 +104,7 @@ describe('web push', () => {
   });
 
   it('only posts to browser push services', () => {
-    for (const endpoint of [
-      'https://fcm.googleapis.com/fcm/send/abc',
-      'https://updates.push.services.mozilla.com/wpush/v2/abc',
-      'https://web.push.apple.com/abc',
-      'https://wns2-by3p.notify.windows.com/w/?token=abc',
-    ]) {
+    for (const endpoint of pushEndpoints) {
       expect(isPushEndpoint(endpoint)).toBe(true);
     }
     for (const endpoint of [
@@ -149,6 +146,8 @@ describe('sendPush', () => {
     expect(await send(endpoint)).toBe('sent');
     const [url, init] = fetch.mock.calls[0] as [string, RequestInit];
     expect(url).toBe(endpoint);
+    const bytes = Buffer.from(await new Response(init.body).arrayBuffer());
+    expect(decrypt(bytes, receiver, Buffer.alloc(16, 7)).toString()).toBe('{}\x02');
     expect(init.method).toBe('POST');
     expect(init.redirect).toBe('manual');
     expect(init.headers).toMatchObject({

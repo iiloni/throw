@@ -1,6 +1,6 @@
 import { advanceReminder, reminderFireTime, reminderText, reminderZone } from '@throw/shared';
 import { asc, eq, lte } from 'drizzle-orm';
-import { isRestoring } from '../backups/service';
+import { isRestoring, withLiveDatabase } from '../backups/service';
 import { db } from '../db/client';
 import { reminderSettings, reminders } from '../db/schema';
 import { env } from '../env';
@@ -16,7 +16,8 @@ async function claimDue(now: Date) {
     const [row] = await activeReminders(tx, lte(reminders.fireAt, now))
       .orderBy(asc(reminders.fireAt))
       .limit(1)
-      .for('update', { of: reminders, skipLocked: true });
+      // Lock the task, its effective parent and the project through the claim as well.
+      .for('no key update', { skipLocked: true });
     if (!row) return;
     const { reminder, title } = row;
     const [settings] = await tx
@@ -35,17 +36,19 @@ async function claimDue(now: Date) {
 }
 
 export async function fireDueReminders(now = new Date(), stopped = () => false) {
-  while (!stopped() && !isRestoring()) {
-    const due = await claimDue(now);
-    if (!due) return;
-    if (due.ring) {
-      await notifyUser(due.userId, {
-        type: 'reminder',
-        taskId: due.taskId,
-        ...reminderText(due.title),
-      }).catch(() => console.error('Could not deliver a task reminder.'));
+  await withLiveDatabase(async () => {
+    while (!stopped() && !isRestoring()) {
+      const due = await claimDue(now);
+      if (!due || isRestoring()) return;
+      if (due.ring) {
+        await notifyUser(due.userId, {
+          type: 'reminder',
+          taskId: due.taskId,
+          ...reminderText(due.title),
+        }).catch((error: unknown) => console.error('Could not deliver a task reminder.', error));
+      }
     }
-  }
+  });
 }
 
 export function startReminderSchedule() {
