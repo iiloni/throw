@@ -1,5 +1,5 @@
 {
-  "id": "c264a3d3-b1e5-435d-a0ab-dd64a0cf4142",
+  "id": "7baa81f2-3ea1-4dde-8997-7ee8824c602a",
   "prevId": "c0ba6c8b-2be4-4925-879c-3c69dd2b368e",
   "version": "7",
   "dialect": "postgresql",
@@ -630,6 +630,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "via_agent_id": {
+          "name": "via_agent_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "emoji": {
           "name": "emoji",
           "type": "text",
@@ -752,6 +758,7 @@
             "comment_id",
             "user_id",
             "via_token_id",
+            "via_agent_id",
             "emoji"
           ]
         }

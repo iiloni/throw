@@ -219,8 +219,9 @@ describe.skipIf(!testPostgres)('comment reactions against Postgres', { timeout: 
         emoji: '👀',
         count: 2,
         reactors: [
-          { userId: owner.id, viaTokenName: null },
-          { userId: owner.id, viaTokenName: 'Throw Orchestrator' },
+          { userId: owner.id, viaTokenName: null, agent: null },
+          // The test's agent has no row, so it reads as one since deleted.
+          { userId: owner.id, viaTokenName: 'Throw Orchestrator', agent: null },
         ],
         byYou: true,
       },

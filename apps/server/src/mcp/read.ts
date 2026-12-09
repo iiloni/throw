@@ -98,6 +98,7 @@ async function reactionsOn(actor: McpActor, commentIds: string[]) {
       userId: commentReactions.userId,
       viaTokenId: commentReactions.viaTokenId,
       viaTokenName: commentReactions.viaTokenName,
+      viaAgentId: commentReactions.viaAgentId,
     })
     .from(commentReactions)
     .where(
@@ -107,6 +108,10 @@ async function reactionsOn(actor: McpActor, commentIds: string[]) {
       ),
     )
     .orderBy(asc(commentReactions.createdAt), asc(commentReactions.id));
+  const agentOf = await agentNames(
+    actor,
+    rows.map(({ viaAgentId }) => viaAgentId),
+  );
   for (const row of rows) {
     const groups = byComment.get(row.commentId) ?? [];
     byComment.set(row.commentId, groups);
@@ -116,8 +121,18 @@ async function reactionsOn(actor: McpActor, commentIds: string[]) {
       groups.push(group);
     }
     group.count += 1;
-    group.reactors.push({ userId: row.userId, viaTokenName: row.viaTokenName });
-    if (row.userId === actor.userId && row.viaTokenId === actor.tokenId) group.byYou = true;
+    group.reactors.push({
+      userId: row.userId,
+      viaTokenName: row.viaTokenName,
+      agent: agentOf(row.viaAgentId),
+    });
+    // The agent this call acts as, through this token: on a shared token each agent its own.
+    if (
+      row.userId === actor.userId &&
+      row.viaTokenId === actor.tokenId &&
+      row.viaAgentId === actor.viaAgentId
+    )
+      group.byYou = true;
   }
   return byComment;
 }

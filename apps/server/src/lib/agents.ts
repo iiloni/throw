@@ -6,6 +6,7 @@ import type { Db, Transaction } from '../db/client';
 import {
   agents,
   commentActivity,
+  commentReactions,
   comments,
   mcpTokenAgents,
   mcpTokens,
@@ -235,7 +236,19 @@ export async function mergeAgents(
     .update(comments)
     .set({ viaAgentId: intoId })
     .where(and(eq(comments.workspaceId, workspaceId), eq(comments.viaAgentId, fromId)));
-  for (const log of [taskActivity, commentActivity, structureActivity])
+  // Its reactions become the target's, except where the target already holds the same emoji
+  // on the same comment through the same token, which the reactor's uniqueness forbids.
+  await tx.execute(sql`
+    DELETE FROM ${commentReactions} AS r
+    WHERE r.workspace_id = ${workspaceId}::uuid AND r.via_agent_id = ${fromId}::uuid
+      AND EXISTS (
+        SELECT 1 FROM ${commentReactions} AS kept
+        WHERE kept.comment_id = r.comment_id AND kept.user_id = r.user_id
+          AND kept.via_token_id IS NOT DISTINCT FROM r.via_token_id
+          AND kept.via_agent_id = ${intoId}::uuid AND kept.emoji = r.emoji
+      )
+  `);
+  for (const log of [taskActivity, commentActivity, structureActivity, commentReactions])
     await tx
       .update(log)
       .set({ viaAgentId: intoId })

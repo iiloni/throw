@@ -14,14 +14,29 @@ type ReactionRow = typeof commentReactions.$inferSelect;
  * read a comment therefore never wakes another agent, or itself, with that reaction.
  */
 
-/** The reactor's own reactions: a person's on a device, or that person's through one token. */
+/**
+ * The reactor's own reactions: a person's on a device, or that person's through one token as
+ * one agent, so agents sharing a token each hold their own (THR-237).
+ */
 const sameReactor = (actor: WriteActor) =>
   and(
     eq(commentReactions.userId, actor.userId),
     actor.tokenId
-      ? eq(commentReactions.viaTokenId, actor.tokenId)
-      : isNull(commentReactions.viaTokenId),
+      ? and(
+          eq(commentReactions.viaTokenId, actor.tokenId),
+          eq(commentReactions.viaAgentId, actor.viaAgentId),
+        )
+      : and(isNull(commentReactions.viaTokenId), isNull(commentReactions.viaAgentId)),
   );
+
+/** Whether a reaction row is the actor's own, as `sameReactor` selects them. */
+const isReactor = (
+  row: { userId: string; viaTokenId: string | null; viaAgentId: string | null },
+  actor: WriteActor,
+) =>
+  row.userId === actor.userId &&
+  row.viaTokenId === (actor.tokenId ?? null) &&
+  row.viaAgentId === (actor.viaAgentId ?? null);
 
 /**
  * The comment, held, if the actor can reach it. A purge locks the task and cascades to its
@@ -88,6 +103,7 @@ export function addCommentReaction(
         userId: actor.userId,
         viaTokenId: actor.tokenId ?? null,
         viaTokenName: actor.viaTokenName ?? null,
+        viaAgentId: actor.viaAgentId ?? null,
         emoji: input.emoji,
       })
       // Either the id or the reactor's emoji on this comment.
@@ -101,10 +117,7 @@ export function addCommentReaction(
       .where(eq(commentReactions.id, input.id));
     if (byId) {
       const same =
-        byId.commentId === input.commentId &&
-        byId.emoji === input.emoji &&
-        byId.userId === actor.userId &&
-        byId.viaTokenId === (actor.tokenId ?? null);
+        byId.commentId === input.commentId && byId.emoji === input.emoji && isReactor(byId, actor);
       return same ? { txid: null, reaction: byId } : 'taken';
     }
     const [held] = await tx
@@ -134,6 +147,7 @@ export function removeCommentReaction(actor: WriteActor, id: string) {
         commentId: commentReactions.commentId,
         userId: commentReactions.userId,
         viaTokenId: commentReactions.viaTokenId,
+        viaAgentId: commentReactions.viaAgentId,
       })
       .from(commentReactions)
       .where(
@@ -146,8 +160,7 @@ export function removeCommentReaction(actor: WriteActor, id: string) {
         ),
       );
     if (!found) return null;
-    if (found.userId !== actor.userId || found.viaTokenId !== (actor.tokenId ?? null))
-      return 'not-reactor';
+    if (!isReactor(found, actor)) return 'not-reactor';
     if (!(await holdComment(tx, actor, found.commentId))) return null;
     const [removed] = await tx
       .delete(commentReactions)

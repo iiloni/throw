@@ -89,8 +89,13 @@ the agent it was read as. A pause refuses only that agent's calls; the connectio
 a pinned token's 403. `initialize` keeps the orientation and workspace layers and replaces the
 agent's layers with a short roster (name, subtitle, tier and projects, paused, default) and how
 to use `asAgent`; each agent's role instructions come from `list_agents`. A pinned token's tools,
-instructions and 403 are unchanged. Reactions and operation ids stay the credential's (a
-reaction's reactor is the person through the token), so agents on one token share them.
+instructions and 403 are unchanged. Reactions follow the agent too: a reactor is the person
+through the token as one agent (`comment_reactions.via_agent_id`, in its uniqueness), so each
+agent adds, removes and sees `byYou` on its own, and `get_task` names each reactor's `agent`.
+The synced reactions shape leaves the column out for now, so the app still names a reactor by
+its token, twice when two agents on one token react alike; showing the agent there is THR-238's.
+Operation ids stay the credential's: a client never reuses one across agents, and keeping them
+leaves a pinned token's replay identity as it was.
 
 Creation (`POST /api/mcp-tokens`), approval and `PATCH` (`/api/mcp-tokens/:id` for a static
 token, `/api/mcp-oauth/grants/:id` for an app) take `agentScope`, `allowedAgentIds` (with

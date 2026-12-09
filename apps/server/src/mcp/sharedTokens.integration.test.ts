@@ -481,6 +481,56 @@ describe.skipIf(!testPostgres)(
       expect(swapped.error).toContain('cursor_invalid');
     });
 
+    it('keeps each agent’s reactions its own on a shared token, through a merge', async () => {
+      const first = await agent('Acker');
+      const second = await agent('Nodder');
+      const shared = (await token({
+        agentScope: 'selected',
+        allowedAgentIds: [first, second],
+      }))!;
+      const note = await commentNote(shared.secret, 'Ready for a look', 'Acker');
+      const commentId = note.data.commentId as string;
+      const react = (asAgent: string, emoji = '👀') =>
+        call(shared.secret, 'add_comment_reaction', { commentId, emoji, asAgent });
+      const groups = async (asAgent: string) =>
+        (
+          await call(shared.secret, 'get_task', { task: site.taskId, asAgent })
+        ).data.comments.items.find(({ id }: { id: string }) => id === commentId).reactions;
+
+      expect((await react('Nodder')).data.outcome).toBe('added');
+      // The token's other agent has not reacted, and adds its own rather than finding Nodder's.
+      expect(await groups('Acker')).toEqual([
+        expect.objectContaining({ emoji: '👀', count: 1, byYou: false }),
+      ]);
+      expect((await react('Acker')).data.outcome).toBe('added');
+      expect((await react('Acker')).data.outcome).toBe('existing');
+      const [eyes] = await groups('Nodder');
+      expect(eyes).toMatchObject({ count: 2, byYou: true });
+      expect(eyes.reactors.map(({ agent }: { agent: { name: string } }) => agent.name)).toEqual([
+        'Nodder',
+        'Acker',
+      ]);
+      // Removing takes only the calling agent's.
+      const removed = await call(shared.secret, 'remove_comment_reaction', {
+        commentId,
+        emoji: '👀',
+        asAgent: 'Nodder',
+      });
+      expect(removed.data.outcome).toBe('removed');
+      expect(await groups('Acker')).toEqual([expect.objectContaining({ count: 1, byYou: true })]);
+
+      // A merge moves the reactions over, folding an emoji both held into one.
+      await react('Nodder');
+      await react('Nodder', '👍');
+      await ok(await request(`agents/${second}/merge`, 'POST', { intoId: first }));
+      const merged = await sql`SELECT emoji, via_agent_id FROM comment_reactions
+        WHERE comment_id = ${commentId} ORDER BY emoji`;
+      expect(merged.map(({ emoji, via_agent_id }) => [emoji, via_agent_id])).toEqual([
+        ['👀', first],
+        ['👍', first],
+      ]);
+    });
+
     it('wakes one agent’s mention webhook for the token’s other agent, not for itself', async () => {
       const shared = (await token({
         agentScope: 'selected',

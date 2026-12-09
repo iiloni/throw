@@ -572,8 +572,9 @@ export const comments = pgTable(
 
 /**
  * Emoji reactions on comments (docs/data-model.md, "Comment reaction"). A reactor is a person
- * on a device (`viaTokenId` null) or that person through one MCP token, and holds each emoji on
- * a comment once. Reactions go with their comment, and with the account that made them.
+ * on a device (`viaTokenId` null) or that person through one MCP token as one agent, so agents
+ * sharing a token react apart (THR-237), and holds each emoji on a comment once. Reactions go
+ * with their comment, and with the account that made them.
  */
 export const commentReactions = pgTable(
   'comment_reactions',
@@ -598,6 +599,8 @@ export const commentReactions = pgTable(
     /** Not a foreign key: a revoked token's reactions stay, named as they were made. */
     viaTokenId: uuid(),
     viaTokenName: text(),
+    /** The agent the token acted as. Server-only for now; a merge repoints it. */
+    viaAgentId: uuid(),
     emoji: text().notNull(),
     createdAt: timestamp({ withTimezone: true }).notNull().default(sql`clock_timestamp()`),
   },
@@ -605,7 +608,7 @@ export const commentReactions = pgTable(
     index().on(table.workspaceId),
     index().on(table.taskId),
     unique('comment_reactions_reactor_emoji')
-      .on(table.commentId, table.userId, table.viaTokenId, table.emoji)
+      .on(table.commentId, table.userId, table.viaTokenId, table.viaAgentId, table.emoji)
       .nullsNotDistinct(),
     check('comment_reactions_emoji_length', sql`char_length(${table.emoji}) BETWEEN 1 AND 32`),
     check(

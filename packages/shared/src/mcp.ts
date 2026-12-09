@@ -121,9 +121,14 @@ const reactionGroup = z.object({
         .string()
         .nullable()
         .describe('The token the person reacted through, or null for their own reaction.'),
+      agent: agentRef,
     }),
   ),
-  byYou: z.boolean().describe('This connection’s token has reacted with this emoji.'),
+  byYou: z
+    .boolean()
+    .describe(
+      'The agent this connection acts as has reacted with this emoji, through this connection’s token.',
+    ),
 });
 const commentMentions = z
   .array(commentMentionSchema)
