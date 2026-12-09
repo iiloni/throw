@@ -299,6 +299,9 @@ describe.skipIf(!testPostgres)(
         viaTokenName: 'CI runner',
         tokenId: tester.id,
         viaAgentId: tester.agentId,
+        agentName: 'Agent',
+        access: 'full' as const,
+        projectIds: null,
       };
       const { commentId } = await addCommentTool(actor, { task: taskId, body: 'Tests pass.' });
       const [row] =
@@ -387,6 +390,9 @@ describe.skipIf(!testPostgres)(
         viaTokenName: 'Old laptop',
         tokenId: from.id,
         viaAgentId: from.agentId,
+        agentName: 'Agent',
+        access: 'full' as const,
+        projectIds: null,
       };
       const { addCommentTool, updateTaskTool } = await import('../mcp/write');
       const written = await addCommentTool(actor, { task: taskId, body: 'Looks fine.' });

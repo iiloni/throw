@@ -51,6 +51,40 @@ export const agentChoiceSchema = z.union([
 ]);
 export type AgentChoice = z.infer<typeof agentChoiceSchema>;
 
+/**
+ * What an agent's clients may do over MCP (THR-215), widest last. Each tier adds to the one
+ * before it: `read_comment` reads its projects and comments and reacts; `contributor` also
+ * writes tasks (creating, editing, moving, tagging, relating, linking and releasing them);
+ * `full` also manages projects, statuses and tag definitions.
+ */
+export const AGENT_ACCESS_TIERS = ['read_comment', 'contributor', 'full'] as const;
+export const agentAccessSchema = z.enum(AGENT_ACCESS_TIERS);
+export type AgentAccess = z.infer<typeof agentAccessSchema>;
+
+/** How Settings and MCP's refusals name each tier. */
+export const AGENT_ACCESS_LABELS: Record<AgentAccess, string> = {
+  read_comment: 'Read & comment',
+  contributor: 'Contributor',
+  full: 'Full',
+};
+
+/** Whether an agent of tier `access` may use what `needed` allows. */
+export const accessAllows = (access: AgentAccess, needed: AgentAccess) =>
+  AGENT_ACCESS_TIERS.indexOf(access) >= AGENT_ACCESS_TIERS.indexOf(needed);
+
+/** The most projects an agent's allowlist names. */
+export const MAX_AGENT_PROJECTS = 200;
+
+/**
+ * The projects an agent's clients reach: null for every project in the workspace, now and
+ * later, or the ids of an allowlist (which may be empty, reaching none).
+ */
+export const agentProjectIdsSchema = z
+  .array(z.uuid())
+  .max(MAX_AGENT_PROJECTS)
+  .transform((ids) => [...new Set(ids.map((id) => id.toLowerCase()))])
+  .nullable();
+
 /** One credential an agent connects with: a static token or an app signed in through OAuth. */
 export const agentConnectionSchema = z.object({
   id: z.uuid(),
@@ -76,6 +110,10 @@ export const agentSchema = z.object({
   instructions: z.string().nullable(),
   /** A paused agent's clients are refused until it is resumed; its tokens are kept. */
   paused: z.boolean(),
+  /** Defaults for a server from before access tiers (ADR 0003), which grants full access. */
+  access: agentAccessSchema.default('full'),
+  /** Null reaches every project; otherwise its allowlist. An older server reaches all. */
+  projectIds: z.array(z.uuid()).nullable().default(null),
   createdAt: timestampSchema,
   connections: z.array(agentConnectionSchema),
 });
@@ -95,9 +133,15 @@ export const createAgentSchema = z.strictObject({
 });
 export type CreateAgent = z.input<typeof createAgentSchema>;
 
-/** Changes the fields it names. Pausing or resuming takes effect on the next MCP request. */
+/**
+ * Changes the fields it names. Pausing or resuming, and a change of access or projects, takes
+ * effect on the next MCP request. Send `access` and `projectIds` only to a server with the
+ * `agentAccess` capability: an older one refuses fields it does not know.
+ */
 export const updateAgentSchema = createAgentSchema.omit({ workspaceId: true }).partial().extend({
   paused: z.boolean().optional(),
+  access: agentAccessSchema.optional(),
+  projectIds: agentProjectIdsSchema.optional(),
 });
 export type UpdateAgent = z.input<typeof updateAgentSchema>;
 

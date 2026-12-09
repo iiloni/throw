@@ -13,7 +13,7 @@ import { uuidv7 } from 'uuidv7';
 import { z } from 'zod';
 import type { AppEnv } from '../context';
 import { type Db, db, type Transaction } from '../db/client';
-import { agents, mcpTokens } from '../db/schema';
+import { agentProjectScopes, agents, mcpTokens, projects } from '../db/schema';
 import { mergeAgents } from '../lib/agents';
 import { isPgError, PG_UNIQUE_VIOLATION } from '../lib/pgError';
 import { requireUser } from '../lib/requireUser';
@@ -21,6 +21,38 @@ import { memberWorkspaces } from '../lib/workspaces';
 
 const idParam = zValidator('param', z.object({ id: z.uuid() }));
 const nameTaken = { error: 'You already have an agent of that name in this workspace' };
+const otherProjects = { error: 'Choose projects in the agent’s workspace' };
+
+/**
+ * Replaces an agent's projects (THR-215): null for every project, or an allowlist of the
+ * workspace's projects, trashed ones included. False, having written nothing, when one is not
+ * in its workspace.
+ */
+async function setProjects(
+  tx: Transaction,
+  agent: { id: string; workspaceId: string },
+  projectIds: string[] | null,
+) {
+  if (projectIds?.length) {
+    // Key share keeps each project from being purged until the allowlist names it.
+    const found = await tx
+      .select({ id: projects.id })
+      .from(projects)
+      .where(and(inArray(projects.id, projectIds), eq(projects.workspaceId, agent.workspaceId)))
+      .for('key share');
+    if (found.length !== projectIds.length) return false;
+  }
+  await tx
+    .update(agents)
+    .set({ projectScope: projectIds === null ? 'all' : 'selected' })
+    .where(eq(agents.id, agent.id));
+  await tx.delete(agentProjectScopes).where(eq(agentProjectScopes.agentId, agent.id));
+  if (projectIds?.length)
+    await tx
+      .insert(agentProjectScopes)
+      .values(projectIds.map((projectId) => ({ agentId: agent.id, projectId })));
+  return true;
+}
 
 /**
  * The person's agents in a workspace they belong to, with the tokens and apps each connects
@@ -61,6 +93,16 @@ async function loadAgents(
       ),
     )
     .orderBy(asc(mcpTokens.createdAt), asc(mcpTokens.id));
+  const scopes = await queryable
+    .select({ agentId: agentProjectScopes.agentId, projectId: agentProjectScopes.projectId })
+    .from(agentProjectScopes)
+    .where(
+      inArray(
+        agentProjectScopes.agentId,
+        rows.map(({ id }) => id),
+      ),
+    )
+    .orderBy(asc(agentProjectScopes.projectId));
   return rows.map((agent) =>
     agentSchema.parse({
       id: agent.id,
@@ -71,6 +113,11 @@ async function loadAgents(
       icon: agent.icon,
       instructions: agent.instructions,
       paused: agent.paused,
+      access: agent.access,
+      projectIds:
+        agent.projectScope === 'all'
+          ? null
+          : scopes.filter((scope) => scope.agentId === agent.id).map(({ projectId }) => projectId),
       createdAt: agent.createdAt.toISOString(),
       connections: tokens
         .filter((token) => token.agentId === agent.id)
@@ -143,14 +190,19 @@ export const agentRoutes = new Hono<AppEnv>()
   .patch('/:id', idParam, zValidator('json', updateAgentSchema), async (c) => {
     const userId = c.get('user')!.id;
     const { id } = c.req.valid('param');
-    const fields = c.req.valid('json');
+    const { projectIds, ...fields } = c.req.valid('json');
     try {
       const updated = await db.transaction(async (tx) => {
-        if (!(await lockOwned(tx, userId, id))) return null;
+        const agent = await lockOwned(tx, userId, id);
+        if (!agent) return null;
+        // Checked before anything is written, so a refused allowlist changes nothing.
+        if (projectIds !== undefined && !(await setProjects(tx, agent, projectIds)))
+          return 'other-projects' as const;
         if (Object.keys(fields).length > 0)
           await tx.update(agents).set(fields).where(eq(agents.id, id));
         return (await loadAgents(tx, userId, { ids: [id] }))[0]!;
       });
+      if (updated === 'other-projects') return c.json(otherProjects, 400);
       return updated
         ? c.json(agentSchema.parse(updated))
         : c.json({ error: 'Agent not found' }, 404);

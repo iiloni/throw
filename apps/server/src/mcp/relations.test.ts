@@ -20,6 +20,7 @@ vi.mock('./read', () => ({
   findTask: vi.fn(),
   relationTargetOf: vi.fn(),
   requireProject: vi.fn(),
+  requireRelationInScope: vi.fn(),
   requireTask: vi.fn(),
   taskRelationsOf: vi.fn(),
   exposeChanges: (changes: unknown[]) => changes,
@@ -32,6 +33,9 @@ const actor = {
   workspaceId: uuidv7(),
   viaTokenName: 'Agent',
   viaAgentId: uuidv7(),
+  agentName: 'Agent',
+  access: 'full' as const,
+  projectIds: null,
 };
 // The blocked task's id sorts after the blocker's, so relates_to swaps them.
 const blocker = { id: '019abcd0-0000-7000-8000-000000000001', key: 'OPS-3' };

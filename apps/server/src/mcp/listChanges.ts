@@ -171,6 +171,17 @@ function readBatch(
           AND NOT pg_visible_in_snapshot(a.txid, ${base.snapshot}::pg_snapshot)`
       : sql`a.created_at >= ${new Date(base.after).toISOString()}::timestamptz`;
 
+  // An agent limited to some projects follows only theirs (THR-215), as its reads do.
+  const scope =
+    actor.projectIds === null
+      ? sql``
+      : actor.projectIds.length
+        ? sql`AND a.project_id IN (${sql.join(
+            actor.projectIds.map((id) => sql`${id}::uuid`),
+            sql`, `,
+          )})`
+        : sql`AND false`;
+
   function page(
     source: FeedSource,
     table: SQL,
@@ -192,7 +203,7 @@ function readBatch(
         AND a.workspace_id IN (${memberWorkspaces(tx, actor.userId, actor.workspaceId)})
         AND a.txid < ${xmax}::xid8
         AND pg_visible_in_snapshot(a.txid, ${through}::pg_snapshot)
-        AND ${lower} ${after} ${extra}
+        AND ${lower} ${after} ${extra} ${scope}
         ${excludeTokenId ? sql`AND a.via_token_id IS DISTINCT FROM ${excludeTokenId}::uuid` : sql``}
       ORDER BY a.txid, a.feed_order, a.id LIMIT ${limit}
     )`;

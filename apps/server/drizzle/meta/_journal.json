@@ -211,6 +211,13 @@
       "when": 1796789325272,
       "tag": "0029_link_previews",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1796796095924,
+      "tag": "0030_agent_access",
+      "breakpoints": true
     }
   ]
 }

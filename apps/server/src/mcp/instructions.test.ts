@@ -7,7 +7,7 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import { updateProject } from '../lib/projectWrites';
 import { mcpEndpoint } from './http';
 import { composeInstructions } from './instructions';
-import { connectionAgent, listProjects, listWorkspaces } from './read';
+import { connectionAgent, listProjects, listWorkspaces, scopeProjects } from './read';
 import { throwMcpServer } from './server';
 
 vi.mock('../env', () => ({
@@ -23,6 +23,9 @@ const actor = vi.hoisted(() => ({
   workspaceId: 'workspace',
   viaTokenName: 'Agent',
   viaAgentId: 'agent',
+  agentName: 'Agent',
+  access: 'full' as const,
+  projectIds: null,
 }));
 vi.mock('../lib/mcpTokens', () => ({ verifyMcpToken: async () => actor }));
 vi.mock('../lib/projectWrites', async (actual) => ({
@@ -34,6 +37,7 @@ vi.mock('./read', async (actual) => ({
   listProjects: vi.fn(),
   listWorkspaces: vi.fn(),
   connectionAgent: vi.fn(),
+  scopeProjects: vi.fn(),
 }));
 
 const workspace = { id: uuidv7(), name: 'Studio', instructions: 'Never close a task yourself.' };
@@ -54,6 +58,7 @@ beforeEach(() => {
   vi.mocked(listWorkspaces).mockResolvedValue({ items: [workspace] });
   vi.mocked(listProjects).mockResolvedValue({ items: [project], nextCursor: null });
   vi.mocked(connectionAgent).mockResolvedValue(null);
+  vi.mocked(scopeProjects).mockResolvedValue(null);
 });
 
 async function connect(instructions?: string) {
@@ -129,6 +134,39 @@ test('layers the agent’s role after the workspace’s instructions', () => {
   );
 });
 
+test('tells a limited agent its tier and projects, before its role instructions', () => {
+  const reviewer = { name: 'Reviewer', subtitle: null, instructions: 'Only review.' };
+  // Full access to every project says nothing more, as before tiers.
+  expect(composeInstructions(workspace, reviewer, { access: 'full', projects: null })).toBe(
+    composeInstructions(workspace, reviewer),
+  );
+  const limited = composeInstructions(workspace, reviewer, {
+    access: 'read_comment',
+    projects: [
+      { key: 'SITE', name: 'Site' },
+      { key: 'DOC', name: 'Docs' },
+    ],
+  });
+  const accessAt = limited.indexOf('Access for the agent “Reviewer”: Read & comment');
+  expect(accessAt).toBeGreaterThan(limited.indexOf('This connection acts as'));
+  expect(accessAt).toBeLessThan(limited.indexOf('Role instructions for the agent'));
+  expect(limited).toContain('only these projects: SITE (Site), DOC (Docs)');
+  expect(
+    composeInstructions(workspace, reviewer, {
+      access: 'full',
+      projects: [{ key: 'OLD', name: 'Old', trashed: true }],
+    }),
+  ).toContain('only these projects: OLD (Old, in the trash)');
+  expect(limited).toContain('cannot create, edit, move');
+  expect(limited).toContain('Only the people who use Throw can change its access or projects');
+  expect(
+    composeInstructions(workspace, reviewer, { access: 'contributor', projects: [] }),
+  ).toContain('Contributor, in no projects');
+  expect(
+    composeInstructions(workspace, reviewer, { access: 'contributor', projects: null }),
+  ).toContain('Contributor, in every project in this workspace');
+});
+
 test('initialize carries the workspace’s instructions, and other messages do not read them', async () => {
   const response = await post({
     method: 'initialize',
@@ -142,6 +180,7 @@ test('initialize carries the workspace’s instructions, and other messages do n
   expect(await response.json()).toMatchObject({
     result: { instructions: composeInstructions(workspace) },
   });
+  expect(scopeProjects).toHaveBeenCalledWith(actor);
   expect(listWorkspaces).toHaveBeenCalledWith(actor);
   expect(connectionAgent).toHaveBeenCalledWith(actor);
 

@@ -190,6 +190,11 @@ name, role, look and role instructions, pauses it (its tokens get a 403 from
 `viaAgentId`, which badges (`AgentAvatar`, `useAgent` in `lib/mentionables.ts`), reply quotes
 and MCP's `agent` / `byYou` follow; `initialize` adds the agent's identity and role
 instructions after the workspace's (`composeInstructions` in `mcp/instructions.ts`).
+Each agent also has an access tier (`read_comment`, `contributor`, `full`) and a project scope
+(all, or `agent_project_scopes`) (THR-215), set from its Access row in Settings → Agents behind
+the `agentAccess` capability and carried on the MCP actor (`AgentGrant`). `mcp/grant.ts` maps
+every tool to its tier (`TOOL_ACCESS`, checked in `server.ts`) and narrows reads and writes to
+its projects (`inScope`, `reaches`), down to `list_changes`; `initialize` states the limits.
 Tags have their data layer and reusable controls in `components/Tag*`, with a real-data `/prototype/tags` workshop in
 development only. The board color helper is `taskTagColor` in `@throw/shared`. The task
 pane picks and lists tags, and its unified Tags panel (Primary / Secondary tabs) makes new

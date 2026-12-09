@@ -22,6 +22,9 @@ const actor = {
   workspaceId: uuidv7(),
   viaTokenName: 'Agent',
   viaAgentId: uuidv7(),
+  agentName: 'Agent',
+  access: 'full' as const,
+  projectIds: null,
 };
 const task = { id: uuidv7(), key: 'THR-2' };
 

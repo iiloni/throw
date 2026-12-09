@@ -498,6 +498,8 @@ or OAuth, acts as one (`mcp_tokens.agent_id`).
 | `color`, `icon` | The project vocabulary, tinting its pills and avatar. A custom image is refused. |
 | `instructions` | Its role instructions in Markdown, as a workspace's (8,000 characters). Edited only in Settings; MCP reads them in `initialize` and no tool writes them. |
 | `paused` | Its tokens are refused with a 403 while set, and the `@` menu leaves it out. |
+| `access` | What its clients may do over MCP (THR-215): `read_comment`, `contributor` or `full` (the default, and every agent's before tiers). |
+| `projectScope` | `all` (the default) reaches every project in the workspace, now and later; `selected` reaches only its rows in `agent_project_scopes`. The API says `projectIds`: null for all, or the allowlist. |
 
 - **Chosen** when a static token is created or an OAuth app is approved: an existing agent of
   the owner's in the token's workspace by id, or one by name, which joins the agent of that
@@ -512,6 +514,21 @@ or OAuth, acts as one (`mcp_tokens.agent_id`).
   `throw-mention:agent:<id>` in comments and their history, then deletes it) and delete one
   with nothing connected. Each connection shows when it was last used (`mcp_tokens.last_used_at`,
   written at most once a minute).
+- **Access** (THR-215) is the agent's, not its tokens': every token of an agent shares its
+  tier and projects, read with the credential on each request, so a change applies from the
+  next one. A moved connection or a merged agent's tokens take the target's. Tiers widen:
+  `read_comment` reads its projects (projects, statuses, tags, tasks, comments, history,
+  relations, releases and the change feed), comments and reacts; `contributor` also creates,
+  edits, moves, trashes, tags, relates, links and releases tasks; `full` also creates and
+  changes projects, statuses and tag definitions. An agent with `selected` projects sees no
+  other project's rows in any tool or in `list_changes`, and is refused writes to them as not
+  found; a relation needs both ends in reach to be listed, added or removed, though `blocked`
+  still counts a blocker it cannot see. It cannot `create_project` or `move_project`, which act
+  on the whole rail. `agent_project_scopes` (agent, project) rows cascade from both: an agent's
+  go with it (or with a merge), and a project purged for good leaves every allowlist; one in
+  the trash stays listed for when it is restored. Only Settings → Agents changes access
+  (`PATCH /api/agents/:id` with `access` and `projectIds`, projects of the agent's workspace
+  only, behind the `agentAccess` capability); no MCP tool does.
 - Revoking a token leaves its agent, which stays mentionable by id. Deleting an agent forgets
   it: what it wrote keeps `viaTokenName` and reads as from that token, and its mentions keep
   the name they were written with; merging is how its work moves to another agent. Agents are

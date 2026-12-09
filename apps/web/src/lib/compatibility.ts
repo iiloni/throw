@@ -74,6 +74,7 @@ const workflowInstructions = serverCapability('workflow-instructions');
 const commentReactions = serverCapability('comment-reactions');
 const customProjectIcons = serverCapability('custom-project-icons');
 const commentReplies = serverCapability('comment-replies');
+const agentAccess = serverCapability('agent-access');
 const linkPreviews = serverCapability('link-previews');
 
 // A capability saved by one tab also updates the other tabs' live values.
@@ -84,6 +85,7 @@ window.addEventListener('storage', ({ key }) => {
   commentReactions.readStorage(key);
   customProjectIcons.readStorage(key);
   commentReplies.readStorage(key);
+  agentAccess.readStorage(key);
   linkPreviews.readStorage(key);
 });
 
@@ -104,6 +106,9 @@ export const waitForCustomProjectIcons = customProjectIcons.waitForSupport;
 /** Replies and the mention list: an older server refuses a reply's target and has no list. */
 export const useCommentRepliesSupport = commentReplies.useSupport;
 export const ensureCommentRepliesSupport = commentReplies.ensureSupport;
+/** Agents' access tiers and projects: an older server refuses them and grants every agent all. */
+export const useAgentAccessSupport = agentAccess.useSupport;
+export const ensureAgentAccessSupport = agentAccess.ensureSupport;
 /** Link previews (ADR 0020): an older server has no previews shape, so links show bare. */
 export const useLinkPreviewsSupport = linkPreviews.useSupport;
 export const ensureLinkPreviewsSupport = linkPreviews.ensureSupport;
@@ -129,6 +134,7 @@ export function checkCompatibility(force = false): Promise<void> {
       commentReactions.remember(server, false);
       customProjectIcons.remember(server, false);
       commentReplies.remember(server, false);
+      agentAccess.remember(server, false);
       linkPreviews.remember(server, false);
       githubLinksServer.set(null);
       githubReleasesServer.set(null);
@@ -144,6 +150,7 @@ export function checkCompatibility(force = false): Promise<void> {
       commentReactions.remember(server, range.data.commentReactions);
       customProjectIcons.remember(server, range.data.customProjectIcons);
       commentReplies.remember(server, range.data.commentReplies);
+      agentAccess.remember(server, range.data.agentAccess);
       linkPreviews.remember(server, range.data.linkPreviews);
       githubLinksServer.set(range.data.githubTaskLinks ? server : null);
       githubReleasesServer.set(range.data.githubReleases ? server : null);

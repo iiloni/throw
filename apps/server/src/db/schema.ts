@@ -1,6 +1,7 @@
 import type {
   ActivityChange,
   ActivityKind,
+  AgentAccess,
   Color,
   CommentBody,
   Description,
@@ -175,9 +176,37 @@ export const agents = pgTable(
     instructions: text(),
     /** Refuses its clients' requests until resumed, keeping their tokens. */
     paused: boolean().notNull().default(false),
+    /** What its clients may do over MCP (THR-215). Agents from before tiers keep full access. */
+    access: text().$type<AgentAccess>().notNull().default('full'),
+    /** `all` reaches every project in the workspace; `selected` only `agent_project_scopes`. */
+    projectScope: text().$type<'all' | 'selected'>().notNull().default('all'),
     createdAt: createdAt(),
   },
-  (table) => [uniqueIndex().on(table.workspaceId, table.userId, table.name)],
+  (table) => [
+    uniqueIndex().on(table.workspaceId, table.userId, table.name),
+    check('agents_access_check', sql`${table.access} IN ('read_comment', 'contributor', 'full')`),
+    check('agents_project_scope_check', sql`${table.projectScope} IN ('all', 'selected')`),
+  ],
+);
+
+/**
+ * The projects an agent with a `selected` scope reaches. A project purged for good leaves its
+ * agents' allowlists with it; one in the trash stays on them, for when it is restored.
+ */
+export const agentProjectScopes = pgTable(
+  'agent_project_scopes',
+  {
+    agentId: uuid()
+      .notNull()
+      .references(() => agents.id, { onDelete: 'cascade' }),
+    projectId: uuid()
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.agentId, table.projectId] }),
+    index().on(table.projectId),
+  ],
 );
 
 /** Workspace-scoped credentials used only by the external MCP endpoint. */

@@ -20,6 +20,8 @@ export const compatibilitySchema = protocolRangeSchema.safeExtend({
   commentReactions: z.boolean().default(false),
   customProjectIcons: z.boolean().default(false),
   commentReplies: z.boolean().default(false),
+  /** Per-agent access tiers and project scopes (THR-215). */
+  agentAccess: z.boolean().default(false),
   /** The `link-previews` shape and `/api/link-previews` (ADR 0020). */
   linkPreviews: z.boolean().default(false),
 });

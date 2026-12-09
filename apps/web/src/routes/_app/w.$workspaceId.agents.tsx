@@ -26,5 +26,7 @@ function Page() {
         Workspace unavailable. Choose another workspace from the navigation menu.
       </p>
     );
-  return <AgentSettings key={shell.workspace.id} workspace={shell.workspace} />;
+  return (
+    <AgentSettings key={shell.workspace.id} workspace={shell.workspace} projects={shell.projects} />
+  );
 }

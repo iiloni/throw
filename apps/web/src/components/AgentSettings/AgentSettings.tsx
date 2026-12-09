@@ -1,19 +1,34 @@
 import {
+  AGENT_ACCESS_LABELS,
   type Agent,
+  type AgentAccess,
   type AgentConnection,
   agentNameSchema,
   agentSubtitleSchema,
   type Color,
   MAX_AGENT_SUBTITLE_LENGTH,
+  type Project,
   type UpdateAgent,
   type Workspace,
 } from '@throw/shared';
-import { AppWindow, KeyRound, Plus } from 'lucide-react';
+import {
+  AppWindow,
+  Check,
+  KeyRound,
+  Layers,
+  ListChecks,
+  type LucideIcon,
+  MessageSquare,
+  Plus,
+  ShieldCheck,
+  SquarePen,
+} from 'lucide-react';
 import { type FormEvent, useContext, useEffect, useId, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { AgentAvatar, isAgentIcon } from '@/components/AgentAvatar/AgentAvatar';
 import { ColorPicker } from '@/components/ColorPicker/ColorPicker';
 import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurface';
+import { ProjectIcon } from '@/components/ProjectIcon/ProjectIcon';
 import { ProjectIconPicker } from '@/components/ProjectIconPicker/ProjectIconPicker';
 import { SettingsRow, SettingsSection } from '@/components/SettingsSection/SettingsSection';
 import { Button } from '@/components/ui/button';
@@ -21,7 +36,11 @@ import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { InstructionsField } from '@/components/WorkflowInstructions/WorkflowInstructions';
 import { ApiError, api } from '@/lib/api';
-import { CompatibilityError } from '@/lib/compatibility';
+import {
+  CompatibilityError,
+  ensureAgentAccessSupport,
+  useAgentAccessSupport,
+} from '@/lib/compatibility';
 import { McpSettingsContext } from '@/lib/mcpSettings';
 import { refreshMentionables } from '@/lib/mentionables';
 
@@ -38,10 +57,17 @@ const refreshLooks = (workspaceId: string) => void refreshMentionables(workspace
 /**
  * Settings → Agents for one workspace (THR-201): the roles the person's MCP clients act as,
  * apart from the tokens and apps they connect with. Each agent has a name, a role line, a
- * color and icon, role instructions its clients read on connecting, and can be paused, have
- * its connections moved, be merged into another, or (with nothing connected) be deleted.
+ * color and icon, role instructions its clients read on connecting, an access tier and the
+ * projects it reaches (THR-215), and can be paused, have its connections moved, be merged into
+ * another, or (with nothing connected) be deleted. `projects` are the workspace's active ones.
  */
-export function AgentSettings({ workspace }: { workspace: Workspace }) {
+export function AgentSettings({
+  workspace,
+  projects,
+}: {
+  workspace: Workspace;
+  projects: readonly Project[];
+}) {
   const [state, setState] = useState<State>({ status: 'loading' });
   const [creating, setCreating] = useState(false);
 
@@ -141,6 +167,7 @@ export function AgentSettings({ workspace }: { workspace: Workspace }) {
           <AgentCard
             key={agent.id}
             agent={agent}
+            projects={projects}
             others={state.agents.filter(({ id }) => id !== agent.id)}
             onChanged={put}
             onReplaced={(agents) => edit(() => agents)}
@@ -173,8 +200,38 @@ function connectionLine(connection: AgentConnection) {
   return `${kind} · ${used}`;
 }
 
+const TIERS: { value: AgentAccess; icon: LucideIcon; description: string }[] = [
+  {
+    value: 'read_comment',
+    icon: MessageSquare,
+    description: 'Reads its projects, comments and reacts. Changes nothing else.',
+  },
+  {
+    value: 'contributor',
+    icon: SquarePen,
+    description: 'Also creates, edits, moves, tags, relates and releases tasks.',
+  },
+  {
+    value: 'full',
+    icon: ShieldCheck,
+    description: 'Also manages projects, statuses and tags.',
+  },
+];
+
+/** One line for an agent's access: its tier and how many projects it reaches. */
+export function accessSummary(agent: Agent, projects: readonly Project[]) {
+  const tier = AGENT_ACCESS_LABELS[agent.access];
+  if (agent.projectIds === null) return `${tier} · All projects`;
+  // Trashed projects stay on the list for when they are restored, but are not counted.
+  const reached = projects.filter(({ id }) => agent.projectIds?.includes(id));
+  if (reached.length === 0) return `${tier} · No projects`;
+  if (reached.length === 1) return `${tier} · ${reached[0]!.name}`;
+  return `${tier} · ${reached.length} projects`;
+}
+
 function AgentCard({
   agent,
+  projects,
   others,
   onChanged,
   onReplaced,
@@ -182,13 +239,16 @@ function AgentCard({
   onRemoved,
 }: {
   agent: Agent;
+  projects: readonly Project[];
   others: Agent[];
   onChanged: (agent: Agent) => void;
   onReplaced: (agents: Agent[]) => void;
   onMerged: (into: Agent) => void;
   onRemoved: () => void;
 }) {
+  const accessSupported = useAgentAccessSupport();
   const [editing, setEditing] = useState(false);
+  const [scoping, setScoping] = useState(false);
   const [moving, setMoving] = useState<AgentConnection | null>(null);
   const [merging, setMerging] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -244,6 +304,19 @@ function AgentCard({
             }}
           />
         </SettingsRow>
+        {accessSupported && (
+          <SettingsRow label="Access" description={accessSummary(agent, projects)}>
+            <Button
+              type="button"
+              variant="ghost"
+              className="min-h-11 shrink-0"
+              aria-label={`Change access for ${agent.name}`}
+              onClick={() => setScoping(true)}
+            >
+              Change
+            </Button>
+          </SettingsRow>
+        )}
         {agent.connections.length === 0 ? (
           <SettingsRow
             label="Nothing connected"
@@ -317,10 +390,21 @@ function AgentCard({
           onClose={() => setEditing(false)}
         />
       )}
+      {scoping && (
+        <AccessForm
+          agent={agent}
+          projects={projects}
+          onSaved={(saved) => {
+            onChanged(saved);
+            setScoping(false);
+          }}
+          onClose={() => setScoping(false)}
+        />
+      )}
       {moving && (
         <ChooseAgent
           title="Move to another agent"
-          explanation={`“${moving.name}” will act as the agent you choose from its next request. What it already wrote stays with ${agent.name}.`}
+          explanation={`“${moving.name}” will act as the agent you choose from its next request, with that agent’s access and projects. What it already wrote stays with ${agent.name}.`}
           action="Move"
           busyAction="Moving…"
           others={others}
@@ -334,7 +418,7 @@ function AgentCard({
       {merging && (
         <ChooseAgent
           title={`Merge ${agent.name}`}
-          explanation={`Its tokens and apps move to the agent you choose, and its comments, history and mentions will name that agent. ${agent.name} is then deleted. This cannot be undone.`}
+          explanation={`Its tokens and apps move to the agent you choose, taking that agent’s access and projects, and its comments, history and mentions will name that agent. ${agent.name} is then deleted. This cannot be undone.`}
           action="Merge"
           busyAction="Merging…"
           destructive
@@ -484,6 +568,187 @@ function AgentForm({
           </Button>
           <Button type="submit" disabled={busy || !name.trim()}>
             {busy ? 'Saving…' : agent ? 'Save' : 'Create agent'}
+          </Button>
+        </div>
+      </form>
+    </ManagementSurface>
+  );
+}
+
+const optionClass =
+  'relative flex min-h-11 cursor-pointer select-none items-start gap-3 rounded-2xl border-2 border-transparent bg-foreground/[0.04] px-3 py-3 transition-colors duration-200 hover:bg-foreground/[0.07] has-[:checked]:border-brand has-[:checked]:bg-foreground/[0.08] has-[:focus-visible]:ring-[3px] has-[:focus-visible]:ring-ring/60 has-[:disabled]:cursor-default has-[:disabled]:opacity-60';
+
+/** A card that is wholly its radio, as the GitHub connection's access modes are. */
+function OptionCard({
+  name,
+  checked,
+  onChange,
+  icon: Icon,
+  label,
+  description,
+}: {
+  name: string;
+  checked: boolean;
+  onChange: () => void;
+  icon: LucideIcon;
+  label: string;
+  description: string;
+}) {
+  return (
+    <label className={optionClass}>
+      <input
+        type="radio"
+        name={name}
+        checked={checked}
+        onChange={onChange}
+        className="absolute inset-0 cursor-pointer appearance-none rounded-[inherit] opacity-0"
+      />
+      <Icon className="mt-0.5 size-5 shrink-0 text-muted-foreground" aria-hidden />
+      <span className="min-w-0 flex-1">
+        <span className="block font-medium text-sm">{label}</span>
+        <span className="block text-muted-foreground text-sm">{description}</span>
+      </span>
+      {checked && <Check className="mt-0.5 size-4 shrink-0" aria-hidden />}
+    </label>
+  );
+}
+
+/**
+ * Sets what an agent's clients may do over MCP and in which projects (THR-215). Only people
+ * change it, here; no MCP tool can.
+ */
+function AccessForm({
+  agent,
+  projects,
+  onSaved,
+  onClose,
+}: {
+  agent: Agent;
+  projects: readonly Project[];
+  onSaved: (agent: Agent) => void;
+  onClose: () => void;
+}) {
+  const [access, setAccess] = useState<AgentAccess>(agent.access);
+  const [scoped, setScoped] = useState(agent.projectIds !== null);
+  const [chosen, setChosen] = useState<ReadonlySet<string>>(() => new Set(agent.projectIds ?? []));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const tierName = useId();
+  const scopeName = useId();
+  const close = () => {
+    if (!busy) onClose();
+  };
+  const toggle = (id: string) =>
+    setChosen((current) => {
+      const next = new Set(current);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      // Asked afresh: a remembered answer, or a form opened before the server changed, could
+      // send fields an older server refuses.
+      await ensureAgentAccessSupport(true);
+      // Projects in the trash stay chosen (they are not listed), for when they are restored.
+      onSaved(await api.updateAgent(agent.id, { access, projectIds: scoped ? [...chosen] : null }));
+    } catch (failure) {
+      setError(
+        failure instanceof CompatibilityError && failure.issue === 'server-too-old'
+          ? 'Access needs a newer Throw server.'
+          : 'Could not save its access. Check your connection and try again.',
+      );
+      setBusy(false);
+    }
+  }
+
+  return (
+    <ManagementSurface open title={`Access for ${agent.name}`} onClose={close}>
+      <form onSubmit={save} className="flex flex-col gap-5 px-4 pb-4">
+        <fieldset className="flex flex-col gap-2" disabled={busy}>
+          <legend className="mb-2 font-medium text-sm">What it can do</legend>
+          {TIERS.map((tier) => (
+            <OptionCard
+              key={tier.value}
+              name={tierName}
+              checked={access === tier.value}
+              onChange={() => setAccess(tier.value)}
+              icon={tier.icon}
+              label={AGENT_ACCESS_LABELS[tier.value]}
+              description={tier.description}
+            />
+          ))}
+        </fieldset>
+        <fieldset className="flex flex-col gap-2" disabled={busy}>
+          <legend className="mb-2 font-medium text-sm">Projects</legend>
+          <OptionCard
+            name={scopeName}
+            checked={!scoped}
+            onChange={() => setScoped(false)}
+            icon={Layers}
+            label="All projects"
+            description="Every project in this workspace, including new ones."
+          />
+          <OptionCard
+            name={scopeName}
+            checked={scoped}
+            onChange={() => setScoped(true)}
+            icon={ListChecks}
+            label="Selected projects"
+            description="Only the ones you choose. It cannot create or reorder projects."
+          />
+          {scoped && (
+            <fieldset className="flex min-w-0 flex-col gap-1 pt-1" aria-label="Its projects">
+              {projects.length === 0 && (
+                <p className="px-1 text-muted-foreground text-sm">
+                  This workspace has no projects yet.
+                </p>
+              )}
+              {projects.map((project) => (
+                <label
+                  key={project.id}
+                  className="flex min-h-11 cursor-pointer items-center gap-3 rounded-xl px-2 hover:bg-foreground/[0.04]"
+                >
+                  <span
+                    data-color={project.color}
+                    className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-tint text-tint-accent"
+                  >
+                    <ProjectIcon name={project.icon} className="size-4" />
+                  </span>
+                  <span className="min-w-0 flex-1 break-words text-sm">
+                    <span className="font-medium">{project.name}</span>{' '}
+                    <span className="text-muted-foreground">{project.key}</span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={chosen.has(project.id)}
+                    onChange={() => toggle(project.id)}
+                    className="size-4 shrink-0 accent-brand"
+                  />
+                </label>
+              ))}
+            </fieldset>
+          )}
+        </fieldset>
+        <p className="text-muted-foreground text-sm">
+          It applies from its clients’ next request. They are told it when they connect, and can
+          never change it.
+        </p>
+        {error && (
+          <p role="alert" className="text-destructive text-sm">
+            {error}
+          </p>
+        )}
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button type="button" variant="secondary" disabled={busy} onClick={close}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={busy}>
+            {busy ? 'Saving…' : 'Save'}
           </Button>
         </div>
       </form>

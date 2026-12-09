@@ -79,7 +79,10 @@ integrations.
   changes with a cursor-based feed. A workspace and each project can hold workflow instructions
   that agents read on connecting and cannot change. Each connection acts as a named agent with
   a role, a look and its own role instructions, managed in Settings → Agents apart from the
-  token or app it connects with.
+  token or app it connects with. Settings also limits what each agent may do (Read & comment,
+  Contributor or Full access) and which projects it reaches (all, or the ones chosen), so a
+  narrow role such as a reviewer cannot change the board; agents are told their limits on
+  connecting and cannot change them.
 - Outbound webhooks that wake an external agent when a workspace or project changes. Each
   sends a small signed notice and the agent reads the change from the MCP feed. A user
   creates them in Settings; they run no rules and change nothing in Throw. Quiet mode, a

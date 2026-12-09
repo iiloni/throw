@@ -214,6 +214,9 @@ describe.skipIf(!testPostgres)('link previews against Postgres', { timeout: 30_0
       viaTokenName: 'Agent',
       tokenId,
       viaAgentId: token!.agent_id as string,
+      agentName: 'Agent',
+      access: 'full' as const,
+      projectIds: null,
     };
     const { task } = await createTaskTool(actor, {
       projectId,

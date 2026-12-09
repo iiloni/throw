@@ -47,6 +47,7 @@ import { publicRelease } from '../github/releases';
 import type { McpActor } from '../lib/mcpTokens';
 import { mentionsIn, mentionsYou } from '../lib/mentionables';
 import { memberWorkspaces } from '../lib/workspaces';
+import { inScope, notFoundMessage, reaches } from './grant';
 import { blocksToMarkdown } from './markdown';
 
 export class ToolError extends Error {}
@@ -155,6 +156,23 @@ export async function connectionAgent(actor: McpActor) {
   return agent ?? null;
 }
 
+/**
+ * The projects an agent limited to some reaches, by key, trashed ones included since its
+ * tools still reach them; null when it reaches all.
+ */
+export async function scopeProjects(actor: McpActor) {
+  if (actor.projectIds === null) return null;
+  return db
+    .select({
+      key: projects.key,
+      name: projects.name,
+      trashed: sql<boolean>`${projects.deletedAt} IS NOT NULL`,
+    })
+    .from(projects)
+    .where(and(inArray(projects.workspaceId, workspacesFor(actor)), inScope(actor, projects.id)))
+    .orderBy(asc(projects.key));
+}
+
 export async function listProjects(
   actor: McpActor,
   input: McpInput<'list_projects'>,
@@ -175,6 +193,7 @@ export async function listProjects(
     .where(
       and(
         inArray(projects.workspaceId, workspacesFor(actor)),
+        inScope(actor, projects.id),
         input.includeTrashed ? undefined : isNull(projects.deletedAt),
         input.cursor ? gt(projects.id, input.cursor) : undefined,
       ),
@@ -188,8 +207,14 @@ export async function requireProject(actor: McpActor, id: string) {
   const [project] = await db
     .select({ id: projects.id })
     .from(projects)
-    .where(and(eq(projects.id, id), inArray(projects.workspaceId, workspacesFor(actor))));
-  if (!project) throw new ToolError('Project not found.');
+    .where(
+      and(
+        eq(projects.id, id),
+        inArray(projects.workspaceId, workspacesFor(actor)),
+        inScope(actor, projects.id),
+      ),
+    );
+  if (!project) throw new ToolError(notFoundMessage(actor, 'Project'));
 }
 
 export async function listStatuses(
@@ -311,6 +336,7 @@ function taskPage(actor: McpActor, input: McpPageInput, ...filters: (SQL | undef
     .where(
       and(
         inArray(tasks.workspaceId, workspacesFor(actor)),
+        inScope(actor, tasks.projectId),
         input.cursor ? gt(tasks.id, input.cursor) : undefined,
         ...filters,
       ),
@@ -333,15 +359,57 @@ export async function findTask(actor: McpActor, reference: string) {
     .select({ id: tasks.id, key })
     .from(tasks)
     .innerJoin(projects, eq(tasks.projectId, projects.id))
-    .where(and(inArray(tasks.workspaceId, workspacesFor(actor)), taskFilter(reference)))
+    .where(
+      and(
+        inArray(tasks.workspaceId, workspacesFor(actor)),
+        inScope(actor, tasks.projectId),
+        taskFilter(reference),
+      ),
+    )
     .limit(1);
   return task;
 }
 
 export async function requireTask(actor: McpActor, reference: string) {
   const task = await findTask(actor, reference);
-  if (!task) throw new ToolError('Task not found.');
+  if (!task) throw new ToolError(notFoundMessage(actor, 'Task'));
   return task;
+}
+
+/**
+ * A comment on a task in the agent's projects, for a reaction to it. Absent, or out of reach,
+ * it is refused as not found.
+ */
+export async function requireComment(actor: McpActor, id: string) {
+  const [comment] = await db
+    .select({ id: comments.id })
+    .from(comments)
+    .where(
+      and(
+        eq(comments.id, id),
+        inArray(comments.workspaceId, workspacesFor(actor)),
+        inScope(actor, comments.projectId),
+      ),
+    );
+  if (!comment) throw new ToolError(notFoundMessage(actor, 'Comment'));
+}
+
+/**
+ * Refuses a relation the agent may not change: one with an end in a project it does not
+ * reach. A relation that is gone is left to the write, which answers it as absent.
+ */
+export async function requireRelationInScope(actor: McpActor, id: string) {
+  if (actor.projectIds === null) return;
+  const ends = await db
+    .select({ projectId: tasks.projectId })
+    .from(taskRelations)
+    .innerJoin(
+      tasks,
+      or(eq(tasks.id, taskRelations.sourceTaskId), eq(tasks.id, taskRelations.targetTaskId)),
+    )
+    .where(and(eq(taskRelations.id, id), inArray(taskRelations.workspaceId, workspacesFor(actor))));
+  if (ends.some(({ projectId }) => !reaches(actor, projectId)))
+    throw new ToolError(notFoundMessage(actor, 'Relation'));
 }
 
 export async function listTasks(
@@ -477,13 +545,24 @@ export async function relationTargetOf(actor: McpActor, taskId: string) {
     .innerJoin(projects, eq(tasks.projectId, projects.id))
     .innerJoin(statuses, eq(tasks.statusId, statuses.id))
     .leftJoin(parent, eq(tasks.parentId, parent.id))
-    .where(and(eq(tasks.id, taskId), inArray(tasks.workspaceId, workspacesFor(actor))))
+    .where(
+      and(
+        eq(tasks.id, taskId),
+        inArray(tasks.workspaceId, workspacesFor(actor)),
+        inScope(actor, tasks.projectId),
+      ),
+    )
     .limit(1);
-  if (!target) throw new ToolError('Task not found.');
+  if (!target) throw new ToolError(notFoundMessage(actor, 'Task'));
   return target;
 }
 
-/** A task's relations, as it sees them, with the tasks on their other ends. */
+/**
+ * A task's relations, as it sees them, with the tasks on their other ends. An agent limited
+ * to some projects sees only the relations whose other end it reaches, while `blocked` still
+ * counts every open blocker, as the app's blocked mark does, so it does not pick up work
+ * that waits on something it cannot see.
+ */
 export async function taskRelationsOf(actor: McpActor, taskId: string) {
   const rows = await db
     .select()
@@ -523,7 +602,7 @@ export async function taskRelationsOf(actor: McpActor, taskId: string) {
   const relations = seen
     .flatMap(({ row, role, otherTaskId }) => {
       const task = byId.get(otherTaskId);
-      return task ? [{ id: row.id, relation: role, task }] : [];
+      return task && reaches(actor, task.projectId) ? [{ id: row.id, relation: role, task }] : [];
     })
     .sort(
       (a, b) =>
@@ -552,9 +631,15 @@ export async function getTask(
     .innerJoin(projects, eq(tasks.projectId, projects.id))
     .innerJoin(statuses, eq(tasks.statusId, statuses.id))
     .leftJoin(parent, eq(tasks.parentId, parent.id))
-    .where(and(inArray(tasks.workspaceId, workspacesFor(actor)), taskFilter(input.task)))
+    .where(
+      and(
+        inArray(tasks.workspaceId, workspacesFor(actor)),
+        inScope(actor, tasks.projectId),
+        taskFilter(input.task),
+      ),
+    )
     .limit(1);
-  if (!task) throw new ToolError('Task not found.');
+  if (!task) throw new ToolError(notFoundMessage(actor, 'Task'));
 
   const [subtaskRows, commentRows, historyRows, assignments, linked, githubRows, releases] =
     await Promise.all([
