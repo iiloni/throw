@@ -23,6 +23,8 @@ import {
   githubConnections,
   githubDeliveries,
   linkPreviews,
+  projectGithubConnections,
+  projectGithubSettings,
   projects,
   statuses,
   tags,
@@ -265,9 +267,14 @@ async function seedThrowGithub(
   const connection = {
     id: uuidv7(),
     workspaceId: project.workspaceId,
-    projectId: project.id,
     repository: demoRepository,
   };
+  // A project that follows a repository keeps it, and its history, across re-seeding.
+  const [following] = await tx
+    .select({ id: projectGithubConnections.connectionId })
+    .from(projectGithubConnections)
+    .where(eq(projectGithubConnections.projectId, project.id));
+  if (following) return;
   const created = await tx
     .insert(githubConnections)
     .values({
@@ -276,9 +283,20 @@ async function seedThrowGithub(
       webhookToken: newWebhookToken(),
       encryptedWebhookSecret: encryptSecret(demoSecret(env.BETTER_AUTH_SECRET), githubSecretKey),
     })
-    .onConflictDoNothing({ target: githubConnections.projectId })
+    .onConflictDoNothing()
     .returning({ id: githubConnections.id });
-  if (!created.length) return;
+  // Another project of the workspace connected the repository first, with its own secret, which
+  // github-sim could not sign for; the demo history would land in that project's connection.
+  if (!created.length) {
+    console.log(`Skipped the ${demoRepository} demo connection: the workspace already connects it`);
+    return;
+  }
+  await tx.insert(projectGithubConnections).values({
+    projectId: project.id,
+    connectionId: connection.id,
+    workspaceId: project.workspaceId,
+    createdBy: userId,
+  });
   const now = Date.now();
   for (const fixture of THROW_GITHUB_EVENTS) {
     const spec =
@@ -296,7 +314,11 @@ async function seedThrowGithub(
       await tx
         .insert(githubDeliveries)
         .values({ connectionId: connection.id, deliveryId, event: item.event, receivedAt });
-      const handled = await dispatchGithubEvent(tx, { connection, deliveryId, ...item });
+      const handled = await dispatchGithubEvent(tx, {
+        connection: { ...connection, projectIds: [project.id] },
+        deliveryId,
+        ...item,
+      });
       if (handled.status === 'ignored') throw new Error(handled.reason);
       await tx
         .update(githubConnections)
@@ -311,16 +333,14 @@ async function seedThrowGithub(
   }
   // Enable rules after replaying the history so the board opens in its curated layout.
   const status = (name: string) => allStatuses.find((s) => s.name === name)!.id;
-  await tx
-    .update(githubConnections)
-    .set({
-      prDraftOpenedStatusId: status('In progress'),
-      prReadyForReviewStatusId: status('In review'),
-      prMergedStatusId: status('Done'),
-      prClosedStatusId: status('Cancelled'),
-      issueClosedStatusId: status('Done'),
-    })
-    .where(eq(githubConnections.id, connection.id));
+  await tx.insert(projectGithubSettings).values({
+    projectId: project.id,
+    prDraftOpenedStatusId: status('In progress'),
+    prReadyForReviewStatusId: status('In review'),
+    prMergedStatusId: status('Done'),
+    prClosedStatusId: status('Cancelled'),
+    issueClosedStatusId: status('Done'),
+  });
 }
 
 const color = (hue: number, saturation: number, lightness: number) =>

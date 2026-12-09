@@ -674,6 +674,33 @@ ADR 0020): one row per workspace and normalized URL (`link_previews`, synced as
 - Rows go with their workspace. Removing a link from the text leaves its row; the app shows
   previews only for the links the text holds now.
 
+## GitHub repository connection
+
+A workspace's connection to one GitHub repository (THR-233, ADR 0017), and the projects that
+follow it. All three tables are server-only: never synced, left out of backups and cleared by
+a restore. Members manage them through `/api/integrations/github`.
+
+| Table | Key | Holds |
+| --- | --- | --- |
+| `github_connections` | `id`; unique `(workspace_id, lower(repository))` | The repository as entered, `webhook` or `token` mode, on/off, the inbound URL's token, the encrypted webhook secret and optional token, and the last delivery's outcome. |
+| `project_github_connections` | `(project_id, connection_id)` | A project that follows the connection. `workspace_id` is in both composite foreign keys, so a project binds only its own workspace's connections. |
+| `project_github_settings` | `project_id` | The project's five status rules (`pr_draft_opened_status_id` … `issue_closed_status_id`), shared by every repository it follows. |
+
+- **One connection per repository.** A second connection to the same repository in a
+  workspace, in any case, is refused with 409; other workspaces have their own.
+- **A delivery reaches every project that follows.** It is verified, deduplicated and its
+  review or check signal stored once, on `github_deliveries` for the connection, then handled
+  for each active bound project in id order. A connection that is off, or that no active
+  project follows, records the delivery as ignored without claiming it.
+- **Rules belong to the project.** Every target is one of the project's statuses; deleting a
+  status sets the rules naming it to null. A project with no row has every rule off.
+- **Purges.** Purging a project removes its bindings and rules and leaves the connection to
+  the workspace. Deleting a connection removes its bindings and delivery receipts. Deleting the
+  workspace removes everything.
+- **Links and releases stay per project.** `task_github_links`, `github_releases` and
+  `task_github_releases` keep their `project_id`; a repository two projects follow gets its own
+  rows in each.
+
 ## What other tables keep doing
 
 Workspaces, projects, statuses and comments apply updates in the order they arrive, with a

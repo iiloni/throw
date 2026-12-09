@@ -236,8 +236,15 @@
     {
       "idx": 33,
       "version": "7",
-      "when": 1796850263957,
-      "tag": "0033_multi_agent_tokens",
+      "when": 1796843040252,
+      "tag": "0033_workspace_github_connections",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1796852417374,
+      "tag": "0034_multi_agent_tokens",
       "breakpoints": true
     }
   ]

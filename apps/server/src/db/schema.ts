@@ -362,7 +362,12 @@ export const projects = pgTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (table) => [index().on(table.workspaceId), uniqueIndex().on(table.workspaceId, table.key)],
+  (table) => [
+    index().on(table.workspaceId),
+    uniqueIndex().on(table.workspaceId, table.key),
+    // The target of composite keys that keep a row's project inside the row's workspace.
+    uniqueIndex().on(table.id, table.workspaceId),
+  ],
 );
 
 /**
@@ -864,10 +869,11 @@ export const webhookDeliveries = pgTable(
 );
 
 /**
- * A project's connection to one GitHub repository (ADR 0017). Server-only like webhooks:
- * never synced, excluded from backups and cleared by a restore, because it holds the inbound
- * webhook secret and an optional access token, both encrypted under the server's auth secret.
- * It belongs to the project, so any member of its workspace manages it (ADR 0004).
+ * A workspace's connection to one GitHub repository (ADR 0017), at most one per repository
+ * compared without regard to case. Server-only like webhooks: never synced, excluded from
+ * backups and cleared by a restore, because it holds the inbound webhook secret and an optional
+ * access token, both encrypted under the server's auth secret. Any member of the workspace
+ * manages it (ADR 0004); projects follow it through `project_github_connections`.
  */
 export const githubConnections = pgTable(
   'github_connections',
@@ -876,10 +882,6 @@ export const githubConnections = pgTable(
     workspaceId: uuid()
       .notNull()
       .references(() => workspaces.id, { onDelete: 'cascade' }),
-    projectId: uuid()
-      .notNull()
-      .unique()
-      .references(() => projects.id, { onDelete: 'cascade' }),
     /** `owner/repo` as it was entered; deliveries compare it without regard to case. */
     repository: text().notNull(),
     authMode: text().$type<GithubAuthMode>().notNull().default('webhook'),
@@ -894,18 +896,15 @@ export const githubConnections = pgTable(
     lastDeliveryEvent: text(),
     lastDeliveryStatus: text().$type<GithubDeliveryStatus>(),
     lastDeliveryDetail: text(),
-    // Status rules (ADR 0017): the status each event moves linked tasks to, or null when off.
-    // Routes check a status is the project's own; deleting one turns its rules off.
-    prDraftOpenedStatusId: uuid().references(() => statuses.id, { onDelete: 'set null' }),
-    prReadyForReviewStatusId: uuid().references(() => statuses.id, { onDelete: 'set null' }),
-    prMergedStatusId: uuid().references(() => statuses.id, { onDelete: 'set null' }),
-    prClosedStatusId: uuid().references(() => statuses.id, { onDelete: 'set null' }),
-    issueClosedStatusId: uuid().references(() => statuses.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (table) => [
-    index().on(table.workspaceId),
+    uniqueIndex('github_connections_repository').on(
+      table.workspaceId,
+      sql`lower(${table.repository})`,
+    ),
+    uniqueIndex().on(table.id, table.workspaceId),
     check('github_connections_auth_mode', sql`${table.authMode} IN ('webhook', 'token')`),
     check(
       'github_connections_token_mode',
@@ -913,6 +912,56 @@ export const githubConnections = pgTable(
     ),
   ],
 );
+
+/**
+ * Which of its workspace's repositories a project follows (ADR 0017): a delivery for the
+ * repository reaches every bound project. Both keys carry the workspace, so a project can only
+ * follow its own workspace's connections. Purging either side removes the binding.
+ * Server-only with the connection.
+ */
+export const projectGithubConnections = pgTable(
+  'project_github_connections',
+  {
+    projectId: uuid().notNull(),
+    connectionId: uuid().notNull(),
+    workspaceId: uuid().notNull(),
+    createdBy: text().references(() => user.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.projectId, table.connectionId] }),
+    foreignKey({
+      name: 'project_github_connections_project_fk',
+      columns: [table.projectId, table.workspaceId],
+      foreignColumns: [projects.id, projects.workspaceId],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'project_github_connections_connection_fk',
+      columns: [table.connectionId, table.workspaceId],
+      foreignColumns: [githubConnections.id, githubConnections.workspaceId],
+    }).onDelete('cascade'),
+    index().on(table.connectionId),
+  ],
+);
+
+/**
+ * A project's GitHub settings, shared by every repository it follows: the status rules (ADR
+ * 0017), each the status an event moves linked tasks to, or null when off. Routes check a
+ * status is the project's own; deleting one turns its rules off. Server-only with the
+ * connections, so a restore clears it.
+ */
+export const projectGithubSettings = pgTable('project_github_settings', {
+  projectId: uuid()
+    .primaryKey()
+    .references(() => projects.id, { onDelete: 'cascade' }),
+  prDraftOpenedStatusId: uuid().references(() => statuses.id, { onDelete: 'set null' }),
+  prReadyForReviewStatusId: uuid().references(() => statuses.id, { onDelete: 'set null' }),
+  prMergedStatusId: uuid().references(() => statuses.id, { onDelete: 'set null' }),
+  prClosedStatusId: uuid().references(() => statuses.id, { onDelete: 'set null' }),
+  issueClosedStatusId: uuid().references(() => statuses.id, { onDelete: 'set null' }),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
 
 /**
  * The `X-GitHub-Delivery` IDs a connection has accepted, so a redelivery is answered without

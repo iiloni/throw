@@ -1,4 +1,4 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Transaction } from '../db/client';
 import { githubDeliveries, taskGithubLinks as links } from '../db/schema';
@@ -214,6 +214,7 @@ export const handleSignal: GithubEventHandler = async (
     return { status: 'ignored', reason: 'Missing GitHub signal metadata' };
   const repo = connection.repository.toLowerCase();
   const signal = { event, review: r ?? undefined, check, workflow: actionsRun };
+  // Stored once on the connection's receipt, however many projects follow the repository.
   await tx
     .update(githubDeliveries)
     .set({
@@ -224,6 +225,7 @@ export const handleSignal: GithubEventHandler = async (
       and(
         eq(githubDeliveries.connectionId, connection.id),
         eq(githubDeliveries.deliveryId, deliveryId),
+        isNull(githubDeliveries.signalKey),
       ),
     );
   const rows = await tx

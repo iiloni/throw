@@ -131,10 +131,17 @@ claims none of their deliveries, and turning it off sends what has a net change 
 leaves `held` ones held. The rail's Quiet mode button and the phone switcher's switch show it
 while a webhook is on or it is on (`lib/webhookQuietMode.ts`; offline only while on, unchangeable);
 the phone title carries a mark.
-A project can connect to one GitHub repository (ADR 0017), from project settings' GitHub page
-(`components/GithubConnection`). `apps/server/src/github` verifies GitHub's signed webhooks at
-`/api/integrations/github/webhooks/<token>`, deduplicates them by `X-GitHub-Delivery` and hands
-them to `githubHandlers` in `github/dispatch.ts`, where the integration's later parts add theirs.
+GitHub repositories connect to a workspace, one connection per repository (ADR 0017, THR-233:
+`github_connections`), and any number of its projects follow each one
+(`project_github_connections`); a project's status rules are its own
+(`project_github_settings`), shared by every repository it follows. `routes/github.ts` declares
+the workspace routes (`/api/integrations/github/workspaces/:workspaceId/connections`) and the
+project's bindings, rules and older single-repository routes, and `github/connections.ts`
+carries them out; the older routes act on the repository the project followed first. Project settings' GitHub page (`components/GithubConnection`) still uses
+those older routes. `apps/server/src/github` verifies GitHub's signed webhooks at
+`/api/integrations/github/webhooks/<token>`, deduplicates them by `X-GitHub-Delivery` once per
+connection and hands them to `githubHandlers` in `github/dispatch.ts` once per active project
+that follows the repository, in project id order (`dispatchGithubEvent`).
 Its opt-in status rules (`github/statusRules.ts`) move linked tasks when a pull request or issue
 changes state, in the delivery's transaction and as a board move would; the link and status
 change share one history entry and one webhook (`recordGithubChange` in `github/linkData.ts`).
@@ -157,8 +164,9 @@ The task pane leads its GitHub links with release pills (`TaskReleases`), or Mer
 while a merged pull request waits for a shipped release; both boards filter by Unreleased or a
 release through `BoardData.releases` (`boardReleases` in `lib/githubReleases.ts`, matching MCP's
 `unreleased`), which the prototype leaves out to hide the Release filter.
-`POST …/projects/:projectId/backfill` imports GitHub history from before the connection
-(`github/backfill.ts`, ADR 0017): links, releases and bindings, without status rules, history
+`POST …/projects/:projectId/connections/:connectionId/backfill` (or `…/backfill` for the first
+repository) imports one repository's GitHub history from before the connection into a project
+(`github/backfill.ts`, ADR 0017), one run at a time per binding: links, releases and bindings, without status rules, history
 entries or outbound webhooks. `github/api.ts` reads GitHub within its limits and
 `github/releasePlan.ts` picks each task's earliest release. The GitHub page's History section
 (`GithubConnection/History.tsx`) runs it when the connection says `canBackfill`.
@@ -543,16 +551,22 @@ Catch's, so stacks of both run side by side on one machine.
   explain in a progress update whether you recommend a review and why.
 - Follow `docs/ai-reviews.md`. Finish the implementation and local checks before
   recommending a review, and explain which criteria it meets. Applying or reapplying
-  `ai review` requires explicit developer approval for that review. Direct cubic
-  review comments require the same approval. A developer's request for a review
-  authorizes it; if they already applied the label, inspect that request before
-  creating another. Do not request a review on every push or treat a label left on
-  a PR as approval for another review.
+  `ai review` requires explicit developer approval for that review. A direct full
+  review request (`@cubic-dev-ai review this PR`) requires the same approval. A
+  developer's request for a review, or their applying the label, authorizes it; if
+  they already applied the label, inspect that request before creating another. Do
+  not request a review on every push or treat a label left on a PR as approval for
+  another full review.
 - Recommend at most one full review per PR on your own initiative, before asking
-  for merge approval. Further full or incremental reviews require developer approval
-  unless their earlier approval explicitly covered them. A developer-requested or
-  approved review must complete before merging; report it as pending if cubic has
-  not completed after a reasonable wait.
+  for merge approval. Approving a review (requesting it, approving your
+  recommendation or applying `ai review`) also covers incremental reviews
+  (`@cubic-dev-ai incremental review`) of that PR after meaningful fixes: request
+  them without asking again. Each further full review (reapplying `ai review` or
+  posting `@cubic-dev-ai review this PR`) requires its own explicit developer
+  approval unless the earlier approval explicitly covered it. A developer-requested
+  or approved review, and any incremental review requested under it, must complete
+  before merging; report it as pending if cubic has not completed after a
+  reasonable wait.
 - Wait for cubic's completed review and read its summary, inline comments and discussion
   replies. A green request workflow or an acknowledgement is not a completed review.
   Check which commit was reviewed; findings from an older revision must be checked
@@ -567,10 +581,11 @@ Catch's, so stacks of both run side by side on one machine.
   deferred (with the reason and remaining impact). Do not silently dismiss findings,
   resolve a thread just to clear it, or expand the task into unrelated refactoring.
   Ask the user about a valid finding that requires a material scope or design change.
-- After meaningful fixes, recommend one incremental review, obtain developer approval
-  unless already authorized, then request it and evaluate its results.
-  A full rerun is for a deliberate fresh review or when incremental review cannot
-  establish a safe range. Do not keep requesting full reviews to obtain a clean result.
+- After meaningful fixes, request an incremental review under the approval that
+  covered the earlier review, and evaluate its results. Request one per round of
+  meaningful fixes, not on every push. A full rerun is for a deliberate fresh review
+  or when incremental review cannot establish a safe range, and needs explicit
+  developer approval. Do not keep requesting full reviews to obtain a clean result.
   Summarize the reviewed commit, fixes, rejected findings and unresolved risks in the
   PR description and final update.
 - If cubic is unavailable, silent or quota-limited, use the documented troubleshooting

@@ -75,10 +75,17 @@ async function makeProject(request: APIRequestContext, account: Account, key: st
 
 const managed = (projectId: string) => `/api/integrations/github/projects/${projectId}`;
 
-async function connect(request: APIRequestContext, account: Account, projectId: string) {
+// Projects of one workspace share its connection to a repository, whose secret is shown when
+// it is made, so each project here connects a repository of its own.
+async function connect(
+  request: APIRequestContext,
+  account: Account,
+  projectId: string,
+  repository = 'org/repo',
+) {
   const created = await request.post(managed(projectId), {
     headers: account.headers,
-    data: { repository: 'org/repo' },
+    data: { repository },
   });
   expect(created.status(), await created.text()).toBe(201);
   const { secret, connection } = githubConnectionSecretResponseSchema.parse(await created.json());
@@ -90,7 +97,7 @@ async function connect(request: APIRequestContext, account: Account, projectId: 
     issueClosed: null,
   });
   return async (event: string, fields: Record<string, unknown>, expectedStatus = 200) => {
-    const body = JSON.stringify({ repository: { full_name: 'org/repo' }, ...fields });
+    const body = JSON.stringify({ repository: { full_name: repository }, ...fields });
     const response = await request.post(new URL(connection.webhookUrl).pathname, {
       data: body,
       headers: {
@@ -275,7 +282,7 @@ test('status rules take only the project’s own statuses and turn off when one 
   ).toBe(400);
 
   // Purging a project whose connection names its statuses removes them all together.
-  await connect(request, owner, other.id);
+  await connect(request, owner, other.id, 'org/other');
   expect(
     (await patchRules(request, owner, other.id, { prMerged: other.statuses.done })).status(),
   ).toBe(200);
@@ -290,7 +297,12 @@ test('status rules take only the project’s own statuses and turn off when one 
   expect(
     (await request.delete(`/api/projects/${other.id}`, { headers: owner.headers })).status(),
   ).toBe(200);
-  expect(query(`SELECT id FROM github_connections WHERE project_id = '${other.id}'`)).toEqual([]);
+  expect(
+    query(
+      `SELECT project_id FROM project_github_settings WHERE project_id = '${other.id}'
+       UNION ALL SELECT project_id FROM project_github_connections WHERE project_id = '${other.id}'`,
+    ),
+  ).toEqual([]);
 });
 
 test('GitHub events move linked tasks once, as GitHub, by the project’s rules @api', async ({

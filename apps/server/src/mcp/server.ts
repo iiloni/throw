@@ -344,7 +344,7 @@ export function throwMcpServer(connection: McpActor | SharedCredential, instruct
   register(
     'link_github',
     mcpTools.link_github,
-    'Link a GitHub issue or pull request from the connected repository to a task.',
+    'Link a GitHub issue or pull request to a task, from any enabled repository its project follows.',
     async (actor, input) => addGithubLink(actor, (await requireTask(actor, input.task)).id, input),
   );
   register(

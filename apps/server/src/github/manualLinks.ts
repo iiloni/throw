@@ -1,9 +1,15 @@
 import { type linkGithubRequestSchema, parseGithubLink, sameGithubRepository } from '@throw/shared';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import type { z } from 'zod';
 import { db, type Transaction } from '../db/client';
-import { githubConnections, taskGithubLinks as links, projects, tasks } from '../db/schema';
+import {
+  githubConnections,
+  taskGithubLinks as links,
+  projectGithubConnections,
+  projects,
+  tasks,
+} from '../db/schema';
 import { currentTxid } from '../lib/txid';
 import { memberWorkspaces } from '../lib/workspaces';
 import type { WriteActor } from '../lib/writeActor';
@@ -44,6 +50,7 @@ export async function addGithubLink(
     // holds it before reaching the others.
     const [found] = await find().for('share', { of: projects });
     if (!found) throw new LinkError('Task not found', 404);
+    // Any repository the project follows will do, while its connection is on.
     const [connection] = await tx
       .select({
         id: githubConnections.id,
@@ -51,10 +58,20 @@ export async function addGithubLink(
         enabled: githubConnections.enabled,
       })
       .from(githubConnections)
-      .where(eq(githubConnections.projectId, found.projectId))
-      .for('no key update');
+      .innerJoin(
+        projectGithubConnections,
+        eq(projectGithubConnections.connectionId, githubConnections.id),
+      )
+      .where(
+        and(
+          eq(projectGithubConnections.projectId, found.projectId),
+          sql`lower(${githubConnections.repository}) = ${item.repo}`,
+        ),
+      )
+      .orderBy(asc(githubConnections.id))
+      .for('no key update', { of: githubConnections });
     if (!connection?.enabled || !sameGithubRepository(connection.repo, item.repo))
-      throw new LinkError('The link must belong to the connected repository', 409);
+      throw new LinkError('The link must belong to a repository the project follows', 409);
     const [task] = await find().for('share', { of: tasks });
     if (!task) throw new LinkError('Task not found', 404);
     const known = await tx

@@ -1,13 +1,13 @@
 import { parseArgs } from 'node:util';
 import { GITHUB_WEBHOOK_PATH } from '@throw/shared';
-import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { and, sql as drizzleSql, eq, inArray, isNull } from 'drizzle-orm';
 import { db, sql } from '../db/client';
-import { githubConnections, projects, user } from '../db/schema';
+import { githubConnections, projectGithubConnections, projects, user } from '../db/schema';
 import { env } from '../env';
 import { memberWorkspaces } from '../lib/workspaces';
 import { demoRepository, demoSecret, signedDelivery, simulatedEvent } from './githubEvents';
 
-async function demoToken() {
+async function demoToken(repository: string) {
   const [admin] = await db
     .select({ id: user.id })
     .from(user)
@@ -16,18 +16,23 @@ async function demoToken() {
     ? await db
         .select({ token: githubConnections.webhookToken })
         .from(githubConnections)
-        .innerJoin(projects, eq(projects.id, githubConnections.projectId))
+        .innerJoin(
+          projectGithubConnections,
+          eq(projectGithubConnections.connectionId, githubConnections.id),
+        )
+        .innerJoin(projects, eq(projects.id, projectGithubConnections.projectId))
         .where(
           and(
             inArray(projects.workspaceId, memberWorkspaces(db, admin.id)),
             eq(projects.name, 'Throw'),
             isNull(projects.deletedAt),
+            drizzleSql`lower(${githubConnections.repository}) = lower(${repository})`,
           ),
         )
     : [];
   if (!connection)
     throw new Error(
-      'No connected demo Throw project. Use a fresh demo seed or supply --token, --secret and --repo.',
+      `The demo Throw project does not follow ${repository}. Use a fresh demo seed or supply --token and --secret.`,
     );
   return connection.token;
 }
@@ -50,12 +55,13 @@ try {
   });
   if (!command || extra.length)
     throw new Error('Usage: github-sim EVENT [TASK] [options]. See ./scripts/dev.sh help.');
-  const event = simulatedEvent(command, values.repo ?? demoRepository, task, {
+  const repository = values.repo ?? demoRepository;
+  const event = simulatedEvent(command, repository, task, {
     pr: values.pr === undefined ? undefined : Number(values.pr),
     issue: values.issue === undefined ? undefined : Number(values.issue),
     tag: values.tag,
   });
-  const token = values.token ?? (await demoToken());
+  const token = values.token ?? (await demoToken(repository));
   // Compose exec targets this checkout, including when its public hostname is unreachable inside Docker.
   const url = new URL(
     `${GITHUB_WEBHOOK_PATH}/${encodeURIComponent(token)}`,

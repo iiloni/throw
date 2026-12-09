@@ -44,6 +44,7 @@ import {
   githubBackfillResultSchema,
   githubConnectionResponseSchema,
   githubConnectionSecretResponseSchema,
+  githubConnectResponseSchema,
   githubReleasesResponseSchema,
   githubReleaseWriteSchema,
   type linkGithubRequestSchema,
@@ -301,7 +302,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(20_000),
-    }).then(githubConnectionSecretResponseSchema.parse),
+    }).then(githubConnectResponseSchema.parse),
   updateGithubConnection: (projectId: string, body: UpdateGithubConnection) =>
     request<unknown>(`/integrations/github/projects/${projectId}`, {
       method: 'PATCH',

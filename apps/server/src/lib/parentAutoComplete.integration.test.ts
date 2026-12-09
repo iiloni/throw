@@ -506,17 +506,21 @@ describe.skipIf(!testPostgres)('parent completion against Postgres', { timeout: 
     expect(await log(parent)).toMatchObject([{ user_id: owner.id }]);
   });
 
+  // Each test's project connects a repository of its own, so the workspace makes a new
+  // connection and shows its secret.
+  let repositories = 0;
   async function connect(statusRules: Record<string, string>) {
     const managed = `integrations/github/projects/${projectId}`;
+    const repository = `acme/app-${++repositories}`;
     const { secret, connection } = githubConnectionSecretResponseSchema.parse(
-      await (await ok(await request(managed, 'POST', { repository: 'acme/app' }), 201)).json(),
+      await (await ok(await request(managed, 'POST', { repository }), 201)).json(),
     );
     await ok(await request(managed, 'PATCH', { statusRules }));
     let at = Date.UTC(2026, 0, 1);
     return (title: string, number: number, merged: boolean) => {
       at += 1000;
       const body = JSON.stringify({
-        repository: { full_name: 'acme/app' },
+        repository: { full_name: repository },
         action: merged ? 'closed' : 'opened',
         pull_request: {
           number,

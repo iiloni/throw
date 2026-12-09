@@ -1,5 +1,5 @@
 {
-  "id": "7baa81f2-3ea1-4dde-8997-7ee8824c602a",
+  "id": "251da5bd-c54d-4e68-a2e7-24670b7e2f59",
   "prevId": "c0ba6c8b-2be4-4925-879c-3c69dd2b368e",
   "version": "7",
   "dialect": "postgresql",
@@ -453,12 +453,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "via_agent_id": {
-          "name": "via_agent_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "txid": {
           "name": "txid",
           "type": "xid8",
@@ -630,12 +624,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "via_agent_id": {
-          "name": "via_agent_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "emoji": {
           "name": "emoji",
           "type": "text",
@@ -758,7 +746,6 @@
             "comment_id",
             "user_id",
             "via_token_id",
-            "via_agent_id",
             "emoji"
           ]
         }
@@ -1009,12 +996,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "project_id": {
-          "name": "project_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
         "repository": {
           "name": "repository",
           "type": "text",
@@ -1089,36 +1070,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "pr_draft_opened_status_id": {
-          "name": "pr_draft_opened_status_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "pr_ready_for_review_status_id": {
-          "name": "pr_ready_for_review_status_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "pr_merged_status_id": {
-          "name": "pr_merged_status_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "pr_closed_status_id": {
-          "name": "pr_closed_status_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "issue_closed_status_id": {
-          "name": "issue_closed_status_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -1135,9 +1086,36 @@
         }
       },
       "indexes": {
-        "github_connections_workspace_id_index": {
-          "name": "github_connections_workspace_id_index",
+        "github_connections_repository": {
+          "name": "github_connections_repository",
           "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "lower(\"repository\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "github_connections_id_workspace_id_index": {
+          "name": "github_connections_id_workspace_id_index",
+          "columns": [
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
             {
               "expression": "workspace_id",
               "isExpression": false,
@@ -1145,7 +1123,7 @@
               "nulls": "last"
             }
           ],
-          "isUnique": false,
+          "isUnique": true,
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -1165,19 +1143,6 @@
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
-        "github_connections_project_id_projects_id_fk": {
-          "name": "github_connections_project_id_projects_id_fk",
-          "tableFrom": "github_connections",
-          "tableTo": "projects",
-          "columnsFrom": [
-            "project_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
         "github_connections_created_by_user_id_fk": {
           "name": "github_connections_created_by_user_id_fk",
           "tableFrom": "github_connections",
@@ -1190,82 +1155,10 @@
           ],
           "onDelete": "set null",
           "onUpdate": "no action"
-        },
-        "github_connections_pr_draft_opened_status_id_statuses_id_fk": {
-          "name": "github_connections_pr_draft_opened_status_id_statuses_id_fk",
-          "tableFrom": "github_connections",
-          "tableTo": "statuses",
-          "columnsFrom": [
-            "pr_draft_opened_status_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "github_connections_pr_ready_for_review_status_id_statuses_id_fk": {
-          "name": "github_connections_pr_ready_for_review_status_id_statuses_id_fk",
-          "tableFrom": "github_connections",
-          "tableTo": "statuses",
-          "columnsFrom": [
-            "pr_ready_for_review_status_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "github_connections_pr_merged_status_id_statuses_id_fk": {
-          "name": "github_connections_pr_merged_status_id_statuses_id_fk",
-          "tableFrom": "github_connections",
-          "tableTo": "statuses",
-          "columnsFrom": [
-            "pr_merged_status_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "github_connections_pr_closed_status_id_statuses_id_fk": {
-          "name": "github_connections_pr_closed_status_id_statuses_id_fk",
-          "tableFrom": "github_connections",
-          "tableTo": "statuses",
-          "columnsFrom": [
-            "pr_closed_status_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "github_connections_issue_closed_status_id_statuses_id_fk": {
-          "name": "github_connections_issue_closed_status_id_statuses_id_fk",
-          "tableFrom": "github_connections",
-          "tableTo": "statuses",
-          "columnsFrom": [
-            "issue_closed_status_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
-        "github_connections_projectId_unique": {
-          "name": "github_connections_projectId_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "project_id"
-          ]
-        },
         "github_connections_webhookToken_unique": {
           "name": "github_connections_webhookToken_unique",
           "nullsNotDistinct": false,
@@ -2004,82 +1897,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.mcp_token_agents": {
-      "name": "mcp_token_agents",
-      "schema": "",
-      "columns": {
-        "token_id": {
-          "name": "token_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "agent_id": {
-          "name": "agent_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "mcp_token_agents_agent_id_index": {
-          "name": "mcp_token_agents_agent_id_index",
-          "columns": [
-            {
-              "expression": "agent_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "mcp_token_agents_token_id_mcp_tokens_id_fk": {
-          "name": "mcp_token_agents_token_id_mcp_tokens_id_fk",
-          "tableFrom": "mcp_token_agents",
-          "tableTo": "mcp_tokens",
-          "columnsFrom": [
-            "token_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "mcp_token_agents_agent_id_agents_id_fk": {
-          "name": "mcp_token_agents_agent_id_agents_id_fk",
-          "tableFrom": "mcp_token_agents",
-          "tableTo": "agents",
-          "columnsFrom": [
-            "agent_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "mcp_token_agents_token_id_agent_id_pk": {
-          "name": "mcp_token_agents_token_id_agent_id_pk",
-          "columns": [
-            "token_id",
-            "agent_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.mcp_tokens": {
       "name": "mcp_tokens",
       "schema": "",
@@ -2106,14 +1923,7 @@
           "name": "agent_id",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": false
-        },
-        "agent_scope": {
-          "name": "agent_scope",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'pinned'"
+          "notNull": true
         },
         "name": {
           "name": "name",
@@ -2243,7 +2053,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },
@@ -2258,16 +2068,7 @@
         }
       },
       "policies": {},
-      "checkConstraints": {
-        "mcp_tokens_agent_scope_check": {
-          "name": "mcp_tokens_agent_scope_check",
-          "value": "\"mcp_tokens\".\"agent_scope\" IN ('pinned', 'selected', 'all')"
-        },
-        "mcp_tokens_pinned_agent_check": {
-          "name": "mcp_tokens_pinned_agent_check",
-          "value": "\"mcp_tokens\".\"agent_scope\" <> 'pinned' OR \"mcp_tokens\".\"agent_id\" IS NOT NULL"
-        }
-      },
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.oauth_clients": {
@@ -2466,6 +2267,260 @@
             "id"
           ],
           "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.project_github_connections": {
+      "name": "project_github_connections",
+      "schema": "",
+      "columns": {
+        "project_id": {
+          "name": "project_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "connection_id": {
+          "name": "connection_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "project_github_connections_connection_id_index": {
+          "name": "project_github_connections_connection_id_index",
+          "columns": [
+            {
+              "expression": "connection_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "project_github_connections_created_by_user_id_fk": {
+          "name": "project_github_connections_created_by_user_id_fk",
+          "tableFrom": "project_github_connections",
+          "tableTo": "user",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "project_github_connections_project_fk": {
+          "name": "project_github_connections_project_fk",
+          "tableFrom": "project_github_connections",
+          "tableTo": "projects",
+          "columnsFrom": [
+            "project_id",
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id",
+            "workspace_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "project_github_connections_connection_fk": {
+          "name": "project_github_connections_connection_fk",
+          "tableFrom": "project_github_connections",
+          "tableTo": "github_connections",
+          "columnsFrom": [
+            "connection_id",
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id",
+            "workspace_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "project_github_connections_project_id_connection_id_pk": {
+          "name": "project_github_connections_project_id_connection_id_pk",
+          "columns": [
+            "project_id",
+            "connection_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.project_github_settings": {
+      "name": "project_github_settings",
+      "schema": "",
+      "columns": {
+        "project_id": {
+          "name": "project_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "pr_draft_opened_status_id": {
+          "name": "pr_draft_opened_status_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "pr_ready_for_review_status_id": {
+          "name": "pr_ready_for_review_status_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "pr_merged_status_id": {
+          "name": "pr_merged_status_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "pr_closed_status_id": {
+          "name": "pr_closed_status_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "issue_closed_status_id": {
+          "name": "issue_closed_status_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "project_github_settings_project_id_projects_id_fk": {
+          "name": "project_github_settings_project_id_projects_id_fk",
+          "tableFrom": "project_github_settings",
+          "tableTo": "projects",
+          "columnsFrom": [
+            "project_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "project_github_settings_pr_draft_opened_status_id_statuses_id_fk": {
+          "name": "project_github_settings_pr_draft_opened_status_id_statuses_id_fk",
+          "tableFrom": "project_github_settings",
+          "tableTo": "statuses",
+          "columnsFrom": [
+            "pr_draft_opened_status_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "project_github_settings_pr_ready_for_review_status_id_statuses_id_fk": {
+          "name": "project_github_settings_pr_ready_for_review_status_id_statuses_id_fk",
+          "tableFrom": "project_github_settings",
+          "tableTo": "statuses",
+          "columnsFrom": [
+            "pr_ready_for_review_status_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "project_github_settings_pr_merged_status_id_statuses_id_fk": {
+          "name": "project_github_settings_pr_merged_status_id_statuses_id_fk",
+          "tableFrom": "project_github_settings",
+          "tableTo": "statuses",
+          "columnsFrom": [
+            "pr_merged_status_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "project_github_settings_pr_closed_status_id_statuses_id_fk": {
+          "name": "project_github_settings_pr_closed_status_id_statuses_id_fk",
+          "tableFrom": "project_github_settings",
+          "tableTo": "statuses",
+          "columnsFrom": [
+            "pr_closed_status_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "project_github_settings_issue_closed_status_id_statuses_id_fk": {
+          "name": "project_github_settings_issue_closed_status_id_statuses_id_fk",
+          "tableFrom": "project_github_settings",
+          "tableTo": "statuses",
+          "columnsFrom": [
+            "issue_closed_status_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },
@@ -2698,6 +2753,27 @@
             },
             {
               "expression": "key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "projects_id_workspace_id_index": {
+          "name": "projects_id_workspace_id_index",
+          "columns": [
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "workspace_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -3385,12 +3461,6 @@
         },
         "via_token_id": {
           "name": "via_token_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "via_agent_id": {
-          "name": "via_agent_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": false

@@ -86,6 +86,7 @@ async function openAgents(page: Page, workspaceId: string) {
 
 test('an agent gets a role and look apart from its token, and pausing it refuses its client', async ({
   page,
+  isMobile,
 }) => {
   const f = await fixture(page);
   const agent = await connect(f.token);
@@ -138,14 +139,22 @@ test('an agent gets a role and look apart from its token, and pausing it refuses
   expect(again.getInstructions()).toMatch(/Request changes rather than editing\.$/);
   await again.close();
 
-  // Its comment wears the agent's name and color, and names the token it came through.
+  // Its comment wears the agent's name and color in place of the person's, and its badge
+  // names the token it came through: a hint for a mouse, spelled out by a tap.
   await page.goto(`/w/${f.workspaceId}/p/${f.projectId}?view=board&task=${f.taskId}`);
-  const comment = page.getByRole('article').filter({ hasText: 'The spec reads well.' });
-  await expect(comment).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
-  const pill = comment.getByText('Reviewer', { exact: true });
-  await expect(pill).toBeVisible();
-  await expect(pill.locator('xpath=..')).toHaveAttribute('data-color', 'violet');
-  await expect(comment.getByText('via T3 Code laptop')).toBeVisible();
+  const comment = page.getByRole('article', { name: 'Reviewer commented' });
+  await expect(comment).toContainText('The spec reads well.', { timeout: APP_LOAD_TIMEOUT });
+  await expect(comment).not.toContainText('You');
+  const pill = comment.getByRole('button', { name: 'Reviewer', exact: true });
+  await expect(pill).toHaveAttribute('data-color', 'violet');
+  await expect(pill).toHaveAccessibleDescription('Via T3 Code laptop');
+  if (isMobile) {
+    await pill.click();
+    await expect(comment.getByText('Via T3 Code laptop')).toBeVisible();
+  } else {
+    await pill.hover();
+    await expect(page.getByRole('tooltip')).toContainText('Via T3 Code laptop');
+  }
 });
 
 test('moves a token to another agent and merges agents, carrying comments and mentions', async ({
