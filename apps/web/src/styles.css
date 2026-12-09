@@ -23,25 +23,154 @@
 .bn-container.task-editor .bn-block-outer {
   line-height: inherit;
 }
-/* Match BlockNote's .bn-block-content padding directly on each preview block (including code blocks). */
+/*
+ * The preview a task opens with (DescriptionPreview) is laid out as BlockNote lays out the
+ * editor that replaces it, so nothing beneath the description moves at the swap. Each block
+ * keeps its margins inside it, as .bn-block-content does, and takes its padding. The root
+ * takes what Tiptap sets on .ProseMirror, which decides where a long line wraps.
+ */
+.description-preview {
+  overflow-wrap: break-word;
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0;
+}
+.description-preview-block {
+  display: flow-root;
+}
 .description-preview-block > :first-child {
   padding-block: 3px;
 }
+/* BlockNote's nested group: 24 px in, with a guide 4 px in beside it. */
+.description-preview-children {
+  margin-left: 4px;
+  padding-left: 19px;
+  border-left: 1px solid light-dark(#cfcfcf, #7f7f7f);
+}
+/* An empty line keeps BlockNote's 2 px, which its placeholder follows. */
+.description-preview-block p {
+  min-width: 2px;
+}
+/* BlockNote's placeholder, the ::after of an editor's only, empty block. */
+.description-placeholder {
+  max-width: 100%;
+  margin-inline: -2px;
+  /* BlockNote's --bn-colors-side-menu in each scheme. */
+  color: light-dark(#cfcfcf, #7f7f7f);
+  font-style: italic;
+  pointer-events: none;
+}
+/* The room an editable description leaves below its last block to click into. */
+.description-trailing-block,
+.bn-container.task-editor .bn-trailing-block {
+  height: 30px;
+}
+/* BlockNote's list markers (a block's ::before) and its checkbox, quote and divider. */
+.description-list {
+  display: flex;
+}
+.description-list-marker {
+  display: flex;
+  flex-shrink: 0;
+  justify-content: center;
+  min-width: 24px;
+  padding-right: 4px;
+}
+.description-checklist {
+  display: flex;
+}
+/* Catch's checkbox, drawn the same way in the editor and the preview in every engine. */
+.description-checklist > div,
+.bn-container.task-editor [data-content-type="checkListItem"] > div:has(> input) {
+  display: flex;
+  align-items: center;
+  height: 24px;
+}
+.description-checkbox,
+.bn-container.task-editor [data-content-type="checkListItem"] > div > input {
+  --checkbox-size: 1.25rem;
+  appearance: none;
+  position: relative;
+  display: block;
+  flex-shrink: 0;
+  width: var(--checkbox-size);
+  height: var(--checkbox-size);
+  margin: 0 8px 0 4px;
+  border: calc(var(--checkbox-size) / 12) solid var(--muted-foreground);
+  border-radius: calc(var(--checkbox-size) / 6);
+  background: transparent;
+}
+.description-checkbox.is-checked,
+.bn-container.task-editor [data-content-type="checkListItem"] > div > input:checked {
+  border-color: var(--brand);
+  background: var(--brand);
+}
+.description-checkbox.is-checked::after,
+.bn-container.task-editor [data-content-type="checkListItem"] > div > input:checked::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--brand-foreground);
+  mask:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m5 12 4 4L19 6' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+.bn-container.task-editor [data-content-type="checkListItem"] > div > input:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+}
+.description-quote {
+  margin: 0;
+  padding-left: 1em;
+  border-left: 2px solid #7d797a;
+  color: #7d797a;
+}
+.description-divider {
+  flex: 1;
+  margin: 0.5em 0;
+  border: none;
+  border-top: 1px solid #7d797a;
+}
+/* BlockNote's table, with the room its handles take around it. */
+.description-table {
+  width: 100%;
+  padding: 9px 22px 22px 9px;
+  overflow: hidden;
+}
+.description-table table {
+  border-collapse: collapse;
+  table-layout: fixed;
+  overflow: hidden;
+  word-break: break-word;
+}
+.description-table :is(td, th) {
+  position: relative;
+  padding: 5px 10px;
+  border: 1px solid #ddd;
+  vertical-align: top;
+}
+.description-table :is(td, th):not([data-colwidth]) {
+  min-width: 120px;
+}
+.description-table th {
+  font-weight: 700;
+  text-align: left;
+}
+.description-table :is(td, th) > p {
+  min-height: 1.5rem;
+  white-space: break-spaces;
+}
 /* A posted comment is as tall as its text; only an editor keeps room to write in. */
+.comment-body .description-preview,
 .comment-body .bn-container.task-editor .bn-editor {
   min-height: 0;
 }
 /* BlockNote greys its placeholder for a white page; a comment's card may be tinted. */
+.comment-composer .description-placeholder,
 .comment-composer .bn-block-content:has(.ProseMirror-trailingBreak:only-child)::after {
   color: var(--muted-foreground);
 }
 .bn-container.task-editor [data-content-type="heading"] {
   font-family: var(--font-display);
-}
-.bn-container.task-editor [data-content-type="checkListItem"] input {
-  width: 1.25rem;
-  height: 1.25rem;
-  accent-color: var(--brand);
 }
 /*
  * Inline code is set as the preview sets it (DescriptionPreview), so it holds through the swap.
