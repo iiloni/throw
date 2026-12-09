@@ -3,7 +3,7 @@ import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 import { db } from '../db/client';
 import { agents, mcpTokens } from '../db/schema';
 import { verifyAccess } from '../mcpOauth/tokens';
-import { type AgentGrantRequest, checkGrant, writeGrant } from './agents';
+import { type AgentGrantRequest, type CheckedGrant, checkGrant, writeGrant } from './agents';
 import { credentialColumns, credentialOf, type McpCredential } from './mcpCredential';
 import { memberWorkspaces } from './workspaces';
 
@@ -54,36 +54,40 @@ export function updateToken(
   { kind, name, grant }: { kind: 'token' | 'app'; name?: string; grant: AgentGrantRequest },
 ) {
   return db.transaction(async (tx) => {
+    const owned = and(
+      eq(mcpTokens.id, id),
+      eq(mcpTokens.userId, userId),
+      kind === 'token' ? isNull(mcpTokens.clientId) : isNotNull(mcpTokens.clientId),
+    );
+    // Read first and locked only after the grant's agents: a merge locks agents and then the
+    // tokens on them, so taking the token first could deadlock with it. A token's workspace
+    // never changes, so the unlocked read is enough to check the grant against.
     const [token] = await tx
-      .select({
-        id: mcpTokens.id,
-        workspaceId: mcpTokens.workspaceId,
-        name: mcpTokens.name,
-        clientId: mcpTokens.clientId,
-      })
+      .select({ id: mcpTokens.id, workspaceId: mcpTokens.workspaceId, name: mcpTokens.name })
       .from(mcpTokens)
-      .where(
-        and(
-          eq(mcpTokens.id, id),
-          eq(mcpTokens.userId, userId),
-          kind === 'token' ? isNull(mcpTokens.clientId) : isNotNull(mcpTokens.clientId),
-        ),
-      )
-      .for('update');
+      .where(owned);
     if (!token) return null;
+    let checked: CheckedGrant | null = null;
     if (grant.agentScope !== undefined) {
       // Agents change only in a workspace the person still belongs to; a token left behind
       // can still be renamed or revoked.
       const [member] = await memberWorkspaces(tx, userId, token.workspaceId);
       if (!member) return null;
-      const checked = await checkGrant(
+      checked = await checkGrant(
         tx,
         { userId, workspaceId: token.workspaceId, tokenName: name ?? token.name },
         grant,
       );
       if (!checked) return 'no-agent' as const;
-      await writeGrant(tx, token.id, checked);
     }
+    const [locked] = await tx
+      .select({ id: mcpTokens.id })
+      .from(mcpTokens)
+      .where(owned)
+      .for('update');
+    // Revoked meanwhile.
+    if (!locked) return null;
+    if (checked) await writeGrant(tx, token.id, checked);
     if (name !== undefined)
       await tx.update(mcpTokens).set({ name }).where(eq(mcpTokens.id, token.id));
     const [row] = await tx.select(tokenMetadata).from(mcpTokens).where(eq(mcpTokens.id, token.id));

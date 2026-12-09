@@ -19,19 +19,39 @@ ALTER TABLE "mcp_tokens" ADD CONSTRAINT "mcp_tokens_agent_id_agents_id_fk" FOREI
 ALTER TABLE "comment_reactions" ADD CONSTRAINT "comment_reactions_reactor_emoji" UNIQUE NULLS NOT DISTINCT("comment_id","user_id","via_token_id","via_agent_id","emoji");--> statement-breakpoint
 ALTER TABLE "mcp_tokens" ADD CONSTRAINT "mcp_tokens_agent_scope_check" CHECK ("mcp_tokens"."agent_scope" IN ('pinned', 'selected', 'all'));--> statement-breakpoint
 ALTER TABLE "mcp_tokens" ADD CONSTRAINT "mcp_tokens_pinned_agent_check" CHECK ("mcp_tokens"."agent_scope" <> 'pinned' OR "mcp_tokens"."agent_id" IS NOT NULL);--> statement-breakpoint
--- Token writes so far name their agent, so a shared token's agents can tell them apart: a
--- comment's from the comment, which a merge kept current, and the rest from their token.
+-- Token writes and reactions so far name the agent they were made as, so a shared token's
+-- agents can tell them apart. A comment's history takes the comment's agent, which merges kept
+-- current. Otherwise, as 0028 resolved comments and task history: the owner's agent named as
+-- the token by then (a token renamed onto an agent's name had moved to it, so its earlier rows
+-- stay with the agent they were made as), or else the agent its token acts as now.
 UPDATE "comment_activity" AS "a" SET "via_agent_id" = "c"."via_agent_id"
 FROM "comments" AS "c"
 WHERE "a"."via_token_id" IS NOT NULL AND "c"."id" = "a"."comment_id" AND "c"."via_token_id" = "a"."via_token_id";--> statement-breakpoint
-UPDATE "comment_activity" AS "a" SET "via_agent_id" = "t"."agent_id"
-FROM "mcp_tokens" AS "t"
-WHERE "a"."via_agent_id" IS NULL AND "t"."id" = "a"."via_token_id";--> statement-breakpoint
-UPDATE "structure_activity" AS "a" SET "via_agent_id" = "t"."agent_id"
-FROM "mcp_tokens" AS "t"
-WHERE "t"."id" = "a"."via_token_id";--> statement-breakpoint
--- A token's reactions so far are its agent's, as its writes are; each token had one agent, so
--- they stay apart under the reactor's uniqueness.
-UPDATE "comment_reactions" AS "r" SET "via_agent_id" = "t"."agent_id"
-FROM "mcp_tokens" AS "t"
-WHERE "t"."id" = "r"."via_token_id";
+UPDATE "comment_activity" SET "via_agent_id" = coalesce(
+  (SELECT "agents"."id" FROM "agents"
+   WHERE "agents"."workspace_id" = "comment_activity"."workspace_id"
+     AND "agents"."user_id" = "comment_activity"."user_id"
+     AND "agents"."name" = "comment_activity"."via_token_name"
+     AND "agents"."created_at" <= "comment_activity"."created_at"),
+  (SELECT "mcp_tokens"."agent_id" FROM "mcp_tokens" WHERE "mcp_tokens"."id" = "comment_activity"."via_token_id")
+)
+WHERE "comment_activity"."via_token_id" IS NOT NULL AND "comment_activity"."via_agent_id" IS NULL;--> statement-breakpoint
+UPDATE "structure_activity" SET "via_agent_id" = coalesce(
+  (SELECT "agents"."id" FROM "agents"
+   WHERE "agents"."workspace_id" = "structure_activity"."workspace_id"
+     AND "agents"."user_id" = "structure_activity"."user_id"
+     AND "agents"."name" = "structure_activity"."via_token_name"
+     AND "agents"."created_at" <= "structure_activity"."created_at"),
+  (SELECT "mcp_tokens"."agent_id" FROM "mcp_tokens" WHERE "mcp_tokens"."id" = "structure_activity"."via_token_id")
+)
+WHERE "structure_activity"."via_token_id" IS NOT NULL;--> statement-breakpoint
+-- Each reaction already holds its emoji once per token, so naming its agent keeps it unique.
+UPDATE "comment_reactions" SET "via_agent_id" = coalesce(
+  (SELECT "agents"."id" FROM "agents"
+   WHERE "agents"."workspace_id" = "comment_reactions"."workspace_id"
+     AND "agents"."user_id" = "comment_reactions"."user_id"
+     AND "agents"."name" = "comment_reactions"."via_token_name"
+     AND "agents"."created_at" <= "comment_reactions"."created_at"),
+  (SELECT "mcp_tokens"."agent_id" FROM "mcp_tokens" WHERE "mcp_tokens"."id" = "comment_reactions"."via_token_id")
+)
+WHERE "comment_reactions"."via_token_id" IS NOT NULL;

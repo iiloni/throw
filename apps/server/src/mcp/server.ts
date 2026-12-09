@@ -1,7 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { asAgentSchema, changeCursorErrorSchema, mcpAgentTools, mcpTools } from '@throw/shared';
-import type { z } from 'zod';
+import { z } from 'zod';
 import { addGithubLink, LinkError, removeGithubLink } from '../github/manualLinks';
 import { listReleases, setReleaseBinding } from '../github/releases';
 import {
@@ -66,13 +66,27 @@ const failed = (text: string): CallToolResult => ({
 export function throwMcpServer(connection: McpActor | SharedCredential, instructions?: string) {
   const server = new McpServer({ name: 'Throw', version: '1.0.0' }, { instructions });
   const shared = isShared(connection) ? connection : null;
-  const asAgent = asAgentSchema
-    .optional()
-    .describe(
-      shared?.defaultAgentId
-        ? 'The agent this call acts as: its name or id from list_agents. Leave it out to act as this connection’s default agent.'
-        : 'Required: the agent this call acts as, by its name or id from list_agents. This connection has no default agent.',
-    );
+  // Required in the schema without a default, so schema-driven clients send it; a call that
+  // still leaves it out is told how to call again.
+  const asAgent = shared?.defaultAgentId
+    ? asAgentSchema
+        .optional()
+        .describe(
+          'The agent this call acts as: its name or id from list_agents. Leave it out to act as this connection’s default agent.',
+        )
+    : z
+        .string({
+          error: (issue) =>
+            issue.input === undefined
+              ? 'This connection is shared by several agents and has no default, so pass asAgent with the name or id of the agent this call acts as. list_agents lists them.'
+              : undefined,
+        })
+        .trim()
+        .min(1)
+        .max(80)
+        .describe(
+          'The agent this call acts as, by its name or id from list_agents. This connection has no default agent.',
+        );
 
   /** The actor a call acts as, with the arguments its tool reads, or why it cannot act. */
   async function actorFor(args: unknown) {

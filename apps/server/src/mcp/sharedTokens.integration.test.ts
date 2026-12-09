@@ -297,10 +297,14 @@ describe.skipIf(!testPostgres)(
       const getTask = listed.find(({ name }) => name === 'get_task')!;
       expect(getTask.inputSchema.properties).toHaveProperty('asAgent');
 
+      // Without a default the schema itself asks for it, so clients see it is required.
+      expect(getTask.inputSchema.required).toContain('asAgent');
       const missing = await call(shared.secret, 'list_projects', {});
       expect(missing.error).toContain('pass asAgent');
-      expect(missing.error).toContain('“Orchestrator”, “Reviewer”');
       expect(missing.error).toContain('list_agents');
+      const unknown = await call(shared.secret, 'list_projects', { asAgent: 'Builder' });
+      expect(unknown.error).toContain('cannot act as “Builder”');
+      expect(unknown.error).toContain('“Orchestrator”, “Reviewer”');
 
       const { data, error } = await call(shared.secret, 'list_agents');
       expect(error).toBeNull();
@@ -706,7 +710,7 @@ describe.skipIf(!testPostgres)(
       await db.transaction((tx) => deleteAgent(tx, third));
       expect(await sql`SELECT 1 FROM mcp_tokens WHERE id = ${pinned.id}`).toHaveLength(0);
       expect(await grantOf(both.id)).toMatchObject({ agentId: null, allowedAgentIds: [] });
-      const empty = await call(both.secret, 'list_projects', {});
+      const empty = await call(both.secret, 'list_projects', { asAgent: 'Third' });
       expect(empty.error).toContain('This connection can act as: none.');
       // The database refuses a pinned token without its agent.
       await expect(

@@ -559,8 +559,9 @@ or OAuth, acts as one (`mcp_tokens.agent_id`), or, shared (THR-237), as one of s
   every MCP call names its agent with `asAgent`; a check requires it for `pinned`, and a
   `selected` token's default is one of its agents. Each call acts as the agent it resolves to,
   with that agent's pause, access, projects and attribution, and `list_agents` lists them.
-  Deleting an agent deletes the tokens pinned to it and leaves shared ones without it (its
-  allowlist rows go and a default of it is set null); a merge repoints pinned tokens,
+  Deleting an agent is refused (409) while tokens are pinned to it, as under Managed, and
+  leaves shared ones without it (its allowlist rows go and a default of it is set null); a
+  merge repoints pinned tokens,
   defaults and allowlists. Settings → Agents lists shared tokens under each agent as
   `sharedConnections`. `comment_activity` and `structure_activity` record `via_agent_id` as
   `task_activity` does, so a shared token's agents tell their writes apart in `list_changes`,

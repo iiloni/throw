@@ -1,9 +1,10 @@
 import { expect, test, vi } from 'vitest';
 import { actAs, credentialOf, type SharedCredential, type TokenAgent } from './mcpCredential';
 
-vi.mock('../db/client', () => ({
-  db: { update: () => ({ set: () => ({ where: () => ({ catch: () => undefined }) }) }) },
-}));
+const noteUse = vi.hoisted(() =>
+  vi.fn(() => ({ set: () => ({ where: () => ({ catch: () => undefined }) }) })),
+);
+vi.mock('../db/client', () => ({ db: { update: noteUse } }));
 
 const credential: SharedCredential = {
   tokenId: '0199a0a0-0000-7000-8000-0000000000t1',
@@ -139,4 +140,32 @@ test('reads a shared token without its agent, and a pinned one as before', () =>
     paused: 'Reviewer',
     tokenId: credential.tokenId,
   });
+});
+
+test('notes a use at most once a minute, refused or not', () => {
+  const row = {
+    tokenId: credential.tokenId,
+    userId: 'owner',
+    workspaceId: 'workspace',
+    viaTokenName: 'Harness',
+    viaAgentId: reviewer.id,
+    agentScope: 'pinned' as const,
+    agentName: 'Reviewer',
+    paused: true,
+    access: 'read_comment' as const,
+    projectScope: 'all' as const,
+    scopedProjectIds: [],
+    lastUsedAt: new Date(),
+  };
+  noteUse.mockClear();
+  // A paused agent's client still calling shows in Settings.
+  expect(credentialOf({ ...row, lastUsedAt: new Date(0) })).toHaveProperty('paused', 'Reviewer');
+  expect(noteUse).toHaveBeenCalledTimes(1);
+  credentialOf({ ...row, lastUsedAt: null });
+  expect(noteUse).toHaveBeenCalledTimes(2);
+  credentialOf(row);
+  credentialOf({ ...row, agentScope: 'all' });
+  expect(noteUse).toHaveBeenCalledTimes(2);
+  credentialOf({ ...row, agentScope: 'all', lastUsedAt: new Date(0) });
+  expect(noteUse).toHaveBeenCalledTimes(3);
 });

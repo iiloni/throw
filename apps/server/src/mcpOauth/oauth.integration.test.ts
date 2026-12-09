@@ -75,11 +75,11 @@ describe.skipIf(!base)('MCP OAuth against Postgres', () => {
       body: new URLSearchParams({ resource, client_id: client, ...values }),
     });
   }
-  async function approved() {
+  async function approved(grant: Record<string, unknown> = {}) {
     const { path, headers } = await pending();
     const approved = await post(
       `${path}/approve`,
-      { workspaceId: workspace, name: 'Agent' },
+      { workspaceId: workspace, name: 'Agent', ...grant },
       headers,
     );
     expect(approved.status).toBe(200);
@@ -467,7 +467,13 @@ describe.skipIf(!base)('MCP OAuth against Postgres', () => {
     ).toBe(204);
   });
   it('omits OAuth secrets from archives and clears live grants when restoring', async () => {
-    await token(await approved());
+    // A grant shared by agents, so every credential table has rows of its own.
+    const archivist = agentSchema.parse(
+      await (
+        await post('/api/agents', { workspaceId: workspace, name: 'Archivist' }, owner())
+      ).json(),
+    ).id;
+    await token(await approved({ agentScope: 'selected', allowedAgentIds: [archivist] }));
     await pending();
     const dir = await mkdtemp(join(tmpdir(), 'throw-oauth-backup-'));
     const url = new URL(base!);

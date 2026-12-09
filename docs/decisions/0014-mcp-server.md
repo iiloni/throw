@@ -107,8 +107,9 @@ A `PATCH` that changes agents states the whole grant. Lists answer `agentGrants`
 tokens and apps (`tokenId`, `agentScope`, nullable `agentId`, `allowedAgentIds`), since older
 apps read each token strictly; the `multiAgentTokens` capability says a server takes them.
 Settings → Agents lists shared ones under each agent they reach as `sharedConnections`, apart
-from its pinned `connections`, and moves only pinned ones. Deleting an agent deletes the
-tokens pinned to it (the route still refuses while any are) and leaves shared ones without it:
+from its pinned `connections`, and moves only pinned ones. Deleting an agent is still refused
+while tokens are pinned to it (`deleteAgent` deletes any a caller left, as the check requires),
+and leaves shared ones without it:
 `agent_id` is set null and its allowlist rows cascade, while a check keeps a pinned token's agent.
 A merge repoints pinned tokens, defaults and allowlists (without duplicates).
 
