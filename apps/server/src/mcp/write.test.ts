@@ -16,7 +16,13 @@ vi.mock('./read', () => ({
   ToolError: class extends Error {},
 }));
 
-const actor = { tokenId: uuidv7(), userId: 'owner', workspaceId: uuidv7(), viaTokenName: 'Agent' };
+const actor = {
+  tokenId: uuidv7(),
+  userId: 'owner',
+  workspaceId: uuidv7(),
+  viaTokenName: 'Agent',
+  viaAgentId: uuidv7(),
+};
 const task = { id: uuidv7(), key: 'THR-2' };
 
 beforeEach(() => {

@@ -11,6 +11,7 @@ const token = {
   workspaceId: '019a0000-0000-7000-8000-00000000000a',
   viaTokenName: 'Queue agent',
   tokenId: '019a0000-0000-7000-8000-00000000000b',
+  viaAgentId: '019a0000-0000-7000-8000-00000000000e',
 };
 const projectId = '019a0000-0000-7000-8000-00000000000c';
 const otherProject = '019a0000-0000-7000-8000-00000000000d';

@@ -30,7 +30,13 @@ vi.mock('../lib/tagWrites', () => ({}));
 vi.mock('./read', () => ({ ToolError: class extends Error {} }));
 vi.mock('./structureOperations', () => ({ structureOperation: vi.fn() }));
 
-const actor = { tokenId: uuidv7(), userId: 'owner', workspaceId: uuidv7(), viaTokenName: 'Agent' };
+const actor = {
+  tokenId: uuidv7(),
+  userId: 'owner',
+  workspaceId: uuidv7(),
+  viaTokenName: 'Agent',
+  viaAgentId: uuidv7(),
+};
 const project = {
   id: uuidv7(),
   workspaceId: actor.workspaceId,

@@ -20,6 +20,11 @@ export const commentSchema = z.object({
   userId: z.string().nullable(),
   viaTokenName: z.string().nullish(),
   /**
+   * The agent the token acts as (THR-201), which names, colors and badges the comment. Null
+   * for one written in the app; missing from an older server's rows.
+   */
+  viaAgentId: z.uuid().nullish(),
+  /**
    * The comment on the same task this one replies to, set when it is written and never
    * changed. Null for a plain comment, and once the comment replied to is deleted. Missing
    * from an older server's rows.

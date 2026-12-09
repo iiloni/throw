@@ -53,10 +53,19 @@ test('limits a token across IPs without limiting other tokens on the same IP', a
     userId: 'user',
     workspaceId: 'workspace',
     viaTokenName: 'Agent',
+    viaAgentId: 'agent',
   }));
   const request = testClient();
   for (let count = 0; count < 120; count++)
     expect((await request('192.0.2.1', 'first')).status).toBe(405);
   expect((await request('192.0.2.2', 'first')).status).toBe(429);
   expect((await request('192.0.2.2', 'second')).status).toBe(405);
+});
+
+test('refuses a credential whose agent is paused, naming the agent, without a sign-in challenge', async () => {
+  verify.mockResolvedValue({ paused: 'Reviewer' });
+  const response = await testClient()('192.0.2.1', 'Bearer x');
+  expect(response.status).toBe(403);
+  expect(response.headers.get('WWW-Authenticate')).toBeNull();
+  expect(((await response.json()) as { error: string }).error).toContain('“Reviewer” is paused');
 });

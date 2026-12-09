@@ -1,15 +1,18 @@
-import { and, eq, ne, sql } from 'drizzle-orm';
+import type { AgentChoice } from '@throw/shared';
+import { and, asc, eq, inArray, like, sql } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
-import type { Transaction } from '../db/client';
-import { agents, mcpTokens } from '../db/schema';
+import type { AnyPgColumn } from 'drizzle-orm/pg-core';
+import type { Db, Transaction } from '../db/client';
+import { agents, commentActivity, comments, mcpTokens, taskActivity } from '../db/schema';
+import { memberWorkspaces } from './workspaces';
 
 /**
- * The agent a new token connects as (docs/data-model.md, "Agent"): its owner's agent of that
- * name in the workspace, or a new one. Run in the transaction that inserts the token.
+ * The agent a new token connects as when no agent is chosen (docs/data-model.md, "Agent"):
+ * its owner's agent of that name in the workspace, or a new one. Run in the transaction that
+ * inserts the token.
  *
- * The upsert locks the agent it returns until that transaction ends, so a rename of the
- * agent's only other token (`renameTokenAgent`) either waits and then sees this token, or
- * renames the agent first and this inserts a new one under the name.
+ * The upsert locks the agent it returns until that transaction ends, so a merge or rename of
+ * the agent waits for the token or happens before it.
  */
 export async function agentFor(
   tx: Transaction,
@@ -27,57 +30,117 @@ export async function agentFor(
 }
 
 /**
- * Renames a token, taking its agent along while agents are named by their tokens (THR-201
- * names them apart): an agent whose only token this is takes the new name with it, so its
- * mentions keep pointing at the renamed connection. A token whose agent has others, or whose
- * owner already has an agent of the new name, moves to that name's agent instead. Run in a
- * transaction that has locked the token.
+ * The agent a token being created or approved acts as: the one chosen by id, which must be
+ * the owner's in that workspace (null otherwise), or the owner's agent of a name, made if new.
+ * Without a choice, the agent of the token's own name.
  */
-export async function renameTokenAgent(
+export async function chosenAgent(
   tx: Transaction,
-  token: { id: string; agentId: string; userId: string; workspaceId: string },
-  name: string,
-) {
-  // Held, so a rename or new token beside this one cannot change the count below.
-  const [agent] = await tx
-    .select({ name: agents.name })
-    .from(agents)
-    .where(eq(agents.id, token.agentId))
-    .for('update');
-  if (agent?.name === name) return token.agentId;
-  const [others, [taken]] = await Promise.all([
-    tx
-      .select({ id: mcpTokens.id })
-      .from(mcpTokens)
-      .where(and(eq(mcpTokens.agentId, token.agentId), ne(mcpTokens.id, token.id)))
-      .limit(1),
-    tx
+  scope: { userId: string; workspaceId: string; tokenName: string },
+  choice: AgentChoice | undefined,
+): Promise<string | null> {
+  if (choice && 'id' in choice) {
+    const [agent] = await tx
       .select({ id: agents.id })
       .from(agents)
-      .where(
-        and(
-          eq(agents.workspaceId, token.workspaceId),
-          eq(agents.userId, token.userId),
-          eq(agents.name, name),
-        ),
-      ),
-  ]);
-  if (agent && others.length === 0 && !taken) {
-    await tx.update(agents).set({ name }).where(eq(agents.id, token.agentId));
-    return token.agentId;
+      .where(ownedAgent(scope, choice.id))
+      .for('key share');
+    return agent?.id ?? null;
   }
-  const agentId =
-    taken?.id ??
-    (await agentFor(tx, { userId: token.userId, workspaceId: token.workspaceId, name }));
-  await tx.update(mcpTokens).set({ agentId }).where(eq(mcpTokens.id, token.id));
-  return agentId;
+  return agentFor(tx, { ...scope, name: choice?.name ?? scope.tokenName });
 }
 
-/** The agent behind a token, or null once the token is gone. */
-export async function agentOfToken(tx: Pick<Transaction, 'select'>, tokenId: string) {
-  const [row] = await tx
-    .select({ agentId: mcpTokens.agentId })
-    .from(mcpTokens)
-    .where(eq(mcpTokens.id, tokenId));
-  return row?.agentId ?? null;
+function ownedAgent({ userId, workspaceId }: { userId: string; workspaceId?: string }, id: string) {
+  return and(
+    eq(agents.id, id),
+    eq(agents.userId, userId),
+    workspaceId === undefined ? undefined : eq(agents.workspaceId, workspaceId),
+  );
+}
+
+/** The address a mention of an agent links to (`mentionLink` in `@throw/shared`). */
+const mentionAddress = (agentId: string) => `throw-mention:agent:${agentId}`;
+
+/**
+ * Folds agent `fromId` into `intoId`, both the owner's in one workspace, in the caller's
+ * transaction: its tokens join the target, what it wrote is attributed to the target, and
+ * mentions of it in comments (and in the change feed's copies of them) name the target. Then
+ * it is deleted. Returns false when either is not the owner's or they are in different
+ * workspaces.
+ */
+export async function mergeAgents(
+  tx: Transaction,
+  userId: string,
+  { fromId, intoId }: { fromId: string; intoId: string },
+) {
+  if (fromId === intoId) return false;
+  // Locked in id order, so two merges of the same pair in opposite directions cannot deadlock.
+  const locked = await tx
+    .select({ id: agents.id, workspaceId: agents.workspaceId })
+    .from(agents)
+    .where(and(eq(agents.userId, userId), sql`${agents.id} IN (${fromId}, ${intoId})`))
+    .orderBy(agents.id)
+    .for('update');
+  const from = locked.find(({ id }) => id === fromId);
+  const into = locked.find(({ id }) => id === intoId);
+  if (!from || !into || from.workspaceId !== into.workspaceId) return false;
+  const { workspaceId } = from;
+
+  await tx.update(mcpTokens).set({ agentId: intoId }).where(eq(mcpTokens.agentId, fromId));
+  await tx
+    .update(comments)
+    .set({ viaAgentId: intoId })
+    .where(and(eq(comments.workspaceId, workspaceId), eq(comments.viaAgentId, fromId)));
+  await tx
+    .update(taskActivity)
+    .set({ viaAgentId: intoId })
+    .where(and(eq(taskActivity.workspaceId, workspaceId), eq(taskActivity.viaAgentId, fromId)));
+
+  // Ids are hex and hyphens, so neither the pattern nor the replacement needs escaping.
+  const before = mentionAddress(fromId);
+  const after = mentionAddress(intoId);
+  const pattern = `%${before}%`;
+  const repoint = (column: AnyPgColumn) =>
+    sql`replace(${column}::text, ${before}, ${after})::jsonb`;
+  await tx
+    .update(comments)
+    .set({ body: repoint(comments.body) })
+    .where(and(eq(comments.workspaceId, workspaceId), like(sql`${comments.body}::text`, pattern)));
+  await tx
+    .update(commentActivity)
+    .set({
+      beforeBody: sql`CASE WHEN ${commentActivity.beforeBody} IS NULL THEN NULL ELSE ${repoint(commentActivity.beforeBody)} END`,
+      afterBody: sql`CASE WHEN ${commentActivity.afterBody} IS NULL THEN NULL ELSE ${repoint(commentActivity.afterBody)} END`,
+    })
+    .where(
+      and(
+        eq(commentActivity.workspaceId, workspaceId),
+        sql`(${commentActivity.beforeBody}::text LIKE ${pattern} OR ${commentActivity.afterBody}::text LIKE ${pattern})`,
+      ),
+    );
+
+  await tx.delete(agents).where(eq(agents.id, fromId));
+  return true;
+}
+
+/** The person's agents in the workspaces they are a member of, to pick one for a client. */
+export function agentOptions(queryable: Db | Transaction, userId: string) {
+  return queryable
+    .select({
+      id: agents.id,
+      workspaceId: agents.workspaceId,
+      name: agents.name,
+      subtitle: agents.subtitle,
+      color: agents.color,
+      icon: agents.icon,
+      paused: agents.paused,
+    })
+    .from(agents)
+    .where(
+      and(
+        eq(agents.userId, userId),
+        inArray(agents.workspaceId, memberWorkspaces(queryable, userId)),
+      ),
+    )
+    .orderBy(asc(agents.name), asc(agents.id));
 }

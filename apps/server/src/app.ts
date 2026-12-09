@@ -27,6 +27,7 @@ import { commentReactionRoutes } from './routes/commentReactions';
 import { commentRoutes } from './routes/comments';
 import { githubRoutes } from './routes/github';
 import { mcpTokenRoutes } from './routes/mcpTokens';
+import { agentRoutes } from './routes/agents';
 import { projectRoutes } from './routes/projects';
 import { shapeRoutes } from './routes/shapes';
 import { statusRoutes } from './routes/statuses';
@@ -139,6 +140,7 @@ export function createApp() {
     .route('/admin', adminRoutes)
     .route('/mcp-oauth', oauthManagement)
     .route('/mcp-tokens', mcpTokenRoutes)
+    .route('/agents', agentRoutes)
     .route('/webhooks', webhookRoutes)
     .route('/integrations/github', githubRoutes)
     .route('/workspaces', workspaceRoutes)

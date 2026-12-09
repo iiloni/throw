@@ -32,6 +32,7 @@ const agent = {
   workspaceId,
   viaTokenName: 'Agent',
   tokenId: '019a0000-0000-7000-8000-00000000000b',
+  viaAgentId: '019a0000-0000-7000-8000-00000000000e',
 };
 const deliveryId = '019a0000-0000-7000-8000-000000000001';
 

@@ -295,7 +295,7 @@ export function listChanges(actor: McpActor, input: McpInput<'list_changes'>): P
         row.source === 'comment' ? row.fields.filter((body) => body !== null) : [],
       );
       const { mentions, names } = await mentionsIn(tx, actor.workspaceId, bodies);
-      const you = await mentionsYou(tx, actor, mentions);
+      const you = mentionsYou(actor);
       const changes = page.map((row) => formatChange(row, names, you));
       if (rows.length <= input.limit)
         return { changes, cursor: checkpoint(through), hasMore: false };
