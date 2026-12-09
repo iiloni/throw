@@ -125,8 +125,13 @@ export const reminderRoutes = new Hono<AppEnv>()
       if (!(await memberTask(tx, userId, taskId))) return { txid: null };
       const key = personalReminder(userId, taskId);
       const [current] = await tx.select().from(reminders).where(key).for('update');
-      // A late delivery cannot recreate a cleared reminder or replay a spent snooze.
-      if (!current || until <= new Date() || current.snoozedUntil?.getTime() === until.getTime())
+      // A late delivery cannot recreate a cleared reminder, replay a spent snooze or pull a
+      // later one (from another device) earlier.
+      if (
+        !current ||
+        until <= new Date() ||
+        (current.snoozedUntil?.getTime() ?? 0) >= until.getTime()
+      )
         return { txid: null };
       await tx.update(reminders).set({ snoozedUntil: until, fireAt: until }).where(key);
       return { txid: await currentTxid(tx) };

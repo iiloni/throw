@@ -39,6 +39,9 @@ final class ReminderAlarms {
     // A foreground sync or notification action invalidates a job's in-flight snapshot.
     static volatile long revision;
 
+    // The open page, told of a notification's Snooze so its outbox takes the deadline at once.
+    static volatile Runnable snoozed;
+
     private ReminderAlarms() {}
 
     static SharedPreferences preferences(Context context) {
@@ -74,6 +77,14 @@ final class ReminderAlarms {
         JSONObject byTask = alarmsByTask(alarms);
         revision++;
         if (!account(context).equals(owner)) clear(context, account(context), true);
+        else {
+            // The page's snapshot keeps spent reminders, so one it leaves out was cleared or trashed:
+            // its notification must not offer a Snooze that would ring it again.
+            for (Iterator<String> ids = object(preferences(context), "alarms").keys(); ids.hasNext();) {
+                String task = ids.next();
+                if (!byTask.has(task)) dismiss(context, task);
+            }
+        }
         preferences(context).edit().putString(ACCOUNT, owner).putString("settings", settings.toString())
                 .putString("alarms", byTask.toString()).apply();
         schedule(context);
@@ -129,6 +140,8 @@ final class ReminderAlarms {
         }
         dismiss(context, task);
         schedule(context);
+        Runnable page = snoozed;
+        if (page != null) page.run();
     }
 
     private static Intent intent(Context context, Class<?> target, String action, String owner, String task) {

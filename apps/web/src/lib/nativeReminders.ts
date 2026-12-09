@@ -33,7 +33,10 @@ const plugin = registerPlugin<{
   }): Promise<void>;
   pendingSnoozes(options: { account: string }): Promise<unknown>;
   acknowledge(options: { account: string; taskId: string; until: number }): Promise<void>;
-  addListener(event: 'open', listener: (event: unknown) => void): Promise<PluginListenerHandle>;
+  addListener(
+    event: 'open' | 'snoozed',
+    listener: (event: unknown) => void,
+  ): Promise<PluginListenerHandle>;
 }>('Reminders');
 
 // Nothing from this page may restore the session after an account switch or sign-out.
@@ -136,7 +139,12 @@ export function watchNativeReminders(supported: boolean) {
       tell();
       void settle().catch(failed);
     };
+    // A notification's Snooze while the page is in front reaches the outbox without a resume.
+    const snoozed = plugin.addListener('snoozed', () => {
+      if (current()) void settle().catch(failed);
+    });
     cleanups.push(
+      () => void snoozed.then((listener) => listener.remove()),
       watchReminderAlarms((rows) => {
         alarms = rows;
         onResume();

@@ -116,6 +116,30 @@ public class ReminderAlarmsTest {
     }
 
     @Test
+    public void withdrawsTheNotificationOfAReminderTheAppNoLongerHas() throws Exception {
+        sync(alarms(wall(-2)));
+        assertEquals(1, notifications.size());
+        // Cleared or trashed: its Snooze must not ring it again.
+        sync(new JSONArray());
+        assertEquals(0, notifications.size());
+    }
+
+    @Test
+    public void tellsTheOpenPageOfTheActiveAccountsSnooze() throws Exception {
+        int[] told = {0};
+        ReminderAlarms.snoozed = () -> told[0]++;
+        try {
+            sync(alarms(wall(-2)));
+            ReminderAlarms.snooze(context, ACCOUNT, TASK, "Call the bank", "");
+            assertEquals(1, told[0]);
+            ReminderAlarms.snooze(context, "bob", TASK, "Call the bank", "");
+            assertEquals(1, told[0]);
+        } finally {
+            ReminderAlarms.snoozed = null;
+        }
+    }
+
+    @Test
     public void suppressesOccurrencesOverOneDayLate() throws Exception {
         sync(alarms(wall(-1450)));
         assertEquals(0, notifications.size());

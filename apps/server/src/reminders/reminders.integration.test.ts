@@ -175,6 +175,7 @@ describe.skipIf(!base)('personal task reminders against Postgres', () => {
     expect(await snooze()).toEqual({ txid: expect.any(Number) });
     expect(await snooze()).toEqual({ txid: null });
     expect(await snooze(Date.now() - 1000)).toEqual({ txid: null });
+    expect(await snooze(until - 60_000)).toEqual({ txid: null });
     expect(await row()).toMatchObject({ next_at: startsAt, fire_at: new Date(until) });
     await json(path(), 'DELETE');
     expect(await snooze()).toEqual({ txid: null });

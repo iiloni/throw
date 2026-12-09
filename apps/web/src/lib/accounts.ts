@@ -30,23 +30,35 @@ import { isUpdateReloadBlocked, watchUpdateReloadBlocked } from './useUpdateRelo
  * data until it is switched to.
  */
 
+// A second tap while the phone clears its alarms must not load another account.
+let switching = false;
+
 /** Changes the account this tab shows and loads `path` as it. A full load, so the collections
  * open that account's data. */
 export async function switchAccount(userId: string, path = '/') {
   const previous = getSignedInUser()?.id;
-  if (userId === previous || !getAccounts().some(({ user }) => user.id === userId)) return;
-  if (previous && Capacitor.isNativePlatform()) {
-    const { nativeReminders } = await import('./nativeReminders');
-    await nativeReminders.clear(previous, true);
+  if (switching || userId === previous || !getAccounts().some(({ user }) => user.id === userId))
+    return;
+  switching = true;
+  try {
+    if (previous && Capacitor.isNativePlatform()) {
+      const { nativeReminders } = await import('./nativeReminders');
+      // Best-effort: the bridge failing must never keep the previous account on screen.
+      await nativeReminders.clear(previous, true).catch((error: unknown) => {
+        console.error('Could not clear Android reminders', error);
+      });
+    }
+    if (!activateAccount(userId)) return;
+    sessionStorage.setItem(SWITCHED_KEY, 'true');
+    const target = new URL(accountPath(userId, path), window.location.href);
+    // The phone's addresses carry no number, and a change of fragment alone loads nothing.
+    if (target.pathname + target.search === window.location.pathname + window.location.search) {
+      window.history.replaceState(window.history.state, '', target);
+      reloadPage();
+    } else loadPage(target);
+  } finally {
+    switching = false;
   }
-  if (!activateAccount(userId)) return;
-  sessionStorage.setItem(SWITCHED_KEY, 'true');
-  const target = new URL(accountPath(userId, path), window.location.href);
-  // The phone's addresses carry no number, and a change of fragment alone loads nothing.
-  if (target.pathname + target.search === window.location.pathname + window.location.search) {
-    window.history.replaceState(window.history.state, '', target);
-    reloadPage();
-  } else loadPage(target);
 }
 
 // Who this page was loaded for, still known after the account has been signed out.

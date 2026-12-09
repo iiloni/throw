@@ -124,6 +124,14 @@ describe('Android reminder bridge', () => {
     );
   });
 
+  it('settles a notification snooze at once while the app is in front', async () => {
+    await watch();
+    await vi.waitFor(() => expect(bridge.pendingSnoozes).toHaveBeenCalledTimes(1));
+    const snoozed = bridge.addListener.mock.calls.find(([event]) => event === 'snoozed')![1];
+    snoozed({});
+    await vi.waitFor(() => expect(bridge.pendingSnoozes).toHaveBeenCalledTimes(2));
+  });
+
   it('does not hand the departing token back after a switch', async () => {
     await watch();
     const { nativeReminders } = await import('./nativeReminders');

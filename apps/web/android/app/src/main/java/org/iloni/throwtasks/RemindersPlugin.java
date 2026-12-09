@@ -25,7 +25,13 @@ import org.json.JSONObject;
 public class RemindersPlugin extends Plugin {
 
     @Override
-    public void load() { opened(getActivity().getIntent()); }
+    public void load() {
+        ReminderAlarms.snoozed = () -> notifyListeners("snoozed", new JSObject());
+        opened(getActivity().getIntent());
+    }
+
+    @Override
+    protected void handleOnDestroy() { ReminderAlarms.snoozed = null; }
 
     @Override
     protected void handleOnNewIntent(Intent intent) { opened(intent); }

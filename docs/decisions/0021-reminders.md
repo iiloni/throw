@@ -93,8 +93,12 @@ A notification tap opens its task. Done dismisses that occurrence. Snooze rings 
 locally after the account's chosen delay. The phone retains the deadline until the
 foreground app writes it through the outbox, or the hourly job sends it to
 `PUT /api/reminders/:taskId/snooze` before fetching the schedule. The latter updates
-only an existing personal reminder. Older servers can receive the snooze through the
-foreground outbox. A cleared reminder stays cleared.
+only an existing personal reminder, and only to a later deadline than a snooze it already
+holds. Older servers can receive the snooze through the foreground outbox. A deadline that
+passes before either sends it has already rung on the phone, so it is dropped unsent.
+A cleared or trashed reminder stays cleared: the next foreground sync also withdraws its
+notification, so a stale Snooze cannot ring it again. While the app is open, a
+notification's Snooze reaches the outbox at once.
 
 The native service rings for the active account. Switching accounts cancels its alarms
 and posted notifications and removes its native bearer token. Unsent snoozes stay scoped

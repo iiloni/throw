@@ -384,7 +384,9 @@ export async function endExpiredSession() {
   if (id) localStorage.setItem(sessionKey(EXPIRED_KEY), id);
   if (Capacitor.isNativePlatform()) {
     const { nativeReminders } = await import('./nativeReminders');
-    await nativeReminders.clear(id, true);
+    await nativeReminders.clear(id, true).catch((error: unknown) => {
+      console.error('Could not clear Android reminders', error);
+    });
   }
   clearAuthToken();
   const { search, hash } = window.location;
@@ -431,7 +433,9 @@ export const authClient = createAuthClient({
           return withAccountStorage(user.id, async () => {
             if (Capacitor.isNativePlatform() && pageUserId && pageUserId !== user.id) {
               const { nativeReminders } = await import('./nativeReminders');
-              await nativeReminders.clear(pageUserId, true);
+              await nativeReminders.clear(pageUserId, true).catch((error: unknown) => {
+                console.error('Could not clear Android reminders', error);
+              });
             }
             localStorage.removeItem(removedKey(user.id));
             saveAccount({ user, token }, true);
