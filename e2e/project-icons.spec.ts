@@ -124,6 +124,8 @@ test('uploads, shows, replaces and removes a custom project icon', async ({
   const first = picker.locator('img[data-project-icon="custom"]');
   await expect(first).toBeVisible();
   const firstSrc = (await first.getAttribute('src'))!;
+  // It fills the picker's slot, with nothing behind it.
+  expect(await iconBox(first)).toMatchObject({ width: 40, height: 40, slot: 'rgba(0, 0, 0, 0)' });
   expect(firstSrc).toMatch(/^data:image\/(webp|png);base64,/);
   expect(await page.evaluate(() => (window as { __svgRan?: boolean }).__svgRan)).toBeUndefined();
   const [row] = await shapeRows(page.request, 'project-icons', account.headers);
@@ -144,6 +146,13 @@ test('uploads, shows, replaces and removes a custom project icon', async ({
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Lantern', {
     timeout: APP_LOAD_TIMEOUT,
   });
+  if (isMobile) {
+    // A phone board's title chip is the image alone.
+    const title = page.getByRole('button', { name: 'Switch project or workspace', exact: true });
+    const box = await iconBox(title.locator('img[data-project-icon="custom"]'));
+    expect(box).toMatchObject({ width: 36, height: 36, slot: 'rgba(0, 0, 0, 0)' });
+    expect(box.shadow).not.toContain('inset');
+  }
   await expectAround(page, firstSrc);
 
   // A new image replaces it in place.

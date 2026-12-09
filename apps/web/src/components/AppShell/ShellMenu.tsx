@@ -224,10 +224,12 @@ function PhoneTitle({
           className={cn(
             'relative flex size-9 shrink-0 items-center justify-center rounded-xl shadow-[inset_0_1px_0_var(--glass-highlight)]',
             project ? 'bg-tint text-tint-accent' : 'bg-foreground/[0.08]',
+            // An uploaded app icon is its own tile, so it fills the chip with nothing behind it.
+            'has-[>[data-project-icon=custom]]:bg-transparent has-[>[data-project-icon=custom]]:shadow-none',
           )}
         >
           {project ? (
-            <ProjectIcon name={project.icon} className="size-[1.125rem]" />
+            <ProjectIcon name={project.icon} className="size-[1.125rem]" customClassName="size-9" />
           ) : (
             <Icon aria-hidden className="size-[1.125rem]" />
           )}
