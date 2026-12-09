@@ -717,5 +717,52 @@ describe.skipIf(!testPostgres)(
         sql`UPDATE mcp_tokens SET agent_scope = 'pinned' WHERE id = ${both.id}`,
       ).rejects.toThrow(/mcp_tokens_pinned_agent_check/);
     });
+
+    it('pins a token by the name it has once locked, and leaves nothing of a revoked one', async () => {
+      const { updateToken } = await import('../lib/mcpTokens');
+      const agentNamed = async (name: string) =>
+        sql`SELECT id FROM agents WHERE workspace_id = ${workspaceId} AND name = ${name}`;
+      // Pins a shared token to the agent named as it, while another transaction holds the
+      // token and renames or revokes it before letting go.
+      async function raced(name: string, meanwhile: (tx: postgres.TransactionSql) => unknown) {
+        const made = (await token({ name, agentScope: 'all' }))!;
+        let update: ReturnType<typeof updateToken> | undefined;
+        await sql.begin(async (tx) => {
+          await tx`SELECT 1 FROM mcp_tokens WHERE id = ${made.id} FOR UPDATE`;
+          update = updateToken(owner.id, made.id, {
+            kind: 'token',
+            grant: { agentScope: 'pinned' },
+          });
+          // Until the update waits on the token's lock, having made the agent it read.
+          for (let waited = 0; waited < 100; waited++) {
+            const [row] = await sql`SELECT count(*)::int AS waiting FROM pg_stat_activity
+              WHERE wait_event_type = 'Lock' AND query ILIKE '%for update%'`;
+            if (row?.waiting) break;
+            await new Promise((resolve) => setTimeout(resolve, 20));
+          }
+          await meanwhile(tx);
+        });
+        return { made, result: await update! };
+      }
+
+      const renamed = await raced(
+        'Racer',
+        (tx) => tx`UPDATE mcp_tokens SET name = 'Racer renamed' WHERE name = 'Racer'`,
+      );
+      expect(renamed.result).toMatchObject({ name: 'Racer renamed' });
+      const [pinned] = await agentNamed('Racer renamed');
+      expect(await grantOf(renamed.made.id)).toMatchObject({
+        agentScope: 'pinned',
+        agentId: pinned!.id,
+      });
+      expect(await agentNamed('Racer')).toHaveLength(0);
+
+      const revoked = await raced(
+        'Revoked racer',
+        (tx) => tx`DELETE FROM mcp_tokens WHERE name = 'Revoked racer'`,
+      );
+      expect(revoked.result).toBeNull();
+      expect(await agentNamed('Revoked racer')).toHaveLength(0);
+    });
   },
 );

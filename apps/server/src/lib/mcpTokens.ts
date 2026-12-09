@@ -42,13 +42,37 @@ export const tokenMetadata = {
   createdAt: mcpTokens.createdAt,
 };
 
+/** Ends an update's transaction without its writes, such as an agent `checkGrant` made. */
+class Abandon extends Error {
+  constructor(readonly outcome: 'revoked' | 'renamed') {
+    super(`Token ${outcome} during its update`);
+  }
+}
+
 /**
  * Renames one of the person's static tokens or changes the agents it acts as, in one
  * transaction; an app (`kind: 'app'`, from its own route) only changes its agents. Null when
  * there is no such token, `no-agent` when the grant names an agent that is not the owner's in
  * its workspace.
  */
-export function updateToken(
+export async function updateToken(
+  userId: string,
+  id: string,
+  change: { kind: 'token' | 'app'; name?: string; grant: AgentGrantRequest },
+) {
+  // A rename between the first read and the lock changes the name a grant chose its agent
+  // by, so the update starts again from it; renames are rare, and a few tries settle it.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await updateOnce(userId, id, change);
+    } catch (error) {
+      if (!(error instanceof Abandon)) throw error;
+      if (error.outcome === 'revoked' || attempt === 4) return null;
+    }
+  }
+}
+
+function updateOnce(
   userId: string,
   id: string,
   { kind, name, grant }: { kind: 'token' | 'app'; name?: string; grant: AgentGrantRequest },
@@ -61,7 +85,7 @@ export function updateToken(
     );
     // Read first and locked only after the grant's agents: a merge locks agents and then the
     // tokens on them, so taking the token first could deadlock with it. A token's workspace
-    // never changes, so the unlocked read is enough to check the grant against.
+    // never changes; its name is checked again under the lock.
     const [token] = await tx
       .select({ id: mcpTokens.id, workspaceId: mcpTokens.workspaceId, name: mcpTokens.name })
       .from(mcpTokens)
@@ -81,12 +105,13 @@ export function updateToken(
       if (!checked) return 'no-agent' as const;
     }
     const [locked] = await tx
-      .select({ id: mcpTokens.id })
+      .select({ name: mcpTokens.name })
       .from(mcpTokens)
       .where(owned)
       .for('update');
-    // Revoked meanwhile.
-    if (!locked) return null;
+    // Revoked meanwhile: undo any agent the grant made for it.
+    if (!locked) throw new Abandon('revoked');
+    if (checked && name === undefined && locked.name !== token.name) throw new Abandon('renamed');
     if (checked) await writeGrant(tx, token.id, checked);
     if (name !== undefined)
       await tx.update(mcpTokens).set({ name }).where(eq(mcpTokens.id, token.id));
