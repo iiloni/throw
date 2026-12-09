@@ -37,8 +37,11 @@ import {
   parseTimestamptz,
   projectIconSchema,
   projectSchema,
+  type Reminder,
+  reminderSchema,
   type Status,
   type StoredProjectIcon,
+  saveReminderSchema,
   statusSchema,
   type Tag,
   type TagWriteResponse,
@@ -58,7 +61,7 @@ import {
   updateWorkspaceSchema,
   workspaceSchema,
 } from '@throw/shared';
-import { useMemo, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { toast } from 'sonner';
 import { uuidv7 } from 'uuidv7';
 import { z } from 'zod';
@@ -82,6 +85,7 @@ import {
   githubReleasesShapeFetch,
   linkPreviewsShapeFetch,
   projectIconsShapeFetch,
+  remindersShapeFetch,
   shapeFetch,
 } from './shapeFetch';
 import { CRITICAL_COLLECTIONS, startupPhases } from './startupPhases';
@@ -488,6 +492,29 @@ export const linkPreviewsCollection = createCollection(
   ),
 );
 
+/**
+ * The signed-in user's own reminders (ADR 0021), keyed by task: the shape holds only their
+ * rows, at most one per task. Only from a server that keeps them, and started with the other
+ * background collections, so a cold start never waits on them.
+ */
+export const remindersCollection = createCollection(
+  persisted(
+    electricCollectionOptions({
+      ...syncedLater,
+      id: 'reminders',
+      schema: reminderSchema,
+      getKey: (reminder) => reminder.taskId,
+      shapeOptions: {
+        ...shapeOptions('reminders'),
+        fetchClient: remindersShapeFetch,
+        // A snooze and a ring are instants, which the reminder arithmetic reads as dates.
+        parser: { timestamptz: (value: string) => new Date(parseTimestamptz(value)) },
+      },
+    }),
+    1,
+  ),
+);
+
 const backgroundCollections = [
   projectIconsCollection,
   taskGithubLinksCollection,
@@ -497,6 +524,7 @@ const backgroundCollections = [
   commentsCollection,
   commentReactionsCollection,
   linkPreviewsCollection,
+  remindersCollection,
 ];
 
 /** Starts the collections a board's first paint does not need, and lets Electric catch up. */
@@ -518,6 +546,7 @@ const writableCollections = {
   tags: tagsCollection,
   taskTags: taskTagsCollection,
   taskRelations: taskRelationsCollection,
+  reminders: remindersCollection,
 };
 
 type WritableCollection = (typeof writableCollections)[keyof typeof writableCollections];
@@ -859,6 +888,16 @@ function send(
       }
     }
   }
+  if (mutation.collection.id === remindersCollection.id) {
+    // A reminder is saved whole, so replaying an insert or an update is the same request. A
+    // server without reminders holds the write back as a compatibility wait (ADR 0021).
+    return mutation.type === 'delete'
+      ? sending(api.deleteReminder(key), remindersCollection)
+      : sending(
+          api.saveReminder(key, saveReminderSchema.parse(mutation.modified)),
+          remindersCollection,
+        );
+  }
   throw new NonRetriableError(`Writes to ${mutation.collection.id} are not supported`);
 }
 
@@ -1144,6 +1183,34 @@ export function useLinkPreviews(workspaceId: string) {
   );
   const rows = useSteadyRows(data, workspaceId);
   return useMemo(() => new Map(rows.map((row) => [row.url, row])), [rows]);
+}
+
+const emptyReminders: Reminder[] = [];
+
+/** The user's reminders by task, for board cards. */
+export function useReminders(): ReadonlyMap<string, Reminder> {
+  const { data = emptyReminders } = useLiveQuery((q) => q.from({ reminder: remindersCollection }));
+  const rows = useSteadyRows(data);
+  return useMemo(() => new Map(rows.map((row) => [row.taskId, row])), [rows]);
+}
+
+/** One task's reminder for the signed-in user, if they set one. */
+export function useTaskReminder(taskId: string): Reminder | undefined {
+  const { data } = useLiveQuery(
+    (q) =>
+      q
+        .from({ reminder: remindersCollection })
+        .where(({ reminder }) => eq(reminder.taskId, taskId)),
+    [taskId],
+  );
+  return data?.[0];
+}
+
+/** Whether the reminders have come in from the device or the server, so none means none. */
+export function useRemindersReady() {
+  const [ready, setReady] = useState(() => remindersCollection.isReady());
+  useEffect(() => remindersCollection.onFirstReady(() => setReady(true)), []);
+  return ready;
 }
 
 const emptyRelations: TaskRelation[] = [];

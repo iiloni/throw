@@ -18,6 +18,7 @@ vi.mock('./shapeFetch', () => {
     githubReleasesShapeFetch: pending,
     linkPreviewsShapeFetch: pending,
     projectIconsShapeFetch: pending,
+    remindersShapeFetch: pending,
   };
 });
 vi.mock('./auth', () => ({

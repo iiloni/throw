@@ -44,6 +44,7 @@ import type { EditorControls } from '@/components/DescriptionEditor/editorContro
 import { HistoryToolbar, useHasHistory } from '@/components/HistoryToolbar/HistoryToolbar';
 import { IconButton } from '@/components/IconButton/IconButton';
 import { TaskLinkPreviews } from '@/components/LinkPreviewCard/LinkPreviewCard';
+import { ReminderChip } from '@/components/ReminderChip/ReminderChip';
 import {
   ScrollToBottom,
   useScrollEdges,
@@ -59,15 +60,19 @@ import {
   useTags,
   useTaskGithubLinksOf,
   useTaskGithubReleasesOf,
+  useTaskReminder,
   useTaskTags,
 } from '@/lib/collections';
+import { useRemindersSupport } from '@/lib/compatibility';
 import { sortGithubLinks, useShownGithubLinks } from '@/lib/githubLinks';
 import { taskReleases } from '@/lib/githubReleases';
 import { haptics } from '@/lib/haptics';
 import { useTaskLinkPreviews } from '@/lib/linkPreviews';
 import { springs } from '@/lib/motion';
 import { useShownReleaseBindings } from '@/lib/releaseBindings';
+import { removeReminder, snoozeReminder } from '@/lib/reminders';
 import { useShortcut } from '@/lib/shortcuts';
+import { snoozeUntil } from '@/lib/snooze';
 import { createTask, restoreTask, sendTask, trashTask } from '@/lib/tasks';
 import { cn } from '@/lib/utils';
 import { Fold, TaskColumnFrame, useTaskColumn, useTaskWorkspace } from './TaskColumn';
@@ -75,6 +80,25 @@ import { openTaskPanel } from './TaskControls';
 import { TaskDescription } from './TaskDescription';
 import { TaskDrawer } from './TaskDrawer';
 import { TaskRefusalNotice, TaskTimeline } from './TaskTimeline';
+
+/**
+ * The signed-in user's reminder on the task (ADR 0021), under its title: its time opens it in
+ * the dock, Snooze puts off one that has rung, and the cross clears it.
+ */
+function TaskReminder({ task }: { task: Task }) {
+  const supported = useRemindersSupport();
+  const reminder = useTaskReminder(task.id);
+  if (!supported || !reminder) return null;
+  return (
+    <ReminderChip
+      reminder={reminder}
+      className="mt-3"
+      onEdit={(trigger) => openTaskPanel(task.id, 'reminder', trigger)}
+      onSnooze={() => snoozeReminder(task.id, snoozeUntil())}
+      onClear={() => removeReminder(task.id)}
+    />
+  );
+}
 
 function boardTask(task: Task, tags: readonly Tag[]): BoardTask {
   return {
@@ -421,6 +445,7 @@ export function TaskDetails({
           )}
         >
           <TaskTitle task={boardTask(task, tags)} />
+          <TaskReminder task={task} />
           {task.deletedAt && (
             <p role="status" className="mt-4 text-muted-foreground text-sm">
               This task is in the trash. Restore it from the toolbar.

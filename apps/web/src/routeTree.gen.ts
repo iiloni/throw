@@ -22,6 +22,7 @@ import { Route as AppSettingsAccountRouteImport } from './routes/_app/settings/a
 import { Route as AppSettingsAdminRouteImport } from './routes/_app/settings/admin'
 import { Route as AppSettingsGeneralRouteImport } from './routes/_app/settings/general'
 import { Route as AppSettingsMcpRouteImport } from './routes/_app/settings/mcp'
+import { Route as AppSettingsNotificationsRouteImport } from './routes/_app/settings/notifications'
 import { Route as AppSettingsShortcutsRouteImport } from './routes/_app/settings/shortcuts'
 import { Route as AppSettingsUpdateRouteImport } from './routes/_app/settings/update'
 import { Route as AppSettingsWebhooksRouteImport } from './routes/_app/settings/webhooks'
@@ -101,6 +102,12 @@ const AppSettingsMcpRoute = AppSettingsMcpRouteImport.update({
   path: '/mcp',
   getParentRoute: () => AppSettingsRoute,
 } as any)
+const AppSettingsNotificationsRoute =
+  AppSettingsNotificationsRouteImport.update({
+    id: '/notifications',
+    path: '/notifications',
+    getParentRoute: () => AppSettingsRoute,
+  } as any)
 const AppSettingsShortcutsRoute = AppSettingsShortcutsRouteImport.update({
   id: '/shortcuts',
   path: '/shortcuts',
@@ -187,6 +194,7 @@ export interface FileRoutesByFullPath {
   '/settings/admin': typeof AppSettingsAdminRouteWithChildren
   '/settings/general': typeof AppSettingsGeneralRoute
   '/settings/mcp': typeof AppSettingsMcpRoute
+  '/settings/notifications': typeof AppSettingsNotificationsRoute
   '/settings/shortcuts': typeof AppSettingsShortcutsRoute
   '/settings/update': typeof AppSettingsUpdateRoute
   '/settings/webhooks': typeof AppSettingsWebhooksRoute
@@ -213,6 +221,7 @@ export interface FileRoutesByTo {
   '/settings/account': typeof AppSettingsAccountRoute
   '/settings/general': typeof AppSettingsGeneralRoute
   '/settings/mcp': typeof AppSettingsMcpRoute
+  '/settings/notifications': typeof AppSettingsNotificationsRoute
   '/settings/shortcuts': typeof AppSettingsShortcutsRoute
   '/settings/update': typeof AppSettingsUpdateRoute
   '/settings/webhooks': typeof AppSettingsWebhooksRoute
@@ -243,6 +252,7 @@ export interface FileRoutesById {
   '/_app/settings/admin': typeof AppSettingsAdminRouteWithChildren
   '/_app/settings/general': typeof AppSettingsGeneralRoute
   '/_app/settings/mcp': typeof AppSettingsMcpRoute
+  '/_app/settings/notifications': typeof AppSettingsNotificationsRoute
   '/_app/settings/shortcuts': typeof AppSettingsShortcutsRoute
   '/_app/settings/update': typeof AppSettingsUpdateRoute
   '/_app/settings/webhooks': typeof AppSettingsWebhooksRoute
@@ -273,6 +283,7 @@ export interface FileRouteTypes {
     | '/settings/admin'
     | '/settings/general'
     | '/settings/mcp'
+    | '/settings/notifications'
     | '/settings/shortcuts'
     | '/settings/update'
     | '/settings/webhooks'
@@ -299,6 +310,7 @@ export interface FileRouteTypes {
     | '/settings/account'
     | '/settings/general'
     | '/settings/mcp'
+    | '/settings/notifications'
     | '/settings/shortcuts'
     | '/settings/update'
     | '/settings/webhooks'
@@ -328,6 +340,7 @@ export interface FileRouteTypes {
     | '/_app/settings/admin'
     | '/_app/settings/general'
     | '/_app/settings/mcp'
+    | '/_app/settings/notifications'
     | '/_app/settings/shortcuts'
     | '/_app/settings/update'
     | '/_app/settings/webhooks'
@@ -445,6 +458,13 @@ declare module '@tanstack/react-router' {
       path: '/mcp'
       fullPath: '/settings/mcp'
       preLoaderRoute: typeof AppSettingsMcpRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
+    '/_app/settings/notifications': {
+      id: '/_app/settings/notifications'
+      path: '/notifications'
+      fullPath: '/settings/notifications'
+      preLoaderRoute: typeof AppSettingsNotificationsRouteImport
       parentRoute: typeof AppSettingsRoute
     }
     '/_app/settings/shortcuts': {
@@ -568,6 +588,7 @@ interface AppSettingsRouteChildren {
   AppSettingsAdminRoute: typeof AppSettingsAdminRouteWithChildren
   AppSettingsGeneralRoute: typeof AppSettingsGeneralRoute
   AppSettingsMcpRoute: typeof AppSettingsMcpRoute
+  AppSettingsNotificationsRoute: typeof AppSettingsNotificationsRoute
   AppSettingsShortcutsRoute: typeof AppSettingsShortcutsRoute
   AppSettingsUpdateRoute: typeof AppSettingsUpdateRoute
   AppSettingsWebhooksRoute: typeof AppSettingsWebhooksRoute
@@ -579,6 +600,7 @@ const AppSettingsRouteChildren: AppSettingsRouteChildren = {
   AppSettingsAdminRoute: AppSettingsAdminRouteWithChildren,
   AppSettingsGeneralRoute: AppSettingsGeneralRoute,
   AppSettingsMcpRoute: AppSettingsMcpRoute,
+  AppSettingsNotificationsRoute: AppSettingsNotificationsRoute,
   AppSettingsShortcutsRoute: AppSettingsShortcutsRoute,
   AppSettingsUpdateRoute: AppSettingsUpdateRoute,
   AppSettingsWebhooksRoute: AppSettingsWebhooksRoute,

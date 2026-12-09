@@ -6,7 +6,7 @@ import {
   type Task,
   taskTagColor,
 } from '@throw/shared';
-import { Flag, MoreHorizontal, Scaling, Tag } from 'lucide-react';
+import { Bell, BellRing, Flag, MoreHorizontal, Scaling, Tag } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { type KeyboardEventHandler, type ReactNode, useEffect, useMemo } from 'react';
 import { PriorityGlyph, StatusGlyph } from '@/components/Board/glyphs';
@@ -16,12 +16,14 @@ import type { TaskDrawerContent } from '@/components/Board/taskContent';
 import { touchEditor } from '@/components/DescriptionEditor/editorControls';
 import { type ControlProps, DockControl } from '@/components/DockControl/DockControl';
 import { FormattingBar } from '@/components/FormattingBar/FormattingBar';
+import { ReminderPanel } from '@/components/ReminderPanel/ReminderPanel';
 import { GithubLinkPicker } from '@/components/TaskGithubLinks/GithubLinkPicker';
 import { useCanLinkGithub } from '@/components/TaskGithubLinks/useCanLinkGithub';
 import { RelationPicker } from '@/components/TaskRelations/TaskRelations';
-import { useTags, useTasks, useTaskTags } from '@/lib/collections';
-import { useTaskSizeSupport } from '@/lib/compatibility';
+import { useTags, useTaskReminder, useTasks, useTaskTags } from '@/lib/collections';
+import { useRemindersSupport, useTaskSizeSupport } from '@/lib/compatibility';
 import { springs } from '@/lib/motion';
+import { isReminderPast, reminderLabel, useReminderClock } from '@/lib/reminderFormat';
 import { type ShortcutId, useShortcut } from '@/lib/shortcuts';
 import { parentCandidates } from '@/lib/tasks';
 import { ParentPicker } from './ParentPicker';
@@ -33,6 +35,7 @@ export type TaskPanel =
   | 'priority'
   | 'size'
   | 'tags'
+  | 'reminder'
   | 'relations'
   | 'github'
   | 'parent'
@@ -47,13 +50,15 @@ export type DockPanel = Exclude<TaskPanel, LinkPanel>;
 export const isLinkPanel = (panel: TaskPanel): panel is LinkPanel =>
   panel === 'relations' || panel === 'github' || panel === 'parent';
 /** Panels that scroll their own lists beneath fixed controls. */
-export const scrollsItself = (panel: TaskPanel) => isLinkPanel(panel) || panel === 'tags';
+export const scrollsItself = (panel: TaskPanel) =>
+  isLinkPanel(panel) || panel === 'tags' || panel === 'reminder';
 
 export const panelTitle: Record<TaskPanel, string> = {
   status: 'Status',
   priority: 'Priority',
   size: 'Size',
   tags: 'Tags',
+  reminder: 'Reminder',
   relations: 'Link a task',
   github: 'Link to GitHub',
   parent: 'Move under a task',
@@ -120,6 +125,10 @@ export function TaskControls({
   tooltips?: boolean;
 }) {
   const sizeSupported = useTaskSizeSupport();
+  const remindersSupported = useRemindersSupport();
+  const reminder = useTaskReminder(task.id);
+  // A reminder's time passing changes how its control reads.
+  useReminderClock();
   // The open task's keys press its own controls, so a panel opens as a tap would open it.
   useShortcut('taskStatus', () => pressControl(task.id, 'status'));
   useShortcut('taskPriority', () => pressControl(task.id, 'priority'));
@@ -146,6 +155,13 @@ export function TaskControls({
               color: taskTagColor(task, tags),
             }
           : null
+      }
+      reminder={
+        remindersSupported
+          ? reminder && !isReminderPast(reminder)
+            ? { label: reminderLabel(reminder) }
+            : null
+          : undefined
       }
       onOpen={onOpen}
       controlProps={controlProps}
@@ -201,6 +217,7 @@ export function ControlButtons({
   size,
   project,
   tags,
+  reminder,
   onOpen,
   controlProps,
   tooltips = true,
@@ -213,6 +230,11 @@ export function ControlButtons({
   project: Project;
   /** With no tags in the project there is nothing to pick; the tag manager makes the first. */
   tags: { primary: string | null; secondary: string[]; color: string | null } | null;
+  /**
+   * The signed-in user's reminder (ADR 0021): one still to ring, none (null), or no control
+   * at all where the server keeps no reminders (undefined).
+   */
+  reminder?: { label: string } | null;
   onOpen(panel: DockPanel, element: HTMLButtonElement): void;
   controlProps(panel: DockPanel): ControlProps;
   tooltips?: boolean;
@@ -281,6 +303,19 @@ export function ControlButtons({
           />
         </DockControl>
       )}
+      {reminder !== undefined && (
+        <DockControl
+          label={reminder ? `${reminder.label}. Change` : 'Set a reminder'}
+          tooltip={tooltips}
+          {...controlProps('reminder')}
+          {...(shortcutsFor
+            ? { 'data-task-control': 'reminder', 'data-task-for': shortcutsFor }
+            : {})}
+          onOpen={(element) => onOpen('reminder', element)}
+        >
+          {reminder ? <BellRing className="text-primary" /> : <Bell />}
+        </DockControl>
+      )}
       {more && (
         <DockControl
           label="More task actions"
@@ -318,12 +353,19 @@ export function TaskPanelContent({
     return <PriorityPicker task={task} project={project} onPicked={onDone} />;
   if (panel === 'size') return <SizePicker task={task} onPicked={onDone} />;
   if (panel === 'tags') return <TaskTagsPicker task={task} />;
+  if (panel === 'reminder') return <TaskReminderPanel task={task} onDone={onDone} />;
   if (panel === 'relations')
     return <RelationPicker task={task} onPicked={onDone} onClose={onClose} />;
   if (panel === 'github')
     return <GithubLinkPicker task={task} onPicked={onDone} onClose={onClose} />;
   if (panel === 'parent') return <ParentPicker task={task} onPicked={onDone} onClose={onClose} />;
   return <MorePanel task={task} statuses={statuses} onDone={onDone} onLink={onLink} />;
+}
+
+/** The signed-in user's reminder on the task, set or changed in the dock. */
+function TaskReminderPanel({ task, onDone }: { task: Task; onDone(): void }) {
+  const reminder = useTaskReminder(task.id);
+  return <ReminderPanel task={task} reminder={reminder} onDone={onDone} />;
 }
 
 function MorePanel({
@@ -416,7 +458,7 @@ export function taskDrawerContent({
       content: scrollsItself(page) ? (
         // Own scroller inside the picker so its bottom controls stay pinned above the safe
         // area or keyboard and the sheet never clips off the top when the keyboard rises.
-        <div className="flex max-h-[calc(100dvh-var(--keyboard)-var(--safe-top)-var(--dock-height)-2rem)] min-h-0 flex-1 flex-col pb-[max(0rem,calc(var(--safe-bottom)+0.25rem-var(--keyboard)))] [--tags-max:calc(100dvh-var(--keyboard)-var(--safe-top)-var(--dock-height)-2rem-max(0rem,calc(var(--safe-bottom)+0.25rem-var(--keyboard))))]">
+        <div className="flex max-h-[calc(100dvh-var(--keyboard)-var(--safe-top)-var(--dock-height)-2rem)] min-h-0 flex-1 flex-col pb-[max(0rem,calc(var(--safe-bottom)+0.25rem-var(--keyboard)))] [--reminder-max:calc(100dvh-var(--keyboard)-var(--safe-top)-var(--dock-height)-8rem-var(--safe-bottom))] [--tags-max:calc(100dvh-var(--keyboard)-var(--safe-top)-var(--dock-height)-2rem-max(0rem,calc(var(--safe-bottom)+0.25rem-var(--keyboard))))]">
           <TaskPanelContent
             panel={page}
             task={task}

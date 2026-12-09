@@ -3,6 +3,7 @@ import { DrawerBridge } from '@/components/Drawer/DrawerHost';
 import { TaskBlockersContext } from './blockers';
 import { TaskCommentsContext } from './comments';
 import { TaskPullRequestsContext } from './githubLinks';
+import { TaskRemindersContext } from './reminders';
 import { SelectionContentContext, TaskContentContext } from './taskContent';
 
 /**
@@ -15,6 +16,7 @@ export function BoardDrawerBridge({ children }: { children: ReactNode }) {
   const blockers = useContext(TaskBlockersContext);
   const pulls = useContext(TaskPullRequestsContext);
   const comments = useContext(TaskCommentsContext);
+  const reminders = useContext(TaskRemindersContext);
   const selection = useContext(SelectionContentContext);
   const wrap = useCallback(
     (node: ReactNode) => (
@@ -22,15 +24,17 @@ export function BoardDrawerBridge({ children }: { children: ReactNode }) {
         <TaskBlockersContext.Provider value={blockers}>
           <TaskPullRequestsContext.Provider value={pulls}>
             <TaskCommentsContext.Provider value={comments}>
-              <SelectionContentContext.Provider value={selection}>
-                {node}
-              </SelectionContentContext.Provider>
+              <TaskRemindersContext.Provider value={reminders}>
+                <SelectionContentContext.Provider value={selection}>
+                  {node}
+                </SelectionContentContext.Provider>
+              </TaskRemindersContext.Provider>
             </TaskCommentsContext.Provider>
           </TaskPullRequestsContext.Provider>
         </TaskBlockersContext.Provider>
       </TaskContentContext.Provider>
     ),
-    [task, blockers, pulls, comments, selection],
+    [task, blockers, pulls, comments, reminders, selection],
   );
   return <DrawerBridge wrap={wrap}>{children}</DrawerBridge>;
 }

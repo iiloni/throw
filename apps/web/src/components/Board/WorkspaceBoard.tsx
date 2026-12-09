@@ -18,6 +18,7 @@ import {
   useGithubReleases,
   useLocalRowsReady,
   useProjects,
+  useReminders,
   useStatuses,
   useTaskGithubLinks,
   useTaskGithubReleases,
@@ -40,6 +41,7 @@ import { BoardDrawerBridge } from './drawerBridge';
 import { TaskPullRequestsContext } from './githubLinks';
 import { alignedBoard, isAligned } from './model';
 import { PhoneBoard } from './PhoneBoard';
+import { TaskRemindersContext } from './reminders';
 import { secondaryTagsByTask, updatedAtByTask, workspaceBoardData } from './selection';
 import { board, canOpenTask, current } from './state';
 import { TaskScreen } from './TaskView';
@@ -96,6 +98,7 @@ export function WorkspaceBoard({
   const { links: githubLinks } = useTaskGithubLinks();
   const shownGithub = useShownGithubLinks(githubLinks);
   const pulls = useMemo(() => pullRequestsByTask(shownGithub), [shownGithub]);
+  const reminders = useReminders();
   const comments = useComments();
   const commentsSeen = useCommentsSeen(commentsSeenKey(signedInUserId));
   const commentCounts = useMemo(
@@ -241,49 +244,51 @@ export function WorkspaceBoard({
       <TaskBlockersContext.Provider value={blockers}>
         <TaskPullRequestsContext.Provider value={pulls}>
           <TaskCommentsContext.Provider value={commentCounts}>
-            <SelectionContentContext.Provider value={selectionContent}>
-              <BoardDrawerBridge>
-                <div className="relative h-full" aria-busy={awaitingTasks}>
-                  {!phone && <h1 className="sr-only">All projects</h1>}
-                  {graph ? (
-                    <DependencyGraph
-                      phone={phone}
-                      title={title}
-                      syncIndicator={<SyncIndicator />}
-                    />
-                  ) : phone && projectLayout ? (
-                    <PhoneBoard
-                      projectMenu={title}
-                      syncIndicator={<SyncIndicator />}
-                      palette
-                      onCreate={onCreate}
-                      onCaptureTitle={onCaptureTitle}
-                      search={search}
-                    />
-                  ) : phone ? (
-                    <WorkspacePhoneBoard
-                      title={title}
-                      syncIndicator={<SyncIndicator />}
-                      onCreate={onCreate}
-                      onCaptureTitle={onCaptureTitle}
-                      search={search}
-                    />
-                  ) : projectLayout ? (
-                    <DesktopBoard />
-                  ) : (
-                    <WorkspaceDesktopBoard />
-                  )}
-                  <AnimatePresence>
-                    {phone &&
-                      screens.map((task) => (
-                        <TaskScreen key={task.id} task={task} covered={task !== openTask} />
-                      ))}
-                  </AnimatePresence>
-                  <DragOverlay />
-                  <BoardAnnouncer />
-                </div>
-              </BoardDrawerBridge>
-            </SelectionContentContext.Provider>
+            <TaskRemindersContext.Provider value={reminders}>
+              <SelectionContentContext.Provider value={selectionContent}>
+                <BoardDrawerBridge>
+                  <div className="relative h-full" aria-busy={awaitingTasks}>
+                    {!phone && <h1 className="sr-only">All projects</h1>}
+                    {graph ? (
+                      <DependencyGraph
+                        phone={phone}
+                        title={title}
+                        syncIndicator={<SyncIndicator />}
+                      />
+                    ) : phone && projectLayout ? (
+                      <PhoneBoard
+                        projectMenu={title}
+                        syncIndicator={<SyncIndicator />}
+                        palette
+                        onCreate={onCreate}
+                        onCaptureTitle={onCaptureTitle}
+                        search={search}
+                      />
+                    ) : phone ? (
+                      <WorkspacePhoneBoard
+                        title={title}
+                        syncIndicator={<SyncIndicator />}
+                        onCreate={onCreate}
+                        onCaptureTitle={onCaptureTitle}
+                        search={search}
+                      />
+                    ) : projectLayout ? (
+                      <DesktopBoard />
+                    ) : (
+                      <WorkspaceDesktopBoard />
+                    )}
+                    <AnimatePresence>
+                      {phone &&
+                        screens.map((task) => (
+                          <TaskScreen key={task.id} task={task} covered={task !== openTask} />
+                        ))}
+                    </AnimatePresence>
+                    <DragOverlay />
+                    <BoardAnnouncer />
+                  </div>
+                </BoardDrawerBridge>
+              </SelectionContentContext.Provider>
+            </TaskRemindersContext.Provider>
           </TaskCommentsContext.Provider>
         </TaskPullRequestsContext.Provider>
       </TaskBlockersContext.Provider>

@@ -72,9 +72,9 @@ integrations.
 - Search, filters and a temporary sort on the boards, and a command palette elsewhere.
 - Trash with restore.
 - Personal time reminders on tasks and subtasks. Each workspace member has their own
-  one-time or recurring schedule. The server, sync shape, Web Push sender and Android
-  alarm feed are implemented. Web controls and service worker handling follow in the
-  next slice, then native Android alarms ([ADR 0021](decisions/0021-reminders.md)).
+  one-time or recurring schedule, set from the task's dock and rung by Web Push in each
+  browser that turns notifications on (Settings → Notifications). Native Android alarms
+  follow in a later slice ([ADR 0021](decisions/0021-reminders.md)).
 - Offline-first web app and Android app.
 - An MCP server for reading workspace data, managing tasks and their relations, and
   creating, editing and reordering projects, statuses and tags. The account holder grants access

@@ -94,7 +94,15 @@ The key is user and task. A workspace-membership FK removes a departing member�
 The shared recurrence and Android alarm schedule are in `packages/shared/src/reminders.ts`.
 The server’s `reminders/scheduler.ts` advances eligible rows before sending encrypted Web Push
 through `push/webPush.ts`. Settings, subscriptions, VAPID keys and the derived fire instant
-stay on the server. The task picker, web service worker and native alarms are follow-up slices.
+stay on the server. On the web (THR-222) `remindersCollection` syncs them behind the capability
+and `lib/reminders.ts` sets, snoozes and clears them through the outbox. The task dock's bell opens
+`ReminderPanel` (Catch's, with `DatePicker`, `TimePicker` and `TimeZonePicker`) as a `TaskPanel`,
+`ReminderChip` sits under the title, and cards show a bell from `TaskRemindersContext`
+(`Board/reminders.ts`). Settings → Notifications (`components/NotificationSettings`) turns Web Push on
+per browser (`lib/push.ts`, which also unsubscribes on sign-out) and syncs the snooze length and
+quick times (`lib/snooze.ts`, `lib/reminderSettings.ts`, which reports the device's zone). Settings →
+General picks the clock (`lib/clock.ts`). `sw.ts` shows pushes and opens the task on a click
+(`lib/notifications.ts`, `lib/reminderNotifications.ts`). Native Android alarms are a later slice.
 
 Outbound webhooks (ADR 0015) are server-only: `apps/server/src/webhooks` queues deliveries
 in the write's transaction, checks receivers against its SSRF policy and sends them from a

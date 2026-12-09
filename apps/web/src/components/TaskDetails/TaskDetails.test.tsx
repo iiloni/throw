@@ -45,6 +45,7 @@ vi.mock('@/lib/collections', () => ({
   useLinkPreviews: () => synced.previews,
   useGithubReleases: () => ({ releases: [], isLoading: false }),
   useTaskGithubReleasesOf: () => ({ bindings: [], isLoading: false }),
+  useTaskReminder: () => undefined,
 }));
 vi.mock('@/lib/githubLinks', async (original) => ({
   ...(await original<typeof import('@/lib/githubLinks')>()),

@@ -13,6 +13,7 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
+import { useRemindersSupport } from '@/lib/compatibility';
 import { SETTINGS_TABS, useAdminAccess } from '@/lib/settings';
 import { UPDATE_READY_DESCRIPTION, useUpdateReady } from '@/lib/updateReady';
 
@@ -36,26 +37,29 @@ function SettingsMenuContent() {
   const navigate = useNavigate();
   const admin = useAdminAccess();
   const updateReady = useUpdateReady();
+  const reminders = useRemindersSupport();
   return (
     <>
       {shell.board && <BoardToggles />}
       <ContextMenuGroup>
         <ContextMenuLabel>Settings</ContextMenuLabel>
-        {SETTINGS_TABS.filter((tab) => tab.section === 'User' || admin).map(
-          ({ path, label, icon: Icon }) => (
-            <ContextMenuItem
-              key={path}
-              aria-description={
-                path === '/settings/update' && updateReady ? UPDATE_READY_DESCRIPTION : undefined
-              }
-              onSelect={() => void navigate({ to: path })}
-            >
-              <Icon aria-hidden />
-              {label}
-              {path === '/settings/update' && <UpdateDot className="ml-auto" />}
-            </ContextMenuItem>
-          ),
-        )}
+        {SETTINGS_TABS.filter(
+          (tab) =>
+            (tab.section === 'User' || admin) &&
+            (tab.path !== '/settings/notifications' || reminders),
+        ).map(({ path, label, icon: Icon }) => (
+          <ContextMenuItem
+            key={path}
+            aria-description={
+              path === '/settings/update' && updateReady ? UPDATE_READY_DESCRIPTION : undefined
+            }
+            onSelect={() => void navigate({ to: path })}
+          >
+            <Icon aria-hidden />
+            {label}
+            {path === '/settings/update' && <UpdateDot className="ml-auto" />}
+          </ContextMenuItem>
+        ))}
       </ContextMenuGroup>
     </>
   );

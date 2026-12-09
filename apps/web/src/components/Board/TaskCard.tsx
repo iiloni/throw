@@ -1,5 +1,5 @@
-import { sizeLabel } from '@throw/shared';
-import { Ban, Check, CornerDownRight, MessageCircle } from 'lucide-react';
+import { type Reminder, sizeLabel } from '@throw/shared';
+import { Ban, Bell, BellRing, Check, CornerDownRight, MessageCircle } from 'lucide-react';
 import { animate, motion, useMotionValue, useReducedMotion } from 'motion/react';
 import {
   type KeyboardEvent,
@@ -14,9 +14,11 @@ import {
 import { Hint } from '@/components/Hint/Hint';
 import { GithubPullMark } from '@/components/TaskGithubLinks/GithubPullMark';
 import { TaskTags } from '@/components/TaskTags/TaskTags';
+import { useHour12 } from '@/lib/clock';
 import { haptics } from '@/lib/haptics';
 import { isDesktop } from '@/lib/media';
 import { afterPaint, animateSteadySpring, springs, stopSteady } from '@/lib/motion';
+import { isReminderPast, reminderLabel, useReminderClock } from '@/lib/reminderFormat';
 import { cn } from '@/lib/utils';
 import { CARD_HELP_ID } from './BoardAnnouncer';
 import {
@@ -46,6 +48,7 @@ import {
   type Task,
   taskColor,
 } from './model';
+import { useTaskReminderMark } from './reminders';
 import { SubtaskUnderlay } from './SubtaskUnderlay';
 import { board, current, toggleSelected, update, useBoardSettings } from './state';
 import { useTaskCardHidden, useTaskCardLanding } from './taskTransition';
@@ -246,6 +249,30 @@ export function CommentMark({ count, hint }: { count: TaskCommentCount; hint: bo
   return hint ? <Hint label={label.charAt(0).toUpperCase() + label.slice(1)}>{mark}</Hint> : mark;
 }
 
+/**
+ * The signed-in user's reminder on a card (ADR 0021): a bell, as quiet as the identifier, while
+ * it still has a time to ring. A past one leaves the card; the task itself still shows it.
+ */
+export function ReminderMark({ reminder, hint }: { reminder: Reminder; hint: boolean }) {
+  // Redraws as the clock and the clock setting move on: a passed reminder leaves the card.
+  useReminderClock();
+  useHour12();
+  if (isReminderPast(reminder)) return null;
+  const label = reminderLabel(reminder);
+  const Icon = reminder.recurrence ? BellRing : Bell;
+  const mark = (
+    <span
+      role="img"
+      aria-label={label}
+      data-reminder-mark=""
+      className="-m-1 flex shrink-0 items-center rounded-md p-1"
+    >
+      <Icon aria-hidden className="size-3 shrink-0" />
+    </span>
+  );
+  return hint ? <Hint label={label}>{mark}</Hint> : mark;
+}
+
 /** What a card says: the title, then one quiet line of everything else. */
 export function TaskCardFace({
   project,
@@ -286,6 +313,7 @@ export function TaskCardFace({
   const blocked = blockers.length > 0 && task.closedAt === null;
   const pulls = useTaskPullRequests(task.id);
   const comments = useTaskComments(task.id);
+  const reminder = useTaskReminderMark(task.id);
   const spotlightActive = useSpotlightActiveFor(task.id, spotlight);
   const scope = useMemo(
     () => (spotlightOwner ? { owner: spotlightOwner, blocked: [task.id] } : undefined),
@@ -342,6 +370,7 @@ export function TaskCardFace({
         )}
         {pulls.length > 0 && <GithubPullMark pulls={pulls} interactive={links} />}
         {comments && comments.total > 0 && <CommentMark count={comments} hint={links} />}
+        {reminder && <ReminderMark reminder={reminder} hint={links} />}
         {parent && parentMark !== 'none' && (
           <ParentMark project={project} task={task} parent={parent} link={parentMark === 'link'} />
         )}
