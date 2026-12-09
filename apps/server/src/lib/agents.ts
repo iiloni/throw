@@ -3,7 +3,7 @@ import { and, asc, eq, inArray, like, sql } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { uuidv7 } from 'uuidv7';
 import type { Db, Transaction } from '../db/client';
-import { agents, commentActivity, comments, mcpTokens, taskActivity } from '../db/schema';
+import { agents, commentActivity, comments, mcpTokens, taskActivity, webhooks } from '../db/schema';
 import { memberWorkspaces } from './workspaces';
 
 /**
@@ -63,9 +63,9 @@ const mentionAddress = (agentId: string) => `throw-mention:agent:${agentId}`;
 
 /**
  * Folds agent `fromId` into `intoId`, both the owner's in one workspace, in the caller's
- * transaction: its tokens join the target, what it wrote is attributed to the target, and
- * mentions of it in comments (and in the change feed's copies of them) name the target. Then
- * it is deleted. Returns false when either is not the owner's or they are in different
+ * transaction: its tokens join the target, what it wrote is attributed to the target,
+ * mentions of it in comments (and in the change feed's copies of them) name the target, and
+ * webhooks that followed its mentions follow the target's (THR-216). Then it is deleted. Returns false when either is not the owner's or they are in different
  * workspaces.
  */
 export async function mergeAgents(
@@ -87,6 +87,10 @@ export async function mergeAgents(
   const { workspaceId } = from;
 
   await tx.update(mcpTokens).set({ agentId: intoId }).where(eq(mcpTokens.agentId, fromId));
+  await tx
+    .update(webhooks)
+    .set({ mentionAgentId: intoId })
+    .where(eq(webhooks.mentionAgentId, fromId));
   await tx
     .update(comments)
     .set({ viaAgentId: intoId })

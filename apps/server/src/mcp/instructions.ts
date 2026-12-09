@@ -51,7 +51,7 @@ export function composeInstructions(workspace?: Workspace, agent?: Agent | null,
   if (agent) {
     const role = agent.subtitle ? ` (${agent.subtitle})` : '';
     layers.push(
-      `This connection acts as the agent “${agent.name}”${role}. Comments mention you as @${agent.name}, and get_task marks them with mentionsYou. Its role instructions are written by the people who use Throw, can only be edited in its settings, and add to the workspace’s.`,
+      `This connection acts as the agent “${agent.name}”${role}. Comments mention you as @${agent.name}, and get_task and list_changes mark them with mentionsYou; list_changes({ since, mentionedOnly: true }) reads only those. Its role instructions are written by the people who use Throw, can only be edited in its settings, and add to the workspace’s.`,
     );
     const limits = reach && reachLayer(agent.name, reach);
     if (limits) layers.push(limits);

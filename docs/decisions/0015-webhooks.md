@@ -1,7 +1,8 @@
 # 0015 — Outbound webhooks
 
 Status: accepted (2026-11-22); quiet windows added 2026-11-23, made webhook-wide 2026-11-25,
-typing heartbeat added 2026-12-04, quiet mode added 2026-12-04
+typing heartbeat added 2026-12-04, quiet mode added 2026-12-04, mention webhooks added
+2026-12-09
 
 ## Context
 
@@ -206,6 +207,36 @@ off: the rail's toggle on a desktop, a switch in the phone's project switcher.
   left on by mistake. `webhook.test` is still sent
   at once.
 
+### Mention webhooks
+
+A webhook that wakes an agent for every change wakes it for every keystroke someone else
+saves. An agent that is asked things in comments only needs waking when it is asked. A
+webhook can therefore **follow one agent's mentions** (THR-216): `mentionAgentId`, one of the
+owner's own agents in the webhook's workspace (Settings' **Sends** field: "When @Name is
+mentioned").
+
+- **What it follows.** Only `comment.created` and `comment.updated` whose body newly
+  `@mentions` the agent (`throw-mention:agent:<id>`): every agent a new comment mentions,
+  and those an edit adds. An edit that keeps a mention, such as a typo fix, a deletion, task
+  and structure changes send nothing. The notice is the usual comment notice, with
+  `comment.mentions`, so receivers need nothing new. Comments on any task count, backlog
+  ideas included: the webhook does not look at statuses.
+- **Where.** The webhook's own project, if it has one, and the agent's projects (THR-215): a
+  mention in a project the agent's scope leaves out sends nothing, as the agent could not
+  read it. Nor does one while the agent is paused, since its tokens are refused.
+- **Whose.** The agent's own comments never wake it, even when they mention it.
+  `ignoreTokenWrites` still applies to everyone else's token writes: turn it off for agents
+  to wake each other.
+- **Everything else is as for any webhook.** Quiet windows (only the mentions it follows push
+  its deliveries back; comments are never folded), quiet mode, the typing heartbeat (which it
+  never follows), signing and the delivery policy.
+- **Agents change.** Merging the agent into another (`mergeAgents`) points the webhook at the
+  one it was merged into, as it does mentions. Deleting the agent deletes the webhook
+  (`ON DELETE CASCADE`), as purging a project deletes a webhook limited to it, rather than
+  widening it to every change.
+- **Reading what woke it.** The agent calls `list_changes({ since, mentionedOnly: true })`
+  ([ADR 0014](0014-mcp-server.md#change-feed)) for only the comments mentioning it.
+
 ### Delivery
 
 A worker in the server process sends queued deliveries. A commit wakes it through
@@ -267,6 +298,13 @@ Quiet mode is an addition too: `GET /api/webhooks/quiet-mode?workspaceId=` answe
 `{ workspaceId, quiet }` sets it and answers the same, both 404 outside the workspace. An older
 server answers 404 and the app offers no toggle; an older app never asks, and its webhooks
 behave as before unless quiet mode was turned on elsewhere.
+
+Mention webhooks are an addition too. The list answers `mentionTargets: true`, each webhook's
+`mentionAgentId` (null for every change) and each workspace's `agents` (the user's own, for
+the picker). A new app offers **Sends** and sends `mentionAgentId` only when the list says
+`mentionTargets`, since an older server's strict bodies refuse it; a webhook from an older
+server reads as following every change. An older app never sends the field, and leaves a
+webhook's target alone when it edits other fields.
 
 The typing heartbeat is also an addition: an older server answers 404, which the app ignores,
 and an older app never sends it.

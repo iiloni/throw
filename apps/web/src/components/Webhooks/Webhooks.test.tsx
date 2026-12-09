@@ -48,6 +48,7 @@ const agent: Webhook = {
   ignoreTokenWrites: true,
   enabled: true,
   quietWindowSeconds: 0,
+  mentionAgentId: null,
   createdAt: '2026-11-22T10:00:00.000Z',
   lastDeliveryAt: null,
   lastDeliveryStatus: null,
@@ -64,7 +65,8 @@ function renderReady(inventory: Partial<WebhooksResponse>) {
           inventory: {
             webhooks: [],
             quietWindow: true,
-            workspaces: [{ id: agent.workspaceId, name: 'Personal', projects: [] }],
+            mentionTargets: true,
+            workspaces: [{ id: agent.workspaceId, name: 'Personal', projects: [], agents: [] }],
             ...inventory,
           },
         },
@@ -95,6 +97,7 @@ test('lists each webhook with its scope and last delivery, never its secret', ()
     ignoreTokenWrites: true,
     enabled: true,
     quietWindowSeconds: 0,
+    mentionAgentId: null,
     createdAt: '2026-11-22T10:00:00.000Z',
     lastResponseStatus: 500,
     lastDeliveryStatus: 'error' as const,
@@ -118,11 +121,13 @@ test('lists each webhook with its scope and last delivery, never its secret', ()
               },
             ],
             quietWindow: true,
+            mentionTargets: true,
             workspaces: [
               {
                 id: workspaceId,
                 name: 'Personal',
                 projects: [{ id: projectId, name: 'Throw', key: 'THR' }],
+                agents: [],
               },
             ],
           },
@@ -225,4 +230,77 @@ test('saves only a changed quiet window, and offers one set elsewhere', async ()
   await waitFor(() => expect(api.updateWebhook).toHaveBeenCalled());
   expect(api.updateWebhook).toHaveBeenCalledWith(hookId, { quietWindowSeconds: 0 });
   expect(handlers.replaced).toHaveBeenCalledWith({ ...agent, quietWindowSeconds: 0 });
+});
+
+const reviewerId = '019a0000-0000-7000-8000-0000000000a1';
+const withAgents = {
+  workspaces: [
+    {
+      id: workspaceId,
+      name: 'Personal',
+      projects: [],
+      agents: [
+        { id: reviewerId, name: 'Reviewer' },
+        { id: '019a0000-0000-7000-8000-0000000000a2', name: 'Orchestrator' },
+      ],
+    },
+  ],
+};
+
+test("creates a webhook that wakes on one of the user's agents' mentions", async () => {
+  const created = { ...agent, mentionAgentId: reviewerId };
+  api.createWebhook.mockResolvedValue({ secret: 'throw_whsec_x', webhook: created });
+  renderReady(withAgents);
+  fireEvent.click(screen.getByRole('button', { name: 'Create webhook' }));
+  const sends = screen.getByLabelText('Sends');
+  expect(sends).toHaveValue('');
+  expect([...sends.querySelectorAll('option')].map((option) => option.textContent)).toEqual([
+    'Every change',
+    'When @Reviewer is mentioned',
+    'When @Orchestrator is mentioned',
+  ]);
+  fireEvent.change(sends, { target: { value: reviewerId } });
+  expect(screen.getByText(/newly mentions @Reviewer/)).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Agent' } });
+  fireEvent.change(screen.getByLabelText('Receiver URL'), {
+    target: { value: 'https://hooks.example.com/throw' },
+  });
+  fireEvent.click(screen.getAllByRole('button', { name: 'Create webhook' }).at(-1)!);
+  await waitFor(() => expect(api.createWebhook).toHaveBeenCalled());
+  expect(api.createWebhook.mock.calls[0]![0]).toMatchObject({ mentionAgentId: reviewerId });
+  expect(handlers.added).toHaveBeenCalledWith(created);
+});
+
+test('names the agent a webhook wakes on its row, and can follow every change again', async () => {
+  api.updateWebhook.mockResolvedValue({ webhook: agent });
+  renderReady({ ...withAgents, webhooks: [{ ...agent, mentionAgentId: reviewerId }] });
+  expect(
+    screen.getByText('Personal · All projects · When @Reviewer is mentioned · No deliveries yet'),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Edit Agent' }));
+  const sends = screen.getByLabelText('Sends');
+  expect(sends).toHaveValue(reviewerId);
+  fireEvent.change(sends, { target: { value: '' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(api.updateWebhook).toHaveBeenCalled());
+  expect(api.updateWebhook).toHaveBeenCalledWith(hookId, { mentionAgentId: null });
+});
+
+test('offers no mention target without agents or on an older server', async () => {
+  api.createWebhook.mockResolvedValue({ secret: 'throw_whsec_x', webhook: agent });
+  const { unmount } = renderReady({});
+  fireEvent.click(screen.getByRole('button', { name: 'Create webhook' }));
+  expect(screen.queryByLabelText('Sends')).not.toBeInTheDocument();
+  unmount();
+
+  renderReady({ ...withAgents, mentionTargets: false });
+  fireEvent.click(screen.getByRole('button', { name: 'Create webhook' }));
+  expect(screen.queryByLabelText('Sends')).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Agent' } });
+  fireEvent.change(screen.getByLabelText('Receiver URL'), {
+    target: { value: 'https://hooks.example.com/throw' },
+  });
+  fireEvent.click(screen.getAllByRole('button', { name: 'Create webhook' }).at(-1)!);
+  await waitFor(() => expect(api.createWebhook).toHaveBeenCalled());
+  expect(api.createWebhook.mock.calls[0]![0]).not.toHaveProperty('mentionAgentId');
 });

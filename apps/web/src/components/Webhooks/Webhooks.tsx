@@ -88,9 +88,15 @@ function scopeOf(webhook: Webhook, workspaces: Workspaces) {
   const workspace = workspaces.find(({ id }) => id === webhook.workspaceId);
   if (!workspace) return null;
   const project = workspace.projects.find(({ id }) => id === webhook.projectId);
+  const agent = webhook.mentionAgentId
+    ? workspace.agents.find(({ id }) => id === webhook.mentionAgentId)
+    : undefined;
+  const mentions = webhook.mentionAgentId
+    ? ` · When ${agent ? `@${agent.name}` : 'an agent'} is mentioned`
+    : '';
   return {
     workspace,
-    label: `${workspace.name} · ${webhook.projectId ? (project?.name ?? 'Project in the trash') : 'All projects'}`,
+    label: `${workspace.name} · ${webhook.projectId ? (project?.name ?? 'Project in the trash') : 'All projects'}${mentions}`,
   };
 }
 
@@ -205,6 +211,7 @@ function WebhookList({ inventory }: { inventory: WebhooksResponse }) {
         <CreateWebhook
           workspaces={inventory.workspaces}
           quietWindow={inventory.quietWindow}
+          mentionTargets={inventory.mentionTargets}
           onCreate={settings.added}
           onClose={close}
         />
@@ -214,6 +221,7 @@ function WebhookList({ inventory }: { inventory: WebhooksResponse }) {
           webhook={editing}
           workspaces={inventory.workspaces}
           quietWindow={inventory.quietWindow}
+          mentionTargets={inventory.mentionTargets}
           onChange={settings.replaced}
           onRotated={(webhook, secret) => {
             settings.replaced(webhook);
@@ -325,6 +333,54 @@ function ProjectSelect({
   );
 }
 
+/**
+ * What the webhook follows: every change in its scope, or only comments that newly mention one
+ * of the user's agents (THR-216), to wake that agent when it is asked something.
+ */
+function MentionTarget({
+  agents,
+  value,
+  onChange,
+  disabled,
+}: {
+  agents: Workspaces[number]['agents'];
+  value: string | null;
+  onChange: (agentId: string | null) => void;
+  disabled: boolean;
+}) {
+  const id = useId();
+  const help = useId();
+  const agent = agents.find((item) => item.id === value);
+  return (
+    <div className="flex flex-col gap-2">
+      <label htmlFor={id} className="font-medium text-sm">
+        Sends
+      </label>
+      <select
+        id={id}
+        value={value ?? ''}
+        onChange={(event) => onChange(event.target.value || null)}
+        className={selectClass}
+        aria-describedby={help}
+        disabled={disabled}
+      >
+        <option value="">Every change</option>
+        {agents.map((item) => (
+          <option key={item.id} value={item.id}>
+            When @{item.name} is mentioned
+          </option>
+        ))}
+        {value && !agent && <option value={value}>When its agent is mentioned</option>}
+      </select>
+      <p id={help} className="text-muted-foreground text-sm">
+        {value
+          ? `Sends a comment notice when a comment newly mentions @${agent?.name ?? 'the agent'}, on any task in a project the agent can reach, while it is not paused. Its own comments never wake it.`
+          : 'Sends a notice for every task, comment and project change.'}
+      </p>
+    </div>
+  );
+}
+
 function IgnoreTokenWrites({
   checked,
   onChange,
@@ -391,11 +447,13 @@ function QuietWindow({
 function CreateWebhook({
   workspaces,
   quietWindow,
+  mentionTargets,
   onCreate,
   onClose,
 }: {
   workspaces: Workspaces;
   quietWindow: boolean;
+  mentionTargets: boolean;
   onCreate: (webhook: Webhook) => void;
   onClose: () => void;
 }) {
@@ -403,13 +461,16 @@ function CreateWebhook({
   const [url, setUrl] = useState('');
   const [workspaceId, setWorkspaceId] = useState(workspaces[0]?.id ?? '');
   const [projectId, setProjectId] = useState<string | null>(null);
+  const [mentionAgentId, setMentionAgentId] = useState<string | null>(null);
   const [ignoreTokenWrites, setIgnoreTokenWrites] = useState(true);
   const [quietWindowSeconds, setQuietWindowSeconds] = useState(0);
   const [secret, setSecret] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const nameField = useRef<HTMLInputElement>(null);
-  const projects = workspaces.find(({ id }) => id === workspaceId)?.projects ?? [];
+  const workspace = workspaces.find(({ id }) => id === workspaceId);
+  const projects = workspace?.projects ?? [];
+  const agents = workspace?.agents ?? [];
   const close = () => {
     if (!busy) onClose();
   };
@@ -425,6 +486,7 @@ function CreateWebhook({
       ignoreTokenWrites,
       // An older server refuses the field, so it is sent only to one that lists support.
       ...(quietWindow ? { quietWindowSeconds } : {}),
+      ...(mentionTargets && mentionAgentId ? { mentionAgentId } : {}),
     });
     if (!body.success) {
       setError(
@@ -498,6 +560,7 @@ function CreateWebhook({
                 onChange={(event) => {
                   setWorkspaceId(event.target.value);
                   setProjectId(null);
+                  setMentionAgentId(null);
                 }}
                 className={selectClass}
                 required
@@ -522,6 +585,14 @@ function CreateWebhook({
               />
             )}
           </Field>
+          {mentionTargets && agents.length > 0 && (
+            <MentionTarget
+              agents={agents}
+              value={mentionAgentId}
+              onChange={setMentionAgentId}
+              disabled={busy}
+            />
+          )}
           <IgnoreTokenWrites
             checked={ignoreTokenWrites}
             onChange={setIgnoreTokenWrites}
@@ -557,6 +628,7 @@ function EditWebhook({
   webhook,
   workspaces,
   quietWindow,
+  mentionTargets,
   onChange,
   onRotated,
   onDelete,
@@ -565,6 +637,7 @@ function EditWebhook({
   webhook: Webhook;
   workspaces: Workspaces;
   quietWindow: boolean;
+  mentionTargets: boolean;
   onChange: (webhook: Webhook) => void;
   onRotated: (webhook: Webhook, secret: string) => void;
   onDelete: () => void;
@@ -573,6 +646,7 @@ function EditWebhook({
   const [name, setName] = useState(webhook.name);
   const [url, setUrl] = useState(webhook.url);
   const [projectId, setProjectId] = useState(webhook.projectId);
+  const [mentionAgentId, setMentionAgentId] = useState(webhook.mentionAgentId);
   const [ignoreTokenWrites, setIgnoreTokenWrites] = useState(webhook.ignoreTokenWrites);
   const [quietWindowSeconds, setQuietWindowSeconds] = useState(webhook.quietWindowSeconds);
   const [busy, setBusy] = useState<'save' | 'test' | 'secret' | null>(null);
@@ -588,6 +662,7 @@ function EditWebhook({
     ...(name.trim() !== webhook.name ? { name } : {}),
     ...(url.trim() !== webhook.url ? { url } : {}),
     ...(projectId !== webhook.projectId ? { projectId } : {}),
+    ...(mentionAgentId !== webhook.mentionAgentId ? { mentionAgentId } : {}),
     ...(ignoreTokenWrites !== webhook.ignoreTokenWrites ? { ignoreTokenWrites } : {}),
     ...(quietWindowSeconds !== webhook.quietWindowSeconds ? { quietWindowSeconds } : {}),
   };
@@ -691,6 +766,14 @@ function EditWebhook({
             />
           )}
         </Field>
+        {mentionTargets && (workspace?.agents.length || webhook.mentionAgentId) ? (
+          <MentionTarget
+            agents={workspace?.agents ?? []}
+            value={mentionAgentId}
+            onChange={setMentionAgentId}
+            disabled={busy !== null}
+          />
+        ) : null}
         <IgnoreTokenWrites
           checked={ignoreTokenWrites}
           onChange={setIgnoreTokenWrites}

@@ -88,7 +88,9 @@ integrations.
   creates them in Settings; they run no rules and change nothing in Throw. Quiet mode, a
   toggle in the rail (the project switcher on a phone), pauses a user's webhooks in a
   workspace during a batch of changes. Turning it off sends what has a net change; held
-  notices, such as a blank new task or an edit made and undone, stay held.
+  notices, such as a blank new task or an edit made and undone, stay held. A webhook can
+  instead wake one of the user's agents only when a comment @mentions it, and the agent
+  then reads just those comments from the feed.
 - An opt-in GitHub connection per project, in project settings: GitHub sends the project's
   repository events as signed webhooks. Task keys in pull requests and issues link them to
   tasks. Devices sync link metadata, review decisions and check counts for offline use.
@@ -347,7 +349,8 @@ beside it on the task, each under its own tab.
   or app connects, and agents writing through MCP mention by typing `@` and a name. A paused
   agent, or one with nothing connected, is left out of the `@` menu but its mentions still draw.
   Agents see whom a comment mentions, and whether it names them, through MCP and webhooks.
-  Mentions send no notifications yet; this is groundwork for teams.
+  Mentions send no notifications yet; this is groundwork for teams. A webhook can wake an
+  agent when it is mentioned (see Webhooks).
 
 ### Closed and deleted tasks
 

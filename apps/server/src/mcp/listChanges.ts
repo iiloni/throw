@@ -7,6 +7,7 @@ import {
   type McpInput,
   type McpOutput,
   type MentionNames,
+  mentionHref,
 } from '@throw/shared';
 import { type SQL, sql } from 'drizzle-orm';
 import { db, type Transaction } from '../db/client';
@@ -155,6 +156,8 @@ function formatChange(
   };
 }
 
+const MENTION_PATH = '$.** ? (@.type == "link" && @.href == $href)';
+
 function readBatch(
   tx: Transaction,
   actor: McpActor,
@@ -163,6 +166,7 @@ function readBatch(
   through: string,
   last: Extract<ChangeCursor, { type: 'page' }>['last'] | undefined,
   limit: number,
+  mentionedOnly: boolean,
 ) {
   const { xmax } = snapshotBounds(through);
   const lower =
@@ -237,6 +241,12 @@ function readBatch(
     c.reply_to_id
   `,
     sql`${taskJoins} LEFT JOIN comments c ON c.id = a.comment_id AND c.workspace_id = a.workspace_id`,
+    // The comment after the change holds a mention link to the agent, wherever it lies in the
+    // body, as `commentMentions` reads it for `mentionsYou`.
+    mentionedOnly
+      ? sql`AND jsonb_path_exists(a.after_body, ${MENTION_PATH}::jsonpath,
+          jsonb_build_object('href', ${mentionHref({ kind: 'agent', id: actor.viaAgentId })}::text))`
+      : sql``,
   );
   const structure = page(
     'structure',
@@ -247,8 +257,13 @@ function readBatch(
     NULL::uuid AS reply_to_id
   `,
   );
+  // A mentions-only read pages through comments alone. Its cursors still pass every other
+  // change, since each page and the final checkpoint are positions in the whole feed.
+  const sources = mentionedOnly
+    ? comment
+    : sql`${task} UNION ALL ${comment} UNION ALL ${structure}`;
   return tx.execute<FeedRow>(sql`
-    SELECT * FROM (${task} UNION ALL ${comment} UNION ALL ${structure}) AS batch
+    SELECT * FROM (${sources}) AS batch
     ORDER BY batch.txid, batch.feed_order, batch.id, batch.source COLLATE "C" LIMIT ${limit}
   `);
 }
@@ -266,6 +281,7 @@ export function listChanges(actor: McpActor, input: McpInput<'list_changes'>): P
         workspaceId: actor.workspaceId,
       };
       const excludeTokenId = input.includeOwn ? null : actor.tokenId;
+      const { mentionedOnly } = input;
       const checkpoint = (snapshot: string) =>
         encodeChangeCursor({ ...scope, type: 'snapshot', snapshot });
       if (input.since === undefined)
@@ -279,7 +295,9 @@ export function listChanges(actor: McpActor, input: McpInput<'list_changes'>): P
           !cursor ||
           cursor.generation !== scope.generation ||
           cursor.workspaceId !== scope.workspaceId ||
-          (cursor.type === 'page' && cursor.excludeTokenId !== excludeTokenId) ||
+          (cursor.type === 'page' &&
+            (cursor.excludeTokenId !== excludeTokenId ||
+              (cursor.mentionedOnly ?? false) !== mentionedOnly)) ||
           !cursorFitsSnapshot(cursor, state.snapshot)
         ) {
           throw new InvalidChangeCursor(checkpoint(state.snapshot));
@@ -299,6 +317,7 @@ export function listChanges(actor: McpActor, input: McpInput<'list_changes'>): P
         through,
         paging?.last,
         input.limit + 1,
+        mentionedOnly,
       );
       const page = rows.slice(0, input.limit);
       // Mentions are named as the workspace's participants are now, read once per page.
@@ -318,6 +337,7 @@ export function listChanges(actor: McpActor, input: McpInput<'list_changes'>): P
           ...scope,
           type: 'page',
           excludeTokenId,
+          ...(mentionedOnly ? { mentionedOnly } : {}),
           base,
           through,
           last: { txid, order: feed_order, id, source },

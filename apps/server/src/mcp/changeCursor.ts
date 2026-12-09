@@ -48,6 +48,8 @@ const cursorSchema = z.discriminatedUnion('type', [
     ...scope,
     type: z.literal('page'),
     excludeTokenId: z.uuid().nullable(),
+    /** Pages of a mentions-only read (THR-216). Absent from cursors made before it. */
+    mentionedOnly: z.boolean().optional(),
     base: boundary,
     through: snapshot,
     last: z.strictObject({ txid: xid, order: feedOrder, id: z.uuid(), source: feedSources }),

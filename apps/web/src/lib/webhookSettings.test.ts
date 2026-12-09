@@ -2,7 +2,12 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import type { Webhook, WebhooksResponse } from '@throw/shared';
 import { expect, it, vi } from 'vitest';
 
-const inventory: WebhooksResponse = { webhooks: [], quietWindow: true, workspaces: [] };
+const inventory: WebhooksResponse = {
+  webhooks: [],
+  quietWindow: true,
+  mentionTargets: true,
+  workspaces: [],
+};
 vi.mock('./api', async (actual) => ({
   ...(await actual<typeof import('./api')>()),
   api: { webhooks: vi.fn(async () => inventory) },
@@ -21,6 +26,7 @@ const webhook: Webhook = {
   ignoreTokenWrites: true,
   enabled: true,
   quietWindowSeconds: 0,
+  mentionAgentId: null,
   createdAt: '2026-12-04T10:00:00.000Z',
   lastDeliveryAt: null,
   lastDeliveryStatus: null,

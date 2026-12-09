@@ -97,6 +97,13 @@ sends only their net effect (`webhooks/fold.ts`). A description being typed, sti
 pushes back the pending, unattempted deliveries of the quiet webhooks that follow its task
 (`lib/typingHeartbeat.ts` → `POST /api/tasks/:id/typing`, `extendWaiting`); it queues nothing
 and leaves held deliveries and retries alone.
+A webhook can follow one of its owner's agents' `@mentions` alone (`webhooks.mention_agent_id`,
+THR-216; Settings' Sends field behind the list's `mentionTargets`): `followsChange` sends it
+only comments that newly mention the agent (`mentionedAgentIds`, from `newlyMentionedAgents` in
+`lib/commentWrites.ts`), in projects the unpaused agent reaches, never the agent's own. A merge
+repoints it (`mergeAgents`) and deleting the agent deletes it. MCP's
+`list_changes({ mentionedOnly: true })` reads only comments with `mentionsYou`, filtered in SQL
+so cursors still pass everything else.
 Quiet mode pauses a user's webhooks in a workspace until it is turned off (`webhook_quiet_modes`,
 `webhooks/quietMode.ts`, `/api/webhooks/quiet-mode`): changes fold as in a window, the worker
 claims none of their deliveries, and turning it off sends what has a net change at once and

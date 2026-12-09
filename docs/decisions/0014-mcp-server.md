@@ -367,7 +367,14 @@ value. Description changes carry versions. Set `includeOwn: true` to see the cal
 token's writes. Comment reactions are acknowledgements rather than changes and are not in
 the feed; `get_task` lists them, with `byYou` marking the calling token's own. A comment
 created or edited carries `comment: { replyToId, mentions, mentionsYou }`: the comment it
-replies to while that still exists, and whom it @mentions, with their names now. Attribution uses IDs for filtering, so two credentials with the same name
+replies to while that still exists, and whom it @mentions, with their names now.
+`mentionedOnly: true` (THR-216) reads only the comments created or edited so that they
+@mention the calling token's agent, those with `mentionsYou`, within its projects: what an
+agent woken by a mention webhook ([ADR 0015](0015-webhooks.md#mention-webhooks)) needs.
+It filters in the query, so each page is full of matches and every cursor, including the
+final checkpoint, still moves past the changes it skipped; a later read with the same cursor
+neither loops nor repeats them, and an unfiltered read from it does not see them either.
+Attribution uses IDs for filtering, so two credentials with the same name
 remain distinct. Pre-migration entries only have names and remain visible by default.
 
 Rows store the full writing transaction ID (`xid8`). An opaque `v1.` cursor holds the
@@ -375,7 +382,8 @@ previous Postgres snapshot, so a write still in flight at that snapshot can be r
 after it commits. While paging, the cursor also holds the fixed upper snapshot for the
 batch and the last transaction and event ID, with tie-breakers for backfilled or restored
 rows and overlapping IDs from different sources. Pass each returned
-cursor forward until `hasMore` is false, keeping `includeOwn` consistent. The batch's upper
+cursor forward until `hasMore` is false, keeping `includeOwn` and `mentionedOnly` consistent
+(a page cursor records both, and refuses the other setting as `cursor_invalid`). The batch's upper
 snapshot then becomes the next checkpoint. Concurrent commits during paging are picked up
 by the next batch. No per-reader state is stored on the server. A malformed, foreign
 workspace, future or pre-restore cursor returns `cursor_invalid` with a fresh starting
