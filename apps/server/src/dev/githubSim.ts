@@ -2,7 +2,7 @@ import { parseArgs } from 'node:util';
 import { GITHUB_WEBHOOK_PATH } from '@throw/shared';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { db, sql } from '../db/client';
-import { githubConnections, projects, user } from '../db/schema';
+import { githubConnections, projectGithubConnections, projects, user } from '../db/schema';
 import { env } from '../env';
 import { memberWorkspaces } from '../lib/workspaces';
 import { demoRepository, demoSecret, signedDelivery, simulatedEvent } from './githubEvents';
@@ -16,7 +16,11 @@ async function demoToken() {
     ? await db
         .select({ token: githubConnections.webhookToken })
         .from(githubConnections)
-        .innerJoin(projects, eq(projects.id, githubConnections.projectId))
+        .innerJoin(
+          projectGithubConnections,
+          eq(projectGithubConnections.connectionId, githubConnections.id),
+        )
+        .innerJoin(projects, eq(projects.id, projectGithubConnections.projectId))
         .where(
           and(
             inArray(projects.workspaceId, memberWorkspaces(db, admin.id)),

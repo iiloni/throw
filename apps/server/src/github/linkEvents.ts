@@ -138,8 +138,9 @@ export const handleItem: GithubEventHandler = async (tx, { connection, event, pa
     eq(links.repo, repo),
     eq(links.number, data.number),
   );
-  const rules = await loadStatusRules(tx, connection.id);
-  const ruling = !!rules && Object.values(rules).some((statusId) => statusId !== null);
+  // The project's rules, whichever of its repositories the delivery is for.
+  const rules = await loadStatusRules(tx, projectId);
+  const ruling = Object.values(rules).some((statusId) => statusId !== null);
   const named = or(
     inArray(tasks.number, numbers),
     inArray(tasks.id, tx.select({ id: links.taskId }).from(links).where(matching)),
@@ -214,7 +215,7 @@ export const handleItem: GithubEventHandler = async (tx, { connection, event, pa
         previous: link?.state ?? null,
         others: others.filter((other) => other.taskId === task.taskId).map((o) => o.state),
       });
-    const target = trigger ? (rules?.[trigger] ?? null) : null;
+    const target = trigger ? rules[trigger] : null;
     const move = target ? await moveForRule(tx, task, target) : null;
     changed.push({ task, link: linkItem, move });
   }

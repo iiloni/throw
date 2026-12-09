@@ -1,7 +1,12 @@
-import { and, eq, lt, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, lt, sql } from 'drizzle-orm';
 import { db } from '../db/client';
-import { githubConnections, githubDeliveries, projects } from '../db/schema';
-import type { GithubReceiverStore, LastDelivery } from './receive';
+import {
+  githubConnections,
+  githubDeliveries,
+  projectGithubConnections,
+  projects,
+} from '../db/schema';
+import { type GithubReceiverStore, type LastDelivery, quietReason } from './receive';
 
 /** GitHub redelivers on request for three days; a week of IDs covers that with room. */
 const KEEP_DELIVERIES = sql`interval '7 days'`;
@@ -14,34 +19,49 @@ const lastDelivery = (delivery: LastDelivery) => ({
   lastDeliveryDetail: delivery.detail,
 });
 
+/** The projects that follow a connection, in id order. */
+const followers = (connectionId: string) =>
+  db
+    .select({ id: projects.id, trashed: sql<boolean>`${projects.deletedAt} IS NOT NULL` })
+    .from(projectGithubConnections)
+    .innerJoin(projects, eq(projects.id, projectGithubConnections.projectId))
+    .where(eq(projectGithubConnections.connectionId, connectionId))
+    .orderBy(asc(projects.id));
+
 export const githubReceiverStore: GithubReceiverStore = {
   async connection(token) {
     const [row] = await db
       .select({
         id: githubConnections.id,
         workspaceId: githubConnections.workspaceId,
-        projectId: githubConnections.projectId,
         repository: githubConnections.repository,
         enabled: githubConnections.enabled,
         encryptedWebhookSecret: githubConnections.encryptedWebhookSecret,
-        projectTrashed: sql<boolean>`${projects.deletedAt} IS NOT NULL`,
       })
       .from(githubConnections)
-      .innerJoin(projects, eq(projects.id, githubConnections.projectId))
       .where(eq(githubConnections.webhookToken, token));
-    return row;
+    return row && { ...row, projects: await followers(row.id) };
   },
 
   accept(connection, delivery, handle) {
     return db.transaction(async (tx) => {
-      // Lock before claiming: a delivery racing a disable remains eligible for redelivery.
-      // Project purging locks the project before cascading to its connection.
-      const [project] = await tx
-        .select({ trashed: projects.deletedAt })
-        .from(projects)
-        .where(eq(projects.id, connection.projectId))
-        .for('share');
-      if (!project) return { status: 'ignored' as const, reason: 'Project removed.' };
+      // The projects first, in id order, then the connection: every write that holds a project
+      // and its connection takes them in that order (a manual link, an import, a rules change),
+      // and purging a project or deleting a status locks the project before what follows from
+      // it. Locking before claiming keeps a delivery racing a disable eligible for redelivery.
+      const held = connection.projects.length
+        ? await tx
+            .select({ id: projects.id, deletedAt: projects.deletedAt })
+            .from(projects)
+            .where(
+              inArray(
+                projects.id,
+                connection.projects.map((project) => project.id),
+              ),
+            )
+            .orderBy(asc(projects.id))
+            .for('share')
+        : [];
       const [current] = await tx
         .select({
           enabled: githubConnections.enabled,
@@ -51,13 +71,27 @@ export const githubReceiverStore: GithubReceiverStore = {
         .from(githubConnections)
         .where(eq(githubConnections.id, connection.id))
         .for('no key update');
-      if (
-        !current?.enabled ||
-        project.trashed ||
+      // A project bound since the token was looked up waits for the next delivery; one unbound
+      // or purged meanwhile is left out.
+      const bound = new Set(
+        (
+          await tx
+            .select({ projectId: projectGithubConnections.projectId })
+            .from(projectGithubConnections)
+            .where(eq(projectGithubConnections.connectionId, connection.id))
+        ).map((row) => row.projectId),
+      );
+      const following = held
+        .filter((project) => bound.has(project.id))
+        .map((project) => ({ id: project.id, trashed: project.deletedAt !== null }));
+      const changed =
+        !current ||
         current.repo.toLowerCase() !== connection.repository.toLowerCase() ||
-        current.secret !== connection.encryptedWebhookSecret
-      ) {
-        const reason = 'Connection changed before the delivery was claimed.';
+        current.secret !== connection.encryptedWebhookSecret;
+      const quiet = changed
+        ? 'Connection changed before the delivery was claimed.'
+        : quietReason({ enabled: current.enabled, projects: following });
+      if (quiet) {
         await tx
           .update(githubConnections)
           .set(
@@ -66,11 +100,11 @@ export const githubReceiverStore: GithubReceiverStore = {
               id: delivery.id,
               event: delivery.event,
               status: 'ignored',
-              detail: reason,
+              detail: quiet,
             }),
           )
           .where(eq(githubConnections.id, connection.id));
-        return { status: 'ignored' as const, reason };
+        return { status: 'ignored' as const, reason: quiet };
       }
       await tx
         .delete(githubDeliveries)
@@ -87,7 +121,10 @@ export const githubReceiverStore: GithubReceiverStore = {
         .onConflictDoNothing()
         .returning({ id: githubDeliveries.deliveryId });
       if (!claimed) return 'duplicate';
-      const handled = await handle(tx);
+      const handled = await handle(
+        tx,
+        following.filter((project) => !project.trashed).map((project) => project.id),
+      );
       await tx
         .update(githubConnections)
         .set(

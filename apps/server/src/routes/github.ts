@@ -2,90 +2,62 @@ import { zValidator } from '@hono/zod-validator';
 import {
   createGithubConnectionSchema,
   createGithubReleaseSchema,
-  type GithubConnection,
+  createGithubRepositoryConnectionSchema,
   githubBackfillResultSchema,
   githubConnectionResponseSchema,
   githubConnectionSecretResponseSchema,
+  githubConnectResponseSchema,
+  githubRepositoryConnectionResponseSchema,
+  githubRepositoryConnectionSecretResponseSchema,
+  githubRepositoryConnectionsResponseSchema,
+  githubStatusRulesResponseSchema,
   linkGithubRequestSchema,
   updateGithubConnectionSchema,
+  updateGithubRepositoryConnectionSchema,
+  updateGithubStatusRulesSchema,
 } from '@throw/shared';
-import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { Hono } from 'hono';
-import { uuidv7 } from 'uuidv7';
 import { z } from 'zod';
 import type { AppEnv } from '../context';
-import { db } from '../db/client';
-import { githubConnections, projects, statuses } from '../db/schema';
 import { GithubApiError } from '../github/api';
 import { BackfillError, backfillGithub } from '../github/backfill';
-import { githubSecretKey, githubWebhookUrl } from '../github/config';
+import {
+  bindProject,
+  connectProject,
+  createWorkspaceConnection,
+  deleteWorkspaceConnection,
+  disconnectProject,
+  GithubConnectionError,
+  listWorkspaceConnections,
+  readProjectGithub,
+  readWorkspaceConnection,
+  rotateProjectSecret,
+  rotateProjectUrl,
+  rotateWorkspaceSecret,
+  rotateWorkspaceUrl,
+  unbindProject,
+  updateProjectGithub,
+  updateProjectRules,
+  updateWorkspaceConnection,
+} from '../github/connections';
 import { addGithubLink, LinkError, removeGithubLink } from '../github/manualLinks';
 import { createRelease, listReleases, setReleaseBinding } from '../github/releases';
-import { newGithubWebhookSecret, newWebhookToken } from '../github/secrets';
-import { statusRuleSet, statusRulesOf } from '../github/statusRules';
+import { isPgError, PG_UNIQUE_VIOLATION } from '../lib/pgError';
 import { requireUser } from '../lib/requireUser';
-import { memberWorkspaces } from '../lib/workspaces';
-import { encryptSecret } from '../webhooks/signing';
 
-type Row = typeof githubConnections.$inferSelect;
-
-/** Metadata only: the webhook secret is shown when it is made, and the token never. */
-export function connectionMetadata(row: Row, url = githubWebhookUrl): GithubConnection {
-  return {
-    projectId: row.projectId,
-    workspaceId: row.workspaceId,
-    repository: row.repository,
-    authMode: row.authMode,
-    enabled: row.enabled,
-    hasToken: row.encryptedToken !== null,
-    webhookUrl: url(row.webhookToken),
-    createdAt: row.createdAt.toISOString(),
-    statusRules: statusRulesOf(row),
-    canBackfill: row.enabled && row.encryptedToken !== null,
-    lastDelivery: row.lastDeliveryAt
-      ? {
-          at: row.lastDeliveryAt.toISOString(),
-          id: row.lastDeliveryId,
-          event: row.lastDeliveryEvent,
-          status: row.lastDeliveryStatus ?? 'error',
-          detail: row.lastDeliveryDetail,
-        }
-      : null,
-  };
-}
-
-/** The project, when it is in one of the user's workspaces. */
-const reachableProject = (userId: string, projectId: string) =>
-  db
-    .select({ id: projects.id, workspaceId: projects.workspaceId, deletedAt: projects.deletedAt })
-    .from(projects)
-    .where(
-      and(eq(projects.id, projectId), inArray(projects.workspaceId, memberWorkspaces(db, userId))),
-    )
-    .then(([row]) => row);
-
-/** The project's connection, scoped by membership in the same query. */
-const ownConnection = (userId: string, projectId: string) =>
-  db
-    .select()
-    .from(githubConnections)
-    .where(
-      and(
-        eq(githubConnections.projectId, projectId),
-        inArray(githubConnections.workspaceId, memberWorkspaces(db, userId)),
-      ),
-    )
-    .then(([row]) => row);
-
-const encrypt = (value: string) => encryptSecret(value, githubSecretKey);
+export { connectionMetadata, repositoryConnectionMetadata } from '../github/connections';
 
 const projectParam = zValidator('param', z.object({ projectId: z.uuid() }));
-const notFound = { error: 'Project not found' } as const;
-const notConnected = { error: 'The project has no GitHub connection' } as const;
+const bindingParam = zValidator('param', z.object({ projectId: z.uuid(), connectionId: z.uuid() }));
+const workspaceParam = zValidator('param', z.object({ workspaceId: z.uuid() }));
+const connectionParam = zValidator(
+  'param',
+  z.object({ workspaceId: z.uuid(), connectionId: z.uuid() }),
+);
 
 /**
- * A project's GitHub connection (ADR 0017), for any member of its workspace. Answers are
- * uncached, and never hold the stored secret or token.
+ * A workspace's GitHub connections and the projects that follow them (ADR 0017), for any member
+ * of the workspace. Answers are uncached, and never hold the stored secret or token.
  */
 export const githubRoutes = new Hono<AppEnv>()
   .use(async (c, next) => {
@@ -95,6 +67,10 @@ export const githubRoutes = new Hono<AppEnv>()
   .use(requireUser)
   .onError((err, c) => {
     if (err instanceof LinkError) return c.json({ error: err.message }, err.status);
+    if (err instanceof GithubConnectionError) return c.json({ error: err.message }, err.status);
+    // Two connections to one repository made or renamed at once: the index refuses the second.
+    if (isPgError(err, PG_UNIQUE_VIOLATION))
+      return c.json({ error: 'This workspace already connects that repository' }, 409);
     if (err instanceof BackfillError) return c.json({ error: err.message }, err.status);
     if (err instanceof GithubApiError) {
       if (err.retryAfter !== undefined) c.header('Retry-After', String(err.retryAfter));
@@ -156,7 +132,7 @@ export const githubRoutes = new Hono<AppEnv>()
       );
     },
   )
-  /** Imports past pull requests and releases (ADR 0017). */
+  /** Imports past pull requests and releases (ADR 0017), from the project's first repository. */
   .post('/projects/:projectId/backfill', projectParam, async (c) =>
     c.json(
       githubBackfillResultSchema.parse(
@@ -164,199 +140,174 @@ export const githubRoutes = new Hono<AppEnv>()
       ),
     ),
   )
-  .get('/projects/:projectId', projectParam, async (c) => {
-    const userId = c.get('user')!.id;
-    const { projectId } = c.req.valid('param');
-    if (!(await reachableProject(userId, projectId))) return c.json(notFound, 404);
-    const row = await ownConnection(userId, projectId);
+  /** Imports one repository's history into a project that follows it. */
+  .post('/projects/:projectId/connections/:connectionId/backfill', bindingParam, async (c) => {
+    const { projectId, connectionId } = c.req.valid('param');
     return c.json(
-      githubConnectionResponseSchema.parse({ connection: row ? connectionMetadata(row) : null }),
+      githubBackfillResultSchema.parse(
+        await backfillGithub(c.get('user')!.id, projectId, connectionId),
+      ),
     );
   })
+  .put('/projects/:projectId/connections/:connectionId', bindingParam, async (c) => {
+    const { projectId, connectionId } = c.req.valid('param');
+    const { bound, view } = await bindProject(c.get('user')!.id, projectId, connectionId);
+    return c.json(githubConnectionResponseSchema.parse(view), bound ? 201 : 200);
+  })
+  .delete('/projects/:projectId/connections/:connectionId', bindingParam, async (c) => {
+    const { projectId, connectionId } = c.req.valid('param');
+    return c.json(
+      githubConnectionResponseSchema.parse(
+        await unbindProject(c.get('user')!.id, projectId, connectionId),
+      ),
+    );
+  })
+  .patch(
+    '/projects/:projectId/status-rules',
+    projectParam,
+    zValidator('json', updateGithubStatusRulesSchema),
+    async (c) =>
+      c.json(
+        githubStatusRulesResponseSchema.parse(
+          await updateProjectRules(
+            c.get('user')!.id,
+            c.req.valid('param').projectId,
+            c.req.valid('json'),
+          ),
+        ),
+      ),
+  )
+  .get('/projects/:projectId', projectParam, async (c) =>
+    c.json(
+      githubConnectionResponseSchema.parse(
+        await readProjectGithub(c.get('user')!.id, c.req.valid('param').projectId),
+      ),
+    ),
+  )
+  /**
+   * Connects the project to a repository, through the workspace's connection to it. Its secret
+   * is returned once, when the connection is made here.
+   */
   .post(
     '/projects/:projectId',
     projectParam,
     zValidator('json', createGithubConnectionSchema),
-    async (c) => {
-      const userId = c.get('user')!.id;
-      const { projectId } = c.req.valid('param');
-      const body = c.req.valid('json');
-      const secret = newGithubWebhookSecret();
-      const result = await db.transaction(async (tx) => {
-        // The lock keeps the project from being purged before the connection is inserted.
-        const [project] = await tx
-          .select({ workspaceId: projects.workspaceId })
-          .from(projects)
-          .where(
-            and(
-              eq(projects.id, projectId),
-              isNull(projects.deletedAt),
-              inArray(projects.workspaceId, memberWorkspaces(tx, userId)),
-            ),
-          )
-          .for('key share');
-        if (!project) return 'project' as const;
-        const [inserted] = await tx
-          .insert(githubConnections)
-          .values({
-            id: uuidv7(),
-            workspaceId: project.workspaceId,
-            projectId,
-            repository: body.repository,
-            authMode: body.authMode,
-            webhookToken: newWebhookToken(),
-            encryptedWebhookSecret: encrypt(secret),
-            encryptedToken: body.token === undefined ? null : encrypt(body.token),
-            createdBy: userId,
-          })
-          .onConflictDoNothing({ target: githubConnections.projectId })
-          .returning();
-        return inserted ?? ('exists' as const);
-      });
-      if (result === 'project') return c.json(notFound, 404);
-      if (result === 'exists')
-        return c.json({ error: 'The project is already connected to GitHub' }, 409);
-      return c.json(
-        githubConnectionSecretResponseSchema.parse({
-          secret,
-          connection: connectionMetadata(result),
-        }),
+    async (c) =>
+      c.json(
+        githubConnectResponseSchema.parse(
+          await connectProject(
+            c.get('user')!.id,
+            c.req.valid('param').projectId,
+            c.req.valid('json'),
+          ),
+        ),
         201,
-      );
-    },
+      ),
   )
   .patch(
     '/projects/:projectId',
     projectParam,
     zValidator('json', updateGithubConnectionSchema),
-    async (c) => {
-      const userId = c.get('user')!.id;
-      const { projectId } = c.req.valid('param');
-      const body = c.req.valid('json');
-      const result = await db.transaction(async (tx) => {
-        // The project first, as a delivery takes it: deleting a status locks the project before
-        // its rules are cleared, so the two take turns rather than deadlock.
-        await tx
-          .select({ id: projects.id })
-          .from(projects)
-          .where(
-            and(
-              eq(projects.id, projectId),
-              inArray(projects.workspaceId, memberWorkspaces(tx, userId)),
-            ),
-          )
-          .for('share');
-        const [current] = await tx
-          .select()
-          .from(githubConnections)
-          .where(
-            and(
-              eq(githubConnections.projectId, projectId),
-              inArray(githubConnections.workspaceId, memberWorkspaces(tx, userId)),
-            ),
-          )
-          .for('update');
-        if (!current) return 'missing' as const;
-        // A new token implies token mode; leaving token mode forgets the stored one.
-        const authMode = body.authMode ?? (body.token === undefined ? current.authMode : 'token');
-        const encryptedToken =
-          authMode === 'webhook'
-            ? null
-            : body.token === undefined
-              ? current.encryptedToken
-              : encrypt(body.token);
-        if (authMode === 'token' && encryptedToken === null) return 'token' as const;
-        const targets = [
-          ...new Set(
-            Object.values(body.statusRules ?? {}).filter((id): id is string => id !== null),
+    async (c) =>
+      c.json(
+        githubConnectionResponseSchema.parse(
+          await updateProjectGithub(
+            c.get('user')!.id,
+            c.req.valid('param').projectId,
+            c.req.valid('json'),
           ),
-        ];
-        if (targets.length) {
-          // Held until commit, so a status cannot be deleted between this check and the write.
-          const found = await tx
-            .select({ id: statuses.id })
-            .from(statuses)
-            .innerJoin(projects, eq(projects.id, statuses.projectId))
-            .where(
-              and(
-                inArray(statuses.id, targets),
-                eq(statuses.projectId, current.projectId),
-                isNull(projects.deletedAt),
-              ),
-            )
-            .for('key share', { of: statuses });
-          if (found.length !== targets.length) return 'status' as const;
-        }
-        const [updated] = await tx
-          .update(githubConnections)
-          .set({
-            ...(body.repository === undefined ? {} : { repository: body.repository }),
-            ...(body.enabled === undefined ? {} : { enabled: body.enabled }),
-            ...statusRuleSet(body.statusRules ?? {}),
-            authMode,
-            encryptedToken,
-          })
-          .where(eq(githubConnections.id, current.id))
-          .returning();
-        return updated!;
-      });
-      if (result === 'missing') return c.json(notConnected, 404);
-      if (result === 'token') return c.json({ error: 'Paste a token to use token mode' }, 400);
-      if (result === 'status')
-        return c.json({ error: 'Status rules must use statuses of this project' }, 400);
-      return c.json(
-        githubConnectionResponseSchema.parse({ connection: connectionMetadata(result) }),
-      );
-    },
+        ),
+      ),
   )
   .delete('/projects/:projectId', projectParam, async (c) => {
-    const { projectId } = c.req.valid('param');
-    const [deleted] = await db
-      .delete(githubConnections)
-      .where(
-        and(
-          eq(githubConnections.projectId, projectId),
-          inArray(githubConnections.workspaceId, memberWorkspaces(db, c.get('user')!.id)),
-        ),
-      )
-      .returning({ id: githubConnections.id });
-    if (!deleted && !(await reachableProject(c.get('user')!.id, projectId)))
-      return c.json(notFound, 404);
+    await disconnectProject(c.get('user')!.id, c.req.valid('param').projectId);
     return c.body(null, 204);
   })
   /** Replaces the webhook secret, which is shown once. */
-  .post('/projects/:projectId/secret', projectParam, async (c) => {
-    const userId = c.get('user')!.id;
-    const { projectId } = c.req.valid('param');
-    const current = await ownConnection(userId, projectId);
-    if (!current) return c.json(notConnected, 404);
-    const secret = newGithubWebhookSecret();
-    const [updated] = await db
-      .update(githubConnections)
-      .set({ encryptedWebhookSecret: encrypt(secret) })
-      .where(eq(githubConnections.id, current.id))
-      .returning();
-    if (!updated) return c.json(notConnected, 404);
+  .post('/projects/:projectId/secret', projectParam, async (c) =>
+    c.json(
+      githubConnectionSecretResponseSchema.parse(
+        await rotateProjectSecret(c.get('user')!.id, c.req.valid('param').projectId),
+      ),
+    ),
+  )
+  /** Moves the inbound webhook to a new URL. The old one stops answering at once. */
+  .post('/projects/:projectId/url', projectParam, async (c) =>
+    c.json(
+      githubConnectionResponseSchema.parse(
+        await rotateProjectUrl(c.get('user')!.id, c.req.valid('param').projectId),
+      ),
+    ),
+  )
+  .get('/workspaces/:workspaceId/connections', workspaceParam, async (c) =>
+    c.json(
+      githubRepositoryConnectionsResponseSchema.parse(
+        await listWorkspaceConnections(c.get('user')!.id, c.req.valid('param').workspaceId),
+      ),
+    ),
+  )
+  .post(
+    '/workspaces/:workspaceId/connections',
+    workspaceParam,
+    zValidator('json', createGithubRepositoryConnectionSchema),
+    async (c) =>
+      c.json(
+        githubRepositoryConnectionSecretResponseSchema.parse(
+          await createWorkspaceConnection(
+            c.get('user')!.id,
+            c.req.valid('param').workspaceId,
+            c.req.valid('json'),
+          ),
+        ),
+        201,
+      ),
+  )
+  .get('/workspaces/:workspaceId/connections/:connectionId', connectionParam, async (c) => {
+    const { workspaceId, connectionId } = c.req.valid('param');
     return c.json(
-      githubConnectionSecretResponseSchema.parse({
-        secret,
-        connection: connectionMetadata(updated),
-      }),
+      githubRepositoryConnectionResponseSchema.parse(
+        await readWorkspaceConnection(c.get('user')!.id, workspaceId, connectionId),
+      ),
+    );
+  })
+  .patch(
+    '/workspaces/:workspaceId/connections/:connectionId',
+    connectionParam,
+    zValidator('json', updateGithubRepositoryConnectionSchema),
+    async (c) => {
+      const { workspaceId, connectionId } = c.req.valid('param');
+      return c.json(
+        githubRepositoryConnectionResponseSchema.parse(
+          await updateWorkspaceConnection(
+            c.get('user')!.id,
+            workspaceId,
+            connectionId,
+            c.req.valid('json'),
+          ),
+        ),
+      );
+    },
+  )
+  .delete('/workspaces/:workspaceId/connections/:connectionId', connectionParam, async (c) => {
+    const { workspaceId, connectionId } = c.req.valid('param');
+    await deleteWorkspaceConnection(c.get('user')!.id, workspaceId, connectionId);
+    return c.body(null, 204);
+  })
+  /** Replaces the webhook secret, which is shown once. */
+  .post('/workspaces/:workspaceId/connections/:connectionId/secret', connectionParam, async (c) => {
+    const { workspaceId, connectionId } = c.req.valid('param');
+    return c.json(
+      githubRepositoryConnectionSecretResponseSchema.parse(
+        await rotateWorkspaceSecret(c.get('user')!.id, workspaceId, connectionId),
+      ),
     );
   })
   /** Moves the inbound webhook to a new URL. The old one stops answering at once. */
-  .post('/projects/:projectId/url', projectParam, async (c) => {
-    const userId = c.get('user')!.id;
-    const { projectId } = c.req.valid('param');
-    const current = await ownConnection(userId, projectId);
-    if (!current) return c.json(notConnected, 404);
-    const [updated] = await db
-      .update(githubConnections)
-      .set({ webhookToken: newWebhookToken() })
-      .where(eq(githubConnections.id, current.id))
-      .returning();
-    if (!updated) return c.json(notConnected, 404);
+  .post('/workspaces/:workspaceId/connections/:connectionId/url', connectionParam, async (c) => {
+    const { workspaceId, connectionId } = c.req.valid('param');
     return c.json(
-      githubConnectionResponseSchema.parse({ connection: connectionMetadata(updated) }),
+      githubRepositoryConnectionResponseSchema.parse(
+        await rotateWorkspaceUrl(c.get('user')!.id, workspaceId, connectionId),
+      ),
     );
   });

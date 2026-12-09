@@ -1,7 +1,10 @@
 import { z } from 'zod';
 import { timestampSchema, txidResponseSchema } from './sync';
 
-/** A project's connection to one GitHub repository (ADR 0017). Server-only, never synced. */
+/**
+ * A workspace's connections to GitHub repositories, and the projects that follow them (ADR
+ * 0017). Server-only, never synced.
+ */
 
 export const GITHUB_HEADERS = {
   event: 'X-GitHub-Event',
@@ -79,16 +82,37 @@ export const githubTokenSchema = z
   .max(255)
   .regex(/^[\x21-\x7e]+$/, 'Paste the whole token');
 
+const tokenModeNeedsToken = {
+  message: 'A token connection needs a token, and only it takes one',
+  path: ['token'],
+};
+const createConnectionFields = {
+  repository: githubRepositorySchema,
+  authMode: githubAuthModeSchema.default('webhook'),
+  token: githubTokenSchema.optional(),
+};
+
+/** Connects a project to a repository (`POST …/projects/:projectId`). */
 export const createGithubConnectionSchema = z
+  .strictObject(createConnectionFields)
+  .refine(
+    (body) => (body.authMode === 'token') === (body.token !== undefined),
+    tokenModeNeedsToken,
+  );
+
+/**
+ * Connects a workspace to a repository (`POST …/workspaces/:workspaceId/connections`), and binds
+ * the projects named, which must be the workspace's own.
+ */
+export const createGithubRepositoryConnectionSchema = z
   .strictObject({
-    repository: githubRepositorySchema,
-    authMode: githubAuthModeSchema.default('webhook'),
-    token: githubTokenSchema.optional(),
+    ...createConnectionFields,
+    projectIds: z.array(z.uuid()).max(100).optional(),
   })
-  .refine((body) => (body.authMode === 'token') === (body.token !== undefined), {
-    message: 'A token connection needs a token, and only it takes one',
-    path: ['token'],
-  });
+  .refine(
+    (body) => (body.authMode === 'token') === (body.token !== undefined),
+    tokenModeNeedsToken,
+  );
 
 /**
  * The events a project can move tasks on (ADR 0017), each to one of its own statuses. Every
@@ -131,24 +155,46 @@ export const NO_GITHUB_STATUS_RULES: GithubStatusRules = {
 /** The rules a request changes. A rule it leaves out keeps its status. */
 export const githubStatusRulesUpdateSchema = githubStatusRulesSchema.partial().strict();
 
+const updateConnectionFields = {
+  repository: githubRepositorySchema,
+  authMode: githubAuthModeSchema,
+  token: githubTokenSchema,
+  enabled: z.boolean(),
+};
+const webhookTakesNoToken = {
+  message: 'A webhook-only connection takes no token',
+  path: ['token'],
+};
+
 /**
  * `token` replaces the stored token. Switching to `webhook` forgets it; switching to `token`
- * needs one unless the connection already holds it.
+ * needs one unless the connection already holds it. Through a project, `statusRules` changes
+ * the project's rules, which every repository it follows shares.
  */
 export const updateGithubConnectionSchema = z
-  .strictObject({
-    repository: githubRepositorySchema,
-    authMode: githubAuthModeSchema,
-    token: githubTokenSchema,
-    enabled: z.boolean(),
-    statusRules: githubStatusRulesUpdateSchema,
-  })
+  .strictObject({ ...updateConnectionFields, statusRules: githubStatusRulesUpdateSchema })
   .partial()
   .refine((body) => Object.keys(body).length > 0, 'Change at least one field')
-  .refine((body) => !(body.authMode === 'webhook' && body.token !== undefined), {
-    message: 'A webhook-only connection takes no token',
-    path: ['token'],
-  });
+  .refine(
+    (body) => !(body.authMode === 'webhook' && body.token !== undefined),
+    webhookTakesNoToken,
+  );
+
+/** Changes a workspace's connection, for every project that follows it. */
+export const updateGithubRepositoryConnectionSchema = z
+  .strictObject(updateConnectionFields)
+  .partial()
+  .refine((body) => Object.keys(body).length > 0, 'Change at least one field')
+  .refine(
+    (body) => !(body.authMode === 'webhook' && body.token !== undefined),
+    webhookTakesNoToken,
+  );
+
+/** `PATCH …/projects/:projectId/status-rules`: the rules named change, the others stay. */
+export const updateGithubStatusRulesSchema = githubStatusRulesUpdateSchema.refine(
+  (body) => Object.keys(body).length > 0,
+  'Change at least one rule',
+);
 
 /**
  * `ok`: a handler took it, or it was GitHub's ping. `ignored`: verified, but nothing in Throw
@@ -168,7 +214,40 @@ export const githubDeliverySchema = z.object({
 });
 export type GithubDelivery = z.infer<typeof githubDeliverySchema>;
 
+/** A workspace's connection to one repository, which any number of its projects follow. */
+export const githubRepositoryConnectionSchema = z.object({
+  id: z.uuid(),
+  workspaceId: z.uuid(),
+  repository: z.string(),
+  authMode: githubAuthModeSchema,
+  enabled: z.boolean(),
+  /** Whether a token is stored. The token itself is never returned. */
+  hasToken: z.boolean(),
+  /** Where GitHub sends this repository's webhooks. Not a secret: deliveries must be signed. */
+  webhookUrl: z.string(),
+  createdAt: timestampSchema,
+  lastDelivery: githubDeliverySchema.nullable(),
+  /** The projects that follow it, in the trash or not. */
+  projectIds: z.array(z.uuid()),
+});
+export type GithubRepositoryConnection = z.infer<typeof githubRepositoryConnectionSchema>;
+
+export const githubRepositoryConnectionsResponseSchema = z.object({
+  connections: z.array(githubRepositoryConnectionSchema),
+});
+export const githubRepositoryConnectionResponseSchema = z.object({
+  connection: githubRepositoryConnectionSchema,
+});
+/** The webhook secret is returned once, when it is made. */
+export const githubRepositoryConnectionSecretResponseSchema = z.object({
+  secret: z.string(),
+  connection: githubRepositoryConnectionSchema,
+});
+
+/** A repository as one project follows it. */
 export const githubConnectionSchema = z.object({
+  /** The workspace connection's ID. Absent from servers older than workspace connections. */
+  id: z.uuid().optional(),
   projectId: z.uuid(),
   workspaceId: z.uuid(),
   repository: z.string(),
@@ -176,32 +255,57 @@ export const githubConnectionSchema = z.object({
   enabled: z.boolean(),
   /** Whether a token is stored. The token itself is never returned. */
   hasToken: z.boolean(),
-  /** Where GitHub sends this project's webhooks. Not a secret: deliveries must be signed. */
+  /** Where GitHub sends this repository's webhooks. Not a secret: deliveries must be signed. */
   webhookUrl: z.string(),
   createdAt: timestampSchema,
   lastDelivery: githubDeliverySchema.nullable(),
-  /** Absent from servers older than the status rules, which cannot store them. */
+  /**
+   * The project's status rules, which every repository it follows shares. Absent from servers
+   * older than the status rules, which cannot store them.
+   */
   statusRules: githubStatusRulesSchema.optional(),
   /**
-   * Whether the project can import its GitHub history now: the connection is on and holds a
-   * token. Absent from servers older than the import.
+   * Whether the project can import this repository's history now: the connection is on and
+   * holds a token. Absent from servers older than the import.
    */
   canBackfill: z.boolean().optional(),
 });
 export type GithubConnection = z.infer<typeof githubConnectionSchema>;
 
+/**
+ * A project's GitHub settings (`GET …/projects/:projectId`). `connection` is the repository the
+ * project followed first, for clients that know only one; `connections` lists all of them and
+ * `statusRules` the project's rules, both absent from servers older than workspace connections.
+ */
 export const githubConnectionResponseSchema = z.object({
   connection: githubConnectionSchema.nullable(),
+  connections: z.array(githubConnectionSchema.extend({ id: z.uuid() })).optional(),
+  statusRules: githubStatusRulesSchema.optional(),
 });
 
-/** The webhook secret is returned once, when it is made. */
+/**
+ * The webhook secret is returned once, when it is made. Connecting a project to a repository
+ * the workspace already connects binds it to that connection, whose secret is not shown again:
+ * `secret` is null then.
+ */
 export const githubConnectionSecretResponseSchema = z.object({
   secret: z.string(),
   connection: githubConnectionSchema,
 });
+export const githubConnectResponseSchema = githubConnectionSecretResponseSchema.extend({
+  secret: z.string().nullable(),
+});
+
+export const githubStatusRulesResponseSchema = z.object({ statusRules: githubStatusRulesSchema });
 
 export type CreateGithubConnection = z.input<typeof createGithubConnectionSchema>;
 export type UpdateGithubConnection = z.input<typeof updateGithubConnectionSchema>;
+export type CreateGithubRepositoryConnection = z.input<
+  typeof createGithubRepositoryConnectionSchema
+>;
+export type UpdateGithubRepositoryConnection = z.input<
+  typeof updateGithubRepositoryConnectionSchema
+>;
 export type GithubConnectionResponse = z.infer<typeof githubConnectionResponseSchema>;
 
 const kind = z.enum(['pr', 'issue']);
@@ -297,7 +401,7 @@ export const taskGithubReleaseSchema = z.object({
 export type TaskGithubRelease = z.infer<typeof taskGithubReleaseSchema>;
 
 /**
- * What importing a project's GitHub history did (`POST …/projects/:projectId/backfill`). A
+ * What importing one repository's GitHub history into a project did (`POST …/backfill`). A
  * second run over the same history adds and changes nothing.
  */
 export const githubBackfillResultSchema = z.object({

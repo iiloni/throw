@@ -77,7 +77,11 @@ async function deliver(deliveries: Delivery[], base: Fields = {}) {
   } as unknown as Transaction;
   for (const [index, delivery] of deliveries.entries()) {
     expect(
-      await dispatchGithubEvent(tx, { connection, deliveryId: String(index), ...delivery }),
+      await dispatchGithubEvent(tx, {
+        connection: { ...connection, projectIds: [connection.projectId] },
+        deliveryId: String(index),
+        ...delivery,
+      }),
     ).toEqual({ status: 'ok' });
   }
   const replay = await reconcileSignals(

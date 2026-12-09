@@ -205,7 +205,9 @@ export function Connect({ projectId }: { projectId: string }) {
         ...(body.data.token === undefined ? {} : { token: body.data.token }),
       });
       haptics.success();
-      settings.showSecret(result, false);
+      // A repository the workspace already connects is bound, and its webhook is already set up.
+      if (result.secret === null) settings.changed(result.connection);
+      else settings.showSecret({ ...result, secret: result.secret }, false);
     } catch (failure) {
       setError(webhookErrorMessage(failure, 'Could not connect the repository. Try again.'));
     } finally {

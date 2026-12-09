@@ -1,0 +1,776 @@
+import { createHmac, randomUUID } from 'node:crypto';
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  API_PROTOCOL_HEADER,
+  githubConnectionResponseSchema,
+  githubConnectResponseSchema,
+  githubRepositoryConnectionSecretResponseSchema,
+  githubRepositoryConnectionsResponseSchema,
+  STARTER_STATUSES,
+} from '@throw/shared';
+import { drizzle } from 'drizzle-orm/postgres-js';
+import { migrate } from 'drizzle-orm/postgres-js/migrator';
+import postgres from 'postgres';
+import { uuidv7 } from 'uuidv7';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
+import type { AppType } from '../app';
+import { migrationsFolder } from '../db/migrations';
+
+const testPostgres = process.env.THROW_TEST_POSTGRES;
+const signupResponse = z.object({ user: z.object({ id: z.string() }) });
+const sha = (n: number) => n.toString(16).padStart(40, '0');
+
+/** The migrations up to and including `last`, so a test can fill an older schema. */
+async function migrationsUpTo(last: number) {
+  const dir = await mkdtemp(join(tmpdir(), 'throw-migrations-'));
+  await cp(migrationsFolder, dir, { recursive: true });
+  const journalPath = join(dir, 'meta', '_journal.json');
+  const journal = JSON.parse(await readFile(journalPath, 'utf8')) as {
+    entries: { idx: number }[];
+  };
+  journal.entries = journal.entries.filter((entry) => entry.idx <= last);
+  await writeFile(journalPath, JSON.stringify(journal));
+  return dir;
+}
+
+function databaseUrl(name: string) {
+  const url = new URL(testPostgres!);
+  url.pathname = name;
+  return url.href;
+}
+
+// Run inside the worktree stack. Each suite migrates and drops its own database.
+describe.skipIf(!testPostgres)('migration 0033 on populated data', { timeout: 60_000 }, () => {
+  const database = `throw_gh_migration_test_${randomUUID().replaceAll('-', '')}`;
+  let control: postgres.Sql;
+  let sql: postgres.Sql;
+  let older: string;
+
+  beforeAll(async () => {
+    control = postgres(testPostgres!, { onnotice: () => {} });
+    await control`CREATE DATABASE ${control(database)}`;
+    sql = postgres(databaseUrl(database), { max: 1, onnotice: () => {} });
+    older = await migrationsUpTo(32);
+    await migrate(drizzle(sql), { migrationsFolder: older });
+  });
+  afterAll(async () => {
+    await sql?.end();
+    if (older) await rm(older, { recursive: true, force: true });
+    if (control) {
+      await control`DROP DATABASE IF EXISTS ${control(database)}`;
+      await control.end();
+    }
+  });
+
+  it('shares one connection per workspace repository and keeps every project’s setup', async () => {
+    const ids = Object.fromEntries(
+      [
+        'w',
+        'w2',
+        'w3',
+        'p1',
+        'p2',
+        'p3',
+        'p4',
+        'p5',
+        'p6',
+        's1',
+        's3',
+        'c1',
+        'c2',
+        'c3',
+        'c4',
+        'c5',
+        'c6',
+      ].map((key) => [key, uuidv7()]),
+    ) as Record<string, string>;
+    const token = () => randomUUID().replaceAll('-', '');
+    await sql`INSERT INTO workspaces (id, name, position) VALUES
+      (${ids.w!}, 'Shared', 'a0'), (${ids.w2!}, 'Other', 'a1'), (${ids.w3!}, 'Donor', 'a2')`;
+    const projects: [string, string, string][] = [
+      ['p1', 'w', 'ONE'],
+      ['p2', 'w', 'TWO'],
+      ['p3', 'w', 'TRI'],
+      ['p4', 'w2', 'ONE'],
+      ['p5', 'w3', 'ONE'],
+      ['p6', 'w3', 'TWO'],
+    ];
+    for (const [project, workspace, key] of projects)
+      await sql`INSERT INTO projects (id, workspace_id, name, key, color, position)
+        VALUES (${ids[project]!}, ${ids[workspace]!}, ${key}, ${key}, 'teal', 'a0')`;
+    for (const [status, project] of [
+      ['s1', 'p1'],
+      ['s3', 'p3'],
+    ] as const)
+      await sql`INSERT INTO statuses (id, workspace_id, project_id, name, category, position, is_default)
+        VALUES (${ids[status]!}, ${ids.w!}, ${ids[project]!}, 'Done', 'done', 'a0', true)`;
+    const connection = (
+      id: string,
+      workspace: string,
+      project: string,
+      repository: string,
+      fields: {
+        enabled?: boolean;
+        token?: string | null;
+        lastDelivery?: string | null;
+        createdAt: string;
+        merged?: string | null;
+      },
+    ) => sql`INSERT INTO github_connections
+      (id, workspace_id, project_id, repository, auth_mode, enabled, webhook_token,
+       encrypted_webhook_secret, encrypted_token, last_delivery_at, last_delivery_status,
+       pr_merged_status_id, created_at)
+      VALUES (${ids[id]!}, ${ids[workspace]!}, ${ids[project]!}, ${repository},
+        ${fields.token ? 'token' : 'webhook'}, ${fields.enabled ?? true}, ${token()},
+        ${`v1.secret-${id}`}, ${fields.token ?? null}, ${fields.lastDelivery ?? null},
+        ${fields.lastDelivery ? 'ok' : null}, ${fields.merged ?? null}, ${fields.createdAt})`;
+    // Two projects of one workspace connected one repository, in different case. The one that
+    // holds a token is kept; the other's URL retires.
+    await connection('c1', 'w', 'p1', 'Acme/App', {
+      createdAt: '2026-01-01T00:00:00Z',
+      lastDelivery: '2026-03-01T00:00:00Z',
+      merged: ids.s1,
+    });
+    await connection('c2', 'w', 'p2', 'acme/app', {
+      createdAt: '2026-02-01T00:00:00Z',
+      token: 'v1.token-c2',
+    });
+    await connection('c3', 'w', 'p3', 'acme/other', {
+      createdAt: '2026-01-01T00:00:00Z',
+      merged: ids.s3,
+    });
+    // Another workspace's connection to the same repository is its own.
+    await connection('c4', 'w2', 'p4', 'acme/app', { createdAt: '2026-01-01T00:00:00Z' });
+    // The connection that is on is kept, and takes the token of the one that is off.
+    await connection('c5', 'w3', 'p5', 'acme/app', { createdAt: '2026-01-01T00:00:00Z' });
+    await connection('c6', 'w3', 'p6', 'acme/app', {
+      createdAt: '2026-02-01T00:00:00Z',
+      enabled: false,
+      token: 'v1.token-c6',
+    });
+    const receipt = (id: string, delivery: string, signal: object | null = null) =>
+      sql`INSERT INTO github_deliveries (connection_id, delivery_id, event, signal_key, signal, received_at)
+        VALUES (${ids[id]!}, ${delivery}, 'pull_request_review',
+          ${signal ? '["acme/app","pr",1]' : null}, ${signal ? JSON.stringify(signal) : null}::jsonb,
+          '2026-03-01T00:00:00Z')`;
+    await receipt('c1', 'd-1', { event: 'pull_request_review' });
+    await receipt('c2', 'd-2');
+    await receipt('c1', 'd-same');
+    await receipt('c2', 'd-same');
+
+    await migrate(drizzle(sql), { migrationsFolder });
+
+    const connections = await sql`
+      SELECT id, workspace_id, repository, auth_mode, enabled, encrypted_token, webhook_token
+      FROM github_connections ORDER BY id`;
+    expect(connections.map((row) => row.id).sort()).toEqual(
+      [ids.c2, ids.c3, ids.c4, ids.c5].sort(),
+    );
+    const byId = new Map(connections.map((row) => [row.id as string, row]));
+    expect(byId.get(ids.c2!)).toMatchObject({ repository: 'acme/app', auth_mode: 'token' });
+    expect(byId.get(ids.c5!)).toMatchObject({
+      enabled: true,
+      auth_mode: 'token',
+      encrypted_token: 'v1.token-c6',
+    });
+    const bindings = await sql`SELECT project_id, connection_id, workspace_id
+      FROM project_github_connections ORDER BY project_id`;
+    expect(bindings.map((row) => [row.project_id, row.connection_id]).sort()).toEqual(
+      [
+        [ids.p1, ids.c2],
+        [ids.p2, ids.c2],
+        [ids.p3, ids.c3],
+        [ids.p4, ids.c4],
+        [ids.p5, ids.c5],
+        [ids.p6, ids.c5],
+      ].sort(),
+    );
+    const settings = await sql`SELECT project_id, pr_merged_status_id
+      FROM project_github_settings ORDER BY project_id`;
+    expect(settings.map((row) => [row.project_id, row.pr_merged_status_id]).sort()).toEqual(
+      [
+        [ids.p1, ids.s1],
+        [ids.p3, ids.s3],
+      ].sort(),
+    );
+    const receipts = await sql`SELECT connection_id, delivery_id, signal
+      FROM github_deliveries ORDER BY delivery_id`;
+    expect(receipts.map((row) => [row.connection_id, row.delivery_id])).toEqual([
+      [ids.c2, 'd-1'],
+      [ids.c2, 'd-2'],
+      [ids.c2, 'd-same'],
+    ]);
+    expect(receipts[0]!.signal).toEqual({ event: 'pull_request_review' });
+
+    // One connection per workspace and repository from now on, whatever the case.
+    await expect(
+      sql`INSERT INTO github_connections (id, workspace_id, repository, webhook_token, encrypted_webhook_secret)
+        VALUES (${uuidv7()}, ${ids.w!}, 'ACME/APP', ${token()}, 'v1.x')`,
+    ).rejects.toThrow(/github_connections_repository/);
+    // A project binds only its own workspace's connections.
+    await expect(
+      sql`INSERT INTO project_github_connections (project_id, connection_id, workspace_id)
+        VALUES (${ids.p4!}, ${ids.c3!}, ${ids.w!})`,
+    ).rejects.toThrow(/project_github_connections_project_fk/);
+    await expect(
+      sql`INSERT INTO project_github_connections (project_id, connection_id, workspace_id)
+        VALUES (${ids.p4!}, ${ids.c3!}, ${ids.w2!})`,
+    ).rejects.toThrow(/project_github_connections_connection_fk/);
+    // Purging a project unbinds it; deleting a status turns off the rules naming it.
+    await sql`DELETE FROM statuses WHERE id = ${ids.s3!}`;
+    expect(
+      (
+        await sql`SELECT pr_merged_status_id FROM project_github_settings WHERE project_id = ${ids.p3!}`
+      )[0],
+    ).toEqual({ pr_merged_status_id: null });
+    await sql`DELETE FROM projects WHERE id = ${ids.p1!}`;
+    expect(
+      await sql`SELECT project_id FROM project_github_connections WHERE connection_id = ${ids.c2!}`,
+    ).toEqual([{ project_id: ids.p2 }]);
+    expect(
+      await sql`SELECT project_id FROM project_github_settings WHERE project_id = ${ids.p1!}`,
+    ).toEqual([]);
+  });
+});
+
+describe.skipIf(!testPostgres)('workspace GitHub connections', { timeout: 30_000 }, () => {
+  const database = `throw_gh_workspace_test_${randomUUID().replaceAll('-', '')}`;
+  let control: postgres.Sql;
+  let sql: postgres.Sql;
+  let app: AppType;
+  let owner: { id: string; token: string };
+  let stranger: { id: string; token: string };
+  let workspaceId: string;
+
+  function request(path: string, method = 'GET', body?: unknown, token = owner.token) {
+    return app.request(`http://localhost:3000/api/${path}`, {
+      method,
+      headers: {
+        [API_PROTOCOL_HEADER]: '1',
+        'Content-Type': 'application/json',
+        Origin: 'http://localhost:3000',
+        Authorization: `Bearer ${token}`,
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  }
+  async function account(name: string) {
+    const response = await app.request('http://localhost:3000/api/auth/sign-up/email', {
+      method: 'POST',
+      headers: {
+        [API_PROTOCOL_HEADER]: '1',
+        'Content-Type': 'application/json',
+        Origin: 'http://localhost:3000',
+      },
+      body: JSON.stringify({ name, email: `${randomUUID()}@example.com`, password: 'password123' }),
+    });
+    expect(response.status, await response.clone().text()).toBe(200);
+    return {
+      ...signupResponse.parse(await response.json()).user,
+      token: response.headers.get('set-auth-token')!,
+    };
+  }
+  async function ok(response: Response, status = 200) {
+    expect(response.status, await response.clone().text()).toBe(status);
+    return response;
+  }
+  async function project(key: string) {
+    const id = uuidv7();
+    const statuses = STARTER_STATUSES.map((status) => ({
+      ...status,
+      id: uuidv7(),
+      position: 'a0',
+      isDefault: true,
+    }));
+    await ok(
+      await request('projects', 'POST', {
+        id,
+        workspaceId,
+        key,
+        name: key,
+        color: 'teal',
+        icon: null,
+        position: 'a0',
+        statuses,
+      }),
+      201,
+    );
+    const status = (name: string) => statuses.find((s) => s.name === name)!.id;
+    return { id, key, progress: status('In progress'), done: status('Done') };
+  }
+  async function task(projectId: string, title: string) {
+    const id = uuidv7();
+    await ok(
+      await request('tasks', 'POST', {
+        id,
+        projectId,
+        title,
+        description: null,
+        descriptionVersion: null,
+        position: 'a0',
+        parentId: null,
+      }),
+      201,
+    );
+    return id;
+  }
+  const workspaceConnections = () => `integrations/github/workspaces/${workspaceId}/connections`;
+  async function connectWorkspace(repository: string, projectIds: string[], extra: object = {}) {
+    return githubRepositoryConnectionSecretResponseSchema.parse(
+      await (
+        await ok(
+          await request(workspaceConnections(), 'POST', { repository, projectIds, ...extra }),
+          201,
+        )
+      ).json(),
+    );
+  }
+  function deliver(
+    made: { secret: string; connection: { webhookUrl: string } },
+    event: string,
+    payload: Record<string, unknown>,
+    delivery: string = randomUUID(),
+  ) {
+    const body = JSON.stringify(payload);
+    return app.request(`http://localhost:3000${new URL(made.connection.webhookUrl).pathname}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-GitHub-Event': event,
+        'X-GitHub-Delivery': delivery,
+        'X-Hub-Signature-256': `sha256=${createHmac('sha256', made.secret).update(body).digest('hex')}`,
+      },
+      body,
+    });
+  }
+  let clock = Date.UTC(2026, 5, 1);
+  function pullRequest(
+    repository: string,
+    number: number,
+    title: string,
+    { action = 'opened', merged = false }: { action?: string; merged?: boolean } = {},
+  ) {
+    clock += 60_000;
+    const at = new Date(clock).toISOString();
+    return {
+      action,
+      repository: { full_name: repository },
+      pull_request: {
+        number,
+        title,
+        state: action === 'closed' ? 'closed' : 'open',
+        draft: false,
+        merged,
+        merged_at: merged ? at : null,
+        merge_commit_sha: merged ? sha(number) : null,
+        updated_at: at,
+        head: { ref: `branch-${number}`, sha: sha(1000 + number) },
+      },
+    };
+  }
+  const statusOf = async (taskId: string) =>
+    (await sql`SELECT status_id FROM tasks WHERE id = ${taskId}`)[0]!.status_id as string;
+  const linksOf = (taskId: string) =>
+    sql`SELECT repo, number, state, review_decision FROM task_github_links
+      WHERE task_id = ${taskId} ORDER BY repo, number`;
+  const view = async (projectId: string) =>
+    githubConnectionResponseSchema.parse(
+      await (await ok(await request(`integrations/github/projects/${projectId}`))).json(),
+    );
+
+  beforeAll(async () => {
+    control = postgres(testPostgres!, { onnotice: () => {} });
+    await control`CREATE DATABASE ${control(database)}`;
+    vi.stubEnv('DATABASE_URL', databaseUrl(database));
+    const { env } = await import('../env');
+    const client = await import('../db/client');
+    sql = client.sql;
+    await migrate(client.db, { migrationsFolder });
+    app = (await import('../app')).createApp();
+    env.REGISTRATION = 'open';
+    owner = await account('Owner');
+    stranger = await account('Stranger');
+    workspaceId = (
+      await sql`SELECT workspace_id FROM workspace_members WHERE user_id = ${owner.id}`
+    )[0]!.workspace_id;
+  }, 60_000);
+  afterAll(async () => {
+    vi.unstubAllGlobals();
+    await sql?.end();
+    if (control) {
+      await control`DROP DATABASE IF EXISTS ${control(database)}`;
+      await control.end();
+    }
+    vi.unstubAllEnvs();
+  });
+
+  it('manages one connection per repository for members only', async () => {
+    const alpha = await project('MGA');
+    const made = await connectWorkspace('Acme/Managed', [alpha.id]);
+    expect(made.secret).toMatch(/^throw_ghsec_/);
+    expect(made.connection).toMatchObject({
+      repository: 'Acme/Managed',
+      projectIds: [alpha.id],
+      hasToken: false,
+    });
+    const duplicate = await request(workspaceConnections(), 'POST', {
+      repository: 'ACME/managed',
+    });
+    expect(duplicate.status).toBe(409);
+    const path = `${workspaceConnections()}/${made.connection.id}`;
+    for (const [method, target] of [
+      ['GET', workspaceConnections()],
+      ['GET', path],
+      ['PATCH', path],
+      ['DELETE', path],
+      ['POST', `${path}/secret`],
+      ['POST', `${path}/url`],
+      ['PUT', `integrations/github/projects/${alpha.id}/connections/${made.connection.id}`],
+    ] as const)
+      expect(
+        (
+          await request(
+            target,
+            method,
+            method === 'PATCH' ? { enabled: false } : undefined,
+            stranger.token,
+          )
+        ).status,
+        `${method} ${target}`,
+      ).toBe(404);
+    // A project of another workspace cannot be bound.
+    const strangerWorkspace = (
+      await sql`SELECT workspace_id FROM workspace_members WHERE user_id = ${stranger.id}`
+    )[0]!.workspace_id as string;
+    expect(
+      (
+        await request(
+          `integrations/github/workspaces/${strangerWorkspace}/connections`,
+          'POST',
+          { repository: 'acme/theirs', projectIds: [alpha.id] },
+          stranger.token,
+        )
+      ).status,
+    ).toBe(400);
+
+    const patched = await ok(
+      await request(path, 'PATCH', { token: 'a-token-of-twenty-characters' }),
+    );
+    expect(await patched.json()).toMatchObject({
+      connection: { authMode: 'token', hasToken: true },
+    });
+    const rotated = githubRepositoryConnectionSecretResponseSchema.parse(
+      await (await ok(await request(`${path}/secret`, 'POST'))).json(),
+    );
+    expect(rotated.secret).not.toBe(made.secret);
+    expect(
+      (await deliver(made, 'ping', { repository: { full_name: 'acme/managed' } })).status,
+    ).toBe(401);
+    expect(
+      (await deliver(rotated, 'ping', { repository: { full_name: 'acme/managed' } })).status,
+    ).toBe(200);
+    const listed = githubRepositoryConnectionsResponseSchema.parse(
+      await (await ok(await request(workspaceConnections()))).json(),
+    );
+    expect(listed.connections.find((c) => c.id === made.connection.id)).toMatchObject({
+      lastDelivery: { event: 'ping', status: 'ok' },
+    });
+    expect(JSON.stringify(listed)).not.toContain(rotated.secret);
+
+    await ok(await request(path, 'DELETE'), 204);
+    expect(
+      (await deliver(rotated, 'ping', { repository: { full_name: 'acme/managed' } })).status,
+    ).toBe(404);
+    expect((await view(alpha.id)).connections).toEqual([]);
+  });
+
+  it('fans one delivery out to every project that follows the repository', async () => {
+    const alpha = await project('ALP');
+    const beta = await project('BET');
+    const inAlpha = await task(alpha.id, 'Alpha work');
+    const inBeta = await task(beta.id, 'Beta work');
+    const made = await connectWorkspace('Acme/Shared', [beta.id, alpha.id]);
+    expect(made.connection.projectIds).toEqual([alpha.id, beta.id].sort());
+
+    const delivery = randomUUID();
+    const opened = pullRequest('acme/shared', 1, 'ALP-1 and BET-1 together');
+    expect(await (await deliver(made, 'pull_request', opened, delivery)).json()).toEqual({
+      ok: true,
+      status: 'ok',
+    });
+    expect(await linksOf(inAlpha)).toEqual([
+      { repo: 'acme/shared', number: 1, state: 'open', review_decision: null },
+    ]);
+    expect(await linksOf(inBeta)).toEqual([
+      { repo: 'acme/shared', number: 1, state: 'open', review_decision: null },
+    ]);
+    expect(await (await deliver(made, 'pull_request', opened, delivery)).json()).toEqual({
+      ok: true,
+      duplicate: true,
+    });
+
+    // A review is stored once, on the connection's receipt, and reaches both links.
+    const review = randomUUID();
+    await ok(
+      await deliver(
+        made,
+        'pull_request_review',
+        {
+          action: 'submitted',
+          repository: { full_name: 'acme/shared' },
+          pull_request: { number: 1 },
+          review: { id: 7, user: { id: 70 }, state: 'approved' },
+        },
+        review,
+      ),
+    );
+    expect(
+      await sql`SELECT connection_id, signal_key FROM github_deliveries WHERE delivery_id = ${review}`,
+    ).toEqual([{ connection_id: made.connection.id, signal_key: '["acme/shared","pr",1]' }]);
+    expect((await linksOf(inAlpha))[0]!.review_decision).toBe('approved');
+    expect((await linksOf(inBeta))[0]!.review_decision).toBe('approved');
+
+    // With no active project following it, a delivery is recorded and left unclaimed.
+    await sql`UPDATE projects SET deleted_at = now() WHERE id IN (${alpha.id}, ${beta.id})`;
+    const quiet = randomUUID();
+    const ignored = await deliver(
+      made,
+      'ping',
+      { repository: { full_name: 'acme/shared' } },
+      quiet,
+    );
+    expect(ignored.status).toBe(202);
+    expect(await ignored.json()).toMatchObject({
+      reason: 'Every project that follows this repository is in the trash.',
+    });
+    expect(await sql`SELECT 1 FROM github_deliveries WHERE delivery_id = ${quiet}`).toEqual([]);
+    // One project back: the redelivery is handled, for it alone.
+    await sql`UPDATE projects SET deleted_at = NULL WHERE id = ${beta.id}`;
+    const closed = pullRequest('acme/shared', 1, 'ALP-1 and BET-1 together', { action: 'closed' });
+    await ok(await deliver(made, 'pull_request', closed));
+    expect((await linksOf(inBeta))[0]!.state).toBe('closed');
+    expect((await linksOf(inAlpha))[0]!.state).toBe('open');
+
+    // Purging a project unbinds it and keeps the workspace's connection.
+    await sql`DELETE FROM projects WHERE id = ${alpha.id}`;
+    const left = githubRepositoryConnectionsResponseSchema.parse(
+      await (await ok(await request(workspaceConnections()))).json(),
+    );
+    expect(left.connections.find((c) => c.id === made.connection.id)?.projectIds).toEqual([
+      beta.id,
+    ]);
+    await ok(
+      await request(
+        `integrations/github/projects/${beta.id}/connections/${made.connection.id}`,
+        'DELETE',
+      ),
+    );
+    const none = await deliver(made, 'ping', { repository: { full_name: 'acme/shared' } });
+    expect(await none.json()).toMatchObject({ reason: 'No project follows this repository.' });
+  });
+
+  it('moves a project’s tasks by its shared rules, whichever repository reports', async () => {
+    const gamma = await project('GAM');
+    const work = await task(gamma.id, 'Ship it');
+    const web = await connectWorkspace('acme/web', [gamma.id]);
+    const api = await connectWorkspace('acme/api', []);
+    expect(
+      (
+        await request(
+          `integrations/github/projects/${gamma.id}/connections/${api.connection.id}`,
+          'PUT',
+        )
+      ).status,
+    ).toBe(201);
+    await ok(
+      await request(
+        `integrations/github/projects/${gamma.id}/connections/${api.connection.id}`,
+        'PUT',
+      ),
+    );
+    const rules = await ok(
+      await request(`integrations/github/projects/${gamma.id}/status-rules`, 'PATCH', {
+        prReadyForReview: gamma.progress,
+        prMerged: gamma.done,
+      }),
+    );
+    expect(await rules.json()).toEqual({
+      statusRules: {
+        prDraftOpened: null,
+        prReadyForReview: gamma.progress,
+        prMerged: gamma.done,
+        prClosed: null,
+        issueClosed: null,
+      },
+    });
+    const shown = await view(gamma.id);
+    expect(shown.connections?.map((c) => c.repository)).toEqual(['acme/web', 'acme/api']);
+    expect(shown.connection?.repository).toBe('acme/web');
+    expect(shown.connections?.every((c) => c.statusRules?.prMerged === gamma.done)).toBe(true);
+    // Another project's status is refused.
+    const other = await project('OTH');
+    expect(
+      (
+        await request(`integrations/github/projects/${gamma.id}/status-rules`, 'PATCH', {
+          prClosed: other.done,
+        })
+      ).status,
+    ).toBe(400);
+
+    await ok(await deliver(web, 'pull_request', pullRequest('acme/web', 1, 'GAM-1 web')));
+    expect(await statusOf(work)).toBe(gamma.progress);
+    await ok(await deliver(api, 'pull_request', pullRequest('acme/api', 7, 'GAM-1 api')));
+    // Merging one of the two leaves the task until the other closes.
+    await ok(
+      await deliver(
+        web,
+        'pull_request',
+        pullRequest('acme/web', 1, 'GAM-1 web', { action: 'closed', merged: true }),
+      ),
+    );
+    expect(await statusOf(work)).toBe(gamma.progress);
+    await ok(
+      await deliver(
+        api,
+        'pull_request',
+        pullRequest('acme/api', 7, 'GAM-1 api', { action: 'closed', merged: true }),
+      ),
+    );
+    expect(await statusOf(work)).toBe(gamma.done);
+    expect(await linksOf(work)).toMatchObject([
+      { repo: 'acme/api', number: 7, state: 'merged' },
+      { repo: 'acme/web', number: 1, state: 'merged' },
+    ]);
+  });
+
+  it('links by hand from any repository the project follows, while it is on', async () => {
+    const delta = await project('DEL');
+    const work = await task(delta.id, 'Linked by hand');
+    const one = await connectWorkspace('acme/one', [delta.id]);
+    const two = await connectWorkspace('acme/two', [delta.id]);
+    await connectWorkspace('acme/unbound', []);
+    const link = (url: string) =>
+      request(`integrations/github/tasks/${work}/links`, 'POST', { url });
+    await ok(await link('https://github.com/acme/one/pull/3'), 201);
+    await ok(await link('https://github.com/Acme/Two/issues/4'), 201);
+    expect((await link('https://github.com/acme/unbound/pull/1')).status).toBe(409);
+    expect((await link('https://github.com/acme/elsewhere/pull/1')).status).toBe(409);
+    await ok(
+      await request(`${workspaceConnections()}/${two.connection.id}`, 'PATCH', { enabled: false }),
+    );
+    expect((await link('https://github.com/acme/two/pull/5')).status).toBe(409);
+    expect((await linksOf(work)).map((row) => `${row.repo}#${row.number}`)).toEqual([
+      'acme/one#3',
+      'acme/two#4',
+    ]);
+    expect(one.connection.projectIds).toEqual([delta.id]);
+  });
+
+  it('imports history per project and repository, one run at a time', async () => {
+    const epsilon = await project('EPS');
+    const web = await connectWorkspace('acme/hist-web', [epsilon.id], {
+      authMode: 'token',
+      token: 'a-token-of-twenty-characters',
+    });
+    const api = await connectWorkspace('acme/hist-api', [epsilon.id], {
+      authMode: 'token',
+      token: 'a-token-of-twenty-characters',
+    });
+    const work = await task(epsilon.id, 'Imported');
+    const requests: string[] = [];
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let hold = false;
+    vi.stubGlobal('fetch', async (input: string) => {
+      const url = new URL(input);
+      requests.push(url.pathname);
+      if (hold) await held;
+      const pulls = url.pathname.endsWith('/pulls');
+      const repo = url.pathname.split('/').slice(2, 4).join('/');
+      return Response.json(
+        pulls ? [{ ...pullRequest(repo, 2, `EPS-1 from ${repo}`).pull_request }] : [],
+      );
+    });
+    try {
+      const backfill = (connectionId?: string) =>
+        request(
+          `integrations/github/projects/${epsilon.id}/${connectionId ? `connections/${connectionId}/` : ''}backfill`,
+          'POST',
+        );
+      expect(await (await ok(await backfill(api.connection.id))).json()).toMatchObject({
+        linksAdded: 1,
+      });
+      expect(requests.every((path) => path.startsWith('/repos/acme/hist-api/'))).toBe(true);
+      // Without a repository named, the one the project followed first.
+      requests.length = 0;
+      expect(await (await ok(await backfill())).json()).toMatchObject({ linksAdded: 1 });
+      expect(requests.every((path) => path.startsWith('/repos/acme/hist-web/'))).toBe(true);
+      expect((await linksOf(work)).map((row) => row.repo)).toEqual([
+        'acme/hist-api',
+        'acme/hist-web',
+      ]);
+
+      hold = true;
+      const first = backfill(web.connection.id);
+      await vi.waitFor(() => expect(requests.length).toBeGreaterThan(2));
+      expect((await backfill(web.connection.id)).status).toBe(409);
+      release();
+      await ok(await first);
+      hold = false;
+
+      const unbound = await connectWorkspace('acme/hist-none', [], {
+        authMode: 'token',
+        token: 'a-token-of-twenty-characters',
+      });
+      expect((await backfill(unbound.connection.id)).status).toBe(404);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps the project routes working for clients that know one repository', async () => {
+    const zeta = await project('ZET');
+    const eta = await project('ETA');
+    const projectPath = (id: string) => `integrations/github/projects/${id}`;
+    const first = githubConnectResponseSchema.parse(
+      await (
+        await ok(await request(projectPath(zeta.id), 'POST', { repository: 'acme/legacy' }), 201)
+      ).json(),
+    );
+    expect(first.secret).toMatch(/^throw_ghsec_/);
+    expect((await request(projectPath(zeta.id), 'POST', { repository: 'acme/x' })).status).toBe(
+      409,
+    );
+    // A repository the workspace already connects is shared, with no secret shown again.
+    const second = githubConnectResponseSchema.parse(
+      await (
+        await ok(await request(projectPath(eta.id), 'POST', { repository: 'Acme/Legacy' }), 201)
+      ).json(),
+    );
+    expect(second.secret).toBeNull();
+    expect(second.connection).toMatchObject({ id: first.connection.id, projectId: eta.id });
+    await ok(await request(projectPath(eta.id), 'PATCH', { statusRules: { prMerged: eta.done } }));
+    expect((await view(zeta.id)).statusRules?.prMerged).toBeNull();
+
+    // Disconnecting one project leaves the connection to the other.
+    await ok(await request(projectPath(zeta.id), 'DELETE'), 204);
+    expect((await view(zeta.id)).connection).toBeNull();
+    const made = { secret: first.secret!, connection: first.connection };
+    expect((await deliver(made, 'ping', { repository: { full_name: 'acme/legacy' } })).status).toBe(
+      200,
+    );
+    // The last one deletes it and forgets the project's rules.
+    await ok(await request(projectPath(eta.id), 'DELETE'), 204);
+    expect((await deliver(made, 'ping', { repository: { full_name: 'acme/legacy' } })).status).toBe(
+      404,
+    );
+    expect(await sql`SELECT 1 FROM project_github_settings WHERE project_id = ${eta.id}`).toEqual(
+      [],
+    );
+  });
+});

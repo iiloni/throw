@@ -8,6 +8,8 @@ import {
   oauthClients,
   oauthRequests,
   oauthTickets,
+  projectGithubConnections,
+  projectGithubSettings,
   session,
   webhookDeliveries,
   webhookQuietModes,
@@ -29,6 +31,8 @@ const serverOnly = [
   webhookQuietModes,
   githubConnections,
   githubDeliveries,
+  projectGithubConnections,
+  projectGithubSettings,
 ].map((table) => getTableName(table));
 
 describe('credential tables', () => {

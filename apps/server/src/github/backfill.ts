@@ -7,6 +7,7 @@ import {
   taskGithubReleases as bindings,
   githubConnections,
   taskGithubLinks as links,
+  projectGithubConnections,
   projects,
   githubReleases as releases,
   tasks,
@@ -36,7 +37,8 @@ export class BackfillError extends Error {
   }
 }
 
-type Connection = typeof githubConnections.$inferSelect & { projectKey: string };
+/** A connection as one project follows it. */
+type Connection = typeof githubConnections.$inferSelect & { projectId: string; projectKey: string };
 type Pull = z.infer<typeof pullRequestSchema>;
 
 const releaseSchema = z.object({
@@ -49,10 +51,13 @@ const releaseSchema = z.object({
 });
 type Release = z.infer<typeof releaseSchema>;
 
-/** Connections importing now. A server is one process; runs across two would only repeat work. */
+/**
+ * Bindings (`project:connection`) importing now. A server is one process; runs across two would
+ * only repeat work.
+ */
 const running = new Set<string>();
 
-async function readyConnection(userId: string, projectId: string) {
+async function readyConnection(userId: string, projectId: string, connectionId?: string) {
   const [project] = await db
     .select({ key: projects.key })
     .from(projects)
@@ -64,23 +69,37 @@ async function readyConnection(userId: string, projectId: string) {
       ),
     );
   if (!project) throw new BackfillError('Project not found', 404);
-  const [row] = await db
-    .select()
-    .from(githubConnections)
-    .where(eq(githubConnections.projectId, projectId));
-  if (!row) throw new BackfillError('Connect the project to GitHub first.', 422);
+  // The repository named, or the one the project followed first.
+  const [bound] = await db
+    .select({ row: githubConnections })
+    .from(projectGithubConnections)
+    .innerJoin(githubConnections, eq(githubConnections.id, projectGithubConnections.connectionId))
+    .where(
+      and(
+        eq(projectGithubConnections.projectId, projectId),
+        connectionId ? eq(projectGithubConnections.connectionId, connectionId) : undefined,
+      ),
+    )
+    .orderBy(asc(projectGithubConnections.createdAt), asc(projectGithubConnections.connectionId))
+    .limit(1);
+  const row = bound?.row;
+  if (!row)
+    throw connectionId
+      ? new BackfillError('The project does not follow this repository.', 404)
+      : new BackfillError('Connect the project to GitHub first.', 422);
   if (!row.encryptedToken)
     throw new BackfillError('Importing history needs an access token on the connection.', 422);
   if (!row.enabled) throw new BackfillError('The GitHub connection is off.', 409);
   const token = decryptSecret(row.encryptedToken, githubSecretKey);
   if (!token)
     throw new BackfillError('The stored access token cannot be read. Paste it again.', 422);
-  return { connection: { ...row, projectKey: project.key }, token };
+  return { connection: { ...row, projectId, projectKey: project.key }, token };
 }
 
 /**
- * Runs one batch of writes while holding the connection, as deliveries do, so the two take
- * turns. Refused once the connection is not the one GitHub was read for.
+ * Runs one batch of writes while holding the project and then the connection, as deliveries
+ * do, so the two take turns. Refused once the connection is not the one GitHub was read for,
+ * or the project no longer follows it.
  */
 function whileConnected<T>(connection: Connection, write: (tx: Transaction) => Promise<T>) {
   return db.transaction(async (tx) => {
@@ -95,7 +114,17 @@ function whileConnected<T>(connection: Connection, write: (tx: Transaction) => P
       .from(githubConnections)
       .where(eq(githubConnections.id, connection.id))
       .for('no key update');
+    const [following] = await tx
+      .select({ id: projectGithubConnections.connectionId })
+      .from(projectGithubConnections)
+      .where(
+        and(
+          eq(projectGithubConnections.projectId, connection.projectId),
+          eq(projectGithubConnections.connectionId, connection.id),
+        ),
+      );
     if (
+      !following ||
       project?.key !== connection.projectKey ||
       !current?.enabled ||
       current.repository !== connection.repository ||
@@ -420,18 +449,21 @@ async function run(connection: Connection, token: string): Promise<GithubBackfil
 }
 
 /**
- * Imports a connected project's GitHub history (ADR 0017): past pull requests as links, past
- * releases, and which release first shipped each task. It only adds and refreshes; status
- * rules, task history and outbound webhooks are left out, as nothing just happened on GitHub.
+ * Imports one repository's GitHub history into a project that follows it (ADR 0017): past pull
+ * requests as links, past releases, and which release first shipped each task. Without a
+ * connection named, the repository the project followed first. It only adds and refreshes;
+ * status rules, task history and outbound webhooks are left out, as nothing just happened on
+ * GitHub. One import runs at a time per project and repository.
  */
-export async function backfillGithub(userId: string, projectId: string) {
-  const { connection, token } = await readyConnection(userId, projectId);
-  if (running.has(connection.id))
+export async function backfillGithub(userId: string, projectId: string, connectionId?: string) {
+  const { connection, token } = await readyConnection(userId, projectId, connectionId);
+  const key = `${projectId}:${connection.id}`;
+  if (running.has(key))
     throw new BackfillError('An import is already running for this project.', 409);
-  running.add(connection.id);
+  running.add(key);
   try {
     return await run(connection, token);
   } finally {
-    running.delete(connection.id);
+    running.delete(key);
   }
 }

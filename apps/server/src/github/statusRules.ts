@@ -10,14 +10,14 @@ import {
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { PgUpdateSetSource } from 'drizzle-orm/pg-core';
 import type { Transaction } from '../db/client';
-import { githubConnections, statuses, tasks } from '../db/schema';
+import { projectGithubSettings, statuses, tasks } from '../db/schema';
 import { parentLosingOpenSubtask } from '../lib/parentAutoComplete';
 import { positionInLane } from '../lib/taskPlacement';
 
-type Row = typeof githubConnections.$inferSelect;
+type Row = typeof projectGithubSettings.$inferSelect;
 type LinkState = TaskGithubLink['state'];
 
-/** Each rule's column on `github_connections`. */
+/** Each rule's column on `project_github_settings`. */
 export const statusRuleColumns = {
   prDraftOpened: 'prDraftOpenedStatusId',
   prReadyForReview: 'prReadyForReviewStatusId',
@@ -26,9 +26,12 @@ export const statusRuleColumns = {
   issueClosed: 'issueClosedStatusId',
 } as const satisfies Record<GithubStatusTrigger, keyof Row>;
 
-export function statusRulesOf(row: Pick<Row, (typeof statusRuleColumns)[GithubStatusTrigger]>) {
+/** A project's rules; a project without settings has every rule off. */
+export function statusRulesOf(
+  row: Pick<Row, (typeof statusRuleColumns)[GithubStatusTrigger]> | undefined,
+) {
   return Object.fromEntries(
-    GITHUB_STATUS_TRIGGERS.map((trigger) => [trigger, row[statusRuleColumns[trigger]]]),
+    GITHUB_STATUS_TRIGGERS.map((trigger) => [trigger, row?.[statusRuleColumns[trigger]] ?? null]),
   ) as GithubStatusRules;
 }
 
@@ -42,18 +45,13 @@ export function statusRuleSet(rules: Partial<GithubStatusRules>) {
   ) as Partial<Pick<Row, (typeof statusRuleColumns)[GithubStatusTrigger]>>;
 }
 
-export async function loadStatusRules(tx: Transaction, connectionId: string) {
+/** The project's rules, shared by every repository it follows (ADR 0017). */
+export async function loadStatusRules(tx: Transaction, projectId: string) {
   const [row] = await tx
-    .select({
-      prDraftOpenedStatusId: githubConnections.prDraftOpenedStatusId,
-      prReadyForReviewStatusId: githubConnections.prReadyForReviewStatusId,
-      prMergedStatusId: githubConnections.prMergedStatusId,
-      prClosedStatusId: githubConnections.prClosedStatusId,
-      issueClosedStatusId: githubConnections.issueClosedStatusId,
-    })
-    .from(githubConnections)
-    .where(eq(githubConnections.id, connectionId));
-  return row ? statusRulesOf(row) : null;
+    .select()
+    .from(projectGithubSettings)
+    .where(eq(projectGithubSettings.projectId, projectId));
+  return statusRulesOf(row);
 }
 
 // The actions that change a pull request's or issue's state. Others (`edited`, `synchronize`,
