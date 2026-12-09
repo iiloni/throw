@@ -156,19 +156,20 @@ export async function connectionAgent(actor: McpActor) {
   return agent ?? null;
 }
 
-/** The active projects an agent limited to some reaches, by key; null when it reaches all. */
+/**
+ * The projects an agent limited to some reaches, by key, trashed ones included since its
+ * tools still reach them; null when it reaches all.
+ */
 export async function scopeProjects(actor: McpActor) {
   if (actor.projectIds === null) return null;
   return db
-    .select({ key: projects.key, name: projects.name })
+    .select({
+      key: projects.key,
+      name: projects.name,
+      trashed: sql<boolean>`${projects.deletedAt} IS NOT NULL`,
+    })
     .from(projects)
-    .where(
-      and(
-        inArray(projects.workspaceId, workspacesFor(actor)),
-        inScope(actor, projects.id),
-        isNull(projects.deletedAt),
-      ),
-    )
+    .where(and(inArray(projects.workspaceId, workspacesFor(actor)), inScope(actor, projects.id)))
     .orderBy(asc(projects.key));
 }
 

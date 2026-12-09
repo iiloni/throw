@@ -36,7 +36,11 @@ import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { InstructionsField } from '@/components/WorkflowInstructions/WorkflowInstructions';
 import { ApiError, api } from '@/lib/api';
-import { CompatibilityError, useAgentAccessSupport } from '@/lib/compatibility';
+import {
+  CompatibilityError,
+  ensureAgentAccessSupport,
+  useAgentAccessSupport,
+} from '@/lib/compatibility';
 import { McpSettingsContext } from '@/lib/mcpSettings';
 import { refreshMentionables } from '@/lib/mentionables';
 
@@ -647,10 +651,17 @@ function AccessForm({
     setBusy(true);
     setError('');
     try {
+      // Asked afresh: a remembered answer, or a form opened before the server changed, could
+      // send fields an older server refuses.
+      await ensureAgentAccessSupport(true);
       // Projects in the trash stay chosen (they are not listed), for when they are restored.
       onSaved(await api.updateAgent(agent.id, { access, projectIds: scoped ? [...chosen] : null }));
-    } catch {
-      setError('Could not save its access. Check your connection and try again.');
+    } catch (failure) {
+      setError(
+        failure instanceof CompatibilityError && failure.issue === 'server-too-old'
+          ? 'Access needs a newer Throw server.'
+          : 'Could not save its access. Check your connection and try again.',
+      );
       setBusy(false);
     }
   }

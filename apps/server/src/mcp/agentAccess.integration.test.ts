@@ -41,6 +41,7 @@ describe.skipIf(!testPostgres)(
     let sql: postgres.Sql;
     let app: AppType;
     let owner: { id: string; token: string };
+    let stranger: { id: string; token: string };
     let workspaceId: string;
     let site: Board;
     let docs: Board;
@@ -182,7 +183,7 @@ describe.skipIf(!testPostgres)(
       app = (await import('../app')).createApp();
       env.REGISTRATION = 'open';
       owner = await signUp('Owner');
-      const stranger = await signUp('Stranger');
+      stranger = await signUp('Stranger');
       const memberOf = async (userId: string) =>
         (await sql`SELECT workspace_id FROM workspace_members WHERE user_id = ${userId}`)[0]!
           .workspace_id as string;
@@ -221,7 +222,7 @@ describe.skipIf(!testPostgres)(
       vi.unstubAllEnvs();
     });
 
-    it('keeps full access to every project for agents from before tiers', async () => {
+    it('gives an agent full access to every project unless set otherwise', async () => {
       const { secret, agentId } = await agentWithToken('Builder');
       const agents = agentsResponseSchema.parse(
         await ok(await request(`agents?workspaceId=${workspaceId}`)),
@@ -264,6 +265,23 @@ describe.skipIf(!testPostgres)(
         .parse(await ok(await request(`agents?workspaceId=${workspaceId}`)))
         .agents.filter(({ id }) => id === agentId) as [Agent];
       expect(after).toMatchObject({ access: 'contributor', projectIds: [site.projectId] });
+      // Another person cannot change it, even to projects of their own.
+      const theirs = otherWorkspaceProject;
+      await ok(
+        await request(
+          `agents/${agentId}`,
+          'PATCH',
+          { access: 'full', projectIds: [theirs] },
+          stranger,
+        ),
+        404,
+      );
+      const [unchanged] = await sql`
+        SELECT access, project_scope FROM agents WHERE id = ${agentId}`;
+      expect(unchanged).toEqual({ access: 'contributor', project_scope: 'selected' });
+      expect(
+        await sql`SELECT project_id FROM agent_project_scopes WHERE agent_id = ${agentId}`,
+      ).toEqual([{ project_id: site.projectId }]);
       // An empty allowlist reaches nothing; null reaches every project again.
       expect(agentSchema.parse(await setAccess(agentId, { projectIds: [] })).projectIds).toEqual(
         [],
@@ -538,7 +556,8 @@ describe.skipIf(!testPostgres)(
         ).find(({ id }) => id === agentId),
       );
       expect(trashed.projectIds?.sort()).toEqual([site.projectId, gone.projectId].sort());
-      expect(await instructions(secret)).not.toContain('GONE');
+      // Still reached in the trash, so its client is told so.
+      expect(await instructions(secret)).toContain('GONE (Gone, in the trash)');
       await ok(await request(`projects/${gone.projectId}`, 'DELETE'));
       expect(
         await sql`SELECT project_id FROM agent_project_scopes WHERE agent_id = ${agentId}`,

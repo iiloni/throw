@@ -11,13 +11,14 @@ const api = vi.hoisted(() => ({
   moveAgentConnection: vi.fn(),
 }));
 const refreshMentionables = vi.hoisted(() => vi.fn());
-const support = vi.hoisted(() => ({ agentAccess: true }));
+const support = vi.hoisted(() => ({ agentAccess: true, ensureAgentAccess: vi.fn() }));
 vi.mock('@/lib/media', () => ({ useDesktop: () => true }));
 vi.mock('@/lib/mentionables', () => ({ refreshMentionables }));
 vi.mock('@/lib/haptics', () => ({ haptics: { selection: vi.fn() } }));
 vi.mock('@/lib/compatibility', () => ({
   useInstructionsSupport: () => true,
   useAgentAccessSupport: () => support.agentAccess,
+  ensureAgentAccessSupport: support.ensureAgentAccess,
   CompatibilityError: class extends Error {
     constructor(readonly issue: string) {
       super();
@@ -59,8 +60,8 @@ const project = (id: string, name: string, key: string) =>
     color: 'teal',
     icon: null,
   }) as Project;
-const site = project('p1', 'Site', 'SITE');
-const docs = project('p2', 'Docs', 'DOC');
+const site = project('b1', 'Site', 'SITE');
+const docs = project('b2', 'Docs', 'DOC');
 const projects = [site, docs];
 const agent = (id: string, name: string, extra: Partial<Agent> = {}): Agent => ({
   id: `0199a0a0-0000-7000-8000-0000000000${id}`,
@@ -105,6 +106,7 @@ beforeEach(() => {
   for (const call of Object.values(api)) call.mockReset();
   refreshMentionables.mockReset();
   support.agentAccess = true;
+  support.ensureAgentAccess.mockReset().mockResolvedValue(undefined);
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: false,
     media: query,
@@ -345,4 +347,18 @@ test('offers no access controls on a server without them', async () => {
   const card = await show();
   expect(within(card).queryByText('Access')).toBeNull();
   expect(within(card).queryByRole('button', { name: 'Change access for Reviewer' })).toBeNull();
+});
+
+test('asks the server again before saving access, and says when it is too old', async () => {
+  const card = await show();
+  support.ensureAgentAccess.mockRejectedValue(new CompatibilityError('server-too-old'));
+  fireEvent.click(within(card).getByRole('button', { name: 'Change access for Reviewer' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Access for Reviewer' });
+  fireEvent.click(within(dialog).getByRole('radio', { name: /^Contributor/ }));
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+    'Access needs a newer Throw server.',
+  );
+  expect(support.ensureAgentAccess).toHaveBeenCalledWith(true);
+  expect(api.updateAgent).not.toHaveBeenCalled();
 });

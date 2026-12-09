@@ -151,11 +151,17 @@ test('tells a limited agent its tier and projects, before its role instructions'
   expect(accessAt).toBeGreaterThan(limited.indexOf('This connection acts as'));
   expect(accessAt).toBeLessThan(limited.indexOf('Role instructions for the agent'));
   expect(limited).toContain('only these projects: SITE (Site), DOC (Docs)');
+  expect(
+    composeInstructions(workspace, reviewer, {
+      access: 'full',
+      projects: [{ key: 'OLD', name: 'Old', trashed: true }],
+    }),
+  ).toContain('only these projects: OLD (Old, in the trash)');
   expect(limited).toContain('cannot create, edit, move');
   expect(limited).toContain('Only the people who use Throw can change its access or projects');
   expect(
     composeInstructions(workspace, reviewer, { access: 'contributor', projects: [] }),
-  ).toContain('Contributor, in no active projects');
+  ).toContain('Contributor, in no projects');
   expect(
     composeInstructions(workspace, reviewer, { access: 'contributor', projects: null }),
   ).toContain('Contributor, in every project in this workspace');

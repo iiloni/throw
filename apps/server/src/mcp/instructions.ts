@@ -7,7 +7,10 @@ const ORIENTATION = `Throw is a task board. This connection reaches one workspac
 type Workspace = { name: string; instructions: string | null };
 type Agent = { name: string; subtitle: string | null; instructions: string | null };
 /** The agent's tier, and the projects it reaches by name (null for every project). */
-type Reach = { access: AgentAccess; projects: readonly { key: string; name: string }[] | null };
+type Reach = {
+  access: AgentAccess;
+  projects: readonly { key: string; name: string; trashed?: boolean }[] | null;
+};
 
 const TIER_RULES: Record<AgentAccess, string> = {
   read_comment:
@@ -27,8 +30,10 @@ function reachLayer(name: string, { access, projects }: Reach) {
     projects === null
       ? 'every project in this workspace'
       : projects.length === 0
-        ? 'no active projects, so its reads come back empty'
-        : `only these projects: ${projects.map(({ key, name }) => `${key} (${name})`).join(', ')}. Others do not appear in any tool, and tools refuse them as not found`;
+        ? 'no projects, so its reads come back empty'
+        : `only these projects: ${projects
+            .map(({ key, name, trashed }) => `${key} (${name}${trashed ? ', in the trash' : ''})`)
+            .join(', ')}. Others do not appear in any tool, and tools refuse them as not found`;
   return `Access for the agent “${name}”: ${AGENT_ACCESS_LABELS[access]}, in ${where}. ${TIER_RULES[access]} Tools it cannot use answer with an error that says so. Only the people who use Throw can change its access or projects, in Throw’s settings.`;
 }
 

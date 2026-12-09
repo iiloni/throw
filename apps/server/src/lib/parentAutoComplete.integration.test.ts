@@ -94,7 +94,7 @@ describe.skipIf(!testPostgres)('parent completion against Postgres', { timeout: 
   const trash = async (id: string, after = true) =>
     ok(await update(id, { trashed: { before: !after, after } }));
   const log = (id: string) =>
-    sql`SELECT user_id, via_token_name, via_token_id, kind, changes FROM task_activity
+    sql`SELECT user_id, via_token_name, via_token_id, via_agent_id, kind, changes FROM task_activity
         WHERE task_id = ${id} AND kind = 'updated' ORDER BY feed_order`;
   async function receiver(ignoreTokenWrites = false) {
     await sql`INSERT INTO webhooks (id, user_id, workspace_id, project_id, name, url, encrypted_secret, ignore_token_writes)
@@ -235,25 +235,32 @@ describe.skipIf(!testPostgres)('parent completion against Postgres', { timeout: 
   it('completes the parent of an agent’s write, as that agent', async () => {
     const { moveTaskTool } = await import('../mcp/write');
     const tokenId = uuidv7();
+    const viaAgentId = uuidv7();
     const actor = {
       userId: owner.id,
       workspaceId,
       viaTokenName: 'Agent',
       tokenId,
+      viaAgentId,
       agentName: 'Agent',
       access: 'full' as const,
       projectIds: null,
     };
     const { parent, children } = await family(active);
     await receiver(true);
-    await moveTaskTool(actor as Parameters<typeof moveTaskTool>[0], {
+    await moveTaskTool(actor, {
       task: children[0]!,
       before: { statusId: active, priority: 3, parentId: parent },
       statusId: done,
     });
     expect(await statusOf(parent)).toBe(done);
     expect(await log(parent)).toMatchObject([
-      { user_id: owner.id, via_token_name: 'Agent', via_token_id: tokenId },
+      {
+        user_id: owner.id,
+        via_token_name: 'Agent',
+        via_token_id: tokenId,
+        via_agent_id: viaAgentId,
+      },
     ]);
     // The webhook ignores agents' writes, and the completion is one.
     expect(await deliveries()).toEqual([]);

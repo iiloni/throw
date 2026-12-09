@@ -52,9 +52,10 @@ project scope, read with the credential on every request (`AgentGrant` in
 `lib/mcpCredential.ts`), so a change in Settings applies from the next request. `mcp/grant.ts`
 maps each tool to the tier it needs: reads need none, comments and reactions `read_comment`,
 task writes (including relations, GitHub links and release bindings) `contributor`, and
-project, status and tag writes `full`. A refused tool answers with an error that names the
-agent, its tier and the tier needed, and says only people can change it in Settings; every
-tool stays listed, so a client learns why rather than that a tool is unknown. An agent limited
+project, status and tag writes `full`. A tool refused for its tier answers with an error that
+names the agent, its tier and the tier needed; one refused because the agent is limited to
+some projects (below) says it needs every project. Both say only people can change access, in
+Settings. Every tool stays listed, so a client learns why rather than that a tool is unknown. An agent limited
 to some projects is narrowed by the same lookups that enforce the workspace (`inScope` and
 `reaches` beside `memberWorkspaces` in `mcp/read.ts`, `structure.ts` and `listChanges.ts`):
 other projects' rows are missing, and writes to them are refused as not found among its

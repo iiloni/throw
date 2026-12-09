@@ -106,6 +106,7 @@ export const useCommentRepliesSupport = commentReplies.useSupport;
 export const ensureCommentRepliesSupport = commentReplies.ensureSupport;
 /** Agents' access tiers and projects: an older server refuses them and grants every agent all. */
 export const useAgentAccessSupport = agentAccess.useSupport;
+export const ensureAgentAccessSupport = agentAccess.ensureSupport;
 
 let checkedUntil = 0;
 let checking: Promise<void> | null = null;
