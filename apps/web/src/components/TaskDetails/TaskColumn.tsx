@@ -6,13 +6,15 @@ import {
   useReducedMotion,
   useTransform,
 } from 'motion/react';
-import { type ReactNode, useCallback, useEffect, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { ScrollArea, ScrollAreaViewport, ScrollBar } from '@/components/ui/scroll-area';
 import { afterPaint, animateSteadySpring, springs, stopSteady } from '@/lib/motion';
 import { useMotionCheck } from '@/lib/useMotionCheck';
 import {
   activitySpace,
   activityWidth,
+  type ColumnSource,
+  columnChangeLoaded,
   columnFits,
   columnOpacity,
   columnProgress,
@@ -80,19 +82,24 @@ export type TaskColumnLayout = {
  * removed springs the column open or shut. The card makes room on those springs while the
  * inline copies fold and the column fades in, so nothing stretches and then snaps.
  *
- * `ready` holds the extras' spring until what they are counted from has loaded, so opening a
- * task does not replay the column's entry; until then they take their place at once.
+ * `sources` are the kinds of extras, each with whether it is still loading, in a fixed order.
+ * Only a change a loaded source made springs (`columnChangeLoaded`), so opening a task does not
+ * replay the column's entry while a source still loading cannot hold a picked tag's spring.
  */
 export function useTaskColumn({
   paneWidth,
-  hasExtras,
-  ready,
+  sources,
 }: {
   paneWidth: number | null;
-  hasExtras: boolean;
-  ready: boolean;
+  sources: readonly ColumnSource[];
 }): TaskColumnLayout {
   const fits = columnFits(paneWidth);
+  const hasExtras = sources.some((source) => source.has);
+  const committed = useRef(sources);
+  const loaded = columnChangeLoaded(committed.current, sources);
+  useEffect(() => {
+    committed.current = sources;
+  });
   const reduced = useReducedMotion() ?? false;
   // A task sliding away as another replaces it keeps its layout: adding a subtask lists it
   // on the parent just before the new subtask's page pushes the parent off.
@@ -100,7 +107,7 @@ export function useTaskColumn({
   const layout = useMotionValue(fits ? 1 : 0);
   const shown = useMotionValue(hasExtras ? 1 : 0);
   useSteadyTarget(layout, fits ? 1 : 0, !reduced, leaving);
-  useSteadyTarget(shown, hasExtras ? 1 : 0, !reduced && ready, leaving);
+  useSteadyTarget(shown, hasExtras ? 1 : 0, !reduced && loaded, leaving);
   const progress = useTransform(() => columnProgress(layout.get(), shown.get()));
   const space = useTransform(() => columnSpace(progress.get()));
   const opacity = useTransform(() => columnOpacity(progress.get()));

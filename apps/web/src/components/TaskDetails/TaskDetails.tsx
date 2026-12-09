@@ -194,23 +194,18 @@ export function TaskDetails({
   );
   // Web links in the description and comments, past those its GitHub links already show.
   const { links: webLinks, isLoading: webLinksLoading } = useTaskLinkPreviews(task, githubLinks);
+  const githubPending = githubLoading || releasesLoading || bindingsLoading;
   const column = useTaskColumn({
     paneWidth: phone ? null : paneWidth,
-    hasExtras:
-      hasTags ||
-      (task.parentId === null && children.length > 0) ||
-      relationGroups.length > 0 ||
-      githubLinks.length > 0 ||
-      released.releases.length > 0 ||
-      webLinks.length > 0,
-    ready:
-      !tagsLoading &&
-      !taskTagsLoading &&
-      !relationsLoading &&
-      !githubLoading &&
-      !releasesLoading &&
-      !bindingsLoading &&
-      !webLinksLoading,
+    sources: [
+      { has: hasTags, loading: tagsLoading || taskTagsLoading },
+      { has: task.parentId === null && children.length > 0, loading: false },
+      { has: relationGroups.length > 0, loading: relationsLoading },
+      { has: githubLinks.length > 0, loading: githubLoading },
+      { has: released.releases.length > 0, loading: githubPending },
+      // GitHub links arriving can take a web link off as one they already show.
+      { has: webLinks.length > 0, loading: webLinksLoading || githubLoading },
+    ],
   });
   const workspace = useTaskWorkspace({ paneWidth: phone ? null : paneWidth, column });
   const expand = useContext(TaskPaneExpandContext);
