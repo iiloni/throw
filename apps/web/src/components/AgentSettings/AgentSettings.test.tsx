@@ -112,7 +112,7 @@ test('lists each agent with its role, look and connections, apart from their nam
 });
 
 test('says so on a server without agents', async () => {
-  api.agents.mockRejectedValue(new ApiError(404));
+  api.agents.mockRejectedValue(new ApiError(404, 'Not found'));
   render(<AgentSettings workspace={workspace} />);
   expect(await screen.findByText('Agents require a newer Throw server')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'New agent' })).toBeNull();
@@ -164,7 +164,7 @@ test('creates an agent with a name, role and color', async () => {
 
 test('says when a name is already taken', async () => {
   const card = await show();
-  api.updateAgent.mockRejectedValue(new ApiError(409));
+  api.updateAgent.mockRejectedValue(new ApiError(409, 'Name taken'));
   fireEvent.click(within(card).getByRole('button', { name: 'Edit Reviewer' }));
   const dialog = await screen.findByRole('dialog', { name: 'Edit Reviewer' });
   fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'Spare' } });

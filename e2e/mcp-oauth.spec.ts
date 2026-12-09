@@ -158,12 +158,18 @@ test('approves one workspace under a chosen name and returns the code to the app
   const name = page.getByLabel('Connection name');
   await expect(name).toHaveValue('Claude');
   await name.fill('Claude on my laptop');
-  await expect(page.getByText('via Claude on my laptop.')).toBeVisible();
+  await expect(page.getByText('through its agent.')).toBeVisible();
 
   // With two workspaces, neither is shared until it is chosen.
   const approve = page.getByRole('button', { name: 'Approve' });
   await expect(approve).toBeDisabled();
   await page.getByRole('radio', { name: 'Studio' }).check();
+  // It acts as an agent of its own (THR-201), named like the connection unless named here.
+  await expect(page.getByLabel('Agent', { exact: true })).toHaveValue('new');
+  await expect(
+    page.getByText('Comments and mentions will name it “Claude on my laptop”.'),
+  ).toBeVisible();
+  await page.getByLabel('New agent’s name').fill('Researcher');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
@@ -178,6 +184,22 @@ test('approves one workspace under a chosen name and returns the code to the app
   const [grant, ...others] = await connectedApps(page.request, account);
   expect(others).toEqual([]);
   expect(grant?.name).toBe('Claude on my laptop');
+  const studio = z
+    .object({ workspaces: z.array(z.object({ id: z.string(), name: z.string() })) })
+    .parse(await (await page.request.get('/api/mcp-tokens', { headers: account.headers })).json())
+    .workspaces.find(({ name }) => name === 'Studio')!;
+  const agents = z
+    .object({
+      agents: z.array(
+        z.object({ name: z.string(), connections: z.array(z.object({ name: z.string() })) }),
+      ),
+    })
+    .parse(
+      await (
+        await page.request.get(`/api/agents?workspaceId=${studio.id}`, { headers: account.headers })
+      ).json(),
+    ).agents;
+  expect(agents).toEqual([{ name: 'Researcher', connections: [{ name: 'Claude on my laptop' }] }]);
   const { access_token } = z.object({ access_token: z.string() }).parse(await issued.json());
   const workspaces = await page.request.post('/api/mcp', {
     headers: {
@@ -334,7 +356,7 @@ test('lists a connected app with its workspace and revokes it', async ({ page, i
   await page.getByRole('link', { name: 'MCP access' }).click({ timeout: APP_LOAD_TIMEOUT });
   const apps = page.getByRole('region', { name: 'Connected apps' });
   await expect(apps.getByText('Claude', { exact: true })).toBeVisible();
-  await expect(apps.getByText('Claude · unverified · Personal')).toBeVisible();
+  await expect(apps.getByText('Claude · unverified · Personal · as Claude')).toBeVisible();
   await expect(apps.getByText('No changes yet')).toBeVisible();
   await expect(apps.getByText(/^Signed in until /)).toBeVisible();
   await expect(page.getByText('No MCP tokens')).toBeVisible();

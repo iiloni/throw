@@ -172,6 +172,15 @@ and not follow those links, and offer them after `@` (`DescriptionMentionMenu.ts
 `add_comment` takes `replyToId` and links typed `@Name`s (`lib/mentionables.ts` on the
 server); `get_task`, `list_changes` and comment webhooks report `replyToId` and `mentions`
 (`mentionsYou` for the agent behind the calling token).
+Agents are named apart from their tokens (THR-201, `docs/data-model.md` "Agent"): a token or
+OAuth app picks its agent when it is made (`components/AgentPicker`, `chosenAgent` in the
+server's `lib/agents.ts`), and renaming a token leaves its agent alone. Settings → Agents
+(`/w/:workspaceId/agents`, `components/AgentSettings`, `routes/agents.ts`) edits each agent's
+name, role, look and role instructions, pauses it (its tokens get a 403 from
+`lib/mcpCredential.ts`), moves a connection and merges agents. Comments and history record
+`viaAgentId`, which badges (`AgentAvatar`, `useAgent` in `lib/mentionables.ts`), reply quotes
+and MCP's `agent` / `byYou` follow; `initialize` adds the agent's identity and role
+instructions after the workspace's (`composeInstructions` in `mcp/instructions.ts`).
 Tags have their data layer and reusable controls in `components/Tag*`, with a real-data `/prototype/tags` workshop in
 development only. The board color helper is `taskTagColor` in `@throw/shared`. The task
 pane picks and lists tags, and its unified Tags panel (Primary / Secondary tabs) makes new

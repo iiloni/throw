@@ -77,7 +77,9 @@ integrations.
   to one workspace through a named token or OAuth consent and can revoke either credential. Agent writes sync to the board. Task
   changes show their source in the task's history or comments. Agents can follow workspace
   changes with a cursor-based feed. A workspace and each project can hold workflow instructions
-  that agents read on connecting and cannot change.
+  that agents read on connecting and cannot change. Each connection acts as a named agent with
+  a role, a look and its own role instructions, managed in Settings → Agents apart from the
+  token or app it connects with.
 - Outbound webhooks that wake an external agent when a workspace or project changes. Each
   sends a small signed notice and the agent reads the change from the MCP feed. A user
   creates them in Settings; they run no rules and change nothing in Throw. Quiet mode, a
@@ -333,8 +335,9 @@ beside it on the task, each under its own tab.
 - A comment can mention a member or agent of the workspace: typing `@` offers them, and
   picking one keeps who it is, so the mention follows them through a rename and always
   reads as their name now. It is drawn as a quiet pill, stronger where it names the person
-  reading it. An agent is the identity a person's MCP connections share (reconnecting under
-  the same name keeps it), and agents writing through MCP mention by typing `@` and a name.
+  reading it. An agent is the identity a person's MCP connections act as, chosen when a token
+  or app connects, and agents writing through MCP mention by typing `@` and a name. A paused
+  agent, or one with nothing connected, is left out of the `@` menu but its mentions still draw.
   Agents see whom a comment mentions, and whether it names them, through MCP and webhooks.
   Mentions send no notifications yet; this is groundwork for teams.
 
@@ -1123,6 +1126,12 @@ tooltips, the list and the keys themselves.
 - `/w/:workspaceId/settings` is the workspace's page in Settings: its name and its AI workflow
   instructions. The workspace switcher menu opens it on both layouts. Project settings' General
   page holds the project's own instructions, which add to the workspace's.
+- `/w/:workspaceId/agents` is the workspace's Agents page in Settings (THR-201): each of the
+  person's agents there with its name, role, color and icon, role instructions, a pause switch
+  and its tokens and apps with when each was last used. New agents are made there; one is
+  edited, merged into another, or deleted once nothing is connected, and a connection moves
+  to another agent. Creating a token in `/settings/mcp` and approving an app at
+  `/oauth/consent` pick its agent, an existing one or a new one by name.
 - `/settings` redirects to `/settings/general`. Settings is one hub with the active or
   remembered project's pages (when the workspace has a project), the workspace's page, Catch's
   User pages — General

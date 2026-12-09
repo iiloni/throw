@@ -381,7 +381,7 @@ function ConsentForm({
               className="h-12 rounded-2xl px-4"
             />
             <p id={nameHintId} className="break-words px-4 text-muted-foreground text-xs">
-              {workspaceAgents
+              {agents
                 ? 'The device or app it runs on. History and comments show its work as yours, through its agent.'
                 : `History and comments show its work as yours, via ${name.trim() || 'this name'}.`}
             </p>
