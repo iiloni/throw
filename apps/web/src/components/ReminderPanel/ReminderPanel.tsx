@@ -29,7 +29,7 @@ import { TimeZonePicker } from '@/components/TimeZonePicker/TimeZonePicker';
 import { Button } from '@/components/ui/button';
 import { useHour12 } from '@/lib/clock';
 import { haptics } from '@/lib/haptics';
-import { springs } from '@/lib/motion';
+import { curves, springs } from '@/lib/motion';
 import {
   activeSnooze,
   canSnooze,
@@ -45,7 +45,7 @@ import {
 import { useReminderTimes } from '@/lib/reminderSettings';
 import { type ReminderInput, removeReminder, setReminder, snoozeReminder } from '@/lib/reminders';
 import { snoozeUntil } from '@/lib/snooze';
-import { deviceTimeZone, timeZoneOffset } from '@/lib/timeZones';
+import { deviceTimeZone, reminderClockZone, timeZoneOffset } from '@/lib/timeZones';
 import { cn } from '@/lib/utils';
 
 type RepeatChoice = 'none' | Recurrence['frequency'];
@@ -80,14 +80,29 @@ function calendarDate(date: string) {
 const daysIn = (date: Date) =>
   new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
 
+/**
+ * A month or year repeated by its date rings on a shorter month's last day when its own is
+ * missing, as on the 30th of April for the 31st. Opened there, it would be saved on that day
+ * for good, so it opens on its first date instead.
+ */
+function clampedRepeat(reminder: Reminder | undefined) {
+  const recurrence = reminder?.recurrence;
+  if (!reminder?.nextAt || !recurrence || recurrence.weekdayOfMonth) return false;
+  if (recurrence.frequency !== 'monthly' && recurrence.frequency !== 'yearly') return false;
+  return Number(reminder.nextAt.slice(8, 10)) < Number(reminder.startsAt.slice(8, 10));
+}
+
 function initialForm(reminder: Reminder | undefined, now: Date, fallback: string): Form {
   const snoozed = activeSnooze(reminder, now);
+  const clamped = clampedRepeat(reminder);
   // A one-off that rang and was put off has only the snooze left to show.
   const startsAt =
-    reminder?.nextAt ??
-    (reminder && snoozed
-      ? instantToLocal(snoozed, reminderZone(reminder, deviceTimeZone()))
-      : fallback);
+    clamped && reminder
+      ? reminder.startsAt
+      : (reminder?.nextAt ??
+        (reminder && snoozed
+          ? instantToLocal(snoozed, reminderZone(reminder, reminderClockZone()))
+          : fallback));
   const recurrence = reminder?.recurrence ?? null;
   const nth = recurrence?.weekdayOfMonth ?? null;
   return {
@@ -100,7 +115,7 @@ function initialForm(reminder: Reminder | undefined, now: Date, fallback: string
     ends: recurrence?.until ? 'until' : recurrence?.count ? 'count' : 'never',
     until: recurrence?.until ?? startsAt.slice(0, 10),
     // A pending reminder opens on its next time, so its count is what is left from there.
-    count: (reminder?.nextAt ? remainingCount(reminder) : recurrence?.count) || 10,
+    count: (reminder?.nextAt && !clamped ? remainingCount(reminder) : recurrence?.count) || 10,
     fixed: reminder?.timeZone != null,
     timeZone: reminder?.timeZone ?? deviceTimeZone(),
   };
@@ -294,12 +309,12 @@ const pages: Variants = {
   shown: {
     x: 0,
     opacity: 1,
-    transition: { x: springs.smooth, opacity: { duration: 0.3, ease: 'easeOut' } },
+    transition: { x: springs.smooth, opacity: curves.fade },
   },
   exit: (direction: number) => ({
     x: direction * -24,
     opacity: 0,
-    transition: { duration: 0.16, ease: 'easeIn' },
+    transition: curves.fade,
   }),
 };
 
@@ -371,7 +386,7 @@ export function ReminderPanel({ task, reminder, color, onDone, className }: Prop
   const input = toInput(form);
   const date = calendarDate(form.date);
   const weekday = date?.getUTCDay() ?? 0;
-  const zone = input ? reminderZone(input, deviceTimeZone()) : deviceTimeZone();
+  const zone = input ? reminderZone(input, reminderClockZone()) : reminderClockZone();
   const rings = input
     ? reminderFireTime({ nextAt: firstPending(input, zone, now), snoozedUntil: null }, zone)
     : null;

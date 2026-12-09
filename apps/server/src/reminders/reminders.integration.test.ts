@@ -292,6 +292,18 @@ describe.skipIf(!base)('personal task reminders against Postgres', () => {
     });
   });
 
+  it('keeps the last ring through a snooze, and forgets it when the schedule changes', async () => {
+    await json(path(), 'PUT', schedule);
+    const rang = new Date('2090-05-01T09:00:00Z');
+    await fireDueReminders(rang);
+    expect(await row()).toMatchObject({ last_fired_at: rang });
+    const snoozedUntil = new Date('2090-05-01T09:30:00Z').toISOString();
+    await json(path(), 'PUT', { ...schedule, snoozedUntil });
+    expect(await row()).toMatchObject({ last_fired_at: rang });
+    await json(path(), 'PUT', { ...schedule, startsAt: '2090-05-03T09:00' });
+    expect(await row()).toMatchObject({ next_at: '2090-05-03T09:00', last_fired_at: null });
+  });
+
   it('silently spends a ring more than a day late and purges the reminder with its task', async () => {
     await json(path(), 'PUT', schedule);
     await fireDueReminders(new Date('2090-05-02T09:00:01Z'));

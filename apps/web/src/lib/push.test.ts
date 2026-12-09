@@ -28,7 +28,14 @@ vi.mock('./api', () => ({
   },
 }));
 
-import { leavePush, stopRinging, syncPush } from './push';
+// A window the service worker opened for a tapped reminder, as push.ts loads in it.
+const LAUNCHED = vi.hoisted(() => {
+  const taskId = '0190f2a0-0000-7000-8000-000000000001';
+  window.history.replaceState(null, '', `/?reminder=${taskId}&account=ada`);
+  return taskId;
+});
+
+import { disablePush, leavePush, stopRinging, syncPush, takeNotificationLaunch } from './push';
 
 /** A browser's push manager, holding at most one subscription as a real one does. */
 function browser() {
@@ -204,5 +211,38 @@ describe('notifications for every account on the device', () => {
     await syncPush();
     await stopRinging(null);
     expect(endpoint()).toBeNull();
+  });
+});
+
+describe('turning notifications off', () => {
+  it('stays on when neither the server nor the browser let go', async () => {
+    const { pushManager } = browser();
+    localStorage.setItem('throw-push:ada', 'true');
+    await syncPush();
+    mocks.remove.mockRejectedValue(new Error('offline'));
+    const current = await pushManager.getSubscription();
+    current!.unsubscribe.mockRejectedValue(new Error('push service unreachable'));
+    await expect(disablePush()).rejects.toThrow('Could not turn notifications off.');
+    expect(localStorage.getItem('throw-push:ada')).toBe('true');
+    expect(localStorage.getItem('throw-push:bob')).toBe('true');
+  });
+
+  it('goes off when the browser lets go, even offline', async () => {
+    const { endpoint } = browser();
+    localStorage.setItem('throw-push:ada', 'true');
+    await syncPush();
+    mocks.remove.mockRejectedValue(new Error('offline'));
+    await disablePush();
+    expect(endpoint()).toBeNull();
+    expect(localStorage.getItem('throw-push:ada')).toBeNull();
+  });
+});
+
+describe('a window opened from a notification', () => {
+  it('keeps the task it was opened for from the address it loaded with, once', () => {
+    // The home page has since sent the window on to a board.
+    window.history.replaceState(null, '', '/w/1/p/2?view=board');
+    expect(takeNotificationLaunch()).toEqual({ taskId: LAUNCHED, userId: 'ada' });
+    expect(takeNotificationLaunch()).toBeNull();
   });
 });

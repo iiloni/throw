@@ -161,14 +161,17 @@ export function NotificationSettings() {
           'Reminders ring as notifications here. Turn them on in each browser you want them in.'
         }
       >
-        <SettingsRow icon={Bell} label="Reminder notifications">
-          <Switch
-            aria-label="Reminder notifications"
-            checked={state === 'on'}
-            disabled={busy || state === null || unavailable !== undefined}
-            onCheckedChange={toggle}
-          />
-        </SettingsRow>
+        {/* Where they cannot be turned on, the section only says why. */}
+        {unavailable === undefined && (
+          <SettingsRow icon={Bell} label="Reminder notifications">
+            <Switch
+              aria-label="Reminder notifications"
+              checked={state === 'on'}
+              disabled={busy || state === null}
+              onCheckedChange={toggle}
+            />
+          </SettingsRow>
+        )}
         {state === 'on' && (
           <SettingsRow icon={BellRing} label="Test notification">
             <Button variant="secondary" size="sm" disabled={busy} onClick={test}>

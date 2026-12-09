@@ -6,7 +6,7 @@ import { checkCompatibility, remindersSupported } from './compatibility';
 import { applySnoozeMinutes, onSnoozeChange, snoozeKey, snoozeMinutes } from './snooze';
 import { readPreference, writePreference } from './storage';
 import { createStore } from './store';
-import { deviceTimeZone } from './timeZones';
+import { deviceTimeZone, setAccountTimeZone } from './timeZones';
 
 const userId = () => getSignedInUser()?.id ?? '';
 const timesKey = () => `throw-reminder-times:${userId()}`;
@@ -15,6 +15,19 @@ const timesUnsentKey = () => `${timesKey()}:unsent`;
 const snoozeUnsentKey = () => `${snoozeKey()}:unsent`;
 /** The zone this device last told the server it is in, per account (ADR 0021). */
 export const reportedZoneKey = (user: string) => `throw-time-zone:${user}`;
+/** The zone the server keeps for the user, which floating reminders ring in, kept for offline. */
+export const accountZoneKey = (user: string) => `throw-reminder-zone:${user}`;
+
+const zoneSchema = z.string().nullable();
+setAccountTimeZone(readPreference(accountZoneKey(userId()), zoneSchema, null));
+
+function learnAccountZone(user: string, timeZone: string) {
+  setAccountTimeZone(timeZone);
+  writePreference(accountZoneKey(user), timeZone);
+}
+
+/** Counts changes made here, so an answer the server gave before one is not applied over it. */
+let localChanges = 0;
 
 const flag = z.boolean();
 const isUnsent = (key: string) => readPreference(key, flag, false);
@@ -51,6 +64,7 @@ function sendReminderSettings() {
 
 /** The quick times belong to the user and follow them to every device. */
 export function setReminderTimes(times: ReminderTimes) {
+  localChanges += 1;
   reminderTimes.set(times);
   writePreference(timesKey(), times);
   writePreference(timesUnsentKey(), true);
@@ -60,6 +74,7 @@ export function setReminderTimes(times: ReminderTimes) {
 // The snooze length follows the user too, and is sent with the times.
 onSnoozeChange((_minutes, from) => {
   if (from !== 'device') return;
+  localChanges += 1;
   writePreference(snoozeUnsentKey(), true);
   void sendReminderSettings();
 });
@@ -82,10 +97,11 @@ export const currentReminderTimes = () => reminderTimes.get();
 export async function reportTimeZone(user: string) {
   const key = reportedZoneKey(user);
   const timeZone = deviceTimeZone();
-  const reported = readPreference(key, z.string().nullable(), null);
+  const reported = readPreference(key, zoneSchema, null);
   if (reported === timeZone) return;
-  await api.reportTimeZone({ timeZone, changed: reported !== null });
+  const { timeZone: kept } = await api.reportTimeZone({ timeZone, changed: reported !== null });
   writePreference(key, timeZone);
+  learnAccountZone(user, kept);
 }
 
 /**
@@ -100,7 +116,11 @@ export async function syncReminderSettings(user: string) {
     if (!remindersSupported()) return;
     await reportTimeZone(user);
     await sendReminderSettings();
-    const { times, snoozeMinutes: snooze } = await api.reminderSettings();
+    const changes = localChanges;
+    const { timeZone, times, snoozeMinutes: snooze } = await api.reminderSettings();
+    if (timeZone) learnAccountZone(user, timeZone);
+    // A change made here since is newer than this answer, even once it has been sent.
+    if (localChanges !== changes) return;
     // A change made here that has not reached the server is newer than its answer.
     if (!isUnsent(timesUnsentKey())) {
       reminderTimes.set(times);

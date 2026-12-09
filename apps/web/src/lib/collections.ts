@@ -61,7 +61,7 @@ import {
   updateWorkspaceSchema,
   workspaceSchema,
 } from '@throw/shared';
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useMemo, useSyncExternalStore } from 'react';
 import { toast } from 'sonner';
 import { uuidv7 } from 'uuidv7';
 import { z } from 'zod';
@@ -1206,11 +1206,29 @@ export function useTaskReminder(taskId: string): Reminder | undefined {
   return data?.[0];
 }
 
-/** Whether the reminders have come in from the device or the server, so none means none. */
-export function useRemindersReady() {
-  const [ready, setReady] = useState(() => remindersCollection.isReady());
-  useEffect(() => remindersCollection.onFirstReady(() => setReady(true)), []);
-  return ready;
+/**
+ * Calls `found` with a task once this device has it, which a task just tapped in a reminder
+ * may not yet, or gives up after `timeoutMs`.
+ */
+export function whenTaskSynced(taskId: string, found: (task: Task) => void, timeoutMs: number) {
+  const task = tasksCollection.get(taskId);
+  if (task) {
+    found(task);
+    return;
+  }
+  let done = false;
+  const finish = () => {
+    done = true;
+    clearTimeout(timer);
+    subscription.unsubscribe();
+  };
+  const subscription = tasksCollection.subscribeChanges(() => {
+    const arrived = tasksCollection.get(taskId);
+    if (done || !arrived) return;
+    finish();
+    found(arrived);
+  });
+  const timer = setTimeout(finish, timeoutMs);
 }
 
 const emptyRelations: TaskRelation[] = [];

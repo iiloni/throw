@@ -15,7 +15,7 @@ vi.mock('./compatibility', () => ({
 
 import { reportedZoneKey, setReminderTimes, syncReminderSettings } from './reminderSettings';
 import { setSnoozeMinutes, snoozeKey, snoozeMinutes } from './snooze';
-import { deviceTimeZone } from './timeZones';
+import { deviceTimeZone, reminderClockZone } from './timeZones';
 
 const times = { morning: '08:00', afternoon: '13:00', evening: '18:00' };
 const unsent = () => localStorage.getItem(`${snoozeKey()}:unsent`);
@@ -44,6 +44,16 @@ describe('the device’s time zone', () => {
     localStorage.setItem(reportedZoneKey('user-2'), JSON.stringify('Pacific/Auckland'));
     await syncReminderSettings('user-2');
     expect(api.reportTimeZone).toHaveBeenCalledWith({ timeZone: deviceTimeZone(), changed: true });
+  });
+
+  it('gives way to the zone the server keeps, which floating reminders ring in', async () => {
+    // Another device reported first, and this one has not moved since.
+    api.reportTimeZone.mockResolvedValueOnce({ timeZone: 'Asia/Tokyo' });
+    api.reminderSettings.mockResolvedValue({ timeZone: 'Asia/Tokyo', times, snoozeMinutes: 30 });
+    localStorage.removeItem(reportedZoneKey('user-1'));
+    await syncReminderSettings('user-1');
+    expect(reminderClockZone()).toBe('Asia/Tokyo');
+    expect(localStorage.getItem('throw-reminder-zone:user-1')).toBe(JSON.stringify('Asia/Tokyo'));
   });
 
   it('is not reported to a server without reminders', async () => {
@@ -85,6 +95,20 @@ describe('the snooze length', () => {
     await syncReminderSettings('user-1');
     expect(snoozeMinutes()).toBe(60);
     expect(api.saveReminderSettings).not.toHaveBeenCalled();
+  });
+
+  it('chosen while the server’s settings are on their way is kept over them', async () => {
+    let answer: (settings: unknown) => void = () => {};
+    api.reminderSettings.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    const syncing = syncReminderSettings('user-1');
+    await vi.waitFor(() => expect(api.reminderSettings).toHaveBeenCalled());
+    setSnoozeMinutes(15);
+    await vi.waitFor(() => expect(api.saveReminderSettings).toHaveBeenCalled());
+    // Sent and acknowledged before the older answer arrives.
+    expect(unsent()).not.toBe('true');
+    answer({ timeZone: 'UTC', times, snoozeMinutes: 30 });
+    await syncing;
+    expect(snoozeMinutes()).toBe(15);
   });
 
   it('chosen offline is sent at the next sync, and kept over what the server still holds', async () => {

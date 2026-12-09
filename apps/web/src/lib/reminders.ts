@@ -1,7 +1,7 @@
 import { firstPending, reminderZone, type SaveReminder, type Task } from '@throw/shared';
 import { toast } from 'sonner';
 import { remindersCollection, signedInUserId, write } from './collections';
-import { deviceTimeZone } from './timeZones';
+import { reminderClockZone } from './timeZones';
 
 /**
  * Personal time reminders (ADR 0021): one per task for the signed-in user, synced to their
@@ -11,6 +11,14 @@ import { deviceTimeZone } from './timeZones';
 
 export type ReminderInput = Pick<SaveReminder, 'startsAt' | 'timeZone' | 'recurrence'>;
 
+/** A repeat written the same whatever order its keys come in, as jsonb does not keep it. */
+const canonical = (value: unknown) =>
+  JSON.stringify(value, (_key, part: unknown) =>
+    part && typeof part === 'object' && !Array.isArray(part)
+      ? Object.fromEntries(Object.entries(part).sort(([a], [b]) => a.localeCompare(b)))
+      : part,
+  );
+
 /**
  * Sets or replaces a task's reminder. The server works out what it waits for; the same sum is
  * done here so the task shows its reminder at once, and offline.
@@ -18,15 +26,24 @@ export type ReminderInput = Pick<SaveReminder, 'startsAt' | 'timeZone' | 'recurr
 export function setReminder(task: Pick<Task, 'id' | 'workspaceId'>, input: ReminderInput) {
   const { startsAt, timeZone, recurrence } = input;
   const schedule = { startsAt, timeZone, recurrence };
-  const zone = reminderZone(schedule, deviceTimeZone());
+  const zone = reminderZone(schedule, reminderClockZone());
   const changes = {
     ...schedule,
     nextAt: firstPending(schedule, zone, new Date()),
     snoozedUntil: null,
   };
+  const existing = remindersCollection.get(task.id);
+  // As the server does: a new schedule has not rung, so there is nothing to snooze until it does.
+  const rescheduled =
+    !existing ||
+    existing.startsAt !== startsAt ||
+    existing.timeZone !== timeZone ||
+    canonical(existing.recurrence) !== canonical(recurrence);
   return write(() => {
-    if (remindersCollection.has(task.id)) {
-      remindersCollection.update(task.id, (draft) => Object.assign(draft, changes));
+    if (existing) {
+      remindersCollection.update(task.id, (draft) =>
+        Object.assign(draft, changes, rescheduled ? { lastFiredAt: null } : {}),
+      );
     } else {
       remindersCollection.insert({
         ...changes,

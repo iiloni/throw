@@ -206,6 +206,7 @@ const forgetEnabled = () => {
 /** Turns notifications off for the browser: every account signed in on it stops ringing here. */
 export function disablePush() {
   const accounts = getAccounts();
+  const enabled = accounts.filter(({ user }) => isEnabled(user.id));
   forgetEnabled();
   return inTurn(async () => {
     const subscription = await (await registration())?.pushManager.getSubscription();
@@ -218,7 +219,9 @@ export function disablePush() {
       );
       const dropped = await subscription.unsubscribe().catch(() => false);
       if (!dropped && told.some((result) => result.status === 'rejected')) {
-        // Neither end let go, so this browser would still be sent someone's reminders.
+        // Neither end let go, so this browser would still be sent someone's reminders, and
+        // the switch must not say otherwise.
+        for (const { user } of enabled) writeItem(enabledKey(user.id), 'true');
         await refreshPushState();
         throw new Error('Could not turn notifications off.');
       }
@@ -371,12 +374,19 @@ export function onNotificationOpen(open: (taskId: string, userId?: string) => vo
  * The task a notification opened this window for, read once from its address: a tap with no
  * window of the app open starts it with `?reminder=<task>&account=<user>`.
  */
-let launchTaken = false;
-export function takeNotificationLaunch(): { taskId: string; userId?: string } | null {
-  if (launchTaken) return null;
-  launchTaken = true;
+function readLaunch(): { taskId: string; userId?: string } | null {
   const params = new URLSearchParams(window.location.search);
   const taskId = params.get(NOTIFICATION_TASK_PARAM);
   if (!taskId || !z.uuid().safeParse(taskId).success) return null;
   return { taskId, userId: params.get(NOTIFICATION_ACCOUNT_PARAM) ?? undefined };
+}
+
+// Read as the app loads: the home page sends `/` on to the remembered board, taking the
+// address's query with it, before the shell's effects run.
+let launch = readLaunch();
+
+export function takeNotificationLaunch() {
+  const taken = launch;
+  launch = null;
+  return taken;
 }

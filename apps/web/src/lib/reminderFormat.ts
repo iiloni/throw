@@ -8,7 +8,7 @@ import {
 } from '@throw/shared';
 import { useSyncExternalStore } from 'react';
 import { formatTime } from './clock';
-import { deviceTimeZone } from './timeZones';
+import { deviceTimeZone, reminderClockZone } from './timeZones';
 
 /** How reminders read (ADR 0021): their times, repeats and quick choices, apart from storage. */
 
@@ -39,9 +39,9 @@ function subscribeToClock(listener: () => void) {
  */
 export const useReminderClock = () => useSyncExternalStore(subscribeToClock, () => clockTick);
 
-/** When a reminder next rings on this device's clock, or null when it has none left. */
+/** When a reminder next rings, as the server rings it, or null when it has none left. */
 export function reminderTime(reminder: Reminder): Date | null {
-  return reminderFireTime(reminder, reminderZone(reminder, deviceTimeZone()));
+  return reminderFireTime(reminder, reminderZone(reminder, reminderClockZone()));
 }
 
 /** A reminder with nothing left to ring for: it shows struck through until it is reset. */
@@ -97,7 +97,7 @@ export function describeReminder(reminder: Reminder, now = new Date()) {
     reminder.lastFiredAt ??
     reminderFireTime(
       { nextAt: reminder.startsAt, snoozedUntil: null },
-      reminderZone(reminder, deviceTimeZone()),
+      reminderZone(reminder, reminderClockZone()),
     );
   return time ? formatReminderTime(time, now) : '';
 }

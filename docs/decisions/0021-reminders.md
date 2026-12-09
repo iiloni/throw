@@ -87,7 +87,10 @@ that reminders ring in a browser.
 
 The web slice syncs `reminders` into a persisted collection and writes set, snooze
 and clear through the outbox, so they work offline; the device computes `nextAt`
-with the shared helpers to show a reminder at once. The task's dock opens Catch's
+with the shared helpers to show a reminder at once. It resolves floating reminders in the
+zone the server keeps for the user (from the zone report and settings, kept for offline), not
+its own, so they show when they will ring. Saving a changed schedule clears `lastFiredAt` on
+the server and the device alike: a new schedule has not rung, so it offers no Snooze. The task's dock opens Catch's
 reminder panel (a drawer page on a phone, ADR 0009), a chip under the title
 snoozes, changes or clears it, and board cards carry a quiet bell. Settings →
 Notifications turns push on per browser and sets the snooze length and quick times,

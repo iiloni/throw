@@ -118,7 +118,7 @@ describe('NotificationSettings', () => {
   ] as const)('explains why %s browsers cannot turn them on', (state, reason) => {
     push.state = state;
     render(<NotificationSettings />);
-    expect(screen.getByRole('switch', { name: 'Reminder notifications' })).toBeDisabled();
+    expect(screen.queryByRole('switch', { name: 'Reminder notifications' })).toBeNull();
     expect(screen.getByText(reason)).toBeInTheDocument();
   });
 

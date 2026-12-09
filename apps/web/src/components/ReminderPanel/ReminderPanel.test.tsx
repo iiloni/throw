@@ -288,6 +288,33 @@ describe('ReminderPanel', () => {
     );
   });
 
+  it('keeps a monthly repeat on its day when a shorter month has rung it earlier', () => {
+    const monthly = {
+      ...saved,
+      startsAt: '2026-01-31T07:30',
+      // November has no 31st.
+      nextAt: '2026-11-30T07:30',
+      recurrence: {
+        frequency: 'monthly' as const,
+        interval: 1,
+        weekdays: [],
+        weekdayOfMonth: null,
+        until: null,
+        count: null,
+      },
+    };
+    render(<ReminderPanel task={task} reminder={monthly} onDone={onDone} />);
+    pickTime('08:45');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(setReminder).toHaveBeenCalledWith(
+      task,
+      expect.objectContaining({
+        startsAt: '2026-01-31T08:45',
+        recurrence: expect.objectContaining({ frequency: 'monthly', weekdayOfMonth: null }),
+      }),
+    );
+  });
+
   it('ends a repeat on a day chosen on a page of its own', () => {
     render(<ReminderPanel task={task} reminder={undefined} onDone={onDone} />);
     openRepeat();
