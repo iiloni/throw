@@ -201,6 +201,25 @@ export const SHAPES: Record<string, { table: string; columns: string[]; where: s
     ],
     where: `workspace_id IN (${MEMBER_WORKSPACES})`,
   },
+  // What the server found at the web links in those tasks' text (ADR 0020).
+  'link-previews': {
+    table: 'link_previews',
+    columns: [
+      'workspace_id',
+      'url',
+      'status',
+      'title',
+      'description',
+      'site_name',
+      'image_hash',
+      'image_width',
+      'image_height',
+      'icon_hash',
+      'hue',
+      'fetched_at',
+    ],
+    where: `workspace_id IN (${MEMBER_WORKSPACES})`,
+  },
 };
 
 /**

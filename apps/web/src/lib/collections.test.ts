@@ -16,6 +16,7 @@ vi.mock('./shapeFetch', () => {
     commentReactionsShapeFetch: pending,
     githubLinksShapeFetch: pending,
     githubReleasesShapeFetch: pending,
+    linkPreviewsShapeFetch: pending,
     projectIconsShapeFetch: pending,
   };
 });

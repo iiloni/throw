@@ -5,6 +5,7 @@ import {
   waitForCustomProjectIcons,
   waitForGithubLinks,
   waitForGithubReleases,
+  waitForLinkPreviews,
 } from './compatibility';
 import { startupPhases } from './startupPhases';
 
@@ -75,5 +76,11 @@ export const commentReactionsShapeFetch: typeof fetch = async (input, init) => {
 /** Uploaded project icons, held back the same way until the server says it keeps them. */
 export const projectIconsShapeFetch: typeof fetch = async (input, init) => {
   await waitForCustomProjectIcons(signalOf(input, init));
+  return shapeFetch(input, init);
+};
+
+/** Link previews (ADR 0020), held back until the server says it keeps them. */
+export const linkPreviewsShapeFetch: typeof fetch = async (input, init) => {
+  await waitForLinkPreviews(signalOf(input, init));
   return shapeFetch(input, init);
 };

@@ -7,6 +7,7 @@ import { createApp } from './app';
 import { isBusy, startBackupSchedule } from './backups/service';
 import { env } from './env';
 import { appContentSecurityPolicy, securityHeaders } from './lib/securityHeaders';
+import { startLinkPreviewWorker } from './linkPreviews';
 import { pruneExpiredTickets } from './mcpOauth/tokens';
 import { startWebhookWorker } from './webhooks/worker';
 
@@ -50,6 +51,8 @@ const ticketCleanup = setInterval(async () => {
   }
 }, 60_000).unref();
 const webhookWorker = startWebhookWorker({ paused: isBusy });
+// Picks up previews a previous run left pending, then each one a write adds.
+const linkPreviewWorker = startLinkPreviewWorker({ paused: isBusy });
 
 const server = serve({ fetch: app.fetch, port: env.PORT }, (info) => {
   console.log(`Throw server listening on http://localhost:${info.port}`);
@@ -60,6 +63,8 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.once(signal, () => {
     clearInterval(ticketCleanup);
     server.close();
-    void webhookWorker.stop().finally(() => process.exit(0));
+    void Promise.all([webhookWorker.stop(), linkPreviewWorker.stop()]).finally(() =>
+      process.exit(0),
+    );
   });
 }

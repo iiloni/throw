@@ -71,6 +71,7 @@ describe('protocol gate', () => {
       customProjectIcons: true,
       commentReplies: true,
       agentAccess: true,
+      linkPreviews: true,
     });
   });
 

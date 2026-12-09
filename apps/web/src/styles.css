@@ -424,6 +424,21 @@
 }
 
 /*
+ * Link preview cards (ADR 0020), as Catch draws them: a site's color is only an OKLCH hue
+ * (set inline as --link-hue, with data-link-hue), given one lightness and chroma per theme,
+ * so a loud brand and a quiet one read alike and text contrast holds. Sites without a clear
+ * color stay neutral.
+ */
+[data-link-tint] {
+  --link-bg: light-dark(oklch(0.975 0.004 85), oklch(0.3 0.01 70));
+  --link-accent: var(--muted-foreground);
+}
+[data-link-tint][data-link-hue] {
+  --link-bg: light-dark(oklch(0.955 0.04 var(--link-hue)), oklch(0.33 0.05 var(--link-hue)));
+  --link-accent: light-dark(oklch(0.5 0.13 var(--link-hue)), oklch(0.8 0.1 var(--link-hue)));
+}
+
+/*
  * Project and tag colors, set with data-color. Matches COLORS in @throw/shared. Hues share
  * one lightness and chroma per theme, so text contrast is the same on every color.
  */
@@ -583,6 +598,8 @@
   --color-ring: var(--ring);
   --color-tint: var(--tint);
   --color-tint-accent: var(--tint-accent);
+  --color-link: var(--link-bg);
+  --color-link-accent: var(--link-accent);
   --color-brand: var(--brand);
   --color-brand-foreground: var(--brand-foreground);
 }

@@ -1413,6 +1413,25 @@ test('a wide desktop pane keeps tags and subtasks in a column that opens and shu
   const width = async () => Math.round((await card.boundingBox())!.width);
   const paneWidth = async () => Number(await handle.getAttribute('aria-valuenow'));
 
+  // The column takes its place at once until what its extras are counted from has synced
+  // (`useTaskColumn`'s `ready`), and those collections start in the background: a busy
+  // machine can still be fetching them when the first tag is picked.
+  await expect
+    .poll(
+      () =>
+        page.evaluate(async () => {
+          const synced = await import('/src/lib/collections.ts');
+          return [
+            synced.taskGithubLinksCollection,
+            synced.githubReleasesCollection,
+            synced.taskGithubReleasesCollection,
+            synced.commentsCollection,
+          ].every((collection) => collection.status === 'ready');
+        }),
+      { timeout: APP_LOAD_TIMEOUT },
+    )
+    .toBe(true);
+
   // The pane opens narrower than the column needs, and an empty task has nothing for it.
   await expect(column).toHaveCount(0);
   await handle.focus();

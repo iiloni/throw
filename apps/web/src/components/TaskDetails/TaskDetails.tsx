@@ -43,6 +43,7 @@ import {
 import type { EditorControls } from '@/components/DescriptionEditor/editorControls';
 import { HistoryToolbar, useHasHistory } from '@/components/HistoryToolbar/HistoryToolbar';
 import { IconButton } from '@/components/IconButton/IconButton';
+import { TaskLinkPreviews } from '@/components/LinkPreviewCard/LinkPreviewCard';
 import {
   ScrollToBottom,
   useScrollEdges,
@@ -63,6 +64,7 @@ import {
 import { sortGithubLinks, useShownGithubLinks } from '@/lib/githubLinks';
 import { taskReleases } from '@/lib/githubReleases';
 import { haptics } from '@/lib/haptics';
+import { useTaskLinkPreviews } from '@/lib/linkPreviews';
 import { springs } from '@/lib/motion';
 import { useShownReleaseBindings } from '@/lib/releaseBindings';
 import { useShortcut } from '@/lib/shortcuts';
@@ -190,6 +192,8 @@ export function TaskDetails({
     () => taskReleases(task.id, allReleases, shownBindings, githubLinks),
     [task.id, allReleases, shownBindings, githubLinks],
   );
+  // Web links in the description and comments, past those its GitHub links already show.
+  const { links: webLinks, isLoading: webLinksLoading } = useTaskLinkPreviews(task, githubLinks);
   const column = useTaskColumn({
     paneWidth: phone ? null : paneWidth,
     hasExtras:
@@ -197,14 +201,16 @@ export function TaskDetails({
       (task.parentId === null && children.length > 0) ||
       relationGroups.length > 0 ||
       githubLinks.length > 0 ||
-      released.releases.length > 0,
+      released.releases.length > 0 ||
+      webLinks.length > 0,
     ready:
       !tagsLoading &&
       !taskTagsLoading &&
       !relationsLoading &&
       !githubLoading &&
       !releasesLoading &&
-      !bindingsLoading,
+      !bindingsLoading &&
+      !webLinksLoading,
   });
   const workspace = useTaskWorkspace({ paneWidth: phone ? null : paneWidth, column });
   const expand = useContext(TaskPaneExpandContext);
@@ -234,12 +240,16 @@ export function TaskDetails({
   const linkCount =
     relationGroups.reduce((sum, group) => sum + group.items.length, 0) +
     githubLinks.length +
-    released.releases.length;
+    released.releases.length +
+    webLinks.length;
   const hasOpenBlocker = relationGroups.some(
     (group) =>
       group.role === 'blocked_by' && group.items.some((item) => !item.closed && !item.trashed),
   );
-  /** The task's links: related tasks, then its releases, pull requests and issues. */
+  /**
+   * The task's links: related tasks, then its releases, pull requests and issues, then the web
+   * links in its text.
+   */
   const relations = () => (
     <div className="flex flex-col gap-3">
       <TaskRelations task={task} groups={relationGroups} onOpen={openRelated} />
@@ -249,6 +259,7 @@ export function TaskDetails({
         releases={released.releases}
         unreleased={released.unreleased}
       />
+      <TaskLinkPreviews links={webLinks} workspaceId={task.workspaceId} />
     </div>
   );
   const canLinkGithub = useCanLinkGithub(project.id);
