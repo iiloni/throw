@@ -146,15 +146,42 @@ export const ProjectIconImagesContext = createContext<ReadonlyMap<string, string
 /**
  * A project's icon: its uploaded image, rounded as an app icon is, or a bundled icon. Until an
  * image has synced, or if it cannot be drawn, the default icon stands in at the same size.
+ * `customClassName` applies to the drawn image only, for places where an app icon should fill
+ * more of its slot than a line icon does; a container can style itself around the image with
+ * `has-[>[data-project-icon=custom]]`.
  */
-export function ProjectIcon({ name, className }: { name?: string | null; className?: string }) {
+export function ProjectIcon({
+  name,
+  className,
+  customClassName,
+}: {
+  name?: string | null;
+  className?: string;
+  customClassName?: string;
+}) {
   const hash = customProjectIconHash(name);
   const src = useContext(ProjectIconImagesContext).get(hash ?? '');
-  if (src) return <CustomProjectIcon key={src} src={src} className={className} />;
+  if (src)
+    return (
+      <CustomProjectIcon
+        key={src}
+        src={src}
+        className={className}
+        customClassName={customClassName}
+      />
+    );
   return <BundledProjectIcon name={hash ? null : name} className={className} />;
 }
 
-function CustomProjectIcon({ src, className }: { src: string; className?: string }) {
+function CustomProjectIcon({
+  src,
+  className,
+  customClassName,
+}: {
+  src: string;
+  className?: string;
+  customClassName?: string;
+}) {
   const [failed, setFailed] = useState(false);
   if (failed) return <BundledProjectIcon className={className} />;
   return (
@@ -166,7 +193,7 @@ function CustomProjectIcon({ src, className }: { src: string; className?: string
       decoding="async"
       data-project-icon="custom"
       onError={() => setFailed(true)}
-      className={cn('shrink-0 select-none rounded-[22%] object-cover', className)}
+      className={cn('shrink-0 select-none rounded-[22%] object-cover', className, customClassName)}
     />
   );
 }
