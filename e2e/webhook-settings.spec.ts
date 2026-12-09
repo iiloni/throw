@@ -104,6 +104,12 @@ test('a webhook that wakes an agent only when it is @mentioned, read back with m
     await (await request.get('/api/webhooks', { headers: account.headers })).json(),
   );
   const workspaceId = workspaces[0]!.id;
+  // Settings is open, with its webhook list loaded, before the agent exists: the Webhooks page
+  // must still offer it once the agent is made elsewhere.
+  await page.goto('/settings/general');
+  if (isMobile) await page.getByRole('button', { name: 'Settings page: General' }).click();
+  const webhooksLink = page.getByRole('link', { name: 'Webhooks' });
+  await expect(webhooksLink).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
   const made = await request.post('/api/mcp-tokens', {
     headers: account.headers,
     data: { name: 'Reviewer laptop', workspaceId, agent: { name: 'Reviewer' } },
@@ -170,9 +176,7 @@ test('a webhook that wakes an agent only when it is @mentioned, read back with m
     const start = await client.callTool({ name: 'list_changes', arguments: {} });
     const { cursor } = z.object({ cursor: z.string() }).parse(start.structuredContent);
 
-    await page.goto('/settings/general');
-    if (isMobile) await page.getByRole('button', { name: 'Settings page: General' }).click();
-    await page.getByRole('link', { name: 'Webhooks' }).click({ timeout: APP_LOAD_TIMEOUT });
+    await webhooksLink.click();
     await page.getByRole('button', { name: 'Create webhook', exact: true }).click();
     const form = page.getByRole('dialog', { name: 'Create webhook' });
     await form.getByLabel('Name').fill('Wake the reviewer');

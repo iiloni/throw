@@ -37,7 +37,13 @@ beforeEach(() => {
   );
 });
 
-const handlers = { retry: vi.fn(), added: vi.fn(), replaced: vi.fn(), removed: vi.fn() };
+const handlers = {
+  retry: vi.fn(),
+  refresh: vi.fn(),
+  added: vi.fn(),
+  replaced: vi.fn(),
+  removed: vi.fn(),
+};
 const hookId = '019a0000-0000-7000-8000-000000000001';
 const agent: Webhook = {
   id: hookId,
@@ -303,4 +309,10 @@ test('offers no mention target without agents or on an older server', async () =
   fireEvent.click(screen.getAllByRole('button', { name: 'Create webhook' }).at(-1)!);
   await waitFor(() => expect(api.createWebhook).toHaveBeenCalled());
   expect(api.createWebhook.mock.calls[0]![0]).not.toHaveProperty('mentionAgentId');
+});
+
+test('reads the list again on arriving, for agents made on other Settings pages', () => {
+  handlers.refresh.mockClear();
+  renderReady({});
+  expect(handlers.refresh).toHaveBeenCalledTimes(1);
 });

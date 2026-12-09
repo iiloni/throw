@@ -69,6 +69,7 @@ vi.mock('@/lib/webhookSettings', async (actual) => ({
         ? { status: 'ready', inventory: { webhooks: [] } }
         : { status: access.webhooksStatus },
     retry: vi.fn(),
+    refresh: vi.fn(),
     added: vi.fn(),
     replaced: vi.fn(),
     removed: vi.fn(),

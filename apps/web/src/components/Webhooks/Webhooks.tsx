@@ -13,6 +13,7 @@ import {
   type ReactNode,
   useCallback,
   useContext,
+  useEffect,
   useId,
   useRef,
   useState,
@@ -108,6 +109,10 @@ type Surface =
 
 function WebhookList({ inventory }: { inventory: WebhooksResponse }) {
   const settings = useContext(WebhookSettingsContext)!;
+  const { refresh } = settings;
+  // The hub keeps the list across Settings pages: read it again on arriving, for agents made
+  // or renamed meanwhile, which the Sends field offers.
+  useEffect(() => refresh(), [refresh]);
   const [surface, setSurface] = useState<Surface | null>(null);
   const [toggling, setToggling] = useState<string | null>(null);
   const [error, setError] = useState('');
