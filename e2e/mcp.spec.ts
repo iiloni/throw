@@ -2,8 +2,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { createHmac, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { type APIRequestContext, expect, type Route, test } from '@playwright/test';
 import {
   changeCursorErrorSchema,
@@ -16,9 +15,17 @@ import {
   mcpTokensResponseSchema,
 } from '../packages/shared/src/mcpTokens';
 import { STARTER_STATUSES } from '../packages/shared/src/statuses';
-import { APP_LOAD_TIMEOUT, createAccount, shapeRows, signUp } from './helpers';
+import {
+  APP_LOAD_TIMEOUT,
+  connectMcp,
+  createAccount,
+  mcpEndpoint as endpoint,
+  mcpFetch,
+  retryMcpRateLimit,
+  shapeRows,
+  signUp,
+} from './helpers';
 
-const endpoint = () => new URL('/api/mcp', test.info().project.use.baseURL);
 type Account = Awaited<ReturnType<typeof createAccount>>;
 
 async function makeToken(request: APIRequestContext, account: Account, workspaceId?: string) {
@@ -58,23 +65,8 @@ async function makeProject(request: APIRequestContext, account: Account, workspa
   return project;
 }
 
-async function connect(token: string) {
-  const client = new Client({ name: 'Throw test agent', version: '1.0.0' });
-  await client.connect(
-    new StreamableHTTPClientTransport(endpoint(), {
-      requestInit: { headers: { Authorization: `Bearer ${token}` } },
-      // All test accounts share the runner's IP. The server rejects a 429 before dispatch.
-      fetch: async (input, init) => {
-        const response = await fetch(input, init);
-        const seconds = Number(response.headers.get('Retry-After'));
-        if (response.status !== 429 || !(seconds > 0 && seconds <= 60)) return response;
-        await response.body?.cancel();
-        await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
-        return fetch(input, init);
-      },
-    }),
-  );
-  return client;
+function connect(token: string) {
+  return connectMcp(token, 'Throw test agent');
 }
 
 async function call<T extends McpToolName>(
@@ -95,41 +87,42 @@ test('MCP authenticates only its own tokens and revocation applies to an initial
   const headers = { Authorization: `Bearer ${item.token}` };
 
   for (const credentials of [{}, account.headers, { Authorization: 'Bearer invalid' }]) {
-    const response = await fetch(endpoint(), { method: 'POST', headers: credentials });
+    const response = await mcpFetch(endpoint(), { method: 'POST', headers: credentials });
     expect(response.status).toBe(401);
     expect(response.headers.get('www-authenticate')).toContain('Bearer');
   }
   expect(
     (
-      await fetch(endpoint(), {
+      await mcpFetch(endpoint(), {
         method: 'POST',
         headers: { ...headers, Origin: 'https://example.com' },
       })
     ).status,
   ).toBe(403);
-  const preflight = await fetch(endpoint(), {
+  const preflight = await mcpFetch(endpoint(), {
     method: 'OPTIONS',
     headers: { Origin: 'https://example.com', 'Access-Control-Request-Method': 'POST' },
   });
   expect(preflight.headers.get('access-control-allow-origin')).toBeNull();
-  const unsupportedMethod = await fetch(endpoint(), { method: 'GET', headers });
+  const unsupportedMethod = await mcpFetch(endpoint(), { method: 'GET', headers });
   expect(unsupportedMethod.status).toBe(405);
   expect(unsupportedMethod.headers.get('allow')).toBe('POST');
   const payload = new Uint8Array(1024 * 1024 + 1);
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      controller.enqueue(payload);
-      controller.close();
-    },
-  });
-  const chunked: RequestInit & { duplex: 'half' } = {
-    method: 'POST',
-    headers: { ...headers, 'Content-Type': 'application/json' },
-    body: stream,
-    duplex: 'half',
-  };
-  expect((await fetch(endpoint(), { ...chunked, body: payload })).status).toBe(413);
-  expect((await fetch(endpoint(), chunked)).status).toBe(413);
+  const post = { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' } };
+  expect((await mcpFetch(endpoint(), { ...post, body: payload })).status).toBe(413);
+  // A stream is spent once sent, so each attempt streams a new one.
+  const chunked = () =>
+    fetch(endpoint(), {
+      ...post,
+      body: new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(payload);
+          controller.close();
+        },
+      }),
+      duplex: 'half',
+    } as RequestInit & { duplex: 'half' });
+  expect((await retryMcpRateLimit(chunked)).status).toBe(413);
 
   expect(
     (
