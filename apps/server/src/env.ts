@@ -71,6 +71,19 @@ const envSchema = z.object({
     .default('')
     .transform(list)
     .refine((entries) => entries.every(isProxyRange), 'Use IP addresses or CIDR ranges'),
+  /**
+   * Whether the server fetches the pages linked from tasks for their previews (ADR 0020).
+   * Off, links show as their address.
+   */
+  LINK_PREVIEWS: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((value) => value === 'true'),
+  /** Lets link previews fetch from this machine's loopback. For automated tests only. */
+  LINK_PREVIEW_ALLOW_LOOPBACK: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
   /** Lets webhooks reach plain-HTTP loopback receivers. For automated tests only. */
   WEBHOOK_ALLOW_LOOPBACK_HTTP: z
     .enum(['true', 'false'])
@@ -82,6 +95,10 @@ export const env = envSchema
   .refine(
     (parsed) => !(parsed.NODE_ENV === 'production' && parsed.WEBHOOK_ALLOW_LOOPBACK_HTTP),
     'WEBHOOK_ALLOW_LOOPBACK_HTTP is for tests and cannot be set in production',
+  )
+  .refine(
+    (parsed) => !(parsed.NODE_ENV === 'production' && parsed.LINK_PREVIEW_ALLOW_LOOPBACK),
+    'LINK_PREVIEW_ALLOW_LOOPBACK is for tests and cannot be set in production',
   )
   .parse(process.env);
 

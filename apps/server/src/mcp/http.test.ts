@@ -54,6 +54,9 @@ test('limits a token across IPs without limiting other tokens on the same IP', a
     workspaceId: 'workspace',
     viaTokenName: 'Agent',
     viaAgentId: 'agent',
+    agentName: 'Agent',
+    access: 'full' as const,
+    projectIds: null,
   }));
   const request = testClient();
   for (let count = 0; count < 120; count++)

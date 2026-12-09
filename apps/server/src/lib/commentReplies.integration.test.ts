@@ -113,6 +113,9 @@ describe.skipIf(!testPostgres)(
       viaTokenName: name,
       tokenId: tokens.get(name)!,
       viaAgentId: agentIds.get(name)!,
+      agentName: 'Agent',
+      access: 'full' as const,
+      projectIds: null,
     });
     async function connect(name: string) {
       const made = await ok(await request('mcp-tokens', 'POST', { name, workspaceId }), 201);

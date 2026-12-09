@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { Agent, Workspace } from '@throw/shared';
+import type { Agent, Project, Workspace } from '@throw/shared';
 import { beforeEach, expect, test, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({
@@ -11,11 +11,14 @@ const api = vi.hoisted(() => ({
   moveAgentConnection: vi.fn(),
 }));
 const refreshMentionables = vi.hoisted(() => vi.fn());
+const support = vi.hoisted(() => ({ agentAccess: true, ensureAgentAccess: vi.fn() }));
 vi.mock('@/lib/media', () => ({ useDesktop: () => true }));
 vi.mock('@/lib/mentionables', () => ({ refreshMentionables }));
 vi.mock('@/lib/haptics', () => ({ haptics: { selection: vi.fn() } }));
 vi.mock('@/lib/compatibility', () => ({
   useInstructionsSupport: () => true,
+  useAgentAccessSupport: () => support.agentAccess,
+  ensureAgentAccessSupport: support.ensureAgentAccess,
   CompatibilityError: class extends Error {
     constructor(readonly issue: string) {
       super();
@@ -48,6 +51,18 @@ const workspace = {
   id: '0199a0a0-0000-7000-8000-000000000001',
   name: 'Studio',
 } as Workspace;
+const project = (id: string, name: string, key: string) =>
+  ({
+    id: `0199a0a0-0000-7000-8000-0000000000${id}`,
+    workspaceId: workspace.id,
+    name,
+    key,
+    color: 'teal',
+    icon: null,
+  }) as Project;
+const site = project('b1', 'Site', 'SITE');
+const docs = project('b2', 'Docs', 'DOC');
+const projects = [site, docs];
 const agent = (id: string, name: string, extra: Partial<Agent> = {}): Agent => ({
   id: `0199a0a0-0000-7000-8000-0000000000${id}`,
   workspaceId: workspace.id,
@@ -57,6 +72,8 @@ const agent = (id: string, name: string, extra: Partial<Agent> = {}): Agent => (
   icon: null,
   instructions: null,
   paused: false,
+  access: 'full',
+  projectIds: null,
   createdAt: '2026-12-01T12:00:00.000Z',
   connections: [],
   ...extra,
@@ -88,6 +105,8 @@ const spare = agent('a2', 'Spare');
 beforeEach(() => {
   for (const call of Object.values(api)) call.mockReset();
   refreshMentionables.mockReset();
+  support.agentAccess = true;
+  support.ensureAgentAccess.mockReset().mockResolvedValue(undefined);
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: false,
     media: query,
@@ -100,7 +119,7 @@ beforeEach(() => {
 
 async function show(agents: Agent[] = [reviewer, spare]) {
   api.agents.mockResolvedValue({ agents });
-  render(<AgentSettings workspace={workspace} />);
+  render(<AgentSettings workspace={workspace} projects={projects} />);
   return screen.findByRole('region', { name: agents[0]?.name ?? 'Agents' });
 }
 
@@ -121,14 +140,14 @@ test('lists each agent with its role, look and connections, apart from their nam
 
 test('says so on a server without agents', async () => {
   api.agents.mockRejectedValue(new ApiError(404, 'Not found'));
-  render(<AgentSettings workspace={workspace} />);
+  render(<AgentSettings workspace={workspace} projects={projects} />);
   expect(await screen.findByText('Agents require a newer Throw server')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'New agent' })).toBeNull();
 });
 
 test('says so where the server is too old to be asked', async () => {
   api.agents.mockRejectedValue(new CompatibilityError('server-too-old'));
-  render(<AgentSettings workspace={workspace} />);
+  render(<AgentSettings workspace={workspace} projects={projects} />);
   expect(await screen.findByText('Agents require a newer Throw server')).toBeInTheDocument();
 });
 
@@ -272,4 +291,74 @@ test('deletes an agent with nothing connected', async () => {
   fireEvent.click(within(dialog).getByRole('button', { name: 'Delete agent' }));
   await waitFor(() => expect(api.deleteAgent).toHaveBeenCalledWith(spare.id));
   await waitFor(() => expect(screen.queryByRole('region', { name: 'Spare' })).toBeNull());
+});
+
+test('shows each agent’s access and limits it to a tier and chosen projects', async () => {
+  const card = await show([
+    { ...reviewer, access: 'read_comment', projectIds: [site.id] },
+    { ...spare, access: 'contributor', projectIds: [] },
+  ]);
+  expect(within(card).getByText('Read & comment · Site')).toBeInTheDocument();
+  expect(
+    within(screen.getByRole('region', { name: 'Spare' })).getByText('Contributor · No projects'),
+  ).toBeInTheDocument();
+
+  api.updateAgent.mockResolvedValue({
+    ...reviewer,
+    access: 'contributor',
+    projectIds: [site.id, docs.id],
+  });
+  fireEvent.click(within(card).getByRole('button', { name: 'Change access for Reviewer' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Access for Reviewer' });
+  expect(within(dialog).getByRole('radio', { name: /^Read & comment/ })).toBeChecked();
+  expect(within(dialog).getByRole('radio', { name: /^Selected projects/ })).toBeChecked();
+  fireEvent.click(within(dialog).getByRole('radio', { name: /^Contributor/ }));
+  fireEvent.click(within(dialog).getByRole('checkbox', { name: /Docs/ }));
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+  await waitFor(() =>
+    expect(api.updateAgent).toHaveBeenCalledWith(reviewer.id, {
+      access: 'contributor',
+      projectIds: [site.id, docs.id],
+    }),
+  );
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(within(card).getByText('Contributor · 2 projects')).toBeInTheDocument();
+});
+
+test('gives an agent every project again', async () => {
+  const card = await show([{ ...reviewer, projectIds: [site.id] }, spare]);
+  api.updateAgent.mockResolvedValue({ ...reviewer, projectIds: null });
+  fireEvent.click(within(card).getByRole('button', { name: 'Change access for Reviewer' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Access for Reviewer' });
+  fireEvent.click(within(dialog).getByRole('radio', { name: /^All projects/ }));
+  expect(within(dialog).queryByRole('checkbox')).toBeNull();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+  await waitFor(() =>
+    expect(api.updateAgent).toHaveBeenCalledWith(reviewer.id, {
+      access: 'full',
+      projectIds: null,
+    }),
+  );
+  await waitFor(() => expect(within(card).getByText('Full · All projects')).toBeInTheDocument());
+});
+
+test('offers no access controls on a server without them', async () => {
+  support.agentAccess = false;
+  const card = await show();
+  expect(within(card).queryByText('Access')).toBeNull();
+  expect(within(card).queryByRole('button', { name: 'Change access for Reviewer' })).toBeNull();
+});
+
+test('asks the server again before saving access, and says when it is too old', async () => {
+  const card = await show();
+  support.ensureAgentAccess.mockRejectedValue(new CompatibilityError('server-too-old'));
+  fireEvent.click(within(card).getByRole('button', { name: 'Change access for Reviewer' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Access for Reviewer' });
+  fireEvent.click(within(dialog).getByRole('radio', { name: /^Contributor/ }));
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+    'Access needs a newer Throw server.',
+  );
+  expect(support.ensureAgentAccess).toHaveBeenCalledWith(true);
+  expect(api.updateAgent).not.toHaveBeenCalled();
 });

@@ -1,11 +1,13 @@
 import type {
   ActivityChange,
   ActivityKind,
+  AgentAccess,
   Color,
   CommentBody,
   Description,
   GithubAuthMode,
   GithubDeliveryStatus,
+  LinkPreviewStatus,
   Priority,
   PriorityNames,
   ProjectIconContentType,
@@ -43,6 +45,7 @@ import type { WebhookFold } from '../webhooks/fold';
 
 const createdAt = () => timestamp({ withTimezone: true }).notNull().defaultNow();
 const xid8 = customType<{ data: string }>({ dataType: () => 'xid8' });
+const bytea = customType<{ data: Buffer }>({ dataType: () => 'bytea' });
 const writingTxid = () => xid8().notNull().default(sql`pg_current_xact_id()`);
 // Preserve the order of older events when migration or restore gives them a shared xid.
 const feedOrder = () => bigint({ mode: 'bigint' }).notNull().default(sql`0`);
@@ -176,9 +179,37 @@ export const agents = pgTable(
     instructions: text(),
     /** Refuses its clients' requests until resumed, keeping their tokens. */
     paused: boolean().notNull().default(false),
+    /** What its clients may do over MCP (THR-215). Agents from before tiers keep full access. */
+    access: text().$type<AgentAccess>().notNull().default('full'),
+    /** `all` reaches every project in the workspace; `selected` only `agent_project_scopes`. */
+    projectScope: text().$type<'all' | 'selected'>().notNull().default('all'),
     createdAt: createdAt(),
   },
-  (table) => [uniqueIndex().on(table.workspaceId, table.userId, table.name)],
+  (table) => [
+    uniqueIndex().on(table.workspaceId, table.userId, table.name),
+    check('agents_access_check', sql`${table.access} IN ('read_comment', 'contributor', 'full')`),
+    check('agents_project_scope_check', sql`${table.projectScope} IN ('all', 'selected')`),
+  ],
+);
+
+/**
+ * The projects an agent with a `selected` scope reaches. A project purged for good leaves its
+ * agents' allowlists with it; one in the trash stays on them, for when it is restored.
+ */
+export const agentProjectScopes = pgTable(
+  'agent_project_scopes',
+  {
+    agentId: uuid()
+      .notNull()
+      .references(() => agents.id, { onDelete: 'cascade' }),
+    projectId: uuid()
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.agentId, table.projectId] }),
+    index().on(table.projectId),
+  ],
 );
 
 /** Workspace-scoped credentials used only by the external MCP endpoint. */
@@ -966,6 +997,52 @@ export const githubTagPushes = pgTable(
   },
   (t) => [primaryKey({ columns: [t.projectId, t.repo, t.tagName] })],
 );
+
+/**
+ * What the server found at a web link in a workspace's task descriptions and comments (ADR
+ * 0020), one row per workspace and normalized URL. Writes that add a link add a `pending` row
+ * in their own transaction; the link preview worker (src/linkPreviews) fetches the page and
+ * fills the row, which Electric streams to the workspace's devices.
+ */
+export const linkPreviews = pgTable(
+  'link_previews',
+  {
+    workspaceId: uuid()
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    url: text().notNull(),
+    status: text().$type<LinkPreviewStatus>().notNull().default('pending'),
+    title: text(),
+    description: text(),
+    siteName: text(),
+    imageHash: text(),
+    imageWidth: integer(),
+    imageHeight: integer(),
+    iconHash: text(),
+    /** The site's color as an OKLCH hue, or null when it has no clear one. */
+    hue: integer(),
+    fetchedAt: timestamp({ withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.url] }),
+    // The worker finds what is left to fetch.
+    index().on(t.url).where(sql`${t.status} = 'pending'`),
+    check('link_previews_status', sql`${t.status} IN ('pending', 'ready', 'failed')`),
+  ],
+);
+
+/**
+ * Thumbnails (WebP) and site icons (PNG), resized on the server and named by the SHA-256 of
+ * their bytes. They are copies of public web content shared by every workspace that links to
+ * them, and are served without auth so plain `<img>` tags load them (ADR 0020).
+ */
+export const linkPreviewAssets = pgTable('link_preview_assets', {
+  hash: text().primaryKey(),
+  contentType: text().notNull(),
+  data: bytea().notNull(),
+  createdAt: createdAt(),
+});
 
 /** Personal schedules. Leaving the workspace also removes the user's synced rows. */
 export const reminders = pgTable(

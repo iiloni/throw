@@ -61,7 +61,7 @@ On a phone the same boundary hands the shell's drawer the open task's dock and p
 (`TaskDetails/TaskControls.tsx`); the desktop pane docks them below the task's card, as
 Catch's split view does (`TaskDrawer`). A desktop pane at least 620 px wide moves the task's
 tags and subtasks to a side column beside the card while it has any (ADR 0012,
-`TaskDetails/TaskColumn.tsx`); later extras such as link previews join it there.
+`TaskDetails/TaskColumn.tsx`); its web link previews join it there.
 Beside Back, Catch's expand button (and `F`) grows the desktop pane over the whole board, which
 stays mounted, inert and laid out for the split beneath (`BoardUnderPane`, `OpenTaskPaneFrame`),
 so collapsing never re-lays it out or starts a `LayoutMorph`. A pane 1200 px wide or more (an
@@ -152,6 +152,15 @@ A task's linked pull requests and issues show in its Links tab or side column
 (`components/TaskGithubLinks`). Link to GitHub (`GithubLinkPicker.tsx` there) is its own picker,
 apart from the relation picker: it links a pasted address or `#123` while the project is connected
 (`lib/githubLinks.ts`) and binds the project's releases (`lib/releaseBindings.ts`), online only.
+The web links in a task's description and comments preview after its GitHub links (ADR 0020):
+`taskLinks` in `@throw/shared` (`links.ts`) reads them, `lib/linkPreviews.ts` pairs them with the
+synced `link-previews` rows (a background collection) and leaves out pull requests and issues the
+task already links, and `components/LinkPreviewCard` draws them on the site's hue
+(`[data-link-tint]`). The server's `linkPreviews` worker fills rows that task and comment writes
+queue (`trackLinks`), or that an open description's draft requests as it is typed
+(`useRequestMissingPreviews`, `POST /api/link-previews`), fetching through the webhooks' address policy, and serves the resized
+images from `/api/link-previews/assets/:hash` without a session. `LINK_PREVIEWS=false` stops
+fetching; sharp is the image's one native dependency (see the Dockerfile's deploy).
 Board cards show a pull request mark from `TaskPullRequestsContext` (`Board/githubLinks.ts`),
 previewed on hover with a mouse.
 Board cards count their comments from `TaskCommentsContext` (`Board/comments.ts`), filled in
@@ -189,6 +198,11 @@ name, role, look and role instructions, pauses it (its tokens get a 403 from
 `viaAgentId`, which badges (`AgentAvatar`, `useAgent` in `lib/mentionables.ts`), reply quotes
 and MCP's `agent` / `byYou` follow; `initialize` adds the agent's identity and role
 instructions after the workspace's (`composeInstructions` in `mcp/instructions.ts`).
+Each agent also has an access tier (`read_comment`, `contributor`, `full`) and a project scope
+(all, or `agent_project_scopes`) (THR-215), set from its Access row in Settings → Agents behind
+the `agentAccess` capability and carried on the MCP actor (`AgentGrant`). `mcp/grant.ts` maps
+every tool to its tier (`TOOL_ACCESS`, checked in `server.ts`) and narrows reads and writes to
+its projects (`inScope`, `reaches`), down to `list_changes`; `initialize` states the limits.
 Tags have their data layer and reusable controls in `components/Tag*`, with a real-data `/prototype/tags` workshop in
 development only. The board color helper is `taskTagColor` in `@throw/shared`. The task
 pane picks and lists tags, and its unified Tags panel (Primary / Secondary tabs) makes new

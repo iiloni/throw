@@ -36,11 +36,13 @@ const DAY = 86_400_000;
 // BlockNote documents, shaped as the description editor saves them (text blocks only).
 
 type Inline = { type: 'text'; text: string; styles: Record<string, true> };
+type Link = { type: 'link'; href: string; content: Inline[] };
+type Part = string | Inline | Link;
 type Block = Record<string, unknown>;
 
 const DEFAULT_PROPS = { textColor: 'default', backgroundColor: 'default', textAlignment: 'left' };
 
-function inline(parts: (string | Inline)[]): Inline[] {
+function inline(parts: Part[]): (Inline | Link)[] {
   return parts.map((part) => (typeof part === 'string' ? text(part) : part));
 }
 function text(value: string, styles: Record<string, true> = {}): Inline {
@@ -49,10 +51,15 @@ function text(value: string, styles: Record<string, true> = {}): Inline {
 const bold = (value: string) => text(value, { bold: true });
 const code = (value: string) => text(value, { code: true });
 const italic = (value: string) => text(value, { italic: true });
+const link = (label: string, href: string): Link => ({
+  type: 'link',
+  href,
+  content: [text(label)],
+});
 
 function block(
   type: string,
-  parts: (string | Inline)[],
+  parts: Part[],
   props: Record<string, unknown> = {},
   children: Block[] = [],
 ): Block {
@@ -64,14 +71,27 @@ function block(
     children,
   };
 }
-const p = (...parts: (string | Inline)[]) => block('paragraph', parts);
+const p = (...parts: Part[]) => block('paragraph', parts);
 const h = (level: 1 | 2 | 3, value: string) =>
   block('heading', [value], { level, isToggleable: false });
-const li = (...parts: (string | Inline)[]) => block('bulletListItem', parts);
-const ol = (...parts: (string | Inline)[]) => block('numberedListItem', parts);
-const todo = (checked: boolean, ...parts: (string | Inline)[]) =>
-  block('checkListItem', parts, { checked });
-const quote = (...parts: (string | Inline)[]) => block('quote', parts);
+const li = (...parts: Part[]) => block('bulletListItem', parts);
+const ol = (...parts: Part[]) => block('numberedListItem', parts);
+const todo = (checked: boolean, ...parts: Part[]) => block('checkListItem', parts, { checked });
+const quote = (...parts: Part[]) => block('quote', parts);
+
+// Web links the demo's text previews (ADR 0020). The seed stores their previews itself, so
+// they show without the network; see `DEMO_LINK_PREVIEWS`.
+const LINKS = {
+  shapes: 'https://electric-sql.com/docs/guides/shapes',
+  tanstackDb: 'https://tanstack.com/db/latest',
+  reducedMotion: 'https://developer.mozilla.org/en-US/docs/Web/CSS/@media/prefers-reduced-motion',
+  materialMotion: 'https://m3.material.io/styles/motion/overview',
+  // The draft pull request the demo's GitHub history opens for THR-1, which the task already
+  // links, so its card is left out.
+  offlinePr: 'https://github.com/iiloni/throw/pull/1',
+  // Nothing answers here: the card shows the address alone.
+  parking: 'https://parking.council.invalid/suspensions',
+};
 
 export const DESCRIPTIONS = {
   offline: () => [
@@ -122,6 +142,16 @@ export const DESCRIPTIONS = {
     li('Search tasks by key and title'),
     li('Run common actions, such as ', bold('New task'), ' or ', bold('Open settings')),
   ],
+  motion: () => [
+    p(
+      'Follow the system setting, as ',
+      link('prefers-reduced-motion', LINKS.reducedMotion),
+      ' reports it: cards change places without flying, and pages fade rather than slide.',
+    ),
+    li('Check the board, the task pane and the drawer'),
+    li('Keep the fades short so nothing feels slow'),
+    p('Compare with ', link('Material’s motion guidance', LINKS.materialMotion), '.'),
+  ],
   van: () => [
     p('Book a van for ', bold('Saturday morning'), '. Ask for two movers if the price is right.'),
     h(3, 'Quotes'),
@@ -143,6 +173,16 @@ export const COMMENTS = {
     li('Keep the space so the card does not jump'),
     li('Fade the key in when it arrives'),
   ],
+  offlineReading: (): CommentBody => [
+    p(
+      'Reading for the sync layer: ',
+      link('Electric’s guide to shapes', LINKS.shapes),
+      ' and the ',
+      link('TanStack DB docs', LINKS.tanstackDb),
+      '.',
+    ),
+    p(`The draft is up at ${LINKS.offlinePr}.`),
+  ],
   longTitleWrap: (): CommentBody => [p('Three lines feels right on desktop. Phones may want two.')],
   longTitleCheck: (): CommentBody => [
     p('Checked with the drawer open on a 13" laptop: ', bold('no overflow'), '.'),
@@ -155,7 +195,67 @@ export const COMMENTS = {
   vanParking: (): CommentBody => [
     p('Asked the council about a parking suspension. It takes ', bold('ten working days'), '.'),
   ],
+  vanParkingForm: (): CommentBody => [
+    p(`The form is at ${LINKS.parking} if anyone wants to fill it in.`),
+  ],
 } satisfies Record<string, () => CommentBody>;
+
+/** What a demo link's preview shows; `hue` colors the image and icon the seed draws for it. */
+export type DemoLinkPreview =
+  | { url: string; status: 'failed' }
+  | {
+      url: string;
+      status: 'ready';
+      title: string;
+      description: string;
+      siteName: string;
+      hue: number;
+      /** Whether the page has an image, or only an icon. */
+      image: boolean;
+    };
+
+/** Previews for every web link in the demo's text, except the GitHub items its tasks link. */
+export const DEMO_LINK_PREVIEWS: DemoLinkPreview[] = [
+  {
+    url: LINKS.shapes,
+    status: 'ready',
+    title: 'Shapes',
+    description:
+      'Shapes are the core primitive for controlling sync: a subset of a Postgres table that syncs to the client.',
+    siteName: 'ElectricSQL',
+    hue: 165,
+    image: true,
+  },
+  {
+    url: LINKS.tanstackDb,
+    status: 'ready',
+    title: 'TanStack DB',
+    description: 'A reactive client store for building fast, sync-driven apps.',
+    siteName: 'TanStack',
+    hue: 28,
+    image: true,
+  },
+  {
+    url: LINKS.reducedMotion,
+    status: 'ready',
+    title: 'prefers-reduced-motion - CSS | MDN',
+    description:
+      'The prefers-reduced-motion CSS media feature is used to detect if a user has enabled a setting on their device to minimize the amount of non-essential motion.',
+    siteName: 'MDN Web Docs',
+    hue: 215,
+    image: true,
+  },
+  {
+    url: LINKS.materialMotion,
+    status: 'ready',
+    title: 'Motion – Material Design 3',
+    description: 'Motion makes a UI expressive and easy to use.',
+    siteName: 'Material Design',
+    hue: 275,
+    image: false,
+  },
+  { url: LINKS.parking, status: 'failed' },
+];
 
 // ---------------------------------------------------------------------------------------------
 // Projects and tags.
@@ -673,6 +773,9 @@ export const THROW_TASKS: TaskSpec[] = [
       ...(LISTED_REFS[title] ? { ref: LISTED_REFS[title] } : {}),
       ...(title === 'Status filters in the backlog' ? { description: DESCRIPTIONS.filters } : {}),
       ...(title === 'Write the self-hosting guide' ? { description: DESCRIPTIONS.guide } : {}),
+      ...(title === 'Try the board with reduced motion'
+        ? { description: DESCRIPTIONS.motion }
+        : {}),
     }),
   ),
   {
@@ -758,6 +861,7 @@ export const THROW_COMMENTS: CommentSpec[] = [
   { task: OFFLINE, daysAgo: 10.5, body: COMMENTS.offlinePlan },
   { task: OFFLINE, daysAgo: 8.2, body: COMMENTS.offlineQuestion },
   { task: OFFLINE, daysAgo: 7.9, body: COMMENTS.offlineAnswer },
+  { task: OFFLINE, daysAgo: 5.5, body: COMMENTS.offlineReading },
   { task: LONG, daysAgo: 7.5, body: COMMENTS.longTitleWrap },
   { task: LONG, daysAgo: 1.3, body: COMMENTS.longTitleCheck },
   { task: GUIDE, daysAgo: 5, body: COMMENTS.guideDraft },
@@ -827,6 +931,7 @@ export const HOUSE_TASKS: TaskSpec[] = [
 export const HOUSE_COMMENTS: CommentSpec[] = [
   { task: VAN, daysAgo: 3.6, body: COMMENTS.vanQuote },
   { task: VAN, daysAgo: 0.8, body: COMMENTS.vanParking },
+  { task: VAN, daysAgo: 0.6, body: COMMENTS.vanParkingForm },
 ];
 
 /** Older tasks first, so numbers follow creation. */

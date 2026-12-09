@@ -2,6 +2,9 @@ import {
   activityEntrySchema,
   commentSchema,
   createTagSchema,
+  extractLinks,
+  linkPreviewSchema,
+  normalizeUrl,
   relationRole,
   STARTER_STATUSES,
   TAG_ICONS,
@@ -17,6 +20,7 @@ import {
   buildProjectFixtures,
   buildRelationFixtures,
   buildTags,
+  DEMO_LINK_PREVIEWS,
   DEMO_PROJECTS,
   DEMO_RELATIONS,
   HOUSE_COMMENTS,
@@ -207,4 +211,41 @@ it('links tasks within and across the demo projects as the server records it', (
     .filter((row) => relationRole(row, release.id)?.role === 'blocked_by')
     .map((row) => row.sourceTaskId);
   expect(blockers).toHaveLength(4);
+});
+
+it('previews every web link in the demo text, except the pull request its task links', () => {
+  const documents = projects.flatMap((project) => {
+    const { fixtures } = build(project);
+    return [
+      ...fixtures.tasks.map((task) => task.description),
+      ...fixtures.comments.map((comment) => comment.body),
+    ];
+  });
+  const linked = new Set(documents.flatMap((document) => extractLinks(document).map((l) => l.url)));
+  const previewed = new Set(DEMO_LINK_PREVIEWS.map((preview) => preview.url));
+  expect([...linked].filter((url) => !previewed.has(url))).toEqual([
+    'https://github.com/iiloni/throw/pull/1',
+  ]);
+  expect([...previewed].filter((url) => !linked.has(url))).toEqual([]);
+  for (const preview of DEMO_LINK_PREVIEWS) {
+    expect(normalizeUrl(preview.url)).toBe(preview.url);
+    const { image: _image, hue, ...fields } = { image: false, hue: null, ...preview };
+    const row = {
+      title: null,
+      description: null,
+      siteName: null,
+      ...fields,
+      workspaceId,
+      imageHash: null,
+      imageWidth: null,
+      imageHeight: null,
+      iconHash: null,
+      hue,
+      fetchedAt: now.toISOString(),
+    };
+    expect(linkPreviewSchema.strict().safeParse(row).error).toBeUndefined();
+  }
+  expect(new Set(DEMO_LINK_PREVIEWS.map((preview) => preview.status))).toEqual(
+    new Set(['ready', 'failed']),
+  );
 });

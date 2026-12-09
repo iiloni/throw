@@ -38,18 +38,27 @@ test.describe('subtask underlay in the backlog masonry', () => {
         const list = underlay.querySelector<HTMLElement>('[data-subtask-list]')!;
         const firstRow = list.querySelector<HTMLElement>('li')!;
         const frames: Frame[] = [];
+        const at = () => {
+          const cards: Record<string, Box> = {};
+          for (const slot of slots) if (slot !== own) cards[title(slot)] = rect(slot);
+          return { cards, key: JSON.stringify([rect(underlay), cards]) };
+        };
+        const before = at().key;
         underlay.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click();
+        // Still frames count only once the grid has moved: the spring starts after a paint or
+        // two, which a busy machine can stretch past a still spell, and stopping then would
+        // record none of it.
+        let moved = false;
         let still = 0;
-        let last = '';
+        let last = before;
         const start = performance.now();
-        while (still < 8 && performance.now() - start < 3000) {
+        while (still < 8 && performance.now() - start < 10_000) {
           // Read once the frame is drawn, after Motion has written its values for it.
           await new Promise(requestAnimationFrame);
           await new Promise((resolve) => setTimeout(resolve));
           const listBox = list.getBoundingClientRect();
           const row = firstRow.getBoundingClientRect();
-          const cards: Record<string, Box> = {};
-          for (const slot of slots) if (slot !== own) cards[title(slot)] = rect(slot);
+          const { cards, key } = at();
           const frame = {
             underlay: rect(underlay),
             list: listBox.height,
@@ -60,8 +69,8 @@ test.describe('subtask underlay in the backlog masonry', () => {
               Number(getComputedStyle(list).opacity) === 1,
             cards,
           };
-          const key = JSON.stringify([frame.underlay, cards]);
-          still = key === last ? still + 1 : 0;
+          moved ||= key !== before;
+          still = moved && key === last ? still + 1 : 0;
           last = key;
           frames.push(frame);
         }
@@ -71,11 +80,17 @@ test.describe('subtask underlay in the backlog masonry', () => {
     );
   }
 
-  /** The list is caught on its way, and its first row is drawn while it has room for it. */
+  /**
+   * The list is caught on its way, and its first row is drawn while it has room for it. Any
+   * height short of either end counts: a long frame on a busy machine can carry the spring past
+   * most of its way, but a list that jumps is never drawn in between.
+   */
   function expectUnfolds(frames: Frame[], opening: boolean) {
     const report = JSON.stringify(frames.map((frame) => [frame.list, frame.rowShown]));
+    const full = Math.max(...frames.map((frame) => frame.list));
+    expect(full, report).toBeGreaterThan(100);
     expect(
-      frames.some((frame) => frame.list > 20 && frame.list < 150),
+      frames.some((frame) => frame.list > 2 && frame.list < full - 2),
       report,
     ).toBe(true);
     expect(

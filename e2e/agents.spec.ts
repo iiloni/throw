@@ -237,3 +237,98 @@ test('a token created in Settings acts as the agent chosen for it', async ({ pag
   await expect(reviewer.getByText('T3 Code laptop')).toBeVisible();
   await expect(reviewer.getByText('CI runner 2')).toBeVisible();
 });
+
+test('limits an agent to a tier and chosen projects, which its client follows (THR-215)', async ({
+  page,
+}) => {
+  const f = await fixture(page);
+  const docsId = randomUUID();
+  const docsTask = randomUUID();
+  for (const [path, data] of [
+    [
+      '/api/projects',
+      {
+        id: docsId,
+        workspaceId: f.workspaceId,
+        name: 'Docs',
+        key: 'DOC',
+        color: 'violet',
+        icon: null,
+        position: 'a1',
+        statuses: STARTER_STATUSES.map((status) => ({
+          ...status,
+          id: randomUUID(),
+          position: 'a0',
+          isDefault: true,
+        })),
+      },
+    ],
+    [
+      '/api/tasks',
+      {
+        id: docsTask,
+        projectId: docsId,
+        title: 'Write the guide',
+        parentId: null,
+        position: 'a0',
+        description: null,
+        descriptionVersion: null,
+      },
+    ],
+  ] as const) {
+    const response = await page.request.post(path, { headers: f.headers, data });
+    expect(response.status(), await response.text()).toBe(201);
+  }
+
+  await openAgents(page, f.workspaceId);
+  const reviewer = page.getByRole('region', { name: 'Reviewer' });
+  await expect(reviewer.getByText('Full · All projects')).toBeVisible();
+  await reviewer.getByRole('button', { name: 'Change access for Reviewer' }).click();
+  const access = page.getByRole('dialog', { name: 'Access for Reviewer' });
+  await access.getByRole('radio', { name: /^Read & comment/ }).check();
+  await access.getByRole('radio', { name: /^Selected projects/ }).check();
+  await access.getByRole('checkbox', { name: /Specs/ }).check();
+  await expect(access.getByRole('checkbox', { name: /Docs/ })).not.toBeChecked();
+  await access.getByRole('button', { name: 'Save' }).click();
+  await expect(access).toBeHidden();
+  await expect(reviewer.getByText('Read & comment · Specs')).toBeVisible();
+
+  // Its client sees only Specs, may comment there, and is told why anything else is refused.
+  const limited = await connect(f.token);
+  expect(limited.getInstructions()).toContain(
+    'Access for the agent “Reviewer”: Read & comment, in only these projects: AGT (Specs)',
+  );
+  const projects = mcpTools.list_projects.output.parse(
+    (await limited.callTool({ name: 'list_projects', arguments: {} })).structuredContent,
+  );
+  expect(projects.items.map(({ key }) => key)).toEqual(['AGT']);
+  expect(
+    (await limited.callTool({ name: 'add_comment', arguments: { task: 'AGT-1', body: 'Read.' } }))
+      .isError,
+  ).not.toBe(true);
+  const hidden = await limited.callTool({ name: 'get_task', arguments: { task: docsTask } });
+  expect(hidden.isError).toBe(true);
+  expect(JSON.stringify(hidden.content)).toContain('not found in the projects');
+  const refused = await limited.callTool({
+    name: 'create_task',
+    arguments: { projectId: f.projectId, title: 'Not mine to make' },
+  });
+  expect(refused.isError).toBe(true);
+  expect(JSON.stringify(refused.content)).toContain('needs Contributor access');
+  await limited.close();
+
+  // Given every project and full access again, the same token can do both.
+  await reviewer.getByRole('button', { name: 'Change access for Reviewer' }).click();
+  await access.getByRole('radio', { name: /^Full/ }).check();
+  await access.getByRole('radio', { name: /^All projects/ }).check();
+  await access.getByRole('button', { name: 'Save' }).click();
+  await expect(access).toBeHidden();
+  await expect(reviewer.getByText('Full · All projects')).toBeVisible();
+  const full = await connect(f.token);
+  const made = await full.callTool({
+    name: 'create_task',
+    arguments: { projectId: docsId, title: 'Now mine to make' },
+  });
+  expect(made.isError).not.toBe(true);
+  await full.close();
+});

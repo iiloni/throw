@@ -11,6 +11,7 @@ import {
   COLUMN_GAP,
   COLUMN_MIN,
   COLUMN_WIDTH,
+  columnChangeLoaded,
   columnFits,
   columnOpacity,
   columnProgress,
@@ -113,4 +114,26 @@ it('caps a settled workspace at the card’s measure and what stands beside it, 
     expect(cap as number).toBeLessThanOrEqual(last);
     last = cap as number;
   }
+});
+
+it('springs a change only a loaded source made', () => {
+  const loaded = (has: boolean) => ({ has, loading: false });
+  const loading = (has: boolean) => ({ has, loading: true });
+  // A tag picked while GitHub's links still load.
+  expect(columnChangeLoaded([loaded(false), loading(false)], [loaded(true), loading(false)])).toBe(
+    true,
+  );
+  // Nothing changed.
+  expect(columnChangeLoaded([loading(false)], [loading(false)])).toBe(true);
+  // Rows arriving while a source loads, and the ones it has as it finishes.
+  expect(columnChangeLoaded([loaded(false), loading(false)], [loaded(false), loading(true)])).toBe(
+    false,
+  );
+  expect(columnChangeLoaded([loaded(false), loading(false)], [loaded(false), loaded(true)])).toBe(
+    false,
+  );
+  // A source that finishes loading with nothing changed leaves a change elsewhere to spring.
+  expect(columnChangeLoaded([loaded(false), loading(false)], [loaded(true), loaded(false)])).toBe(
+    true,
+  );
 });
