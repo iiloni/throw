@@ -24,6 +24,7 @@ import { CodeLanguagePicker } from './CodeLanguagePicker';
 import { codeBlock, syntaxHighlighting } from './codeBlock';
 import { pasteCode } from './codePaste';
 import { DescriptionMentionMenu } from './DescriptionMentionMenu';
+import { DESCRIPTION_PLACEHOLDER } from './DescriptionPreview';
 import { DescriptionSideMenuController } from './DescriptionSideMenu';
 import { DescriptionSlashMenu } from './DescriptionSlashMenu';
 import { DescriptionTaskMenu } from './DescriptionTaskMenu';
@@ -76,7 +77,7 @@ export function DescriptionEditor({
   initialContent,
   editable = false,
   onChange,
-  placeholder = 'Describe the work…',
+  placeholder = DESCRIPTION_PLACEHOLDER,
   autoFocus = false,
   scrollClearance = 0,
   sideMenu = true,

@@ -129,3 +129,89 @@ it('draws mentions as the editor does, marking the one addressed to the reader',
   expect(mentions[1]).toHaveAttribute('data-self');
   expect(container).toHaveTextContent('@Throw Orchestrator, ask @Itai or @Nobody');
 });
+
+const line = (text: string) => ({ type: 'paragraph', content: text });
+
+it('leaves an editable description the trailing room BlockNote adds below it', () => {
+  const trailing = (document: Record<string, unknown>[], editable: boolean) =>
+    render(<DescriptionPreview document={document} editable={editable} />).container.querySelector(
+      '.description-trailing-block',
+    );
+  expect(trailing([line('Text')], true)).not.toBeNull();
+  expect(trailing([{ type: 'divider' }], true)).not.toBeNull();
+  // A posted comment is not editable, and an empty last line is already room to type in.
+  expect(trailing([line('Text')], false)).toBeNull();
+  expect(trailing([line('Text'), { type: 'paragraph', content: [] }], true)).toBeNull();
+  expect(trailing([], true)).toBeNull();
+});
+
+it('opens an empty editable description on the editor’s empty line and placeholder', () => {
+  const { container, rerender } = render(
+    <DescriptionPreview document={null} editable placeholder="Write a comment…" />,
+  );
+  expect(container.querySelectorAll('.description-preview-block')).toHaveLength(1);
+  expect(container.querySelector('.description-placeholder')).toHaveTextContent('Write a comment…');
+  rerender(<DescriptionPreview document={[{ type: 'paragraph', content: '' }]} />);
+  expect(container.querySelector('.description-placeholder')).toBeNull();
+  expect(container.querySelector('.description-preview-block br')).not.toBeNull();
+});
+
+it('numbers each run of list items and bullets nested items as BlockNote does', () => {
+  const item = (type: string, text: string, extra = {}) => ({ type, content: text, ...extra });
+  const { container } = render(
+    <DescriptionPreview
+      document={[
+        item('numberedListItem', 'One'),
+        item('numberedListItem', 'Two'),
+        line('Between'),
+        item('numberedListItem', 'Five', { props: { start: 5 } }),
+        item('numberedListItem', 'Six'),
+        item('bulletListItem', 'Top', {
+          children: [
+            item('bulletListItem', 'Under', { children: [item('bulletListItem', 'Deep')] }),
+          ],
+        }),
+      ]}
+    />,
+  );
+  expect(
+    [...container.querySelectorAll('.description-list-marker')].map((marker) => marker.textContent),
+  ).toEqual(['1.', '2.', '5.', '6.', '•', '◦', '▪︎']);
+});
+
+it('draws a table as BlockNote does, keeping set column widths and spans', () => {
+  const { container } = render(
+    <DescriptionPreview
+      document={[
+        {
+          type: 'table',
+          content: {
+            type: 'tableContent',
+            columnWidths: [80, null, null],
+            headerRows: 1,
+            rows: [
+              { cells: [[{ type: 'text', text: 'A' }], 'B', 'C'] },
+              {
+                cells: ['Left', { type: 'tableCell', props: { colspan: 2 }, content: 'Spanning' }],
+              },
+            ],
+          },
+        },
+      ]}
+    />,
+  );
+  const table = container.querySelector('table')!;
+  expect(table.style.minWidth).toBe('320px');
+  expect([...table.querySelectorAll('col')].map((col) => col.style.width)).toEqual([
+    '80px',
+    '',
+    '',
+  ]);
+  expect(table.querySelectorAll('th')).toHaveLength(3);
+  const cells = [...table.querySelectorAll('td')];
+  expect(cells.map((cell) => cell.textContent)).toEqual(['Left', 'Spanning']);
+  // Only a cell in a column of no set width, spanning one column, keeps the 120 px minimum.
+  expect(cells.map((cell) => cell.hasAttribute('data-colwidth'))).toEqual([true, true]);
+  expect(cells[1]).toHaveAttribute('colspan', '2');
+  expect(table.querySelectorAll('th:not([data-colwidth])')).toHaveLength(2);
+});

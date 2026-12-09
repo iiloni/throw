@@ -21,7 +21,13 @@ export function LazyDescriptionEditor({
   mentionsIn?: string;
 }) {
   const ready = useContext(TaskEditorReadyContext);
-  const preview = <DescriptionPreview document={props.initialContent} />;
+  const preview = (
+    <DescriptionPreview
+      document={props.initialContent}
+      editable={props.editable}
+      placeholder={props.placeholder}
+    />
+  );
   const editor = !ready ? (
     preview
   ) : (
