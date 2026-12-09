@@ -102,7 +102,12 @@ and `lib/reminders.ts` sets, snoozes and clears them through the outbox. The tas
 per browser (`lib/push.ts`, which also unsubscribes on sign-out) and syncs the snooze length and
 quick times (`lib/snooze.ts`, `lib/reminderSettings.ts`, which reports the device's zone). Settings →
 General picks the clock (`lib/clock.ts`). `sw.ts` shows pushes and opens the task on a click
-(`lib/notifications.ts`, `lib/reminderNotifications.ts`). Native Android alarms are a later slice.
+(`lib/notifications.ts`, `lib/reminderNotifications.ts`). On Android (THR-223), `lib/nativeReminders.ts` hands
+`ReminderAlarms` sixteen wall times per reminder after local hydration. `ReminderReceiver` rings
+offline, reschedules after boot and handles Snooze and Done (dismiss this occurrence).
+`ReminderRefreshService` refreshes the active account hourly. The outbox or the job's
+`PUT /api/reminders/:taskId/snooze` settles a pending snooze. Account changes clear native
+alarms and the token.
 
 Outbound webhooks (ADR 0015) are server-only: `apps/server/src/webhooks` queues deliveries
 in the write's transaction, checks receivers against its SSRF policy and sends them from a

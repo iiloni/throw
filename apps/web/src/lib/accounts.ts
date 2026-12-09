@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import {
   type Account,
   accountPath,
@@ -31,8 +32,14 @@ import { isUpdateReloadBlocked, watchUpdateReloadBlocked } from './useUpdateRelo
 
 /** Changes the account this tab shows and loads `path` as it. A full load, so the collections
  * open that account's data. */
-export function switchAccount(userId: string, path = '/') {
-  if (userId === getSignedInUser()?.id || !activateAccount(userId)) return;
+export async function switchAccount(userId: string, path = '/') {
+  const previous = getSignedInUser()?.id;
+  if (userId === previous || !getAccounts().some(({ user }) => user.id === userId)) return;
+  if (previous && Capacitor.isNativePlatform()) {
+    const { nativeReminders } = await import('./nativeReminders');
+    await nativeReminders.clear(previous, true);
+  }
+  if (!activateAccount(userId)) return;
   sessionStorage.setItem(SWITCHED_KEY, 'true');
   const target = new URL(accountPath(userId, path), window.location.href);
   // The phone's addresses carry no number, and a change of fragment alone loads nothing.

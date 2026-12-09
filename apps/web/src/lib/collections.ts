@@ -38,6 +38,8 @@ import {
   projectIconSchema,
   projectSchema,
   type Reminder,
+  type ReminderAlarm,
+  reminderAlarm,
   reminderSchema,
   type Status,
   type StoredProjectIcon,
@@ -1187,6 +1189,38 @@ export function useLinkPreviews(workspaceId: string) {
 
 const emptyReminders: Reminder[] = [];
 const noReminders: ReadonlyMap<string, Reminder> = new Map();
+
+/** Publish a hydrated local snapshot, including changes to effective trash or notification titles. */
+export function watchReminderAlarms(listener: (alarms: ReminderAlarm[]) => void) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const changed = () => {
+    if (trackLocalRows && !startupPhases.isReady(['reminders', 'tasks', 'projects'])) return;
+    if (timer !== undefined) return;
+    timer = setTimeout(() => {
+      timer = undefined;
+      listener(
+        [...remindersCollection.values()].flatMap((reminder) => {
+          const task = tasksCollection.get(reminder.taskId);
+          if (!task || task.deletedAt || projectsCollection.get(task.projectId)?.deletedAt !== null)
+            return [];
+          if (task.parentId && tasksCollection.get(task.parentId)?.deletedAt !== null) return [];
+          // A spent reminder can still be snoozed from its outstanding notification.
+          return reminderAlarm(reminder, task.title, true) ?? [];
+        }),
+      );
+    }, 250);
+  };
+  const stopReady = startupPhases.subscribe(changed);
+  const subscriptions = [remindersCollection, tasksCollection, projectsCollection].map(
+    (collection) => collection.subscribeChanges(changed),
+  );
+  changed();
+  return () => {
+    clearTimeout(timer);
+    stopReady();
+    for (const subscription of subscriptions) subscription.unsubscribe();
+  };
+}
 
 /**
  * The user's reminders by task, for board cards. Most tasks have none, and the collection

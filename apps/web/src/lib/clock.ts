@@ -1,11 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { z } from 'zod';
-import {
-  preferenceSnapshot,
-  readPreference,
-  usePersistentState,
-  watchPreferences,
-} from './storage';
+import { readPreference, usePersistentState, watchPreferences, writePreference } from './storage';
 
 export const CLOCK_KEY = 'throw-clock';
 
@@ -13,8 +8,7 @@ const clockPreferenceSchema = z.enum(['automatic', '12h', '24h']);
 export type ClockPreference = z.infer<typeof clockPreferenceSchema>;
 
 /**
- * How this device writes times of day. A page cannot read the system's 12 or 24 hour switch,
- * only what the browser's language defaults to, so the choice is the user's, as in Catch.
+ * Automatic follows Android’s system clock on the phone and the locale’s clock on the web.
  */
 export function useClockPreference() {
   return usePersistentState(CLOCK_KEY, clockPreferenceSchema, 'automatic');
@@ -25,25 +19,37 @@ const storedPreference = () => readPreference(CLOCK_KEY, clockPreferenceSchema, 
 const localeHour12 = () =>
   new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hour12 === true;
 
-const resolve = (preference: ClockPreference) =>
-  preference === 'automatic' ? localeHour12() : preference === '12h';
+const SYSTEM_CLOCK_KEY = 'throw-system-hour12';
+const systemClock = () => readPreference(SYSTEM_CLOCK_KEY, z.boolean().nullable(), null);
+
+export function setSystemHour12(hour12: boolean) {
+  if (systemClock() !== hour12) writePreference(SYSTEM_CLOCK_KEY, hour12);
+}
+
+const effectivePreference = () => {
+  const chosen = storedPreference();
+  const system = systemClock();
+  return chosen === 'automatic' && system !== null ? (system ? '12h' : '24h') : chosen;
+};
 
 /** Whether hours run 1 to 12 with AM and PM, outside React. */
-export const isHour12 = () => resolve(storedPreference());
+export const isHour12 = () => {
+  const preference = effectivePreference();
+  return preference === 'automatic' ? localeHour12() : preference === '12h';
+};
 
 /**
  * Whether hours run 1 to 12 with AM and PM. A component that shows a time calls this so it
  * redraws when the setting changes.
  */
 export function useHour12() {
-  useSyncExternalStore(watchPreferences, () => preferenceSnapshot(CLOCK_KEY));
-  return isHour12();
+  return useSyncExternalStore(watchPreferences, isHour12);
 }
 
 const formats = new Map<string, Intl.DateTimeFormat>();
 
 function format(date: Date, dateStyle?: 'medium') {
-  const preference = storedPreference();
+  const preference = effectivePreference();
   // The zone is part of a formatter, and a device can change zone while the app stays open.
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const key = `${preference}:${dateStyle ?? ''}:${zone}`;

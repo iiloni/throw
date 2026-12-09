@@ -379,9 +379,13 @@ const EXPIRED_KEY = 'throw-expired-user';
  * device, and goes to sign in, so the same account picks them up again (ADR 0002). Signing
  * in returns to the page it was on. The device's other accounts stay signed in.
  */
-export function endExpiredSession() {
+export async function endExpiredSession() {
   const id = getSignedInUser()?.id;
   if (id) localStorage.setItem(sessionKey(EXPIRED_KEY), id);
+  if (Capacitor.isNativePlatform()) {
+    const { nativeReminders } = await import('./nativeReminders');
+    await nativeReminders.clear(id, true);
+  }
   clearAuthToken();
   const { search, hash } = window.location;
   const params = new URLSearchParams({ redirect: currentPath() + search });
@@ -424,7 +428,11 @@ export const authClient = createAuthClient({
         // outbox are still that account's, and must not send with the new one's token.
         const user = userOf(context.data);
         if (user) {
-          return withAccountStorage(user.id, () => {
+          return withAccountStorage(user.id, async () => {
+            if (Capacitor.isNativePlatform() && pageUserId && pageUserId !== user.id) {
+              const { nativeReminders } = await import('./nativeReminders');
+              await nativeReminders.clear(pageUserId, true);
+            }
             localStorage.removeItem(removedKey(user.id));
             saveAccount({ user, token }, true);
             // The load that follows is this tab's, as the account that just signed in.

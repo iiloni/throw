@@ -9,6 +9,8 @@ import { ProjectIconsProvider } from '@/components/ProjectIcon/ProjectIconsProvi
 import { TaskReferencesProvider } from '@/components/TaskReferences/TaskReferences';
 import { arrivedBySwitching, followAccountChanges } from '@/lib/accounts';
 import { getAuthToken, getSignedInUser } from '@/lib/auth';
+import { useRemindersSupport } from '@/lib/compatibility';
+import { watchNativeReminders } from '@/lib/nativeReminders';
 import { watchReminderNotifications, watchReminderSettings } from '@/lib/reminderNotifications';
 import { watchScrollBounce } from '@/lib/scrollBounce';
 import { needsServerUrl } from '@/lib/serverUrl';
@@ -38,6 +40,8 @@ function App() {
   // Reminders (ADR 0021): this browser's push subscription, the device's zone and the user's
   // quick times stay current, and a tapped notification opens its task.
   useEffect(watchReminderSettings, []);
+  const reminders = useRemindersSupport();
+  useEffect(() => watchNativeReminders(reminders), [reminders]);
   const navigate = useNavigate();
   useEffect(
     () =>

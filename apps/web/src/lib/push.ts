@@ -14,12 +14,10 @@ import { createStore } from './store';
 /**
  * Reminder notifications in a browser or an installed web app come by Web Push (ADR 0021):
  * this browser subscribes with its push service and gives the server the subscription, for
- * every account signed in on it (ADR 0016). The Android app rings reminders itself, in a
- * later slice; until then it has no notifications to offer.
+ * every account signed in on it (ADR 0016). The Android app rings reminders itself, with offline alarms.
  *
  * - `needs-install`: iOS only allows push to a web app added to the Home Screen.
- * - `unsupported`: no push in this browser, no service worker (the dev server has none), or
- *   the Android app.
+ * - `unsupported`: no push in this browser, no service worker (the dev server has none).
  * - `blocked`: the user turned notifications down for the site.
  */
 export type PushState = 'needs-install' | 'unsupported' | 'blocked' | 'off' | 'on';
@@ -92,7 +90,12 @@ async function registration() {
 const supported = () =>
   !Capacitor.isNativePlatform() && 'PushManager' in window && 'Notification' in window;
 
+// Keep the browser path and auth bootstrap independent of the Android bridge.
+const android = () => Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+const native = async () => (await import('./nativeReminders')).nativeReminders;
+
 async function detect(): Promise<PushState> {
+  if (android()) return (await native()).state();
   if (Capacitor.isNativePlatform()) return 'unsupported';
   if (isIos() && !isInstalled()) return 'needs-install';
   if (!supported()) return 'unsupported';
@@ -183,6 +186,10 @@ function inTurn<T>(task: () => Promise<T>): Promise<T> {
 
 /** Asks for permission and subscribes. Call from a tap: browsers only ask then. */
 export async function enablePush() {
+  if (android()) {
+    await (await native()).enable();
+    return refreshPushState();
+  }
   if (!supported()) throw new Error('This browser cannot receive notifications.');
   // Asked before anything is awaited: Safari only shows the prompt while the tap is live.
   const asked = Notification.requestPermission();
@@ -205,6 +212,11 @@ const forgetEnabled = () => {
 
 /** Turns notifications off for the browser: every account signed in on it stops ringing here. */
 export function disablePush() {
+  if (android()) {
+    return native()
+      .then((bridge) => bridge.disable())
+      .then(refreshPushState);
+  }
   const accounts = getAccounts();
   const enabled = accounts.filter(({ user }) => isEnabled(user.id));
   forgetEnabled();
@@ -296,6 +308,9 @@ export async function dropPushSubscription() {
  * server cannot be told in time, the browser drops its subscription altogether.
  */
 export async function stopRinging(account: Account | null) {
+  if (android()) {
+    return (await native()).clear(account?.user.id);
+  }
   if (!supported()) return;
   if (!account) {
     await dropPushSubscription().catch(() => undefined);
@@ -338,6 +353,9 @@ export function syncPush() {
 }
 
 export async function sendTestPush() {
+  if (android()) {
+    return (await native()).test();
+  }
   const subscription = await (await registration())?.pushManager.getSubscription();
   if (!subscription) throw new Error('Notifications are not on for this browser.');
   const { sent } = await api.testPush(subscription.endpoint);
@@ -355,6 +373,10 @@ const openTaskSchema = z.object({
  * since the app may be showing another account's.
  */
 export function onNotificationOpen(open: (taskId: string, userId?: string) => void) {
+  if (android()) {
+    const listening = native().then((bridge) => bridge.onOpen(open));
+    return () => void listening.then((stop) => stop());
+  }
   if (!('serviceWorker' in navigator)) return () => {};
   const listener = (event: MessageEvent) => {
     const data: unknown = event.data;

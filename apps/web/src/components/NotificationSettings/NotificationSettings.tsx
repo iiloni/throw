@@ -30,10 +30,11 @@ const UNAVAILABLE: Partial<Record<PushState, string>> = {
   'needs-install':
     'On iPhone or iPad, use Share to add Throw to your Home Screen. Open Throw from there to turn on notifications.',
   unsupported: Capacitor.isNativePlatform()
-    ? 'The Android app does not show reminders yet. They ring in a browser where notifications are on.'
+    ? 'Update the Android app to receive task reminders on this phone.'
     : 'This browser cannot receive notifications from Throw.',
-  blocked:
-    "Notifications are blocked. Allow them in your browser's site settings, then turn them on here.",
+  blocked: Capacitor.isNativePlatform()
+    ? 'Notifications are blocked. Allow them in Throw’s Android notification settings.'
+    : "Notifications are blocked. Allow them in your browser's site settings, then turn them on here.",
 };
 
 const TIMES: { key: keyof ReminderTimes; label: string }[] = [
@@ -155,10 +156,12 @@ export function NotificationSettings() {
   return (
     <div className="flex flex-col gap-6">
       <SettingsSection
-        title="This browser"
+        title={Capacitor.isNativePlatform() ? 'This phone' : 'This browser'}
         description={
           unavailable ??
-          'Reminders ring as notifications here. Turn them on in each browser you want them in.'
+          (Capacitor.isNativePlatform()
+            ? 'Task reminders ring on this phone, including while offline.'
+            : 'Reminders ring as notifications here. Turn them on in each browser you want them in.')
         }
       >
         {/* Where they cannot be turned on, the section only says why. */}
