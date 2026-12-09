@@ -14,6 +14,7 @@ import { githubSecretKey } from '../github/config';
 import { dispatchGithubEvent } from '../github/dispatch';
 import { newWebhookToken } from '../github/secrets';
 import { memberWorkspaces } from '../lib/workspaces';
+import { makeIcon, makeThumbnail, storeAsset } from '../linkPreviews/images';
 import { encryptSecret } from '../webhooks/signing';
 import { sql as connection, db, type Transaction } from './client';
 import {
@@ -21,6 +22,7 @@ import {
   comments,
   githubConnections,
   githubDeliveries,
+  linkPreviews,
   projects,
   statuses,
   tags,
@@ -35,6 +37,7 @@ import {
   buildRelationFixtures,
   buildTags,
   type CommentSpec,
+  DEMO_LINK_PREVIEWS,
   DEMO_PROJECTS,
   DEMO_RELATIONS,
   HOUSE_COMMENTS,
@@ -56,8 +59,9 @@ import {
 /**
  * Idempotent development fixtures. `basic` creates the admin account; `demo`
  * adds a regular user and two sample projects with tags, sizes, descriptions, comments,
- * history, trash and relations between them (`seedFixtures.ts`). A project is filled only
- * while it has never had a task, and relations only in the run that filled both, so a rerun
+ * history, trash and relations between them (`seedFixtures.ts`), and previews of the web
+ * links in their text. A project is filled only while it has never had a task, relations only
+ * in the run that filled both, and previews only where the workspace has none, so a rerun
  * never duplicates rows or overwrites edits.
  */
 const profile = process.env.THROW_SEED_PROFILE ?? 'none';
@@ -319,6 +323,95 @@ async function seedThrowGithub(
     .where(eq(githubConnections.id, connection.id));
 }
 
+const color = (hue: number, saturation: number, lightness: number) =>
+  `hsl(${hue % 360}, ${saturation}%, ${lightness}%)`;
+
+/** An abstract page image in the site's color: soft circles behind two lines of "text". */
+function drawnImage(hue: number, seed: number) {
+  const circles = Array.from({ length: 6 }, (_, i) => {
+    const cx = (seed * 137 + i * 251) % 1200;
+    const cy = (seed * 89 + i * 173) % 630;
+    const r = 60 + ((i * 47 + seed * 31) % 160);
+    return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="#fff" fill-opacity="0.12"/>`;
+  }).join('');
+  return Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630">
+      <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="${color(hue, 70, 58)}"/>
+        <stop offset="1" stop-color="${color(hue + 35, 65, 36)}"/>
+      </linearGradient></defs>
+      <rect width="1200" height="630" fill="url(#g)"/>${circles}
+      <rect x="120" y="230" width="520" height="56" rx="28" fill="#fff" fill-opacity="0.85"/>
+      <rect x="120" y="320" width="380" height="32" rx="16" fill="#fff" fill-opacity="0.55"/>
+    </svg>`,
+  );
+}
+
+/** A site icon in its color, with a different white mark for each site. */
+function drawnIcon(hue: number, seed: number) {
+  const marks = [
+    '<circle cx="64" cy="64" r="30" fill="#fff"/>',
+    '<rect x="40" y="40" width="48" height="48" rx="8" fill="#fff" transform="rotate(45 64 64)"/>',
+    '<path d="M64 30 L98 94 H30 Z" fill="#fff"/>',
+    '<circle cx="64" cy="64" r="28" fill="none" stroke="#fff" stroke-width="14"/>',
+  ];
+  return Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128">
+      <rect width="128" height="128" rx="28" fill="${color(hue, 72, 46)}"/>${marks[seed % marks.length]}
+    </svg>`,
+  );
+}
+
+/**
+ * Stores the demo links' previews as the worker would have found them, with images drawn here,
+ * so they show without the network. Previews the workspace already has are left alone.
+ */
+async function ensureDemoLinkPreviews(userId: string) {
+  const [workspace] = await memberWorkspaces(db, userId);
+  if (!workspace) return;
+  const existing = await db
+    .select({ url: linkPreviews.url })
+    .from(linkPreviews)
+    .where(
+      and(
+        eq(linkPreviews.workspaceId, workspace.id),
+        inArray(
+          linkPreviews.url,
+          DEMO_LINK_PREVIEWS.map((preview) => preview.url),
+        ),
+      ),
+    );
+  const have = new Set(existing.map((row) => row.url));
+  const missing = DEMO_LINK_PREVIEWS.filter((preview) => !have.has(preview.url));
+  if (!missing.length) return;
+  const fetchedAt = new Date();
+  const rows = await Promise.all(
+    missing.map(async (preview) => {
+      const row = { workspaceId: workspace.id, url: preview.url, fetchedAt };
+      if (preview.status === 'failed') return { ...row, status: 'failed' as const };
+      const seed = DEMO_LINK_PREVIEWS.indexOf(preview);
+      const icon = await makeIcon(drawnIcon(preview.hue, seed));
+      const image = preview.image ? await makeThumbnail(drawnImage(preview.hue, seed)) : null;
+      return {
+        ...row,
+        status: 'ready' as const,
+        title: preview.title,
+        description: preview.description,
+        siteName: preview.siteName,
+        iconHash: icon && (await storeAsset(icon.png, 'image/png')),
+        hue: icon?.hue ?? null,
+        ...(image && {
+          imageHash: await storeAsset(image.data, 'image/webp'),
+          imageWidth: image.width,
+          imageHeight: image.height,
+        }),
+      };
+    }),
+  );
+  await db.insert(linkPreviews).values(rows).onConflictDoNothing();
+  console.log(`Seeded ${rows.length} link previews`);
+}
+
 /** Links the demo projects' tasks, once both were filled in this run. */
 async function seedDemoRelations(userId: string, seeded: Record<string, SeededProject>) {
   const workspaceId = Object.values(seeded)[0]!.workspaceId;
@@ -367,6 +460,7 @@ if (profile === 'basic' || profile === 'demo') {
     );
     if (throwProject && houseProject)
       await seedDemoRelations(adminId, { Throw: throwProject, 'House move': houseProject });
+    await ensureDemoLinkPreviews(adminId);
   }
 } else if (profile !== 'none') {
   throw new Error(`Unknown THROW_SEED_PROFILE "${profile}". Use none, basic or demo.`);
