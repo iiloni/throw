@@ -20,7 +20,7 @@ export function createComment(
   { replyToId, ...body }: CreateComment,
   { strictReply = false } = {},
 ) {
-  const { userId, workspaceId, viaTokenName, tokenId } = actor;
+  const { userId, workspaceId, viaTokenName, tokenId, viaAgentId } = actor;
   return db.transaction(async (tx) => {
     // A purge cannot remove the task between this read and the insert.
     const [task] = await tx
@@ -70,6 +70,7 @@ export function createComment(
         userId,
         viaTokenName,
         viaTokenId: tokenId,
+        viaAgentId,
         createdAt: sql`clock_timestamp()`,
       })
       .onConflictDoNothing({ target: comments.id })

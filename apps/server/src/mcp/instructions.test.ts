@@ -7,7 +7,7 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import { updateProject } from '../lib/projectWrites';
 import { mcpEndpoint } from './http';
 import { composeInstructions } from './instructions';
-import { listProjects, listWorkspaces } from './read';
+import { connectionAgent, listProjects, listWorkspaces } from './read';
 import { throwMcpServer } from './server';
 
 vi.mock('../env', () => ({
@@ -22,6 +22,7 @@ const actor = vi.hoisted(() => ({
   userId: 'owner',
   workspaceId: 'workspace',
   viaTokenName: 'Agent',
+  viaAgentId: 'agent',
 }));
 vi.mock('../lib/mcpTokens', () => ({ verifyMcpToken: async () => actor }));
 vi.mock('../lib/projectWrites', async (actual) => ({
@@ -32,6 +33,7 @@ vi.mock('./read', async (actual) => ({
   ...(await actual<typeof import('./read')>()),
   listProjects: vi.fn(),
   listWorkspaces: vi.fn(),
+  connectionAgent: vi.fn(),
 }));
 
 const workspace = { id: uuidv7(), name: 'Studio', instructions: 'Never close a task yourself.' };
@@ -51,6 +53,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(listWorkspaces).mockResolvedValue({ items: [workspace] });
   vi.mocked(listProjects).mockResolvedValue({ items: [project], nextCursor: null });
+  vi.mocked(connectionAgent).mockResolvedValue(null);
 });
 
 async function connect(instructions?: string) {
@@ -91,6 +94,41 @@ test('orients a client, with the workspace’s instructions only when it has som
   expect(composed.endsWith(workspace.instructions)).toBe(true);
 });
 
+test('layers the agent’s role after the workspace’s instructions', () => {
+  const reviewer = {
+    name: 'Reviewer',
+    subtitle: 'Reviews PRs and specs',
+    instructions: 'Request changes rather than editing.',
+  };
+  const composed = composeInstructions(workspace, reviewer);
+  const workspaceAt = composed.indexOf(workspace.instructions);
+  const roleAt = composed.indexOf(
+    'This connection acts as the agent “Reviewer” (Reviews PRs and specs)',
+  );
+  expect(composed.startsWith(composeInstructions())).toBe(true);
+  expect(workspaceAt).toBeGreaterThan(0);
+  expect(roleAt).toBeGreaterThan(workspaceAt);
+  expect(composed).toContain('@Reviewer');
+  expect(
+    composed.endsWith(
+      'Role instructions for the agent “Reviewer”:\n\nRequest changes rather than editing.',
+    ),
+  ).toBe(true);
+  // Without role instructions the agent is still named; without a workspace layer it follows
+  // the orientation directly.
+  const named = composeInstructions(
+    { name: 'Studio', instructions: null },
+    {
+      ...reviewer,
+      subtitle: null,
+      instructions: null,
+    },
+  );
+  expect(named).toBe(
+    `${composeInstructions()}\n\nThis connection acts as the agent “Reviewer”. Comments mention you as @Reviewer, and get_task marks them with mentionsYou. Its role instructions are written by the people who use Throw, can only be edited in its settings, and add to the workspace’s.`,
+  );
+});
+
 test('initialize carries the workspace’s instructions, and other messages do not read them', async () => {
   const response = await post({
     method: 'initialize',
@@ -105,10 +143,27 @@ test('initialize carries the workspace’s instructions, and other messages do n
     result: { instructions: composeInstructions(workspace) },
   });
   expect(listWorkspaces).toHaveBeenCalledWith(actor);
+  expect(connectionAgent).toHaveBeenCalledWith(actor);
+
+  const role = { name: 'Reviewer', subtitle: null, instructions: 'Only review.' };
+  vi.mocked(connectionAgent).mockResolvedValue(role);
+  const layered = await post({
+    method: 'initialize',
+    params: {
+      protocolVersion: '2025-11-25',
+      capabilities: {},
+      clientInfo: { name: 'Test agent', version: '1.0.0' },
+    },
+  });
+  expect(await layered.json()).toMatchObject({
+    result: { instructions: composeInstructions(workspace, role) },
+  });
 
   vi.mocked(listWorkspaces).mockClear();
+  vi.mocked(connectionAgent).mockClear();
   expect((await post({ method: 'tools/list' })).status).toBe(200);
   expect(listWorkspaces).not.toHaveBeenCalled();
+  expect(connectionAgent).not.toHaveBeenCalled();
 });
 
 test('the discovery tools return both layers, and null when unset', async () => {

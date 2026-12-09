@@ -24,11 +24,12 @@ const everyone = [
   agent('T3 Code'),
   agent('Release bot'),
   agent('Retired bot', false),
+  { ...agent('Paused bot'), paused: true },
 ];
 const names = (query: string) => mentionSuggestions(everyone, query).map(({ name }) => name);
 
 describe('mentionSuggestions', () => {
-  it('offers everyone but the writer and agents with no token, people first', () => {
+  it('offers everyone but the writer and agents with no token or paused, people first', () => {
     expect(names('')).toEqual([
       'Sam Throwe',
       'Release bot',

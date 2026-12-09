@@ -6,12 +6,13 @@ import {
 } from '@throw/shared';
 import { Copy, KeyRound, Plus } from 'lucide-react';
 import { type FormEvent, useCallback, useContext, useId, useRef, useState } from 'react';
+import { AgentPicker, agentChoiceOf, initialAgentPick } from '@/components/AgentPicker/AgentPicker';
 import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurface';
 import { SettingsRow, SettingsSection } from '@/components/SettingsSection/SettingsSection';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ApiError, api } from '@/lib/api';
-import { McpSettingsContext } from '@/lib/mcpSettings';
+import { agentOf, McpSettingsContext } from '@/lib/mcpSettings';
 import { getServerUrl } from '@/lib/serverUrl';
 
 export function McpTokens() {
@@ -56,7 +57,7 @@ function TokenList({
   onRevoke,
 }: {
   inventory: McpTokensResponse;
-  onCreate: (token: McpToken) => void;
+  onCreate: (token: McpToken, agents?: McpTokensResponse['agents']) => void;
   onRename: (token: McpToken) => void;
   onRevoke: (id: string) => void;
 }) {
@@ -65,6 +66,12 @@ function TokenList({
   const [revoking, setRevoking] = useState<McpToken | null>(null);
   const endpoint = `${getServerUrl()}/api/mcp`;
   const workspaceNames = new Map(inventory.workspaces.map(({ id, name }) => [id, name]));
+  // A token's machine, then the agent it acts as (THR-201) where the server names it apart.
+  const tokenLine = (token: McpToken) => {
+    const workspace = workspaceNames.get(token.workspaceId) ?? 'Workspace access ended';
+    const agent = agentOf(inventory, token.id);
+    return agent ? `${workspace} · as ${agent.name}` : workspace;
+  };
 
   return (
     <div className="flex flex-col gap-6">
@@ -77,7 +84,7 @@ function TokenList({
             key={token.id}
             icon={KeyRound}
             label={<span className="break-all">{token.name}</span>}
-            description={workspaceNames.get(token.workspaceId) ?? 'Workspace access ended'}
+            description={tokenLine(token)}
           >
             {inventory.canRename && (
               <Button
@@ -126,6 +133,7 @@ function TokenList({
       {creating && (
         <CreateToken
           workspaces={inventory.workspaces}
+          agents={inventory.agents}
           onCreate={onCreate}
           onClose={() => setCreating(false)}
         />
@@ -147,15 +155,20 @@ function TokenList({
 
 function CreateToken({
   workspaces,
+  agents,
   onCreate,
   onClose,
 }: {
   workspaces: McpTokensResponse['workspaces'];
-  onCreate: (token: McpToken) => void;
+  /** Absent from a server whose agents are named by their tokens; then none is chosen. */
+  agents: McpTokensResponse['agents'];
+  onCreate: (token: McpToken, agents?: McpTokensResponse['agents']) => void;
   onClose: () => void;
 }) {
   const [name, setName] = useState('');
   const [workspaceId, setWorkspaceId] = useState(workspaces[0]?.id ?? '');
+  const [agentPick, setAgentPick] = useState(initialAgentPick);
+  const workspaceAgents = agents?.filter((agent) => agent.workspaceId === workspaceId);
   const [token, setToken] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -174,16 +187,20 @@ function CreateToken({
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || token) return;
-    const body = createMcpTokenSchema.safeParse({ name, workspaceId });
+    const body = createMcpTokenSchema.safeParse({
+      name,
+      workspaceId,
+      ...(workspaceAgents ? { agent: agentChoiceOf(agentPick, name) } : {}),
+    });
     if (!body.success) {
-      setError('Enter a token name and choose a workspace.');
+      setError('Enter a token name, choose a workspace, and name its agent in one line.');
       return;
     }
     setBusy(true);
     setError('');
     try {
       const created = await api.createMcpToken(body.data);
-      onCreate(created.metadata);
+      onCreate(created.metadata, created.agents);
       setToken(created.token);
     } catch {
       setError('Could not create the token. Try again.');
@@ -238,13 +255,16 @@ function CreateToken({
         <form onSubmit={submit} className="flex flex-col gap-4 px-4 pb-4">
           <label htmlFor={nameId} className="flex flex-col gap-2 text-sm font-medium">
             Token name
+            <span className="font-normal text-muted-foreground text-xs">
+              The machine or app it is for. Its agent is who it acts as.
+            </span>
             <Input
               id={nameId}
               ref={nameField}
               value={name}
               onChange={(event) => setName(event.target.value)}
               autoComplete="off"
-              placeholder="For example, code agent"
+              placeholder="For example, T3 Code laptop"
               maxLength={80}
               required
               disabled={busy}
@@ -254,7 +274,10 @@ function CreateToken({
             Workspace
             <select
               value={workspaceId}
-              onChange={(event) => setWorkspaceId(event.target.value)}
+              onChange={(event) => {
+                setWorkspaceId(event.target.value);
+                setAgentPick(initialAgentPick());
+              }}
               className="min-h-11 rounded-lg border border-input bg-background px-3 text-base focus-visible:outline-2 focus-visible:outline-ring"
               required
               disabled={busy}
@@ -266,6 +289,15 @@ function CreateToken({
               ))}
             </select>
           </label>
+          {workspaceAgents && (
+            <AgentPicker
+              agents={workspaceAgents}
+              tokenName={name}
+              value={agentPick}
+              onChange={setAgentPick}
+              disabled={busy}
+            />
+          )}
           {error && (
             <p role="alert" className="text-destructive text-sm">
               {error}
@@ -372,7 +404,7 @@ function RenameToken({
           />
         </label>
         <p className="break-words text-muted-foreground text-sm">
-          Clients keep their access. Their changes from now on show the new name.
+          Clients keep their access and their agent. Their changes from now on show the new name.
         </p>
         {error && (
           <p id={errorId} role="alert" className="text-destructive text-sm">

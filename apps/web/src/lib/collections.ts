@@ -428,7 +428,7 @@ export const activityCollection = createCollection(
       getKey: (entry) => entry.id,
       shapeOptions: shapeOptions('task_activity'),
     }),
-    2,
+    3,
   ),
 );
 
@@ -442,7 +442,7 @@ export const commentsCollection = createCollection(
       getKey: (comment) => comment.id,
       shapeOptions: shapeOptions('comments'),
     }),
-    3,
+    4,
   ),
 );
 

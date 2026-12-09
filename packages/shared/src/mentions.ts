@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { colorSchema } from './colors';
 import type { CommentBody } from './comments';
 
 /**
@@ -23,6 +24,13 @@ export const mentionableSchema = z.object({
   name: z.string().min(1),
   /** False for an agent with no connected token: mentions still name it, the picker hides it. */
   connected: z.boolean(),
+  /** An agent's role line, shown beside its name in the picker. Absent on older servers. */
+  subtitle: z.string().nullish(),
+  /** An agent's color and bundled icon, for its pills and badges. Absent on older servers. */
+  color: colorSchema.nullish(),
+  icon: z.string().nullish(),
+  /** A paused agent stays mentionable by id, and the picker hides it as a disconnected one. */
+  paused: z.boolean().optional(),
 });
 export type Mentionable = z.infer<typeof mentionableSchema>;
 

@@ -31,7 +31,7 @@ type Page =
 
 const BOARD = /^\/w\/([^/]+)\/(?:p\/([^/]+)|board)$/;
 const PROJECT_PAGE = /^\/w\/[^/]+\/p\/([^/]+)\/(settings|trash)$/;
-const WORKSPACE_SETTINGS = /^\/w\/([^/]+)\/settings$/;
+const WORKSPACE_SETTINGS = /^\/w\/([^/]+)\/(settings|agents)$/;
 const WORKSPACE_TRASH = /^\/w\/([^/]+)\/trash$/;
 const PROJECT_SECTIONS = settingsSectionSchema.options;
 
@@ -70,7 +70,12 @@ export function pageAt({ pathname, search }: Location): Page | null {
   const workspace = WORKSPACE_SETTINGS.exec(path);
   // Listed beside whichever project's and the app's pages are, so it shares the app's frame.
   if (workspace)
-    return { kind: 'settings', key: `w:${workspace[1]}:settings`, frame: 'app', order: 2 };
+    return {
+      kind: 'settings',
+      key: `w:${workspace[1]}:${workspace[2]}`,
+      frame: 'app',
+      order: workspace[2] === 'agents' ? 2.1 : 2,
+    };
   const trash = WORKSPACE_TRASH.exec(path);
   if (trash) return { kind: 'other', key: `trash:${trash[1]}` };
   const tab = SETTINGS_TABS.findIndex((item) => item.path === path);

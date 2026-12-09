@@ -14,6 +14,7 @@ import { motion } from 'motion/react';
 import { type FormEvent, type ReactNode, useEffect, useId, useState } from 'react';
 import { AccountAvatar, accountLabel } from '@/components/AccountAvatar/AccountAvatar';
 import { useDeviceAccounts } from '@/components/AccountSwitcher/deviceAccounts';
+import { AgentPicker, agentChoiceOf, initialAgentPick } from '@/components/AgentPicker/AgentPicker';
 import { BrandLockup } from '@/components/BrandLockup/BrandLockup';
 import { Collapse } from '@/components/Collapse/Collapse';
 import { Button } from '@/components/ui/button';
@@ -219,12 +220,17 @@ function ConsentForm({
   onChange: (consent: Consent) => void;
   onFailed: (state: State) => void;
 }) {
-  const { clientName, clientDomain, redirectHost, scope, workspaces } = consent;
+  const { clientName, clientDomain, redirectHost, scope, workspaces, agents } = consent;
   // One workspace is the only answer; among several the choice is theirs to make.
   const [workspaceId, setWorkspaceId] = useState(
     workspaces.length === 1 ? workspaces[0]!.id : null,
   );
   const [name, setName] = useState(() => suggestedName(clientName));
+  const [agentPick, setAgentPick] = useState(initialAgentPick);
+  // Offered by a server that names agents apart from their connections (THR-201).
+  const workspaceAgents = workspaceId
+    ? agents?.filter((agent) => agent.workspaceId === workspaceId)
+    : undefined;
   const [busy, setBusy] = useState<'approve' | 'deny' | null>(null);
   const [error, setError] = useState('');
   const nameId = useId();
@@ -234,7 +240,11 @@ function ConsentForm({
 
   async function decide(decision: 'approve' | 'deny') {
     if (busy) return;
-    const body = oauthApprovalSchema.safeParse({ workspaceId, name });
+    const body = oauthApprovalSchema.safeParse({
+      workspaceId,
+      name,
+      ...(workspaceAgents ? { agent: agentChoiceOf(agentPick, name) } : {}),
+    });
     if (decision === 'approve' && !body.success) {
       setError(
         workspaceId ? 'Enter a name without special characters.' : 'Choose a workspace to share.',
@@ -261,6 +271,18 @@ function ConsentForm({
   async function recover(failed: unknown, decision: 'approve' | 'deny') {
     const state = failure(failed);
     if (state.status === 'signed-out') return onFailed(state);
+    if (decision === 'approve' && failed instanceof ApiError && failed.status === 422) {
+      // The chosen agent went (merged or deleted elsewhere); the request is still open.
+      try {
+        onChange(await api.oauthRequest(requestId));
+      } catch (missing) {
+        return onFailed(failure(missing));
+      }
+      setAgentPick(initialAgentPick());
+      setError('That agent is no longer available. Choose another.');
+      setBusy(null);
+      return;
+    }
     if (decision === 'approve' && state.status === 'gone') {
       // The same answer means the workspace went away, which leaves the request open.
       try {
@@ -330,6 +352,7 @@ function ConsentForm({
                   checked={workspaceId === workspace.id}
                   onChange={() => {
                     setWorkspaceId(workspace.id);
+                    setAgentPick(initialAgentPick());
                     setError('');
                   }}
                   className="absolute inset-0 cursor-pointer appearance-none rounded-[inherit] opacity-0"
@@ -358,9 +381,26 @@ function ConsentForm({
               className="h-12 rounded-2xl px-4"
             />
             <p id={nameHintId} className="break-words px-4 text-muted-foreground text-xs">
-              History and comments show its work as yours, via {name.trim() || 'this name'}.
+              {agents
+                ? 'The device or app it runs on. History and comments show its work as yours, through its agent.'
+                : `History and comments show its work as yours, via ${name.trim() || 'this name'}.`}
             </p>
           </div>
+
+          {workspaceAgents && (
+            <AgentPicker
+              agents={workspaceAgents}
+              tokenName={name}
+              value={agentPick}
+              onChange={(pick) => {
+                setAgentPick(pick);
+                setError('');
+              }}
+              disabled={busy !== null}
+              labelClassName="px-4 text-muted-foreground"
+              fieldClassName="h-12 rounded-2xl px-4"
+            />
+          )}
 
           <section aria-label="What it can do" className="flex flex-col gap-2">
             <h2 className="px-4 font-medium text-muted-foreground text-sm">What it can do</h2>

@@ -1,4 +1,5 @@
 import type {
+  CreateAgent,
   CreateComment,
   CreateCommentReaction,
   CreateGithubConnection,
@@ -17,6 +18,7 @@ import type {
   SetWebhookQuietMode,
   TagWriteResponse,
   TxidResponse,
+  UpdateAgent,
   UpdateComment,
   UpdateGithubConnection,
   UpdateMcpToken,
@@ -30,6 +32,8 @@ import type {
   VersionInfo,
 } from '@throw/shared';
 import {
+  agentSchema,
+  agentsResponseSchema,
   createMcpTokenResponseSchema,
   githubBackfillResultSchema,
   githubConnectionResponseSchema,
@@ -190,6 +194,38 @@ export const api = {
     request<unknown>('/mcp-oauth/grants', { cache: 'no-store', signal }).then(
       oauthGrantsSchema.parse,
     ),
+  /** The person's agents in a workspace (THR-201). An older server answers 404. */
+  agents: (workspaceId: string, signal?: AbortSignal) =>
+    request<unknown>(`/agents?workspaceId=${encodeURIComponent(workspaceId)}`, {
+      cache: 'no-store',
+      signal,
+    }).then(agentsResponseSchema.parse),
+  createAgent: (body: CreateAgent) =>
+    request<unknown>('/agents', {
+      method: 'POST',
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    }).then(agentSchema.parse),
+  updateAgent: (id: string, body: UpdateAgent) =>
+    request<unknown>(`/agents/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    }).then(agentSchema.parse),
+  deleteAgent: (id: string) =>
+    apiResponse(`/agents/${id}`, { method: 'DELETE', signal: AbortSignal.timeout(20_000) }),
+  mergeAgent: (id: string, intoId: string) =>
+    request<unknown>(`/agents/${id}/merge`, {
+      method: 'POST',
+      body: JSON.stringify({ intoId }),
+      signal: AbortSignal.timeout(20_000),
+    }).then(agentSchema.parse),
+  /** Moves a token or app to the agent; answers with the workspace's agents after the move. */
+  moveAgentConnection: (agentId: string, tokenId: string) =>
+    request<unknown>(`/agents/${agentId}/connections/${tokenId}`, {
+      method: 'PUT',
+      signal: AbortSignal.timeout(20_000),
+    }).then(agentsResponseSchema.parse),
   revokeOauthGrant: (id: string) =>
     apiResponse(`/mcp-oauth/grants/${id}`, {
       method: 'DELETE',

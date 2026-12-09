@@ -88,7 +88,7 @@ function changedFields(changes: ActivityChange[]) {
 
 /** Creates a task and assigns its number in the same transaction. */
 export function createTask(actor: WriteActor, input: z.output<typeof createTaskSchema>) {
-  const { userId, workspaceId, viaTokenName, tokenId } = actor;
+  const { userId, workspaceId, viaTokenName, tokenId, viaAgentId } = actor;
   const {
     statusId: requestedStatusId,
     primaryTagId: requestedPrimary,
@@ -234,6 +234,7 @@ export function createTask(actor: WriteActor, input: z.output<typeof createTaskS
       userId,
       viaTokenName,
       viaTokenId: tokenId,
+      viaAgentId,
       kind: 'created',
       changes,
       createdAt: appliedAt,
@@ -262,7 +263,7 @@ type MovePosition = {
 };
 
 export function updateTask(actor: WriteActor, id: string, input: UpdateTask, move?: MovePosition) {
-  const { userId, workspaceId, viaTokenName, tokenId } = actor;
+  const { userId, workspaceId, viaTokenName, tokenId, viaAgentId } = actor;
   const { changeId, changes } = input;
   return db.transaction(async (tx) => {
     const [scope] = await tx
@@ -480,6 +481,7 @@ export function updateTask(actor: WriteActor, id: string, input: UpdateTask, mov
       userId,
       viaTokenName,
       viaTokenId: tokenId,
+      viaAgentId,
       kind,
       feedPosition,
       changes: plan.items,

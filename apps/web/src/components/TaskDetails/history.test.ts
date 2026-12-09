@@ -289,6 +289,16 @@ describe('entrySource', () => {
     expect(entrySource({ userId: null, viaTokenName: 'GitHub' })?.kind).toBe('github');
     expect(entrySource({ userId: 'me', viaTokenName: 'GitHub' })?.kind).toBe('token');
   });
+  it('names the agent a token acted as, and the token where its name differs', () => {
+    expect(entrySource({ userId: 'me', viaTokenName: 'T3 Code laptop' }, 'Reviewer')).toEqual({
+      kind: 'token',
+      name: 'Reviewer (T3 Code laptop)',
+    });
+    expect(entrySource({ userId: 'me', viaTokenName: 'Reviewer' }, 'Reviewer')?.name).toBe(
+      'Reviewer',
+    );
+    expect(entrySource({ userId: null, viaTokenName: 'GitHub' }, 'Reviewer')?.name).toBe('GitHub');
+  });
 });
 
 describe('historyDays', () => {

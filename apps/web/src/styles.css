@@ -258,6 +258,11 @@
   background: color-mix(in oklab, var(--brand) 18%, transparent);
   color: var(--brand-link);
 }
+/* An agent's mention in its own color (THR-201). */
+.mention[data-color] {
+  background: var(--tint);
+  color: var(--tint-accent);
+}
 /*
  * The block handle sits in the card's padding beside the text (DescriptionSideMenu), so it
  * is narrower than BlockNote's: its grip, not its box, should take the gutter's middle.

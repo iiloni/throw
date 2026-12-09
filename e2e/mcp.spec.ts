@@ -230,6 +230,9 @@ test('MCP clients read layered workflow instructions and cannot write them @api'
   const before = await connect(token);
   const orientation = before.getInstructions();
   expect(orientation).toContain('Throw is a task board');
+  // The connection's agent speaks last, after the workspace (THR-201).
+  const identity = '\n\nThis connection acts as the agent “Queue agent”';
+  expect(orientation).toContain(identity);
   await before.close();
 
   expect((await patch(workspacePath, { instructions: '  Never close a task.\n' })).status()).toBe(
@@ -246,7 +249,10 @@ test('MCP clients read layered workflow instructions and cannot write them @api'
   const client = await connect(token);
   try {
     expect(client.getInstructions()).toBe(
-      `${orientation}\n\nWorkflow instructions for the workspace “Personal”:\n\nNever close a task.`,
+      orientation.replace(
+        identity,
+        `\n\nWorkflow instructions for the workspace “Personal”:\n\nNever close a task.${identity}`,
+      ),
     );
     const read = async () => ({
       workspace: (await call(client, 'list_workspaces')).items[0]?.instructions,

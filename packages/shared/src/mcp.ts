@@ -96,11 +96,17 @@ const textDocument = z.object({ markdown: z.string().nullable(), lossy: z.boolea
 const changeResult = activityChangeSchema.omit({ rejectedDocument: true }).extend({
   rejectedDescription: textDocument.optional(),
 });
+const agentRef = z
+  .object({ id: uuid, name: z.string() })
+  .nullable()
+  .default(null)
+  .describe('The agent the token acted as, with its name now; null for a change made in the app.');
 const activity = z.object({
   id: uuid,
   kind: z.enum(['created', 'updated']),
   userId: z.string().nullable(),
   viaTokenName: z.string().nullable(),
+  agent: agentRef,
   createdAt: timestampSchema,
   changes: z.array(changeResult),
 });
@@ -128,6 +134,11 @@ const comment = z.object({
   id: uuid,
   userId: z.string().nullable(),
   viaTokenName: z.string().nullable(),
+  agent: agentRef,
+  byYou: z
+    .boolean()
+    .default(false)
+    .describe('Written as the agent this connection acts as, through any of its tokens.'),
   createdAt: timestampSchema,
   editedAt: timestampSchema.nullable(),
   body: textDocument,
@@ -140,6 +151,7 @@ const comment = z.object({
       id: uuid,
       userId: z.string().nullable(),
       viaTokenName: z.string().nullable(),
+      agent: agentRef,
       excerpt: z.string().describe('The start of its text, on one line.'),
     })
     .nullable()

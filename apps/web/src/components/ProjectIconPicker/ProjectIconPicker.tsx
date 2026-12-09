@@ -18,12 +18,14 @@ export function ProjectIconPicker({
   onChange,
   upload,
   className,
+  legend = 'Project icon',
 }: {
   value: string | null;
   color: Color;
   onChange: (icon: string | null) => void;
   upload?: ProjectIconUploadProps;
   className?: string;
+  legend?: string;
 }) {
   const [query, setQuery] = useState('');
   function pick(icon: string | null) {
@@ -32,7 +34,7 @@ export function ProjectIconPicker({
   }
   return (
     <fieldset className={cn('min-w-0', className)}>
-      <legend className="mb-2 font-medium text-sm">Project icon</legend>
+      <legend className="mb-2 font-medium text-sm">{legend}</legend>
       {upload && <ProjectIconUpload value={value} onRemove={() => pick(null)} {...upload} />}
       <Input
         aria-label="Find an icon"
