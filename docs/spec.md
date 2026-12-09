@@ -117,7 +117,7 @@ integrations.
 
 | Item | Note |
 | --- | --- |
-| Teams, members, assignees, mention notifications | The data model leaves room; see [Workspace](#workspace). Mentions themselves are in comments. |
+| Teams, members, assignees, mention notifications to people | The data model leaves room; see [Workspace](#workspace). Mentions themselves are in comments. |
 | Milestones | Room is left: one optional reference on a task. |
 | Task dates, recurring tasks | Arrive with or after milestones. |
 | Cycles and sprints | Not planned. |
@@ -353,8 +353,8 @@ beside it on the task, each under its own tab.
   or app connects, and agents writing through MCP mention by typing `@` and a name. A paused
   agent, or one with nothing connected, is left out of the `@` menu but its mentions still draw.
   Agents see whom a comment mentions, and whether it names them, through MCP and webhooks.
-  Mentions send no notifications yet; this is groundwork for teams. A webhook can wake an
-  agent when it is mentioned (see Webhooks).
+  Mentions notify people of nothing yet; this is groundwork for teams. An agent can be woken
+  when it is mentioned, by a webhook that follows its mentions (see [In scope](#in-scope)).
 
 ### Closed and deleted tasks
 

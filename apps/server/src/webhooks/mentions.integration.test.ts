@@ -387,6 +387,34 @@ describe.skipIf(!testPostgres)(
       expect((await claim()).map(({ webhookId }) => webhookId)).toContain(hook.id);
     });
 
+    it('drops what waits that a narrowed webhook no longer follows, and keeps it when widened', async () => {
+      const { agentId } = await agentWithToken('Narrow');
+      const hook = (await createHook({ quietWindowSeconds: 60 }))!;
+      const asked = await comment(site.taskId, paragraph(text('Hi '), mention(agentId, 'Narrow')));
+      const plain = await comment(site.taskId, paragraph(text('Plain')));
+      await comment(docs.taskId, paragraph(text('Also '), mention(agentId, 'Narrow')));
+      // A retry already under way is not this change's to drop.
+      await sql`INSERT INTO webhook_deliveries (id, webhook_id, event, payload, attempts)
+        SELECT ${uuidv7()}, webhook_id, event, payload, 1 FROM webhook_deliveries
+        WHERE webhook_id = ${hook.id} AND payload -> 'comment' ->> 'id' = ${plain}`;
+      expect(await deliveries(hook.id)).toHaveLength(4);
+
+      await ok(await request(`webhooks/${hook.id}`, 'PATCH', { mentionAgentId: agentId }));
+      let left = await deliveries(hook.id);
+      expect(left).toHaveLength(3);
+      expect(left.filter(({ payload }) => payload.comment?.id === asked)).toHaveLength(1);
+
+      await ok(await request(`webhooks/${hook.id}`, 'PATCH', { projectId: site.projectId }));
+      left = await deliveries(hook.id);
+      expect(left.map(({ payload }) => payload.comment?.id)).toEqual([asked, plain]);
+
+      // Widening again brings nothing back and drops nothing.
+      await ok(
+        await request(`webhooks/${hook.id}`, 'PATCH', { mentionAgentId: null, projectId: null }),
+      );
+      expect(await deliveries(hook.id)).toHaveLength(2);
+    });
+
     it('follows a merge into another agent, and goes with a deleted one', async () => {
       const from = await agentWithToken('Old name');
       const into = await agentWithToken('New name');

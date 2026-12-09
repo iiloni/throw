@@ -21,7 +21,7 @@ import { agents, projects, webhooks, workspaces } from '../db/schema';
 import { requireUser } from '../lib/requireUser';
 import { isMember, memberWorkspaces } from '../lib/workspaces';
 import { webhookPolicy, webhookSecretKey } from '../webhooks/config';
-import { buildPayload, shortenWaiting } from '../webhooks/enqueue';
+import { buildPayload, dropUnfollowed, shortenWaiting } from '../webhooks/enqueue';
 import { checkWebhookUrl } from '../webhooks/policy';
 import { quietModeState, setQuietMode } from '../webhooks/quietMode';
 import { sendWebhook } from '../webhooks/send';
@@ -264,6 +264,13 @@ export const webhookRoutes = new Hono<AppEnv>()
         .returning();
       if (row && body.quietWindowSeconds !== undefined)
         await shortenWaiting(tx, row, body.quietWindowSeconds);
+      // What waits under a wider target than the new one would never have been queued.
+      if (row)
+        await dropUnfollowed(tx, row, {
+          mentionAgentId:
+            body.mentionAgentId !== current.mentionAgentId ? body.mentionAgentId : undefined,
+          projectId: body.projectId !== current.projectId ? body.projectId : undefined,
+        });
       return row;
     });
     if (updated === 'agent') return c.json(agentNotFound, 400);

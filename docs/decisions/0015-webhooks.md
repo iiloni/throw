@@ -234,6 +234,11 @@ mentioned").
   one it was merged into, as it does mentions. Deleting the agent deletes the webhook
   (`ON DELETE CASCADE`), as purging a project deletes a webhook limited to it, rather than
   widening it to every change.
+- **Narrowing drops what no longer fits.** Changing a webhook to follow one agent's mentions,
+  or to one project, deletes its waiting (unattempted, pending or held) deliveries that the new
+  target would not have queued: anything but a comment notice mentioning that agent, or a
+  notice from another project. Retries and deliveries under way are left alone. Widening keeps
+  everything waiting. The change takes the workspace's webhook lock, as writes that fold do.
 - **Reading what woke it.** The agent calls `list_changes({ since, mentionedOnly: true })`
   ([ADR 0014](0014-mcp-server.md#change-feed)) for only the comments mentioning it.
 
@@ -288,7 +293,8 @@ user recreates them as they reissue MCP tokens.
 `/api/webhooks` uses the app session and the `X-Throw-Protocol` gate like token
 management, with `Cache-Control: no-store`: list (with the user's workspaces and active
 projects), create, update (`name`, `url`, `projectId`, `ignoreTokenWrites`, `enabled`,
-`quietWindowSeconds`), delete, `POST /:id/secret` and `POST /:id/test`. Users see only their
+`quietWindowSeconds`, `mentionAgentId`: null for every change, or one of the user's agents),
+delete, `POST /:id/secret` and `POST /:id/test`. Users see only their
 own webhooks; others answer 404. This is an addition under
 [ADR 0003](0003-api-compatibility.md): the protocol stays at 1. A new app on an older server
 gets 404 and hides the Webhooks page; an older app never asks.

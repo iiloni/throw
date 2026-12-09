@@ -344,11 +344,14 @@ function ProjectSelect({
  */
 function MentionTarget({
   agents,
+  project,
   value,
   onChange,
   disabled,
 }: {
   agents: Workspaces[number]['agents'];
+  /** Whether the webhook is limited to one project. */
+  project: boolean;
   value: string | null;
   onChange: (agentId: string | null) => void;
   disabled: boolean;
@@ -379,7 +382,7 @@ function MentionTarget({
       </select>
       <p id={help} className="text-muted-foreground text-sm">
         {value
-          ? `Sends a comment notice when a comment newly mentions @${agent?.name ?? 'the agent'}, on any task in a project the agent can reach, while it is not paused. Its own comments never wake it.`
+          ? `Sends a comment notice when a comment newly mentions @${agent?.name ?? 'the agent'}, on any task in ${project ? 'the chosen project, if the agent can reach it' : 'a project the agent can reach'}, while it is not paused. Its own comments never wake it.`
           : 'Sends a notice for every task, comment and project change.'}
       </p>
     </div>
@@ -593,6 +596,7 @@ function CreateWebhook({
           {mentionTargets && agents.length > 0 && (
             <MentionTarget
               agents={agents}
+              project={projectId !== null}
               value={mentionAgentId}
               onChange={setMentionAgentId}
               disabled={busy}
@@ -774,6 +778,7 @@ function EditWebhook({
         {mentionTargets && (workspace?.agents.length || webhook.mentionAgentId) ? (
           <MentionTarget
             agents={workspace?.agents ?? []}
+            project={projectId !== null}
             value={mentionAgentId}
             onChange={setMentionAgentId}
             disabled={busy !== null}

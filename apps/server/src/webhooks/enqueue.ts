@@ -1,5 +1,5 @@
 import type { ActivityChange, StatusCategory, WebhookEvent, WebhookPayload } from '@throw/shared';
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import type { Transaction } from '../db/client';
 import {
@@ -479,6 +479,45 @@ export async function shortenWaiting(
     )
     .returning({ id: webhookDeliveries.id });
   if (shortened.length) await tx.execute(sql`SELECT pg_notify(${WEBHOOK_CHANNEL}, '')`);
+}
+
+/**
+ * A webhook narrowed to one agent's mentions or to one project drops what it has waiting that
+ * it would no longer have queued: anything but a comment notice mentioning the agent, or a
+ * notice from another project. Retries and claimed deliveries are left alone, as is everything
+ * when it widens. Under the workspace's webhook lock, which folding writes take before they
+ * lock a waiting row. Answers how many deliveries it dropped.
+ */
+export async function dropUnfollowed(
+  tx: Transaction,
+  webhook: { id: string; workspaceId: string },
+  narrowed: { mentionAgentId?: string | null; projectId?: string | null },
+) {
+  const { mentionAgentId, projectId } = narrowed;
+  if (!mentionAgentId && !projectId) return 0;
+  await lockQuietWindows(tx, webhook.workspaceId);
+  const mentions = JSON.stringify([{ kind: 'agent', id: mentionAgentId }]);
+  const unfollowed = [
+    mentionAgentId
+      ? sql`NOT (${webhookDeliveries.event} IN ('comment.created', 'comment.updated')
+          AND coalesce(${webhookDeliveries.payload} -> 'comment' -> 'mentions' @> ${mentions}::jsonb, false))`
+      : undefined,
+    projectId
+      ? sql`${webhookDeliveries.payload} ->> 'projectId' IS DISTINCT FROM ${projectId}`
+      : undefined,
+  ].filter((clause) => clause !== undefined);
+  const dropped = await tx
+    .delete(webhookDeliveries)
+    .where(
+      and(
+        eq(webhookDeliveries.webhookId, webhook.id),
+        inArray(webhookDeliveries.status, ['pending', 'held']),
+        eq(webhookDeliveries.attempts, 0),
+        or(...unfollowed),
+      ),
+    )
+    .returning({ id: webhookDeliveries.id });
+  return dropped.length;
 }
 
 /**

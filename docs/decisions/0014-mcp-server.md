@@ -373,7 +373,8 @@ replies to while that still exists, and whom it @mentions, with their names now.
 agent woken by a mention webhook ([ADR 0015](0015-webhooks.md#mention-webhooks)) needs.
 It filters in the query, so each page is full of matches and every cursor, including the
 final checkpoint, still moves past the changes it skipped; a later read with the same cursor
-neither loops nor repeats them, and an unfiltered read from it does not see them either.
+neither loops nor repeats them. An unfiltered read from the final checkpoint does not see the
+skipped changes either; a page cursor is refused with the other setting (below).
 Attribution uses IDs for filtering, so two credentials with the same name
 remain distinct. Pre-migration entries only have names and remain visible by default.
 
