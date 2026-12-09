@@ -39,7 +39,14 @@ test.describe('desktop rails', () => {
     await expect(
       rail(page, 'Backlog').getByRole('button', { name: 'Close backlog' }),
     ).toBeVisible();
-    await settled(card(page, 'Earlier position'));
+    // Every active card first: tasks can reach the board in more than one sync commit, and
+    // one landing while the rail closes rightly springs the zones and button below it.
+    const build = page.getByRole('region', { name: 'Build', exact: true });
+    await expect(build.getByRole('article')).toHaveCount(4);
+    await expect(
+      page.getByRole('region', { name: 'Review', exact: true }).getByRole('article'),
+    ).toHaveCount(1);
+    await settled(card(page, 'Low priority'));
     await page.evaluate(() => {
       const record = { shifted: [] as string[], drift: 0 };
       Object.assign(window, { railClose: record });
@@ -57,7 +64,6 @@ test.describe('desktop rails', () => {
       };
       tick();
     });
-    const build = page.getByRole('region', { name: 'Build', exact: true });
     const before = (await build.boundingBox())!.x;
     await closeBacklog(page);
     // The columns moved over to where the rail was…
@@ -111,15 +117,28 @@ test.describe('desktop rails', () => {
     const two = await settled(card(page, 'Fan two'));
     const before = (await two.boundingBox())!;
     const node = await two.elementHandle();
+    // Sampled in the page on every frame from before the click, so no round trip to the test
+    // can outlast the spring.
+    await node!.evaluate((element) => {
+      const samples: number[] = [];
+      let frame = 0;
+      const tick = () => {
+        samples.push(element.getBoundingClientRect().x);
+        frame = requestAnimationFrame(tick);
+      };
+      tick();
+      Object.assign(window, { fanSamples: { samples, stop: () => cancelAnimationFrame(frame) } });
+    });
     await backlog.getByRole('button', { name: 'Open as a gallery' }).click();
+    const after = (await (await settled(two)).boundingBox())!;
     // The card springs from its place in the column to the second column: some frame lies
     // between the two, and it is the same element all the way.
-    const samples: number[] = [];
-    for (let frame = 0; frame < 12; frame++) {
-      samples.push((await two.boundingBox())!.x);
-      await page.evaluate(() => new Promise(requestAnimationFrame));
-    }
-    const after = (await (await settled(two)).boundingBox())!;
+    const samples = await page.evaluate(() => {
+      const fan = (window as unknown as { fanSamples: { samples: number[]; stop: () => void } })
+        .fanSamples;
+      fan.stop();
+      return fan.samples;
+    });
     expect(after.x).toBeGreaterThan(before.x + 100);
     expect(Math.round(after.y)).toBe(Math.round((await card(page, 'Fan one').boundingBox())!.y));
     expect(samples.some((x) => x > before.x + 4 && x < after.x - 4)).toBe(true);
