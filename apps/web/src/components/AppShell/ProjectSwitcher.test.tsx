@@ -83,9 +83,13 @@ vi.mock('@/lib/media', () => ({ useDesktop: () => false, useMedia: () => true })
 vi.mock('@/lib/theme', () => ({ useThemePreference: () => ['system', vi.fn()] as const }));
 
 import { setSubtasksAsCards } from '@/components/Board/state';
+import { ProjectIconImagesContext } from '@/components/ProjectIcon/ProjectIcon';
 import { ProjectSwitcher } from './ProjectSwitcher';
 
-function setup(overrides: Record<string, unknown> = {}) {
+function setup(
+  overrides: Record<string, unknown> = {},
+  iconImages: ReadonlyMap<string, string> = new Map(),
+) {
   const actions = {
     selectProject: vi.fn(),
     selectWorkspace: vi.fn(),
@@ -107,11 +111,16 @@ function setup(overrides: Record<string, unknown> = {}) {
     ...overrides,
   };
   const onClose = vi.fn();
-  const view = render(<ProjectSwitcher open onClose={onClose} />);
+  const switcher = () => (
+    <ProjectIconImagesContext value={iconImages}>
+      <ProjectSwitcher open onClose={onClose} />
+    </ProjectIconImagesContext>
+  );
+  const view = render(switcher());
   /** The router resolving the next page, inside its view transition. */
   const arrive = (pathname: string) => {
     router.pathname = pathname;
-    view.rerender(<ProjectSwitcher open onClose={onClose} />);
+    view.rerender(switcher());
   };
   return { ...actions, onClose, arrive };
 }
@@ -190,6 +199,38 @@ describe('project switcher', () => {
     expect(button('Kitchen')).toHaveAttribute('data-color', 'amber');
     expect(button('Garden')).not.toHaveAttribute('aria-current');
     expect(button('All projects')).not.toHaveAttribute('aria-current');
+  });
+
+  it('fills a tile’s icon slot with an uploaded icon, and sets a line icon on its squircle', () => {
+    const hash = 'a'.repeat(32);
+    const missing = 'b'.repeat(32);
+    setup(
+      {
+        projects: [
+          { ...projects[0], icon: `custom:${hash}` },
+          { ...projects[1], icon: `custom:${missing}` },
+          { id: 'p3', workspaceId: 'w1', name: 'Shed', color: 'blue', icon: 'house', key: null },
+        ],
+      },
+      new Map([[hash, 'data:image/png;base64,iVBORw0KGgo=']]),
+    );
+    const squircle = ['bg-background/55', 'shadow-[inset_0_1px_0_var(--glass-highlight)]'];
+    const image = button('Kitchen').querySelector('img[data-project-icon="custom"]')!;
+    expect(image).toHaveClass('size-10');
+    // The slot drops its squircle only while it holds the image itself.
+    expect(image.parentElement).toHaveClass(
+      'size-10',
+      'has-[>[data-project-icon=custom]]:bg-transparent',
+      'has-[>[data-project-icon=custom]]:shadow-none',
+    );
+    // An image not yet synced stands in the folder, small on the squircle as a line icon is.
+    const fallback = button('Garden').querySelector('svg.lucide-folder')!;
+    expect(button('Garden').querySelector('img')).toBeNull();
+    expect(fallback).toHaveClass('size-5');
+    expect(fallback.parentElement).toHaveClass('size-10', ...squircle);
+    const bundled = button('Shed').querySelector('svg.lucide-house')!;
+    expect(bundled).toHaveClass('size-5');
+    expect(bundled.parentElement).toHaveClass('size-10', ...squircle);
   });
 
   it('switches project, closing as the board arrives, or just closes on the open one', () => {

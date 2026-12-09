@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
+import { ProjectIconImagesContext } from '@/components/ProjectIcon/ProjectIcon';
 import { ProjectIconPicker } from './ProjectIconPicker';
 
 it('marks the chosen icon, finds icons by name and offers the default only unfiltered', () => {
@@ -97,4 +98,24 @@ it('keeps uploads for when there is a connection, and removing works offline', (
   expect(screen.getByText('Uploading an image needs a connection.')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Remove image' }));
   expect(onChange).toHaveBeenCalledWith(null);
+});
+
+it('fills the upload slot with the image, and keeps the squircle for anything else', () => {
+  const props = { color: 'blue' as const, onChange: vi.fn() };
+  const upload = { offline: false, onUpload: vi.fn() };
+  const slotClasses = ['size-10', 'bg-foreground/[0.04]', 'has-[>img]:bg-transparent'];
+  const { container, rerender } = render(
+    <ProjectIconImagesContext value={new Map([['c'.repeat(32), 'data:image/png;base64,AA==']])}>
+      <ProjectIconPicker value={custom} upload={upload} {...props} />
+    </ProjectIconImagesContext>,
+  );
+  const slot = () => container.querySelector('[data-project-icon-upload]')!.firstElementChild!;
+  expect(slot().querySelector('img[data-project-icon="custom"]')).toHaveClass('size-10');
+  expect(slot()).toHaveClass(...slotClasses);
+
+  // Until the image syncs, the default icon stands in at a line icon's size on the squircle.
+  rerender(<ProjectIconPicker value={custom} upload={upload} {...props} />);
+  expect(slot().querySelector('img')).toBeNull();
+  expect(slot().querySelector('svg.lucide-folder')).toHaveClass('size-5');
+  expect(slot()).toHaveClass(...slotClasses);
 });

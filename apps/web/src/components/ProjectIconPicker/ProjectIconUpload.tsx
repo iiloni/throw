@@ -68,16 +68,18 @@ export function ProjectIconUpload({
         className={cn(
           'flex size-10 shrink-0 items-center justify-center rounded-xl',
           custom || busy ? 'bg-foreground/[0.04]' : 'bg-tint text-tint-accent',
+          // An image, uploaded or on its way, fills the slot as an app icon with nothing behind it.
+          'has-[>img]:bg-transparent',
         )}
       >
         {preview ? (
           <img
             src={preview}
             alt="New icon preview"
-            className="size-8 rounded-[22%] object-cover opacity-70"
+            className="size-10 rounded-[22%] object-cover opacity-70"
           />
         ) : custom ? (
-          <ProjectIcon name={value} className="size-8" />
+          <ProjectIcon name={value} className="size-5" customClassName="size-10" />
         ) : (
           <ImageUp className="size-5" aria-hidden />
         )}

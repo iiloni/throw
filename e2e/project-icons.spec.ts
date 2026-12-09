@@ -1,5 +1,5 @@
 import { deflateSync } from 'node:zlib';
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Locator, type Page, test } from '@playwright/test';
 import { APP_LOAD_TIMEOUT, shapeRows, signUp, switcherItem, waitForDeviceSync } from './helpers';
 
 const synced = expect.configure({ timeout: 60_000 });
@@ -68,20 +68,36 @@ const projectIcon = (page: Page, id: string) =>
     id,
   );
 
+/** An icon's drawn size, and the background and shadow of the slot it sits in. */
+const iconBox = (icon: Locator) =>
+  icon.evaluate((image) => {
+    const { width, height } = image.getBoundingClientRect();
+    const slot = getComputedStyle(image.parentElement!);
+    return { width, height, slot: slot.backgroundColor, shadow: slot.boxShadow };
+  });
+
 /** The custom icon wherever the project shows outside settings: the rail, or the switcher. */
 async function expectAround(page: Page, src: string | null) {
   const custom = 'img[data-project-icon="custom"]';
   if (phone(page)) {
     await page.getByRole('button', { name: 'Switch project or workspace', exact: true }).click();
     const item = await switcherItem(page, 'Lantern');
-    if (src) await expect(item.locator(custom)).toHaveAttribute('src', src);
-    else await expect(item.locator(custom)).toHaveCount(0);
+    if (src) {
+      await expect(item.locator(custom)).toHaveAttribute('src', src);
+      // It fills the tile's 40 px icon slot itself, with no squircle behind it.
+      const box = await iconBox(item.locator(custom));
+      expect(box).toMatchObject({ width: 40, height: 40, slot: 'rgba(0, 0, 0, 0)' });
+      expect(box.shadow).not.toContain('inset');
+    } else await expect(item.locator(custom)).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
   } else {
     const rail = page.getByRole('link', { name: 'Lantern', exact: true });
-    if (src) await expect(rail.locator(custom)).toHaveAttribute('src', src);
-    else await expect(rail.locator(custom)).toHaveCount(0);
+    if (src) {
+      await expect(rail.locator(custom)).toHaveAttribute('src', src);
+      // Larger than the rail's 20 px line icons.
+      expect(await iconBox(rail.locator(custom))).toMatchObject({ width: 28, height: 28 });
+    } else await expect(rail.locator(custom)).toHaveCount(0);
   }
 }
 
@@ -108,6 +124,8 @@ test('uploads, shows, replaces and removes a custom project icon', async ({
   const first = picker.locator('img[data-project-icon="custom"]');
   await expect(first).toBeVisible();
   const firstSrc = (await first.getAttribute('src'))!;
+  // It fills the picker's slot, with nothing behind it.
+  expect(await iconBox(first)).toMatchObject({ width: 40, height: 40, slot: 'rgba(0, 0, 0, 0)' });
   expect(firstSrc).toMatch(/^data:image\/(webp|png);base64,/);
   expect(await page.evaluate(() => (window as { __svgRan?: boolean }).__svgRan)).toBeUndefined();
   const [row] = await shapeRows(page.request, 'project-icons', account.headers);
@@ -128,6 +146,13 @@ test('uploads, shows, replaces and removes a custom project icon', async ({
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Lantern', {
     timeout: APP_LOAD_TIMEOUT,
   });
+  if (isMobile) {
+    // A phone board's title chip is the image alone.
+    const title = page.getByRole('button', { name: 'Switch project or workspace', exact: true });
+    const box = await iconBox(title.locator('img[data-project-icon="custom"]'));
+    expect(box).toMatchObject({ width: 36, height: 36, slot: 'rgba(0, 0, 0, 0)' });
+    expect(box.shadow).not.toContain('inset');
+  }
   await expectAround(page, firstSrc);
 
   // A new image replaces it in place.

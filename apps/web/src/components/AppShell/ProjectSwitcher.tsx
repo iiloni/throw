@@ -413,8 +413,9 @@ function ProjectTile({
             'shadow-[inset_0_0_0_2px_var(--tint-accent),inset_0_1px_0_var(--glass-highlight)]',
         )}
       >
-        <span className="flex size-10 items-center justify-center rounded-xl bg-background/55 text-tint-accent shadow-[inset_0_1px_0_var(--glass-highlight)]">
-          <ProjectIcon name={project.icon} className="size-5" />
+        {/* A line icon sits on a squircle; an uploaded app icon is its own and fills the slot. */}
+        <span className="flex size-10 items-center justify-center rounded-xl bg-background/55 text-tint-accent shadow-[inset_0_1px_0_var(--glass-highlight)] has-[>[data-project-icon=custom]]:bg-transparent has-[>[data-project-icon=custom]]:shadow-none">
+          <ProjectIcon name={project.icon} className="size-5" customClassName="size-10" />
         </span>
         <span className="flex w-full min-w-0 flex-col">
           <span className="line-clamp-2 break-words font-semibold text-[0.9375rem] leading-snug">

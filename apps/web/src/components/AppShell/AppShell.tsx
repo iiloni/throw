@@ -535,7 +535,14 @@ export function AppShell() {
                             className={expanded ? 'pr-11' : undefined}
                             onClick={() => selectProject(item.workspaceId, item.id)}
                           >
-                            <ProjectIcon name={item.icon} className="size-5 text-tint-accent" />
+                            {/* An app icon fills more of the row than a line icon: at 28 px
+                                it stands 10 px inside the 48 px row's top and bottom, so its
+                                6 px corners sit concentric with the open row's 16 px ones. */}
+                            <ProjectIcon
+                              name={item.icon}
+                              className="size-5 text-tint-accent"
+                              customClassName="size-7"
+                            />
                           </RailButton>
                           {expanded && (
                             <DropdownMenu.Root>
