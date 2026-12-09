@@ -127,7 +127,7 @@ export function TaskDrawer({ task, statuses }: { task: Task; statuses: Status[] 
             >
               {scrollsItself(panel) ? (
                 // These scroll their own lists beneath fixed controls.
-                <div className="flex max-h-[min(55dvh,28rem)] flex-col overflow-hidden [--tags-max:min(55dvh,28rem)]">
+                <div className="flex max-h-[min(55dvh,28rem)] flex-col overflow-hidden [--reminder-max:calc(min(55dvh,28rem)-4.5rem)] [--tags-max:min(55dvh,28rem)]">
                   {content}
                 </div>
               ) : (

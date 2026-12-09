@@ -8,6 +8,7 @@ import {
   type SettingsPage,
   type SettingsPageGroup,
 } from '@/components/SettingsLayout/SettingsLayout';
+import { useRemindersSupport } from '@/lib/compatibility';
 import { GithubConnectionContext, useGithubConnection } from '@/lib/githubSettings';
 import { McpSettingsContext, useMcpSettings } from '@/lib/mcpSettings';
 import { useDesktop } from '@/lib/media';
@@ -54,6 +55,8 @@ export function SettingsHub({
   const appPage = settingsPageFor(pathname);
   const showMcp = listed(mcp.state.status, appPage?.path === '/settings/mcp');
   const showWebhooks = listed(webhooks.state.status, appPage?.path === '/settings/webhooks');
+  // Reminders come with a server that keeps them (ADR 0021).
+  const showNotifications = useRemindersSupport();
   // Agents come with a server whose token list offers them (THR-201).
   const agentsOpen = routeId === '/_app/w/$workspaceId/agents';
   const showAgents =
@@ -65,7 +68,8 @@ export function SettingsHub({
   const appHidden =
     (appPage?.section === 'Admin' && !admin) ||
     (appPage?.path === '/settings/mcp' && !showMcp) ||
-    (appPage?.path === '/settings/webhooks' && !showWebhooks);
+    (appPage?.path === '/settings/webhooks' && !showWebhooks) ||
+    (appPage?.path === '/settings/notifications' && !showNotifications);
 
   const projectSection =
     routeId === '/_app/w/$workspaceId/p/$projectId_/settings'
@@ -116,6 +120,7 @@ export function SettingsHub({
     ...settingsGroupsFor(admin, {
       '/settings/mcp': showMcp,
       '/settings/webhooks': showWebhooks,
+      '/settings/notifications': showNotifications,
     }),
   ];
 

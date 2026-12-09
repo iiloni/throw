@@ -148,7 +148,13 @@ export const reminderRoutes = new Hono<AppEnv>()
         nextAt: sameSchedule ? existing.nextAt : firstPending(body, zone, now),
         snoozedUntil,
       };
-      const values = { ...body, ...timing, fireAt: reminderFireTime(timing, zone) };
+      const values = {
+        ...body,
+        ...timing,
+        fireAt: reminderFireTime(timing, zone),
+        // A new schedule has not rung, so there is nothing to snooze until it does.
+        ...(sameSchedule ? {} : { lastFiredAt: null }),
+      };
       await tx
         .insert(reminders)
         .values({ ...values, taskId, userId, workspaceId: task.workspaceId })

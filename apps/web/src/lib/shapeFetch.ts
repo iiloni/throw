@@ -6,6 +6,7 @@ import {
   waitForGithubLinks,
   waitForGithubReleases,
   waitForLinkPreviews,
+  waitForReminders,
 } from './compatibility';
 import { startupPhases } from './startupPhases';
 
@@ -82,5 +83,11 @@ export const projectIconsShapeFetch: typeof fetch = async (input, init) => {
 /** Link previews (ADR 0020), held back until the server says it keeps them. */
 export const linkPreviewsShapeFetch: typeof fetch = async (input, init) => {
   await waitForLinkPreviews(signalOf(input, init));
+  return shapeFetch(input, init);
+};
+
+/** The user's own reminders (ADR 0021), held back until the server says it keeps them. */
+export const remindersShapeFetch: typeof fetch = async (input, init) => {
+  await waitForReminders(signalOf(input, init));
   return shapeFetch(input, init);
 };

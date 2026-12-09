@@ -66,8 +66,10 @@ for the subscribing browser (RFC 8291) and signs a VAPID token (RFC 8292)
 using Node crypto. It checks HTTPS push hosts from Google, Mozilla, Apple or
 Microsoft both when accepting a subscription and when sending, and never
 follows redirects. A 404 or 410 retires the stale subscription. The server provides account-scoped unsubscribe for one browser.
-The web-client slice will call it before ending the session and handle offline
-sign-out. Other accounts and devices keep their subscriptions.
+The web client calls it before ending a session; signed out offline, or when the
+server does not answer within five seconds, it unsubscribes the browser itself so
+nothing rings for an account that has left. Other accounts and devices keep their
+subscriptions.
 
 The VAPID pair is generated on first use. Whole-server backups retain the pair,
 subscriptions, settings and reminders so restored servers can reach subscribed
@@ -79,7 +81,24 @@ credentials follow the existing [backup policy](../backups.md).
 The server supplies up to sixteen upcoming wall times per active reminder from
 `GET /api/reminders/alarms`, including its fixed zone (or null) and snooze
 instant. The planned Android alarm service can use that response for hourly
-background refresh and schedule local alarms while offline. Browser pickers,
-notification settings and service worker handling come in the web slice.
-Native alarm delivery comes in the Android slice. Web Push delivery requires
+background refresh and schedule local alarms while offline. Native alarm delivery
+comes in the Android slice; until then the Android app's Notifications page says
+that reminders ring in a browser.
+
+The web slice syncs `reminders` into a persisted collection and writes set, snooze
+and clear through the outbox, so they work offline; the device computes `nextAt`
+with the shared helpers to show a reminder at once. It resolves floating reminders in the
+zone the server keeps for the user (from the zone report and settings, kept for offline), not
+its own, so they show when they will ring. Saving a changed schedule clears `lastFiredAt` on
+the server and the device alike: a new schedule has not rung, so it offers no Snooze. The task's dock opens Catch's
+reminder panel (a drawer page on a phone, ADR 0009), a chip under the title
+snoozes, changes or clears it, and board cards carry a quiet bell. Settings →
+Notifications turns push on per browser and sets the snooze length and quick times,
+which sync through `/api/reminders/settings`; a device's unsent choice wins over the
+server's until it is sent. The device reports its zone on first use and again only
+when it changes. Settings → General picks a 12 or 24 hour clock for this device.
+The service worker shows a push as a notification tagged by task; a click focuses
+a window of the account and opens the task there, switching account when it rang
+for another one signed in on the device, or opens the app on the task when no
+window is open. Web Push delivery requires
 outbound access to the browser's service and a secure browser context.

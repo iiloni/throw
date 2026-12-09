@@ -1,4 +1,4 @@
-import { createFileRoute, redirect, useRouterState } from '@tanstack/react-router';
+import { createFileRoute, redirect, useNavigate, useRouterState } from '@tanstack/react-router';
 import { useEffect } from 'react';
 import { toast } from 'sonner';
 import { AppShell } from '@/components/AppShell/AppShell';
@@ -9,6 +9,7 @@ import { ProjectIconsProvider } from '@/components/ProjectIcon/ProjectIconsProvi
 import { TaskReferencesProvider } from '@/components/TaskReferences/TaskReferences';
 import { arrivedBySwitching, followAccountChanges } from '@/lib/accounts';
 import { getAuthToken, getSignedInUser } from '@/lib/auth';
+import { watchReminderNotifications, watchReminderSettings } from '@/lib/reminderNotifications';
 import { watchScrollBounce } from '@/lib/scrollBounce';
 import { needsServerUrl } from '@/lib/serverUrl';
 
@@ -34,6 +35,21 @@ function App() {
     const user = getSignedInUser();
     if (user && arrivedBySwitching()) toast(`Switched to ${user.name || user.email}`);
   }, []);
+  // Reminders (ADR 0021): this browser's push subscription, the device's zone and the user's
+  // quick times stay current, and a tapped notification opens its task.
+  useEffect(watchReminderSettings, []);
+  const navigate = useNavigate();
+  useEffect(
+    () =>
+      watchReminderNotifications((task) => {
+        void navigate({
+          to: '/w/$workspaceId/p/$projectId',
+          params: { workspaceId: task.workspaceId, projectId: task.projectId },
+          search: { view: 'board', task: task.id },
+        });
+      }),
+    [navigate],
+  );
   // A task opened from its link has drawn everything the warmup would.
   const taskOpen = useRouterState({
     select: (state) => Boolean((state.location.search as { task?: unknown }).task),

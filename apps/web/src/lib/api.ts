@@ -13,9 +13,13 @@ import type {
   CreateWebhook,
   CreateWorkspace,
   OauthApproval,
+  PushSubscriptionInput,
   RefreshLinkPreview,
   ReleasesResponse,
+  ReportTimeZone,
   RequestLinkPreviews,
+  SaveReminder,
+  SaveReminderSettings,
   SetProjectIcon,
   SetWebhookQuietMode,
   TagWriteResponse,
@@ -49,7 +53,10 @@ import {
   oauthCallbackSchema,
   oauthConsentSchema,
   oauthGrantsSchema,
+  pushKeySchema,
   releaseBindingResponseSchema,
+  reminderSettingsSchema,
+  testPushResponseSchema,
   txidResponseSchema,
   webhookQuietModeSchema,
   webhookResponseSchema,
@@ -67,6 +74,7 @@ import {
   ensureGithubReleasesSupport,
   ensureInstructionsSupport,
   ensureLinkPreviewsSupport,
+  ensureRemindersSupport,
   ensureStatusColorSupport,
   ensureTaskSizeSupport,
 } from './compatibility';
@@ -113,6 +121,16 @@ async function apiResponse(path: string, init: RequestInit) {
 async function request<T>(path: string, init: RequestInit): Promise<T> {
   const response = await apiResponse(path, init);
   return response.json() as Promise<T>;
+}
+
+/** Another account signed in on this device, which push registers for as well (ADR 0016). */
+const asAccount = (token: string | undefined) =>
+  token ? { Authorization: `Bearer ${token}` } : undefined;
+
+/** Reminder and push routes exist only on a server that says it keeps reminders (ADR 0021). */
+async function reminderRequest<T>(path: string, init: RequestInit): Promise<T> {
+  await ensureRemindersSupport();
+  return request<T>(path, init);
 }
 
 async function writeWithCapability<T>(
@@ -454,6 +472,54 @@ export const api = {
       body,
       ensureCommentReactionsSupport,
     ),
+  /** A reminder is saved whole, so replaying an insert or an update is the same request. */
+  saveReminder: (taskId: string, body: SaveReminder) =>
+    writeWithCapability<TxidResponse>(`/reminders/${taskId}`, 'PUT', body, ensureRemindersSupport),
+  deleteReminder: (taskId: string) =>
+    reminderRequest<TxidResponse>(`/reminders/${taskId}`, { method: 'DELETE' }),
+  reportTimeZone: (body: ReportTimeZone) =>
+    reminderRequest<{ timeZone: string }>('/reminders/time-zone', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    }),
+  reminderSettings: () =>
+    reminderRequest<unknown>('/reminders/settings', {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(20_000),
+    }).then(reminderSettingsSchema.parse),
+  saveReminderSettings: (body: SaveReminderSettings) =>
+    reminderRequest<{ ok: true }>('/reminders/settings', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    }),
+  pushKey: () =>
+    reminderRequest<unknown>('/push/key', {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(20_000),
+    }).then(pushKeySchema.parse),
+  /** `token` saves it for another account signed in here, too. */
+  savePushSubscription: (subscription: PushSubscriptionInput, token?: string) =>
+    reminderRequest<{ ok: true }>('/push/subscriptions', {
+      method: 'POST',
+      body: JSON.stringify(subscription),
+      headers: asAccount(token),
+      signal: AbortSignal.timeout(20_000),
+    }),
+  deletePushSubscription: (endpoint: string, token?: string, signal?: AbortSignal) =>
+    reminderRequest<{ ok: true }>('/push/subscriptions', {
+      method: 'DELETE',
+      body: JSON.stringify({ endpoint }),
+      headers: asAccount(token),
+      signal: signal ?? AbortSignal.timeout(20_000),
+    }),
+  testPush: (endpoint: string) =>
+    reminderRequest<unknown>('/push/test', {
+      method: 'POST',
+      body: JSON.stringify({ endpoint }),
+      signal: AbortSignal.timeout(30_000),
+    }).then(testPushResponseSchema.parse),
   removeCommentReaction: async (id: string) => {
     await ensureCommentReactionsSupport();
     return request<TxidResponse>(`/comment-reactions/${id}`, { method: 'DELETE' });

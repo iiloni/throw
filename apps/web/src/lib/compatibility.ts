@@ -35,6 +35,7 @@ function serverCapability(preference: string) {
   };
 
   return {
+    isSupported: supported,
     useSupport: () => useSyncExternalStore(store.subscribe, supported),
     readStorage(key: string | null) {
       if (!key?.startsWith(prefix)) return;
@@ -76,6 +77,7 @@ const customProjectIcons = serverCapability('custom-project-icons');
 const commentReplies = serverCapability('comment-replies');
 const agentAccess = serverCapability('agent-access');
 const linkPreviews = serverCapability('link-previews');
+const reminders = serverCapability('reminders');
 
 // A capability saved by one tab also updates the other tabs' live values.
 window.addEventListener('storage', ({ key }) => {
@@ -87,6 +89,7 @@ window.addEventListener('storage', ({ key }) => {
   commentReplies.readStorage(key);
   agentAccess.readStorage(key);
   linkPreviews.readStorage(key);
+  reminders.readStorage(key);
 });
 
 export const useTaskSizeSupport = taskSize.useSupport;
@@ -113,6 +116,15 @@ export const ensureAgentAccessSupport = agentAccess.ensureSupport;
 export const useLinkPreviewsSupport = linkPreviews.useSupport;
 export const ensureLinkPreviewsSupport = linkPreviews.ensureSupport;
 export const waitForLinkPreviews = linkPreviews.waitForSupport;
+/**
+ * Personal reminders and Web Push (ADR 0021): an older server has neither the shape nor the
+ * routes, so the controls stay hidden and queued reminder writes wait for one that does.
+ */
+export const useRemindersSupport = reminders.useSupport;
+export const ensureRemindersSupport = reminders.ensureSupport;
+export const waitForReminders = reminders.waitForSupport;
+/** Whether the server last said it keeps reminders, for code outside React. */
+export const remindersSupported = reminders.isSupported;
 
 let checkedUntil = 0;
 let checking: Promise<void> | null = null;
@@ -136,6 +148,7 @@ export function checkCompatibility(force = false): Promise<void> {
       commentReplies.remember(server, false);
       agentAccess.remember(server, false);
       linkPreviews.remember(server, false);
+      reminders.remember(server, false);
       githubLinksServer.set(null);
       githubReleasesServer.set(null);
       updateSyncStatus({ incompatibility: 'server-too-old' });
@@ -152,6 +165,7 @@ export function checkCompatibility(force = false): Promise<void> {
       commentReplies.remember(server, range.data.commentReplies);
       agentAccess.remember(server, range.data.agentAccess);
       linkPreviews.remember(server, range.data.linkPreviews);
+      reminders.remember(server, range.data.reminders);
       githubLinksServer.set(range.data.githubTaskLinks ? server : null);
       githubReleasesServer.set(range.data.githubReleases ? server : null);
       updateSyncStatus({
