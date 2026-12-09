@@ -19,6 +19,31 @@ test.describe('desktop rails', () => {
 
   const widthOf = (target: Locator) => target.evaluate((element) => element.clientWidth);
 
+  /**
+   * A rail's width once it has held still for 300 ms of painted frames. A gallery's cards are
+   * laid out for its resting width at once and stand still while it springs open, so they
+   * settle before it does; a row that changes under a rail still springing re-aims that spring
+   * rather than being followed exactly.
+   */
+  const restingWidth = (target: Locator) =>
+    target.evaluate(
+      (element) =>
+        new Promise<number>((resolve, reject) => {
+          const started = performance.now();
+          let still = started;
+          let last = Number.NaN;
+          const tick = (now: number) => {
+            const width = element.getBoundingClientRect().width;
+            if (width !== last) still = now;
+            last = width;
+            if (now - still >= 300) resolve(element.clientWidth);
+            else if (now - started > 10_000) reject(new Error('The rail never came to rest'));
+            else requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        }),
+    );
+
   /** Closes the backlog to its strip, once it has opened and the strip it leaves has settled. */
   async function closeBacklog(page: Page) {
     // Clicked while the opening rail still clips it, the button is first scrolled into view,
@@ -411,7 +436,7 @@ test.describe('desktop rails', () => {
     const backlog = rail(page, 'Backlog');
     await backlog.getByRole('button', { name: 'Open as a gallery' }).click();
     await settled(card(page, 'Pane four'));
-    const wide = await widthOf(backlog);
+    const wide = await restingWidth(backlog);
     // Every frame of the pane opening: the gallery's width, and the room its row leaves it
     // beside the closed strip and the gaps either side. Sampling runs until the gallery has
     // narrowed and it and its cards have held still for a while, however long a loaded host
@@ -497,7 +522,7 @@ test.describe('desktop rails', () => {
     const backlog = rail(page, 'Backlog');
     await backlog.getByRole('button', { name: 'Open as a gallery' }).click();
     await settled(card(page, 'Sidebar five'));
-    const wide = await widthOf(backlog);
+    const wide = await restingWidth(backlog);
     const [firstBefore, fifthBefore] = await Promise.all(
       ['Sidebar one', 'Sidebar five'].map(
         async (title) => (await card(page, title).boundingBox())!,
@@ -505,9 +530,9 @@ test.describe('desktop rails', () => {
     );
     expect(Math.round(firstBefore!.y)).toBe(Math.round(fifthBefore!.y));
 
-    const sampleMotion = () =>
+    const sampleMotion = (opening: boolean) =>
       page.evaluate(
-        () =>
+        (opening) =>
           new Promise<
             { width: number; room: number; masonry: string; cardX: number; headerRight: number }[]
           >((resolve) => {
@@ -527,24 +552,46 @@ test.describe('desktop rails', () => {
               headerRight: number;
             }[] = [];
             const started = performance.now();
-            const sample = (now: number) =>
+            let still = started;
+            // Every frame until the sidebar has slid all the way (open to its own width, or
+            // closed and gone) and the gallery and card have held still for a while, however
+            // long a loaded host takes, with a ceiling that leaves a failure to the checks. Its
+            // spring rests a pixel or so short of closed until it is removed.
+            const sample = () =>
               setTimeout(() => {
-                seen.push({
+                const now = performance.now();
+                const frame = {
                   width: aside.getBoundingClientRect().width,
                   room: row.getBoundingClientRect().width - 64 - 40,
                   masonry: grid.getAttribute('data-masonry') ?? '',
                   cardX: fifth.getBoundingClientRect().left - grid.getBoundingClientRect().left,
                   headerRight: closeBtn.getBoundingClientRect().right,
-                });
-                if (now - started < 1100) requestAnimationFrame(sample);
+                };
+                const previous = seen.at(-1);
+                seen.push(frame);
+                const search = document.querySelector<HTMLElement>('search[data-docked]');
+                const slid = opening
+                  ? search !== null &&
+                    search.parentElement!.getBoundingClientRect().width >=
+                      search.getBoundingClientRect().width - 0.5
+                  : search === null;
+                if (
+                  !previous ||
+                  !slid ||
+                  Math.abs(frame.width - previous.width) > 0.5 ||
+                  Math.abs(frame.cardX - previous.cardX) > 0.5
+                )
+                  still = now;
+                if (now - still < 300 && now - started < 10_000) requestAnimationFrame(sample);
                 else resolve(seen);
               });
             requestAnimationFrame(sample);
           }),
+        opening,
       );
 
     // Open the docked search sidebar while the backlog gallery is expanded.
-    const expandFrames = sampleMotion();
+    const expandFrames = sampleMotion(true);
     await page.keyboard.press('ControlOrMeta+k');
     const expanded = await expandFrames;
     await expect(
@@ -576,7 +623,7 @@ test.describe('desktop rails', () => {
     expect(fifthNarrow!.y).toBeGreaterThan(firstNarrow!.y + 40);
 
     // Collapse the docked search sidebar and verify the reverse transition.
-    const collapseFrames = sampleMotion();
+    const collapseFrames = sampleMotion(false);
     await page.keyboard.press('Escape');
     const collapsed = await collapseFrames;
     await expect(page.getByRole('search', { name: 'Search the board', exact: true })).toHaveCount(

@@ -71,6 +71,10 @@ integrations.
 - Task relations across the projects of a workspace: blocks, duplicate of and relates to.
 - Search, filters and a temporary sort on the boards, and a command palette elsewhere.
 - Trash with restore.
+- Personal time reminders on tasks and subtasks. Each workspace member has their own
+  one-time or recurring schedule. The server, sync shape, Web Push sender and Android
+  alarm feed are implemented. Web controls and service worker handling follow in the
+  next slice, then native Android alarms ([ADR 0021](decisions/0021-reminders.md)).
 - Offline-first web app and Android app.
 - An MCP server for reading workspace data, managing tasks and their relations, and
   creating, editing and reordering projects, statuses and tags. The account holder grants access
@@ -115,7 +119,7 @@ integrations.
 | --- | --- |
 | Teams, members, assignees, mention notifications | The data model leaves room; see [Workspace](#workspace). Mentions themselves are in comments. |
 | Milestones | Room is left: one optional reference on a task. |
-| Dates, reminders, recurring tasks | Arrive with or after milestones. |
+| Task dates, recurring tasks | Arrive with or after milestones. |
 | Cycles and sprints | Not planned. |
 | Attachments, images in descriptions | First follow-up after launch. |
 | List view | The board is the only layout for work itself. The [dependency graph](#the-dependency-graph) is a companion view of blocking relations, not a second way to arrange tasks: nothing is moved or ordered in it. |

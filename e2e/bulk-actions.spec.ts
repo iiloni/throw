@@ -462,17 +462,35 @@ test.describe('phone', () => {
     const rests = [await settledTop()];
     for (const role of ['Secondary', 'Primary']) {
       await touch.tap(tags.getByRole('tab', { name: new RegExp(`^${role}`) }));
-      const feet = await page.evaluate(async () => {
-        const panel = document.querySelector('[data-move-view]')!;
-        const seen: number[] = [];
-        for (let frame = 0; frame < 40; frame++) {
-          // Read once the frame is drawn, after the drawer has followed the views' layout.
-          await new Promise(requestAnimationFrame);
-          await new Promise((resolve) => setTimeout(resolve));
-          seen.push(Math.round(panel.getBoundingClientRect().bottom));
-        }
-        return seen;
-      });
+      const feet = await page.evaluate(
+        () =>
+          new Promise<number[]>((done) => {
+            const panel = document.querySelector('[data-move-view]')!;
+            // Each frame is read as it is painted: after its layout, once the drawer's own
+            // ResizeObserver has followed the views. A probe resized every frame has an observer
+            // of its own, made after the drawer's and so notified after it. A read in a task
+            // between frames can instead land after a commit has changed the views' height and
+            // before the next frame's layout, a state that is never drawn (THR-229).
+            const probe = document.createElement('div');
+            probe.style.cssText = 'position:fixed;top:0;left:0;height:1px;visibility:hidden';
+            document.body.append(probe);
+            const seen: number[] = [];
+            const observer = new ResizeObserver(() => {
+              seen.push(Math.round(panel.getBoundingClientRect().bottom));
+              if (seen.length < 40) return;
+              observer.disconnect();
+              probe.remove();
+              done(seen);
+            });
+            observer.observe(probe);
+            const resize = (frame: number) => {
+              if (!probe.isConnected) return;
+              probe.style.width = `${(frame % 2) + 1}px`;
+              requestAnimationFrame(() => resize(frame + 1));
+            };
+            resize(0);
+          }),
+      );
       expect(Math.max(...feet) - Math.min(...feet)).toBeLessThanOrEqual(1);
       rests.push(await settledTop());
       await page.screenshot({ path: testInfo.outputPath(`phone-tags-${role.toLowerCase()}.png`) });

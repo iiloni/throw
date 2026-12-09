@@ -209,6 +209,47 @@ export async function waitForCachedProject(page: Page, projectId: string, status
 }
 
 /**
+ * A write reaches the device's outbox a moment after the screen shows it, behind any other
+ * outbox transaction (such as an offline retry's bookkeeping), and a reload before then aborts
+ * it. Wait for every pending write to be stored before reloading with writes queued.
+ */
+export async function waitForQueuedWrites(page: Page) {
+  await expect
+    .poll(
+      () =>
+        page.evaluate(async () => {
+          const { getPendingWriteIds } = await import(/* @vite-ignore */ '/src/lib/syncStatus.ts');
+          const pending: string[] = getPendingWriteIds();
+          const stored = new Set<string>();
+          for (const { name } of await indexedDB.databases()) {
+            if (!name?.startsWith('throw-outbox-')) continue;
+            const outbox = await new Promise<IDBDatabase>((resolve, reject) => {
+              const request = indexedDB.open(name);
+              request.onsuccess = () => resolve(request.result);
+              request.onerror = () => reject(request.error);
+            });
+            try {
+              const keys = await new Promise<IDBValidKey[]>((resolve, reject) => {
+                const request = outbox
+                  .transaction('transactions')
+                  .objectStore('transactions')
+                  .getAllKeys();
+                request.onsuccess = () => resolve(request.result);
+                request.onerror = () => reject(request.error);
+              });
+              for (const key of keys) stored.add(String(key));
+            } finally {
+              outbox.close();
+            }
+          }
+          return pending.every((id) => stored.has(`tx:${id}`));
+        }),
+      { timeout: APP_LOAD_TIMEOUT },
+    )
+    .toBe(true);
+}
+
+/**
  * The rows a shape holds for the signed-in user now, read through the server's proxy. The
  * first response is the shape as it was when Electric first built it, so this follows its
  * log to the end. A row that leaves with its workspace's membership, such as a deleted

@@ -18,6 +18,7 @@ export * from './projectIcons';
 export * from './projects';
 export * from './protocol';
 export * from './releases';
+export * from './reminders';
 export * from './sizes';
 export * from './statuses';
 export * from './sync';

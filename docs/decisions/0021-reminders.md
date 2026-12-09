@@ -1,0 +1,85 @@
+# 0021. Personal task reminders
+
+Status: accepted.
+
+## Ownership and compatibility
+
+A workspace member can set one time reminder per task, including a subtask.
+Two members can choose different times for the same task. The reminder belongs
+to the account across its devices. Setting it or ringing it leaves the task,
+its history and its outbound webhooks alone.
+
+The primary key is `(user_id, task_id)`. The server copies the task's workspace
+ID on save. A foreign key to that user's workspace membership removes the
+reminder when the member leaves. Purging the task or deleting the account also
+removes it. Electric can therefore filter the separate reminders shape by
+`user_id`. Its explicit column list excludes the derived, indexed `fire_at`.
+
+The compatibility endpoint advertises `reminders: true` under protocol 1.
+Clients use the shape, reminder routes and push routes only when the server
+advertises support. A client using an older server can continue its ordinary
+work and retain queued reminder writes until the capability appears. See
+[ADR 0003](0003-api-compatibility.md) and [ADR 0004](0004-workspace-membership.md).
+
+## Time and replay
+
+`starts_at` and `next_at` are wall times to the minute. A null `time_zone`
+follows the user's last reported zone, with UTC as the fallback before the
+first report. A named zone stays fixed while the user travels. Devices report
+their zone on first use and when it changes. Only a change report can replace
+a zone another device already supplied. Travel recalculates floating fire times.
+A snooze always refers to an instant.
+
+The recurrence engine in `packages/shared/src/reminders.ts` follows Catch
+ADR 0018. Daily, weekly, monthly and yearly schedules take an interval and
+can end by date or count. Weekly repeats can select weekdays. Monthly repeats
+can select the first through fourth or last weekday, or use the start's day
+number, clamped to the month's last day. A skipped wall time moves forward
+by the clock change. A repeated wall time rings on its first showing.
+
+A PUT saves the user's schedule and a DELETE removes it. Both return the
+transaction ID on a change and a null ID for an unchanged reminder on an
+accessible task. A replay preserves the next occurrence even after a ring.
+A separate settings resource holds the user's zone, Morning, Afternoon and
+Evening times, and preferred snooze length of 15, 30 (default) or 60 minutes.
+
+## Delivery and recovery
+
+The server checks for due instants on startup and every ten seconds. It locks
+the reminder, task, parent and project while checking eligibility, skips missed
+repeats, and commits the next wall time, next instant and last ring before sending.
+Delivery is best effort. A crash, push service rejection, rate limit or timeout can
+lose that ring. The next tick and a process restart both use the committed schedule.
+
+An in-app backup restore closes admission to the scheduler, drops any push still
+being claimed and waits for in-flight deliveries before replacing the database.
+Restoring an older archive intentionally rewinds schedules. An occurrence already
+delivered before the restore can ring again if the archive still has it pending.
+
+A task in the trash, below a trashed parent, or in a trashed project keeps its
+schedule untouched. Restoring it makes it eligible at the next check. A ring
+overdue by up to 24 hours is delivered once. Older occurrences advance silently.
+The same rule applies after server downtime.
+
+Browsers opt in per account and endpoint. The server encrypts the task title
+for the subscribing browser (RFC 8291) and signs a VAPID token (RFC 8292)
+using Node crypto. It checks HTTPS push hosts from Google, Mozilla, Apple or
+Microsoft both when accepting a subscription and when sending, and never
+follows redirects. A 404 or 410 retires the stale subscription. The server provides account-scoped unsubscribe for one browser.
+The web-client slice will call it before ending the session and handle offline
+sign-out. Other accounts and devices keep their subscriptions.
+
+The VAPID pair is generated on first use. Whole-server backups retain the pair,
+subscriptions, settings and reminders so restored servers can reach subscribed
+browsers. A holder of the archive could send pushes to those browsers. Session
+credentials follow the existing [backup policy](../backups.md).
+
+## Client slices
+
+The server supplies up to sixteen upcoming wall times per active reminder from
+`GET /api/reminders/alarms`, including its fixed zone (or null) and snooze
+instant. The planned Android alarm service can use that response for hourly
+background refresh and schedule local alarms while offline. Browser pickers,
+notification settings and service worker handling come in the web slice.
+Native alarm delivery comes in the Android slice. Web Push delivery requires
+outbound access to the browser's service and a secure browser context.

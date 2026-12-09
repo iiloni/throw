@@ -23,6 +23,8 @@ GitHub connections and their delivery IDs are excluded, including when restoring
 contains them. After a restore, reconnect OAuth clients, issue fresh MCP tokens, recreate webhooks for the clients you
 want to reconnect, and connect projects to GitHub again (updating the webhook's URL and secret
 on GitHub).
+Backups also retain personal reminders, reminder settings, the server VAPID key and browser
+subscriptions. A holder of the archive can use those keys to send notifications to subscribed browsers.
 Invite hashes and claim history are restored as of backup time. An unexpired link used or
 revoked since the backup may work again. Revoke it after restore if needed.
 Task, comment and board structure history retain their attribution. Restore invalidates

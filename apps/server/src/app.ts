@@ -30,6 +30,8 @@ import { githubRoutes } from './routes/github';
 import { linkPreviewAssetRoutes, linkPreviewRoutes } from './routes/linkPreviews';
 import { mcpTokenRoutes } from './routes/mcpTokens';
 import { projectRoutes } from './routes/projects';
+import { pushRoutes } from './routes/push';
+import { reminderRoutes } from './routes/reminders';
 import { shapeRoutes } from './routes/shapes';
 import { statusRoutes } from './routes/statuses';
 import { tagRoutes } from './routes/tags';
@@ -126,6 +128,7 @@ export function createApp() {
       commentReplies: true,
       agentAccess: true,
       linkPreviews: true,
+      reminders: true,
     });
   });
 
@@ -154,6 +157,8 @@ export function createApp() {
     .route('/tasks', taskRoutes)
     .route('/comments', commentRoutes)
     .route('/comment-reactions', commentReactionRoutes)
+    .route('/reminders', reminderRoutes)
+    .route('/push', pushRoutes)
     .route('/tags', tagRoutes)
     .route('/task-relations', taskRelationRoutes)
     .route('/link-previews', linkPreviewRoutes)

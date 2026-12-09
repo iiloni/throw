@@ -11,6 +11,8 @@ import type {
   Priority,
   PriorityNames,
   ProjectIconContentType,
+  Recurrence,
+  ReminderTimes,
   Size,
   StatusCategory,
   TagIconName,
@@ -26,6 +28,7 @@ import {
   boolean,
   check,
   customType,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -1047,3 +1050,66 @@ export const linkPreviewAssets = pgTable('link_preview_assets', {
   data: bytea().notNull(),
   createdAt: createdAt(),
 });
+
+/** Personal schedules. Leaving the workspace also removes the user's synced rows. */
+export const reminders = pgTable(
+  'reminders',
+  {
+    userId: text().notNull(),
+    taskId: uuid()
+      .notNull()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
+    workspaceId: uuid().notNull(),
+    kind: text({ enum: ['time'] })
+      .notNull()
+      .default('time'),
+    startsAt: text().notNull(),
+    nextAt: text(),
+    timeZone: text(),
+    recurrence: jsonb().$type<Recurrence>(),
+    snoozedUntil: timestamp({ withTimezone: true }),
+    lastFiredAt: timestamp({ withTimezone: true }),
+    fireAt: timestamp({ withTimezone: true }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.taskId] }),
+    foreignKey({
+      columns: [table.workspaceId, table.userId],
+      foreignColumns: [workspaceMembers.workspaceId, workspaceMembers.userId],
+    }).onDelete('cascade'),
+    index().on(table.taskId),
+    index().on(table.workspaceId, table.userId),
+    index().on(table.fireAt).where(sql`${table.fireAt} IS NOT NULL`),
+  ],
+);
+
+export const reminderSettings = pgTable('reminder_settings', {
+  userId: text()
+    .primaryKey()
+    .references(() => user.id, { onDelete: 'cascade' }),
+  timeZone: text(),
+  times: jsonb().$type<ReminderTimes>(),
+  snoozeMinutes: integer().notNull().default(30),
+});
+
+export const pushKeys = pgTable('push_keys', {
+  id: text().primaryKey(),
+  publicKey: text().notNull(),
+  privateKey: text().notNull(),
+  createdAt: createdAt(),
+});
+
+export const pushSubscriptions = pgTable(
+  'push_subscriptions',
+  {
+    userId: text()
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    endpoint: text().notNull(),
+    p256dh: text().notNull(),
+    auth: text().notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.endpoint] })],
+);

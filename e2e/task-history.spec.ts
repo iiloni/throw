@@ -7,6 +7,7 @@ import {
   shapeRows,
   signUp,
   waitForCachedProject,
+  waitForQueuedWrites,
 } from './helpers';
 
 const body = (text: string) => [{ type: 'paragraph', content: [{ type: 'text', text }] }];
@@ -312,7 +313,7 @@ test('offline comments survive reload, sync in server order, and refused changes
   const f = await fixture(page);
   const editId = await f.comment('Edit offline');
   const deleteId = await f.comment('Delete offline');
-  await expect(f.history).toContainText('Delete offline');
+  await expect(f.history).toContainText('Delete offline', { timeout: APP_LOAD_TIMEOUT });
   await waitForCachedProject(
     page,
     f.projectId,
@@ -347,11 +348,13 @@ test('offline comments survive reload, sync in server order, and refused changes
     const title = f.pane.getByRole('textbox', { name: 'Task title' });
     await title.fill('Offline title');
     await title.press('Enter');
+    await waitForQueuedWrites(page);
     await f.update({ title: { before: 'Prepare the release', after: 'Server title' } });
     await page.reload();
     await expect(f.history).toContainText('Written and edited offline', {
       timeout: APP_LOAD_TIMEOUT,
     });
+    await expect(title).toHaveValue('Offline title');
     await expect(f.history).toContainText('Pending sync');
     await expect(f.history).not.toContainText('Delete offline');
     await page.unroute('**/api/**');
