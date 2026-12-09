@@ -29,6 +29,41 @@ test.describe('desktop rails', () => {
     await expect.poll(() => widthOf(rail(page, 'Backlog'))).toBe(64);
   }
 
+  /**
+   * Waits, in the page, until every rearranging place has sat unshifted and still, with no copy
+   * in flight, for 300 ms of painted frames.
+   */
+  const boardAtRest = (page: Page) =>
+    page.evaluate(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          const started = performance.now();
+          let quiet = started;
+          let last = '';
+          const tick = (now: number) => {
+            const places = [...document.querySelectorAll<HTMLElement>('[data-rearrange]')];
+            const moving =
+              document.querySelector('[data-rearrange-copy]') !== null ||
+              places.some(
+                (element) =>
+                  element.style.translate || element.style.clipPath || element.style.zIndex,
+              );
+            const layout = places
+              .map((element) => {
+                const box = element.getBoundingClientRect();
+                return `${element.dataset.rearrange}:${box.left.toFixed(1)},${box.top.toFixed(1)}`;
+              })
+              .join('|');
+            if (moving || layout !== last) quiet = now;
+            last = layout;
+            if (now - quiet >= 300) resolve();
+            else if (now - started > 15_000) reject(new Error('The board never came to rest'));
+            else requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        }),
+    );
+
   test('closing the backlog the first time carries the active columns without their cards jumping', async ({
     page,
   }) => {
@@ -46,7 +81,14 @@ test.describe('desktop rails', () => {
     await expect(
       page.getByRole('region', { name: 'Review', exact: true }).getByRole('article'),
     ).toHaveCount(1);
+    await expect(
+      rail(page, 'Backlog').getByRole('region', { name: 'Backlog tasks' }).getByRole('article'),
+    ).toHaveCount(2);
     await settled(card(page, 'Low priority'));
+    // Then the whole board at rest: a card or field that landed late leaves other columns'
+    // places (a Review add button, say) springing home for a while after one card stands still,
+    // and the record below would take that settle for the close's.
+    await boardAtRest(page);
     await page.evaluate(() => {
       const record = { shifted: [] as string[], drift: 0 };
       Object.assign(window, { railClose: record });
