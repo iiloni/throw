@@ -26,6 +26,7 @@ import { backupDownloadRoutes } from './routes/backups';
 import { commentReactionRoutes } from './routes/commentReactions';
 import { commentRoutes } from './routes/comments';
 import { githubRoutes } from './routes/github';
+import { linkPreviewAssetRoutes, linkPreviewRoutes } from './routes/linkPreviews';
 import { mcpTokenRoutes } from './routes/mcpTokens';
 import { projectRoutes } from './routes/projects';
 import { shapeRoutes } from './routes/shapes';
@@ -101,6 +102,8 @@ export function createApp() {
     githubReceiver({ store: githubReceiverStore, key: githubSecretKey }),
   );
   app.route('/api/admin/backups', backupDownloadRoutes);
+  // Images for `<img>` tags, which send no protocol header or session (ADR 0020).
+  app.route('/api/link-previews/assets', linkPreviewAssetRoutes);
   app.use('/api/*', requireCompatibleProtocol);
   app.use('/api/*', (c, next) =>
     c.req.path === '/api/admin/backups/upload' ? next() : jsonBodyLimit(c, next),
@@ -120,6 +123,7 @@ export function createApp() {
       commentReactions: true,
       customProjectIcons: true,
       commentReplies: true,
+      linkPreviews: true,
     });
   });
 
@@ -149,6 +153,7 @@ export function createApp() {
     .route('/comment-reactions', commentReactionRoutes)
     .route('/tags', tagRoutes)
     .route('/task-relations', taskRelationRoutes)
+    .route('/link-previews', linkPreviewRoutes)
     .route('/shapes', shapeRoutes);
 
   return api;

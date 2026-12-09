@@ -12,6 +12,7 @@ import type { PgUpdateSetSource } from 'drizzle-orm/pg-core';
 import type { z } from 'zod';
 import { db, type Transaction } from '../db/client';
 import { projects, statuses, taskActivity, tasks, taskTags } from '../db/schema';
+import { trackLinks } from '../linkPreviews';
 import { enqueueWebhooks } from '../webhooks/enqueue';
 import {
   completeParent,
@@ -167,6 +168,7 @@ export function createTask(actor: WriteActor, input: z.output<typeof createTaskS
       statusId: status.id,
       closedAt: isClosedCategory(status.category) ? sql`now()` : null,
     });
+    await trackLinks(tx, project.workspaceId, [body.description]);
 
     if (validSecondary.length)
       await tx.insert(taskTags).values(
@@ -407,6 +409,7 @@ export function updateTask(actor: WriteActor, id: string, input: UpdateTask, mov
       await tx.update(tasks).set(set).where(eq(tasks.id, id));
       txid = await currentTxid(tx);
     }
+    if (plan.set.description) await trackLinks(tx, task.workspaceId, [plan.set.description]);
     const subtask = {
       parentId: task.parentId,
       trashed: task.deletedAt !== null,

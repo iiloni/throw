@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { Project, Status, Task } from '@throw/shared';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { TaskPaneExpandContext } from '@/components/Board/taskMotionContext';
+import { TaskPaneExpandContext, TaskPaneWidthContext } from '@/components/Board/taskMotionContext';
 import { TaskDetails } from './TaskDetails';
 
 vi.stubGlobal(
@@ -21,6 +21,11 @@ const fake = vi.hoisted(() => ({
   hapticsSuccess: vi.fn(),
   toast: vi.fn(),
 }));
+const synced = vi.hoisted(() => ({
+  githubLinks: [] as unknown[],
+  comments: [] as unknown[],
+  previews: new Map<string, unknown>(),
+}));
 
 vi.mock('sonner', () => ({ toast: fake.toast }));
 vi.mock('@/lib/tasks', () => ({
@@ -35,7 +40,9 @@ vi.mock('@/lib/haptics', () => ({
 vi.mock('@/lib/collections', () => ({
   useTags: () => ({ tags: [], isLoading: false }),
   useTaskTags: () => ({ taskTags: [], isLoading: false }),
-  useTaskGithubLinksOf: () => ({ links: [], isLoading: false }),
+  useTaskGithubLinksOf: () => ({ links: synced.githubLinks, isLoading: false }),
+  useTaskComments: () => ({ comments: synced.comments, isLoading: false }),
+  useLinkPreviews: () => synced.previews,
   useGithubReleases: () => ({ releases: [], isLoading: false }),
   useTaskGithubReleasesOf: () => ({ bindings: [], isLoading: false }),
 }));
@@ -64,7 +71,12 @@ vi.mock('./TaskDescription', () => ({ TaskDescription: () => null }));
 vi.mock('./TaskDrawer', () => ({ TaskDrawer: () => null }));
 vi.mock('./TaskTimeline', () => ({
   TaskRefusalNotice: () => null,
-  TaskTimeline: () => null,
+  // The Links tab, where narrow panes and phones list a task's links.
+  TaskTimeline: ({
+    links,
+  }: {
+    links?: { inTabs: boolean; count: number; content: import('react').ReactNode };
+  }) => (links?.inTabs ? <div data-links-tab={links.count}>{links.content}</div> : null),
 }));
 
 const project: Project = {
@@ -112,6 +124,9 @@ const baseTask: Task = {
 
 beforeEach(() => {
   for (const mock of Object.values(fake)) mock.mockReset();
+  synced.githubLinks = [];
+  synced.comments = [];
+  synced.previews = new Map();
 });
 
 afterEach(() => {
@@ -251,4 +266,130 @@ it('offers no expansion on a phone, or with no board to expand over', () => {
   unmount();
   render(<TaskDetails task={baseTask} project={project} statuses={statuses} tasks={[baseTask]} />);
   expect(screen.queryByRole('button', { name: 'Expand task' })).toBeNull();
+});
+
+const paragraph = (...content: object[]) => [{ type: 'paragraph', content, children: [] }];
+const linkTo = (href: string) => ({
+  type: 'link',
+  href,
+  content: [{ type: 'text', text: href, styles: {} }],
+});
+const linkedTask: Task = {
+  ...baseTask,
+  description: paragraph(
+    linkTo('https://example.com/spec'),
+    linkTo('https://github.com/iiloni/throw/pull/9'),
+  ),
+};
+
+it('puts the web links of a task’s text in a wide pane’s side column, past its GitHub links', () => {
+  synced.githubLinks = [linkedGithub()];
+  synced.comments = [
+    {
+      id: 'comment-1',
+      workspaceId: 'workspace-1',
+      projectId: 'project-1',
+      taskId: 'task-1',
+      userId: 'user-1',
+      viaTokenName: null,
+      replyToId: null,
+      body: paragraph({ type: 'text', text: 'Also https://docs.example.org/guide', styles: {} }),
+      createdAt: '2026-10-16T00:00:00Z',
+      editedAt: null,
+    },
+  ];
+  synced.previews = new Map([
+    [
+      'https://example.com/spec',
+      {
+        workspaceId: 'workspace-1',
+        url: 'https://example.com/spec',
+        status: 'ready',
+        title: 'The spec',
+        description: null,
+        siteName: 'Example',
+        imageHash: null,
+        imageWidth: null,
+        imageHeight: null,
+        iconHash: null,
+        hue: 140,
+        fetchedAt: '2026-10-15T00:00:00Z',
+      },
+    ],
+  ]);
+  const { container } = render(
+    <TaskPaneWidthContext.Provider value={800}>
+      <TaskDetails task={linkedTask} project={project} statuses={statuses} tasks={[linkedTask]} />
+    </TaskPaneWidthContext.Provider>,
+  );
+  const column = container.querySelector<HTMLElement>('[data-task-column]')!;
+  expect(column.getAttribute('aria-hidden')).toBeNull();
+  const cards = [...column.querySelectorAll<HTMLElement>('[data-link-card]')].map(
+    (card) => card.dataset.linkCard,
+  );
+  expect(cards).toEqual(['https://example.com/spec', 'https://docs.example.org/guide']);
+  expect(column.querySelectorAll('[data-github-link]')).toHaveLength(1);
+  expect(screen.getByRole('article', { name: 'The spec' }).dataset.linkHue).toBe('140');
+});
+
+it('keeps the side column shut for a task whose only link is its own pull request', () => {
+  synced.githubLinks = [];
+  const task: Task = {
+    ...baseTask,
+    description: paragraph(linkTo('https://github.com/iiloni/throw/pull/9')),
+  };
+  const { container, rerender } = render(
+    <TaskPaneWidthContext.Provider value={800}>
+      <TaskDetails task={task} project={project} statuses={statuses} tasks={[task]} />
+    </TaskPaneWidthContext.Provider>,
+  );
+  // Before the pull request is linked its address is a web link and opens the column.
+  expect(container.querySelector('[data-task-column]')?.getAttribute('aria-hidden')).toBeNull();
+  synced.githubLinks = [linkedGithub()];
+  rerender(
+    <TaskPaneWidthContext.Provider value={800}>
+      <TaskDetails task={task} project={project} statuses={statuses} tasks={[task]} />
+    </TaskPaneWidthContext.Provider>,
+  );
+  expect(container.querySelectorAll('[data-link-card]')).toHaveLength(0);
+});
+
+function linkedGithub() {
+  return {
+    id: 'link-2',
+    workspaceId: 'workspace-1',
+    projectId: 'project-1',
+    taskId: 'task-1',
+    repo: 'iiloni/throw',
+    kind: 'pr',
+    number: 9,
+    url: 'https://github.com/iiloni/throw/pull/9',
+    title: 'The fix',
+    state: 'open',
+    reviewDecision: null,
+    checksSummary: null,
+    branch: null,
+    mergeCommitSha: null,
+    mergedAt: null,
+    createdAt: '2026-10-15T00:00:00Z',
+    updatedAt: '2026-10-15T00:00:00Z',
+  };
+}
+
+it('lists a phone task’s web links in its Links tab', () => {
+  const { container } = render(
+    <TaskDetails
+      task={linkedTask}
+      project={project}
+      statuses={statuses}
+      tasks={[linkedTask]}
+      phone
+    />,
+  );
+  const tab = container.querySelector<HTMLElement>('[data-links-tab]')!;
+  expect(tab.dataset.linksTab).toBe('2');
+  expect(
+    [...tab.querySelectorAll<HTMLElement>('[data-link-card]')].map((card) => card.dataset.linkCard),
+  ).toEqual(['https://example.com/spec', 'https://github.com/iiloni/throw/pull/9']);
+  expect(container.querySelector('[data-task-column]')).toBeNull();
 });

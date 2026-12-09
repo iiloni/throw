@@ -96,6 +96,11 @@ integrations.
   and tag pushes bind merged tasks to shipped versions. MCP can list tasks by release or find
   merged work awaiting a release; the task pane shows the release that shipped a task, and boards
   filter by a release or by Unreleased ([ADR 0017](decisions/0017-github-integration.md)).
+- Link previews: the web links in a task's description and comments show as quiet cards
+  among its links (the side column of a wide desktop pane, the Links tab elsewhere), with the
+  page's image, title, description and site on a hint of the site's color. The server fetches
+  them safely and keeps copies of their images; a pull request or issue the task already has
+  as a GitHub link is not shown twice ([ADR 0020](decisions/0020-link-previews.md)).
 
 ### Out of scope
 

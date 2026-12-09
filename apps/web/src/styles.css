@@ -419,6 +419,20 @@
 }
 
 /*
+ * Link preview cards (ADR 0020): a site's color is only an OKLCH hue, given one quiet
+ * lightness and chroma per theme as tag colors are, so a loud brand reads like a calm one and
+ * text contrast holds. A site without a clear color keeps a neutral card.
+ */
+[data-link-tint] {
+  --link-bg: light-dark(oklch(0 0 0 / 0.035), oklch(1 0 0 / 0.05));
+  --link-accent: var(--muted-foreground);
+}
+[data-link-tint][data-link-hue] {
+  --link-bg: light-dark(oklch(0.96 0.03 var(--link-hue)), oklch(0.31 0.045 var(--link-hue)));
+  --link-accent: light-dark(oklch(0.5 0.13 var(--link-hue)), oklch(0.8 0.1 var(--link-hue)));
+}
+
+/*
  * Project and tag colors, set with data-color. Matches COLORS in @throw/shared. Hues share
  * one lightness and chroma per theme, so text contrast is the same on every color.
  */
@@ -578,6 +592,8 @@
   --color-ring: var(--ring);
   --color-tint: var(--tint);
   --color-tint-accent: var(--tint-accent);
+  --color-link: var(--link-bg);
+  --color-link-accent: var(--link-accent);
   --color-brand: var(--brand);
   --color-brand-foreground: var(--brand-foreground);
 }

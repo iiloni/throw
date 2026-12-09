@@ -30,6 +30,9 @@ import {
   createWorkspaceSchema,
   type GithubRelease,
   githubReleaseSchema,
+  type LinkPreview,
+  linkPreviewKey,
+  linkPreviewSchema,
   type Project,
   parseTimestamptz,
   projectIconSchema,
@@ -55,7 +58,7 @@ import {
   updateWorkspaceSchema,
   workspaceSchema,
 } from '@throw/shared';
-import { useSyncExternalStore } from 'react';
+import { useMemo, useSyncExternalStore } from 'react';
 import { toast } from 'sonner';
 import { uuidv7 } from 'uuidv7';
 import { z } from 'zod';
@@ -77,6 +80,7 @@ import {
   commentReactionsShapeFetch,
   githubLinksShapeFetch,
   githubReleasesShapeFetch,
+  linkPreviewsShapeFetch,
   projectIconsShapeFetch,
   shapeFetch,
 } from './shapeFetch';
@@ -466,6 +470,24 @@ export const commentReactionsCollection = createCollection(
   ),
 );
 
+/**
+ * What the server found at the web links in the workspaces' tasks (ADR 0020). The server
+ * writes them; devices only read. Started with the other background collections, so a cold
+ * start never waits on them.
+ */
+export const linkPreviewsCollection = createCollection(
+  persisted(
+    electricCollectionOptions({
+      ...syncedLater,
+      id: 'link-previews',
+      schema: linkPreviewSchema,
+      getKey: linkPreviewKey,
+      shapeOptions: { ...shapeOptions('link-previews'), fetchClient: linkPreviewsShapeFetch },
+    }),
+    1,
+  ),
+);
+
 const backgroundCollections = [
   projectIconsCollection,
   taskGithubLinksCollection,
@@ -474,6 +496,7 @@ const backgroundCollections = [
   activityCollection,
   commentsCollection,
   commentReactionsCollection,
+  linkPreviewsCollection,
 ];
 
 /** Starts the collections a board's first paint does not need, and lets Electric catch up. */
@@ -1094,6 +1117,33 @@ export function useTaskCommentReactions(taskId: string) {
     [taskId],
   );
   return useSteadyRows(data);
+}
+
+const emptyTaskComments: Comment[] = [];
+
+/** One task's comments, for the links in them. */
+export function useTaskComments(taskId: string) {
+  const { data = emptyTaskComments, isLoading } = useLiveQuery(
+    (q) =>
+      q.from({ comment: commentsCollection }).where(({ comment }) => eq(comment.taskId, taskId)),
+    [taskId],
+  );
+  return { comments: useSteadyRows(data), isLoading };
+}
+
+const emptyLinkPreviews: LinkPreview[] = [];
+
+/** One workspace's link previews, by normalized URL. */
+export function useLinkPreviews(workspaceId: string) {
+  const { data = emptyLinkPreviews } = useLiveQuery(
+    (q) =>
+      q
+        .from({ preview: linkPreviewsCollection })
+        .where(({ preview }) => eq(preview.workspaceId, workspaceId)),
+    [workspaceId],
+  );
+  const rows = useSteadyRows(data);
+  return useMemo(() => new Map(rows.map((row) => [row.url, row])), [rows]);
 }
 
 const emptyRelations: TaskRelation[] = [];

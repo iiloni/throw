@@ -561,6 +561,35 @@ An image uploaded as a project's icon (THR-189, ADR 0019): one row per project
   images say so through the `customProjectIcons` capability; the app then offers no upload
   and holds the shape back. Older apps draw a `custom:` icon as the default folder.
 
+## Link preview
+
+What the server found at a web link in a workspace's task descriptions and comments (THR-31,
+ADR 0020): one row per workspace and normalized URL (`link_previews`, synced as
+`link-previews`). Only the server writes it.
+
+| Field | Who sets it | Notes |
+| --- | --- | --- |
+| `workspaceId`, `url` | Server | The key. `url` is the link without its fragment (`normalizeUrl`). |
+| `status` | Server | `pending` until fetched, then `ready` or `failed`. |
+| `title`, `description`, `siteName` | Server | From the page's Open Graph or Twitter tags or `<title>`, whitespace collapsed and capped. |
+| `imageHash`, `imageWidth`, `imageHeight` | Server | The page's image as a WebP thumbnail in `link_preview_assets`, fit in 720 px. |
+| `iconHash` | Server | The site's icon as a 64 px PNG in `link_preview_assets`. |
+| `hue` | Server | An OKLCH hue (0 to 359) from the site's `theme-color` or its icon, or null for a gray or no color. |
+| `fetchedAt` | Server | When it was last fetched. |
+
+- **Writes queue them.** A task create, a description change, a comment create or a comment
+  edit (from a device or MCP) adds a `pending` row for each new link in its text, at most 20
+  per document, in its own transaction. A `failed` row linked again more than a day after its
+  fetch goes back to `pending`. Nothing is queued while `LINK_PREVIEWS=false`.
+- **Refresh** (`POST /api/link-previews/refresh` with `workspaceId` and `url`, online only)
+  sets a member's row back to `pending` and answers `{ txid }`; 404 for a row the user cannot
+  reach or that does not exist, 503 while fetching is off.
+- **Assets** (`link_preview_assets`: `hash`, `contentType`, `data`) are named by the SHA-256 of
+  their bytes, shared by every workspace, served without auth at
+  `/api/link-previews/assets/:hash` and never synced. Nothing deletes them yet.
+- Rows go with their workspace. Removing a link from the text leaves its row; the app shows
+  previews only for the links the text holds now.
+
 ## What other tables keep doing
 
 Workspaces, projects, statuses and comments apply updates in the order they arrive, with a

@@ -4,6 +4,7 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import { db, type Transaction } from '../db/client';
 import { commentActivity, comments, tasks } from '../db/schema';
+import { trackLinks } from '../linkPreviews';
 import { enqueueWebhooks } from '../webhooks/enqueue';
 import { mentionsIn } from './mentionables';
 import { currentTxid } from './txid';
@@ -90,6 +91,7 @@ export function createComment(
         createdAt: inserted.createdAt,
       });
       await announceComment(tx, actor, 'created', { ...inserted, number }, inserted.body);
+      await trackLinks(tx, inserted.workspaceId, [inserted.body]);
       return currentTxid(tx);
     }
     const [existing] = await tx
@@ -200,6 +202,7 @@ export function updateComment(actor: WriteActor, id: string, body: CommentBody) 
     if (comment.userId !== actor.userId) return 'not-author';
     if (isDeepStrictEqual(comment.body, body)) return null;
     await tx.update(comments).set({ body, editedAt: appliedAt }).where(eq(comments.id, id));
+    await trackLinks(tx, comment.workspaceId, [body]);
     await recordCommentEdit(tx, actor, comment, body);
     return currentTxid(tx);
   });

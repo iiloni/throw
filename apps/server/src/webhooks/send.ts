@@ -32,7 +32,7 @@ const MAX_CONCURRENT_LOOKUPS = 2;
 let activeLookups = 0;
 const waitingLookups: (() => void)[] = [];
 
-async function systemResolve(hostname: string): Promise<LookupAddress[]> {
+export async function systemResolve(hostname: string): Promise<LookupAddress[]> {
   if (activeLookups >= MAX_CONCURRENT_LOOKUPS)
     await new Promise<void>((resolve) => waitingLookups.push(resolve));
   activeLookups += 1;
