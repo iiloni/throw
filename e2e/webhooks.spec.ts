@@ -1,6 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { createMcpTokenResponseSchema } from '../packages/shared/src/mcpTokens';
 import { STARTER_STATUSES } from '../packages/shared/src/statuses';
@@ -10,7 +8,7 @@ import {
   webhooksResponseSchema,
   webhookTestResponseSchema,
 } from '../packages/shared/src/webhooks';
-import { APP_LOAD_TIMEOUT, createAccount, signUp } from './helpers';
+import { APP_LOAD_TIMEOUT, connectMcp, createAccount, signUp } from './helpers';
 import { expectSigned, startReceiver } from './webhook-helpers';
 
 type Account = Awaited<ReturnType<typeof createAccount>>;
@@ -356,12 +354,7 @@ test('webhooks deliver signed thin pokes for task, comment and structure writes 
       data: { name: 'Queue agent', workspaceId },
     });
     const { token } = createMcpTokenResponseSchema.parse(await tokenResponse.json());
-    const client = new Client({ name: 'Throw webhook test', version: '1.0.0' });
-    await client.connect(
-      new StreamableHTTPClientTransport(new URL('/api/mcp', test.info().project.use.baseURL), {
-        requestInit: { headers: { Authorization: `Bearer ${token}` } },
-      }),
-    );
+    const client = await connectMcp(token, 'Throw webhook test');
     try {
       const skipped = receiver.received.length;
       const ignored = await client.callTool({

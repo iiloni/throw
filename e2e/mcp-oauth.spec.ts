@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { z } from 'zod';
-import { APP_LOAD_TIMEOUT, createAccount, signUp } from './helpers';
+import { APP_LOAD_TIMEOUT, createAccount, postMcp, signUp } from './helpers';
 
 const CALLBACK = 'https://connector.example/callback';
 const verifier = 'v'.repeat(43);
@@ -179,7 +179,7 @@ test('approves one workspace under a chosen name and returns the code to the app
   expect(others).toEqual([]);
   expect(grant?.name).toBe('Claude on my laptop');
   const { access_token } = z.object({ access_token: z.string() }).parse(await issued.json());
-  const workspaces = await page.request.post('/api/mcp', {
+  const workspaces = await postMcp(page.request, {
     headers: {
       Authorization: `Bearer ${access_token}`,
       Accept: 'application/json, text/event-stream',
@@ -340,7 +340,7 @@ test('lists a connected app with its workspace and revokes it', async ({ page, i
   await expect(page.getByText('No MCP tokens')).toBeVisible();
 
   // A write through the grant is what its row dates.
-  const created = await page.request.post('/api/mcp', {
+  const created = await postMcp(page.request, {
     headers: {
       Authorization: `Bearer ${access_token}`,
       Accept: 'application/json, text/event-stream',
@@ -367,7 +367,7 @@ test('lists a connected app with its workspace and revokes it', async ({ page, i
   await expect(confirm).toBeHidden();
   await expect(apps.getByText('No connected apps')).toBeVisible();
   expect(await connectedApps(page.request, account)).toEqual([]);
-  const refused = await page.request.post('/api/mcp', {
+  const refused = await postMcp(page.request, {
     headers: { Authorization: `Bearer ${access_token}` },
     data: {},
   });
