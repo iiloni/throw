@@ -72,6 +72,7 @@ describe('protocol gate', () => {
       commentReplies: true,
       agentAccess: true,
       linkPreviews: true,
+      reminders: true,
     });
   });
 

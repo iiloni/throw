@@ -19,6 +19,7 @@ export const compatibilitySchema = protocolRangeSchema.safeExtend({
   workflowInstructions: z.boolean().default(false),
   commentReactions: z.boolean().default(false),
   customProjectIcons: z.boolean().default(false),
+  reminders: z.boolean().default(false),
   commentReplies: z.boolean().default(false),
   /** Per-agent access tiers and project scopes (THR-215). */
   agentAccess: z.boolean().default(false),

@@ -9,6 +9,7 @@ import { env } from './env';
 import { appContentSecurityPolicy, securityHeaders } from './lib/securityHeaders';
 import { startLinkPreviewWorker } from './linkPreviews';
 import { pruneExpiredTickets } from './mcpOauth/tokens';
+import { startReminderSchedule } from './reminders/scheduler';
 import { startWebhookWorker } from './webhooks/worker';
 
 const webDist = env.WEB_DIST_DIR;
@@ -50,6 +51,7 @@ const ticketCleanup = setInterval(async () => {
     pruning = false;
   }
 }, 60_000).unref();
+const reminderSchedule = startReminderSchedule();
 const webhookWorker = startWebhookWorker({ paused: isBusy });
 // Picks up previews a previous run left pending, then each one a write adds.
 const linkPreviewWorker = startLinkPreviewWorker({ paused: isBusy });
@@ -63,8 +65,10 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.once(signal, () => {
     clearInterval(ticketCleanup);
     server.close();
-    void Promise.all([webhookWorker.stop(), linkPreviewWorker.stop()]).finally(() =>
-      process.exit(0),
-    );
+    void Promise.all([
+      webhookWorker.stop(),
+      linkPreviewWorker.stop(),
+      reminderSchedule.stop(),
+    ]).finally(() => process.exit(0));
   });
 }
