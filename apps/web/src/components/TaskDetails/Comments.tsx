@@ -17,6 +17,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -40,7 +41,7 @@ import { CommentComposer } from './CommentComposer';
 import { CommentReactions, ReactionTray } from './CommentReactions';
 import { ReplyQuote } from './CommentReply';
 import { relativeTime, relativeTimeChange } from './history';
-import { author, commentSurface, fullTime } from './timelineParts';
+import { author, commentSurface, fullTime, speaker } from './timelineParts';
 
 /** How far an arriving comment settles, as `Collapse`'s content does. */
 const SETTLE = 10;
@@ -294,24 +295,60 @@ function Avatar({ comment, agent }: { comment: Comment; agent: Mentionable | nul
 }
 
 /**
- * Who wrote an agent's comment: the agent, in its color, with the token it came through when
- * that is named otherwise (THR-201). Before the device knows the agent, the token's name.
+ * Who wrote an agent's comment: the agent, in its color (THR-201). The token it came through,
+ * when that is named otherwise, is the badge's hint, as the history's mark has it; a touch
+ * screen has no hints, so a tap spells it out beside the badge. Before the device knows the
+ * agent, the token's name.
  */
 function AgentPill({ agent, tokenName }: { agent: Mentionable | null; tokenName: string }) {
-  return (
-    <>
-      <span
-        data-color={agent?.color ?? undefined}
-        className={cn(
-          'inline-flex min-w-0 max-w-full items-center rounded-full px-2 py-px font-medium text-[0.6875rem] leading-4',
-          agent?.color ? 'bg-tint text-tint-accent' : 'bg-foreground/[0.06]',
-        )}
-      >
+  const [named, setNamed] = useState(false);
+  const reducedMotion = useReducedMotion();
+  const nameId = useId();
+  const pill = cn(
+    'inline-flex min-w-0 max-w-full items-center rounded-full px-2 py-px font-medium text-[0.6875rem] leading-4',
+    agent?.color ? 'bg-tint text-tint-accent' : 'bg-foreground/[0.06]',
+  );
+  if (!agent || agent.name === tokenName)
+    return (
+      <span data-color={agent?.color ?? undefined} className={pill}>
         <span className="truncate">{agent ? agent.name : `via ${tokenName}`}</span>
       </span>
-      {agent && agent.name !== tokenName && (
-        <span className="min-w-0 truncate">via {tokenName}</span>
-      )}
+    );
+  const via = `Via ${tokenName}`;
+  return (
+    <>
+      <Hint label={via} describe>
+        <button
+          type="button"
+          data-color={agent.color ?? undefined}
+          aria-expanded={named}
+          aria-controls={named ? nameId : undefined}
+          onClick={() => {
+            haptics.toggle();
+            setNamed(!named);
+          }}
+          className={cn(
+            pill,
+            'relative outline-none after:absolute after:-inset-2 focus-visible:ring-2 focus-visible:ring-ring/60 pointer-fine:after:hidden',
+          )}
+        >
+          <span className="truncate">{agent.name}</span>
+        </button>
+      </Hint>
+      <AnimatePresence initial={false}>
+        {named && (
+          <motion.span
+            id={nameId}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={reducedMotion ? curves.fade : springs.snappy}
+            className="min-w-0 truncate"
+          >
+            {via}
+          </motion.span>
+        )}
+      </AnimatePresence>
     </>
   );
 }
@@ -356,7 +393,7 @@ const CommentCard = memo(function CommentCard({
   const looks = useAgentLooksKey(comment.workspaceId);
   return (
     <article
-      aria-label={`${author(comment.userId)} commented`}
+      aria-label={`${speaker(comment, agent?.name)} commented`}
       className={cn(
         commentSurface,
         'group/comment px-3.5 pt-2.5 pb-3 transition-shadow duration-200 sm:px-4',
@@ -366,9 +403,12 @@ const CommentCard = memo(function CommentCard({
       <div className="flex min-h-7 items-center gap-2.5">
         <Avatar comment={comment} agent={agent} />
         <p className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-muted-foreground text-xs">
-          <span className="font-medium text-[0.8125rem] text-foreground">
-            {author(comment.userId)}
-          </span>
+          {/* An agent's badge says who; the person behind it is named unless that is the reader. */}
+          {!(comment.viaTokenName && own) && (
+            <span className="font-medium text-[0.8125rem] text-foreground">
+              {author(comment.userId)}
+            </span>
+          )}
           {comment.viaTokenName && <AgentPill agent={agent} tokenName={comment.viaTokenName} />}
           <span aria-hidden className="text-muted-foreground/60">
             ·

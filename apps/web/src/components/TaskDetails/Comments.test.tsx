@@ -89,18 +89,18 @@ beforeEach(() => {
   }));
 });
 
-it('names the author, the token an agent used and how long ago it synced', () => {
+it('names the author and how long ago it synced', () => {
   render(
     <CommentList
       loading={false}
       comments={list([
-        comment({ viaTokenName: 'Release agent' }),
+        comment(),
         comment({ id: '018f0000-0000-7000-8000-000000000009', userId: 'someone' }),
       ])}
     />,
   );
   const own = screen.getByRole('article', { name: 'You commented' });
-  expect(own).toHaveTextContent('via Release agent');
+  expect(own).toHaveTextContent('You');
   expect(within(own).getByText(/5/, { selector: 'time' })).toBeInTheDocument();
   expect(within(own).getByRole('button', { name: 'Edit comment' })).toBeInTheDocument();
   // Only the author edits or deletes.
@@ -108,7 +108,31 @@ it('names the author, the token an agent used and how long ago it synced', () =>
   expect(within(other).queryAllByRole('button')).toHaveLength(0);
 });
 
-it('names an agent’s comment by its agent, in its color, with the token it came through', () => {
+it('names an agent the device does not know yet by its token, without the reader', () => {
+  render(
+    <CommentList
+      loading={false}
+      comments={list([
+        comment({ viaTokenName: 'Release agent' }),
+        comment({
+          id: '018f0000-0000-7000-8000-000000000009',
+          userId: 'someone',
+          viaTokenName: 'Their agent',
+        }),
+      ])}
+    />,
+  );
+  const own = screen.getByRole('article', { name: 'Release agent commented' });
+  expect(own).toHaveTextContent('via Release agent');
+  expect(own).not.toHaveTextContent('You');
+  // The token's name is the badge itself, so nothing repeats it.
+  expect(within(own).queryByRole('button', { name: /Release agent/ })).toBeNull();
+  // Someone else's agent still says whose it is.
+  const other = screen.getByRole('article', { name: 'Their agent commented' });
+  expect(other).toHaveTextContent('Another member');
+});
+
+it('names an agent’s comment by its agent, in its color, with the token as its hint', () => {
   const agentId = '018f0000-0000-7000-8000-0000000000aa';
   fake.mentionables = [
     { kind: 'agent', id: agentId, name: 'Reviewer', connected: true, color: 'violet', icon: null },
@@ -119,10 +143,16 @@ it('names an agent’s comment by its agent, in its color, with the token it cam
       comments={list([comment({ viaTokenName: 'T3 Code laptop', viaAgentId: agentId })])}
     />,
   );
-  const own = screen.getByRole('article', { name: 'You commented' });
-  const pill = within(own).getByText('Reviewer');
-  expect(pill.closest('[data-color]')).toHaveAttribute('data-color', 'violet');
-  expect(own).toHaveTextContent('via T3 Code laptop');
+  const own = screen.getByRole('article', { name: 'Reviewer commented' });
+  expect(own).not.toHaveTextContent('You');
+  expect(own).not.toHaveTextContent('T3 Code laptop');
+  const pill = within(own).getByRole('button', { name: 'Reviewer' });
+  expect(pill).toHaveAttribute('data-color', 'violet');
+  expect(pill).toHaveAccessibleDescription('Via T3 Code laptop');
+  // A tap, where there are no hints, spells the token out beside the badge.
+  fireEvent.click(pill);
+  expect(pill).toHaveAttribute('aria-expanded', 'true');
+  expect(own).toHaveTextContent('Via T3 Code laptop');
   fake.mentionables = [];
 });
 
@@ -226,7 +256,7 @@ describe('replies', () => {
   it('offers Reply on every comment where the server takes replies', () => {
     const onReply = vi.fn();
     render(<CommentList loading={false} comments={list([question])} onReply={onReply} />);
-    const card = screen.getByRole('article', { name: 'Another member commented' });
+    const card = screen.getByRole('article', { name: 'Throw Orchestrator commented' });
     fireEvent.click(within(card).getByRole('button', { name: 'Reply' }));
     expect(onReply).toHaveBeenCalledWith(question.id);
   });
