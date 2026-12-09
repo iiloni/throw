@@ -91,6 +91,20 @@ afterEach(() => {
 });
 
 describe('ReminderPanel', () => {
+  it('tints its chosen options with the task’s primary tag color, and keeps the card’s without one', () => {
+    const { unmount } = render(
+      <ReminderPanel task={task} reminder={undefined} color="violet" onDone={onDone} />,
+    );
+    const form = screen.getByRole('form', { name: 'Reminder' });
+    expect(form).toHaveAttribute('data-color', 'violet');
+    expect(form).toHaveAttribute('data-chosen-tint');
+    unmount();
+    render(<ReminderPanel task={task} reminder={undefined} color={null} onDone={onDone} />);
+    const plain = screen.getByRole('form', { name: 'Reminder' });
+    expect(plain).not.toHaveAttribute('data-color');
+    expect(plain).not.toHaveAttribute('data-chosen-tint');
+  });
+
   it('starts at the next quick time and saves it', () => {
     render(<ReminderPanel task={task} reminder={undefined} onDone={onDone} />);
     expect(pressed('Day')).toEqual(['Today']);

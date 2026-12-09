@@ -365,7 +365,15 @@ export function TaskPanelContent({
 /** The signed-in user's reminder on the task, set or changed in the dock. */
 function TaskReminderPanel({ task, onDone }: { task: Task; onDone(): void }) {
   const reminder = useTaskReminder(task.id);
-  return <ReminderPanel task={task} reminder={reminder} onDone={onDone} />;
+  const { tags } = useTags(task.projectId);
+  return (
+    <ReminderPanel
+      task={task}
+      reminder={reminder}
+      color={taskTagColor(task, tags)}
+      onDone={onDone}
+    />
+  );
 }
 
 function MorePanel({

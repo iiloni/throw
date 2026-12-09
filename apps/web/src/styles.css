@@ -502,6 +502,17 @@
   --tint: light-dark(oklch(0.915 0.006 255), oklch(0.33 0.008 255));
 }
 
+/*
+ * A surface whose chosen options take its color, as Catch's take a note's: a task's reminder
+ * panel in its primary tag's color. The clock's hand is drawn in the accent, its number on it
+ * in the page's background.
+ */
+[data-color][data-chosen-tint] {
+  --chosen-bg: var(--tint);
+  --chosen-accent: var(--tint-accent);
+  --chosen-on-accent: var(--background);
+}
+
 /* Status accents use Catch's deck colors, with the remaining hues from the tag palette. */
 [data-column-color] {
   --column-accent: light-dark(
@@ -660,18 +671,21 @@
   }
 }
 
-/* Catch's chosen option in a list: a raised pane of the card under the glass. */
+/*
+ * Catch's chosen option in a list: a raised pane of the card under the glass, or of the
+ * surface's tint where one sets `data-chosen-tint` (see below).
+ */
 @utility glass-chosen {
-  background-color: color-mix(in oklab, var(--card) 72%, transparent);
+  background-color: color-mix(in oklab, var(--chosen-bg, var(--card)) 72%, transparent);
   backdrop-filter: blur(24px) saturate(180%);
   color: var(--foreground);
   box-shadow:
-    inset 0 0 0 1px color-mix(in oklab, var(--foreground) 45%, transparent),
+    inset 0 0 0 1px color-mix(in oklab, var(--chosen-accent, var(--foreground)) 45%, transparent),
     inset 0 1px 0 var(--glass-highlight),
     0 1px 2px color-mix(in oklab, var(--glass-shadow) 50%, transparent);
 
   @media (prefers-reduced-transparency: reduce) {
-    background-color: var(--card);
+    background-color: var(--chosen-bg, var(--card));
     backdrop-filter: none;
   }
 }

@@ -199,10 +199,20 @@ export function TimePicker({ value, onChange, hour12: given, className }: Props)
               x2={handX}
               y2={handY}
               strokeWidth="0.8"
-              className="stroke-[var(--primary)]"
+              className="stroke-[var(--chosen-accent,var(--primary))]"
             />
-            <circle cx="50" cy="50" r="1.5" className="fill-[var(--primary)]" />
-            <motion.circle cx={handX} cy={handY} r="7.5" className="fill-[var(--primary)]" />
+            <circle
+              cx="50"
+              cy="50"
+              r="1.5"
+              className="fill-[var(--chosen-accent,var(--primary))]"
+            />
+            <motion.circle
+              cx={handX}
+              cy={handY}
+              r="7.5"
+              className="fill-[var(--chosen-accent,var(--primary))]"
+            />
           </svg>
           {mode === 'hour'
             ? hours.map((option) => (
@@ -219,7 +229,7 @@ export function TimePicker({ value, onChange, hour12: given, className }: Props)
                   className={cn(
                     'absolute flex size-9 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full tabular-nums outline-none focus-visible:ring-[3px] focus-visible:ring-ring/60 focus-visible:ring-inset',
                     option.hour === hour
-                      ? 'font-medium text-primary-foreground'
+                      ? 'font-medium text-[var(--chosen-on-accent,var(--primary-foreground))]'
                       : 'text-foreground/80',
                     !hour12 && option.hour !== 12 && (option.hour === 0 || option.hour > 12)
                       ? 'text-xs'
@@ -240,7 +250,7 @@ export function TimePicker({ value, onChange, hour12: given, className }: Props)
                   className={cn(
                     'absolute flex size-9 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full text-sm tabular-nums outline-none focus-visible:ring-[3px] focus-visible:ring-ring/60 focus-visible:ring-inset',
                     option.minute === minute
-                      ? 'font-medium text-primary-foreground'
+                      ? 'font-medium text-[var(--chosen-on-accent,var(--primary-foreground))]'
                       : 'text-foreground/80',
                   )}
                 >

@@ -1,4 +1,5 @@
 import {
+  type Color,
   firstPending,
   instantToLocal,
   type Recurrence,
@@ -332,6 +333,8 @@ type Props = {
   reminder: Reminder | undefined;
   /** Called once the reminder is saved, removed or put off. */
   onDone: () => void;
+  /** The task's primary tag color, which tints the chosen options as a note's color does in Catch. */
+  color?: Color | null;
   className?: string;
 };
 
@@ -340,7 +343,7 @@ type Props = {
  * each a row of choices with the rarer settings folded under the choice that needs them, as
  * Catch sets a note's. It grows out of the task's dock like its other pickers.
  */
-export function ReminderPanel({ task, reminder, onDone, className }: Props) {
+export function ReminderPanel({ task, reminder, color, onDone, className }: Props) {
   // Redraws the times below when the clock setting changes.
   useHour12();
   const [times] = useReminderTimes();
@@ -444,6 +447,8 @@ export function ReminderPanel({ task, reminder, onDone, className }: Props) {
   return (
     <form
       aria-label="Reminder"
+      data-color={color ?? undefined}
+      data-chosen-tint={color ? '' : undefined}
       className="px-2 pt-2 pb-1"
       onSubmit={(event) => {
         event.preventDefault();
