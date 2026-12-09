@@ -72,6 +72,12 @@ export const createWebhookSchema = z.strictObject({
    * the body.
    */
   quietWindowSeconds: webhookQuietWindowSchema.optional(),
+  /**
+   * Follows only comments that `@mention` this agent of the user's in the workspace (THR-216).
+   * Left out or null follows every change in scope. Sent only to a server that lists
+   * `mentionTargets`, as older servers refuse the field.
+   */
+  mentionAgentId: z.uuid().nullable().optional(),
 });
 
 export const updateWebhookSchema = z
@@ -82,6 +88,7 @@ export const updateWebhookSchema = z
     ignoreTokenWrites: z.boolean(),
     enabled: z.boolean(),
     quietWindowSeconds: webhookQuietWindowSchema,
+    mentionAgentId: z.uuid().nullable(),
   })
   .partial()
   .refine((body) => Object.keys(body).length > 0, 'Change at least one field');
@@ -98,6 +105,8 @@ export const webhookSchema = z.object({
   enabled: z.boolean(),
   /** Absent from servers before quiet windows, which send at once. */
   quietWindowSeconds: z.number().int().min(0).default(0),
+  /** The agent whose `@mentions` it follows, or null for every change. Absent from older servers. */
+  mentionAgentId: z.uuid().nullable().default(null),
   createdAt: timestampSchema,
   lastDeliveryAt: timestampSchema.nullable(),
   lastDeliveryStatus: webhookDeliveryStatusSchema.nullable(),
@@ -110,11 +119,15 @@ export const webhooksResponseSchema = z.object({
   webhooks: z.array(webhookSchema),
   /** The server accepts `quietWindowSeconds`. Older servers leave it out and refuse the field. */
   quietWindow: z.boolean().default(false),
+  /** The server accepts `mentionAgentId` (THR-216). Older servers leave it out and refuse it. */
+  mentionTargets: z.boolean().default(false),
   workspaces: z.array(
     z.object({
       id: z.uuid(),
       name: z.string(),
       projects: z.array(z.object({ id: z.uuid(), name: z.string(), key: z.string() })),
+      /** The user's own agents there, which a webhook can follow the mentions of. */
+      agents: z.array(z.object({ id: z.uuid(), name: z.string() })).default([]),
     }),
   ),
 });

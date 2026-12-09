@@ -62,6 +62,48 @@ describe('followsChange', () => {
   });
 });
 
+describe('followsChange for a mention webhook (THR-216)', () => {
+  const reviewer = '019a0000-0000-7000-8000-0000000000a1';
+  const hook = {
+    projectId: null,
+    ignoreTokenWrites: false,
+    projectTrashed: false,
+    mentionAgentId: reviewer,
+    mentionReaches: true,
+  };
+  const comment = {
+    projectId,
+    entityType: 'comment' as const,
+    kind: 'created',
+    mentionedAgentIds: [reviewer],
+  };
+
+  it('follows only comments that newly mention its agent', () => {
+    expect(followsChange(hook, comment, user)).toBe(true);
+    expect(followsChange(hook, { ...comment, mentionedAgentIds: [] }, user)).toBe(false);
+    expect(followsChange(hook, { ...comment, mentionedAgentIds: undefined }, user)).toBe(false);
+    expect(followsChange(hook, { projectId, entityType: 'task', kind: 'updated' }, user)).toBe(
+      false,
+    );
+    expect(followsChange(hook, { ...comment, entityType: 'project', kind: 'updated' }, user)).toBe(
+      false,
+    );
+  });
+
+  it('stays quiet where its agent cannot act, or for the agent’s own comments', () => {
+    expect(followsChange({ ...hook, mentionReaches: false }, comment, user)).toBe(false);
+    expect(followsChange(hook, comment, { ...token, viaAgentId: reviewer })).toBe(false);
+    // Another agent's comment wakes it, unless the webhook ignores token writes.
+    expect(followsChange(hook, comment, token)).toBe(true);
+    expect(followsChange({ ...hook, ignoreTokenWrites: true }, comment, token)).toBe(false);
+  });
+
+  it('still keeps to its project', () => {
+    expect(followsChange({ ...hook, projectId: otherProject }, comment, user)).toBe(false);
+    expect(followsChange({ ...hook, projectId }, comment, user)).toBe(true);
+  });
+});
+
 describe('buildPayload', () => {
   const deliveryId = '019a0000-0000-7000-8000-000000000001';
   const occurredAt = new Date('2026-11-22T10:00:00.000Z');

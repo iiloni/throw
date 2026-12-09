@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import type { CommentBody, CreateComment } from '@throw/shared';
+import { type CommentBody, type CreateComment, commentMentions } from '@throw/shared';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import { db, type Transaction } from '../db/client';
@@ -91,7 +91,7 @@ export function createComment(
         txid: inserted.txid,
         createdAt: inserted.createdAt,
       });
-      await announceComment(tx, actor, 'created', { ...inserted, number }, inserted.body);
+      await announceComment(tx, actor, 'created', { ...inserted, number }, null, inserted.body);
       await trackLinks(tx, inserted.workspaceId, [inserted.body]);
       return currentTxid(tx);
     }
@@ -109,6 +109,22 @@ export function createComment(
  */
 const appliedAt = sql`clock_timestamp()`;
 
+const mentionedAgents = (body: CommentBody | null) =>
+  body
+    ? commentMentions(body)
+        .filter((mention) => mention.kind === 'agent')
+        .map(({ id }) => id)
+    : [];
+
+/**
+ * The agents a change newly mentions, which a mention webhook wakes (THR-216): an edit that
+ * keeps a mention, such as a typo fix, does not wake its agent again, and a deletion wakes none.
+ */
+export function newlyMentionedAgents(before: CommentBody | null, after: CommentBody | null) {
+  const earlier = new Set(mentionedAgents(before));
+  return mentionedAgents(after).filter((id) => !earlier.has(id));
+}
+
 function announceComment(
   tx: Transaction,
   actor: WriteActor,
@@ -121,6 +137,8 @@ function announceComment(
     number: number;
     replyToId: string | null;
   },
+  /** The body before the change; none for a new comment. */
+  before: CommentBody | null,
   /** The body after the change; none for a deletion. */
   body: CommentBody | null,
 ) {
@@ -132,6 +150,7 @@ function announceComment(
     kind,
     taskId: comment.taskId,
     taskNumber: comment.number,
+    mentionedAgentIds: newlyMentionedAgents(before, body),
     // Names only, never text (ADR 0015): enough for an agent to tell it is being asked.
     comment: async () =>
       body === null
@@ -180,7 +199,14 @@ async function recordCommentEdit(
   comment: typeof comments.$inferSelect & { number: number },
   body: CommentBody | null,
 ) {
-  await announceComment(tx, actor, body === null ? 'deleted' : 'updated', comment, body);
+  await announceComment(
+    tx,
+    actor,
+    body === null ? 'deleted' : 'updated',
+    comment,
+    comment.body,
+    body,
+  );
   return tx.insert(commentActivity).values({
     id: uuidv7(),
     workspaceId: comment.workspaceId,

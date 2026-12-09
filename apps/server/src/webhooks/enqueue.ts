@@ -1,8 +1,10 @@
 import type { ActivityChange, StatusCategory, WebhookEvent, WebhookPayload } from '@throw/shared';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import type { Transaction } from '../db/client';
 import {
+  agentProjectScopes,
+  agents,
   projects,
   webhookDeliveries,
   webhookQuietModes,
@@ -21,7 +23,7 @@ import {
   type WebhookFold,
 } from './fold';
 
-type EventActor = WriteActor | { integration: 'github'; tokenId?: never };
+type EventActor = WriteActor | { integration: 'github'; tokenId?: never; viaAgentId?: never };
 export const WEBHOOK_CHANNEL = 'throw_webhooks';
 
 export type WebhookChange = {
@@ -43,6 +45,11 @@ export type WebhookChange = {
   values?: readonly ActivityChange[];
   /** A comment event's details, read only when a webhook follows the change. */
   comment?: () => Promise<NonNullable<WebhookPayload['comment']>>;
+  /**
+   * The agents a comment newly `@mentions`: all of a new comment's, and those an edit added.
+   * Webhooks that follow an agent's mentions (THR-216) are sent only these.
+   */
+  mentionedAgentIds?: readonly string[];
 };
 
 export function buildPayload(
@@ -52,7 +59,13 @@ export function buildPayload(
   projectKey: string | null,
   occurredAt: Date,
 ): WebhookPayload {
-  const { taskNumber, projectKey: _key, comment: _comment, ...rest } = change;
+  const {
+    taskNumber,
+    projectKey: _key,
+    comment: _comment,
+    mentionedAgentIds: _mentioned,
+    ...rest
+  } = change;
   return {
     deliveryId,
     event: rest.event,
@@ -80,13 +93,28 @@ export function buildPayload(
   };
 }
 
-/** Whether an enabled webhook whose owner can reach the workspace announces a change. */
+/**
+ * Whether an enabled webhook whose owner can reach the workspace announces a change. One that
+ * follows an agent's mentions (THR-216) announces only comments that newly mention it, in a
+ * project the agent reaches while it is not paused (`mentionReaches`), and not the agent's own.
+ */
 export function followsChange(
-  webhook: { projectId: string | null; ignoreTokenWrites: boolean; projectTrashed: boolean },
-  change: Pick<WebhookChange, 'projectId' | 'entityType' | 'kind'>,
+  webhook: {
+    projectId: string | null;
+    ignoreTokenWrites: boolean;
+    projectTrashed: boolean;
+    mentionAgentId?: string | null;
+    mentionReaches?: boolean;
+  },
+  change: Pick<WebhookChange, 'projectId' | 'entityType' | 'kind' | 'mentionedAgentIds'>,
   actor: EventActor,
 ) {
   if (actor.tokenId && webhook.ignoreTokenWrites) return false;
+  if (webhook.mentionAgentId) {
+    if (change.entityType !== 'comment') return false;
+    if (!change.mentionedAgentIds?.includes(webhook.mentionAgentId)) return false;
+    if (!webhook.mentionReaches || actor.viaAgentId === webhook.mentionAgentId) return false;
+  }
   if (webhook.projectId === null) return true;
   // A project in the trash is quiet, apart from the change that put it there.
   const trashingProject = change.entityType === 'project' && change.kind === 'trashed';
@@ -95,6 +123,22 @@ export function followsChange(
 
 /** A webhook a change is queued for. `paused`: its owner turned quiet mode on (ADR 0015). */
 export type Target = { id: string; quietWindowSeconds: number; paused?: boolean };
+
+/**
+ * Whether the agent a webhook follows the mentions of could act on a change in the project:
+ * it is not paused, and its project scope (THR-215) includes the project. Only read for
+ * webhooks that follow mentions.
+ */
+function agentReaches(projectId: string | null) {
+  return sql<boolean>`${webhooks.mentionAgentId} IS NOT NULL AND EXISTS (
+    SELECT FROM ${agents}
+    WHERE ${agents.id} = ${webhooks.mentionAgentId}
+      AND NOT ${agents.paused}
+      AND (${agents.projectScope} = 'all' OR EXISTS (
+        SELECT FROM ${agentProjectScopes}
+        WHERE ${agentProjectScopes.agentId} = ${agents.id}
+          AND ${agentProjectScopes.projectId} = ${projectId}::uuid)))`;
+}
 
 /** Whether the webhook's owner has quiet mode on in its workspace. */
 export const ownerPaused = sql<boolean>`EXISTS (
@@ -327,6 +371,8 @@ export async function enqueueWebhooks(tx: Transaction, actor: EventActor, change
       quietWindowSeconds: webhooks.quietWindowSeconds,
       paused: ownerPaused,
       projectTrashed: sql<boolean>`${projects.deletedAt} IS NOT NULL`,
+      mentionAgentId: webhooks.mentionAgentId,
+      mentionReaches: agentReaches(change.projectId),
     })
     .from(webhooks)
     // The owner must still belong to the workspace.
@@ -436,6 +482,45 @@ export async function shortenWaiting(
 }
 
 /**
+ * A webhook narrowed to one agent's mentions or to one project drops what it has waiting that
+ * it would no longer have queued: anything but a comment notice mentioning the agent, or a
+ * notice from another project. Retries and claimed deliveries are left alone, as is everything
+ * when it widens. Under the workspace's webhook lock, which folding writes take before they
+ * lock a waiting row. Answers how many deliveries it dropped.
+ */
+export async function dropUnfollowed(
+  tx: Transaction,
+  webhook: { id: string; workspaceId: string },
+  narrowed: { mentionAgentId?: string | null; projectId?: string | null },
+) {
+  const { mentionAgentId, projectId } = narrowed;
+  if (!mentionAgentId && !projectId) return 0;
+  await lockQuietWindows(tx, webhook.workspaceId);
+  const mentions = JSON.stringify([{ kind: 'agent', id: mentionAgentId }]);
+  const unfollowed = [
+    mentionAgentId
+      ? sql`NOT (${webhookDeliveries.event} IN ('comment.created', 'comment.updated')
+          AND coalesce(${webhookDeliveries.payload} -> 'comment' -> 'mentions' @> ${mentions}::jsonb, false))`
+      : undefined,
+    projectId
+      ? sql`${webhookDeliveries.payload} ->> 'projectId' IS DISTINCT FROM ${projectId}`
+      : undefined,
+  ].filter((clause) => clause !== undefined);
+  const dropped = await tx
+    .delete(webhookDeliveries)
+    .where(
+      and(
+        eq(webhookDeliveries.webhookId, webhook.id),
+        inArray(webhookDeliveries.status, ['pending', 'held']),
+        eq(webhookDeliveries.attempts, 0),
+        or(...unfollowed),
+      ),
+    )
+    .returning({ id: webhookDeliveries.id });
+  return dropped.length;
+}
+
+/**
  * Someone is still writing a task they have not saved yet, such as a description held as a
  * draft until its pane closes. Like a change, it pushes back what the webhooks that would follow
  * a change to the task have waiting, so they are not woken before the save arrives. Unlike one,
@@ -469,6 +554,8 @@ export async function extendWaiting(
         eq(webhooks.workspaceId, scope.workspaceId),
         eq(webhooks.enabled, true),
         sql`${webhooks.quietWindowSeconds} > 0`,
+        // Typing is never a comment, so it is nothing a mention webhook follows.
+        isNull(webhooks.mentionAgentId),
       ),
     );
   const change = { projectId: scope.projectId, entityType: 'task' as const, kind: 'updated' };

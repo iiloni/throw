@@ -731,6 +731,12 @@ export const webhooks = pgTable(
     enabled: boolean().notNull().default(true),
     /** Waits this long after the last change before sending; 0 sends at once. */
     quietWindowSeconds: integer().notNull().default(0),
+    /**
+     * Follows only comments that `@mention` this agent of the owner's (THR-216); null follows
+     * every change in scope. A merge repoints it, and deleting the agent deletes the webhook
+     * rather than widening it to every change.
+     */
+    mentionAgentId: uuid().references(() => agents.id, { onDelete: 'cascade' }),
     lastDeliveryAt: timestamp({ withTimezone: true }),
     lastDeliveryStatus: text().$type<'ok' | 'error'>(),
     lastResponseStatus: smallint(),
@@ -741,6 +747,7 @@ export const webhooks = pgTable(
     index().on(table.userId),
     index().on(table.workspaceId),
     index().on(table.projectId),
+    index().on(table.mentionAgentId),
     check(
       'webhooks_quiet_window_range',
       // MAX_WEBHOOK_QUIET_WINDOW_SECONDS in @throw/shared.

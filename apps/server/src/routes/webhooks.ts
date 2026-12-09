@@ -17,11 +17,11 @@ import { uuidv7 } from 'uuidv7';
 import { z } from 'zod';
 import type { AppEnv } from '../context';
 import { type Db, db, type Transaction } from '../db/client';
-import { projects, webhooks, workspaces } from '../db/schema';
+import { agents, projects, webhooks, workspaces } from '../db/schema';
 import { requireUser } from '../lib/requireUser';
 import { isMember, memberWorkspaces } from '../lib/workspaces';
 import { webhookPolicy, webhookSecretKey } from '../webhooks/config';
-import { buildPayload, shortenWaiting } from '../webhooks/enqueue';
+import { buildPayload, dropUnfollowed, shortenWaiting } from '../webhooks/enqueue';
 import { checkWebhookUrl } from '../webhooks/policy';
 import { quietModeState, setQuietMode } from '../webhooks/quietMode';
 import { sendWebhook } from '../webhooks/send';
@@ -41,6 +41,7 @@ function metadata(row: Row): Webhook {
     ignoreTokenWrites: row.ignoreTokenWrites,
     enabled: row.enabled,
     quietWindowSeconds: row.quietWindowSeconds,
+    mentionAgentId: row.mentionAgentId,
     createdAt: row.createdAt.toISOString(),
     lastDeliveryAt: row.lastDeliveryAt?.toISOString() ?? null,
     lastDeliveryStatus: row.lastDeliveryStatus ?? null,
@@ -70,6 +71,28 @@ async function activeProject(
   return project;
 }
 
+/**
+ * The user's own agent in the workspace, whose mentions a webhook may follow (THR-216). Held
+ * until the write commits, so a merge or deletion of the agent waits for it.
+ */
+async function ownAgent(tx: Transaction, userId: string, workspaceId: string, agentId: string) {
+  const [agent] = await tx
+    .select({ id: agents.id })
+    .from(agents)
+    .where(
+      and(
+        eq(agents.id, agentId),
+        eq(agents.userId, userId),
+        eq(agents.workspaceId, workspaceId),
+        inArray(agents.workspaceId, memberWorkspaces(tx, userId)),
+      ),
+    )
+    .for('key share');
+  return agent;
+}
+
+const agentNotFound = { error: 'Choose one of your agents in the webhook’s workspace' };
+
 const ownWebhook = (userId: string, id: string) =>
   db
     .select()
@@ -87,7 +110,7 @@ export const webhookRoutes = new Hono<AppEnv>()
   .use(requireUser)
   .get('/', async (c) => {
     const userId = c.get('user')!.id;
-    const [rows, reachable, active] = await Promise.all([
+    const [rows, reachable, active, own] = await Promise.all([
       db
         .select()
         .from(webhooks)
@@ -113,16 +136,27 @@ export const webhookRoutes = new Hono<AppEnv>()
           ),
         )
         .orderBy(projects.position, projects.id),
+      db
+        .select({ id: agents.id, workspaceId: agents.workspaceId, name: agents.name })
+        .from(agents)
+        .where(
+          and(eq(agents.userId, userId), inArray(agents.workspaceId, memberWorkspaces(db, userId))),
+        )
+        .orderBy(agents.name, agents.id),
     ]);
     return c.json(
       webhooksResponseSchema.parse({
         webhooks: rows.map(metadata),
         quietWindow: true,
+        mentionTargets: true,
         workspaces: reachable.map((workspace) => ({
           ...workspace,
           projects: active
             .filter((project) => project.workspaceId === workspace.id)
             .map(({ id, name, key }) => ({ id, name, key })),
+          agents: own
+            .filter((agent) => agent.workspaceId === workspace.id)
+            .map(({ id, name }) => ({ id, name })),
         })),
       }),
     );
@@ -174,6 +208,11 @@ export const webhookRoutes = new Hono<AppEnv>()
       if (!workspace) return 'workspace';
       if (body.projectId && !(await activeProject(tx, userId, body.workspaceId, body.projectId)))
         return 'project';
+      if (
+        body.mentionAgentId &&
+        !(await ownAgent(tx, userId, body.workspaceId, body.mentionAgentId))
+      )
+        return 'agent';
       const [inserted] = await tx
         .insert(webhooks)
         .values({
@@ -186,12 +225,14 @@ export const webhookRoutes = new Hono<AppEnv>()
           encryptedSecret: encryptSecret(secret, webhookSecretKey),
           ignoreTokenWrites: body.ignoreTokenWrites,
           quietWindowSeconds: body.quietWindowSeconds ?? 0,
+          mentionAgentId: body.mentionAgentId ?? null,
         })
         .returning();
       return inserted!;
     });
     if (row === 'workspace') return c.json({ error: 'Workspace not found' }, 404);
     if (row === 'project') return c.json({ error: 'Project not found' }, 404);
+    if (row === 'agent') return c.json(agentNotFound, 400);
     return c.json(webhookSecretResponseSchema.parse({ secret, webhook: metadata(row) }), 201);
   })
   .patch('/:id', idParam, zValidator('json', updateWebhookSchema), async (c) => {
@@ -211,6 +252,11 @@ export const webhookRoutes = new Hono<AppEnv>()
     if (body.projectId && !(await activeProject(db, userId, current.workspaceId, body.projectId)))
       return c.json({ error: 'Project not found' }, 404);
     const updated = await db.transaction(async (tx) => {
+      if (
+        body.mentionAgentId &&
+        !(await ownAgent(tx, userId, current.workspaceId, body.mentionAgentId))
+      )
+        return 'agent' as const;
       const [row] = await tx
         .update(webhooks)
         .set({ ...body, ...(url === undefined ? {} : { url }) })
@@ -218,8 +264,16 @@ export const webhookRoutes = new Hono<AppEnv>()
         .returning();
       if (row && body.quietWindowSeconds !== undefined)
         await shortenWaiting(tx, row, body.quietWindowSeconds);
+      // What waits under a wider target than the new one would never have been queued.
+      if (row)
+        await dropUnfollowed(tx, row, {
+          mentionAgentId:
+            body.mentionAgentId !== current.mentionAgentId ? body.mentionAgentId : undefined,
+          projectId: body.projectId !== current.projectId ? body.projectId : undefined,
+        });
       return row;
     });
+    if (updated === 'agent') return c.json(agentNotFound, 400);
     if (!updated) return c.json({ error: 'Webhook not found' }, 404);
     return c.json(webhookResponseSchema.parse({ webhook: metadata(updated) }));
   })

@@ -502,7 +502,9 @@ A mention names a workspace participant in a comment by who they are, not by spe
   current `name`) and `mentionsYou` for the agent behind the calling token; `list_changes`
   and comment webhooks list them for a created or edited comment (ADR 0014, ADR 0015).
   There are no notifications or inboxes yet; a mention is something an agent filtering the
-  feed or a webhook can act on.
+  feed or a webhook can act on. A webhook can follow one agent's mentions alone
+  (`webhooks.mention_agent_id`, THR-216), and `list_changes({ mentionedOnly: true })` reads
+  only the comments that mention the calling agent.
 
 ## Agent
 
@@ -531,8 +533,9 @@ or OAuth, acts as one (`mcp_tokens.agent_id`).
 - **Managed** in Settings → Agents (`/w/:workspaceId/agents`, `/api/agents`): edit, pause,
   move one connection to another agent (what it wrote stays with the agent it was), merge
   (one transaction that moves its tokens, repoints `viaAgentId` and rewrites
-  `throw-mention:agent:<id>` in comments and their history, then deletes it) and delete one
-  with nothing connected. Each connection shows when it was last used (`mcp_tokens.last_used_at`,
+  `throw-mention:agent:<id>` in comments and their history, points webhooks that follow its
+  mentions at the target, then deletes it) and delete one with nothing connected, which
+  deletes the webhooks that follow its mentions. Each connection shows when it was last used (`mcp_tokens.last_used_at`,
   written at most once a minute).
 - **Access** (THR-215) is the agent's, not its tokens': every token of an agent shares its
   tier and projects, read with the credential on each request, so a change applies from the

@@ -297,6 +297,12 @@ export const mcpTools = {
     input: z.strictObject({
       since: z.union([feedCursor, z.strictObject({ after: changeFeedAfterSchema })]).optional(),
       includeOwn: z.boolean().default(false),
+      mentionedOnly: z
+        .boolean()
+        .default(false)
+        .describe(
+          'Only comments created or edited to @mention your agent (mentionsYou). The cursor still moves past every other change.',
+        ),
       limit: z.int().min(1).max(50).default(20),
     }),
     output: z.object({ changes: z.array(feedChange), cursor: feedCursor, hasMore: z.boolean() }),
