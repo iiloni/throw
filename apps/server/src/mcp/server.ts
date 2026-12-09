@@ -8,6 +8,7 @@ import type { McpActor } from '../lib/mcpTokens';
 import { StarterStatusIdTaken } from '../lib/projectWrites';
 import { StatusIdTaken } from '../lib/statusWrites';
 import { TagError } from '../lib/tagWrites';
+import { toolRefusal } from './grant';
 import { InvalidChangeCursor, listChanges } from './listChanges';
 import { MarkdownError } from './markdown';
 import {
@@ -17,6 +18,7 @@ import {
   listTags,
   listTasks,
   listWorkspaces,
+  requireProject,
   requireTask,
   ToolError,
 } from './read';
@@ -84,6 +86,9 @@ export function throwMcpServer(actor: McpActor, instructions?: string) {
         },
       },
       async (args: unknown): Promise<CallToolResult> => {
+        // Every tool stays listed, so a refused call says why rather than that it is unknown.
+        const refusal = toolRefusal(actor, name);
+        if (refusal) return { isError: true, content: [{ type: 'text', text: refusal }] };
         try {
           const result = await handler(actor, contract.input.parse(args));
           const structuredContent = outputSchema.parse(result);
@@ -303,7 +308,10 @@ export function throwMcpServer(actor: McpActor, instructions?: string) {
     'list_github_releases',
     mcpTools.list_github_releases,
     'List releases and tags recorded for a project.',
-    (actor, input) => listReleases(actor, input.projectId, input),
+    async (actor, input) => {
+      await requireProject(actor, input.projectId);
+      return listReleases(actor, input.projectId, input);
+    },
     true,
   );
   for (const name of ['bind_task_release', 'unbind_task_release'] as const) {

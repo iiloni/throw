@@ -20,6 +20,8 @@ export const compatibilitySchema = protocolRangeSchema.safeExtend({
   commentReactions: z.boolean().default(false),
   customProjectIcons: z.boolean().default(false),
   commentReplies: z.boolean().default(false),
+  /** Per-agent access tiers and project scopes (THR-215). */
+  agentAccess: z.boolean().default(false),
 });
 
 export const SUPPORTED_API_PROTOCOLS: ProtocolRange = { min: 1, max: API_PROTOCOL_VERSION };

@@ -121,6 +121,7 @@ export function createApp() {
       commentReactions: true,
       customProjectIcons: true,
       commentReplies: true,
+      agentAccess: true,
     });
   });
 

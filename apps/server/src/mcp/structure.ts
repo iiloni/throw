@@ -24,6 +24,7 @@ import {
 } from '../lib/structureOrder';
 import { lockTagTree, projectTags } from '../lib/tagTree';
 import { createTag, findTag, setTagPositions, updateTag } from '../lib/tagWrites';
+import { notFoundMessage, reaches } from './grant';
 import { ToolError } from './read';
 import { structureOperation } from './structureOperations';
 import { writeId } from './writeId';
@@ -63,7 +64,8 @@ function outcome<T>(operationId: string, current: T, conflicts: string[] = []) {
 
 async function projectView(tx: Transaction, actor: McpActor, id: string) {
   const project = await findProject(tx, actor, id);
-  if (!project || project.deletedAt) throw new ToolError('Project not found.');
+  if (!project || project.deletedAt || !reaches(actor, project.id))
+    throw new ToolError(notFoundMessage(actor, 'Project'));
   return { ...project, trashed: false };
 }
 
@@ -153,13 +155,16 @@ export function moveProjectTool(actor: McpActor, input: McpInput<'move_project'>
 }
 
 async function activeProject(tx: Transaction, actor: McpActor, id: string) {
+  // An agent's projects are checked before the lock, so one it cannot reach is never locked.
+  if (!reaches(actor, id)) throw new ToolError(notFoundMessage(actor, 'Project'));
   const project = await lockBoardProject(tx, actor, id);
-  if (!project || project.deletedAt) throw new ToolError('Project not found.');
+  if (!project || project.deletedAt) throw new ToolError(notFoundMessage(actor, 'Project'));
 }
 
 async function lockedStatus(tx: Transaction, actor: McpActor, id: string) {
   const found = await findStatus(tx, actor, id);
-  if (!found) throw new ToolError('Status not found.');
+  if (!found || !reaches(actor, found.projectId))
+    throw new ToolError(notFoundMessage(actor, 'Status'));
   await activeProject(tx, actor, found.projectId);
   return statusView(tx, actor, id);
 }
@@ -256,7 +261,7 @@ export function moveStatusTool(actor: McpActor, input: McpInput<'move_status'>) 
 
 async function tagView(tx: Transaction, actor: McpActor, id: string) {
   const tag = await findTag(tx, actor, id);
-  if (!tag) throw new ToolError('Tag not found.');
+  if (!tag || !reaches(actor, tag.projectId)) throw new ToolError(notFoundMessage(actor, 'Tag'));
   return tag;
 }
 

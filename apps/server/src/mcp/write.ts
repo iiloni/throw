@@ -30,7 +30,9 @@ import {
   exposeChanges,
   findTask,
   relationTargetOf,
+  requireComment,
   requireProject,
+  requireRelationInScope,
   requireTask,
   ToolError,
   taskRelationsOf,
@@ -214,7 +216,8 @@ export async function removeTaskRelationTool(
 ): Promise<McpOutput<'remove_task_relation'>> {
   const operationId = input.operationId ?? uuidv7();
   let relationId = input.relationId ?? null;
-  if (!relationId) {
+  if (relationId) await requireRelationInScope(actor, relationId);
+  else {
     const [task, other] = await Promise.all([
       requireTask(actor, input.task!),
       requireTask(actor, input.other!),
@@ -234,6 +237,7 @@ export async function addCommentReactionTool(
 ): Promise<McpOutput<'add_comment_reaction'>> {
   const operationId = input.operationId ?? uuidv7();
   const id = writeId(actor, operationId, 'reaction');
+  await requireComment(actor, input.commentId);
   const result = await addCommentReaction(actor, {
     id,
     commentId: input.commentId,
@@ -254,6 +258,7 @@ export async function removeCommentReactionTool(
   input: McpInput<'remove_comment_reaction'>,
 ): Promise<McpOutput<'remove_comment_reaction'>> {
   const operationId = input.operationId ?? uuidv7();
+  await requireComment(actor, input.commentId);
   const reactionId = await findCommentReaction(actor, input.commentId, input.emoji);
   const txid = reactionId ? await removeCommentReaction(actor, reactionId) : null;
   return {

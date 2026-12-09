@@ -16,7 +16,8 @@ agent and gives it a credential that acts under their authority. Throw starts wi
 usable MCP credentials. Changes carry the credential's name back to the task, and Throw
 runs no scheduled agent jobs or task rules.
 
-**Each token grants read, task-write and board structure access to one workspace.** This is the scope of a
+**Each token grants read, task-write and board structure access to one workspace,** which its
+agent's access tier and projects can narrow (below). This is the scope of a
 Throw board and keeps a client working on one queue from reaching unrelated work. A client
 that needs another workspace uses another token. `list_workspaces` returns the one
 workspace the credential can reach. Every MCP query intersects the token's scope with
@@ -45,6 +46,25 @@ Creating a token or approving an app takes an `agent` (`{ id }` or `{ name }`), 
 the token list or consent answer includes `agents`; an older client sends none and gets the
 agent named as the token. A paused agent's tokens are refused with a 403 that says so, and
 keep their place for when it resumes.
+
+**An agent's access narrows its tokens (THR-215).** Each agent has an access tier and a
+project scope, read with the credential on every request (`AgentGrant` in
+`lib/mcpCredential.ts`), so a change in Settings applies from the next request. `mcp/grant.ts`
+maps each tool to the tier it needs: reads need none, comments and reactions `read_comment`,
+task writes (including relations, GitHub links and release bindings) `contributor`, and
+project, status and tag writes `full`. A refused tool answers with an error that names the
+agent, its tier and the tier needed, and says only people can change it in Settings; every
+tool stays listed, so a client learns why rather than that a tool is unknown. An agent limited
+to some projects is narrowed by the same lookups that enforce the workspace (`inScope` and
+`reaches` beside `memberWorkspaces` in `mcp/read.ts`, `structure.ts` and `listChanges.ts`):
+other projects' rows are missing, and writes to them are refused as not found among its
+projects, without saying whether they exist. Tasks never change project, so a task in reach
+keeps its statuses, tags, parent and subtasks in reach. A relation is listed, added and
+removed only with both ends in reach, while `blocked` still counts every open blocker.
+`create_project` and `move_project` act on the whole rail and need every project. Agents from
+before tiers keep `full` access to every project, so nothing changed for existing clients. No
+tool reads or writes an agent's own access, and `initialize` states it after the agent's
+identity when it is narrower than full access everywhere.
 
 Better Auth's API-key plugin has hashed keys and rate limiting, and can verify keys with
 session creation disabled. Throw needs one mandatory workspace scope and a credential
@@ -216,8 +236,9 @@ costs no extra one. Project instructions stay out of `initialize`, which would o
 with every project.
 
 **The agent's role last.** Since THR-201 `initialize` layers built-in orientation, then the
-workspace's instructions, then who the connection acts as (its agent's name and role) and the
-agent's role instructions when it has some. They are edited in Settings → Agents and, like the
+workspace's instructions, then who the connection acts as (its agent's name and role), then
+its access tier and projects when they are narrower than full access everywhere (THR-215), and
+the agent's role instructions when it has some. They are edited in Settings → Agents and, like the
 others, no tool writes them.
 
 **Read-only over MCP.** No tool input takes instructions, and the strict inputs refuse them, so

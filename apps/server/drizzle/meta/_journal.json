@@ -204,6 +204,13 @@
       "when": 1796781557927,
       "tag": "0028_agent_identities",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796789666364,
+      "tag": "0029_agent_access",
+      "breakpoints": true
     }
   ]
 }

@@ -1,9 +1,20 @@
+import type { AgentAccess } from '@throw/shared';
 import { and, eq, isNull, lt, or, sql } from 'drizzle-orm';
 import { db } from '../db/client';
 import { agents, mcpTokens } from '../db/schema';
 import type { WriteActor } from './writeActor';
 
-export type McpActor = Extract<WriteActor, { workspaceId: string }>;
+/**
+ * What the agent behind a credential may do (THR-215), read with the credential on each
+ * request: its tier, and the projects it reaches (null for every project in the workspace).
+ */
+export type AgentGrant = {
+  agentName: string;
+  access: AgentAccess;
+  projectIds: readonly string[] | null;
+};
+
+export type McpActor = Extract<WriteActor, { workspaceId: string }> & AgentGrant;
 
 /** What a presented credential is: an actor, a credential whose agent is paused, or nothing. */
 export type McpCredential = McpActor | { paused: string; tokenId: string } | null;
@@ -17,6 +28,13 @@ export const credentialColumns = {
   viaAgentId: mcpTokens.agentId,
   agentName: agents.name,
   paused: agents.paused,
+  access: agents.access,
+  projectScope: agents.projectScope,
+  // Spelled out: Drizzle leaves columns unqualified here, which the subquery would misread.
+  scopedProjectIds: sql<string[]>`array(
+    SELECT "scope"."project_id"::text FROM "agent_project_scopes" AS "scope"
+    WHERE "scope"."agent_id" = "agents"."id"
+  )`,
   lastUsedAt: mcpTokens.lastUsedAt,
 };
 
@@ -36,6 +54,9 @@ export function credentialOf(row: {
   viaAgentId: string;
   agentName: string;
   paused: boolean;
+  access: AgentAccess;
+  projectScope: 'all' | 'selected';
+  scopedProjectIds: string[];
   lastUsedAt: Date | null;
 }): McpCredential {
   if (!row.lastUsedAt || Date.now() - row.lastUsedAt.getTime() >= USE_RESOLUTION_MS) {
@@ -54,6 +75,15 @@ export function credentialOf(row: {
       .catch(() => undefined);
   }
   if (row.paused) return { paused: row.agentName, tokenId: row.tokenId };
-  const { tokenId, userId, workspaceId, viaTokenName, viaAgentId } = row;
-  return { tokenId, userId, workspaceId, viaTokenName, viaAgentId };
+  const { tokenId, userId, workspaceId, viaTokenName, viaAgentId, agentName, access } = row;
+  return {
+    tokenId,
+    userId,
+    workspaceId,
+    viaTokenName,
+    viaAgentId,
+    agentName,
+    access,
+    projectIds: row.projectScope === 'all' ? null : row.scopedProjectIds,
+  };
 }

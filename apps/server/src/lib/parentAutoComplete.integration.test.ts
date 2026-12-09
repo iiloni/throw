@@ -235,7 +235,15 @@ describe.skipIf(!testPostgres)('parent completion against Postgres', { timeout: 
   it('completes the parent of an agent’s write, as that agent', async () => {
     const { moveTaskTool } = await import('../mcp/write');
     const tokenId = uuidv7();
-    const actor = { userId: owner.id, workspaceId, viaTokenName: 'Agent', tokenId };
+    const actor = {
+      userId: owner.id,
+      workspaceId,
+      viaTokenName: 'Agent',
+      tokenId,
+      agentName: 'Agent',
+      access: 'full' as const,
+      projectIds: null,
+    };
     const { parent, children } = await family(active);
     await receiver(true);
     await moveTaskTool(actor as Parameters<typeof moveTaskTool>[0], {

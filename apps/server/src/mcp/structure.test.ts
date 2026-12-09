@@ -36,6 +36,9 @@ const actor = {
   workspaceId: uuidv7(),
   viaTokenName: 'Agent',
   viaAgentId: uuidv7(),
+  agentName: 'Agent',
+  access: 'full' as const,
+  projectIds: null,
 };
 const project = {
   id: uuidv7(),
