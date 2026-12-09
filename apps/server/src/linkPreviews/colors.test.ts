@@ -8,6 +8,10 @@ describe('parseCssColor', () => {
     expect(parseCssColor('rgb(10, 20, 30)')).toEqual([10, 20, 30]);
     expect(parseCssColor('rgba(10 20 30 / 50%)')).toEqual([10, 20, 30]);
     expect(parseCssColor('hsl(0, 100%, 50%)')?.map(Math.round)).toEqual([255, 0, 0]);
+    // Hues in any CSS angle unit: a half turn is cyan.
+    for (const hue of ['180', '180deg', '0.5turn', '200grad', `${Math.PI}rad`])
+      expect(parseCssColor(`hsl(${hue} 100% 50%)`)?.map(Math.round)).toEqual([0, 255, 255]);
+    expect(parseCssColor('hsl(1parsec 100% 50%)')).toBeNull();
   });
 
   it('rejects what it cannot read', () => {

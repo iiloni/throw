@@ -324,11 +324,11 @@ it('puts the web links of a task’s text in a wide pane’s side column, past i
   );
   const column = container.querySelector<HTMLElement>('[data-task-column]')!;
   expect(column.getAttribute('aria-hidden')).toBeNull();
-  const cards = [...column.querySelectorAll<HTMLElement>('[data-link-card]')].map(
-    (card) => card.dataset.linkCard,
-  );
-  expect(cards).toEqual(['https://example.com/spec', 'https://docs.example.org/guide']);
-  expect(column.querySelectorAll('[data-github-link]')).toHaveLength(1);
+  // In document order: the GitHub link first, then the web links in reading order.
+  const items = [
+    ...column.querySelectorAll<HTMLElement>('[data-github-link], [data-link-card]'),
+  ].map((item) => item.dataset.linkCard ?? 'github');
+  expect(items).toEqual(['github', 'https://example.com/spec', 'https://docs.example.org/guide']);
   expect(screen.getByRole('article', { name: 'The spec' }).dataset.linkHue).toBe('140');
 });
 

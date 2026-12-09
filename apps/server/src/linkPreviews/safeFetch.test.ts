@@ -1,7 +1,7 @@
 import type { LookupAddress } from 'node:dns';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { gzipSync } from 'node:zlib';
+import { brotliCompressSync, gzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FetchError, linkPreviewPolicy, safeFetch } from './safeFetch';
 
@@ -21,7 +21,7 @@ describe('safeFetch refuses', () => {
     'http://[::ffff:7f00:1]/',
     'http://[64:ff9b::a00:1]/',
   ])('private address %s before connecting', async (url) => {
-    await expect(safeFetch(url, options)).rejects.toThrow();
+    await expect(safeFetch(url, options)).rejects.toThrow(/private/);
   });
 
   it('credentials and other schemes', async () => {
@@ -48,6 +48,7 @@ describe('safeFetch refuses', () => {
 describe('safeFetch against a server', () => {
   let server: Server;
   let base: string;
+  let endlessClosed = false;
   const policy = linkPreviewPolicy(true);
   const resolve = resolveTo('127.0.0.1');
 
@@ -60,6 +61,22 @@ describe('safeFetch against a server', () => {
       } else if (path === '/gzip') {
         response.writeHead(200, { 'content-type': 'text/html', 'content-encoding': 'gzip' });
         response.end(gzipSync('<title>Zipped</title>'));
+      } else if (path === '/stacked') {
+        // gzip applied first, then br.
+        response.writeHead(200, { 'content-type': 'text/html', 'content-encoding': 'gzip, br' });
+        response.end(brotliCompressSync(gzipSync('<title>Twice</title>')));
+      } else if (path === '/exact') {
+        response.writeHead(200, { 'content-type': 'text/html' });
+        response.end('x'.repeat(1024));
+      } else if (path === '/endless-error') {
+        // An error page that never ends: refusing it must not wait for its body.
+        response.writeHead(500, { 'content-type': 'text/html' });
+        endlessClosed = false;
+        const timer = setInterval(() => response.write('x'.repeat(1024)), 5);
+        response.on('close', () => {
+          clearInterval(timer);
+          endlessClosed = true;
+        });
       } else if (path.startsWith('/hop/')) {
         const left = Number(path.slice(5));
         response.writeHead(302, { location: left ? `/hop/${left - 1}` : '/page' });
@@ -92,6 +109,7 @@ describe('safeFetch against a server', () => {
     expect(page.body.toString()).toBe('<title>Hello</title>');
     expect(page.contentType).toContain('text/html');
     expect((await get('/gzip')).body.toString()).toBe('<title>Zipped</title>');
+    expect((await get('/stacked')).body.toString()).toBe('<title>Twice</title>');
   });
 
   it('follows a few redirects and gives the final URL', async () => {
@@ -106,6 +124,10 @@ describe('safeFetch against a server', () => {
 
   it('caps bodies, time and content types', async () => {
     await expect(get('/big')).rejects.toThrow(/too large/);
+    expect((await get('/exact')).body).toHaveLength(1024);
+    // A refused answer's connection closes at once, long before the time limit would end it.
+    await expect(get('/endless-error', { timeoutMs: 10_000 })).rejects.toThrow(/HTTP 500/);
+    await expect.poll(() => endlessClosed, { timeout: 1000 }).toBe(true);
     expect((await get('/big', { truncate: true })).body).toHaveLength(1024);
     await expect(get('/slow', { timeoutMs: 200 })).rejects.toThrow();
     await expect(get('/json', { accept: ['text/html'] })).rejects.toThrow(/content type/);

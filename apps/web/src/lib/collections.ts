@@ -1128,7 +1128,7 @@ export function useTaskComments(taskId: string) {
       q.from({ comment: commentsCollection }).where(({ comment }) => eq(comment.taskId, taskId)),
     [taskId],
   );
-  return { comments: useSteadyRows(data), isLoading };
+  return { comments: useSteadyRows(data, taskId), isLoading };
 }
 
 const emptyLinkPreviews: LinkPreview[] = [];
@@ -1142,7 +1142,7 @@ export function useLinkPreviews(workspaceId: string) {
         .where(({ preview }) => eq(preview.workspaceId, workspaceId)),
     [workspaceId],
   );
-  const rows = useSteadyRows(data);
+  const rows = useSteadyRows(data, workspaceId);
   return useMemo(() => new Map(rows.map((row) => [row.url, row])), [rows]);
 }
 

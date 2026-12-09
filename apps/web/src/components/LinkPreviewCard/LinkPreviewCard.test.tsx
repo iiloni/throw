@@ -4,10 +4,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ResolvedLink } from '@/lib/linkPreviews';
 import { LinkPreviewCard, TaskLinkPreviews } from './LinkPreviewCard';
 
-const fake = vi.hoisted(() => ({ refresh: vi.fn() }));
+const fake = vi.hoisted(() => ({ refresh: vi.fn(), copy: vi.fn(), supported: true }));
 vi.mock('@/lib/linkPreviews', async (original) => ({
   ...(await original<typeof import('@/lib/linkPreviews')>()),
   refreshLinkPreview: fake.refresh,
+  copyLink: fake.copy,
+}));
+vi.mock('@/lib/compatibility', async (original) => ({
+  ...(await original<typeof import('@/lib/compatibility')>()),
+  useLinkPreviewsSupport: () => fake.supported,
 }));
 vi.mock('@/lib/collections', () => ({ useLinkPreviews: vi.fn(), useTaskComments: vi.fn() }));
 
@@ -18,6 +23,8 @@ function openMenu() {
 
 afterEach(() => {
   cleanup();
+  fake.supported = true;
+  fake.copy.mockReset();
   fake.refresh.mockReset();
 });
 
@@ -64,9 +71,20 @@ describe('LinkPreviewCard', () => {
   it('copies the link and refreshes its preview from its menu', () => {
     render(<LinkPreviewCard link={link(preview({ status: 'failed' }))} workspaceId="w" />);
     openMenu();
-    expect(screen.getByRole('menuitem', { name: 'Copy link' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Copy link' }));
+    // The address as written, fragment and all.
+    expect(fake.copy).toHaveBeenCalledWith('https://www.example.com/post#intro');
+    openMenu();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Refresh preview' }));
     expect(fake.refresh).toHaveBeenCalledWith('w', 'https://www.example.com/post');
+  });
+
+  it('offers no refresh where the server cannot', () => {
+    fake.supported = false;
+    render(<LinkPreviewCard link={link(preview({ status: 'failed' }))} workspaceId="w" />);
+    openMenu();
+    expect(screen.getByRole('menuitem', { name: 'Copy link' })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: 'Refresh preview' })).toBeNull();
   });
 
   it('shows the address, neutral and with nothing to refresh, before the server has a preview', () => {

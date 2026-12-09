@@ -111,7 +111,8 @@ const RETRY_FAILED_AFTER = sql`now() - interval '1 day'`;
  * Adds a pending preview for each new web link in task descriptions or comment bodies of one
  * workspace, inside the write's own transaction, so the rows sync with it and commit wakes the
  * worker. Failed previews linked again are retried, at most daily. Does nothing while
- * `LINK_PREVIEWS` is off.
+ * `LINK_PREVIEWS` is off. Writes call it last, after queuing their webhooks, so every write
+ * takes its locks in the same order and two linking the same page cannot deadlock.
  */
 export function trackLinks(
   tx: Transaction,

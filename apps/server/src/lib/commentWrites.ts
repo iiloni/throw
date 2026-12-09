@@ -202,8 +202,8 @@ export function updateComment(actor: WriteActor, id: string, body: CommentBody) 
     if (comment.userId !== actor.userId) return 'not-author';
     if (isDeepStrictEqual(comment.body, body)) return null;
     await tx.update(comments).set({ body, editedAt: appliedAt }).where(eq(comments.id, id));
-    await trackLinks(tx, comment.workspaceId, [body]);
     await recordCommentEdit(tx, actor, comment, body);
+    await trackLinks(tx, comment.workspaceId, [body]);
     return currentTxid(tx);
   });
 }

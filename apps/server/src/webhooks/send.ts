@@ -32,9 +32,29 @@ const MAX_CONCURRENT_LOOKUPS = 2;
 let activeLookups = 0;
 const waitingLookups: (() => void)[] = [];
 
-export async function systemResolve(hostname: string): Promise<LookupAddress[]> {
+/**
+ * A caller that gives up (`signal`) while waiting for a turn leaves the queue. A lookup already
+ * running cannot be stopped, and holds its turn until the system resolver answers.
+ */
+export async function systemResolve(
+  hostname: string,
+  signal?: AbortSignal,
+): Promise<LookupAddress[]> {
   if (activeLookups >= MAX_CONCURRENT_LOOKUPS)
-    await new Promise<void>((resolve) => waitingLookups.push(resolve));
+    await new Promise<void>((resolve, reject) => {
+      const turn = () => {
+        signal?.removeEventListener('abort', abandon);
+        resolve();
+      };
+      const abandon = () => {
+        const index = waitingLookups.indexOf(turn);
+        if (index !== -1) waitingLookups.splice(index, 1);
+        reject(new Error('Gave up waiting to resolve the name'));
+      };
+      if (signal?.aborted) return abandon();
+      signal?.addEventListener('abort', abandon, { once: true });
+      waitingLookups.push(turn);
+    });
   activeLookups += 1;
   try {
     return await new Promise((resolve, reject) =>

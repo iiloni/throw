@@ -154,7 +154,8 @@ describe.skipIf(!testPostgres)('link previews against Postgres', { timeout: 30_0
     );
   }, 60_000);
   afterAll(async () => {
-    await new Promise<void>((done) => pages?.close(() => done()));
+    // Setup may have failed before the page server started.
+    if (pages) await new Promise<void>((done) => pages.close(() => done()));
     await sql?.end();
     if (control) {
       await control`DROP DATABASE IF EXISTS ${control(database)}`;

@@ -36,6 +36,15 @@ function hslToRgb(h: number, s: number, l: number): Rgb {
   return [f(0) * 255, f(8) * 255, f(4) * 255];
 }
 
+const HUE_UNITS: Record<string, number> = { deg: 1, grad: 0.9, rad: 180 / Math.PI, turn: 360 };
+
+/** An hsl() hue in degrees, from any CSS angle unit (degrees without one). */
+function hueDegrees(args: string) {
+  const token = args.trim().split(/[\s,/]+/)[0] ?? '';
+  const unit = /[a-z]+$/.exec(token)?.[0] ?? 'deg';
+  return Number.parseFloat(token) * (HUE_UNITS[unit] ?? Number.NaN);
+}
+
 /** Parses the CSS colors sites put in `theme-color`: hex, rgb() and hsl(). */
 export function parseCssColor(value: string): Rgb | null {
   const color = value.trim().toLowerCase();
@@ -62,8 +71,10 @@ export function parseCssColor(value: string): Rgb | null {
       Math.max(0, Math.min(255, part.percent ? part.value * 2.55 : part.value)),
     ) as Rgb;
   }
+  const hue = hueDegrees(fn[2]);
+  if (Number.isNaN(hue)) return null;
   return hslToRgb(
-    ((first.value % 360) + 360) % 360,
+    ((hue % 360) + 360) % 360,
     Math.max(0, Math.min(1, second.value / 100)),
     Math.max(0, Math.min(1, third.value / 100)),
   );

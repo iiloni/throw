@@ -112,7 +112,9 @@ function visitInline(content: unknown, onHref: OnHref) {
     return;
   }
   if (typeof content.text === 'string') {
-    visitText(content.text, onHref);
+    // Addresses in code are examples or commands (`curl https://…`), not links to preview.
+    const styles = isObject(content.styles) ? content.styles : {};
+    if (!styles.code) visitText(content.text, onHref);
     return;
   }
   // Table blocks hold rows of cells, each cell being inline content.
@@ -131,15 +133,15 @@ function visitInline(content: unknown, onHref: OnHref) {
 function visitBlocks(blocks: readonly unknown[], onHref: OnHref) {
   for (const block of blocks) {
     if (!isObject(block)) continue;
-    visitInline(block.content, onHref);
+    if (block.type !== 'codeBlock') visitInline(block.content, onHref);
     if (Array.isArray(block.children)) visitBlocks(block.children, onHref);
   }
 }
 
 /**
  * The web links in a BlockNote document (a description or a comment's body), in reading
- * order, each once: link marks and bare addresses in text. Mentions are `throw-mention:`
- * links and are left out.
+ * order, each once: link marks and bare addresses in text outside code. Mentions are
+ * `throw-mention:` links and are left out.
  */
 export function extractLinks(
   blocks: readonly unknown[] | null | undefined,

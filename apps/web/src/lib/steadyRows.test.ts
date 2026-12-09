@@ -1,5 +1,6 @@
+import { renderHook } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { LOCAL_WRITE_MS, RESET_HOLD_MS, steadyRows } from './steadyRows';
+import { LOCAL_WRITE_MS, RESET_HOLD_MS, steadyRows, useSteadyRows } from './steadyRows';
 
 describe('steadyRows', () => {
   it('keeps the rows shown while a collection is emptied and refilled', () => {
@@ -34,5 +35,18 @@ describe('steadyRows', () => {
     expect(
       steadyRows({ rows: ['a'], emptySince: null }, [], 5000 + LOCAL_WRITE_MS, 4800).rows,
     ).toEqual(['a']);
+  });
+});
+
+describe('useSteadyRows', () => {
+  it('holds rows through an emptying, but never across to another key', () => {
+    const { result, rerender } = renderHook(({ rows, key }) => useSteadyRows(rows, key), {
+      initialProps: { rows: ['a comment'], key: 'task-a' },
+    });
+    rerender({ rows: [], key: 'task-a' });
+    expect(result.current).toEqual(['a comment']);
+    rerender({ rows: ['a comment'], key: 'task-a' });
+    rerender({ rows: [], key: 'task-b' });
+    expect(result.current).toEqual([]);
   });
 });

@@ -96,19 +96,24 @@ function iconSize(sizes: string | undefined) {
  */
 export const MAX_HEAD = 1536 * 1024;
 
-/** The head of an HTML document: everything before `<body` (or the whole thing without one). */
+/**
+ * The head of an HTML document: everything before `<body` (or the whole thing without one).
+ * Comments, scripts and styles can hold anything, including text that looks like tags (a
+ * `<body>` in a script), so they go first.
+ */
 function head(html: string) {
-  const start = html.slice(0, MAX_HEAD);
+  const start = html
+    .slice(0, MAX_HEAD)
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<(script|style|noscript)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
   const end = start.search(/<body[\s>]/i);
   return end === -1 ? start : start.slice(0, end);
 }
 
 export function parseHtml(html: string, baseUrl: string): PageMeta {
-  // Scripts and styles can hold anything, including text that looks like tags.
-  const source = head(html)
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<(script|style|noscript)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
+  const source = head(html);
   let base = baseUrl;
+  let baseSet = false;
   const meta = new Map<string, string>();
   const icons: Array<{ url: string; score: number }> = [];
 
@@ -116,7 +121,12 @@ export function parseHtml(html: string, baseUrl: string): PageMeta {
     const tag = match[1]?.toLowerCase();
     const attrs = attributes(match[2] ?? '');
     if (tag === 'base') {
-      base = absoluteUrl(attrs.get('href'), baseUrl) ?? base;
+      // Only a document's first base with an address counts.
+      const href = baseSet ? null : absoluteUrl(attrs.get('href'), baseUrl);
+      if (href) {
+        base = href;
+        baseSet = true;
+      }
     } else if (tag === 'meta') {
       const key = (
         attrs.get('property') ??
@@ -154,17 +164,18 @@ export function parseHtml(html: string, baseUrl: string): PageMeta {
     title: clean(pick('og:title', 'twitter:title') ?? title, 300),
     description: clean(pick('og:description', 'twitter:description', 'description'), 500),
     siteName: clean(pick('og:site_name', 'application-name', 'apple-mobile-web-app-title'), 100),
-    image: absoluteUrl(
-      pick(
+    // The first candidate that is a usable address, so a broken one does not hide the rest.
+    image:
+      [
         'og:image:secure_url',
         'og:image',
         'og:image:url',
         'twitter:image',
         'twitter:image:src',
         'image',
-      ),
-      base,
-    ),
+      ]
+        .map((key) => absoluteUrl(meta.get(key), base))
+        .find(Boolean) ?? null,
     icons: ordered.slice(0, 4),
     themeColor: pick('theme-color', 'msapplication-tilecolor')?.trim() ?? null,
   };

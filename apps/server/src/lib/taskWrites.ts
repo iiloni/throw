@@ -168,7 +168,6 @@ export function createTask(actor: WriteActor, input: z.output<typeof createTaskS
       statusId: status.id,
       closedAt: isClosedCategory(status.category) ? sql`now()` : null,
     });
-    await trackLinks(tx, project.workspaceId, [body.description]);
 
     if (validSecondary.length)
       await tx.insert(taskTags).values(
@@ -252,6 +251,7 @@ export function createTask(actor: WriteActor, input: z.output<typeof createTaskS
       statusTo: { id: status.id, name: status.name, category: status.category },
       values: changes,
     });
+    await trackLinks(tx, project.workspaceId, [body.description]);
     const txid = await currentTxid(tx);
     return { txid, changes, ...(validSecondary.length ? { secondaryTagsTxid: txid } : {}) };
   });
@@ -409,7 +409,6 @@ export function updateTask(actor: WriteActor, id: string, input: UpdateTask, mov
       await tx.update(tasks).set(set).where(eq(tasks.id, id));
       txid = await currentTxid(tx);
     }
-    if (plan.set.description) await trackLinks(tx, task.workspaceId, [plan.set.description]);
     const subtask = {
       parentId: task.parentId,
       trashed: task.deletedAt !== null,
@@ -531,6 +530,7 @@ export function updateTask(actor: WriteActor, id: string, input: UpdateTask, mov
       });
     }
     if (completion) await recordParentCompletion(tx, actor, completion);
+    if (plan.set.description) await trackLinks(tx, task.workspaceId, [plan.set.description]);
     return {
       txid,
       refused: plan.refused,

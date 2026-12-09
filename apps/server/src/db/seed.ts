@@ -364,10 +364,22 @@ function drawnIcon(hue: number, seed: number) {
 
 /**
  * Stores the demo links' previews as the worker would have found them, with images drawn here,
- * so they show without the network. Previews the workspace already has are left alone.
+ * so they show without the network, in the workspace of the demo's Throw project. Previews it
+ * already has are left alone, and none are added while `LINK_PREVIEWS` is off.
  */
 async function ensureDemoLinkPreviews(userId: string) {
-  const [workspace] = await memberWorkspaces(db, userId);
+  if (!env.LINK_PREVIEWS) return;
+  const [workspace] = await db
+    .select({ id: projects.workspaceId })
+    .from(projects)
+    .where(
+      and(
+        inArray(projects.workspaceId, memberWorkspaces(db, userId)),
+        eq(projects.name, 'Throw'),
+        isNull(projects.deletedAt),
+      ),
+    )
+    .limit(1);
   if (!workspace) return;
   const existing = await db
     .select({ url: linkPreviews.url })

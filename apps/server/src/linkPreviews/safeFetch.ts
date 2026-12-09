@@ -34,7 +34,7 @@ export type FetchedResponse = {
   body: Buffer;
 };
 
-type Resolve = (hostname: string) => Promise<LookupAddress[]>;
+type Resolve = (hostname: string, signal?: AbortSignal) => Promise<LookupAddress[]>;
 
 export type SafeFetchOptions = {
   /** Largest body to read, after decompression. Longer bodies are cut off or refused. */
@@ -88,33 +88,45 @@ function request(
   });
 }
 
-function decoded(response: IncomingMessage) {
-  switch (response.headers['content-encoding']?.trim().toLowerCase()) {
+function decoder(coding: string) {
+  switch (coding) {
     case 'gzip':
     case 'x-gzip':
-      return response.pipe(createGunzip());
+      return createGunzip();
     case 'deflate':
-      return response.pipe(createInflate());
+      return createInflate();
     case 'br':
-      return response.pipe(createBrotliDecompress());
+      return createBrotliDecompress();
     default:
-      return response;
+      return null;
   }
+}
+
+/** The body as sent, undoing each content coding (`gzip, br`) last applied first. */
+function decoded(response: IncomingMessage) {
+  const codings = (response.headers['content-encoding'] ?? '')
+    .split(',')
+    .map((coding) => coding.trim().toLowerCase())
+    .filter((coding) => coding && coding !== 'identity');
+  let stream: NodeJS.ReadableStream = response;
+  for (const coding of codings.reverse()) {
+    const next = decoder(coding);
+    if (!next) throw new FetchError(`Unsupported content encoding ${coding}`);
+    stream = stream.pipe(next);
+  }
+  return stream;
 }
 
 async function readBody(response: IncomingMessage, maxBytes: number, truncate: boolean) {
   const chunks: Buffer[] = [];
   let size = 0;
-  const stream = decoded(response);
   try {
-    for await (const chunk of stream) {
+    for await (const chunk of decoded(response)) {
       const buffer = chunk as Buffer;
       chunks.push(buffer);
       size += buffer.length;
-      if (size >= maxBytes) {
-        if (!truncate) throw new FetchError('Response too large');
-        break;
-      }
+      if (size > maxBytes && !truncate) throw new FetchError('Response too large');
+      if (size >= maxBytes && truncate) break;
     }
   } finally {
     response.destroy();
@@ -150,7 +162,10 @@ export async function safeFetch(
     const hostname = checkUrl(url);
     let addresses: LookupAddress[];
     try {
-      addresses = await racing(resolveAllowed(hostname, false, policy, resolve), signal);
+      addresses = await racing(
+        resolveAllowed(hostname, false, policy, (name) => resolve(name, signal)),
+        signal,
+      );
     } catch (error) {
       if (error instanceof FetchError) throw error;
       throw new FetchError(error instanceof Error ? error.message : 'The name did not resolve');
@@ -158,25 +173,26 @@ export async function safeFetch(
     const response = await request(url, addresses, signal);
     const status = response.statusCode ?? 0;
     const location = response.headers.location;
+    // A refused answer is never read: destroying it stops its body at once.
     if (status >= 300 && status < 400 && location) {
-      response.resume();
+      response.destroy();
       if (redirects >= MAX_REDIRECTS) throw new FetchError('Too many redirects');
       url = new URL(location, url);
       continue;
     }
     if (status < 200 || status >= 300) {
-      response.resume();
+      response.destroy();
       throw new FetchError(`HTTP ${status}`);
     }
     const contentType = (response.headers['content-type'] ?? '').toLowerCase();
     const mime = contentType.split(';')[0]?.trim() ?? '';
     if (!options.accept.some((prefix) => mime.startsWith(prefix))) {
-      response.resume();
+      response.destroy();
       throw new FetchError(`Unexpected content type ${mime || 'none'}`);
     }
     const length = Number(response.headers['content-length']);
     if (!options.truncate && length > options.maxBytes) {
-      response.resume();
+      response.destroy();
       throw new FetchError('Response too large');
     }
     const body = await readBody(response, options.maxBytes, options.truncate ?? false);

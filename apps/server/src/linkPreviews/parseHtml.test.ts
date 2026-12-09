@@ -64,6 +64,28 @@ describe('parseHtml', () => {
     expect(meta.image).toBeNull();
   });
 
+  it('reads past a <body> written in a script or comment', () => {
+    const meta = parseHtml(
+      `<html><head><script>document.write('<body>')</script><!-- <body> -->
+        <meta property="og:title" content="Still read"></head><body></body></html>`,
+      'https://example.com/',
+    );
+    expect(meta.title).toBe('Still read');
+  });
+
+  it('uses the first base, and the first image candidate that is an address', () => {
+    const meta = parseHtml(
+      page(`
+        <base href="https://cdn.example/a/">
+        <base href="https://other.example/">
+        <meta property="og:image:secure_url" content="javascript:alert(1)">
+        <meta property="og:image" content="card.png">
+      `),
+      'https://example.com/',
+    );
+    expect(meta.image).toBe('https://cdn.example/a/card.png');
+  });
+
   it('reads attributes that contain a closing angle bracket', () => {
     const meta = parseHtml(
       page('<meta property="og:title" content="a > b">'),

@@ -75,6 +75,19 @@ describe('extractLinks', () => {
     expect(extractLinks(blocks)).toEqual([]);
   });
 
+  it('leaves out addresses written as code, but not links marked in it', () => {
+    const blocks = [
+      paragraph(text('Run '), {
+        type: 'text',
+        text: 'curl https://api.example/v1',
+        styles: { code: true },
+      }),
+      { type: 'codeBlock', content: [text('GET https://block.example/')], children: [] },
+      paragraph(link('https://marked.example/')),
+    ];
+    expect(extractLinks(blocks).map((l) => l.url)).toEqual(['https://marked.example/']);
+  });
+
   it('reads table cells and tolerates malformed documents', () => {
     const table = {
       type: 'table',

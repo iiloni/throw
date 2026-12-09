@@ -8,6 +8,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { useLinkPreviewsSupport } from '@/lib/compatibility';
 import {
   assetUrl,
   canShare,
@@ -133,6 +134,8 @@ export function LinkPreviewCard({
 }
 
 function LinkMenu({ link, workspaceId }: { link: ResolvedLink; workspaceId: string }) {
+  // Rows kept on the device outlive a server downgraded since; it could not refresh them.
+  const canRefresh = useLinkPreviewsSupport();
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
@@ -157,12 +160,14 @@ function LinkMenu({ link, workspaceId }: { link: ResolvedLink; workspaceId: stri
             <Share2 /> Share
           </DropdownMenuItem>
         )}
-        <DropdownMenuItem
-          disabled={!link.preview || link.preview.status === 'pending'}
-          onSelect={() => void refreshLinkPreview(workspaceId, link.url)}
-        >
-          <RefreshCw /> Refresh preview
-        </DropdownMenuItem>
+        {canRefresh && (
+          <DropdownMenuItem
+            disabled={!link.preview || link.preview.status === 'pending'}
+            onSelect={() => void refreshLinkPreview(workspaceId, link.url)}
+          >
+            <RefreshCw /> Refresh preview
+          </DropdownMenuItem>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
