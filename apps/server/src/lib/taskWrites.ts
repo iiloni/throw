@@ -12,6 +12,7 @@ import type { PgUpdateSetSource } from 'drizzle-orm/pg-core';
 import type { z } from 'zod';
 import { db, type Transaction } from '../db/client';
 import { projects, statuses, taskActivity, tasks, taskTags } from '../db/schema';
+import { trackLinks } from '../linkPreviews';
 import { enqueueWebhooks } from '../webhooks/enqueue';
 import {
   completeParent,
@@ -88,7 +89,7 @@ function changedFields(changes: ActivityChange[]) {
 
 /** Creates a task and assigns its number in the same transaction. */
 export function createTask(actor: WriteActor, input: z.output<typeof createTaskSchema>) {
-  const { userId, workspaceId, viaTokenName, tokenId } = actor;
+  const { userId, workspaceId, viaTokenName, tokenId, viaAgentId } = actor;
   const {
     statusId: requestedStatusId,
     primaryTagId: requestedPrimary,
@@ -234,6 +235,7 @@ export function createTask(actor: WriteActor, input: z.output<typeof createTaskS
       userId,
       viaTokenName,
       viaTokenId: tokenId,
+      viaAgentId,
       kind: 'created',
       changes,
       createdAt: appliedAt,
@@ -250,6 +252,7 @@ export function createTask(actor: WriteActor, input: z.output<typeof createTaskS
       statusTo: { id: status.id, name: status.name, category: status.category },
       values: changes,
     });
+    await trackLinks(tx, project.workspaceId, [body.description]);
     const txid = await currentTxid(tx);
     return { txid, changes, ...(validSecondary.length ? { secondaryTagsTxid: txid } : {}) };
   });
@@ -262,7 +265,7 @@ type MovePosition = {
 };
 
 export function updateTask(actor: WriteActor, id: string, input: UpdateTask, move?: MovePosition) {
-  const { userId, workspaceId, viaTokenName, tokenId } = actor;
+  const { userId, workspaceId, viaTokenName, tokenId, viaAgentId } = actor;
   const { changeId, changes } = input;
   return db.transaction(async (tx) => {
     const [scope] = await tx
@@ -480,6 +483,7 @@ export function updateTask(actor: WriteActor, id: string, input: UpdateTask, mov
       userId,
       viaTokenName,
       viaTokenId: tokenId,
+      viaAgentId,
       kind,
       feedPosition,
       changes: plan.items,
@@ -528,6 +532,7 @@ export function updateTask(actor: WriteActor, id: string, input: UpdateTask, mov
       });
     }
     if (completion) await recordParentCompletion(tx, actor, completion);
+    if (plan.set.description) await trackLinks(tx, task.workspaceId, [plan.set.description]);
     return {
       txid,
       refused: plan.refused,

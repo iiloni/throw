@@ -1,4 +1,5 @@
 export * from './activity';
+export * from './agents';
 export * from './backups';
 export * from './colors';
 export * from './commentReactions';
@@ -6,6 +7,7 @@ export * from './comments';
 export * from './github';
 export * from './instructions';
 export * from './invites';
+export * from './links';
 export * from './mcp';
 export * from './mcpOauth';
 export * from './mcpTokens';

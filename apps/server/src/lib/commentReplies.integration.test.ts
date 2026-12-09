@@ -37,6 +37,7 @@ describe.skipIf(!testPostgres)(
     let otherTaskId: string;
     let commentId: string;
     const tokens = new Map<string, string>();
+    const agentIds = new Map<string, string>();
 
     function request(path: string, method = 'GET', payload?: unknown, as = owner) {
       return app.request(`http://localhost:3000/api/${path}`, {
@@ -111,11 +112,14 @@ describe.skipIf(!testPostgres)(
       workspaceId,
       viaTokenName: name,
       tokenId: tokens.get(name)!,
+      viaAgentId: agentIds.get(name)!,
     });
     async function connect(name: string) {
       const made = await ok(await request('mcp-tokens', 'POST', { name, workspaceId }), 201);
-      const id = (made.metadata as { id: string }).id;
+      const { id } = made.metadata as { id: string };
+      const [row] = await sql`SELECT agent_id FROM mcp_tokens WHERE id = ${id}`;
       tokens.set(name, id);
+      agentIds.set(name, row!.agent_id as string);
       return id;
     }
     async function agentId(name: string) {
@@ -233,17 +237,21 @@ describe.skipIf(!testPostgres)(
 
     it('lists who comments can mention to members only', async () => {
       const listed = await ok(await request(`workspaces/${workspaceId}/mentionables`));
+      // An agent comes with how it looks and whether it is paused (THR-201).
+      const look = { subtitle: null, color: null, icon: null, paused: false };
+      const agentNamed = async (name: string) => ({
+        kind: 'agent',
+        id: await agentId(name),
+        name,
+        connected: true,
+        ...look,
+      });
       expect(listed).toEqual({
         mentionables: [
           { kind: 'person', id: owner.id, name: 'Itai', connected: true },
-          { kind: 'agent', id: await agentId('T3 Code'), name: 'T3 Code', connected: true },
-          { kind: 'agent', id: await agentId('Throw'), name: 'Throw', connected: true },
-          {
-            kind: 'agent',
-            id: await agentId('Throw Orchestrator'),
-            name: 'Throw Orchestrator',
-            connected: true,
-          },
+          await agentNamed('T3 Code'),
+          await agentNamed('Throw'),
+          await agentNamed('Throw Orchestrator'),
         ],
       });
       await ok(
@@ -419,62 +427,30 @@ describe.skipIf(!testPostgres)(
       ]);
     });
 
-    it('takes an agent along when its only token is renamed, and moves a shared one', async () => {
-      const rename = async (name: string, to: string) => {
-        const response = await request(`mcp-tokens/${tokens.get(name)!}`, 'PATCH', { name: to });
-        expect(response.status, await response.text()).toBe(200);
-        tokens.set(to, tokens.get(name)!);
-      };
-      const agentRow = async (id: string) =>
-        (await sql`SELECT name FROM agents WHERE id = ${id}`)[0]?.name as string | undefined;
-
-      // Its only token: the agent is renamed with it, and so are its mentions.
+    it('keeps a renamed token with its agent, whose name stays its own', async () => {
       await connect('Builder');
       const builder = await agentId('Builder');
       const id = uuidv7();
       await ok(await comment(body(await mentionOf('Builder'), ' ship it'), null, taskId, id), 201);
-      await rename('Builder', 'Shipper');
-      expect(await agentId('Shipper')).toBe(builder);
-      expect(await agentRow(builder)).toBe('Shipper');
+      const response = await request(`mcp-tokens/${tokens.get('Builder')!}`, 'PATCH', {
+        name: 'Builder laptop',
+      });
+      expect(response.status, await response.text()).toBe(200);
+      const [row] = await sql`SELECT name FROM agents WHERE id = ${builder}`;
+      expect(row!.name).toBe('Builder');
+      tokens.set('Builder laptop', tokens.get('Builder')!);
+      agentIds.set('Builder laptop', builder);
+      expect(await agentId('Builder laptop')).toBe(builder);
       const { getTask } = await import('../mcp/read');
       const read = mcpTools.get_task.output.parse(
-        await getTask(agent('Shipper'), mcpTools.get_task.input.parse({ task: taskId })),
+        await getTask(agent('Builder laptop'), mcpTools.get_task.input.parse({ task: taskId })),
       );
       expect(read.comments.items[0]).toMatchObject({
         id,
-        body: { markdown: '@Shipper ship it' },
-        mentions: [{ kind: 'agent', id: builder, name: 'Shipper' }],
+        body: { markdown: '@Builder ship it' },
+        mentions: [{ kind: 'agent', id: builder, name: 'Builder' }],
         mentionsYou: true,
       });
-
-      // One of an agent's tokens: it moves to the new name's agent, and the rest stay.
-      const first = await connect('Pair');
-      const second = await connect('Pair');
-      const pair = await agentId('Pair');
-      tokens.set('Pair', first);
-      await rename('Pair', 'Pair laptop');
-      const moved = await agentId('Pair laptop');
-      expect(moved).not.toBe(pair);
-      expect(await agentRow(pair)).toBe('Pair');
-      expect(await agentRow(moved)).toBe('Pair laptop');
-      const [stays] = await sql`SELECT agent_id FROM mcp_tokens WHERE id = ${second}`;
-      expect(stays!.agent_id).toBe(pair);
-
-      // A name the owner's other agent already has: the token joins that agent.
-      await rename('Shipper', 'Pair');
-      expect(await agentId('Pair')).toBe(pair);
-      expect(await agentRow(builder)).toBe('Shipper');
-
-      // A shared token renamed over and over keeps finding or making agents of its own ids.
-      for (const [from, to] of [
-        ['Pair', 'Pair desktop'],
-        ['Pair desktop', 'Pair'],
-        ['Pair', 'Pair again'],
-      ] as const)
-        await rename(from, to);
-      const again = await agentId('Pair again');
-      expect(again).not.toBe(tokens.get('Pair again'));
-      expect(await agentRow(again)).toBe('Pair again');
     });
   },
 );

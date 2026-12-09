@@ -45,9 +45,13 @@ RUN --mount=type=cache,id=throw-pnpm-store,target=/pnpm-store \
     && pnpm --filter @throw/web build \
     && pnpm --filter @throw/server build \
     && printf '\nallowUnusedPatches: true\n' >> pnpm-workspace.yaml \
-    && pnpm --filter @throw/server deploy --prod --legacy /out
+    && pnpm --filter @throw/server deploy --prod --legacy \
+        --os=linux --cpu=x64 --cpu=arm64 --libc=glibc /out
 
-# The target runtime can consume this dependency tree only while it is platform independent.
+# The deploy above runs once on the build machine for every target image, so it installs
+# sharp's prebuilt binaries for each Linux CPU the image ships to (sharp loads the one it runs
+# on). Apart from those, the target runtime can consume this dependency tree only while it is
+# platform independent.
 RUN node scripts/check-deployed-modules.mjs /out/node_modules
 
 FROM runtime AS production

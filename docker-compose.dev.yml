@@ -26,6 +26,8 @@ services:
       THROW_DB_TESTS: '1'
       # The E2E webhook receiver listens on the app container's loopback over plain HTTP.
       WEBHOOK_ALLOW_LOOPBACK_HTTP: 'true'
+      # The E2E page server for link previews listens there too.
+      LINK_PREVIEW_ALLOW_LOOPBACK: 'true'
       THROW_DEV_HOST: 0.0.0.0
       THROW_DEV_ALLOWED_HOSTS: ${THROW_PUBLIC_HOST:-localhost},.ts.net
       PNPM_CONFIG_STORE_DIR: /pnpm-store

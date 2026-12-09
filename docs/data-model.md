@@ -384,6 +384,7 @@ clients, which cannot write to it.
 | `taskId` | |
 | `userId` | The user who sent the write or authorized the MCP token. |
 | `viaTokenName` | The MCP token name at the time of the write, or null for an app write. |
+| `viaAgentId` | The [agent](#agent) the token acted as at the time, or null for an app write. Follows a merge. |
 | `createdAt` | The server's time when it applied the write. |
 | `kind` | `created` or `updated`. An app update that only moved a position is kept as `reordered`, on the server only (see [Implementation notes](#the-log-and-comments)). |
 | Changes | A list with one item per field the write touched. A successful MCP reorder can add a position item. |
@@ -426,6 +427,7 @@ Created, edited and deleted by clients through the outbox, like projects are tod
 | `taskId` | Fixed | |
 | `userId` | Server | The author. |
 | `viaTokenName` | Server | The MCP token name at posting time, or null for an app comment. |
+| `viaAgentId` | Server | The [agent](#agent) the token acted as at posting time, or null for an app comment. Follows a merge. |
 | `replyToId` | Client | Fixed. The comment on the same task this one replies to, or null. Cleared when that comment is deleted. |
 | `body` | Client | BlockNote JSON, text only, as the description **(default)**. |
 | `createdAt` | Server | When the server received it. Empty on the device until it syncs. |
@@ -456,8 +458,9 @@ A mention names a workspace participant in a comment by who they are, not by spe
 
 - **Participants** are the workspace's members, by user id (`person`), and its members'
   agents, by agent id (`agent`; see [Agent](#agent)). `GET /api/workspaces/:id/mentionables`
-  lists them for members, each with its current name and whether an agent has a connected
-  token; a device keeps the last answer for offline use.
+  lists them for members, each with its current name and, for an agent, its subtitle, look,
+  whether it is paused and whether it has a connected token; a device keeps the last answer
+  for offline use.
 - **Stored** in the comment's body as a BlockNote link to `throw-mention:<kind>:<id>` whose
   text is `@` and the name at the time (`mentionLink` in `packages/shared`'s `mentions.ts`,
   used by both apps). A new inline node type would stop older apps opening the comment
@@ -466,7 +469,8 @@ A mention names a workspace participant in a comment by who they are, not by spe
   the current page in a new tab. The app accepts the address (`isValidLink` in
   `mentionPlugin.ts`) and a click on a mention goes nowhere.
 - **Written** from the `@` menu in a comment, which offers the members other than the writer
-  and agents with a connected token. Over MCP an agent types `@Name` in Markdown, and the
+  and agents with a connected token that are not paused. Others stay mentionable by id, and
+  their pills still draw. Over MCP an agent types `@Name` in Markdown, and the
   server links it to the one participant with that name, in any case, longest name first
   (`@Throw Orchestrator` over `@Throw`). A name two participants share, an unknown name and
   text in code or a link stay text.
@@ -482,17 +486,36 @@ A mention names a workspace participant in a comment by who they are, not by spe
 
 ## Agent
 
-Who a person connects to a workspace through MCP (`agents`): an owner, a workspace and a
-name, unique for that owner in that workspace. Each MCP token, static or OAuth, belongs to
-one (`mcp_tokens.agent_id`). A new token joins its owner's agent of the same name in the
-workspace, or starts one, so an agent that reconnects is still the agent its mentions name.
-Until THR-201 names agents apart from their tokens (a token's name for its machine, an
-agent's for the role mentions show), an agent's name follows its tokens'. Renaming a static
-token renames its agent when it is the agent's only token, so its mentions follow it; a
-token whose agent has others, or whose owner already has an agent of the new name, moves
-to that name's agent instead (`renameTokenAgent`). Revoking a token leaves its agent, which
-stays mentionable by id and listed with `connected: false`. Agents are backed up with the
-workspace; their tokens never are.
+Who a person connects to a workspace through MCP (`agents`, THR-201): an owner, a workspace
+and a name, unique for that owner in that workspace, apart from the tokens it connects with (a
+token's name is for its machine, an agent's for the role mentions show). Each MCP token, static
+or OAuth, acts as one (`mcp_tokens.agent_id`).
+
+| Field | Notes |
+| --- | --- |
+| `name` | Shown in mentions, comment pills and history. At most 80 characters. |
+| `subtitle` | Its role in a few words (“Reviews PRs and specs”), shown beside its name. Nullable. |
+| `color`, `icon` | The project vocabulary, tinting its pills and avatar. A custom image is refused. |
+| `instructions` | Its role instructions in Markdown, as a workspace's (8,000 characters). Edited only in Settings; MCP reads them in `initialize` and no tool writes them. |
+| `paused` | Its tokens are refused with a 403 while set, and the `@` menu leaves it out. |
+
+- **Chosen** when a static token is created or an OAuth app is approved: an existing agent of
+  the owner's in the token's workspace by id, or one by name, which joins the agent of that
+  name or starts one. A client that sends neither gets the agent named as the token, as
+  before. Renaming a token never renames or moves its agent.
+- **Attributed.** Comments and history entries record the agent behind their token
+  (`viaAgentId`, backfilled from the token at migration), so badges, reply quotes, history and
+  MCP's `byYou` follow the agent, not the token, after the token moves.
+- **Managed** in Settings → Agents (`/w/:workspaceId/agents`, `/api/agents`): edit, pause,
+  move one connection to another agent (what it wrote stays with the agent it was), merge
+  (one transaction that moves its tokens, repoints `viaAgentId` and rewrites
+  `throw-mention:agent:<id>` in comments and their history, then deletes it) and delete one
+  with nothing connected. Each connection shows when it was last used (`mcp_tokens.last_used_at`,
+  written at most once a minute).
+- Revoking a token leaves its agent, which stays mentionable by id. Deleting an agent forgets
+  it: what it wrote keeps `viaTokenName` and reads as from that token, and its mentions keep
+  the name they were written with; merging is how its work moves to another agent. Agents are
+  backed up with the workspace; their tokens never are.
 
 ## Comment reaction
 
@@ -560,6 +583,39 @@ An image uploaded as a project's icon (THR-189, ADR 0019): one row per project
 - Uploading needs a connection; the app disables it offline and says so. Servers without
   images say so through the `customProjectIcons` capability; the app then offers no upload
   and holds the shape back. Older apps draw a `custom:` icon as the default folder.
+
+## Link preview
+
+What the server found at a web link in a workspace's task descriptions and comments (THR-31,
+ADR 0020): one row per workspace and normalized URL (`link_previews`, synced as
+`link-previews`). Only the server writes it.
+
+| Field | Who sets it | Notes |
+| --- | --- | --- |
+| `workspaceId`, `url` | Server | The key. `url` is the link without its fragment (`normalizeUrl`). |
+| `status` | Server | `pending` until fetched, then `ready` or `failed`. |
+| `title`, `description`, `siteName` | Server | From the page's Open Graph or Twitter tags or `<title>`, whitespace collapsed and capped. |
+| `imageHash`, `imageWidth`, `imageHeight` | Server | The page's image as a WebP thumbnail in `link_preview_assets`, fit in 720 px. |
+| `iconHash` | Server | The site's icon as a 64 px PNG in `link_preview_assets`. |
+| `hue` | Server | An OKLCH hue (0 to 359) from the site's `theme-color` or its icon, or null for a gray or no color. |
+| `fetchedAt` | Server | When it was last fetched. |
+
+- **Writes queue them.** A task create, a description change, a comment create or a comment
+  edit (from a device or MCP) adds a `pending` row for each new link in its text, at most 20
+  per document, in its own transaction. A `failed` row linked again more than a day after its
+  fetch goes back to `pending`. Nothing is queued while `LINK_PREVIEWS=false`.
+- **A draft asks for them.** `POST /api/link-previews` with `workspaceId` and up to 20 `urls`
+  queues a member's links as a write would, before the description holding them is saved, and
+  answers `{ queued }` with the URLs it added or retried; 404 for a workspace the user is not
+  in, 503 while fetching is off.
+- **Refresh** (`POST /api/link-previews/refresh` with `workspaceId` and `url`, online only)
+  sets a member's row back to `pending` and answers `{ txid }`; 404 for a row the user cannot
+  reach or that does not exist, 503 while fetching is off.
+- **Assets** (`link_preview_assets`: `hash`, `contentType`, `data`) are named by the SHA-256 of
+  their bytes, shared by every workspace, served without auth at
+  `/api/link-previews/assets/:hash` and never synced. Nothing deletes them yet.
+- Rows go with their workspace. Removing a link from the text leaves its row; the app shows
+  previews only for the links the text holds now.
 
 ## What other tables keep doing
 

@@ -27,6 +27,7 @@ import {
 import { alias } from 'drizzle-orm/pg-core';
 import { db } from '../db/client';
 import {
+  agents,
   commentReactions,
   comments,
   githubReleases,
@@ -61,10 +62,26 @@ async function repliedComments(actor: McpActor, page: readonly { replyToId: stri
       id: comments.id,
       userId: comments.userId,
       viaTokenName: comments.viaTokenName,
+      viaAgentId: comments.viaAgentId,
       body: comments.body,
     })
     .from(comments)
     .where(and(inArray(comments.id, ids), inArray(comments.workspaceId, workspacesFor(actor))));
+}
+
+/**
+ * The names the agents behind a page's comments and changes have now, so an agent that was
+ * renamed or merged reads as it is. An agent since deleted reads as no agent.
+ */
+async function agentNames(actor: McpActor, ids: readonly (string | null)[]) {
+  const wanted = [...new Set(ids.filter((id): id is string => id !== null))];
+  if (wanted.length === 0) return () => null;
+  const rows = await db
+    .select({ id: agents.id, name: agents.name })
+    .from(agents)
+    .where(and(inArray(agents.id, wanted), inArray(agents.workspaceId, workspacesFor(actor))));
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  return (id: string | null) => (id && byId.get(id)) || null;
 }
 
 type ReactionGroup = McpOutput<'get_task'>['comments']['items'][number]['reactions'][number];
@@ -127,6 +144,15 @@ export async function listWorkspaces(actor: McpActor): Promise<McpOutput<'list_w
     .from(workspaces)
     .where(inArray(workspaces.id, workspacesFor(actor)));
   return { items };
+}
+
+/** The agent the connection acts as, for its role in `initialize` (THR-201). */
+export async function connectionAgent(actor: McpActor) {
+  const [agent] = await db
+    .select({ name: agents.name, subtitle: agents.subtitle, instructions: agents.instructions })
+    .from(agents)
+    .where(and(eq(agents.id, actor.viaAgentId), eq(agents.workspaceId, actor.workspaceId)));
+  return agent ?? null;
 }
 
 export async function listProjects(
@@ -538,6 +564,7 @@ export async function getTask(
           id: comments.id,
           userId: comments.userId,
           viaTokenName: comments.viaTokenName,
+          viaAgentId: comments.viaAgentId,
           createdAt: timeForCursor(comments.createdAt),
           editedAt: comments.editedAt,
           body: comments.body,
@@ -559,6 +586,7 @@ export async function getTask(
           kind: sql<'created' | 'updated'>`${taskActivity.kind}`,
           userId: taskActivity.userId,
           viaTokenName: taskActivity.viaTokenName,
+          viaAgentId: taskActivity.viaAgentId,
           createdAt: timeForCursor(taskActivity.createdAt),
           changes: taskActivity.changes,
         })
@@ -618,14 +646,19 @@ export async function getTask(
     ...commentPage.items.map(({ body }) => body),
     ...replied.map(({ body }) => body),
   ]);
+  const historyPage = timelinePage(historyRows, input.history.limit);
+  const agentOf = await agentNames(actor, [
+    ...commentPage.items.map(({ viaAgentId }) => viaAgentId),
+    ...replied.map(({ viaAgentId }) => viaAgentId),
+    ...historyPage.items.map(({ viaAgentId }) => viaAgentId),
+  ]);
   const repliedTo = new Map<string, RepliedComment>(
-    replied.map(({ body, ...comment }) => [
+    replied.map(({ body, viaAgentId, ...comment }) => [
       comment.id,
-      { ...comment, excerpt: commentExcerpt(body, 140, names) },
+      { ...comment, agent: agentOf(viaAgentId), excerpt: commentExcerpt(body, 140, names) },
     ]),
   );
-  const you = await mentionsYou(db, actor, mentions);
-  const historyPage = timelinePage(historyRows, input.history.limit);
+  const you = mentionsYou(actor);
   const { description, ...row } = task;
   return {
     task: {
@@ -640,8 +673,10 @@ export async function getTask(
     subtasks: uuidPage(subtaskRows.map(summarize), input.subtasks),
     comments: {
       ...commentPage,
-      items: commentPage.items.map(({ body, editedAt, ...item }, index) => ({
+      items: commentPage.items.map(({ body, editedAt, viaAgentId, ...item }, index) => ({
         ...item,
+        agent: agentOf(viaAgentId),
+        byYou: viaAgentId !== null && viaAgentId === actor.viaAgentId,
         body: blocksToMarkdown(body, names),
         editedAt: editedAt?.toISOString() ?? null,
         reactions: reactions.get(item.id) ?? [],
@@ -652,8 +687,9 @@ export async function getTask(
     },
     history: {
       ...historyPage,
-      items: historyPage.items.map(({ changes, ...item }) => ({
+      items: historyPage.items.map(({ changes, viaAgentId, ...item }) => ({
         ...item,
+        agent: agentOf(viaAgentId),
         changes: exposeChanges(changes),
       })),
     },

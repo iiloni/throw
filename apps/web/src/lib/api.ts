@@ -1,4 +1,5 @@
 import type {
+  CreateAgent,
   CreateComment,
   CreateCommentReaction,
   CreateGithubConnection,
@@ -12,11 +13,14 @@ import type {
   CreateWebhook,
   CreateWorkspace,
   OauthApproval,
+  RefreshLinkPreview,
   ReleasesResponse,
+  RequestLinkPreviews,
   SetProjectIcon,
   SetWebhookQuietMode,
   TagWriteResponse,
   TxidResponse,
+  UpdateAgent,
   UpdateComment,
   UpdateGithubConnection,
   UpdateMcpToken,
@@ -30,6 +34,8 @@ import type {
   VersionInfo,
 } from '@throw/shared';
 import {
+  agentSchema,
+  agentsResponseSchema,
   createMcpTokenResponseSchema,
   githubBackfillResultSchema,
   githubConnectionResponseSchema,
@@ -60,6 +66,7 @@ import {
   ensureCustomProjectIconsSupport,
   ensureGithubReleasesSupport,
   ensureInstructionsSupport,
+  ensureLinkPreviewsSupport,
   ensureStatusColorSupport,
   ensureTaskSizeSupport,
 } from './compatibility';
@@ -190,6 +197,38 @@ export const api = {
     request<unknown>('/mcp-oauth/grants', { cache: 'no-store', signal }).then(
       oauthGrantsSchema.parse,
     ),
+  /** The person's agents in a workspace (THR-201). An older server answers 404. */
+  agents: (workspaceId: string, signal?: AbortSignal) =>
+    request<unknown>(`/agents?workspaceId=${encodeURIComponent(workspaceId)}`, {
+      cache: 'no-store',
+      signal,
+    }).then(agentsResponseSchema.parse),
+  createAgent: (body: CreateAgent) =>
+    request<unknown>('/agents', {
+      method: 'POST',
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    }).then(agentSchema.parse),
+  updateAgent: (id: string, body: UpdateAgent) =>
+    request<unknown>(`/agents/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    }).then(agentSchema.parse),
+  deleteAgent: (id: string) =>
+    apiResponse(`/agents/${id}`, { method: 'DELETE', signal: AbortSignal.timeout(20_000) }),
+  mergeAgent: (id: string, intoId: string) =>
+    request<unknown>(`/agents/${id}/merge`, {
+      method: 'POST',
+      body: JSON.stringify({ intoId }),
+      signal: AbortSignal.timeout(20_000),
+    }).then(agentSchema.parse),
+  /** Moves a token or app to the agent; answers with the workspace's agents after the move. */
+  moveAgentConnection: (agentId: string, tokenId: string) =>
+    request<unknown>(`/agents/${agentId}/connections/${tokenId}`, {
+      method: 'PUT',
+      signal: AbortSignal.timeout(20_000),
+    }).then(agentsResponseSchema.parse),
   revokeOauthGrant: (id: string) =>
     apiResponse(`/mcp-oauth/grants/${id}`, {
       method: 'DELETE',
@@ -340,6 +379,22 @@ export const api = {
       'PUT',
       body,
       ensureCustomProjectIconsSupport,
+    ),
+  /** A hint: asks the server to preview links in text not yet saved (ADR 0020). */
+  requestLinkPreviews: (body: RequestLinkPreviews) =>
+    writeWithCapability<{ queued: string[] }>(
+      '/link-previews',
+      'POST',
+      body,
+      ensureLinkPreviewsSupport,
+    ),
+  /** Online only: asks the server to fetch a link's preview again (ADR 0020). */
+  refreshLinkPreview: (body: RefreshLinkPreview) =>
+    writeWithCapability<TxidResponse>(
+      '/link-previews/refresh',
+      'POST',
+      body,
+      ensureLinkPreviewsSupport,
     ),
   createStatus: (body: CreateStatus) =>
     writeWithCapability<TxidResponse>(

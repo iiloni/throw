@@ -67,6 +67,7 @@ describe.skipIf(!testPostgres)('comment reactions against Postgres', { timeout: 
     workspaceId,
     viaTokenName: 'Throw Orchestrator',
     tokenId: uuidv7(),
+    viaAgentId: uuidv7(),
   });
 
   beforeAll(async () => {

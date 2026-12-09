@@ -6,6 +6,7 @@ import type {
   Description,
   GithubAuthMode,
   GithubDeliveryStatus,
+  LinkPreviewStatus,
   Priority,
   PriorityNames,
   ProjectIconContentType,
@@ -40,6 +41,7 @@ import type { WebhookFold } from '../webhooks/fold';
 
 const createdAt = () => timestamp({ withTimezone: true }).notNull().defaultNow();
 const xid8 = customType<{ data: string }>({ dataType: () => 'xid8' });
+const bytea = customType<{ data: Buffer }>({ dataType: () => 'bytea' });
 const writingTxid = () => xid8().notNull().default(sql`pg_current_xact_id()`);
 // Preserve the order of older events when migration or restore gives them a shared xid.
 const feedOrder = () => bigint({ mode: 'bigint' }).notNull().default(sql`0`);
@@ -149,9 +151,9 @@ export const workspaces = pgTable('workspaces', {
 });
 
 /**
- * An agent someone connects to a workspace through MCP (docs/data-model.md, "Agent"). Its
- * tokens come and go as it reconnects, while comments mention the agent itself. A new token
- * joins its owner's agent of the same name in the workspace, or starts one.
+ * An agent someone connects to a workspace through MCP (docs/data-model.md, "Agent"): a role,
+ * named apart from the tokens it connects with (THR-201). Its tokens come and go as it moves
+ * between machines, while comments mention, quote and badge the agent itself.
  */
 export const agents = pgTable(
   'agents',
@@ -164,6 +166,15 @@ export const agents = pgTable(
       .notNull()
       .references(() => workspaces.id, { onDelete: 'cascade' }),
     name: text().notNull(),
+    /** A short role line shown under its name. */
+    subtitle: text(),
+    /** A project color key and bundled icon name, for its pills and badges. */
+    color: text().$type<Color>(),
+    icon: text(),
+    /** Role instructions, read over MCP after the workspace's (ADR 0014). */
+    instructions: text(),
+    /** Refuses its clients' requests until resumed, keeping their tokens. */
+    paused: boolean().notNull().default(false),
     createdAt: createdAt(),
   },
   (table) => [uniqueIndex().on(table.workspaceId, table.userId, table.name)],
@@ -189,6 +200,8 @@ export const mcpTokens = pgTable(
     clientName: text(),
     resource: text(),
     createdAt: createdAt(),
+    /** When it last reached the MCP endpoint, written at most once a minute. */
+    lastUsedAt: timestamp({ withTimezone: true }),
   },
   (table) => [index().on(table.userId), index().on(table.workspaceId), index().on(table.agentId)],
 );
@@ -433,6 +446,8 @@ export const taskActivity = pgTable(
     userId: text().references(() => user.id, { onDelete: 'set null' }),
     viaTokenName: text(),
     viaTokenId: uuid(),
+    /** The agent the token acted as. Not a foreign key, as the token id is not. */
+    viaAgentId: uuid(),
     txid: writingTxid(),
     feedOrder: feedOrder(),
     kind: text().$type<ActivityKind>().notNull(),
@@ -467,6 +482,8 @@ export const comments = pgTable(
     userId: text().references(() => user.id, { onDelete: 'set null' }),
     viaTokenName: text(),
     viaTokenId: uuid(),
+    /** The agent the token acted as, which a merge of agents repoints. */
+    viaAgentId: uuid(),
     /**
      * The comment on the same task this one replies to, checked when it is written and never
      * changed. A reply outlives it as a plain comment.
@@ -948,3 +965,49 @@ export const githubTagPushes = pgTable(
   },
   (t) => [primaryKey({ columns: [t.projectId, t.repo, t.tagName] })],
 );
+
+/**
+ * What the server found at a web link in a workspace's task descriptions and comments (ADR
+ * 0020), one row per workspace and normalized URL. Writes that add a link add a `pending` row
+ * in their own transaction; the link preview worker (src/linkPreviews) fetches the page and
+ * fills the row, which Electric streams to the workspace's devices.
+ */
+export const linkPreviews = pgTable(
+  'link_previews',
+  {
+    workspaceId: uuid()
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    url: text().notNull(),
+    status: text().$type<LinkPreviewStatus>().notNull().default('pending'),
+    title: text(),
+    description: text(),
+    siteName: text(),
+    imageHash: text(),
+    imageWidth: integer(),
+    imageHeight: integer(),
+    iconHash: text(),
+    /** The site's color as an OKLCH hue, or null when it has no clear one. */
+    hue: integer(),
+    fetchedAt: timestamp({ withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.url] }),
+    // The worker finds what is left to fetch.
+    index().on(t.url).where(sql`${t.status} = 'pending'`),
+    check('link_previews_status', sql`${t.status} IN ('pending', 'ready', 'failed')`),
+  ],
+);
+
+/**
+ * Thumbnails (WebP) and site icons (PNG), resized on the server and named by the SHA-256 of
+ * their bytes. They are copies of public web content shared by every workspace that links to
+ * them, and are served without auth so plain `<img>` tags load them (ADR 0020).
+ */
+export const linkPreviewAssets = pgTable('link_preview_assets', {
+  hash: text().primaryKey(),
+  contentType: text().notNull(),
+  data: bytea().notNull(),
+  createdAt: createdAt(),
+});

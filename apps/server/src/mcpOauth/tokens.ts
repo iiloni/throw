@@ -1,7 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { and, eq, gt, inArray, lt } from 'drizzle-orm';
 import { db, type Transaction } from '../db/client';
-import { mcpTokens, oauthTickets } from '../db/schema';
+import { agents, mcpTokens, oauthTickets } from '../db/schema';
+import { credentialColumns, credentialOf } from '../lib/mcpCredential';
 import { memberWorkspaces } from '../lib/workspaces';
 import { publicUrl } from '../mcp/boundary';
 
@@ -18,14 +19,10 @@ export function matchesChallenge(verifier: string, challenge: string | null) {
 
 export async function verifyAccess(token: string) {
   const [actor] = await db
-    .select({
-      tokenId: mcpTokens.id,
-      userId: mcpTokens.userId,
-      workspaceId: mcpTokens.workspaceId,
-      viaTokenName: mcpTokens.name,
-    })
+    .select(credentialColumns)
     .from(oauthTickets)
     .innerJoin(mcpTokens, eq(mcpTokens.id, oauthTickets.grantId))
+    .innerJoin(agents, eq(agents.id, mcpTokens.agentId))
     .where(
       and(
         eq(oauthTickets.digest, digest(token)),
@@ -35,7 +32,7 @@ export async function verifyAccess(token: string) {
         inArray(mcpTokens.workspaceId, memberWorkspaces(db, mcpTokens.userId)),
       ),
     );
-  return actor ?? null;
+  return actor ? credentialOf(actor) : null;
 }
 
 async function issue(tx: Transaction, grantId: string, familyExpiry: Date) {

@@ -12,15 +12,14 @@ import {
 import { asc, eq, sql } from 'drizzle-orm';
 import type { Db, Transaction } from '../db/client';
 import { agents, mcpTokens, user, workspaceMembers } from '../db/schema';
-import { agentOfToken } from './agents';
 import type { McpActor } from './mcpTokens';
 
 type Queryable = Db | Transaction;
 
 /**
  * Who a comment in `workspaceId` can mention (docs/data-model.md, "Mentions"): its members by
- * account name, and every member's agents, connected or not. The caller has already checked
- * that the workspace is theirs.
+ * account name, and every member's agents, connected or paused or not, with how they look.
+ * The caller has already checked that the workspace is theirs.
  */
 export async function workspaceMentionables(
   queryable: Queryable,
@@ -37,6 +36,10 @@ export async function workspaceMentionables(
       .select({
         id: agents.id,
         name: agents.name,
+        subtitle: agents.subtitle,
+        color: agents.color,
+        icon: agents.icon,
+        paused: agents.paused,
         connected: sql<boolean>`EXISTS (SELECT 1 FROM ${mcpTokens} WHERE ${mcpTokens.agentId} = ${agents.id})`,
       })
       .from(agents)
@@ -86,18 +89,8 @@ export async function linkTypedMentions(
   return linkMentions(body, mentionIndex(await workspaceMentionables(queryable, workspaceId)));
 }
 
-/**
- * Whether a comment's mentions include the agent behind the actor's token. The agent is looked
- * up once, and only when some of `mentions` name an agent.
- */
-export async function mentionsYou(
-  queryable: Queryable,
-  actor: McpActor,
-  mentions: readonly (readonly CommentMention[])[],
-) {
-  const agentId = mentions.some((list) => list.some(({ kind }) => kind === 'agent'))
-    ? await agentOfToken(queryable, actor.tokenId)
-    : null;
+/** Whether a comment's mentions include the agent the actor's token acts as. */
+export function mentionsYou(actor: McpActor) {
   return (list: readonly CommentMention[]) =>
-    agentId !== null && list.some((mention) => mention.kind === 'agent' && mention.id === agentId);
+    list.some((mention) => mention.kind === 'agent' && mention.id === actor.viaAgentId);
 }

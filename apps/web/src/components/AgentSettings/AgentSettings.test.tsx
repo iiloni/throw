@@ -1,0 +1,275 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { Agent, Workspace } from '@throw/shared';
+import { beforeEach, expect, test, vi } from 'vitest';
+
+const api = vi.hoisted(() => ({
+  agents: vi.fn(),
+  createAgent: vi.fn(),
+  updateAgent: vi.fn(),
+  deleteAgent: vi.fn(),
+  mergeAgent: vi.fn(),
+  moveAgentConnection: vi.fn(),
+}));
+const refreshMentionables = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/media', () => ({ useDesktop: () => true }));
+vi.mock('@/lib/mentionables', () => ({ refreshMentionables }));
+vi.mock('@/lib/haptics', () => ({ haptics: { selection: vi.fn() } }));
+vi.mock('@/lib/compatibility', () => ({
+  useInstructionsSupport: () => true,
+  CompatibilityError: class extends Error {
+    constructor(readonly issue: string) {
+      super();
+    }
+  },
+}));
+vi.mock('@/lib/api', () => ({
+  api,
+  ApiError: class extends Error {
+    constructor(readonly status: number) {
+      super();
+    }
+  },
+}));
+
+import { ApiError } from '@/lib/api';
+import { CompatibilityError } from '@/lib/compatibility';
+import { AgentSettings } from './AgentSettings';
+
+vi.stubGlobal(
+  'ResizeObserver',
+  class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  },
+);
+
+const workspace = {
+  id: '0199a0a0-0000-7000-8000-000000000001',
+  name: 'Studio',
+} as Workspace;
+const agent = (id: string, name: string, extra: Partial<Agent> = {}): Agent => ({
+  id: `0199a0a0-0000-7000-8000-0000000000${id}`,
+  workspaceId: workspace.id,
+  name,
+  subtitle: null,
+  color: null,
+  icon: null,
+  instructions: null,
+  paused: false,
+  createdAt: '2026-12-01T12:00:00.000Z',
+  connections: [],
+  ...extra,
+});
+const reviewer = agent('a1', 'Reviewer', {
+  subtitle: 'Reviews PRs and specs',
+  color: 'violet',
+  connections: [
+    {
+      id: '0199a0a0-0000-7000-8000-0000000000c1',
+      kind: 'token',
+      name: 'T3 Code laptop',
+      clientName: null,
+      createdAt: '2026-12-01T12:00:00.000Z',
+      lastUsedAt: null,
+    },
+    {
+      id: '0199a0a0-0000-7000-8000-0000000000c2',
+      kind: 'app',
+      name: 'Claude',
+      clientName: 'Claude',
+      createdAt: '2026-12-01T12:00:00.000Z',
+      lastUsedAt: '2026-12-02T09:30:00.000Z',
+    },
+  ],
+});
+const spare = agent('a2', 'Spare');
+
+beforeEach(() => {
+  for (const call of Object.values(api)) call.mockReset();
+  refreshMentionables.mockReset();
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener() {},
+    removeEventListener() {},
+    addListener() {},
+    removeListener() {},
+  }));
+});
+
+async function show(agents: Agent[] = [reviewer, spare]) {
+  api.agents.mockResolvedValue({ agents });
+  render(<AgentSettings workspace={workspace} />);
+  return screen.findByRole('region', { name: agents[0]?.name ?? 'Agents' });
+}
+
+test('lists each agent with its role, look and connections, apart from their names', async () => {
+  const card = await show();
+  expect(api.agents).toHaveBeenCalledWith(workspace.id, expect.anything());
+  expect(within(card).getByText('Reviews PRs and specs')).toBeInTheDocument();
+  expect(card.querySelector('[data-color="violet"]')).not.toBeNull();
+  expect(within(card).getByText('T3 Code laptop')).toBeInTheDocument();
+  expect(within(card).getByText('Token · Not used yet')).toBeInTheDocument();
+  expect(within(card).getByText(/^Claude · Last used/)).toBeInTheDocument();
+  // Something is connected, so it can be merged but not deleted.
+  expect(within(card).queryByRole('button', { name: 'Delete agent' })).toBeNull();
+  const empty = screen.getByRole('region', { name: 'Spare' });
+  expect(within(empty).getByText('Nothing connected')).toBeInTheDocument();
+  expect(within(empty).getByRole('button', { name: 'Delete agent' })).toBeInTheDocument();
+});
+
+test('says so on a server without agents', async () => {
+  api.agents.mockRejectedValue(new ApiError(404, 'Not found'));
+  render(<AgentSettings workspace={workspace} />);
+  expect(await screen.findByText('Agents require a newer Throw server')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'New agent' })).toBeNull();
+});
+
+test('says so where the server is too old to be asked', async () => {
+  api.agents.mockRejectedValue(new CompatibilityError('server-too-old'));
+  render(<AgentSettings workspace={workspace} />);
+  expect(await screen.findByText('Agents require a newer Throw server')).toBeInTheDocument();
+});
+
+test('pauses and resumes an agent, and refreshes how mentions read', async () => {
+  const card = await show();
+  api.updateAgent.mockResolvedValue({ ...reviewer, paused: true });
+  fireEvent.click(within(card).getByRole('switch', { name: 'Pause Reviewer' }));
+  await waitFor(() => expect(api.updateAgent).toHaveBeenCalledWith(reviewer.id, { paused: true }));
+  await waitFor(() =>
+    expect(within(card).getByRole('switch', { name: 'Pause Reviewer' })).toBeChecked(),
+  );
+  expect(refreshMentionables).toHaveBeenCalledWith(workspace.id, true);
+});
+
+test('saves role instructions when the field is left', async () => {
+  const card = await show();
+  api.updateAgent.mockResolvedValue({ ...reviewer, instructions: 'Never merge.' });
+  const field = within(card).getByLabelText('Role instructions');
+  fireEvent.change(field, { target: { value: 'Never merge.' } });
+  fireEvent.blur(field);
+  await waitFor(() =>
+    expect(api.updateAgent).toHaveBeenCalledWith(reviewer.id, { instructions: 'Never merge.' }),
+  );
+});
+
+test('keeps role instructions that could not be saved', async () => {
+  const card = await show();
+  api.updateAgent.mockRejectedValue(new ApiError(500, 'Down'));
+  const field = within(card).getByLabelText('Role instructions');
+  fireEvent.change(field, { target: { value: 'Never merge.' } });
+  fireEvent.blur(field);
+  await waitFor(() => expect(api.updateAgent).toHaveBeenCalled());
+  await waitFor(() =>
+    expect(within(card).getByText('Saves when you leave the field.')).toBeInTheDocument(),
+  );
+  expect(within(card).getByLabelText('Role instructions')).toHaveValue('Never merge.');
+});
+
+test('keeps both of two saves that land out of order', async () => {
+  const card = await show();
+  let pause: (agent: Agent) => void = () => undefined;
+  api.updateAgent.mockImplementationOnce(() => new Promise((resolve) => (pause = resolve)));
+  fireEvent.click(within(card).getByRole('switch', { name: 'Pause Reviewer' }));
+  api.updateAgent.mockResolvedValueOnce({ ...spare, paused: true });
+  fireEvent.click(
+    within(screen.getByRole('region', { name: 'Spare' })).getByRole('switch', {
+      name: 'Pause Spare',
+    }),
+  );
+  await waitFor(() =>
+    expect(
+      within(screen.getByRole('region', { name: 'Spare' })).getByRole('switch', {
+        name: 'Pause Spare',
+      }),
+    ).toBeChecked(),
+  );
+  pause({ ...reviewer, paused: true });
+  await waitFor(() =>
+    expect(within(card).getByRole('switch', { name: 'Pause Reviewer' })).toBeChecked(),
+  );
+  expect(
+    within(screen.getByRole('region', { name: 'Spare' })).getByRole('switch', {
+      name: 'Pause Spare',
+    }),
+  ).toBeChecked();
+});
+
+test('creates an agent with a name, role and color', async () => {
+  await show();
+  const created = agent('a3', 'Designer', { subtitle: 'Draws things', color: 'teal' });
+  api.createAgent.mockResolvedValue(created);
+  fireEvent.click(screen.getByRole('button', { name: 'New agent' }));
+  const dialog = await screen.findByRole('dialog', { name: 'New agent' });
+  fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'Designer' } });
+  fireEvent.change(within(dialog).getByLabelText(/^Role/), { target: { value: 'Draws things' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Teal' }));
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Create agent' }));
+  await waitFor(() =>
+    expect(api.createAgent).toHaveBeenCalledWith({
+      workspaceId: workspace.id,
+      name: 'Designer',
+      subtitle: 'Draws things',
+      color: 'teal',
+      icon: null,
+    }),
+  );
+  expect(await screen.findByRole('region', { name: 'Designer' })).toBeInTheDocument();
+});
+
+test('says when a name is already taken', async () => {
+  const card = await show();
+  api.updateAgent.mockRejectedValue(new ApiError(409, 'Name taken'));
+  fireEvent.click(within(card).getByRole('button', { name: 'Edit Reviewer' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Edit Reviewer' });
+  fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'Spare' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+    'You already have an agent of that name here.',
+  );
+});
+
+test('moves a connection to another agent', async () => {
+  const card = await show();
+  const [laptop, app] = reviewer.connections;
+  api.moveAgentConnection.mockResolvedValue({
+    agents: [
+      { ...reviewer, connections: [app!] },
+      { ...spare, connections: [laptop!] },
+    ],
+  });
+  fireEvent.click(
+    within(card).getByRole('button', { name: 'Move T3 Code laptop to another agent' }),
+  );
+  const dialog = await screen.findByRole('dialog', { name: 'Move to another agent' });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Move' }));
+  await waitFor(() => expect(api.moveAgentConnection).toHaveBeenCalledWith(spare.id, laptop!.id));
+  const target = screen.getByRole('region', { name: 'Spare' });
+  await waitFor(() => expect(within(target).getByText('T3 Code laptop')).toBeInTheDocument());
+});
+
+test('merges an agent into another, which takes its connections', async () => {
+  const card = await show();
+  api.mergeAgent.mockResolvedValue({ ...spare, connections: reviewer.connections });
+  fireEvent.click(within(card).getByRole('button', { name: 'Merge into another agent' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Merge Reviewer' });
+  expect(dialog).toHaveTextContent('This cannot be undone.');
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Merge' }));
+  await waitFor(() => expect(api.mergeAgent).toHaveBeenCalledWith(reviewer.id, spare.id));
+  await waitFor(() => expect(screen.queryByRole('region', { name: 'Reviewer' })).toBeNull());
+  expect(
+    within(screen.getByRole('region', { name: 'Spare' })).getByText('T3 Code laptop'),
+  ).toBeInTheDocument();
+});
+
+test('deletes an agent with nothing connected', async () => {
+  await show();
+  api.deleteAgent.mockResolvedValue(new Response(null, { status: 204 }));
+  const empty = screen.getByRole('region', { name: 'Spare' });
+  fireEvent.click(within(empty).getByRole('button', { name: 'Delete agent' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Delete Spare' });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Delete agent' }));
+  await waitFor(() => expect(api.deleteAgent).toHaveBeenCalledWith(spare.id));
+  await waitFor(() => expect(screen.queryByRole('region', { name: 'Spare' })).toBeNull());
+});

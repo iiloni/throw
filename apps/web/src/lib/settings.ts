@@ -2,6 +2,7 @@ import { linkOptions } from '@tanstack/react-router';
 import type { Project, Workspace } from '@throw/shared';
 import {
   ArrowUpDown,
+  Bot,
   CircleUser,
   Columns3,
   DatabaseBackup,
@@ -93,6 +94,19 @@ export function workspaceSettingsPage(workspace: Workspace) {
     icon: Layers,
     link: linkOptions({
       to: '/w/$workspaceId/settings',
+      params: { workspaceId: workspace.id },
+    }),
+  };
+}
+
+/** A workspace's agents (THR-201), listed once the server answers that it has them. */
+export function workspaceAgentsPage(workspace: Workspace) {
+  return {
+    key: `workspace:${workspace.id}:agents`,
+    label: 'Agents',
+    icon: Bot,
+    link: linkOptions({
+      to: '/w/$workspaceId/agents',
       params: { workspaceId: workspace.id },
     }),
   };

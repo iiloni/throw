@@ -1,14 +1,10 @@
-import { type Comment, type CommentReaction, withMentionNames } from '@throw/shared';
 import {
-  Bot,
-  CloudUpload,
-  Pencil,
-  PenLine,
-  Reply,
-  SmilePlus,
-  Trash2,
-  UserRound,
-} from 'lucide-react';
+  type Comment,
+  type CommentReaction,
+  type Mentionable,
+  withMentionNames,
+} from '@throw/shared';
+import { CloudUpload, Pencil, PenLine, Reply, SmilePlus, Trash2, UserRound } from 'lucide-react';
 import {
   AnimatePresence,
   motion,
@@ -26,6 +22,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { AgentAvatar } from '@/components/AgentAvatar/AgentAvatar';
 import { LazyDescriptionEditor } from '@/components/DescriptionEditor/LazyDescriptionEditor';
 import { Hint } from '@/components/Hint/Hint';
 import { IconButton } from '@/components/IconButton/IconButton';
@@ -35,7 +32,7 @@ import { signedInUserId } from '@/lib/collections';
 import { deleteComment, editComment } from '@/lib/comments';
 import { haptics } from '@/lib/haptics';
 import { useDesktop } from '@/lib/media';
-import { useMentionNames } from '@/lib/mentionables';
+import { useAgent, useAgentLooksKey, useMentionNames } from '@/lib/mentionables';
 import { animateSteadySpring, curves, springs, stopSteady } from '@/lib/motion';
 import type { TimelineItem } from '@/lib/timeline';
 import { cn } from '@/lib/utils';
@@ -277,9 +274,11 @@ function Swap({
   );
 }
 
-function Avatar({ comment }: { comment: Comment }) {
+function Avatar({ comment, agent }: { comment: Comment; agent: Mentionable | null }) {
   const own = comment.userId !== null && comment.userId === signedInUserId;
-  const Icon = comment.viaTokenName ? Bot : UserRound;
+  // An agent's comment wears its agent's mark (THR-201).
+  if (comment.viaTokenName)
+    return <AgentAvatar agent={agent} className={cn(comment.userId === null && 'opacity-60')} />;
   return (
     <span
       aria-hidden
@@ -289,8 +288,31 @@ function Avatar({ comment }: { comment: Comment }) {
         comment.userId === null && 'opacity-60',
       )}
     >
-      <Icon />
+      <UserRound />
     </span>
+  );
+}
+
+/**
+ * Who wrote an agent's comment: the agent, in its color, with the token it came through when
+ * that is named otherwise (THR-201). Before the device knows the agent, the token's name.
+ */
+function AgentPill({ agent, tokenName }: { agent: Mentionable | null; tokenName: string }) {
+  return (
+    <>
+      <span
+        data-color={agent?.color ?? undefined}
+        className={cn(
+          'inline-flex min-w-0 max-w-full items-center rounded-full px-2 py-px font-medium text-[0.6875rem] leading-4',
+          agent?.color ? 'bg-tint text-tint-accent' : 'bg-foreground/[0.06]',
+        )}
+      >
+        <span className="truncate">{agent ? agent.name : `via ${tokenName}`}</span>
+      </span>
+      {agent && agent.name !== tokenName && (
+        <span className="min-w-0 truncate">via {tokenName}</span>
+      )}
+    </>
   );
 }
 
@@ -329,7 +351,9 @@ const CommentCard = memo(function CommentCard({
   const actions = (own && !editing && !deleting) || headerReact || canReply;
   // Mentions show their participants' names now, whatever they were written with.
   const names = useMentionNames(comment.workspaceId);
+  const agent = useAgent(comment.workspaceId, comment.viaAgentId);
   const body = useMemo(() => withMentionNames(comment.body, names), [comment.body, names]);
+  const looks = useAgentLooksKey(comment.workspaceId);
   return (
     <article
       aria-label={`${author(comment.userId)} commented`}
@@ -340,16 +364,12 @@ const CommentCard = memo(function CommentCard({
       )}
     >
       <div className="flex min-h-7 items-center gap-2.5">
-        <Avatar comment={comment} />
+        <Avatar comment={comment} agent={agent} />
         <p className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-muted-foreground text-xs">
           <span className="font-medium text-[0.8125rem] text-foreground">
             {author(comment.userId)}
           </span>
-          {comment.viaTokenName && (
-            <span className="inline-flex min-w-0 max-w-full items-center rounded-full bg-foreground/[0.06] px-2 py-px font-medium text-[0.6875rem] leading-4">
-              <span className="truncate">via {comment.viaTokenName}</span>
-            </span>
-          )}
+          {comment.viaTokenName && <AgentPill agent={agent} tokenName={comment.viaTokenName} />}
           <span aria-hidden className="text-muted-foreground/60">
             ·
           </span>
@@ -446,7 +466,7 @@ const CommentCard = memo(function CommentCard({
           ) : (
             <div className="comment-body">
               <LazyDescriptionEditor
-                key={JSON.stringify(body)}
+                key={`${looks}|${JSON.stringify(body)}`}
                 initialContent={body}
                 referencesFor={comment.taskId}
                 mentionsIn={comment.workspaceId}

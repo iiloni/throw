@@ -39,9 +39,12 @@ API reads metadata and returns the raw token only in the uncached creation respo
 `PATCH /api/mcp-tokens/:id` renames one of the user's static tokens (never an OAuth grant)
 with the creation name rules. The verifier reads the name on each request, so later writes
 carry the new `viaTokenName` while history keeps the name it was written under. The token list
-says `canRename`, and Settings offers Rename only where it is true. A rename takes the
-token's agent along where it is the agent's only token, so mentions of it follow; see
-`docs/data-model.md`, "Agent".
+says `canRename`, and Settings offers Rename only where it is true. A rename names the
+token's machine and leaves its agent as it is (THR-201); see `docs/data-model.md`, "Agent".
+Creating a token or approving an app takes an `agent` (`{ id }` or `{ name }`), offered when
+the token list or consent answer includes `agents`; an older client sends none and gets the
+agent named as the token. A paused agent's tokens are refused with a 403 that says so, and
+keep their place for when it resumes.
 
 Better Auth's API-key plugin has hashed keys and rate limiting, and can verify keys with
 session creation disabled. Throw needs one mandatory workspace scope and a credential
@@ -77,8 +80,9 @@ client name. The consent page says so and shows the callback host.
    exact RFC 8707 resource (the canonical absolute URL of `/api/mcp`). It redirects to
    `/oauth/consent?requestId=…` with a ten-minute, browser-bound request.
 2. With the app session, `GET /api/mcp-oauth/requests/:id` returns the client name and CIMD
-   domain (null for DCR), redirect host, scope and available workspaces. POST to its
-   `/approve` child with `{workspaceId, name}`, or POST to `/deny`. Either decision consumes
+   domain (null for DCR), redirect host, scope, available workspaces and the person's agents in them. POST to its
+   `/approve` child with `{workspaceId, name}` and, where the answer listed `agents`, an
+   optional `agent` (`{id}` or `{name}`) the app acts as, or POST to `/deny`. Either decision consumes
    the request. Navigate to the returned `callbackUrl` to deliver the code or denial and
    the client's state. The page replaces itself with that address by script, not
    a form submission, which `form-action 'self'` would restrict. It follows only HTTPS and
@@ -211,6 +215,11 @@ each project's, null when unset. Those are the calls an agent makes first, so re
 costs no extra one. Project instructions stay out of `initialize`, which would otherwise grow
 with every project.
 
+**The agent's role last.** Since THR-201 `initialize` layers built-in orientation, then the
+workspace's instructions, then who the connection acts as (its agent's name and role) and the
+agent's role instructions when it has some. They are edited in Settings → Agents and, like the
+others, no tool writes them.
+
 **Read-only over MCP.** No tool input takes instructions, and the strict inputs refuse them, so
 an agent cannot rewrite its own guardrails. People edit them in Workspace settings
 (`/w/:workspaceId/settings`) and Project settings, through the app's ordinary workspace and
@@ -289,7 +298,10 @@ A comment appears in Comments, with the token name on the comment itself.
 
 Add attribution to the existing shape allowlists and bump both collections' `schemaVersion`.
 History marks an agent's change with an icon that names the token (`TaskDetails/TaskHistory.tsx`),
-and agent comments show “via <token name>”.
+and agent comments show “via <token name>”. Since THR-201 both also record the agent the token
+acted as (`viaAgentId`): comments and history name and tint it, with the token beside it, and
+`get_task` returns `agent` on comments, replies and history and `byYou` on comments, so a
+moved token's old work stays with its agent and a merge carries it over.
 Historical and ordinary app rows can have no attribution. The two existing tabs and the
 offline timeline continue to use the same activity and comment shapes.
 

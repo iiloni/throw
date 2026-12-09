@@ -5,9 +5,12 @@ import { signedInUserId } from '@/lib/collections';
 export const author = (id: string | null) =>
   id !== null && id === signedInUserId ? 'You' : id ? 'Another member' : 'Deleted member';
 
-/** Who a reply's quote names: the agent for an agent's comment, otherwise its author. */
-export const speaker = (comment: Pick<Comment, 'userId' | 'viaTokenName'>) =>
-  comment.viaTokenName || author(comment.userId);
+/**
+ * Who a reply's quote names: the agent for an agent's comment (THR-201: its name now, or the
+ * token's until the device has heard of it), otherwise its author.
+ */
+export const speaker = (comment: Pick<Comment, 'userId' | 'viaTokenName'>, agentName?: string) =>
+  (comment.viaTokenName && agentName) || comment.viaTokenName || author(comment.userId);
 
 export { fullTime } from './history';
 

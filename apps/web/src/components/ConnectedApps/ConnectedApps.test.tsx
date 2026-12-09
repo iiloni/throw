@@ -35,6 +35,7 @@ function show(workspaces = [{ id: workspaceId, name: 'Studio' }]) {
       value={{
         state: { status: 'ready', inventory: { tokens: [], workspaces, canRename: true } },
         retry: vi.fn(),
+        refresh: vi.fn(),
         added: vi.fn(),
         renamed: vi.fn(),
         removed: vi.fn(),

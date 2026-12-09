@@ -109,6 +109,7 @@ export async function recordGithubChange(
     userId: actor?.userId ?? null,
     viaTokenName: actor ? actor.viaTokenName : 'GitHub',
     viaTokenId: actor?.tokenId,
+    viaAgentId: actor?.viaAgentId,
     kind: 'updated',
     changes,
     // The lane position a move took, for the change feed, without a reorder line in history.
