@@ -5,7 +5,8 @@ import { gzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FetchError, linkPreviewPolicy, safeFetch } from './safeFetch';
 
-const options = { maxBytes: 1024, accept: [''] };
+// The policy a server runs with, whatever this environment allows for its own E2E pages.
+const options = { maxBytes: 1024, accept: [''], policy: linkPreviewPolicy(false) };
 const resolveTo =
   (...addresses: string[]) =>
   async (): Promise<LookupAddress[]> =>

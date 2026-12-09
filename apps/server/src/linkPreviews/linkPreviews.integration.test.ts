@@ -269,8 +269,10 @@ describe.skipIf(!testPostgres)('link previews against Postgres', { timeout: 30_0
   it('saves a page it cannot reach as failed, without reaching private addresses', async () => {
     const url = `${site}/article?private`;
     await createTask(doc(link(url)));
-    // The real policy: the test server is on loopback.
+    // A server's policy: the test server is on loopback.
+    const { linkPreviewPolicy } = await import('./safeFetch');
     await previews.fetchAndSave(url, {
+      policy: linkPreviewPolicy(false),
       resolve: async () => [{ address: '127.0.0.1', family: 4 }],
     });
     expect(await statusOf(url)).toBe('failed');
