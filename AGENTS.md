@@ -536,16 +536,22 @@ Catch's, so stacks of both run side by side on one machine.
   explain in a progress update whether you recommend a review and why.
 - Follow `docs/ai-reviews.md`. Finish the implementation and local checks before
   recommending a review, and explain which criteria it meets. Applying or reapplying
-  `ai review` requires explicit developer approval for that review. Direct cubic
-  review comments require the same approval. A developer's request for a review
-  authorizes it; if they already applied the label, inspect that request before
-  creating another. Do not request a review on every push or treat a label left on
-  a PR as approval for another review.
+  `ai review` requires explicit developer approval for that review. A direct full
+  review request (`@cubic-dev-ai review this PR`) requires the same approval. A
+  developer's request for a review, or their applying the label, authorizes it; if
+  they already applied the label, inspect that request before creating another. Do
+  not request a review on every push or treat a label left on a PR as approval for
+  another full review.
 - Recommend at most one full review per PR on your own initiative, before asking
-  for merge approval. Further full or incremental reviews require developer approval
-  unless their earlier approval explicitly covered them. A developer-requested or
-  approved review must complete before merging; report it as pending if cubic has
-  not completed after a reasonable wait.
+  for merge approval. Approving a review (requesting it, approving your
+  recommendation or applying `ai review`) also covers incremental reviews
+  (`@cubic-dev-ai incremental review`) of that PR after meaningful fixes: request
+  them without asking again. Each further full review (reapplying `ai review` or
+  posting `@cubic-dev-ai review this PR`) requires its own explicit developer
+  approval unless the earlier approval explicitly covered it. A developer-requested
+  or approved review, and any incremental review requested under it, must complete
+  before merging; report it as pending if cubic has not completed after a
+  reasonable wait.
 - Wait for cubic's completed review and read its summary, inline comments and discussion
   replies. A green request workflow or an acknowledgement is not a completed review.
   Check which commit was reviewed; findings from an older revision must be checked
@@ -560,10 +566,11 @@ Catch's, so stacks of both run side by side on one machine.
   deferred (with the reason and remaining impact). Do not silently dismiss findings,
   resolve a thread just to clear it, or expand the task into unrelated refactoring.
   Ask the user about a valid finding that requires a material scope or design change.
-- After meaningful fixes, recommend one incremental review, obtain developer approval
-  unless already authorized, then request it and evaluate its results.
-  A full rerun is for a deliberate fresh review or when incremental review cannot
-  establish a safe range. Do not keep requesting full reviews to obtain a clean result.
+- After meaningful fixes, request an incremental review under the approval that
+  covered the earlier review, and evaluate its results. Request one per round of
+  meaningful fixes, not on every push. A full rerun is for a deliberate fresh review
+  or when incremental review cannot establish a safe range, and needs explicit
+  developer approval. Do not keep requesting full reviews to obtain a clean result.
   Summarize the reviewed commit, fixes, rejected findings and unresolved risks in the
   PR description and final update.
 - If cubic is unavailable, silent or quota-limited, use the documented troubleshooting
