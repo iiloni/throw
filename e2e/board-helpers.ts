@@ -209,6 +209,41 @@ export async function centre(target: Locator | Point): Promise<Point> {
 }
 
 /**
+ * Waits, in the page, until every rearranging place has sat unshifted and still, with no copy
+ * in flight, for 300 ms of painted frames.
+ */
+export const boardAtRest = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        const started = performance.now();
+        let quiet = started;
+        let last = '';
+        const tick = (now: number) => {
+          const places = [...document.querySelectorAll<HTMLElement>('[data-rearrange]')];
+          const moving =
+            document.querySelector('[data-rearrange-copy], [data-landing-copy]') !== null ||
+            places.some(
+              (element) =>
+                element.style.translate || element.style.clipPath || element.style.zIndex,
+            );
+          const layout = places
+            .map((element) => {
+              const box = element.getBoundingClientRect();
+              return `${element.dataset.rearrange}:${box.left.toFixed(1)},${box.top.toFixed(1)}`;
+            })
+            .join('|');
+          if (moving || layout !== last) quiet = now;
+          last = layout;
+          if (now - quiet >= 300) resolve();
+          else if (now - started > 15_000) reject(new Error('The board never came to rest'));
+          else requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      }),
+  );
+
+/**
  * Carries a card with the mouse through `path`, pausing at each point so the board can
  * respond (a rail's dwell, a column folding), then drops it unless told to keep holding.
  */
@@ -218,11 +253,17 @@ export async function carry(
   path: (Locator | Point)[],
   { pause = 120, drop = true }: { pause?: number; drop?: boolean } = {},
 ) {
-  const start = await centre(card);
+  // Pressed only once the board and the card stand still. The board's first moments are its
+  // busiest (entry, sync landing, the collections that start after it), and a press then could
+  // miss the card or never lift it, leaving the rest of the carry to move an empty pointer.
+  await boardAtRest(page);
+  const start = await centre(await settled(card));
   await page.mouse.move(start.x, start.y);
   await page.mouse.down();
   // Past the slop, so the press becomes a drag.
   await page.mouse.move(start.x + 4, start.y + 8, { steps: 4 });
+  // Lifted: a carry that never took fails here, not later at whatever it was meant to open.
+  await expect(page.locator('[data-overlay]').first()).toBeVisible();
   for (const point of path) {
     const { x, y } = await centre(point);
     await page.mouse.move(x, y, { steps: 14 });

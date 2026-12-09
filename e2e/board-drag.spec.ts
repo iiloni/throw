@@ -70,52 +70,61 @@ test.describe('desktop', () => {
     await carry(page, card(page, 'Earlier position'), [review], { drop: false });
     await expect(review.getByText('Move 3 here')).toBeVisible();
     const ids = titles.map((title) => board.ids[title]!);
-    // Every frame of the landing: how many copies fly, how far each travels, and whether a card
-    // ever shows beside its own copy. The watch starts before the release, which a browser could
-    // otherwise run only once a landing this short is over.
-    type Landing = { copies: number; doubled: string[]; travelled: number[] };
-    await page.evaluate((ids) => {
+    // Every frame of the landing: whether a card ever shows beside its own copy. The watch
+    // starts before the release, which a browser could otherwise run only once a landing this
+    // short is over. Each copy is noted where it leaves the stack as it is added, before any frame
+    // moves it: a long frame at the release would leave the first one the watch sees part way.
+    type Landing = { doubled: string[]; starts: Record<string, { x: number; y: number }> };
+    await page.evaluate(() => {
       const started = performance.now();
-      let copies = 0;
-      const travel = new Map<string, { first: DOMRect; last: DOMRect }>();
+      const starts: Landing['starts'] = {};
       const doubled = new Set<string>();
+      const added = new MutationObserver((records) => {
+        for (const record of records)
+          for (const node of record.addedNodes) {
+            if (!(node instanceof Element)) continue;
+            const copies = [node, ...node.querySelectorAll('[data-landing-copy]')].filter(
+              (element): element is HTMLElement => element.matches('[data-landing-copy]'),
+            );
+            for (const copy of copies) {
+              const id = copy.dataset.landingCopy!;
+              const { x, y } = copy.getBoundingClientRect();
+              starts[id] ??= { x, y };
+            }
+          }
+      });
+      added.observe(document.body, { childList: true, subtree: true });
       (window as unknown as { landing: Promise<Landing> }).landing = new Promise((resolve) => {
         requestAnimationFrame(function sample(now) {
-          const flying = [...document.querySelectorAll<HTMLElement>('[data-landing-copy]')];
-          copies = Math.max(copies, flying.length);
-          for (const copy of flying) {
+          for (const copy of document.querySelectorAll<HTMLElement>('[data-landing-copy]')) {
             const id = copy.dataset.landingCopy!;
-            const rect = copy.getBoundingClientRect();
-            const seen = travel.get(id);
-            travel.set(id, { first: seen?.first ?? rect, last: rect });
             const real = document.querySelector(`[data-card-id="${id}"]:not([data-overlay])`);
             if (real && getComputedStyle(real).visibility !== 'hidden') doubled.add(id);
           }
           if (now - started < 1400) requestAnimationFrame(sample);
-          else
-            resolve({
-              copies,
-              doubled: [...doubled],
-              travelled: ids
-                .slice(1)
-                .map((id) => travel.get(id))
-                .map((seen) =>
-                  seen ? Math.hypot(seen.last.x - seen.first.x, seen.last.y - seen.first.y) : 0,
-                ),
-            });
+          else {
+            added.disconnect();
+            resolve({ doubled: [...doubled], starts });
+          }
         });
       });
-    }, ids);
+    });
     await page.mouse.up();
     const landing = await page.evaluate(
       () => (window as unknown as { landing: Promise<Landing> }).landing,
     );
-    expect(landing.copies).toBe(2);
+    // The lead flies as the held copy; each of the others gets a copy of its own.
+    expect(Object.keys(landing.starts).sort()).toEqual(ids.slice(1).sort());
     expect(landing.doubled).toEqual([]);
-    for (const distance of landing.travelled) expect(distance).toBeGreaterThan(40);
     await expect(page.locator('[data-landing-copy]')).toHaveCount(0);
     for (const title of titles)
       await expect(review.getByRole('article', { name: new RegExp(`${title}$`) })).toBeVisible();
+    // Each copy flew from the stack to its card, rather than showing where the card landed.
+    for (const id of ids.slice(1)) {
+      const from = landing.starts[id]!;
+      const to = (await page.locator(`[data-card-id="${id}"]:not([data-overlay])`).boundingBox())!;
+      expect(Math.hypot(to.x - from.x, to.y - from.y)).toBeGreaterThan(40);
+    }
     // Each copy came to rest on its card.
     await expect
       .poll(async () => (await cardIds(page, 'Review')).filter((id) => ids.includes(id!)).length)
