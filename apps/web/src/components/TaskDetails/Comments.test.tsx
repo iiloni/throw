@@ -33,6 +33,7 @@ vi.mock('@/lib/mentionables', async () => {
   const { useMemo } = await import('react');
   return {
     useMentionNames: () => useMemo(() => mentionNames(fake.mentionables), []),
+    useAgentLooksKey: () => '',
     useAgent: (_workspaceId: string, agentId: string | null | undefined) =>
       fake.mentionables.find((item) => item.kind === 'agent' && item.id === agentId) ?? null,
   };

@@ -19,8 +19,6 @@ export const updateMcpTokenSchema = createMcpTokenSchema.pick({ name: true });
 export const mcpTokenSchema = createMcpTokenSchema.omit({ agent: true }).extend({
   id: z.uuid(),
   createdAt: timestampSchema,
-  /** The agent it acts as. Absent on older servers. */
-  agentId: z.uuid().optional(),
 });
 
 export const mcpTokensResponseSchema = z.object({
@@ -38,6 +36,8 @@ export const mcpTokensResponseSchema = z.object({
 export const createMcpTokenResponseSchema = z.object({
   token: z.string(),
   metadata: mcpTokenSchema,
+  /** The person's agents after the token joined or started one; absent from older servers. */
+  agents: mcpTokensResponseSchema.shape.agents,
 });
 
 export type CreateMcpToken = z.infer<typeof createMcpTokenSchema>;

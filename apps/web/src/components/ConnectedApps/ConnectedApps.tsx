@@ -5,7 +5,7 @@ import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurf
 import { SettingsRow, SettingsSection } from '@/components/SettingsSection/SettingsSection';
 import { Button } from '@/components/ui/button';
 import { ApiError, api } from '@/lib/api';
-import { McpSettingsContext } from '@/lib/mcpSettings';
+import { agentOf, McpSettingsContext } from '@/lib/mcpSettings';
 
 type State =
   | { status: 'loading' | 'unavailable' | 'error' }
@@ -133,8 +133,8 @@ function useWorkspaceName() {
 /** Names the agent a grant acts as (THR-201), where the server names agents apart. */
 function useAgentName() {
   const settings = useContext(McpSettingsContext);
-  const agents = settings?.state.status === 'ready' ? settings.state.inventory.agents : undefined;
-  return ({ agentId }: OauthGrant) => agents?.find(({ id }) => id === agentId)?.name ?? null;
+  const inventory = settings?.state.status === 'ready' ? settings.state.inventory : null;
+  return ({ id }: OauthGrant) => (inventory && agentOf(inventory, id)?.name) ?? null;
 }
 
 function GrantDetails({

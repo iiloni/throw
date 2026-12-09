@@ -80,8 +80,9 @@ client name. The consent page says so and shows the callback host.
    exact RFC 8707 resource (the canonical absolute URL of `/api/mcp`). It redirects to
    `/oauth/consent?requestId=…` with a ten-minute, browser-bound request.
 2. With the app session, `GET /api/mcp-oauth/requests/:id` returns the client name and CIMD
-   domain (null for DCR), redirect host, scope and available workspaces. POST to its
-   `/approve` child with `{workspaceId, name}`, or POST to `/deny`. Either decision consumes
+   domain (null for DCR), redirect host, scope, available workspaces and the person's agents in them. POST to its
+   `/approve` child with `{workspaceId, name}` and, where the answer listed `agents`, an
+   optional `agent` (`{id}` or `{name}`) the app acts as, or POST to `/deny`. Either decision consumes
    the request. Navigate to the returned `callbackUrl` to deliver the code or denial and
    the client's state. The page replaces itself with that address by script, not
    a form submission, which `form-action 'self'` would restrict. It follows only HTTPS and

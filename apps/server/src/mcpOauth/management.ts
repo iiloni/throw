@@ -170,7 +170,6 @@ export const oauthManagement = new Hono<AppEnv>()
         id: mcpTokens.id,
         name: mcpTokens.name,
         workspaceId: mcpTokens.workspaceId,
-        agentId: mcpTokens.agentId,
         clientId: mcpTokens.clientId,
         clientName: mcpTokens.clientName,
         createdAt: mcpTokens.createdAt,

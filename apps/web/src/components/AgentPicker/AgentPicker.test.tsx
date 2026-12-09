@@ -19,6 +19,7 @@ const option = (id: string, name: string, extra: Partial<AgentOption> = {}): Age
   color: null,
   icon: null,
   paused: false,
+  tokenIds: [],
   ...extra,
 });
 const reviewer = option('0199a0a0-0000-7000-8000-0000000000a1', 'Reviewer', {

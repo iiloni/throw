@@ -14,7 +14,14 @@ const refreshMentionables = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/media', () => ({ useDesktop: () => true }));
 vi.mock('@/lib/mentionables', () => ({ refreshMentionables }));
 vi.mock('@/lib/haptics', () => ({ haptics: { selection: vi.fn() } }));
-vi.mock('@/lib/compatibility', () => ({ useInstructionsSupport: () => true }));
+vi.mock('@/lib/compatibility', () => ({
+  useInstructionsSupport: () => true,
+  CompatibilityError: class extends Error {
+    constructor(readonly issue: string) {
+      super();
+    }
+  },
+}));
 vi.mock('@/lib/api', () => ({
   api,
   ApiError: class extends Error {
@@ -25,6 +32,7 @@ vi.mock('@/lib/api', () => ({
 }));
 
 import { ApiError } from '@/lib/api';
+import { CompatibilityError } from '@/lib/compatibility';
 import { AgentSettings } from './AgentSettings';
 
 vi.stubGlobal(
@@ -118,6 +126,12 @@ test('says so on a server without agents', async () => {
   expect(screen.queryByRole('button', { name: 'New agent' })).toBeNull();
 });
 
+test('says so where the server is too old to be asked', async () => {
+  api.agents.mockRejectedValue(new CompatibilityError('server-too-old'));
+  render(<AgentSettings workspace={workspace} />);
+  expect(await screen.findByText('Agents require a newer Throw server')).toBeInTheDocument();
+});
+
 test('pauses and resumes an agent, and refreshes how mentions read', async () => {
   const card = await show();
   api.updateAgent.mockResolvedValue({ ...reviewer, paused: true });
@@ -138,6 +152,48 @@ test('saves role instructions when the field is left', async () => {
   await waitFor(() =>
     expect(api.updateAgent).toHaveBeenCalledWith(reviewer.id, { instructions: 'Never merge.' }),
   );
+});
+
+test('keeps role instructions that could not be saved', async () => {
+  const card = await show();
+  api.updateAgent.mockRejectedValue(new ApiError(500, 'Down'));
+  const field = within(card).getByLabelText('Role instructions');
+  fireEvent.change(field, { target: { value: 'Never merge.' } });
+  fireEvent.blur(field);
+  await waitFor(() => expect(api.updateAgent).toHaveBeenCalled());
+  await waitFor(() =>
+    expect(within(card).getByText('Saves when you leave the field.')).toBeInTheDocument(),
+  );
+  expect(within(card).getByLabelText('Role instructions')).toHaveValue('Never merge.');
+});
+
+test('keeps both of two saves that land out of order', async () => {
+  const card = await show();
+  let pause: (agent: Agent) => void = () => undefined;
+  api.updateAgent.mockImplementationOnce(() => new Promise((resolve) => (pause = resolve)));
+  fireEvent.click(within(card).getByRole('switch', { name: 'Pause Reviewer' }));
+  api.updateAgent.mockResolvedValueOnce({ ...spare, paused: true });
+  fireEvent.click(
+    within(screen.getByRole('region', { name: 'Spare' })).getByRole('switch', {
+      name: 'Pause Spare',
+    }),
+  );
+  await waitFor(() =>
+    expect(
+      within(screen.getByRole('region', { name: 'Spare' })).getByRole('switch', {
+        name: 'Pause Spare',
+      }),
+    ).toBeChecked(),
+  );
+  pause({ ...reviewer, paused: true });
+  await waitFor(() =>
+    expect(within(card).getByRole('switch', { name: 'Pause Reviewer' })).toBeChecked(),
+  );
+  expect(
+    within(screen.getByRole('region', { name: 'Spare' })).getByRole('switch', {
+      name: 'Pause Spare',
+    }),
+  ).toBeChecked();
 });
 
 test('creates an agent with a name, role and color', async () => {

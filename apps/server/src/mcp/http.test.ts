@@ -63,7 +63,7 @@ test('limits a token across IPs without limiting other tokens on the same IP', a
 });
 
 test('refuses a credential whose agent is paused, naming the agent, without a sign-in challenge', async () => {
-  verify.mockResolvedValue({ paused: 'Reviewer' });
+  verify.mockResolvedValue({ paused: 'Reviewer', tokenId: '0199a0a0-0000-7000-8000-000000000001' });
   const response = await testClient()('192.0.2.1', 'Bearer x');
   expect(response.status).toBe(403);
   expect(response.headers.get('WWW-Authenticate')).toBeNull();

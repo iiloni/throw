@@ -32,7 +32,7 @@ import { signedInUserId } from '@/lib/collections';
 import { deleteComment, editComment } from '@/lib/comments';
 import { haptics } from '@/lib/haptics';
 import { useDesktop } from '@/lib/media';
-import { useAgent, useMentionNames } from '@/lib/mentionables';
+import { useAgent, useAgentLooksKey, useMentionNames } from '@/lib/mentionables';
 import { animateSteadySpring, curves, springs, stopSteady } from '@/lib/motion';
 import type { TimelineItem } from '@/lib/timeline';
 import { cn } from '@/lib/utils';
@@ -353,6 +353,7 @@ const CommentCard = memo(function CommentCard({
   const names = useMentionNames(comment.workspaceId);
   const agent = useAgent(comment.workspaceId, comment.viaAgentId);
   const body = useMemo(() => withMentionNames(comment.body, names), [comment.body, names]);
+  const looks = useAgentLooksKey(comment.workspaceId);
   return (
     <article
       aria-label={`${author(comment.userId)} commented`}
@@ -465,7 +466,7 @@ const CommentCard = memo(function CommentCard({
           ) : (
             <div className="comment-body">
               <LazyDescriptionEditor
-                key={JSON.stringify(body)}
+                key={`${looks}|${JSON.stringify(body)}`}
                 initialContent={body}
                 referencesFor={comment.taskId}
                 mentionsIn={comment.workspaceId}

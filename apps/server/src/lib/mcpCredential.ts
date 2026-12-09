@@ -6,7 +6,7 @@ import type { WriteActor } from './writeActor';
 export type McpActor = Extract<WriteActor, { workspaceId: string }>;
 
 /** What a presented credential is: an actor, a credential whose agent is paused, or nothing. */
-export type McpCredential = McpActor | { paused: string } | null;
+export type McpCredential = McpActor | { paused: string; tokenId: string } | null;
 
 /** The columns a verified credential reads, with its agent's. */
 export const credentialColumns = {
@@ -24,8 +24,9 @@ const USE_RESOLUTION_MS = 60_000;
 
 /**
  * Turns a verified credential's row into an actor, or the name of its paused agent, and notes
- * when it was used. The note is written at most once a minute, and after the response's work
- * has its own connection, so a busy client costs one small update a minute.
+ * when it was used, refused or not, so Settings shows a paused agent's client still calling.
+ * The note is written at most once a minute, and after the response's work has its own
+ * connection, so a busy client costs one small update a minute.
  */
 export function credentialOf(row: {
   tokenId: string;
@@ -37,7 +38,6 @@ export function credentialOf(row: {
   paused: boolean;
   lastUsedAt: Date | null;
 }): McpCredential {
-  if (row.paused) return { paused: row.agentName };
   if (!row.lastUsedAt || Date.now() - row.lastUsedAt.getTime() >= USE_RESOLUTION_MS) {
     void db
       .update(mcpTokens)
@@ -53,6 +53,7 @@ export function credentialOf(row: {
       )
       .catch(() => undefined);
   }
+  if (row.paused) return { paused: row.agentName, tokenId: row.tokenId };
   const { tokenId, userId, workspaceId, viaTokenName, viaAgentId } = row;
   return { tokenId, userId, workspaceId, viaTokenName, viaAgentId };
 }

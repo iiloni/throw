@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { expect, type Page, test } from '@playwright/test';
+import { agentsResponseSchema } from '../packages/shared/src/agents';
 import { mcpTools } from '../packages/shared/src/mcp';
 import { createMcpTokenResponseSchema } from '../packages/shared/src/mcpTokens';
 import { STARTER_STATUSES } from '../packages/shared/src/statuses';
@@ -130,7 +131,16 @@ test('an agent gets a role and look apart from its token, and pausing it refuses
   const instructions = reviewer.getByLabel('Role instructions');
   await instructions.fill('Request changes rather than editing.');
   await instructions.blur();
-  await expect(reviewer.getByText('Markdown or plain text.')).toBeVisible();
+  // Saved on the server, not just let go of on the page, before the client reads them.
+  await expect
+    .poll(async () => {
+      const response = await page.request.get(`/api/agents?workspaceId=${f.workspaceId}`, {
+        headers: f.headers,
+      });
+      const { agents } = agentsResponseSchema.parse(await response.json());
+      return agents.find(({ name }) => name === 'Reviewer')?.instructions;
+    })
+    .toBe('Request changes rather than editing.');
 
   // Paused, its client is refused without losing its token; resumed, it works again.
   const pause = reviewer.getByRole('switch', { name: 'Pause Reviewer' });

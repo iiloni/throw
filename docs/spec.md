@@ -103,7 +103,7 @@ integrations.
 
 | Item | Note |
 | --- | --- |
-| Teams, members, assignees, mentions | The data model leaves room; see [Workspace](#workspace). |
+| Teams, members, assignees, mention notifications | The data model leaves room; see [Workspace](#workspace). Mentions themselves are in comments. |
 | Milestones | Room is left: one optional reference on a task. |
 | Dates, reminders, recurring tasks | Arrive with or after milestones. |
 | Cycles and sprints | Not planned. |

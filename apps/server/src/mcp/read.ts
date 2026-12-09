@@ -151,7 +151,7 @@ export async function connectionAgent(actor: McpActor) {
   const [agent] = await db
     .select({ name: agents.name, subtitle: agents.subtitle, instructions: agents.instructions })
     .from(agents)
-    .where(eq(agents.id, actor.viaAgentId));
+    .where(and(eq(agents.id, actor.viaAgentId), eq(agents.workspaceId, actor.workspaceId)));
   return agent ?? null;
 }
 

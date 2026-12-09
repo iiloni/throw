@@ -134,6 +134,12 @@ export function agentOptions(queryable: Db | Transaction, userId: string) {
       color: agents.color,
       icon: agents.icon,
       paused: agents.paused,
+      // Spelled out: Drizzle leaves columns unqualified here, which the subquery would misread.
+      tokenIds: sql<string[]>`array(
+        SELECT "token"."id"::text FROM "mcp_tokens" AS "token"
+        WHERE "token"."agent_id" = "agents"."id"
+        ORDER BY "token"."created_at", "token"."id"
+      )`,
     })
     .from(agents)
     .where(

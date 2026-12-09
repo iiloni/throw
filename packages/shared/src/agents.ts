@@ -11,13 +11,16 @@ import { timestampSchema } from './sync';
  * mention, quote and badge the agent.
  */
 
-/** A token's or agent's name: one line of up to 80 characters, without control characters. */
+/**
+ * A token's or agent's name: one line of up to 80 characters, without control characters or
+ * the Unicode line and paragraph separators.
+ */
 export const connectionNameSchema = z
   .string()
   .trim()
   .min(1)
   .max(80)
-  .regex(/^[^\p{Cc}\p{Cf}]+$/u);
+  .regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u);
 
 export const agentNameSchema = connectionNameSchema;
 
@@ -29,7 +32,7 @@ export const agentSubtitleSchema = z
   .string()
   .trim()
   .max(MAX_AGENT_SUBTITLE_LENGTH)
-  .regex(/^[^\p{Cc}\p{Cf}]*$/u)
+  .regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*$/u)
   .nullable()
   .transform((text) => text || null);
 
@@ -103,13 +106,21 @@ export const mergeAgentSchema = z.strictObject({ intoId: z.uuid() });
 export type MergeAgent = z.infer<typeof mergeAgentSchema>;
 
 /** What a token list or consent page offers to pick from (no instructions or connections). */
-export const agentOptionSchema = agentSchema.pick({
-  id: true,
-  workspaceId: true,
-  name: true,
-  subtitle: true,
-  color: true,
-  icon: true,
-  paused: true,
-});
+export const agentOptionSchema = agentSchema
+  .pick({
+    id: true,
+    workspaceId: true,
+    name: true,
+    subtitle: true,
+    color: true,
+    icon: true,
+    paused: true,
+  })
+  .extend({
+    /**
+     * The tokens and apps that act as it. Said here rather than on each token, whose schema
+     * older apps read strictly (ADR 0003).
+     */
+    tokenIds: z.array(z.uuid()).default([]),
+  });
 export type AgentOption = z.infer<typeof agentOptionSchema>;

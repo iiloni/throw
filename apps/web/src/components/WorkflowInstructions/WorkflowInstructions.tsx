@@ -48,7 +48,8 @@ export function InstructionsField({
   value: string | null | undefined;
   placeholder: string;
   label: string;
-  onSave: (text: string) => void;
+  /** Saves the text. One that answers whether it saved keeps the draft until it has. */
+  onSave: (text: string) => void | Promise<boolean>;
 }) {
   const id = useId();
   const [draft, setDraft] = useState<string | null>(null);
@@ -61,8 +62,13 @@ export function InstructionsField({
 
   const save = () => {
     if (draft === null || over > 0) return;
-    if (unsaved) onSave(draft);
-    setDraft(null);
+    const saved = unsaved ? onSave(draft) : undefined;
+    if (!saved) return setDraft(null);
+    const sent = draft;
+    // Kept through a failed save, so nothing typed is lost; one typed since stays too.
+    void saved.then((ok) => {
+      if (ok) setDraft((current) => (current === sent ? null : current));
+    });
   };
   // Leaving by a swipe or the system's Back does not blur the field first.
   const leave = useRef(save);

@@ -512,8 +512,10 @@ or OAuth, acts as one (`mcp_tokens.agent_id`).
   `throw-mention:agent:<id>` in comments and their history, then deletes it) and delete one
   with nothing connected. Each connection shows when it was last used (`mcp_tokens.last_used_at`,
   written at most once a minute).
-- Revoking a token leaves its agent, which stays mentionable by id. Agents are backed up with
-  the workspace; their tokens never are.
+- Revoking a token leaves its agent, which stays mentionable by id. Deleting an agent forgets
+  it: what it wrote keeps `viaTokenName` and reads as from that token, and its mentions keep
+  the name they were written with; merging is how its work moves to another agent. Agents are
+  backed up with the workspace; their tokens never are.
 
 ## Comment reaction
 

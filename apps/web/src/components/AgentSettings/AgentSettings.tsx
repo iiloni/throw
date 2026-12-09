@@ -9,7 +9,7 @@ import {
   type Workspace,
 } from '@throw/shared';
 import { AppWindow, KeyRound, Plus } from 'lucide-react';
-import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
+import { type FormEvent, useContext, useEffect, useId, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { AgentAvatar, isAgentIcon } from '@/components/AgentAvatar/AgentAvatar';
 import { ColorPicker } from '@/components/ColorPicker/ColorPicker';
@@ -21,6 +21,8 @@ import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { InstructionsField } from '@/components/WorkflowInstructions/WorkflowInstructions';
 import { ApiError, api } from '@/lib/api';
+import { CompatibilityError } from '@/lib/compatibility';
+import { McpSettingsContext } from '@/lib/mcpSettings';
 import { refreshMentionables } from '@/lib/mentionables';
 
 type State = { status: 'loading' | 'unavailable' | 'error' } | { status: 'ready'; agents: Agent[] };
@@ -56,7 +58,10 @@ export function AgentSettings({ workspace }: { workspace: Workspace }) {
         },
         (error: unknown) => {
           if (left) return;
-          const missing = error instanceof ApiError && error.status === 404;
+          // An older server has no route, or no compatibility check to reach it through.
+          const missing =
+            (error instanceof ApiError && error.status === 404) ||
+            (error instanceof CompatibilityError && error.issue === 'server-too-old');
           setState({ status: missing ? 'unavailable' : 'error' });
         },
       )
@@ -68,12 +73,21 @@ export function AgentSettings({ workspace }: { workspace: Workspace }) {
     };
   }, [state.status, workspace.id]);
 
-  const replace = (agents: Agent[]) => {
-    setState({ status: 'ready', agents: [...agents].sort(byName) });
+  const mcp = useContext(McpSettingsContext);
+  // Saves can land in any order, so each applies to the list as it is by then.
+  const edit = (change: (agents: Agent[]) => Agent[]) => {
+    setState((latest) =>
+      latest.status === 'ready'
+        ? { status: 'ready', agents: change(latest.agents).sort(byName) }
+        : latest,
+    );
     refreshLooks(workspace.id);
+    // Tokens and connected apps name the agent each acts as.
+    mcp?.refresh();
   };
-  const current = state.status === 'ready' ? state.agents : [];
-  const put = (agent: Agent) => replace([...current.filter(({ id }) => id !== agent.id), agent]);
+  const without = (agents: Agent[], ...ids: string[]) =>
+    agents.filter(({ id }) => !ids.includes(id));
+  const put = (agent: Agent) => edit((agents) => [...without(agents, agent.id), agent]);
 
   return (
     <div className="flex flex-col gap-6">
@@ -129,8 +143,11 @@ export function AgentSettings({ workspace }: { workspace: Workspace }) {
             agent={agent}
             others={state.agents.filter(({ id }) => id !== agent.id)}
             onChanged={put}
-            onReplaced={replace}
-            onRemoved={() => replace(current.filter(({ id }) => id !== agent.id))}
+            onReplaced={(agents) => edit(() => agents)}
+            onMerged={(merged) =>
+              edit((agents) => [...without(agents, agent.id, merged.id), merged])
+            }
+            onRemoved={() => edit((agents) => without(agents, agent.id))}
           />
         ))}
 
@@ -161,12 +178,14 @@ function AgentCard({
   others,
   onChanged,
   onReplaced,
+  onMerged,
   onRemoved,
 }: {
   agent: Agent;
   others: Agent[];
   onChanged: (agent: Agent) => void;
   onReplaced: (agents: Agent[]) => void;
+  onMerged: (into: Agent) => void;
   onRemoved: () => void;
 }) {
   const [editing, setEditing] = useState(false);
@@ -258,7 +277,7 @@ function AgentCard({
           label="Role instructions"
           placeholder="What this agent does here, and how. Its clients read these after the workspace’s."
           onSave={(instructions) =>
-            void update({ instructions }, 'Could not save the role instructions.')
+            update({ instructions }, 'Could not save the role instructions.')
           }
         />
         {(others.length > 0 || agent.connections.length === 0) && (
@@ -321,8 +340,7 @@ function AgentCard({
           destructive
           others={others}
           onChoose={async (target) => {
-            const merged = await api.mergeAgent(agent.id, target.id);
-            onReplaced([...others.filter(({ id }) => id !== merged.id), merged]);
+            onMerged(await api.mergeAgent(agent.id, target.id));
           }}
           failure="Could not merge the agents. Try again."
           onClose={() => setMerging(false)}
@@ -592,7 +610,9 @@ function DeleteAgent({
     <ManagementSurface open title={`Delete ${agent.name}`} onClose={close} fit>
       <div className="flex flex-col gap-4 px-4 pb-4">
         <p className="break-words text-muted-foreground text-sm">
-          Comments that mention it keep the name they were written with.
+          Comments that mention it keep the name they were written with, and what it wrote names the
+          token it came through. To keep its comments and history under another agent, merge it
+          instead.
         </p>
         {error && (
           <p role="alert" className="text-destructive text-sm">

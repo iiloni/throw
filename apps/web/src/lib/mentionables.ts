@@ -109,6 +109,23 @@ export function useAgent(workspaceId: string, agentId: string | null | undefined
   );
 }
 
+/**
+ * The colors the workspace's agents wear now, as one string that changes with any of them. A
+ * drawn mention reads its agent's color once (`mentionAttributes`), so a view keyed by this
+ * redraws its mentions when the list arrives or a color changes.
+ */
+export function useAgentLooksKey(workspaceId: string | null) {
+  const list = useMentionables(workspaceId);
+  return useMemo(
+    () =>
+      list
+        .filter((item) => item.kind === 'agent')
+        .map((agent) => `${agent.id}:${agent.color ?? ''}`)
+        .join(),
+    [list],
+  );
+}
+
 /** The names the workspace's participants have now, for showing mentions (`withMentionNames`). */
 export function useMentionNames(workspaceId: string | null): MentionNames {
   const list = useMentionables(workspaceId);

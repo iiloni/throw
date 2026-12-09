@@ -160,8 +160,10 @@ test('initialize carries the workspace’s instructions, and other messages do n
   });
 
   vi.mocked(listWorkspaces).mockClear();
+  vi.mocked(connectionAgent).mockClear();
   expect((await post({ method: 'tools/list' })).status).toBe(200);
   expect(listWorkspaces).not.toHaveBeenCalled();
+  expect(connectionAgent).not.toHaveBeenCalled();
 });
 
 test('the discovery tools return both layers, and null when unset', async () => {

@@ -24,7 +24,7 @@ const nameTaken = { error: 'You already have an agent of that name in this works
 
 /**
  * The person's agents in a workspace they belong to, with the tokens and apps each connects
- * with, newest use first. `ids` narrows them to some.
+ * with in the order they were made, so rows stay put as they are used. `ids` narrows them.
  */
 async function loadAgents(
   queryable: Db | Transaction,

@@ -12,7 +12,7 @@ import { SettingsRow, SettingsSection } from '@/components/SettingsSection/Setti
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ApiError, api } from '@/lib/api';
-import { McpSettingsContext } from '@/lib/mcpSettings';
+import { agentOf, McpSettingsContext } from '@/lib/mcpSettings';
 import { getServerUrl } from '@/lib/serverUrl';
 
 export function McpTokens() {
@@ -57,7 +57,7 @@ function TokenList({
   onRevoke,
 }: {
   inventory: McpTokensResponse;
-  onCreate: (token: McpToken) => void;
+  onCreate: (token: McpToken, agents?: McpTokensResponse['agents']) => void;
   onRename: (token: McpToken) => void;
   onRevoke: (id: string) => void;
 }) {
@@ -66,12 +66,11 @@ function TokenList({
   const [revoking, setRevoking] = useState<McpToken | null>(null);
   const endpoint = `${getServerUrl()}/api/mcp`;
   const workspaceNames = new Map(inventory.workspaces.map(({ id, name }) => [id, name]));
-  const agentNames = new Map(inventory.agents?.map(({ id, name }) => [id, name]));
   // A token's machine, then the agent it acts as (THR-201) where the server names it apart.
   const tokenLine = (token: McpToken) => {
     const workspace = workspaceNames.get(token.workspaceId) ?? 'Workspace access ended';
-    const agent = token.agentId && agentNames.get(token.agentId);
-    return agent ? `${workspace} · as ${agent}` : workspace;
+    const agent = agentOf(inventory, token.id);
+    return agent ? `${workspace} · as ${agent.name}` : workspace;
   };
 
   return (
@@ -163,7 +162,7 @@ function CreateToken({
   workspaces: McpTokensResponse['workspaces'];
   /** Absent from a server whose agents are named by their tokens; then none is chosen. */
   agents: McpTokensResponse['agents'];
-  onCreate: (token: McpToken) => void;
+  onCreate: (token: McpToken, agents?: McpTokensResponse['agents']) => void;
   onClose: () => void;
 }) {
   const [name, setName] = useState('');
@@ -201,7 +200,7 @@ function CreateToken({
     setError('');
     try {
       const created = await api.createMcpToken(body.data);
-      onCreate(created.metadata);
+      onCreate(created.metadata, created.agents);
       setToken(created.token);
     } catch {
       setError('Could not create the token. Try again.');

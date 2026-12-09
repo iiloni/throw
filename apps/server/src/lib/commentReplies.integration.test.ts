@@ -116,9 +116,10 @@ describe.skipIf(!testPostgres)(
     });
     async function connect(name: string) {
       const made = await ok(await request('mcp-tokens', 'POST', { name, workspaceId }), 201);
-      const { id, agentId } = made.metadata as { id: string; agentId: string };
+      const { id } = made.metadata as { id: string };
+      const [row] = await sql`SELECT agent_id FROM mcp_tokens WHERE id = ${id}`;
       tokens.set(name, id);
-      agentIds.set(name, agentId);
+      agentIds.set(name, row!.agent_id as string);
       return id;
     }
     async function agentId(name: string) {

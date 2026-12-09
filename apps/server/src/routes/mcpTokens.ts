@@ -22,7 +22,6 @@ const metadata = {
   id: mcpTokens.id,
   name: mcpTokens.name,
   workspaceId: mcpTokens.workspaceId,
-  agentId: mcpTokens.agentId,
   createdAt: mcpTokens.createdAt,
 };
 
@@ -75,7 +74,11 @@ export const mcpTokenRoutes = new Hono<AppEnv>()
         .insert(mcpTokens)
         .values({ id: uuidv7(), userId, workspaceId, agentId, name, digest })
         .returning(metadata);
-      return { token, metadata: { ...row!, createdAt: row!.createdAt.toISOString() } };
+      return {
+        token,
+        metadata: { ...row!, createdAt: row!.createdAt.toISOString() },
+        agents: await agentOptions(tx, userId),
+      };
     });
     if (result === 'no-workspace') return c.json({ error: 'Workspace not found' }, 404);
     if (result === 'no-agent') return c.json({ error: 'Agent not found in that workspace' }, 422);

@@ -4,6 +4,7 @@ import {
   API_PROTOCOL_HEADER,
   agentSchema,
   agentsResponseSchema,
+  createMcpTokenResponseSchema,
   mcpTokensResponseSchema,
   mcpTools,
   mentionablesResponseSchema,
@@ -83,19 +84,21 @@ describe.skipIf(!testPostgres)(
         .agents;
     const find = (agents: Agent[], id: string) => agents.find((agent) => agent.id === id);
     async function createToken(name: string, agent?: unknown) {
-      const made = z
-        .object({ token: z.string(), metadata: z.object({ id: z.uuid(), agentId: z.uuid() }) })
-        .parse(
-          await ok(
-            await request('mcp-tokens', 'POST', {
-              workspaceId,
-              name,
-              ...(agent === undefined ? {} : { agent }),
-            }),
-            201,
-          ),
-        );
-      return { secret: made.token, id: made.metadata.id, agentId: made.metadata.agentId };
+      const made = createMcpTokenResponseSchema.parse(
+        await ok(
+          await request('mcp-tokens', 'POST', {
+            workspaceId,
+            name,
+            ...(agent === undefined ? {} : { agent }),
+          }),
+          201,
+        ),
+      );
+      // Which agent a token acts as comes with the agents, not on the token, which older apps
+      // read strictly (ADR 0003).
+      const agentId = made.agents?.find(({ tokenIds }) => tokenIds.includes(made.metadata.id))?.id;
+      expect(made.metadata).not.toHaveProperty('agentId');
+      return { secret: made.token, id: made.metadata.id, agentId: agentId! };
     }
     function mcp(secret: string, method: string, params: object = {}) {
       return app.request(`${origin}/api/mcp`, {
@@ -259,7 +262,8 @@ describe.skipIf(!testPostgres)(
 
       // The token list says which agent each token acts as, and offers the agents.
       const inventory = mcpTokensResponseSchema.parse(await ok(await request('mcp-tokens')));
-      expect(inventory.tokens.find(({ id }) => id === chosen.id)?.agentId).toBe(designer.id);
+      expect(inventory.tokens.find(({ id }) => id === chosen.id)).not.toHaveProperty('agentId');
+      expect(inventory.agents?.find(({ id }) => id === designer.id)?.tokenIds).toContain(chosen.id);
       expect(inventory.agents?.map(({ name }) => name)).toEqual([
         'Designer',
         'Orchestrator',
@@ -507,15 +511,17 @@ describe.skipIf(!testPostgres)(
       const consent = oauthConsentSchema.parse(await ok(await call('')));
       expect(consent.agents?.map(({ name }) => name)).toContain('Designer');
 
-      // An agent that is not the person's leaves the request open.
-      await ok(
-        await call('/approve', 'POST', {
-          workspaceId,
-          name: 'Claude web',
-          agent: { id: uuidv7() },
-        }),
-        422,
-      );
+      // An agent that is not the person's, or none at all, leaves the request open.
+      const theirs = agentsResponseSchema.parse(
+        await ok(
+          await request(`agents?workspaceId=${strangerWorkspace}`, 'GET', undefined, stranger),
+        ),
+      ).agents[0]!;
+      for (const id of [theirs.id, uuidv7()])
+        await ok(
+          await call('/approve', 'POST', { workspaceId, name: 'Claude web', agent: { id } }),
+          422,
+        );
       oauthCallbackSchema.parse(
         await ok(
           await call('/approve', 'POST', {
