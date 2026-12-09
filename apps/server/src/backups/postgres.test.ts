@@ -96,3 +96,13 @@ it('backs up project icons and syncs them to members through an explicit column 
   expect(shape.where).toBe(SHAPES.projects!.where);
   expect(shape.columns).toEqual(['project_id', 'workspace_id', 'hash', 'content_type', 'data']);
 });
+
+it('retains personal schedules and their delivery credentials across restore', () => {
+  for (const table of ['reminders', 'reminder_settings', 'push_keys', 'push_subscriptions'])
+    expect(CREDENTIAL_TABLES).not.toContain(table);
+  const synced = Object.values(SHAPES).map((shape) => shape.table);
+  for (const table of ['reminder_settings', 'push_keys', 'push_subscriptions'])
+    expect(synced).not.toContain(table);
+  expect(SHAPES.reminders!.where).toBe('user_id = $1');
+  expect(SHAPES.reminders!.columns).not.toContain('fire_at');
+});

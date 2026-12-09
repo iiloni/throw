@@ -29,6 +29,8 @@ import { commentRoutes } from './routes/comments';
 import { githubRoutes } from './routes/github';
 import { mcpTokenRoutes } from './routes/mcpTokens';
 import { projectRoutes } from './routes/projects';
+import { pushRoutes } from './routes/push';
+import { reminderRoutes } from './routes/reminders';
 import { shapeRoutes } from './routes/shapes';
 import { statusRoutes } from './routes/statuses';
 import { tagRoutes } from './routes/tags';
@@ -121,6 +123,7 @@ export function createApp() {
       commentReactions: true,
       customProjectIcons: true,
       commentReplies: true,
+      reminders: true,
     });
   });
 
@@ -149,6 +152,8 @@ export function createApp() {
     .route('/tasks', taskRoutes)
     .route('/comments', commentRoutes)
     .route('/comment-reactions', commentReactionRoutes)
+    .route('/reminders', reminderRoutes)
+    .route('/push', pushRoutes)
     .route('/tags', tagRoutes)
     .route('/task-relations', taskRelationRoutes)
     .route('/shapes', shapeRoutes);

@@ -88,6 +88,14 @@ Columns that run on past either end of a desktop board fade out there (`[data-se
 `styles.css`, from `ScrollArea`'s `sides` marks): at the board's start on the left, and on the
 right at an open pane's seam or the window's edge; each fade stands at a sticky rail's edge
 where one lies over that end of the scroller.
+
+Personal time reminders (ADR 0021) sync as `reminders` behind the `reminders` capability.
+The key is user and task. A workspace-membership FK removes a departing member’s reminders.
+The shared recurrence and Android alarm schedule are in `packages/shared/src/reminders.ts`.
+The server’s `reminders/scheduler.ts` advances eligible rows before sending encrypted Web Push
+through `push/webPush.ts`. Settings, subscriptions, VAPID keys and the derived fire instant
+stay on the server. The task picker, web service worker and native alarms are follow-up slices.
+
 Outbound webhooks (ADR 0015) are server-only: `apps/server/src/webhooks` queues deliveries
 in the write's transaction, checks receivers against its SSRF policy and sends them from a
 worker; Settings manages them at `/settings/webhooks`. A webhook's quiet window is a
@@ -551,8 +559,9 @@ Catch's, so stacks of both run side by side on one machine.
    device (`lib/localStore.ts`, ADR 0002), so the app shows its data offline.
 2. Clients never talk to Electric directly. `GET /api/shapes/*` is an auth proxy that pins
    each shape to rows in the signed-in user's workspaces and an explicit column list.
-3. Rows belong to a workspace, and a user reaches them through `workspace_members`, never
-   through a user id on the row (ADR 0004). The first version has one member per workspace.
+3. Rows belong to a workspace, and a user reaches them through the
+   `workspace_members` filter (ADR 0004). Personal reminders additionally belong to one user
+   (ADR 0021). The first version has one member per workspace.
 4. Writes are optimistic and queued: `write()` applies them to the collection immediately and
    stores them in an outbox, which sends them to the REST API in order, retrying until the
    server has them. The API returns the Postgres `txid` so the optimistic state is dropped

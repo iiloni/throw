@@ -26,8 +26,27 @@ starting point and can change without a new decision.
   - *Server*: the server sets it when it applies the write. The device's optimistic row
     holds nothing for it (or a placeholder for a time) until the synced row arrives.
   - *Fixed*: set at creation and never changed.
-- All times come from the server's clock. No write carries a device time.
+- The server dates task changes. A personal reminder carries the wall time or snooze instant chosen by its user.
 - A create is safe to replay: one whose id the user already has answers `{ txid: null }`.
+
+## Personal task reminder
+
+Each user may have one reminder per task or subtask. The primary key is `(user_id, task_id)`.
+The server derives `workspace_id` from the task and binds the row to the corresponding
+workspace membership. Removing the membership, deleting the user or purging the task deletes
+the reminder. Changing a reminder writes only personal data.
+
+| Fields | Set by | Meaning |
+| --- | --- | --- |
+| `kind`, `starts_at`, `time_zone`, `recurrence` | Client | Time reminder, initial wall time, fixed zone or null for floating, and optional repeat rule. |
+| `snoozed_until` | Client, cleared by server | Instant at which to ring a snoozed reminder. |
+| `next_at`, `last_fired_at` | Server | Pending wall time and last ring instant. Both can be null. |
+| `fire_at` | Server | Indexed next instant, private to the scheduler. |
+
+The shape includes only the current user's reminders. Trashed tasks keep their reminder
+in the shape while the scheduler and alarm feed skip them. Account-wide quick times, zone
+and snooze length live in `reminder_settings`. Browser subscriptions are keyed by user and
+endpoint. The VAPID pair lives in `push_keys`. See [ADR 0021](decisions/0021-reminders.md).
 
 ## Workspace
 

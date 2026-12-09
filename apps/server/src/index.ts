@@ -8,6 +8,7 @@ import { isBusy, startBackupSchedule } from './backups/service';
 import { env } from './env';
 import { appContentSecurityPolicy, securityHeaders } from './lib/securityHeaders';
 import { pruneExpiredTickets } from './mcpOauth/tokens';
+import { startReminderSchedule } from './reminders/scheduler';
 import { startWebhookWorker } from './webhooks/worker';
 
 const webDist = env.WEB_DIST_DIR;
@@ -49,6 +50,7 @@ const ticketCleanup = setInterval(async () => {
     pruning = false;
   }
 }, 60_000).unref();
+const reminderSchedule = startReminderSchedule();
 const webhookWorker = startWebhookWorker({ paused: isBusy });
 
 const server = serve({ fetch: app.fetch, port: env.PORT }, (info) => {
@@ -60,6 +62,8 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.once(signal, () => {
     clearInterval(ticketCleanup);
     server.close();
-    void webhookWorker.stop().finally(() => process.exit(0));
+    void Promise.all([webhookWorker.stop(), reminderSchedule.stop()]).finally(() =>
+      process.exit(0),
+    );
   });
 }

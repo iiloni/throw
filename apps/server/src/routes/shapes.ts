@@ -12,6 +12,23 @@ const MEMBER_WORKSPACES = 'SELECT workspace_id FROM workspace_members WHERE user
  * shape to rows in the user's workspaces. Server-only columns stay out.
  */
 export const SHAPES: Record<string, { table: string; columns: string[]; where: string }> = {
+  reminders: {
+    table: 'reminders',
+    columns: [
+      'user_id',
+      'task_id',
+      'workspace_id',
+      'kind',
+      'starts_at',
+      'next_at',
+      'time_zone',
+      'recurrence',
+      'snoozed_until',
+      'last_fired_at',
+    ],
+    // The membership FK deletes these private rows when their owner leaves the workspace.
+    where: 'user_id = $1',
+  },
   workspaces: {
     table: 'workspaces',
     columns: ['id', 'name', 'position', 'instructions'],
