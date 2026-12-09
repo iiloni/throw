@@ -13,7 +13,9 @@ import type {
   CreateWebhook,
   CreateWorkspace,
   OauthApproval,
+  RefreshLinkPreview,
   ReleasesResponse,
+  RequestLinkPreviews,
   SetProjectIcon,
   SetWebhookQuietMode,
   TagWriteResponse,
@@ -64,6 +66,7 @@ import {
   ensureCustomProjectIconsSupport,
   ensureGithubReleasesSupport,
   ensureInstructionsSupport,
+  ensureLinkPreviewsSupport,
   ensureStatusColorSupport,
   ensureTaskSizeSupport,
 } from './compatibility';
@@ -376,6 +379,22 @@ export const api = {
       'PUT',
       body,
       ensureCustomProjectIconsSupport,
+    ),
+  /** A hint: asks the server to preview links in text not yet saved (ADR 0020). */
+  requestLinkPreviews: (body: RequestLinkPreviews) =>
+    writeWithCapability<{ queued: string[] }>(
+      '/link-previews',
+      'POST',
+      body,
+      ensureLinkPreviewsSupport,
+    ),
+  /** Online only: asks the server to fetch a link's preview again (ADR 0020). */
+  refreshLinkPreview: (body: RefreshLinkPreview) =>
+    writeWithCapability<TxidResponse>(
+      '/link-previews/refresh',
+      'POST',
+      body,
+      ensureLinkPreviewsSupport,
     ),
   createStatus: (body: CreateStatus) =>
     writeWithCapability<TxidResponse>(
