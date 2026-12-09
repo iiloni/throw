@@ -43,6 +43,27 @@ export function columnOpacity(progress: number) {
   return progress <= 0.3 ? 0 : (progress - 0.3) / 0.7;
 }
 
+/** One kind of extra the column holds, and whether what it is counted from is still loading. */
+export type ColumnSource = { has: boolean; loading: boolean };
+
+/**
+ * Whether the extras changed by a loaded source's own change, such as a tag picked, which
+ * springs; a source that is loading, or has only just loaded, puts them in place at once, so
+ * opening a task does not replay the column's entry. Each source is judged on its own: one
+ * still loading (GitHub's, which sync after a cold start's first paint) does not keep a tag
+ * picked meanwhile from springing. Sources are compared by position.
+ */
+export function columnChangeLoaded(
+  previous: readonly ColumnSource[],
+  next: readonly ColumnSource[],
+) {
+  return next.every((source, index) => {
+    const before = previous[index];
+    if (!before) return !source.loading;
+    return source.has === before.has || (!source.loading && !before.loading);
+  });
+}
+
 /**
  * How much of a folding inline copy is drawn at a given amount: its natural height, or a
  * share of its measured one while it folds.

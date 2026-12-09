@@ -1356,19 +1356,26 @@ test('the open task lives in the URL: reload keeps it, Back closes it, a stale l
 
 /**
  * The room the card leaves for the side column on every frame from the one before `act` until
- * `ms` after it. It does not depend on the pane's width, which a resize changes meanwhile.
+ * `ms` after it, and on until the room rests at `settle` when given: a spring the app starts
+ * late, on a busy machine, is still recorded to its end. It does not depend on the pane's
+ * width, which a resize changes meanwhile.
  */
 async function columnRoom(
   page: Page,
   act: () => Promise<void>,
-  { ms = 900, leaving = false }: { ms?: number; leaving?: boolean } = {},
+  { ms = 900, leaving = false, settle }: { ms?: number; leaving?: boolean; settle?: number } = {},
 ) {
   await page.evaluate(
-    ({ leaving }) => {
+    ({ leaving, settle }) => {
       const room: number[] = [];
-      const state = window as unknown as { room: number[]; until: number };
+      const state = window as unknown as {
+        room: number[];
+        until: number;
+        roomDone: boolean;
+      };
       state.room = room;
       state.until = Number.POSITIVE_INFINITY;
+      state.roomDone = false;
       requestAnimationFrame(function sample(now) {
         // Looked up each frame: switching tasks mounts a new card. The one sliding away is
         // hidden, and counts only when asked for: then the frame's widest room is recorded.
@@ -1379,17 +1386,22 @@ async function columnRoom(
           Math.round(Number.parseFloat(getComputedStyle(card.parentElement!).paddingRight)),
         );
         if (values.length) room.push(Math.max(...values));
-        if (now < state.until) requestAnimationFrame(sample);
+        const resting = settle === undefined || room.at(-1) === settle;
+        if (now < state.until || (!resting && now < state.until + 10_000))
+          requestAnimationFrame(sample);
+        else state.roomDone = true;
       });
     },
-    { leaving },
+    { leaving, settle },
   );
   await act();
   // Timed from the end of `act`, which can take a while on a busy machine.
   await page.evaluate((ms) => {
     (window as unknown as { until: number }).until = performance.now() + ms;
   }, ms);
-  await page.waitForTimeout(ms + 100);
+  await page.waitForFunction(() => (window as unknown as { roomDone: boolean }).roomDone, null, {
+    timeout: 15_000,
+  });
   return page.evaluate(() => (window as unknown as { room: number[] }).room);
 }
 
@@ -1434,8 +1446,10 @@ test('a wide desktop pane keeps tags and subtasks in a column that opens and shu
   const full = await width();
   await controls(page).getByRole('button', { name: 'Tags: none. Change', exact: true }).click();
   const tagsPanel = page.getByRole('region', { name: 'Tags', exact: true });
-  let room = await columnRoom(page, () =>
-    tagsPanel.getByRole('button', { name: 'Amber: Launch', exact: true }).click(),
+  let room = await columnRoom(
+    page,
+    () => tagsPanel.getByRole('button', { name: 'Amber: Launch', exact: true }).click(),
+    { settle: 268 },
   );
   await expect(column).toBeVisible();
   await expect.poll(width).toBe(full - 268);
@@ -1452,8 +1466,10 @@ test('a wide desktop pane keeps tags and subtasks in a column that opens and shu
 
   // Removing the last tag springs it shut, and the slot comes back inline.
   await controls(page).getByRole('button', { name: 'Tags: Launch. Change', exact: true }).click();
-  room = await columnRoom(page, () =>
-    tagsPanel.getByRole('button', { name: 'No color tag', exact: true }).click(),
+  room = await columnRoom(
+    page,
+    () => tagsPanel.getByRole('button', { name: 'No color tag', exact: true }).click(),
+    { settle: 0 },
   );
   await expect(column).toHaveCount(0);
   await expect.poll(width).toBe(full);
@@ -1489,7 +1505,8 @@ test('a wide desktop pane keeps tags and subtasks in a column that opens and shu
   await expect(title).toHaveValue('Write the launch plan');
   const subtask = pane.getByRole('article', { name: /^TASK-\d+ Draft the announcement$/ });
   await expect(column).toBeVisible();
-  await expect(subtask).toHaveCount(1);
+  // Its key comes with the server's number, a round trip through sync.
+  await expect(subtask).toHaveCount(1, { timeout: APP_LOAD_TIMEOUT });
   await expect(column.getByRole('article')).toHaveCount(1);
   await expect(subtask).not.toHaveClass(/border-foreground\/20/);
   await expect(subtask).toBeFocused();
@@ -1507,9 +1524,13 @@ test('a wide desktop pane keeps tags and subtasks in a column that opens and shu
   // Narrowed past the breakpoint, the layout springs back to stacked: the card widens on the
   // spring while the subtasks unfold below the description, and only one copy is reachable.
   await handle.focus();
-  room = await columnRoom(page, async () => {
-    while ((await paneWidth()) >= 620) await handle.press('ArrowRight');
-  });
+  room = await columnRoom(
+    page,
+    async () => {
+      while ((await paneWidth()) >= 620) await handle.press('ArrowRight');
+    },
+    { settle: 0 },
+  );
   await expect(column).toHaveCount(0);
   await expect.poll(width).toBe(await paneWidth());
   expect(sprung(room)).toBeGreaterThanOrEqual(3);

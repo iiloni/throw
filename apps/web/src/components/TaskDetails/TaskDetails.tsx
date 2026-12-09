@@ -190,21 +190,16 @@ export function TaskDetails({
     () => taskReleases(task.id, allReleases, shownBindings, githubLinks),
     [task.id, allReleases, shownBindings, githubLinks],
   );
+  const githubPending = githubLoading || releasesLoading || bindingsLoading;
   const column = useTaskColumn({
     paneWidth: phone ? null : paneWidth,
-    hasExtras:
-      hasTags ||
-      (task.parentId === null && children.length > 0) ||
-      relationGroups.length > 0 ||
-      githubLinks.length > 0 ||
-      released.releases.length > 0,
-    ready:
-      !tagsLoading &&
-      !taskTagsLoading &&
-      !relationsLoading &&
-      !githubLoading &&
-      !releasesLoading &&
-      !bindingsLoading,
+    sources: [
+      { has: hasTags, loading: tagsLoading || taskTagsLoading },
+      { has: task.parentId === null && children.length > 0, loading: false },
+      { has: relationGroups.length > 0, loading: relationsLoading },
+      { has: githubLinks.length > 0, loading: githubLoading },
+      { has: released.releases.length > 0, loading: githubPending },
+    ],
   });
   const workspace = useTaskWorkspace({ paneWidth: phone ? null : paneWidth, column });
   const expand = useContext(TaskPaneExpandContext);
