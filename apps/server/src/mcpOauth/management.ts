@@ -6,6 +6,7 @@ import {
   oauthClientDomain,
   oauthConsentSchema,
   oauthGrantsSchema,
+  updateOauthGrantSchema,
 } from '@throw/shared';
 import { and, eq, gt, inArray, isNotNull, max } from 'drizzle-orm';
 import { type Context, Hono } from 'hono';
@@ -22,12 +23,16 @@ import {
   taskActivity,
   workspaces,
 } from '../db/schema';
-import { agentOptions, chosenAgent } from '../lib/agents';
+import { agentGrants, agentOptions, checkGrant, writeGrant } from '../lib/agents';
+import { updateToken } from '../lib/mcpTokens';
 import { requireUser } from '../lib/requireUser';
 import { memberWorkspaces } from '../lib/workspaces';
 import { digest, fresh, future, resource } from './tokens';
 
 const idParam = zValidator('param', z.object({ id: z.uuid() }));
+const noAgent = { error: 'Agent not found in that workspace' };
+/** Thrown to roll an approval back when its grant names an agent the person cannot give. */
+class AgentRefused extends Error {}
 function pending(c: Context, id: string) {
   return and(
     eq(oauthRequests.id, id),
@@ -119,8 +124,8 @@ export const oauthManagement = new Hono<AppEnv>()
   })
   .post('/requests/:id/approve', idParam, zValidator('json', oauthApprovalSchema), async (c) => {
     const userId = c.get('user')!.id;
-    const { name, workspaceId, agent } = c.req.valid('json');
-    const result = await db.transaction(async (tx) => {
+    const { name, workspaceId, ...grant } = c.req.valid('json');
+    const approve = db.transaction(async (tx) => {
       const [workspace] = await tx
         .select({ id: workspaces.id })
         .from(workspaces)
@@ -129,27 +134,28 @@ export const oauthManagement = new Hono<AppEnv>()
         )
         .for('key share');
       if (!workspace) return null;
-      const scope = { userId, workspaceId, tokenName: name };
-      // A chosen agent is checked before the request is spent; a named one is made after.
-      const picked = agent && 'id' in agent ? await chosenAgent(tx, scope, agent) : undefined;
-      if (picked === null) return 'no-agent' as const;
+      // The request is spent first, so a named agent is made only for an approval that lands.
+      // A refused grant rolls the request back with it, for the person to choose again.
       const [row] = await tx
         .delete(oauthRequests)
         .where(pending(c, c.req.valid('param').id))
         .returning();
       if (!row) return null;
-      const agentId = picked ?? (await chosenAgent(tx, scope, agent))!;
+      const checked = await checkGrant(tx, { userId, workspaceId, tokenName: name }, grant);
+      if (!checked) throw new AgentRefused();
       const grantId = randomUUID();
       await tx.insert(mcpTokens).values({
         id: grantId,
         userId,
         workspaceId,
-        agentId,
+        agentScope: checked.agentScope,
+        agentId: checked.agentId,
         name,
         clientId: row.clientId,
         clientName: row.clientName,
         resource,
       });
+      await writeGrant(tx, grantId, checked);
       const code = fresh('code');
       await tx.insert(oauthTickets).values({
         grantId,
@@ -161,7 +167,13 @@ export const oauthManagement = new Hono<AppEnv>()
       });
       return callback(row, code);
     });
-    if (result === 'no-agent') return c.json({ error: 'Agent not found in that workspace' }, 422);
+    let result: Awaited<typeof approve>;
+    try {
+      result = await approve;
+    } catch (error) {
+      if (error instanceof AgentRefused) return c.json(noAgent, 422);
+      throw error;
+    }
     return result ? c.json(result) : c.json({ error: 'Request or workspace unavailable' }, 404);
   })
   .get('/grants', async (c) => {
@@ -183,6 +195,10 @@ export const oauthManagement = new Hono<AppEnv>()
     ]);
     return c.json(
       oauthGrantsSchema.parse({
+        agentGrants: await agentGrants(
+          db,
+          rows.map(({ id }) => id),
+        ),
         grants: rows.map((row) => ({
           ...row,
           createdAt: row.createdAt.toISOString(),
@@ -191,6 +207,16 @@ export const oauthManagement = new Hono<AppEnv>()
         })),
       }),
     );
+  })
+  // Changes the agents an app acts as (THR-237), from its next call. It keeps its name.
+  .patch('/grants/:id', idParam, zValidator('json', updateOauthGrantSchema), async (c) => {
+    const { name: _name, ...grant } = c.req.valid('json');
+    const result = await updateToken(c.get('user')!.id, c.req.valid('param').id, {
+      kind: 'app',
+      grant,
+    });
+    if (result === 'no-agent') return c.json(noAgent, 422);
+    return result ? c.body(null, 204) : c.json({ error: 'App not found' }, 404);
   })
   .delete('/grants/:id', idParam, async (c) => {
     await db

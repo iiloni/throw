@@ -49,6 +49,7 @@ function withDatabase(url: string, name: string, login?: { user: string; passwor
 export const CREDENTIAL_TABLES = [
   'session',
   'mcp_tokens',
+  'mcp_token_agents',
   'oauth_clients',
   'oauth_requests',
   'oauth_tickets',

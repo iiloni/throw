@@ -218,6 +218,13 @@ name, role, look and role instructions, pauses it (its tokens get a 403 from
 `viaAgentId`, which badges (`AgentAvatar`, `useAgent` in `lib/mentionables.ts`), reply quotes
 and MCP's `agent` / `byYou` follow; `initialize` adds the agent's identity and role
 instructions after the workspace's (`composeInstructions` in `mcp/instructions.ts`).
+A token or app can also be shared by several agents (THR-237, ADR 0014): `mcp_tokens.agent_scope`
+`selected` (`mcp_token_agents`) or `all`, with `agent_id` as an optional default. Its tools take
+`asAgent`, resolved per call by `actAs` in `lib/mcpCredential.ts` (pause, tier and projects follow
+the resolved agent), it lists `list_agents`, and `initialize` gives a roster
+(`composeSharedInstructions`). Grants are checked and written by `checkGrant` / `writeGrant` in
+`lib/agents.ts`, listed as `agentGrants` beside tokens and apps behind the `multiAgentTokens`
+capability; `deleteAgent` deletes only tokens pinned to the agent.
 Each agent also has an access tier (`read_comment`, `contributor`, `full`) and a project scope
 (all, or `agent_project_scopes`) (THR-215), set from its Access row in Settings → Agents behind
 the `agentAccess` capability and carried on the MCP actor (`AgentGrant`). `mcp/grant.ts` maps

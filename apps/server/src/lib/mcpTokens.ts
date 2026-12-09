@@ -1,8 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 import { db } from '../db/client';
 import { agents, mcpTokens } from '../db/schema';
 import { verifyAccess } from '../mcpOauth/tokens';
+import { type AgentGrantRequest, checkGrant, writeGrant } from './agents';
 import { credentialColumns, credentialOf, type McpCredential } from './mcpCredential';
 import { memberWorkspaces } from './workspaces';
 
@@ -13,7 +14,7 @@ export function newMcpCredential() {
   return { token, digest: digest(token) };
 }
 
-export type { McpActor, McpCredential } from './mcpCredential';
+export type { McpActor, McpCredential, SharedCredential } from './mcpCredential';
 
 export async function verifyMcpToken(authorization: string | undefined): Promise<McpCredential> {
   const access = /^Bearer (throw_access_[A-Za-z0-9_-]{43})$/i.exec(authorization ?? '');
@@ -23,7 +24,7 @@ export async function verifyMcpToken(authorization: string | undefined): Promise
   const [credential] = await db
     .select(credentialColumns)
     .from(mcpTokens)
-    .innerJoin(agents, eq(agents.id, mcpTokens.agentId))
+    .leftJoin(agents, eq(agents.id, mcpTokens.agentId))
     .where(
       and(
         eq(mcpTokens.digest, digest(match[1]!)),
@@ -31,4 +32,61 @@ export async function verifyMcpToken(authorization: string | undefined): Promise
       ),
     );
   return credential ? credentialOf(credential) : null;
+}
+
+/** What the token routes return about a token. */
+export const tokenMetadata = {
+  id: mcpTokens.id,
+  name: mcpTokens.name,
+  workspaceId: mcpTokens.workspaceId,
+  createdAt: mcpTokens.createdAt,
+};
+
+/**
+ * Renames one of the person's static tokens or changes the agents it acts as, in one
+ * transaction; an app (`kind: 'app'`, from its own route) only changes its agents. Null when
+ * there is no such token, `no-agent` when the grant names an agent that is not the owner's in
+ * its workspace.
+ */
+export function updateToken(
+  userId: string,
+  id: string,
+  { kind, name, grant }: { kind: 'token' | 'app'; name?: string; grant: AgentGrantRequest },
+) {
+  return db.transaction(async (tx) => {
+    const [token] = await tx
+      .select({
+        id: mcpTokens.id,
+        workspaceId: mcpTokens.workspaceId,
+        name: mcpTokens.name,
+        clientId: mcpTokens.clientId,
+      })
+      .from(mcpTokens)
+      .where(
+        and(
+          eq(mcpTokens.id, id),
+          eq(mcpTokens.userId, userId),
+          kind === 'token' ? isNull(mcpTokens.clientId) : isNotNull(mcpTokens.clientId),
+        ),
+      )
+      .for('update');
+    if (!token) return null;
+    if (grant.agentScope !== undefined) {
+      // Agents change only in a workspace the person still belongs to; a token left behind
+      // can still be renamed or revoked.
+      const [member] = await memberWorkspaces(tx, userId, token.workspaceId);
+      if (!member) return null;
+      const checked = await checkGrant(
+        tx,
+        { userId, workspaceId: token.workspaceId, tokenName: name ?? token.name },
+        grant,
+      );
+      if (!checked) return 'no-agent' as const;
+      await writeGrant(tx, token.id, checked);
+    }
+    if (name !== undefined)
+      await tx.update(mcpTokens).set({ name }).where(eq(mcpTokens.id, token.id));
+    const [row] = await tx.select(tokenMetadata).from(mcpTokens).where(eq(mcpTokens.id, token.id));
+    return row ?? null;
+  });
 }

@@ -85,6 +85,16 @@ export const agentProjectIdsSchema = z
   .transform((ids) => [...new Set(ids.map((id) => id.toLowerCase()))])
   .nullable();
 
+/**
+ * Which agents a token or app acts as (THR-237): `pinned` to one; `selected` acts per call as
+ * one of an allowlist; `all` as any of its owner's agents in its workspace, now and later. A
+ * shared (`selected` or `all`) one names its agent with each MCP call (`asAgent`), or falls
+ * back on its default agent when it has one.
+ */
+export const AGENT_SCOPES = ['pinned', 'selected', 'all'] as const;
+export const agentScopeSchema = z.enum(AGENT_SCOPES);
+export type AgentScope = z.infer<typeof agentScopeSchema>;
+
 /** One credential an agent connects with: a static token or an app signed in through OAuth. */
 export const agentConnectionSchema = z.object({
   id: z.uuid(),
@@ -115,7 +125,21 @@ export const agentSchema = z.object({
   /** Null reaches every project; otherwise its allowlist. An older server reaches all. */
   projectIds: z.array(z.uuid()).nullable().default(null),
   createdAt: timestampSchema,
+  /** The tokens and apps pinned to it: moved, revoked or merged with it. */
   connections: z.array(agentConnectionSchema),
+  /**
+   * Shared tokens and apps (THR-237) that may act as it among other agents. They stay when it
+   * is deleted, without it. Empty from a server without the `multiAgentTokens` capability.
+   */
+  sharedConnections: z
+    .array(
+      agentConnectionSchema.extend({
+        agentScope: agentScopeSchema.exclude(['pinned']),
+        /** It acts as this agent when a call names none. */
+        isDefault: z.boolean(),
+      }),
+    )
+    .default([]),
 });
 export type Agent = z.infer<typeof agentSchema>;
 
@@ -162,8 +186,9 @@ export const agentOptionSchema = agentSchema
   })
   .extend({
     /**
-     * The tokens and apps that act as it. Said here rather than on each token, whose schema
-     * older apps read strictly (ADR 0003).
+     * The tokens and apps that act as it: pinned to it, or shared with it as their default
+     * (THR-237). Said here rather than on each token, whose schema older apps read strictly
+     * (ADR 0003).
      */
     tokenIds: z.array(z.uuid()).default([]),
   });

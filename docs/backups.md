@@ -17,7 +17,7 @@ and `manifest.json` (format/version, creating release, newest migration, display
 secret fingerprint and SHA-256/size of every file). ZIP64 and streaming avoid memory/4 GiB
 limits. Verification rejects unexpected members, damaged checksums, and Catch archives.
 Any unzip tool can read it; `pg_restore` can read the dump independently of Throw.
-Sessions, MCP tokens, OAuth grants, codes, access and refresh tokens, pending consent requests,
+Sessions, MCP tokens and the agents each shared token may act as, OAuth grants, codes, access and refresh tokens, pending consent requests,
 registered OAuth clients, MCP structure replay records, webhooks with their delivery queue and quiet mode, and
 GitHub connections and their delivery IDs are excluded, including when restoring a dump that
 contains them. After a restore, reconnect OAuth clients, issue fresh MCP tokens, recreate webhooks for the clients you

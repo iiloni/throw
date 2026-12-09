@@ -50,6 +50,11 @@ const cursorSchema = z.discriminatedUnion('type', [
     excludeTokenId: z.uuid().nullable(),
     /** Pages of a mentions-only read (THR-216). Absent from cursors made before it. */
     mentionedOnly: z.boolean().optional(),
+    /**
+     * The agent a shared token's read acts as (THR-237), whose own writes it leaves out and
+     * whose mentions it reads. Absent for a pinned token's.
+     */
+    agentId: z.uuid().optional(),
     base: boundary,
     through: snapshot,
     last: z.strictObject({ txid: xid, order: feedOrder, id: z.uuid(), source: feedSources }),

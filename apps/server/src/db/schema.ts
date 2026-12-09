@@ -2,6 +2,7 @@ import type {
   ActivityChange,
   ActivityKind,
   AgentAccess,
+  AgentScope,
   Color,
   CommentBody,
   Description,
@@ -212,7 +213,12 @@ export const agentProjectScopes = pgTable(
   ],
 );
 
-/** Workspace-scoped credentials used only by the external MCP endpoint. */
+/**
+ * Workspace-scoped credentials used only by the external MCP endpoint. A `pinned` token acts
+ * as its one agent; a `selected` or `all` token (THR-237) acts per call as one of the
+ * owner's agents in its workspace (`mcp_token_agents` lists a `selected` token's), with
+ * `agent_id` as the default (null: every call names its agent).
+ */
 export const mcpTokens = pgTable(
   'mcp_tokens',
   {
@@ -223,9 +229,12 @@ export const mcpTokens = pgTable(
     workspaceId: uuid()
       .notNull()
       .references(() => workspaces.id, { onDelete: 'cascade' }),
-    agentId: uuid()
-      .notNull()
-      .references(() => agents.id, { onDelete: 'cascade' }),
+    /**
+     * Set null when the agent goes, which only a shared token's default can be: a pinned
+     * token's agent is deleted with the token first (`deleteAgent`), as the check requires.
+     */
+    agentId: uuid().references(() => agents.id, { onDelete: 'set null' }),
+    agentScope: text().$type<AgentScope>().notNull().default('pinned'),
     name: text().notNull(),
     digest: text().unique(),
     clientId: text(),
@@ -235,7 +244,33 @@ export const mcpTokens = pgTable(
     /** When it last reached the MCP endpoint, written at most once a minute. */
     lastUsedAt: timestamp({ withTimezone: true }),
   },
-  (table) => [index().on(table.userId), index().on(table.workspaceId), index().on(table.agentId)],
+  (table) => [
+    index().on(table.userId),
+    index().on(table.workspaceId),
+    index().on(table.agentId),
+    check(
+      'mcp_tokens_agent_scope_check',
+      sql`${table.agentScope} IN ('pinned', 'selected', 'all')`,
+    ),
+    check(
+      'mcp_tokens_pinned_agent_check',
+      sql`${table.agentScope} <> 'pinned' OR ${table.agentId} IS NOT NULL`,
+    ),
+  ],
+);
+
+/** The agents a `selected` token may act as (THR-237). Server-only, as its token is. */
+export const mcpTokenAgents = pgTable(
+  'mcp_token_agents',
+  {
+    tokenId: uuid()
+      .notNull()
+      .references(() => mcpTokens.id, { onDelete: 'cascade' }),
+    agentId: uuid()
+      .notNull()
+      .references(() => agents.id, { onDelete: 'cascade' }),
+  },
+  (table) => [primaryKey({ columns: [table.tokenId, table.agentId] }), index().on(table.agentId)],
 );
 
 export const oauthClients = pgTable('oauth_clients', {
@@ -607,6 +642,8 @@ export const structureActivity = pgTable(
     userId: text().references(() => user.id, { onDelete: 'set null' }),
     viaTokenName: text(),
     viaTokenId: uuid(),
+    /** The agent the token acted as, so a shared token's agents tell their writes apart. */
+    viaAgentId: uuid(),
     txid: writingTxid(),
     feedOrder: feedOrder(),
     createdAt: timestamp({ withTimezone: true }).notNull().default(sql`clock_timestamp()`),
@@ -633,6 +670,8 @@ export const commentActivity = pgTable(
     userId: text().references(() => user.id, { onDelete: 'set null' }),
     viaTokenName: text(),
     viaTokenId: uuid(),
+    /** The agent the token acted as, so a shared token's agents tell their writes apart. */
+    viaAgentId: uuid(),
     txid: writingTxid(),
     feedOrder: feedOrder(),
     createdAt: timestamp({ withTimezone: true }).notNull().default(sql`clock_timestamp()`),

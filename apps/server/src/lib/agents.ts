@@ -1,9 +1,18 @@
-import type { AgentChoice } from '@throw/shared';
+import type { AgentChoice, AgentGrant, AgentScope } from '@throw/shared';
 import { and, asc, eq, inArray, like, sql } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { uuidv7 } from 'uuidv7';
 import type { Db, Transaction } from '../db/client';
-import { agents, commentActivity, comments, mcpTokens, taskActivity, webhooks } from '../db/schema';
+import {
+  agents,
+  commentActivity,
+  comments,
+  mcpTokenAgents,
+  mcpTokens,
+  structureActivity,
+  taskActivity,
+  webhooks,
+} from '../db/schema';
 import { memberWorkspaces } from './workspaces';
 
 /**
@@ -58,6 +67,128 @@ function ownedAgent({ userId, workspaceId }: { userId: string; workspaceId?: str
   );
 }
 
+/** The agents a token or app acts as (THR-237), as creation, approval or `PATCH` ask. */
+export type AgentGrantRequest = {
+  agentScope?: AgentScope;
+  allowedAgentIds?: string[];
+  agent?: AgentChoice | null;
+};
+
+/** A grant checked against its owner's agents, ready to write. */
+export type CheckedGrant = {
+  agentScope: AgentScope;
+  agentId: string | null;
+  allowedAgentIds: string[];
+};
+
+/**
+ * Checks a grant against the owner's agents in the token's workspace, in the transaction that
+ * writes it, and locks each one it names until then. A pinned token's agent and an `all`
+ * token's default may be named, joining or starting that agent; a `selected` token's agents
+ * and default are named by id (the shared schema keeps the default among them). Null when
+ * an agent is not the owner's in that workspace.
+ */
+export async function checkGrant(
+  tx: Transaction,
+  scope: { userId: string; workspaceId: string; tokenName: string },
+  { agentScope = 'pinned', allowedAgentIds = [], agent }: AgentGrantRequest,
+): Promise<CheckedGrant | null> {
+  if (agentScope === 'pinned') {
+    const agentId = await chosenAgent(tx, scope, agent ?? undefined);
+    return agentId ? { agentScope, agentId, allowedAgentIds: [] } : null;
+  }
+  if (agentScope === 'selected') {
+    const found = await tx
+      .select({ id: agents.id })
+      .from(agents)
+      .where(
+        and(
+          inArray(agents.id, allowedAgentIds),
+          eq(agents.userId, scope.userId),
+          eq(agents.workspaceId, scope.workspaceId),
+        ),
+      )
+      .orderBy(agents.id)
+      .for('key share');
+    if (found.length !== allowedAgentIds.length) return null;
+    const agentId = agent && 'id' in agent ? agent.id.toLowerCase() : null;
+    if (agentId !== null && !allowedAgentIds.includes(agentId)) return null;
+    return { agentScope, agentId, allowedAgentIds };
+  }
+  if (!agent) return { agentScope, agentId: null, allowedAgentIds: [] };
+  const agentId = await chosenAgent(tx, scope, agent);
+  return agentId ? { agentScope, agentId, allowedAgentIds: [] } : null;
+}
+
+/** Writes a checked grant to a token that exists, replacing a `selected` one's agents. */
+export async function writeGrant(tx: Transaction, tokenId: string, grant: CheckedGrant) {
+  await tx
+    .update(mcpTokens)
+    .set({ agentScope: grant.agentScope, agentId: grant.agentId })
+    .where(eq(mcpTokens.id, tokenId));
+  await tx.delete(mcpTokenAgents).where(eq(mcpTokenAgents.tokenId, tokenId));
+  if (grant.allowedAgentIds.length)
+    await tx
+      .insert(mcpTokenAgents)
+      .values(grant.allowedAgentIds.map((agentId) => ({ tokenId, agentId })));
+}
+
+/** The grants of some tokens, as the token and app lists return them beside the tokens. */
+export async function agentGrants(
+  queryable: Db | Transaction,
+  tokenIds: readonly string[],
+): Promise<AgentGrant[]> {
+  if (tokenIds.length === 0) return [];
+  const [tokens, allowed] = await Promise.all([
+    queryable
+      .select({ id: mcpTokens.id, agentScope: mcpTokens.agentScope, agentId: mcpTokens.agentId })
+      .from(mcpTokens)
+      .where(inArray(mcpTokens.id, [...tokenIds])),
+    queryable
+      .select({ tokenId: mcpTokenAgents.tokenId, agentId: mcpTokenAgents.agentId })
+      .from(mcpTokenAgents)
+      // Only the token owner's agents in its workspace, as `tokenAgents` reads them.
+      .innerJoin(mcpTokens, eq(mcpTokens.id, mcpTokenAgents.tokenId))
+      .innerJoin(
+        agents,
+        and(
+          eq(agents.id, mcpTokenAgents.agentId),
+          eq(agents.userId, mcpTokens.userId),
+          eq(agents.workspaceId, mcpTokens.workspaceId),
+        ),
+      )
+      .where(inArray(mcpTokenAgents.tokenId, [...tokenIds]))
+      .orderBy(asc(agents.name), asc(agents.id)),
+  ]);
+  const byId = new Map(tokens.map((token) => [token.id, token]));
+  return tokenIds.flatMap((tokenId) => {
+    const token = byId.get(tokenId);
+    if (!token) return [];
+    return [
+      {
+        tokenId,
+        agentScope: token.agentScope,
+        agentId: token.agentId,
+        allowedAgentIds: allowed
+          .filter((row) => row.tokenId === tokenId)
+          .map(({ agentId }) => agentId),
+      },
+    ];
+  });
+}
+
+/**
+ * Deletes an agent in the caller's transaction, with the tokens pinned to it, which cannot act
+ * as anyone else. Shared tokens stay: it leaves their allowlists, and a default of it is
+ * cleared, so their calls then name an agent (THR-237).
+ */
+export async function deleteAgent(tx: Transaction, id: string) {
+  await tx
+    .delete(mcpTokens)
+    .where(and(eq(mcpTokens.agentId, id), eq(mcpTokens.agentScope, 'pinned')));
+  await tx.delete(agents).where(eq(agents.id, id));
+}
+
 /** The address a mention of an agent links to (`mentionLink` in `@throw/shared`). */
 const mentionAddress = (agentId: string) => `throw-mention:agent:${agentId}`;
 
@@ -86,7 +217,16 @@ export async function mergeAgents(
   if (!from || !into || from.workspaceId !== into.workspaceId) return false;
   const { workspaceId } = from;
 
+  // Pinned tokens and shared tokens' defaults move to the target, and shared tokens that may
+  // act as it may act as the target instead (THR-237).
   await tx.update(mcpTokens).set({ agentId: intoId }).where(eq(mcpTokens.agentId, fromId));
+  await tx.execute(sql`
+    INSERT INTO ${mcpTokenAgents} (token_id, agent_id)
+    SELECT ${mcpTokenAgents.tokenId}, ${intoId}::uuid FROM ${mcpTokenAgents}
+    WHERE ${mcpTokenAgents.agentId} = ${fromId}
+    ON CONFLICT DO NOTHING
+  `);
+  await tx.delete(mcpTokenAgents).where(eq(mcpTokenAgents.agentId, fromId));
   await tx
     .update(webhooks)
     .set({ mentionAgentId: intoId })
@@ -95,10 +235,11 @@ export async function mergeAgents(
     .update(comments)
     .set({ viaAgentId: intoId })
     .where(and(eq(comments.workspaceId, workspaceId), eq(comments.viaAgentId, fromId)));
-  await tx
-    .update(taskActivity)
-    .set({ viaAgentId: intoId })
-    .where(and(eq(taskActivity.workspaceId, workspaceId), eq(taskActivity.viaAgentId, fromId)));
+  for (const log of [taskActivity, commentActivity, structureActivity])
+    await tx
+      .update(log)
+      .set({ viaAgentId: intoId })
+      .where(and(eq(log.workspaceId, workspaceId), eq(log.viaAgentId, fromId)));
 
   // Ids are hex and hyphens, so neither the pattern nor the replacement needs escaping.
   const before = mentionAddress(fromId);
@@ -123,7 +264,7 @@ export async function mergeAgents(
       ),
     );
 
-  await tx.delete(agents).where(eq(agents.id, fromId));
+  await deleteAgent(tx, fromId);
   return true;
 }
 

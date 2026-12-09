@@ -35,6 +35,7 @@ export async function recordStructure(
     userId: actor.userId,
     viaTokenName: actor.viaTokenName,
     viaTokenId: actor.tokenId,
+    viaAgentId: actor.viaAgentId,
   });
   // A device's drag reorders are frequent and carry nothing an agent acts on.
   if (kind === 'reordered' && !actor.tokenId) return;

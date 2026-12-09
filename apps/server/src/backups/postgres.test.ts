@@ -4,6 +4,7 @@ import {
   githubConnections,
   githubDeliveries,
   mcpStructureOperations,
+  mcpTokenAgents,
   mcpTokens,
   oauthClients,
   oauthRequests,
@@ -20,6 +21,7 @@ import { CREDENTIAL_TABLES } from './postgres';
 const serverOnly = [
   session,
   mcpTokens,
+  mcpTokenAgents,
   oauthClients,
   oauthRequests,
   oauthTickets,

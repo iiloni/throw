@@ -1,7 +1,7 @@
-import type { AgentAccess } from '@throw/shared';
-import { and, eq, isNull, lt, or, sql } from 'drizzle-orm';
+import type { AgentAccess, AgentScope } from '@throw/shared';
+import { and, asc, eq, isNull, lt, or, sql } from 'drizzle-orm';
 import { db } from '../db/client';
-import { agents, mcpTokens } from '../db/schema';
+import { agents, mcpTokenAgents, mcpTokens } from '../db/schema';
 import type { WriteActor } from './writeActor';
 
 /**
@@ -14,18 +14,47 @@ export type AgentGrant = {
   projectIds: readonly string[] | null;
 };
 
-export type McpActor = Extract<WriteActor, { workspaceId: string }> & AgentGrant;
+/**
+ * Who one MCP call acts as: the token's owner, through the token, as one agent. `sharedToken`
+ * marks a token that several agents share (THR-237), whose own writes are the agent's.
+ */
+export type McpActor = Extract<WriteActor, { workspaceId: string }> &
+  AgentGrant & { sharedToken?: true };
 
-/** What a presented credential is: an actor, a credential whose agent is paused, or nothing. */
-export type McpCredential = McpActor | { paused: string; tokenId: string } | null;
+/**
+ * A token several agents share (THR-237): each call names the agent it acts as, or acts as
+ * the default agent when it has one. Its agents are read again on each call.
+ */
+export type SharedCredential = {
+  tokenId: string;
+  userId: string;
+  workspaceId: string;
+  viaTokenName: string;
+  agentScope: Exclude<AgentScope, 'pinned'>;
+  defaultAgentId: string | null;
+};
 
-/** The columns a verified credential reads, with its agent's. */
+/**
+ * What a presented credential is: an actor, a shared token, a pinned token whose agent is
+ * paused, or nothing.
+ */
+export type McpCredential =
+  | McpActor
+  | SharedCredential
+  | { paused: string; tokenId: string }
+  | null;
+
+export const isShared = (credential: McpActor | SharedCredential): credential is SharedCredential =>
+  'agentScope' in credential;
+
+/** The columns a verified credential reads, with its agent's (left joined: a default's). */
 export const credentialColumns = {
   tokenId: mcpTokens.id,
   userId: mcpTokens.userId,
   workspaceId: mcpTokens.workspaceId,
   viaTokenName: mcpTokens.name,
   viaAgentId: mcpTokens.agentId,
+  agentScope: mcpTokens.agentScope,
   agentName: agents.name,
   paused: agents.paused,
   access: agents.access,
@@ -41,21 +70,22 @@ export const credentialColumns = {
 const USE_RESOLUTION_MS = 60_000;
 
 /**
- * Turns a verified credential's row into an actor, or the name of its paused agent, and notes
- * when it was used, refused or not, so Settings shows a paused agent's client still calling.
- * The note is written at most once a minute, and after the response's work has its own
- * connection, so a busy client costs one small update a minute.
+ * Turns a verified credential's row into an actor, a shared token, or the name of its paused
+ * agent, and notes when it was used, refused or not, so Settings shows a paused agent's client
+ * still calling. The note is written at most once a minute, and after the response's work has
+ * its own connection, so a busy client costs one small update a minute.
  */
 export function credentialOf(row: {
   tokenId: string;
   userId: string;
   workspaceId: string;
   viaTokenName: string;
-  viaAgentId: string;
-  agentName: string;
-  paused: boolean;
-  access: AgentAccess;
-  projectScope: 'all' | 'selected';
+  viaAgentId: string | null;
+  agentScope: AgentScope;
+  agentName: string | null;
+  paused: boolean | null;
+  access: AgentAccess | null;
+  projectScope: 'all' | 'selected' | null;
   scopedProjectIds: string[];
   lastUsedAt: Date | null;
 }): McpCredential {
@@ -74,8 +104,21 @@ export function credentialOf(row: {
       )
       .catch(() => undefined);
   }
-  if (row.paused) return { paused: row.agentName, tokenId: row.tokenId };
   const { tokenId, userId, workspaceId, viaTokenName, viaAgentId, agentName, access } = row;
+  // A shared token's agents are checked on each call, not here: one paused agent does not
+  // refuse the others.
+  if (row.agentScope !== 'pinned')
+    return {
+      tokenId,
+      userId,
+      workspaceId,
+      viaTokenName,
+      agentScope: row.agentScope,
+      defaultAgentId: viaAgentId,
+    };
+  // The check on `mcp_tokens` keeps a pinned token's agent; its join cannot come back empty.
+  if (viaAgentId === null || agentName === null || access === null) return null;
+  if (row.paused) return { paused: agentName, tokenId };
   return {
     tokenId,
     userId,
@@ -85,5 +128,113 @@ export function credentialOf(row: {
     agentName,
     access,
     projectIds: row.projectScope === 'all' ? null : row.scopedProjectIds,
+  };
+}
+
+/** One agent a shared token may act as, as `list_agents` and `initialize` describe it. */
+export type TokenAgent = {
+  id: string;
+  name: string;
+  subtitle: string | null;
+  instructions: string | null;
+  paused: boolean;
+  access: AgentAccess;
+  projectScope: 'all' | 'selected';
+  projectIds: string[] | null;
+};
+
+/**
+ * The agents a shared token may act as, read fresh for each call: its owner's in its
+ * workspace, all of them or its allowlist's. Never another person's or workspace's, whatever
+ * the allowlist says.
+ */
+export async function tokenAgents(credential: SharedCredential): Promise<TokenAgent[]> {
+  const rows = await db
+    .select({
+      id: agents.id,
+      name: agents.name,
+      subtitle: agents.subtitle,
+      instructions: agents.instructions,
+      paused: agents.paused,
+      access: agents.access,
+      projectScope: agents.projectScope,
+      scopedProjectIds: credentialColumns.scopedProjectIds,
+    })
+    .from(agents)
+    .where(
+      and(
+        eq(agents.userId, credential.userId),
+        eq(agents.workspaceId, credential.workspaceId),
+        credential.agentScope === 'all'
+          ? undefined
+          : sql`EXISTS (
+              SELECT 1 FROM ${mcpTokenAgents}
+              WHERE ${mcpTokenAgents.tokenId} = ${credential.tokenId}
+                AND ${mcpTokenAgents.agentId} = ${agents.id}
+            )`,
+      ),
+    )
+    .orderBy(asc(agents.name), asc(agents.id));
+  return rows.map(({ scopedProjectIds, ...agent }) => ({
+    ...agent,
+    projectIds: agent.projectScope === 'all' ? null : scopedProjectIds,
+  }));
+}
+
+/** The default agent of a shared token, if it still is one of its agents. */
+export const defaultAgent = (credential: SharedCredential, roster: readonly TokenAgent[]) =>
+  roster.find(({ id }) => id === credential.defaultAgentId) ?? null;
+
+const quoted = (roster: readonly TokenAgent[]) =>
+  roster.length ? roster.map(({ name }) => `“${name}”`).join(', ') : 'none';
+
+/**
+ * The actor one call of a shared token acts as: the agent `asAgent` names among the token's,
+ * by id or by name in any case (an exact name wins over one that differs only in case), or
+ * its default. Otherwise a refusal that says how to call again.
+ */
+export function actAs(
+  credential: SharedCredential,
+  roster: readonly TokenAgent[],
+  asAgent: string | undefined,
+): McpActor | { refusal: string } {
+  const listed = `This connection can act as: ${quoted(roster)}. list_agents describes them.`;
+  let agent: TokenAgent | null;
+  if (asAgent === undefined) {
+    agent = defaultAgent(credential, roster);
+    if (!agent)
+      return {
+        refusal: `This connection is shared by several agents and has no default, so pass asAgent with the name or id of the agent this call acts as. ${listed}`,
+      };
+  } else {
+    const wanted = asAgent.trim();
+    const folded = wanted.toLowerCase();
+    const byName = roster.filter(({ name }) => name.toLowerCase() === folded);
+    agent =
+      roster.find(({ id }) => id === folded) ??
+      byName.find(({ name }) => name === wanted) ??
+      (byName.length === 1 ? byName[0]! : null);
+    if (!agent)
+      return {
+        refusal:
+          byName.length > 1
+            ? `Several of this connection’s agents are named “${wanted}” apart from case. Pass the id of the one this call acts as, from list_agents.`
+            : `This connection cannot act as “${wanted}”. ${listed}`,
+      };
+  }
+  if (agent.paused)
+    return {
+      refusal: `The agent “${agent.name}” is paused, so this connection cannot act as it until it is resumed in Throw’s Settings, under the workspace’s Agents. Only the people who use Throw can resume it. ${listed}`,
+    };
+  return {
+    tokenId: credential.tokenId,
+    userId: credential.userId,
+    workspaceId: credential.workspaceId,
+    viaTokenName: credential.viaTokenName,
+    viaAgentId: agent.id,
+    agentName: agent.name,
+    access: agent.access,
+    projectIds: agent.projectIds,
+    sharedToken: true,
   };
 }

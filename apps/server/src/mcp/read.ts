@@ -122,7 +122,8 @@ async function reactionsOn(actor: McpActor, commentIds: string[]) {
   return byComment;
 }
 
-const workspacesFor = (actor: McpActor) => memberWorkspaces(db, actor.userId, actor.workspaceId);
+const workspacesFor = (actor: { userId: string; workspaceId: string }) =>
+  memberWorkspaces(db, actor.userId, actor.workspaceId);
 
 function uuidPage<T extends { id: string }>(rows: T[], { limit }: McpPageInput) {
   const items = rows.slice(0, limit);
@@ -135,7 +136,10 @@ function timelinePage<T extends { id: string; createdAt: string }>(rows: T[], li
   return { items, nextCursor: cursor ? { id: cursor.id, createdAt: cursor.createdAt } : null };
 }
 
-export async function listWorkspaces(actor: McpActor): Promise<McpOutput<'list_workspaces'>> {
+export async function listWorkspaces(actor: {
+  userId: string;
+  workspaceId: string;
+}): Promise<McpOutput<'list_workspaces'>> {
   const items = await db
     .select({
       id: workspaces.id,
@@ -170,6 +174,20 @@ export async function scopeProjects(actor: McpActor) {
     })
     .from(projects)
     .where(and(inArray(projects.workspaceId, workspacesFor(actor)), inScope(actor, projects.id)))
+    .orderBy(asc(projects.key));
+}
+
+/** Every project of a shared token's workspace (THR-237), to name its agents' projects. */
+export function workspaceProjects(credential: { userId: string; workspaceId: string }) {
+  return db
+    .select({
+      id: projects.id,
+      key: projects.key,
+      name: projects.name,
+      trashed: sql<boolean>`${projects.deletedAt} IS NOT NULL`,
+    })
+    .from(projects)
+    .where(inArray(projects.workspaceId, workspacesFor(credential)))
     .orderBy(asc(projects.key));
 }
 

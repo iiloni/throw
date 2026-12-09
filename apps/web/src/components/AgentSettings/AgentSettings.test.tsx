@@ -76,6 +76,7 @@ const agent = (id: string, name: string, extra: Partial<Agent> = {}): Agent => (
   projectIds: null,
   createdAt: '2026-12-01T12:00:00.000Z',
   connections: [],
+  sharedConnections: [],
   ...extra,
 });
 const reviewer = agent('a1', 'Reviewer', {

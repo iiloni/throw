@@ -88,6 +88,7 @@ export function createComment(
         userId,
         viaTokenName,
         viaTokenId: tokenId,
+        viaAgentId,
         txid: inserted.txid,
         createdAt: inserted.createdAt,
       });
@@ -219,6 +220,7 @@ async function recordCommentEdit(
     userId: actor.userId,
     viaTokenName: actor.viaTokenName,
     viaTokenId: actor.tokenId,
+    viaAgentId: actor.viaAgentId,
   });
 }
 

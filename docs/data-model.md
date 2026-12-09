@@ -511,7 +511,7 @@ A mention names a workspace participant in a comment by who they are, not by spe
 Who a person connects to a workspace through MCP (`agents`, THR-201): an owner, a workspace
 and a name, unique for that owner in that workspace, apart from the tokens it connects with (a
 token's name is for its machine, an agent's for the role mentions show). Each MCP token, static
-or OAuth, acts as one (`mcp_tokens.agent_id`).
+or OAuth, acts as one (`mcp_tokens.agent_id`), or, shared (THR-237), as one of several per call.
 
 | Field | Notes |
 | --- | --- |
@@ -552,6 +552,19 @@ or OAuth, acts as one (`mcp_tokens.agent_id`).
   the trash stays listed for when it is restored. Only Settings → Agents changes access
   (`PATCH /api/agents/:id` with `access` and `projectIds`, projects of the agent's workspace
   only, behind the `agentAccess` capability); no MCP tool does.
+- **Shared tokens** (THR-237, ADR 0014). A token or app's `agent_scope` is `pinned` (the
+  default: `agent_id` is its agent), `selected` (it may act as the agents in
+  `mcp_token_agents`, token and agent, both cascading) or `all` (any of its owner's agents in its
+  workspace, now and later). A shared token's `agent_id` is its default agent, or null when
+  every MCP call names its agent with `asAgent`; a check requires it for `pinned`, and a
+  `selected` token's default is one of its agents. Each call acts as the agent it resolves to,
+  with that agent's pause, access, projects and attribution, and `list_agents` lists them.
+  Deleting an agent deletes the tokens pinned to it and leaves shared ones without it (its
+  allowlist rows go and a default of it is set null); a merge repoints pinned tokens,
+  defaults and allowlists. Settings → Agents lists shared tokens under each agent as
+  `sharedConnections`. `comment_activity` and `structure_activity` record `via_agent_id` as
+  `task_activity` does, so a shared token's agents tell their writes apart in `list_changes`.
+  Reactions stay the token's.
 - Revoking a token leaves its agent, which stays mentionable by id. Deleting an agent forgets
   it: what it wrote keeps `viaTokenName` and reads as from that token, and its mentions keep
   the name they were written with; merging is how its work moves to another agent. Agents are

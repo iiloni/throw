@@ -6,7 +6,7 @@ import { uuidv7 } from 'uuidv7';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { updateProject } from '../lib/projectWrites';
 import { mcpEndpoint } from './http';
-import { composeInstructions } from './instructions';
+import { composeInstructions, composeSharedInstructions } from './instructions';
 import { connectionAgent, listProjects, listWorkspaces, scopeProjects } from './read';
 import { throwMcpServer } from './server';
 
@@ -239,4 +239,60 @@ test('no tool takes instructions, and update_project refuses them', async () => 
   expect(result.isError).toBe(true);
   expect(updateProject).not.toHaveBeenCalled();
   await client.close();
+});
+
+test('tells a shared token’s client to name its agent, with a short roster', () => {
+  const projects = [
+    { id: 'site', key: 'SITE', name: 'Site', trashed: false },
+    { id: 'old', key: 'OLD', name: 'Old', trashed: true },
+  ];
+  const roster = [
+    {
+      id: 'lead',
+      name: 'Lead',
+      subtitle: 'Plans the work',
+      paused: false,
+      access: 'full' as const,
+      projectIds: null,
+    },
+    {
+      id: 'critic',
+      name: 'Critic',
+      subtitle: null,
+      paused: true,
+      access: 'read_comment' as const,
+      projectIds: ['site', 'old', 'purged'],
+    },
+    {
+      id: 'idle',
+      name: 'Idle',
+      subtitle: null,
+      paused: false,
+      access: 'contributor' as const,
+      projectIds: [],
+    },
+  ];
+  const composed = composeSharedInstructions(workspace, roster, 'lead', projects);
+  expect(composed.startsWith(composeInstructions(workspace))).toBe(true);
+  expect(composed).toContain(
+    'pass asAgent with the agent’s name or id on every call, or leave it out to act as “Lead”, the default.',
+  );
+  expect(composed).toContain('Call list_agents to read each agent’s role instructions');
+  expect(
+    composed.endsWith(
+      [
+        'Agents this connection can act as:',
+        '- “Lead” (Plans the work): Full access, in every project. The default.',
+        '- “Critic”: Read & comment access, in only SITE (Site), OLD (Old, in the trash). Paused, so calls as it are refused until it is resumed.',
+        '- “Idle”: Contributor access, in no projects.',
+      ].join('\n'),
+    ),
+  ).toBe(true);
+  // No default: every call names one. No agents: its tools are refused until it has one.
+  const bare = composeSharedInstructions(undefined, roster, null, projects);
+  expect(bare).toContain('name or id on every call. Comments');
+  expect(bare).not.toContain('The default.');
+  expect(composeSharedInstructions(undefined, [], null, [])).toContain(
+    'This connection cannot act as any agent now',
+  );
 });

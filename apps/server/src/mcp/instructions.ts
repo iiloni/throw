@@ -1,6 +1,12 @@
 import { AGENT_ACCESS_LABELS, type AgentAccess } from '@throw/shared';
-import type { McpActor } from '../lib/mcpTokens';
-import { connectionAgent, listWorkspaces, scopeProjects } from './read';
+import {
+  isShared,
+  type McpActor,
+  type SharedCredential,
+  type TokenAgent,
+  tokenAgents,
+} from '../lib/mcpCredential';
+import { connectionAgent, listWorkspaces, scopeProjects, workspaceProjects } from './read';
 
 const ORIENTATION = `Throw is a task board. This connection reaches one workspace of it, which holds projects. Each project has its own statuses (in the categories backlog, active, done and cancelled), tags and tasks, with keys such as THR-12. Start with list_projects, then list_statuses and list_tags for the project you work in, and find work with list_tasks. Read a task with get_task before changing it, since writes take the before values you read. Workspace and project workflow instructions are written by the people who use Throw and can only be edited in its settings. A project’s instructions come with list_projects. Read them before working in that project. They add to the workspace’s.`;
 
@@ -61,11 +67,69 @@ export function composeInstructions(workspace?: Workspace, agent?: Agent | null,
   return layers.join('\n\n');
 }
 
-export async function initializeInstructions(actor: McpActor) {
+type Project = { id: string; key: string; name: string; trashed?: boolean };
+type RosterAgent = Pick<
+  TokenAgent,
+  'id' | 'name' | 'subtitle' | 'paused' | 'access' | 'projectIds'
+>;
+
+/** One line of a shared token's roster: who, what it may do, and where. */
+function rosterLine(agent: RosterAgent, isDefault: boolean, projects: readonly Project[]) {
+  const role = agent.subtitle ? ` (${agent.subtitle})` : '';
+  const named =
+    agent.projectIds === null ? null : projects.filter(({ id }) => agent.projectIds!.includes(id));
+  const where =
+    named === null
+      ? 'every project'
+      : named.length === 0
+        ? 'no projects'
+        : `only ${named
+            .map(({ key, name, trashed }) => `${key} (${name}${trashed ? ', in the trash' : ''})`)
+            .join(', ')}`;
+  const marks = [
+    isDefault ? ' The default.' : '',
+    agent.paused ? ' Paused, so calls as it are refused until it is resumed.' : '',
+  ].join('');
+  return `- “${agent.name}”${role}: ${AGENT_ACCESS_LABELS[agent.access]} access, in ${where}.${marks}`;
+}
+
+/**
+ * What a shared token's client is told on connecting (THR-237): how Throw works and how this
+ * workspace's people work, as for any token, then that each call acts as one of its agents,
+ * with a short roster. Each agent's role instructions come with list_agents.
+ */
+export function composeSharedInstructions(
+  workspace: Workspace | undefined,
+  roster: readonly RosterAgent[],
+  defaultAgentId: string | null,
+  projects: readonly Project[],
+) {
+  const base = composeInstructions(workspace);
+  const fallback = roster.find(({ id }) => id === defaultAgentId);
+  const how = `This connection is shared by several agents, and each tool call acts as one of them: pass asAgent with the agent’s name or id on every call${
+    fallback ? `, or leave it out to act as “${fallback.name}”, the default` : ''
+  }. Comments, history and @mentions follow the agent a call acts as: get_task and list_changes mark comments that mention it with mentionsYou, list_changes({ since, mentionedOnly: true }) reads only those, and list_changes leaves out its own writes unless includeOwn is true. Each agent’s access and projects apply to the calls that act as it. Call list_agents to read each agent’s role instructions, written by the people who use Throw and edited only in its settings; they add to the workspace’s, so follow them while acting as that agent. Only the people who use Throw can change which agents this connection acts as, in Throw’s settings.`;
+  const list = roster.length
+    ? `Agents this connection can act as:\n${roster
+        .map((agent) => rosterLine(agent, agent.id === fallback?.id, projects))
+        .join('\n')}`
+    : 'This connection cannot act as any agent now, so its tools are refused until its people give it one in Throw’s settings.';
+  return [base, how, list].join('\n\n');
+}
+
+export async function initializeInstructions(connection: McpActor | SharedCredential) {
+  if (isShared(connection)) {
+    const [{ items }, roster, projects] = await Promise.all([
+      listWorkspaces(connection),
+      tokenAgents(connection),
+      workspaceProjects(connection),
+    ]);
+    return composeSharedInstructions(items[0], roster, connection.defaultAgentId, projects);
+  }
   const [{ items }, agent, projects] = await Promise.all([
-    listWorkspaces(actor),
-    connectionAgent(actor),
-    scopeProjects(actor),
+    listWorkspaces(connection),
+    connectionAgent(connection),
+    scopeProjects(connection),
   ]);
-  return composeInstructions(items[0], agent, { access: actor.access, projects });
+  return composeInstructions(items[0], agent, { access: connection.access, projects });
 }

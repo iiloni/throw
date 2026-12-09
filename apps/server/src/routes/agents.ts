@@ -7,14 +7,14 @@ import {
   mergeAgentSchema,
   updateAgentSchema,
 } from '@throw/shared';
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, inArray, ne, or } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { uuidv7 } from 'uuidv7';
 import { z } from 'zod';
 import type { AppEnv } from '../context';
 import { type Db, db, type Transaction } from '../db/client';
-import { agentProjectScopes, agents, mcpTokens, projects } from '../db/schema';
-import { mergeAgents } from '../lib/agents';
+import { agentProjectScopes, agents, mcpTokenAgents, mcpTokens, projects } from '../db/schema';
+import { deleteAgent, mergeAgents } from '../lib/agents';
 import { isPgError, PG_UNIQUE_VIOLATION } from '../lib/pgError';
 import { requireUser } from '../lib/requireUser';
 import { memberWorkspaces } from '../lib/workspaces';
@@ -54,9 +54,38 @@ async function setProjects(
   return true;
 }
 
+const connectionColumns = {
+  id: mcpTokens.id,
+  agentId: mcpTokens.agentId,
+  agentScope: mcpTokens.agentScope,
+  workspaceId: mcpTokens.workspaceId,
+  name: mcpTokens.name,
+  clientId: mcpTokens.clientId,
+  clientName: mcpTokens.clientName,
+  createdAt: mcpTokens.createdAt,
+  lastUsedAt: mcpTokens.lastUsedAt,
+};
+
+const connectionOf = (token: {
+  id: string;
+  name: string;
+  clientId: string | null;
+  clientName: string | null;
+  createdAt: Date;
+  lastUsedAt: Date | null;
+}) => ({
+  id: token.id,
+  kind: token.clientId === null ? ('token' as const) : ('app' as const),
+  name: token.name,
+  clientName: token.clientName,
+  createdAt: token.createdAt.toISOString(),
+  lastUsedAt: token.lastUsedAt?.toISOString() ?? null,
+});
+
 /**
- * The person's agents in a workspace they belong to, with the tokens and apps each connects
- * with in the order they were made, so rows stay put as they are used. `ids` narrows them.
+ * The person's agents in a workspace they belong to, with the tokens and apps pinned to each
+ * and the shared ones that may act as it (THR-237), in the order they were made, so rows stay
+ * put as they are used. `ids` narrows them.
  */
 async function loadAgents(
   queryable: Db | Transaction,
@@ -75,24 +104,40 @@ async function loadAgents(
     )
     .orderBy(asc(agents.name), asc(agents.id));
   if (rows.length === 0) return [];
+  const agentIds = rows.map(({ id }) => id);
   const tokens = await queryable
-    .select({
-      id: mcpTokens.id,
-      agentId: mcpTokens.agentId,
-      name: mcpTokens.name,
-      clientId: mcpTokens.clientId,
-      clientName: mcpTokens.clientName,
-      createdAt: mcpTokens.createdAt,
-      lastUsedAt: mcpTokens.lastUsedAt,
-    })
+    .select(connectionColumns)
     .from(mcpTokens)
     .where(
-      inArray(
-        mcpTokens.agentId,
-        rows.map(({ id }) => id),
+      and(
+        eq(mcpTokens.userId, userId),
+        or(
+          inArray(mcpTokens.agentId, agentIds),
+          and(
+            ne(mcpTokens.agentScope, 'pinned'),
+            inArray(mcpTokens.workspaceId, [...new Set(rows.map((row) => row.workspaceId))]),
+          ),
+        ),
       ),
     )
     .orderBy(asc(mcpTokens.createdAt), asc(mcpTokens.id));
+  const selected = tokens.filter(({ agentScope }) => agentScope === 'selected');
+  const allowed = selected.length
+    ? await queryable
+        .select({ tokenId: mcpTokenAgents.tokenId, agentId: mcpTokenAgents.agentId })
+        .from(mcpTokenAgents)
+        .where(
+          inArray(
+            mcpTokenAgents.tokenId,
+            selected.map(({ id }) => id),
+          ),
+        )
+    : [];
+  /** Whether a shared token may act as the agent. */
+  const reaches = (token: (typeof tokens)[number], agent: (typeof rows)[number]) =>
+    token.workspaceId === agent.workspaceId &&
+    (token.agentScope === 'all' ||
+      allowed.some((row) => row.tokenId === token.id && row.agentId === agent.id));
   const scopes = await queryable
     .select({ agentId: agentProjectScopes.agentId, projectId: agentProjectScopes.projectId })
     .from(agentProjectScopes)
@@ -120,14 +165,14 @@ async function loadAgents(
           : scopes.filter((scope) => scope.agentId === agent.id).map(({ projectId }) => projectId),
       createdAt: agent.createdAt.toISOString(),
       connections: tokens
-        .filter((token) => token.agentId === agent.id)
+        .filter((token) => token.agentScope === 'pinned' && token.agentId === agent.id)
+        .map(connectionOf),
+      sharedConnections: tokens
+        .filter((token) => token.agentScope !== 'pinned' && reaches(token, agent))
         .map((token) => ({
-          id: token.id,
-          kind: token.clientId === null ? 'token' : 'app',
-          name: token.name,
-          clientName: token.clientName,
-          createdAt: token.createdAt.toISOString(),
-          lastUsedAt: token.lastUsedAt?.toISOString() ?? null,
+          ...connectionOf(token),
+          agentScope: token.agentScope,
+          isDefault: token.agentId === agent.id,
         })),
     }),
   );
@@ -211,8 +256,8 @@ export const agentRoutes = new Hono<AppEnv>()
       throw error;
     }
   })
-  // Only an agent with nothing connected goes; one with tokens is merged or has them moved.
-  // Mentions of it keep the name they were written with.
+  // Only an agent with nothing pinned to it goes; one with tokens is merged or has them moved.
+  // Shared tokens stay without it (THR-237). Mentions of it keep the name they were written with.
   .delete('/:id', idParam, async (c) => {
     const userId = c.get('user')!.id;
     const { id } = c.req.valid('param');
@@ -221,10 +266,10 @@ export const agentRoutes = new Hono<AppEnv>()
       const [token] = await tx
         .select({ id: mcpTokens.id })
         .from(mcpTokens)
-        .where(eq(mcpTokens.agentId, id))
+        .where(and(eq(mcpTokens.agentId, id), eq(mcpTokens.agentScope, 'pinned')))
         .limit(1);
       if (token) return 'connected' as const;
-      await tx.delete(agents).where(eq(agents.id, id));
+      await deleteAgent(tx, id);
       return 'deleted' as const;
     });
     if (result === 'connected')
@@ -250,7 +295,8 @@ export const agentRoutes = new Hono<AppEnv>()
       ? c.json(agentSchema.parse(merged))
       : c.json({ error: 'Both agents must be yours, in the same workspace' }, 404);
   })
-  // Moves one token or app to this agent. What it wrote before stays with the agent it was.
+  // Moves one token or app pinned to an agent to this one. What it wrote before stays with the
+  // agent it was. A shared one's agents change with the token (THR-237), not here.
   .put(
     '/:id/connections/:tokenId',
     zValidator('param', z.object({ id: z.uuid(), tokenId: z.uuid() })),
@@ -268,11 +314,29 @@ export const agentRoutes = new Hono<AppEnv>()
               eq(mcpTokens.id, tokenId),
               eq(mcpTokens.userId, userId),
               eq(mcpTokens.workspaceId, agent.workspaceId),
+              // The update's own guard, so a token made shared meanwhile is not repinned.
+              eq(mcpTokens.agentScope, 'pinned'),
             ),
           )
           .returning({ id: mcpTokens.id });
-        return token ? loadAgents(tx, userId, { workspaceId: agent.workspaceId }) : null;
+        if (token) return loadAgents(tx, userId, { workspaceId: agent.workspaceId });
+        const [shared] = await tx
+          .select({ id: mcpTokens.id })
+          .from(mcpTokens)
+          .where(
+            and(
+              eq(mcpTokens.id, tokenId),
+              eq(mcpTokens.userId, userId),
+              eq(mcpTokens.workspaceId, agent.workspaceId),
+            ),
+          );
+        return shared ? ('shared' as const) : null;
       });
+      if (moved === 'shared')
+        return c.json(
+          { error: 'This connection is shared by several agents. Change its agents instead' },
+          409,
+        );
       return moved
         ? c.json(agentsResponseSchema.parse({ agents: moved }))
         : c.json({ error: 'Agent or connection not found' }, 404);

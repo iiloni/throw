@@ -13,17 +13,12 @@ import { z } from 'zod';
 import type { AppEnv } from '../context';
 import { db } from '../db/client';
 import { mcpTokens, workspaces } from '../db/schema';
-import { agentOptions, chosenAgent } from '../lib/agents';
-import { newMcpCredential } from '../lib/mcpTokens';
+import { agentGrants, agentOptions, checkGrant, writeGrant } from '../lib/agents';
+import { tokenMetadata as metadata, newMcpCredential, updateToken } from '../lib/mcpTokens';
 import { requireUser } from '../lib/requireUser';
 import { memberWorkspaces } from '../lib/workspaces';
 
-const metadata = {
-  id: mcpTokens.id,
-  name: mcpTokens.name,
-  workspaceId: mcpTokens.workspaceId,
-  createdAt: mcpTokens.createdAt,
-};
+const noAgent = { error: 'Agent not found in that workspace' };
 
 export const mcpTokenRoutes = new Hono<AppEnv>()
   .use(async (c, next) => {
@@ -52,12 +47,16 @@ export const mcpTokenRoutes = new Hono<AppEnv>()
         workspaces: accessibleWorkspaces,
         canRename: true,
         agents,
+        agentGrants: await agentGrants(
+          db,
+          tokens.map(({ id }) => id),
+        ),
       }),
     );
   })
   .post('/', zValidator('json', createMcpTokenSchema), async (c) => {
     const userId = c.get('user')!.id;
-    const { workspaceId, name, agent } = c.req.valid('json');
+    const { workspaceId, name, ...grant } = c.req.valid('json');
     const result = await db.transaction(async (tx) => {
       const [workspace] = await tx
         .select({ id: workspaces.id })
@@ -67,46 +66,48 @@ export const mcpTokenRoutes = new Hono<AppEnv>()
         )
         .for('key share');
       if (!workspace) return 'no-workspace' as const;
-      const agentId = await chosenAgent(tx, { userId, workspaceId, tokenName: name }, agent);
-      if (!agentId) return 'no-agent' as const;
+      const checked = await checkGrant(tx, { userId, workspaceId, tokenName: name }, grant);
+      if (!checked) return 'no-agent' as const;
       const { token, digest } = newMcpCredential();
       const [row] = await tx
         .insert(mcpTokens)
-        .values({ id: uuidv7(), userId, workspaceId, agentId, name, digest })
+        .values({
+          id: uuidv7(),
+          userId,
+          workspaceId,
+          name,
+          digest,
+          agentScope: checked.agentScope,
+          agentId: checked.agentId,
+        })
         .returning(metadata);
+      await writeGrant(tx, row!.id, checked);
       return {
         token,
         metadata: { ...row!, createdAt: row!.createdAt.toISOString() },
         agents: await agentOptions(tx, userId),
+        agentGrant: (await agentGrants(tx, [row!.id]))[0],
       };
     });
     if (result === 'no-workspace') return c.json({ error: 'Workspace not found' }, 404);
-    if (result === 'no-agent') return c.json({ error: 'Agent not found in that workspace' }, 422);
+    if (result === 'no-agent') return c.json(noAgent, 422);
     return c.json(createMcpTokenResponseSchema.parse(result), 201);
   })
   // A client reads the token's name on each request (`verifyMcpToken`), so its next write is
   // attributed to the new name; history already written keeps the name it was made under.
-  // The token stays with its agent, whose name is its own (THR-201).
+  // A rename leaves its agents as they are (THR-201). A change of agents (THR-237) applies from
+  // the token's next call, for a static token or an app.
   .patch(
     '/:id',
     zValidator('param', z.object({ id: z.uuid() })),
     zValidator('json', updateMcpTokenSchema),
     async (c) => {
       const { id } = c.req.valid('param');
-      const { name } = c.req.valid('json');
-      const [row] = await db
-        .update(mcpTokens)
-        .set({ name })
-        .where(
-          and(
-            isNull(mcpTokens.clientId),
-            eq(mcpTokens.id, id),
-            eq(mcpTokens.userId, c.get('user')!.id),
-          ),
-        )
-        .returning(metadata);
-      return row
-        ? c.json(mcpTokenSchema.parse({ ...row, createdAt: row.createdAt.toISOString() }))
+      const { name, ...grant } = c.req.valid('json');
+      const result = await updateToken(c.get('user')!.id, id, { kind: 'token', name, grant });
+      if (result === 'no-agent') return c.json(noAgent, 422);
+      return result
+        ? c.json(mcpTokenSchema.parse({ ...result, createdAt: result.createdAt.toISOString() }))
         : c.json({ error: 'Token not found' }, 404);
     },
   )
