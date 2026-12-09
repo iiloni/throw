@@ -249,7 +249,8 @@ describe.skipIf(!testPostgres)('GitHub backfill against Postgres', { timeout: 30
     await ok(await request(managed(), 'PATCH', { enabled: true }), 200);
     expect(await canBackfill()).toBe(true);
     expect(await backfill()).toEqual(nothing);
-    await sql`UPDATE github_connections SET encrypted_token = 'v1.x.y' WHERE project_id = ${projectId}`;
+    await sql`UPDATE github_connections SET encrypted_token = 'v1.x.y' WHERE id IN (
+      SELECT connection_id FROM project_github_connections WHERE project_id = ${projectId})`;
     expect((await post()).status).toBe(422);
     await sql`UPDATE projects SET deleted_at = now() WHERE id = ${projectId}`;
     expect((await post()).status).toBe(404);

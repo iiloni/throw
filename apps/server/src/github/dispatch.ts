@@ -3,7 +3,10 @@ import { handleItem, handlePush } from './linkEvents';
 import { handleSignal } from './linkSignals';
 import { handleRelease } from './releaseEvents';
 
-/** A verified delivery for a connection's repository, as handlers receive it. */
+/**
+ * A verified delivery for a connection's repository, as handlers receive it: once for each
+ * project that follows the repository.
+ */
 export type GithubEvent = {
   connection: { id: string; workspaceId: string; projectId: string; repository: string };
   /** `X-GitHub-Event`, such as `pull_request`. */
@@ -45,12 +48,33 @@ export const githubHandlers: GithubHandlers = {
   ping: async () => ({ status: 'ok' }),
 };
 
+/** A verified delivery and the active projects that follow its repository. */
+export type GithubDelivery = Omit<GithubEvent, 'connection'> & {
+  connection: Omit<GithubEvent['connection'], 'projectId'> & { projectIds: readonly string[] };
+};
+
+/**
+ * Hands the delivery to its event's handler once for each project, in project id order, so
+ * deliveries and the writes they make in several projects take their locks in one order. It
+ * is `ok` when any project used it; otherwise ignored, with each distinct reason.
+ */
 export async function dispatchGithubEvent(
   tx: Transaction,
-  event: GithubEvent,
+  { connection: { projectIds, ...connection }, ...delivery }: GithubDelivery,
   handlers: GithubHandlers = githubHandlers,
 ): Promise<GithubHandled> {
-  const handler = Object.hasOwn(handlers, event.event) ? handlers[event.event] : undefined;
-  if (!handler) return { status: 'ignored', reason: `Throw does not use ${event.event} events` };
-  return handler(tx, event);
+  const handler = Object.hasOwn(handlers, delivery.event) ? handlers[delivery.event] : undefined;
+  if (!handler) return { status: 'ignored', reason: `Throw does not use ${delivery.event} events` };
+  const reasons = new Set<string>();
+  let used = false;
+  for (const projectId of [...new Set(projectIds)].sort()) {
+    const handled = await handler(tx, { ...delivery, connection: { ...connection, projectId } });
+    if (handled.status === 'ok') used = true;
+    else reasons.add(handled.reason);
+  }
+  if (used) return { status: 'ok' };
+  return {
+    status: 'ignored',
+    reason: [...reasons].join(' ') || 'No project follows this repository.',
+  };
 }

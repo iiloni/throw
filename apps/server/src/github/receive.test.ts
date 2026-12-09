@@ -30,7 +30,10 @@ function memoryStore(connection: ReceiverConnection) {
       if (claimed.has(delivery.id)) return 'duplicate';
       claimed.add(delivery.id);
       try {
-        const handled = await handle({} as Transaction);
+        const handled = await handle(
+          {} as Transaction,
+          connection.projects.filter((project) => !project.trashed).map((project) => project.id),
+        );
         last.push({
           at,
           id: delivery.id,
@@ -54,12 +57,12 @@ function memoryStore(connection: ReceiverConnection) {
 const baseConnection: ReceiverConnection = {
   id: '019a0000-0000-7000-8000-000000000001',
   workspaceId: '019a0000-0000-7000-8000-000000000002',
-  projectId: '019a0000-0000-7000-8000-000000000003',
   repository: 'iiloni/throw',
   enabled: true,
   encryptedWebhookSecret: encryptSecret(secret, key),
-  projectTrashed: false,
+  projects: [{ id: '019a0000-0000-7000-8000-000000000003', trashed: false }],
 };
+const projectId = baseConnection.projects[0]!.id;
 
 const sign = (body: string, using = secret) =>
   `sha256=${createHmac('sha256', using).update(body).digest('hex')}`;
@@ -157,7 +160,7 @@ describe('githubReceiver', () => {
       event: 'pull_request',
       deliveryId: 'd-1',
       payload: { action: 'opened' },
-      connection: { id: baseConnection.id, projectId: baseConnection.projectId },
+      connection: { id: baseConnection.id, projectId },
     });
     expect((await deliver(body, { event: 'pull_request', delivery: 'd-2' })).status).toBe(200);
     expect(handled).toHaveBeenCalledTimes(2);
@@ -238,10 +241,48 @@ describe('githubReceiver', () => {
     expect(last.at(-1)).toMatchObject({ status: 'ignored', event: 'fork' });
   });
 
-  it('records but does not handle or claim deliveries while off or trashed', async () => {
+  it('hands one delivery to each active project that follows the repository', async () => {
+    const other = '019a0000-0000-7000-8000-000000000000';
+    const trashed = '019a0000-0000-7000-8000-000000000009';
+    const { deliver, claimed } = setup(
+      {
+        projects: [
+          { id: projectId, trashed: false },
+          { id: other, trashed: false },
+          { id: trashed, trashed: true },
+        ],
+      },
+      { ping: handled },
+    );
+    expect((await deliver(ping, { delivery: 'fan-1' })).status).toBe(200);
+    expect(claimed.size).toBe(1);
+    // In project id order, the trashed project left out.
+    expect(handled.mock.calls.map(([, event]) => event.connection.projectId)).toEqual([
+      other,
+      projectId,
+    ]);
+    handled.mockResolvedValueOnce({ status: 'ignored', reason: 'Nothing here.' });
+    expect((await deliver(ping, { delivery: 'fan-2' })).status).toBe(200);
+    handled.mockResolvedValue({ status: 'ignored', reason: 'Nothing here.' });
+    const quiet = await deliver(ping, { delivery: 'fan-3' });
+    expect(quiet.status).toBe(202);
+    expect(await quiet.json()).toEqual({ ok: true, status: 'ignored', reason: 'Nothing here.' });
+  });
+
+  it('records but does not handle or claim deliveries while off or no project follows', async () => {
     for (const [connection, reason] of [
       [{ enabled: false }, 'The connection is off.'],
-      [{ projectTrashed: true }, 'The project is in the trash.'],
+      [{ projects: [{ id: projectId, trashed: true }] }, 'The project is in the trash.'],
+      [
+        {
+          projects: [
+            { id: projectId, trashed: true },
+            { id: '019a0000-0000-7000-8000-000000000009', trashed: true },
+          ],
+        },
+        'Every project that follows this repository is in the trash.',
+      ],
+      [{ projects: [] }, 'No project follows this repository.'],
     ] as const) {
       const { deliver, claimed, last } = setup(connection, { ping: handled });
       const response = await deliver(ping);

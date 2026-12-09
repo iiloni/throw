@@ -16,12 +16,26 @@ import { verifyGithubSignature, WEBHOOK_TOKEN } from './secrets';
 export type ReceiverConnection = {
   id: string;
   workspaceId: string;
-  projectId: string;
   repository: string;
   enabled: boolean;
   encryptedWebhookSecret: string;
-  projectTrashed: boolean;
+  /** The projects that follow the repository. */
+  projects: readonly { id: string; trashed: boolean }[];
 };
+
+/** Why a verified delivery is recorded and left unclaimed, or null when it is handled. */
+export function quietReason({
+  enabled,
+  projects,
+}: Pick<ReceiverConnection, 'enabled' | 'projects'>) {
+  if (!enabled) return 'The connection is off.';
+  if (!projects.length) return 'No project follows this repository.';
+  if (projects.every((project) => project.trashed))
+    return projects.length === 1
+      ? 'The project is in the trash.'
+      : 'Every project that follows this repository is in the trash.';
+  return null;
+}
 
 export type LastDelivery = {
   at: Date;
@@ -35,14 +49,15 @@ export type LastDelivery = {
 export interface GithubReceiverStore {
   connection(token: string): Promise<ReceiverConnection | undefined>;
   /**
-   * In one transaction: claims the delivery ID, runs `handle`, and records the outcome as the
-   * connection's last delivery. `duplicate` when the ID was claimed before, by an earlier
-   * delivery or a concurrent one that committed.
+   * In one transaction: holds the active projects that follow the repository, claims the
+   * delivery ID, runs `handle` for them, and records the outcome as the connection's last
+   * delivery. `duplicate` when the ID was claimed before, by an earlier delivery or a
+   * concurrent one that committed.
    */
   accept(
     connection: ReceiverConnection,
     delivery: { id: string; event: string },
-    handle: (tx: Transaction) => Promise<GithubHandled>,
+    handle: (tx: Transaction, projectIds: readonly string[]) => Promise<GithubHandled>,
   ): Promise<GithubHandled | 'duplicate'>;
   /** Records a delivery that was refused or not handled. */
   record(connectionId: string, delivery: LastDelivery): Promise<void>;
@@ -96,7 +111,8 @@ export const RECEIVER_ERRORS = {
 /**
  * GitHub's signed webhooks for one connection, at `…/:token`. No session: the token finds the
  * connection and the signature proves GitHub sent the body. A redelivery of an accepted
- * `X-GitHub-Delivery` is answered without being handled again.
+ * `X-GitHub-Delivery` is answered without being handled again. One delivery reaches every
+ * active project that follows the repository.
  */
 export function githubReceiver({
   store,
@@ -152,11 +168,7 @@ export function githubReceiver({
         );
 
       // Not claimed, so a delivery redelivered once the connection is back on is handled.
-      const quiet = !connection.enabled
-        ? 'The connection is off.'
-        : connection.projectTrashed
-          ? 'The project is in the trash.'
-          : null;
+      const quiet = quietReason(connection);
       if (quiet) {
         await record('ignored', quiet);
         return c.json({ ok: true, status: 'ignored', reason: quiet }, 202);
@@ -164,15 +176,15 @@ export function githubReceiver({
 
       let handled: GithubHandled | 'duplicate';
       try {
-        handled = await store.accept(connection, { id: deliveryId, event }, (tx) =>
+        handled = await store.accept(connection, { id: deliveryId, event }, (tx, projectIds) =>
           dispatchGithubEvent(
             tx,
             {
               connection: {
                 id: connection.id,
                 workspaceId: connection.workspaceId,
-                projectId: connection.projectId,
                 repository: connection.repository,
+                projectIds,
               },
               event,
               deliveryId,

@@ -232,6 +232,13 @@
       "when": 1796828914479,
       "tag": "0032_mention_webhooks",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1796843040252,
+      "tag": "0033_workspace_github_connections",
+      "breakpoints": true
     }
   ]
 }

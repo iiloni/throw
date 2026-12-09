@@ -131,10 +131,17 @@ claims none of their deliveries, and turning it off sends what has a net change 
 leaves `held` ones held. The rail's Quiet mode button and the phone switcher's switch show it
 while a webhook is on or it is on (`lib/webhookQuietMode.ts`; offline only while on, unchangeable);
 the phone title carries a mark.
-A project can connect to one GitHub repository (ADR 0017), from project settings' GitHub page
-(`components/GithubConnection`). `apps/server/src/github` verifies GitHub's signed webhooks at
-`/api/integrations/github/webhooks/<token>`, deduplicates them by `X-GitHub-Delivery` and hands
-them to `githubHandlers` in `github/dispatch.ts`, where the integration's later parts add theirs.
+GitHub repositories connect to a workspace, one connection per repository (ADR 0017, THR-233:
+`github_connections`), and any number of its projects follow each one
+(`project_github_connections`); a project's status rules are its own
+(`project_github_settings`), shared by every repository it follows. `routes/github.ts` declares
+the workspace routes (`/api/integrations/github/workspaces/:workspaceId/connections`) and the
+project's bindings, rules and older single-repository routes, and `github/connections.ts`
+carries them out; the older routes act on the repository the project followed first. Project settings' GitHub page (`components/GithubConnection`) still uses
+those older routes. `apps/server/src/github` verifies GitHub's signed webhooks at
+`/api/integrations/github/webhooks/<token>`, deduplicates them by `X-GitHub-Delivery` once per
+connection and hands them to `githubHandlers` in `github/dispatch.ts` once per active project
+that follows the repository, in project id order (`dispatchGithubEvent`).
 Its opt-in status rules (`github/statusRules.ts`) move linked tasks when a pull request or issue
 changes state, in the delivery's transaction and as a board move would; the link and status
 change share one history entry and one webhook (`recordGithubChange` in `github/linkData.ts`).
@@ -157,8 +164,9 @@ The task pane leads its GitHub links with release pills (`TaskReleases`), or Mer
 while a merged pull request waits for a shipped release; both boards filter by Unreleased or a
 release through `BoardData.releases` (`boardReleases` in `lib/githubReleases.ts`, matching MCP's
 `unreleased`), which the prototype leaves out to hide the Release filter.
-`POST …/projects/:projectId/backfill` imports GitHub history from before the connection
-(`github/backfill.ts`, ADR 0017): links, releases and bindings, without status rules, history
+`POST …/projects/:projectId/connections/:connectionId/backfill` (or `…/backfill` for the first
+repository) imports one repository's GitHub history from before the connection into a project
+(`github/backfill.ts`, ADR 0017), one run at a time per binding: links, releases and bindings, without status rules, history
 entries or outbound webhooks. `github/api.ts` reads GitHub within its limits and
 `github/releasePlan.ts` picks each task's earliest release. The GitHub page's History section
 (`GithubConnection/History.tsx`) runs it when the connection says `canBackfill`.

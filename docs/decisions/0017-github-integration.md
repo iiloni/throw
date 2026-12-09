@@ -2,8 +2,8 @@
 
 Status: accepted (2026-11-26) for the connection and inbound webhooks (THR-122), links
 (THR-123), their cards in the app (THR-124), status rules (THR-125), release bindings
-(THR-126) and the history backfill (THR-167). Later parts of the integration amend this
-record as they land.
+(THR-126) and the history backfill (THR-167); amended (2026-12-09) for workspace connections
+shared by projects (THR-233). Later parts of the integration amend this record as they land.
 
 ## Context
 
@@ -20,25 +20,42 @@ repository so tasks can show and follow that work. It is built in parts:
 | THR-125 | Per-project status changes on pull request and issue events, which the project opts into. |
 | THR-126 | Tasks bound to the releases and tags that shipped them. |
 | THR-167 | A one-time import of the pull requests and releases from before the connection. |
+| THR-233 | Connections that belong to the workspace, one per repository, which any number of its projects follow; status rules that belong to the project. |
 
 Throw is self-hosted, often on a home server behind a tunnel, so the integration must work
 without a public GitHub App registered for each server.
 
 ## Decision
 
-**A project opts in by connecting one repository. GitHub pushes signed webhooks to Throw;
-Throw verifies each one before anything reads it.** A connection is the only way GitHub
+**A workspace connects a repository once, and its projects opt in by following it. GitHub
+pushes signed webhooks to Throw; Throw verifies each one before anything reads it.** A connection is the only way GitHub
 webhooks enter Throw. Members can also record releases and correct bindings manually in a disconnected project.
 
 ### The connection
 
-`github_connections` holds one row per connected project (`project_id` is unique): the
-repository as `owner/repo`, the access mode, an on/off switch, the inbound URL's token, the
-encrypted webhook secret, an optional encrypted access token and the last delivery's
-outcome. It belongs to the project, and so to its workspace: any member of the workspace
-manages it ([ADR 0004](0004-workspace-membership.md)), and `created_by` only records who made
-it. Purging the project or deleting the workspace deletes the connection. A project in the
-trash keeps it, but its deliveries are recorded and ignored.
+`github_connections` holds one row per workspace and repository (unique on `workspace_id` and
+`lower(repository)`): the repository as `owner/repo`, the access mode, an on/off switch, the
+inbound URL's token, the encrypted webhook secret, an optional encrypted access token and the
+last delivery's outcome. It belongs to the workspace: any member manages it ([ADR
+0004](0004-workspace-membership.md)), and `created_by` only records who made it. Deleting the
+workspace deletes it.
+
+A project follows any number of its workspace's connections through
+`project_github_connections` (one row per project and connection). Both of its foreign keys
+carry the workspace (`(project_id, workspace_id)` and `(connection_id, workspace_id)`), so a
+project can only follow its own workspace's connections. Purging the project or deleting the
+connection removes the binding; purging a project leaves the connection to the workspace. A
+project in the trash keeps its bindings, but deliveries skip it.
+
+Before THR-233 a connection belonged to one project, and two projects that followed one
+repository each had a webhook. Migration `0033` keeps every live connection working: each
+project is bound to its own connection, with its URL, secret, token, switch and last delivery
+unchanged, and its rules move to the project. Where projects of one workspace had connected the
+same repository, they now share one connection, chosen in order: the one that is on, that holds
+a token, that GitHub last delivered to, the newest. It takes a token from another of the group
+if it had none, and their delivery receipts and signals (`ON CONFLICT DO NOTHING`); the others
+are deleted, and their webhooks on GitHub answer 404 until they are removed there. Their
+projects then follow the kept connection, even one whose own connection was off.
 
 Access modes:
 
@@ -53,8 +70,8 @@ Access modes:
   The `auth_mode` check constraint lists the modes, so adding one is a migration.
 
 Repository names are entered as `owner/repo` or any address GitHub shows for the repository,
-normalised by `parseGithubRepository` in `@throw/shared`. Two projects may connect the same
-repository; each has its own webhook.
+normalised by `parseGithubRepository` in `@throw/shared`. Projects that follow the same
+repository share its one webhook; another workspace connects it with its own.
 
 ### Secrets and where they live
 
@@ -73,11 +90,12 @@ The inbound URL is `/api/integrations/github/webhooks/<token>`, on the server's 
 is not what proves the sender, so the URL can be shown again. The request log replaces it
 with `redacted`. A person can move the webhook to a new URL, and the old one stops answering.
 
-`github_connections` and `github_deliveries` are server-only: never in a shape, never
-synced, no collection or outbox format. Like MCP tokens and outbound webhooks
+`github_connections`, `github_deliveries`, `project_github_connections` and
+`project_github_settings` are server-only: never in a shape, never synced, no collection or
+outbox format. Like MCP tokens and outbound webhooks
 ([ADR 0011](0011-server-backups.md)), backups exclude their data and a restore clears them,
-even from an archive that contains them. After a restore, connections are made again and the
-webhook on GitHub is updated with the new URL and secret. Data that later parts derive from
+even from an archive that contains them. After a restore, connections are made again, projects
+bound and rules chosen, and the webhook on GitHub is updated with the new URL and secret. Data that later parts derive from
 deliveries (links on tasks, release bindings) is ordinary synced data and is backed up.
 
 ### Receiving a delivery
@@ -93,10 +111,14 @@ session and protocol middleware, with its own 25 MB body limit (GitHub's cap). I
 4. The body must be a JSON object, sent as JSON or as the `payload` field of a form (400).
 5. `repository.full_name` must name the connected repository, compared without regard to
    case (422). An organization's or app's webhook, whose ping names no repository, is refused.
-6. A connection that is off, or whose project is in the trash, records the delivery as
-   ignored and answers 202 without claiming it, so a redelivery after it is back on is used.
-7. Otherwise, in one transaction, the delivery ID is inserted into `github_deliveries`
-   (`ON CONFLICT DO NOTHING`), the event is dispatched and the outcome recorded. An ID seen
+6. A connection that is off, or that no project outside the trash follows, records the
+   delivery as ignored and answers 202 without claiming it, so a redelivery after it is back on
+   is used.
+7. Otherwise, in one transaction, the projects that follow the repository are locked `SHARE`
+   in id order and then the connection `NO KEY UPDATE`; step 6 is checked again under those
+   locks. The delivery ID is inserted into `github_deliveries` (`ON CONFLICT DO NOTHING`), the
+   event is dispatched to each active project in id order and the outcome recorded: `ok` when
+   any project used it. An ID seen
    before answers 200 `{ duplicate: true }` without dispatching; a concurrent delivery of the
    same ID waits for the first transaction and then finds it. A handler that throws rolls
    the transaction back, so the ID stays unclaimed and GitHub's redelivery is handled.
@@ -113,7 +135,9 @@ redelivers on request for three days.
 ### The dispatcher
 
 `githubHandlers` in `apps/server/src/github/dispatch.ts` maps an event name to a handler.
-A handler gets the transaction and `{ connection, event, deliveryId, payload }`, validates
+`dispatchGithubEvent` calls it once per project that follows the repository, in project id
+order. A handler gets the transaction and `{ connection, event, deliveryId, payload }`, where
+`connection.projectId` is that project, validates
 what it reads with Zod and returns `ok` or `ignored` with a reason. A ping records the receipt. Pull request and issue deliveries link active tasks whose
 project key and number appear in the item title or the PR head branch name. Subsequent deliveries
 refresh existing links even if neither field names the task. When a push identifies an already
@@ -142,13 +166,15 @@ machine actor kind (`token`), the display name GitHub and an additive `integrati
 marker. Reviews, checks and other metadata-only refreshes update the synced link quietly.
 The receiver keeps normalized review and check signals with their seven-day delivery
 receipts. A newly linked PR or a change of head reconciles earlier signals in the same
-transaction. Raw webhook bodies never enter these receipts.
+transaction. Raw webhook bodies never enter these receipts. A signal is stored once per
+connection, on its delivery's receipt, however many projects follow the repository.
 
 `POST /api/integrations/github/tasks/:taskId/links` takes a GitHub PR or issue URL,
 plus optional title and state. Manual links reuse metadata from the same project's other
 links to that item. For the first link, the default title is owner/repo#number and the
-default state is open until a delivery arrives. Creating a link requires an enabled
-connection to its repository. `DELETE …/links/:linkId` also works after disconnect.
+default state is open until a delivery arrives. Creating a link requires that the task's
+project follow an enabled connection to its repository; any of the project's repositories will
+do. `DELETE …/links/:linkId` also works after disconnect.
 Both operations return a transaction ID, null on a no-op. MCP exposes the same writes
 as `link_github` and `unlink_github`, and `get_task.githubLinks` returns the public rows.
 
@@ -193,7 +219,8 @@ none.
 Status rules (THR-125) are the first automatic writes that change a task's own fields: links
 are the task's GitHub data, and a rule moves the task itself. They are opt-in
 per project and per rule, run only on a verified delivery, and are recorded as the
-integration's. A connection holds five rules, each a target status or off (null, the default):
+integration's. A project holds five rules, shared by every repository it follows, each a
+target status or off (null, the default):
 
 | Rule | Fires when a delivery… |
 | --- | --- |
@@ -203,13 +230,14 @@ integration's. A connection holds five rules, each a target status or off (null,
 | `prClosed` | closes the task's last open pull request, when none of them merged. |
 | `issueClosed` | closes the task's last open linked issue. |
 
-The rules are five nullable columns on `github_connections`, each a foreign key to `statuses`
-with `ON DELETE SET NULL`: deleting a status turns off the rules that named it. `PATCH
-…/projects/:projectId` takes `statusRules`, a partial object where null turns a rule off and
-a rule left out keeps its status. Every target must be a status of the connection's own
-project, which must not be in the trash, or the request is refused with 400; the statuses
-are held (`KEY SHARE`) until the write commits. The connection's metadata returns all five as
-`statusRules`. The rules stay server-only with the connection: a restore clears them with it.
+The rules are five nullable columns on `project_github_settings` (one row per project), each a
+foreign key to `statuses` with `ON DELETE SET NULL`: deleting a status turns off the rules that
+named it. `PATCH …/projects/:projectId/status-rules`, and `PATCH …/projects/:projectId` while
+the project follows a repository, take a partial object where null turns a rule off and a rule
+left out keeps its status. Every target must be a status of the project, which must not be in
+the trash, or the request is refused with 400; the statuses are held (`KEY SHARE`) until the
+write commits. The project's GitHub view returns all five as `statusRules`, and each
+connection in it carries them too. The rules stay server-only: a restore clears them.
 
 A rule runs inside `handleItem`'s transaction, after the delivery's links are written, for
 each active task the delivery links or refreshes:
@@ -243,38 +271,71 @@ each active task the delivery links or refreshes:
   Throw sends to GitHub, so a rule cannot feed back into a delivery.
 
 Deliveries for one connection already take turns on its row, which the receiver locks
-`NO KEY UPDATE` before handling, so rules choose lane positions one delivery at a time.
+`NO KEY UPDATE` before handling, so rules choose lane positions one delivery at a time. A project
+that follows two repositories can take deliveries of both at once; each holds the project
+`SHARE` and its tasks `NO KEY UPDATE`, so they still take turns on the tasks they share.
 `handleItem` locks the task rows it reads `NO KEY UPDATE` too, with their parents while any rule
 is on, in id order, so a rule's move
 and a device's write to the same task take turns; push deliveries, which never move a task,
-keep `SHARE`. A manual link takes the project, the
-connection and then its task, as a delivery does. A rule re-reads a subtask's parent under `KEY SHARE` and leaves the subtask
+keep `SHARE`. A delivery's projects are handled one after another in id order, so two
+deliveries that reach the same projects take their projects, tasks and parents in one order. A
+manual link takes the project, the connection and then its task, as a delivery does. A rule re-reads a subtask's parent under `KEY SHARE` and leaves the subtask
 alone if the parent was trashed meanwhile. Deleting a status locks the project, which the
 delivery holds `SHARE` first, so a delete and a delivery also take turns, as do a delete and
-a rules update, which takes the project's `SHARE` before the connection.
+a rules update, which takes the project's `SHARE` before its settings.
 
 Older servers do not return `statusRules`, and the app offers no rules then. An older app
 ignores the field. The protocol stays at 1.
 
 ### API and compatibility
 
-`/api/integrations/github/projects/:projectId` uses the app session and the protocol gate,
-with `Cache-Control: no-store`: `GET` (the connection or `null`), `POST` (connect; 409 when
-connected), `PATCH` (`repository`, `authMode`, `token`, `enabled`, `statusRules`; a token
-implies `token` mode and `webhook` mode forgets it), `DELETE`, `POST …/secret` and `POST …/url`. A project
-outside the user's workspaces answers 404. Request and response schemas are in
-`packages/shared/src/github.ts`.
+Every route uses the app session and the protocol gate, with `Cache-Control: no-store`, and
+answers 404 for a workspace, project or connection outside the user's workspaces. Request and
+response schemas are in `packages/shared/src/github.ts`.
 
-This is an addition under [ADR 0003](0003-api-compatibility.md): the protocol stays at 1.
-A new app on an older server gets 404 and does not list the GitHub page; an older app never
-asks.
+The workspace's connections, under `/api/integrations/github/workspaces/:workspaceId/connections`:
+`GET` (the list, each with its `projectIds`), `POST` (`repository`, `authMode`, `token` and
+`projectIds` to bind at once; 409 when the workspace connects the repository already), and per
+connection `GET`, `PATCH` (`repository`, `authMode`, `token`, `enabled`; a token implies
+`token` mode and `webhook` mode forgets it), `DELETE`, `POST …/secret` and `POST …/url`.
+
+A project's side, under `/api/integrations/github/projects/:projectId`: `PUT` and `DELETE
+…/connections/:connectionId` bind and unbind (binding twice changes nothing), `PATCH
+…/status-rules` changes the rules, and `POST …/connections/:connectionId/backfill` imports one
+repository's history.
+
+The routes from before THR-233 keep working for apps that know one repository. `GET` answers
+`connection`, the repository the project followed first (with an additive `id`), beside the
+additive `connections` and `statusRules`. `POST` binds the project to the workspace's
+connection to the repository, made then with its secret returned once, or the existing one
+with `secret: null` (a token given replaces its token); 409 when the project follows a
+repository already. `PATCH`, `POST …/secret`, `POST …/url` and `POST …/backfill` act on the
+first connection, for every project that follows it. `DELETE` unbinds it; a connection no
+project follows any more is deleted, so its URL stops answering, and a project left with none
+forgets its rules.
+
+The new routes and fields are additions under [ADR 0003](0003-api-compatibility.md). A new
+app on an older server gets 404 and does not list the GitHub page; an older app never asks
+for the new routes.
+
+One answer is not compatible: an older app connecting a project to a repository its
+workspace already connects gets `secret: null` where it expects a string, and shows an error.
+The protocol stays at 1 regardless. Raising it would lock every installed app out of the
+whole server for this one case, which an older server answered with a second connection and
+a new webhook, and whose failure is only the message: the connect is an online request, never
+queued in the outbox, it has succeeded, and the page shows the project connected after a
+reload, without a secret to copy because GitHub already has the connection's webhook. Updating
+the app removes the message; nothing needs upgrading in any order.
 
 ## Consequences
 
 - A server must be reachable from GitHub for webhooks to arrive. A home server behind a
   tunnel works; one only on a private network does not.
-- Each project needs its own webhook on GitHub. A GitHub App mode would remove that step.
-- A restore disconnects every project. Reconnecting means a new URL and secret on GitHub.
+- Each repository needs one webhook on GitHub per workspace, however many of its projects
+  follow it. A GitHub App mode would remove that step.
+- A connection's switch, token and secret are shared: turning it off stops it for every project
+  that follows it. A project stops following with its binding.
+- A restore disconnects every repository. Reconnecting means a new URL and secret on GitHub.
 - A changed `BETTER_AUTH_SECRET` breaks every connection until its secret is rotated.
 
 ### Releases and tags (THR-126)
@@ -311,8 +372,9 @@ Merged · unreleased, and the boards' Release filter chooses Unreleased or any l
 ### History backfill (THR-167)
 
 Webhooks only tell Throw what happens after a project connects. `POST
-/api/integrations/github/projects/:projectId/backfill` reads what came before, with the
-connection's token: past pull requests as task links, past releases, and which release first
+/api/integrations/github/projects/:projectId/connections/:connectionId/backfill` reads what came
+before into one project from one repository it follows, with the connection's token (`POST
+…/projects/:projectId/backfill` reads the repository the project followed first): past pull requests as task links, past releases, and which release first
 shipped each task. A member runs it when they want; nothing runs it for them. It adds and
 refreshes, never deletes, and running it again over the same history changes nothing.
 
@@ -320,8 +382,9 @@ refreshes, never deletes, and running it again over the same history changes not
 moves, no history entry is written and no outbound webhook is queued, for links as for
 releases. Devices get the rows through the existing shapes.
 
-It needs an active project of the member's workspaces (404), a connection with a readable
-token (422) that is on (409). One import runs at a time per connection (409), tracked in the
+It needs an active project of the member's workspaces (404) that follows the connection (404,
+or 422 when the older route finds none), a connection with a readable token (422) that is on
+(409). One import runs at a time per project and connection (409), tracked in the
 server's memory: the server is one process, and two imports would only repeat work. GitHub
 refusing the token or the repository is 422, its rate limit 429 with `Retry-After` when GitHub
 gives one, and an unreachable or failing GitHub 502; a 401 would read as Throw's own session.
@@ -339,7 +402,7 @@ releases. Reading stops after 60 seconds and each request after 10. Both lists a
 anything is written: a failure on a first page changes nothing, and one on a later page keeps
 what was read as `truncated`. GitHub is never read inside a transaction. Writes go in batches
 of 50 pull requests, each holding the project and connection as a delivery does, and stop with
-409 if the connection was changed, turned off or removed meanwhile. A batch already written
+409 if the connection was changed, turned off or removed, or the project unbound, meanwhile. A batch already written
 stays, and the next run finishes the work.
 
 **Links.** A pull request links the active tasks its head branch or title names, and

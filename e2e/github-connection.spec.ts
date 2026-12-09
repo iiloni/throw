@@ -246,7 +246,7 @@ for (const action of ['disable', 'purge'] as const) {
       const lock =
         action === 'purge'
           ? `SELECT pg_backend_pid() FROM projects WHERE id='${project.id}' FOR UPDATE`
-          : `UPDATE github_connections SET enabled=false WHERE project_id='${project.id}'; SELECT pg_backend_pid()`;
+          : `UPDATE github_connections SET enabled=false WHERE id IN (SELECT connection_id FROM project_github_connections WHERE project_id='${project.id}'); SELECT pg_backend_pid()`;
       writer.stdin.write(`BEGIN; ${lock};\n`);
       const [line] = await Promise.race([ready, exited]);
       const pid = Number(line);
@@ -271,7 +271,13 @@ for (const action of ['disable', 'purge'] as const) {
       writer.stdin.end('COMMIT;\n');
       expect((await racing).status()).toBe(202);
       if (action === 'purge') {
-        expect((await deliver(request, webhookUrl, secret, { delivery })).status()).toBe(404);
+        // The workspace keeps its connection; no project follows it any more.
+        const after = await deliver(request, webhookUrl, secret, { delivery });
+        expect(after.status()).toBe(202);
+        expect(await after.json()).toMatchObject({
+          status: 'ignored',
+          reason: 'No project follows this repository.',
+        });
         return;
       }
       expect(

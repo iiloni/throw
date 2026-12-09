@@ -184,6 +184,7 @@ try {
   const statusId = randomUUID();
   const taskId = randomUUID();
   const releaseId = randomUUID();
+  const connectionId = randomUUID();
   sql(`
     INSERT INTO projects (id, workspace_id, name, key, color, position)
       VALUES ('${projectId}', '${id}', 'Smoke', 'SMK', 'teal', 'a0');
@@ -195,7 +196,19 @@ try {
       VALUES ('${releaseId}', '${id}', '${projectId}', 'example/app', 'v1', 'https://github.com/example/app/releases/tag/v1', 'release', false, false, now());
     INSERT INTO task_github_releases (id, workspace_id, project_id, task_id, release_id, matched_by)
       VALUES (gen_random_uuid(), '${id}', '${projectId}', '${taskId}', '${releaseId}', 'window');
+    INSERT INTO github_connections (id, workspace_id, repository, webhook_token, encrypted_webhook_secret)
+      VALUES ('${connectionId}', '${id}', 'example/app', 'smoke-webhook-token-0000000000000', 'v1.smoke');
+    INSERT INTO project_github_connections (project_id, connection_id, workspace_id)
+      VALUES ('${projectId}', '${connectionId}', '${id}');
+    INSERT INTO project_github_settings (project_id, pr_merged_status_id)
+      VALUES ('${projectId}', '${statusId}');
   `);
+  // GitHub connections, the projects that follow them and their rules are server-only.
+  const githubTables = [
+    'github_connections',
+    'project_github_connections',
+    'project_github_settings',
+  ];
   const entityId = randomUUID();
   sql(`
     INSERT INTO structure_activity
@@ -247,6 +260,7 @@ try {
   );
   assert.equal(sql('SELECT count(*) FROM session;'), '0');
   assert.equal(sql('SELECT count(*) FROM mcp_tokens;'), '0');
+  for (const table of githubTables) assert.equal(sql(`SELECT count(*) FROM ${table};`), '0', table);
   assert.equal(sql("SELECT 'public.workspaces'::regclass::oid;"), oid);
   assert.equal(sql('SELECT value FROM smoke_sibling;', 'catch', 'catch'), 'Catch stays intact');
   assert.equal(
