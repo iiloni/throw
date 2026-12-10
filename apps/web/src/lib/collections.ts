@@ -478,7 +478,8 @@ export const commentReactionsCollection = createCollection(
         fetchClient: commentReactionsShapeFetch,
       },
     }),
-    1,
+    // 2: `via_agent_id` (THR-238).
+    2,
   ),
 );
 

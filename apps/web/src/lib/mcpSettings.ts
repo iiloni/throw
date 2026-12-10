@@ -1,4 +1,4 @@
-import type { McpToken, McpTokensResponse } from '@throw/shared';
+import type { AgentGrant, McpToken, McpTokensResponse } from '@throw/shared';
 import { createContext, useEffect, useRef, useState } from 'react';
 import { ApiError, api } from './api';
 
@@ -10,6 +10,17 @@ type State =
 export function agentOf(inventory: McpTokensResponse, tokenId: string) {
   return inventory.agents?.find(({ tokenIds }) => tokenIds.includes(tokenId)) ?? null;
 }
+
+/** Which agents a token or app acts as (THR-237); null from a server without shared tokens. */
+export function grantOf(grants: readonly AgentGrant[], tokenId: string) {
+  return grants.find((grant) => grant.tokenId === tokenId) ?? null;
+}
+
+/** The grants with `grant` in place of the token's own. */
+export const withGrant = (grants: readonly AgentGrant[], grant: AgentGrant) => [
+  ...grants.filter(({ tokenId }) => tokenId !== grant.tokenId),
+  grant,
+];
 
 export function useMcpSettings() {
   const [state, setState] = useState<State>({ status: 'loading' });
@@ -54,7 +65,7 @@ export function useMcpSettings() {
   }
 
   // A new token can start an agent, so the server answers with the agents as they now are.
-  function added(token: McpToken, agents?: McpTokensResponse['agents']) {
+  function added(token: McpToken, agents?: McpTokensResponse['agents'], grant?: AgentGrant) {
     changes.current += 1;
     setState((current) =>
       current.status === 'ready'
@@ -64,10 +75,33 @@ export function useMcpSettings() {
               ...current.inventory,
               tokens: [...current.inventory.tokens, token],
               agents: agents ?? current.inventory.agents,
+              agentGrants: grant
+                ? withGrant(current.inventory.agentGrants, grant)
+                : current.inventory.agentGrants,
             },
           }
         : current,
     );
+  }
+
+  /**
+   * A token or app now acts as other agents (THR-237). The grant shows at once; the agents'
+   * own lists of what acts as them (and any agent the change started) follow from the server.
+   */
+  function regranted(grant: AgentGrant) {
+    changes.current += 1;
+    setState((current) =>
+      current.status === 'ready'
+        ? {
+            ...current,
+            inventory: {
+              ...current.inventory,
+              agentGrants: withGrant(current.inventory.agentGrants, grant),
+            },
+          }
+        : current,
+    );
+    refresh();
   }
 
   function renamed(token: McpToken) {
@@ -100,7 +134,7 @@ export function useMcpSettings() {
     );
   }
 
-  return { state, retry, refresh, added, renamed, removed };
+  return { state, retry, refresh, added, regranted, renamed, removed };
 }
 
 export const McpSettingsContext = createContext<ReturnType<typeof useMcpSettings> | null>(null);

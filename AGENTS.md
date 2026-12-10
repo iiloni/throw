@@ -248,7 +248,14 @@ A token or app can also be shared by several agents (THR-237, ADR 0014): `mcp_to
 the resolved agent), it lists `list_agents`, and `initialize` gives a roster
 (`composeSharedInstructions`). Grants are checked and written by `checkGrant` / `writeGrant` in
 `lib/agents.ts`, listed as `agentGrants` beside tokens and apps behind the `multiAgentTokens`
-capability; `deleteAgent` deletes only tokens pinned to the agent.
+capability; `deleteAgent` deletes only tokens pinned to the agent. In the app (THR-238), behind
+the same capability, creating a token and the OAuth consent page pick One agent, Selected or
+All agents with an optional default (`AgentPicker/AgentScopePicker.tsx`, whose `grantFieldsOf`
+builds the request), each token's and app's row in Settings → MCP shows an `AgentGrantBadge`
+under it (`SettingsRow`'s `below`) that opens `ChangeAgents` to change them in place (the token
+`PATCH`, or `PATCH /api/mcp-oauth/grants/:id`), and Settings → Agents lists `sharedConnections`
+apart from pinned ones and says what deleting the agent leaves them. Reactions sync
+`viaAgentId`, and `TaskDetails/CommentReactions.tsx` names and marks each reacting agent.
 Each agent also has an access tier (`read_comment`, `contributor`, `full`) and a project scope
 (all, or `agent_project_scopes`) (THR-215), set from its Access row in Settings → Agents behind
 the `agentAccess` capability and carried on the MCP actor (`AgentGrant`). `mcp/grant.ts` maps

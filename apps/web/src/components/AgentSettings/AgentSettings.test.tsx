@@ -36,7 +36,7 @@ vi.mock('@/lib/api', () => ({
 
 import { ApiError } from '@/lib/api';
 import { CompatibilityError } from '@/lib/compatibility';
-import { AgentSettings } from './AgentSettings';
+import { AgentSettings, sharedDeleteNotice } from './AgentSettings';
 
 vi.stubGlobal(
   'ResizeObserver',
@@ -292,6 +292,71 @@ test('deletes an agent with nothing connected', async () => {
   fireEvent.click(within(dialog).getByRole('button', { name: 'Delete agent' }));
   await waitFor(() => expect(api.deleteAgent).toHaveBeenCalledWith(spare.id));
   await waitFor(() => expect(screen.queryByRole('region', { name: 'Spare' })).toBeNull());
+});
+
+const shared = (
+  id: string,
+  name: string,
+  extra: Partial<Agent['sharedConnections'][number]> = {},
+) => ({
+  id: `0199a0a0-0000-7000-8000-0000000000${id}`,
+  kind: 'token' as const,
+  name,
+  clientName: null,
+  createdAt: '2026-12-01T12:00:00.000Z',
+  lastUsedAt: null,
+  agentScope: 'selected' as const,
+  isDefault: false,
+  ...extra,
+});
+
+test('lists shared tokens and apps apart, badged, without moving them', async () => {
+  await show([
+    reviewer,
+    agent('a2', 'Spare', {
+      sharedConnections: [
+        shared('d1', 'Harness', { isDefault: true }),
+        shared('d2', 'Claude team', { kind: 'app', clientName: 'Claude', agentScope: 'all' }),
+      ],
+    }),
+  ]);
+  const card = screen.getByRole('region', { name: 'Spare' });
+  expect(within(card).queryByText('Nothing connected')).toBeNull();
+  expect(within(card).getAllByText('Shared')).toHaveLength(2);
+  expect(
+    within(card).getByText('Token · Selected agents · Default · Not used yet'),
+  ).toBeInTheDocument();
+  expect(within(card).getByText('Claude · All agents · Not used yet')).toBeInTheDocument();
+  expect(within(card).queryByRole('button', { name: /^Move / })).toBeNull();
+  // Shared ones do not hold the agent; only pinned ones do.
+  expect(within(card).getByRole('button', { name: 'Delete agent' })).toBeInTheDocument();
+});
+
+test('warns that deleting an agent leaves its shared tokens without it', async () => {
+  await show([
+    reviewer,
+    agent('a2', 'Spare', {
+      sharedConnections: [shared('d1', 'Harness', { isDefault: true })],
+    }),
+  ]);
+  const card = screen.getByRole('region', { name: 'Spare' });
+  fireEvent.click(within(card).getByRole('button', { name: 'Delete agent' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Delete Spare' });
+  expect(dialog).toHaveTextContent(
+    '“Harness” is shared with other agents. It stays connected, but can no longer act as Spare. Its calls will have to name their agent, since this was its default.',
+  );
+});
+
+test('words the delete warning for several shared tokens', () => {
+  expect(
+    sharedDeleteNotice({
+      name: 'Spare',
+      sharedConnections: [shared('d1', 'A'), shared('d2', 'B', { isDefault: true })],
+    }),
+  ).toBe(
+    '2 shared tokens and apps stay connected, but can no longer act as Spare. The one that defaulted to it will have to name an agent on every call.',
+  );
+  expect(sharedDeleteNotice({ name: 'Spare', sharedConnections: [] })).toBeNull();
 });
 
 test('shows each agent’s access and limits it to a tier and chosen projects', async () => {

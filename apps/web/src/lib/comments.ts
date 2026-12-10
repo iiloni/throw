@@ -112,6 +112,7 @@ export function toggleReaction(commentId: string, emoji: string) {
       commentId,
       userId: signedInUserId!,
       viaTokenName: null,
+      viaAgentId: null,
       emoji: valid,
       // A placeholder until the server's time arrives, after reactions already there.
       createdAt: new Date().toISOString(),

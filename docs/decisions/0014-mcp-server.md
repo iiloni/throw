@@ -92,8 +92,8 @@ to use `asAgent`; each agent's role instructions come from `list_agents`. A pinn
 instructions and 403 are unchanged. Reactions follow the agent too: a reactor is the person
 through the token as one agent (`comment_reactions.via_agent_id`, in its uniqueness), so each
 agent adds, removes and sees `byYou` on its own, and `get_task` names each reactor's `agent`.
-The synced reactions shape leaves the column out for now, so the app still names a reactor by
-its token, twice when two agents on one token react alike; showing the agent there is THR-238's.
+The synced reactions shape carries the column (THR-238), so the app names and marks each
+reactor by its agent, and by its token's name only before it knows the agent.
 Operation ids stay the credential's: a client never reuses one across agents, and keeping them
 leaves a pinned token's replay identity as it was.
 

@@ -1,4 +1,5 @@
 import {
+  type AgentGrant,
   createMcpTokenSchema,
   type McpToken,
   type McpTokensResponse,
@@ -6,24 +7,37 @@ import {
 } from '@throw/shared';
 import { Copy, KeyRound, Plus } from 'lucide-react';
 import { type FormEvent, useCallback, useContext, useId, useRef, useState } from 'react';
-import { AgentPicker, agentChoiceOf, initialAgentPick } from '@/components/AgentPicker/AgentPicker';
+import {
+  AgentGrantBadge,
+  AgentScopePicker,
+  grantFieldsOf,
+  grantPickReady,
+  initialGrantPick,
+} from '@/components/AgentPicker/AgentScopePicker';
+import { ChangeAgents } from '@/components/AgentPicker/ChangeAgents';
 import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurface';
 import { SettingsRow, SettingsSection } from '@/components/SettingsSection/SettingsSection';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ApiError, api } from '@/lib/api';
-import { agentOf, McpSettingsContext } from '@/lib/mcpSettings';
+import {
+  CompatibilityError,
+  ensureMultiAgentTokensSupport,
+  useMultiAgentTokensSupport,
+} from '@/lib/compatibility';
+import { agentOf, grantOf, McpSettingsContext } from '@/lib/mcpSettings';
 import { getServerUrl } from '@/lib/serverUrl';
 
 export function McpTokens() {
   const settings = useContext(McpSettingsContext);
   if (!settings) return null;
-  const { state, retry, added, renamed, removed } = settings;
+  const { state, retry, added, regranted, renamed, removed } = settings;
   if (state.status === 'ready')
     return (
       <TokenList
         inventory={state.inventory}
         onCreate={added}
+        onRegrant={regranted}
         onRename={renamed}
         onRevoke={removed}
       />
@@ -50,28 +64,53 @@ export function McpTokens() {
   );
 }
 
+type Created = (token: McpToken, agents?: McpTokensResponse['agents'], grant?: AgentGrant) => void;
+
 function TokenList({
   inventory,
   onCreate,
+  onRegrant,
   onRename,
   onRevoke,
 }: {
   inventory: McpTokensResponse;
-  onCreate: (token: McpToken, agents?: McpTokensResponse['agents']) => void;
+  onCreate: Created;
+  onRegrant: (grant: AgentGrant) => void;
   onRename: (token: McpToken) => void;
   onRevoke: (id: string) => void;
 }) {
+  const multi = useMultiAgentTokensSupport();
   const [creating, setCreating] = useState(false);
   const [renaming, setRenaming] = useState<McpToken | null>(null);
+  const [regranting, setRegranting] = useState<McpToken | null>(null);
   const [revoking, setRevoking] = useState<McpToken | null>(null);
   const endpoint = `${getServerUrl()}/api/mcp`;
   const workspaceNames = new Map(inventory.workspaces.map(({ id, name }) => [id, name]));
+  const agentsIn = (workspaceId: string) =>
+    inventory.agents?.filter((agent) => agent.workspaceId === workspaceId) ?? [];
   // A token's machine, then the agent it acts as (THR-201) where the server names it apart.
+  // Where it shares tokens among agents (THR-237), a badge under the row says which.
   const tokenLine = (token: McpToken) => {
     const workspace = workspaceNames.get(token.workspaceId) ?? 'Workspace access ended';
+    if (grantBadge(token)) return workspace;
     const agent = agentOf(inventory, token.id);
     return agent ? `${workspace} · as ${agent.name}` : workspace;
   };
+  const grantBadge = (token: McpToken) => {
+    const grant = inventory.agents && grantOf(inventory.agentGrants, token.id);
+    if (!grant) return null;
+    return (
+      <AgentGrantBadge
+        grant={grant}
+        agents={agentsIn(token.workspaceId)}
+        onChange={
+          multi && workspaceNames.has(token.workspaceId) ? () => setRegranting(token) : undefined
+        }
+        changeLabel={`Change agents for ${token.name}`}
+      />
+    );
+  };
+  const regrant = regranting && grantOf(inventory.agentGrants, regranting.id);
 
   return (
     <div className="flex flex-col gap-6">
@@ -85,6 +124,7 @@ function TokenList({
             icon={KeyRound}
             label={<span className="break-all">{token.name}</span>}
             description={tokenLine(token)}
+            below={grantBadge(token)}
           >
             {inventory.canRename && (
               <Button
@@ -138,6 +178,20 @@ function TokenList({
           onClose={() => setCreating(false)}
         />
       )}
+      {regranting && regrant && (
+        <ChangeAgents
+          kind="token"
+          name={regranting.name}
+          grant={regrant}
+          agents={agentsIn(regranting.workspaceId)}
+          onSave={async (fields) => {
+            await api.updateMcpToken(regranting.id, fields);
+          }}
+          onSaved={onRegrant}
+          onGone={() => onRevoke(regranting.id)}
+          onClose={() => setRegranting(null)}
+        />
+      )}
       {renaming && (
         <RenameToken
           token={renaming}
@@ -162,13 +216,17 @@ function CreateToken({
   workspaces: McpTokensResponse['workspaces'];
   /** Absent from a server whose agents are named by their tokens; then none is chosen. */
   agents: McpTokensResponse['agents'];
-  onCreate: (token: McpToken, agents?: McpTokensResponse['agents']) => void;
+  onCreate: Created;
   onClose: () => void;
 }) {
+  const multi = useMultiAgentTokensSupport();
   const [name, setName] = useState('');
   const [workspaceId, setWorkspaceId] = useState(workspaces[0]?.id ?? '');
-  const [agentPick, setAgentPick] = useState(initialAgentPick);
+  const [grantPick, setGrantPick] = useState(initialGrantPick);
   const workspaceAgents = agents?.filter((agent) => agent.workspaceId === workspaceId);
+  // Shared among agents only where the server takes it and there are agents to share it among.
+  const sharing = multi && !!workspaceAgents?.length;
+  const ready = !sharing || grantPickReady(grantPick);
   const [token, setToken] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -190,20 +248,30 @@ function CreateToken({
     const body = createMcpTokenSchema.safeParse({
       name,
       workspaceId,
-      ...(workspaceAgents ? { agent: agentChoiceOf(agentPick, name) } : {}),
+      ...(workspaceAgents ? grantFieldsOf(grantPick, name, sharing) : {}),
     });
     if (!body.success) {
-      setError('Enter a token name, choose a workspace, and name its agent in one line.');
+      setError(
+        ready
+          ? 'Enter a token name, choose a workspace, and name its agent in one line.'
+          : 'Choose the agents it may act as.',
+      );
       return;
     }
     setBusy(true);
     setError('');
     try {
+      // Asked afresh: a form opened before the server changed could send fields it refuses.
+      if (sharing) await ensureMultiAgentTokensSupport(true);
       const created = await api.createMcpToken(body.data);
-      onCreate(created.metadata, created.agents);
+      onCreate(created.metadata, created.agents, created.agentGrant);
       setToken(created.token);
-    } catch {
-      setError('Could not create the token. Try again.');
+    } catch (failure) {
+      setError(
+        failure instanceof CompatibilityError && failure.issue === 'server-too-old'
+          ? 'Sharing among agents needs a newer Throw server.'
+          : 'Could not create the token. Try again.',
+      );
     } finally {
       setBusy(false);
     }
@@ -276,7 +344,7 @@ function CreateToken({
               value={workspaceId}
               onChange={(event) => {
                 setWorkspaceId(event.target.value);
-                setAgentPick(initialAgentPick());
+                setGrantPick(initialGrantPick());
               }}
               className="min-h-11 rounded-lg border border-input bg-background px-3 text-base focus-visible:outline-2 focus-visible:outline-ring"
               required
@@ -290,11 +358,15 @@ function CreateToken({
             </select>
           </label>
           {workspaceAgents && (
-            <AgentPicker
+            <AgentScopePicker
               agents={workspaceAgents}
               tokenName={name}
-              value={agentPick}
-              onChange={setAgentPick}
+              value={grantPick}
+              onChange={(pick) => {
+                setGrantPick(pick);
+                setError('');
+              }}
+              multi={multi}
               disabled={busy}
             />
           )}
@@ -307,7 +379,7 @@ function CreateToken({
             <Button type="button" variant="secondary" disabled={busy} onClick={close}>
               Cancel
             </Button>
-            <Button type="submit" disabled={busy || !name.trim()}>
+            <Button type="submit" disabled={busy || !name.trim() || !ready}>
               {busy ? 'Creating…' : 'Create token'}
             </Button>
           </div>
@@ -356,7 +428,7 @@ function RenameToken({
     setBusy(true);
     setError('');
     try {
-      onRename(await api.renameMcpToken(token.id, body.data));
+      onRename(await api.updateMcpToken(token.id, body.data));
       onClose();
     } catch (failure) {
       if (failure instanceof ApiError && failure.status === 404) {

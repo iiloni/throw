@@ -213,6 +213,7 @@ export const SHAPES: Record<string, { table: string; columns: string[]; where: s
       'comment_id',
       'user_id',
       'via_token_name',
+      'via_agent_id',
       'emoji',
       'created_at',
     ],

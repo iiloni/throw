@@ -31,6 +31,7 @@ import type {
   UpdateGithubConnection,
   UpdateGithubRepositoryConnection,
   UpdateMcpToken,
+  UpdateOauthGrant,
   UpdateProject,
   UpdateStatus,
   UpdateTag,
@@ -191,7 +192,8 @@ export const api = {
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(20_000),
     }).then(createMcpTokenResponseSchema.parse),
-  renameMcpToken: (id: string, body: UpdateMcpToken) =>
+  /** Renames a token, or changes the agents it acts as (THR-237). */
+  updateMcpToken: (id: string, body: UpdateMcpToken) =>
     request<unknown>(`/mcp-tokens/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(body),
@@ -255,6 +257,13 @@ export const api = {
       method: 'PUT',
       signal: AbortSignal.timeout(20_000),
     }).then(agentsResponseSchema.parse),
+  /** Changes the agents an app acts as (THR-237); a server without shared tokens answers 404. */
+  updateOauthGrant: (id: string, body: UpdateOauthGrant) =>
+    apiResponse(`/mcp-oauth/grants/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    }),
   revokeOauthGrant: (id: string) =>
     apiResponse(`/mcp-oauth/grants/${id}`, {
       method: 'DELETE',

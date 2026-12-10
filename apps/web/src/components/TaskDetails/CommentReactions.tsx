@@ -1,6 +1,7 @@
 import {
   type CommentReaction,
   groupReactions,
+  type Mentionable,
   QUICK_REACTIONS,
   type ReactionGroup,
 } from '@throw/shared';
@@ -12,13 +13,24 @@ import {
   useMotionValue,
   useReducedMotion,
 } from 'motion/react';
-import { type ReactNode, type Ref, type RefObject, useLayoutEffect, useMemo, useRef } from 'react';
+import {
+  Fragment,
+  type ReactNode,
+  type Ref,
+  type RefObject,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+} from 'react';
+import { AgentAvatar } from '@/components/AgentAvatar/AgentAvatar';
 import { Hint } from '@/components/Hint/Hint';
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
 import { useBackHandler } from '@/lib/backButton';
 import { signedInUserId } from '@/lib/collections';
 import { toggleReaction } from '@/lib/comments';
 import { haptics } from '@/lib/haptics';
+import { useMentionables } from '@/lib/mentionables';
 import { animateSteady, animateSteadySpring, curves, springs, stopSteady } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { author } from './timelineParts';
@@ -36,18 +48,84 @@ export const REACTION_NAMES: Record<(typeof QUICK_REACTIONS)[number], string> = 
 };
 const nameOf = (emoji: string) => REACTION_NAMES[emoji as keyof typeof REACTION_NAMES] ?? emoji;
 
+/** The agent a reaction was made as, as this device knows it, or null. */
+type AgentOf = (reaction: CommentReaction) => Mentionable | null;
+const noAgent: AgentOf = () => null;
+
 /**
- * Who reacted, as the comment header names people: the person (`You`), or the token they
- * reacted through (`via Throw Orchestrator`), so an agent's acknowledgement reads as its own.
+ * The agents a comment's reactions were made as (THR-237), from the workspace's participants.
+ * A reaction from an older server, or one by an agent the device has not heard of, has none.
  */
-export function reactorName(reaction: CommentReaction) {
+function useReactionAgents(reactions: readonly CommentReaction[]): AgentOf {
+  const workspaceId = reactions.find(({ viaAgentId }) => viaAgentId)?.workspaceId ?? null;
+  const list = useMentionables(workspaceId);
+  return useCallback(
+    ({ viaAgentId }) =>
+      (viaAgentId && list.find((item) => item.kind === 'agent' && item.id === viaAgentId)) || null,
+    [list],
+  );
+}
+
+/**
+ * Who reacted, as the comment header names people: the person (`You`), or the agent they
+ * reacted as (`Reviewer`), so an agent's acknowledgement reads as its own. Before the device
+ * knows the agent, the token it came through (`via Throw Orchestrator`).
+ */
+export function reactorName(reaction: CommentReaction, agent: Mentionable | null = null) {
   if (reaction.viaTokenName === null) return author(reaction.userId);
-  return reaction.userId === signedInUserId
+  const own = reaction.userId === signedInUserId;
+  if (agent) return own ? agent.name : `${author(reaction.userId)} via ${agent.name}`;
+  return own
     ? `via ${reaction.viaTokenName}`
     : `${author(reaction.userId)} via ${reaction.viaTokenName}`;
 }
 
-export const reactorsOf = (group: ReactionGroup) => [...new Set(group.reactions.map(reactorName))];
+type Reactor = { key: string; name: string; agent: Mentionable | null };
+
+/**
+ * Who a reaction is from, as the server tells them apart: the person, or the agent (or, from
+ * an older server, the token) they reacted as. Two agents or people can share a name.
+ */
+const reactorKey = (reaction: CommentReaction) =>
+  reaction.viaTokenName === null
+    ? reaction.userId
+    : reaction.viaAgentId
+      ? `${reaction.userId}:agent:${reaction.viaAgentId}`
+      : `${reaction.userId}:token:${reaction.viaTokenName}`;
+
+/** A group's reactors, each once, oldest first. */
+export function reactorsOf(group: ReactionGroup, agentOf: AgentOf = noAgent): Reactor[] {
+  const reactors = new Map<string, Reactor>();
+  for (const reaction of group.reactions) {
+    const key = reactorKey(reaction);
+    if (reactors.has(key)) continue;
+    const agent = agentOf(reaction);
+    reactors.set(key, { key, name: reactorName(reaction, agent), agent });
+  }
+  return [...reactors.values()];
+}
+
+const names = (reactors: readonly Reactor[]) => reactors.map(({ name }) => name).join(', ');
+
+/** The marks of the agents among a group's reactors, overlapping, at most three. */
+function AgentMarks({ reactors }: { reactors: readonly Reactor[] }) {
+  const agents = reactors.flatMap(({ agent }) => (agent ? [agent] : []));
+  const shown = agents.filter(
+    (agent, index) => agents.findIndex(({ id }) => id === agent.id) === index,
+  );
+  if (shown.length === 0) return null;
+  return (
+    <span aria-hidden className="-mr-0.5 flex -space-x-1">
+      {shown.slice(0, 3).map((agent) => (
+        <AgentAvatar
+          key={agent.id}
+          agent={agent}
+          className="size-4 ring-1 ring-background [&_svg]:size-2.5"
+        />
+      ))}
+    </span>
+  );
+}
 
 function react(commentId: string, emoji: string) {
   try {
@@ -102,17 +180,19 @@ function RowItem({ children, ref }: { children: ReactNode; ref?: Ref<HTMLSpanEle
 function ReactionPill({
   commentId,
   group,
+  agentOf,
   ref,
 }: {
   commentId: string;
   group: ReactionGroup;
+  agentOf: AgentOf;
   ref?: Ref<HTMLSpanElement>;
 }) {
   const count = group.reactions.length;
-  const reactors = reactorsOf(group);
+  const reactors = reactorsOf(group, agentOf);
   return (
     <RowItem ref={ref}>
-      <Hint label={`Reacted with ${group.emoji}: ${reactors.join(', ')}`} describe>
+      <Hint label={`Reacted with ${group.emoji}: ${names(reactors)}`} describe>
         <button
           type="button"
           aria-pressed={!!group.mine}
@@ -126,6 +206,7 @@ function ReactionPill({
           <span aria-hidden className="font-medium tabular-nums">
             {count}
           </span>
+          <AgentMarks reactors={reactors} />
         </button>
       </Hint>
     </RowItem>
@@ -196,6 +277,7 @@ export function ReactionTray({
 }) {
   useBackHandler(true, onClose);
   const groups = useMemo(() => groupReactions(reactions, signedInUserId), [reactions]);
+  const agentOf = useReactionAgents(reactions);
   return (
     <div className="mt-2 flex flex-col gap-2 border-foreground/[0.08] border-t pt-2">
       <QuickReactions commentId={commentId} groups={groups} onPicked={onClose} fill />
@@ -208,7 +290,19 @@ export function ReactionTray({
             <li key={group.emoji} className="flex gap-1.5">
               <span aria-hidden>{group.emoji}</span>
               <span className="sr-only">{nameOf(group.emoji)}:</span>
-              <span className="min-w-0">{reactorsOf(group).join(', ')}</span>
+              <span className="min-w-0">
+                {reactorsOf(group, agentOf).map((reactor, index) => (
+                  <Fragment key={reactor.key}>
+                    {index > 0 && ', '}
+                    <span className="inline-flex items-center gap-1 align-bottom">
+                      {reactor.agent && (
+                        <AgentAvatar agent={reactor.agent} className="size-4 [&_svg]:size-2.5" />
+                      )}
+                      {reactor.name}
+                    </span>
+                  </Fragment>
+                ))}
+              </span>
             </li>
           ))}
         </ul>
@@ -240,6 +334,7 @@ export function CommentReactions({
   returnFocus: RefObject<HTMLElement | null>;
 }) {
   const groups = useMemo(() => groupReactions(reactions, signedInUserId), [reactions]);
+  const agentOf = useReactionAgents(reactions);
   const reducedMotion = useReducedMotion();
   const shown = groups.length > 0;
   const box = useRef<HTMLDivElement>(null);
@@ -310,7 +405,7 @@ export function CommentReactions({
       <div className="relative flex flex-wrap items-center gap-1 pt-2">
         <AnimatePresence initial={false} mode="popLayout">
           {groups.map((group) => (
-            <ReactionPill key={group.emoji} commentId={commentId} group={group} />
+            <ReactionPill key={group.emoji} commentId={commentId} group={group} agentOf={agentOf} />
           ))}
           {shown && (
             <RowItem key="add">

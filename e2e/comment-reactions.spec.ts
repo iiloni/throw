@@ -100,7 +100,7 @@ test('people and agents react to a comment, and a tap toggles the person’s own
   if (isMobile) {
     // A finger has no hover, so the picker in place also says who reacted.
     await expect(card.getByRole('list', { name: 'Who reacted' })).toContainText(
-      'via Throw Orchestrator',
+      'Throw Orchestrator',
     );
     await card.getByRole('button', { name: 'Party', exact: true }).click();
   } else {
@@ -109,9 +109,8 @@ test('people and agents react to a comment, and a tap toggles the person’s own
       .getByRole('button', { name: 'Party' })
       .click();
     await eyes.hover();
-    await expect(page.getByRole('tooltip')).toContainText(
-      'Reacted with 👀: via Throw Orchestrator',
-    );
+    // The token acts as an agent named like it, which names the reaction once the device knows it.
+    await expect(page.getByRole('tooltip')).toContainText('Reacted with 👀: Throw Orchestrator');
   }
   const party = card.getByRole('button', { name: 'Party, 1 reaction' });
   await expect(party).toHaveAttribute('aria-pressed', 'true');
@@ -132,6 +131,51 @@ test('people and agents react to a comment, and a tap toggles the person’s own
   await expect(eyes).toHaveCount(0);
   await expect(party).toBeVisible();
   await agent.close();
+});
+
+test('agents sharing one token react as themselves, named and marked on the pill (THR-238)', async ({
+  page,
+  isMobile,
+}) => {
+  const f = await fixture(page);
+  for (const [name, color] of [
+    ['Reviewer', 'violet'],
+    ['Builder', 'amber'],
+  ]) {
+    const made = await page.request.post('/api/agents', {
+      headers: f.headers,
+      data: { workspaceId: f.workspaceId, name, color },
+    });
+    expect(made.status(), await made.text()).toBe(201);
+  }
+  const shared = await page.request.post('/api/mcp-tokens', {
+    headers: f.headers,
+    data: { name: 'Harness', workspaceId: f.workspaceId, agentScope: 'all', agent: null },
+  });
+  expect(shared.status(), await shared.text()).toBe(201);
+  const harness = await connect(createMcpTokenResponseSchema.parse(await shared.json()).token);
+  for (const asAgent of ['Reviewer', 'Builder'])
+    expect(
+      await call(harness, 'add_comment_reaction', { commentId: f.commentId, emoji: '👀', asAgent }),
+    ).toMatchObject({ outcome: 'added' });
+  await harness.close();
+
+  await page.goto(`/w/${f.workspaceId}/p/${f.projectId}?view=board&task=${f.taskId}`);
+  const card = page.getByRole('article', { name: 'You commented' });
+  const eyes = card.getByRole('button', { name: 'Eyes, 2 reactions' });
+  await expect(eyes).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  // Each agent's mark rides on the pill, in its color.
+  await expect(eyes.locator('[data-color="violet"]')).toBeVisible();
+  await expect(eyes.locator('[data-color="amber"]')).toBeVisible();
+  if (isMobile) {
+    await card.getByRole('button', { name: 'Add reaction', exact: true }).click();
+    await expect(card.getByRole('list', { name: 'Who reacted' })).toContainText(
+      'Reviewer, Builder',
+    );
+  } else {
+    await eyes.hover();
+    await expect(page.getByRole('tooltip')).toContainText('Reacted with 👀: Reviewer, Builder');
+  }
 });
 
 type Frame = {

@@ -93,6 +93,7 @@ it('backs up comment reactions and syncs them to members without the token id', 
   expect(shape.where).toBe(SHAPES.comments!.where);
   expect(shape.columns).not.toContain('via_token_id');
   expect(shape.columns).toContain('via_token_name');
+  expect(shape.columns).toContain('via_agent_id');
 });
 
 it('backs up project icons and syncs them to members through an explicit column list', () => {

@@ -70,6 +70,11 @@ export const commentReactionSchema = z.object({
   userId: z.string(),
   /** The MCP token the person reacted through, or null for their own reaction. */
   viaTokenName: z.string().nullable(),
+  /**
+   * The agent the person reacted as through that token (THR-237), which names and marks the
+   * reaction. Null for their own; missing from an older server's rows.
+   */
+  viaAgentId: z.uuid().nullish(),
   emoji: z.string(),
   /** A server time; a placeholder from the device's clock until the row syncs. */
   createdAt: timestampSchema,

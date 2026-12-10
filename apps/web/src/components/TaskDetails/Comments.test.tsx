@@ -34,6 +34,7 @@ vi.mock('@/lib/mentionables', async () => {
   return {
     useMentionNames: () => useMemo(() => mentionNames(fake.mentionables), []),
     useAgentLooksKey: () => '',
+    useMentionables: () => fake.mentionables,
     useAgent: (_workspaceId: string, agentId: string | null | undefined) =>
       fake.mentionables.find((item) => item.kind === 'agent' && item.id === agentId) ?? null,
   };
@@ -350,6 +351,53 @@ describe('reactions', () => {
     ).toBeGreaterThan(0);
     fireEvent.click(thumbs);
     expect(fake.toggleReaction).toHaveBeenCalledWith(comment().id, '👍');
+  });
+
+  it('names and marks the agent each reaction was made as, or its token before that', () => {
+    const reviewer = '018f0000-0000-7000-8000-0000000000aa';
+    const builder = '018f0000-0000-7000-8000-0000000000ab';
+    fake.mentionables = [
+      {
+        kind: 'agent',
+        id: reviewer,
+        name: 'Reviewer',
+        connected: true,
+        color: 'violet',
+        icon: null,
+      },
+      { kind: 'agent', id: builder, name: 'Builder', connected: true, color: null, icon: null },
+    ];
+    render(
+      <CommentList
+        loading={false}
+        comments={list([comment()])}
+        reactions={[
+          // Two agents on one token react alike, and are two reactors.
+          reaction(1, '👀', { viaTokenName: 'Harness', viaAgentId: reviewer }),
+          reaction(2, '👀', { viaTokenName: 'Harness', viaAgentId: builder }),
+          reaction(3, '👀', { userId: 'someone', viaTokenName: 'Theirs', viaAgentId: builder }),
+          // One the device has not heard of, and one from an older server, name their token.
+          reaction(4, '👍', {
+            viaTokenName: 'Laptop',
+            viaAgentId: '018f0000-0000-7000-8000-0000000000ac',
+          }),
+          reaction(5, '👍', { viaTokenName: 'Old token' }),
+        ]}
+      />,
+    );
+    const eyes = screen.getByRole('button', { name: 'Eyes, 3 reactions' });
+    expect(eyes.querySelector('[data-color="violet"]')).not.toBeNull();
+    fireEvent.focus(eyes);
+    expect(
+      screen.getAllByText('Reacted with 👀: Reviewer, Builder, Another member via Builder').length,
+    ).toBeGreaterThan(0);
+    const thumbs = screen.getByRole('button', { name: 'Thumbs up, 2 reactions' });
+    expect(thumbs.querySelector('[data-color]')).toBeNull();
+    fireEvent.focus(thumbs);
+    expect(
+      screen.getAllByText('Reacted with 👍: via Laptop, via Old token').length,
+    ).toBeGreaterThan(0);
+    fake.mentionables = [];
   });
 
   it('adds one from the quick set in a popover on desktop', async () => {
