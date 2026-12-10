@@ -170,21 +170,20 @@ function EdgeSpacer({ rail, trailing }: { rail: MotionValue<number>; trailing: b
   }, [trailing]);
   useLayoutEffect(follow);
   useMotionValueEvent(spring, 'change', () => motionFrame.postRender(follow));
-  // A sticky rail lies over its end of the scroller, so the columns are cut at its edge rather
-  // than at the scroller's: the board's side fade (styles.css) stands there, moving with it.
-  useLayoutEffect(() => {
-    const viewport = element.current?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
-    if (!viewport) return;
-    const property = trailing ? '--inset-right' : '--inset-left';
-    const inset = (width: number) => viewport.style.setProperty(property, `${width}px`);
-    inset(rail.get());
-    const stop = rail.on('change', inset);
-    return () => {
-      stop();
-      viewport.style.removeProperty(property);
-    };
-  }, [trailing, rail]);
   return <motion.span ref={element} aria-hidden className="shrink-0" style={{ width: spring }} />;
+}
+
+/**
+ * The fades at the ends of a board's scroller (styles.css, `[data-side-fade]`), shown while
+ * columns run on past that end. A sticky rail lies over its end and carries its own.
+ */
+export function SeamFades() {
+  return (
+    <>
+      <span aria-hidden data-side-fade="left" />
+      <span aria-hidden data-side-fade="right" />
+    </>
+  );
 }
 
 /** With the columns' own gap, the space between a bound rail and the column beside it. */
@@ -343,6 +342,7 @@ export function DesktopBoard({ onReset }: { onReset?: () => void }) {
             {docked && <BoardSearchSidebar />}
             <div
               ref={row}
+              data-board-row=""
               className={cn(
                 'relative flex min-w-0 flex-1',
                 (compact || widening !== null) && 'overflow-hidden',
@@ -365,6 +365,7 @@ export function DesktopBoard({ onReset }: { onReset?: () => void }) {
                         data-autoscroll-x=""
                         data-inset-start={backlogBound ? 0 : rails.backlog.drawn}
                         data-inset-end={closedBound ? 0 : rails.closed.drawn}
+                        sideways
                         className="[&>div]:!flex-row [&>div]:h-full [&>div]:gap-3"
                       >
                         {backlogBound ? (
@@ -388,6 +389,7 @@ export function DesktopBoard({ onReset }: { onReset?: () => void }) {
                           <ColumnsEdge geometry={rails.closed} trailing />
                         )}
                       </ScrollAreaViewport>
+                      <SeamFades />
                       <ScrollBar orientation="horizontal" />
                     </ScrollArea>
                   </div>

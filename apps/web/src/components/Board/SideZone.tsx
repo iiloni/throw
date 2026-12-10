@@ -835,6 +835,8 @@ export function SideZone({ zone, geometry }: { zone: Zone; geometry: RailGeometr
           )}
         </AnimatePresence>
       </div>
+      {/* Where a sticky rail lies over the columns' scroller, they fade at its edge (styles.css). */}
+      <span aria-hidden data-side-fade={start ? 'left' : 'right'} />
       {showsRailEdge(view, geometry.tracking, tiles) && (
         <SplitHandle
           width={geometry.drawn}

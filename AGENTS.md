@@ -84,10 +84,12 @@ and the board stops following the row's width meanwhile (`useWidth`'s `hold`). T
 steps by painted frames, so mounting a layout costs no motion, and the pane holds BlockNote back
 until it has opened, as the phone's task screen does. The compact layout opens on the open task's
 own view and column, and draws each other view the first time it is shown.
-Columns that run on past either end of a desktop board fade out there (`[data-seam]` in
-`styles.css`, from `ScrollArea`'s `sides` marks): at the board's start on the left, and on the
-right at an open pane's seam or the window's edge; each fade stands at a sticky rail's edge
-where one lies over that end of the scroller.
+Columns that run on past either end of a desktop board fade out there (`[data-side-fade]` in
+`styles.css`, shown by `ScrollArea`'s `sides` marks on the `[data-seam]` scroller): page-coloured
+scrims, not a mask, at the board's start on the left, and on the right at an open pane's seam or
+the window's edge (`SeamFades`). A sticky rail carries its own at its inner edge, so the fade
+moves with it as laid out and nothing restyles the scroller per frame (THR-244). The boards'
+sideways viewports take no touch layer (`ScrollAreaViewport`'s `sideways`).
 
 Personal time reminders (ADR 0021) sync as `reminders` behind the `reminders` capability.
 The key is user and task. A workspace-membership FK removes a departing member’s reminders.

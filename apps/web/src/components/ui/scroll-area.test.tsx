@@ -161,3 +161,21 @@ describe('ScrollBox', () => {
     expect(viewport).toHaveClass('max-h-[inherit]');
   });
 });
+
+describe('ScrollAreaViewport', () => {
+  it('gives its content a layer on a touch screen only where it can bounce up and down', () => {
+    const { getByTestId } = render(
+      <>
+        <ScrollArea>
+          <ScrollAreaViewport data-testid="column" />
+        </ScrollArea>
+        <ScrollArea sides>
+          <ScrollAreaViewport data-testid="row" sideways />
+        </ScrollArea>
+      </>,
+    );
+    expect(getByTestId('column')).toHaveClass('pointer-coarse:[&>div]:will-change-transform');
+    expect(getByTestId('row')).not.toHaveClass('pointer-coarse:[&>div]:will-change-transform');
+    expect(getByTestId('row')).not.toHaveAttribute('sideways');
+  });
+});
