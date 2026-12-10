@@ -532,7 +532,7 @@ describe.skipIf(!testPostgres)(
       expect(left.map(({ event, payload }) => [event, payload.comment?.id])).toEqual([
         ['comment.created', answer],
       ]);
-      // The edit's notice still says whom the reply answers, though it woke no one.
+      // The kept reply's notice says whom it answers.
       expect(left[0]!.payload.comment?.replyToAgentId).toBe(agent.agentId);
     });
 

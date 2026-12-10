@@ -225,9 +225,10 @@ mentioned or replied to").
 
 - **What it follows.** Only `comment.created` and `comment.updated` whose body newly
   `@mentions` the agent (`throw-mention:agent:<id>`): every agent a new comment mentions,
-  and those an edit adds. An edit that keeps a mention, such as a typo fix, a deletion, task
-  and structure changes send nothing. The notice is the usual comment notice, with
-  `comment.mentions`, so receivers need nothing new. Comments on any task count, backlog
+  and those an edit adds. A `comment.created` that replies to the agent's comment counts too
+  (above). An edit that keeps a mention, such as a typo fix, an edit of a reply, a deletion,
+  task and structure changes send nothing. The notice is the usual comment notice, with
+  `comment.mentions` and `comment.replyToAgentId`, so receivers need nothing new. Comments on any task count, backlog
   ideas included: the webhook does not look at statuses.
 - **Where.** The webhook's own project, if it has one, and the agent's projects (THR-215): a
   mention in a project the agent's scope leaves out sends nothing, as the agent could not
