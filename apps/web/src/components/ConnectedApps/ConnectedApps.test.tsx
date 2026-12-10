@@ -1,10 +1,25 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { OauthGrant } from '@throw/shared';
+import type { AgentOption, OauthGrant } from '@throw/shared';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { McpSettingsContext } from '@/lib/mcpSettings';
 
-const api = vi.hoisted(() => ({ oauthGrants: vi.fn(), revokeOauthGrant: vi.fn() }));
+const api = vi.hoisted(() => ({
+  oauthGrants: vi.fn(),
+  revokeOauthGrant: vi.fn(),
+  updateOauthGrant: vi.fn(),
+}));
+const support = vi.hoisted(() => ({ multi: false, ensure: vi.fn() }));
 vi.mock('@/lib/media', () => ({ useDesktop: () => true }));
+vi.mock('@/lib/haptics', () => ({ haptics: { selection: vi.fn() } }));
+vi.mock('@/lib/compatibility', () => ({
+  useMultiAgentTokensSupport: () => support.multi,
+  ensureMultiAgentTokensSupport: support.ensure,
+  CompatibilityError: class extends Error {
+    constructor(readonly issue: string) {
+      super();
+    }
+  },
+}));
 vi.mock('@/lib/api', () => ({
   api,
   ApiError: class extends Error {
@@ -29,17 +44,20 @@ const grant: OauthGrant = {
   expiresAt: '2026-12-01T12:00:00.000Z',
 };
 
-function show(workspaces = [{ id: workspaceId, name: 'Studio' }]) {
+const refresh = vi.fn();
+
+function show(workspaces = [{ id: workspaceId, name: 'Studio' }], agents?: AgentOption[]) {
   return render(
     <McpSettingsContext
       value={{
         state: {
           status: 'ready',
-          inventory: { tokens: [], workspaces, canRename: true, agentGrants: [] },
+          inventory: { tokens: [], workspaces, canRename: true, agentGrants: [], agents },
         },
         retry: vi.fn(),
-        refresh: vi.fn(),
+        refresh,
         added: vi.fn(),
+        regranted: vi.fn(),
         renamed: vi.fn(),
         removed: vi.fn(),
       }}
@@ -52,6 +70,10 @@ function show(workspaces = [{ id: workspaceId, name: 'Studio' }]) {
 beforeEach(() => {
   api.oauthGrants.mockReset().mockResolvedValue({ grants: [grant] });
   api.revokeOauthGrant.mockReset().mockResolvedValue(undefined);
+  api.updateOauthGrant.mockReset().mockResolvedValue(new Response(null, { status: 204 }));
+  support.multi = false;
+  support.ensure.mockReset().mockResolvedValue(undefined);
+  refresh.mockReset();
 });
 
 it('names the app, its domain and its workspace', async () => {
@@ -98,4 +120,61 @@ it('keeps an app whose revocation failed', async () => {
   fireEvent.click(within(confirm).getByRole('button', { name: 'Revoke access' }));
   expect(await screen.findByText('No connected apps')).toBeInTheDocument();
   expect(api.revokeOauthGrant).toHaveBeenCalledTimes(2);
+});
+
+const option = (id: string, name: string): AgentOption => ({
+  id,
+  workspaceId,
+  name,
+  subtitle: null,
+  color: null,
+  icon: null,
+  paused: false,
+  tokenIds: [],
+});
+const reviewer = option('0199a0a0-0000-7000-8000-0000000000a1', 'Reviewer');
+const builder = option('0199a0a0-0000-7000-8000-0000000000a2', 'Builder');
+
+it('badges the agents an app acts as, and changes them without reinstalling it', async () => {
+  support.multi = true;
+  api.oauthGrants.mockResolvedValue({
+    grants: [grant],
+    agentGrants: [
+      {
+        tokenId: grant.id,
+        agentScope: 'selected',
+        agentId: null,
+        allowedAgentIds: [reviewer.id, builder.id],
+      },
+    ],
+  });
+  show(undefined, [reviewer, builder]);
+  const badge = await screen.findByRole('button', {
+    name: /^Change agents for Claude on my laptop/,
+  });
+  expect(badge).toHaveTextContent('2 agents · asAgent required');
+  // The badge says who; the line above no longer does.
+  expect(screen.getByText('Claude · claude.ai · Studio')).toBeInTheDocument();
+
+  fireEvent.click(badge);
+  const dialog = await screen.findByRole('dialog', { name: 'Agents for Claude on my laptop' });
+  expect(within(dialog).getByRole('checkbox', { name: /Reviewer/ })).toBeChecked();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'One agent' }));
+  fireEvent.change(within(dialog).getByLabelText('Agent'), { target: { value: builder.id } });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+  await waitFor(() =>
+    expect(api.updateOauthGrant).toHaveBeenCalledWith(grant.id, {
+      agentScope: 'pinned',
+      agent: { id: builder.id },
+    }),
+  );
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  expect(screen.getByText('Builder')).toBeInTheDocument();
+  expect(refresh).toHaveBeenCalled();
+});
+
+it('names an app’s agent as before where the server does not share apps', async () => {
+  show(undefined, [{ ...reviewer, tokenIds: [grant.id] }]);
+  expect(await screen.findByText('Claude · claude.ai · Studio · as Reviewer')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /^Change agents/ })).toBeNull();
 });

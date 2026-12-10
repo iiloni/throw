@@ -76,6 +76,7 @@ const commentReactions = serverCapability('comment-reactions');
 const customProjectIcons = serverCapability('custom-project-icons');
 const commentReplies = serverCapability('comment-replies');
 const agentAccess = serverCapability('agent-access');
+const multiAgentTokens = serverCapability('multi-agent-tokens');
 const linkPreviews = serverCapability('link-previews');
 const reminders = serverCapability('reminders');
 
@@ -88,6 +89,7 @@ window.addEventListener('storage', ({ key }) => {
   customProjectIcons.readStorage(key);
   commentReplies.readStorage(key);
   agentAccess.readStorage(key);
+  multiAgentTokens.readStorage(key);
   linkPreviews.readStorage(key);
   reminders.readStorage(key);
 });
@@ -112,6 +114,12 @@ export const ensureCommentRepliesSupport = commentReplies.ensureSupport;
 /** Agents' access tiers and projects: an older server refuses them and grants every agent all. */
 export const useAgentAccessSupport = agentAccess.useSupport;
 export const ensureAgentAccessSupport = agentAccess.ensureSupport;
+/**
+ * Tokens and apps shared by several agents (THR-237): an older server refuses their fields and
+ * pins every token to one agent, so the scope choice and its editing stay hidden.
+ */
+export const useMultiAgentTokensSupport = multiAgentTokens.useSupport;
+export const ensureMultiAgentTokensSupport = multiAgentTokens.ensureSupport;
 /** Link previews (ADR 0020): an older server has no previews shape, so links show bare. */
 export const useLinkPreviewsSupport = linkPreviews.useSupport;
 export const ensureLinkPreviewsSupport = linkPreviews.ensureSupport;
@@ -147,6 +155,7 @@ export function checkCompatibility(force = false): Promise<void> {
       customProjectIcons.remember(server, false);
       commentReplies.remember(server, false);
       agentAccess.remember(server, false);
+      multiAgentTokens.remember(server, false);
       linkPreviews.remember(server, false);
       reminders.remember(server, false);
       githubLinksServer.set(null);
@@ -164,6 +173,7 @@ export function checkCompatibility(force = false): Promise<void> {
       customProjectIcons.remember(server, range.data.customProjectIcons);
       commentReplies.remember(server, range.data.commentReplies);
       agentAccess.remember(server, range.data.agentAccess);
+      multiAgentTokens.remember(server, range.data.multiAgentTokens);
       linkPreviews.remember(server, range.data.linkPreviews);
       reminders.remember(server, range.data.reminders);
       githubLinksServer.set(range.data.githubTaskLinks ? server : null);

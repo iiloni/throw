@@ -1,15 +1,19 @@
-import { type OauthGrant, oauthClientDomain } from '@throw/shared';
+import { type AgentGrant, type OauthGrant, oauthClientDomain } from '@throw/shared';
 import { AppWindow } from 'lucide-react';
 import { useContext, useEffect, useState } from 'react';
+import { AgentGrantBadge } from '@/components/AgentPicker/AgentScopePicker';
+import { ChangeAgents } from '@/components/AgentPicker/ChangeAgents';
 import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurface';
 import { SettingsRow, SettingsSection } from '@/components/SettingsSection/SettingsSection';
 import { Button } from '@/components/ui/button';
 import { ApiError, api } from '@/lib/api';
-import { agentOf, McpSettingsContext } from '@/lib/mcpSettings';
+import { useMultiAgentTokensSupport } from '@/lib/compatibility';
+import { agentOf, grantOf, McpSettingsContext, withGrant } from '@/lib/mcpSettings';
 
 type State =
   | { status: 'loading' | 'unavailable' | 'error' }
-  | { status: 'ready'; grants: OauthGrant[] };
+  /** `agentGrants` say which agents each acts as (THR-237); empty from an older server. */
+  | { status: 'ready'; grants: OauthGrant[]; agentGrants: AgentGrant[] };
 
 const day = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 const when = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -18,8 +22,37 @@ const when = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle
 export function ConnectedApps() {
   const [state, setState] = useState<State>({ status: 'loading' });
   const [revoking, setRevoking] = useState<OauthGrant | null>(null);
+  const [regranting, setRegranting] = useState<OauthGrant | null>(null);
   const workspaceName = useWorkspaceName();
   const agentName = useAgentName();
+  const multi = useMultiAgentTokensSupport();
+  const mcp = useContext(McpSettingsContext);
+  // The person's agents, from the token list beside these apps; absent from an older server.
+  const agents = mcp?.state.status === 'ready' ? mcp.state.inventory.agents : undefined;
+  const agentsIn = (workspaceId: string) =>
+    agents?.filter((agent) => agent.workspaceId === workspaceId) ?? [];
+  const agentGrants = state.status === 'ready' ? state.agentGrants : [];
+  const drop = (id: string) =>
+    setState((current) =>
+      current.status === 'ready'
+        ? { ...current, grants: current.grants.filter((grant) => grant.id !== id) }
+        : current,
+    );
+  /** The badge for an app's agents, where the server shares apps among them. */
+  const badge = (grant: OauthGrant) => {
+    const agentGrant = agents && grantOf(agentGrants, grant.id);
+    if (!agentGrant) return null;
+    const reachable = workspaceName(grant) !== 'Workspace access ended';
+    return (
+      <AgentGrantBadge
+        grant={agentGrant}
+        agents={agentsIn(grant.workspaceId)}
+        onChange={multi && reachable ? () => setRegranting(grant) : undefined}
+        changeLabel={`Change agents for ${grant.name}`}
+      />
+    );
+  };
+  const regrant = regranting && grantOf(agentGrants, regranting.id);
 
   useEffect(() => {
     if (state.status !== 'loading') return;
@@ -29,8 +62,8 @@ export function ConnectedApps() {
     void api
       .oauthGrants(abort.signal)
       .then(
-        ({ grants }) => {
-          if (!left) setState({ status: 'ready', grants });
+        ({ grants, agentGrants }) => {
+          if (!left) setState({ status: 'ready', grants, agentGrants: agentGrants ?? [] });
         },
         (error: unknown) => {
           if (left) return;
@@ -69,8 +102,10 @@ export function ConnectedApps() {
                     grant={grant}
                     workspace={workspaceName(grant)}
                     agent={agentName(grant)}
+                    badged={!!badge(grant)}
                   />
                 }
+                below={badge(grant)}
               >
                 <Button
                   type="button"
@@ -103,16 +138,32 @@ export function ConnectedApps() {
           </SettingsRow>
         )}
       </SettingsSection>
+      {regranting && regrant && (
+        <ChangeAgents
+          kind="app"
+          name={regranting.name}
+          grant={regrant}
+          agents={agentsIn(regranting.workspaceId)}
+          onSave={async (fields) => {
+            await api.updateOauthGrant(regranting.id, fields);
+          }}
+          onSaved={(saved) => {
+            setState((current) =>
+              current.status === 'ready'
+                ? { ...current, agentGrants: withGrant(current.agentGrants, saved) }
+                : current,
+            );
+            // The agents' own lists of what acts as them, and any agent the change started.
+            mcp?.refresh();
+          }}
+          onGone={() => drop(regranting.id)}
+          onClose={() => setRegranting(null)}
+        />
+      )}
       {revoking && (
         <RevokeApp
           grant={revoking}
-          onRevoked={() =>
-            setState((current) =>
-              current.status === 'ready'
-                ? { ...current, grants: current.grants.filter(({ id }) => id !== revoking.id) }
-                : current,
-            )
-          }
+          onRevoked={() => drop(revoking.id)}
           onClose={() => setRevoking(null)}
         />
       )}
@@ -141,16 +192,19 @@ function GrantDetails({
   grant,
   workspace,
   agent,
+  badged,
 }: {
   grant: OauthGrant;
   workspace: string | null;
   agent: string | null;
+  /** Whether a badge under the row says which agents it acts as (THR-237). */
+  badged: boolean;
 }) {
   const app = [
     grant.clientName,
     oauthClientDomain(grant.clientId) ?? 'unverified',
     workspace,
-    agent && `as ${agent}`,
+    !badged && agent && `as ${agent}`,
   ];
   const dates = [`Connected ${day.format(new Date(grant.createdAt))}`];
   if (grant.lastChangeAt) dates.push(`Last change ${when.format(new Date(grant.lastChangeAt))}`);

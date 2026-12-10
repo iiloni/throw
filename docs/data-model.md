@@ -583,7 +583,7 @@ One emoji one reactor put on a comment, added and removed by clients through the
 | `emoji` | Client | One emoji, stored fully qualified (`❤` becomes `❤️`), at most 32 UTF-16 units. |
 | `userId` | Server | The person who reacted. |
 | `viaTokenName` | Server | The MCP token reacted through, or null for the person's own. The token's id stays on the server. |
-| `viaAgentId` | Server | The [agent](#agent) the token acted as (THR-237), null for the person's own. Server-only for now: MCP names it on each reactor, the app shows the token's name (THR-238 adds the agent). Follows a merge. |
+| `viaAgentId` | Server | The [agent](#agent) the token acted as (THR-237), null for the person's own. Synced (THR-238): the app names and marks each reactor by its agent, and by the token's name before it knows the agent or from an older server, which leaves it out. MCP names it on each reactor. Follows a merge. |
 | `createdAt` | Server | When the server received it. A device placeholder until it syncs. |
 
 - **A reactor is a person, or that person through one token as one agent.** A person's 👀 and

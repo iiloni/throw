@@ -14,7 +14,12 @@ import { motion } from 'motion/react';
 import { type FormEvent, type ReactNode, useEffect, useId, useState } from 'react';
 import { AccountAvatar, accountLabel } from '@/components/AccountAvatar/AccountAvatar';
 import { useDeviceAccounts } from '@/components/AccountSwitcher/deviceAccounts';
-import { AgentPicker, agentChoiceOf, initialAgentPick } from '@/components/AgentPicker/AgentPicker';
+import {
+  AgentScopePicker,
+  grantFieldsOf,
+  grantPickReady,
+  initialGrantPick,
+} from '@/components/AgentPicker/AgentScopePicker';
 import { BrandLockup } from '@/components/BrandLockup/BrandLockup';
 import { Collapse } from '@/components/Collapse/Collapse';
 import { Button } from '@/components/ui/button';
@@ -22,6 +27,7 @@ import { Input } from '@/components/ui/input';
 import { arrivedBySwitching, switchAccount } from '@/lib/accounts';
 import { ApiError, api } from '@/lib/api';
 import { endExpiredSession, getAuthToken, getSignedInUser } from '@/lib/auth';
+import { useMultiAgentTokensSupport } from '@/lib/compatibility';
 import { useEntryMotion } from '@/lib/entryMotion';
 import { isLoopbackHost, safeCallback, suggestedName } from '@/lib/oauthConsent';
 import { leaveForCallback } from '@/lib/pageLoad';
@@ -226,11 +232,15 @@ function ConsentForm({
     workspaces.length === 1 ? workspaces[0]!.id : null,
   );
   const [name, setName] = useState(() => suggestedName(clientName));
-  const [agentPick, setAgentPick] = useState(initialAgentPick);
+  const [grantPick, setGrantPick] = useState(initialGrantPick);
   // Offered by a server that names agents apart from their connections (THR-201).
   const workspaceAgents = workspaceId
     ? agents?.filter((agent) => agent.workspaceId === workspaceId)
     : undefined;
+  // Shared among agents where the server takes it (THR-237) and there are agents to share.
+  const multi = useMultiAgentTokensSupport();
+  const sharing = multi && !!workspaceAgents?.length;
+  const ready = !sharing || grantPickReady(grantPick);
   const [busy, setBusy] = useState<'approve' | 'deny' | null>(null);
   const [error, setError] = useState('');
   const nameId = useId();
@@ -243,11 +253,15 @@ function ConsentForm({
     const body = oauthApprovalSchema.safeParse({
       workspaceId,
       name,
-      ...(workspaceAgents ? { agent: agentChoiceOf(agentPick, name) } : {}),
+      ...(workspaceAgents ? grantFieldsOf(grantPick, name, sharing) : {}),
     });
     if (decision === 'approve' && !body.success) {
       setError(
-        workspaceId ? 'Enter a name without special characters.' : 'Choose a workspace to share.',
+        !workspaceId
+          ? 'Choose a workspace to share.'
+          : ready
+            ? 'Enter a name without special characters.'
+            : 'Choose the agents it may act as.',
       );
       return;
     }
@@ -278,7 +292,7 @@ function ConsentForm({
       } catch (missing) {
         return onFailed(failure(missing));
       }
-      setAgentPick(initialAgentPick());
+      setGrantPick(initialGrantPick());
       setError('That agent is no longer available. Choose another.');
       setBusy(null);
       return;
@@ -352,7 +366,7 @@ function ConsentForm({
                   checked={workspaceId === workspace.id}
                   onChange={() => {
                     setWorkspaceId(workspace.id);
-                    setAgentPick(initialAgentPick());
+                    setGrantPick(initialGrantPick());
                     setError('');
                   }}
                   className="absolute inset-0 cursor-pointer appearance-none rounded-[inherit] opacity-0"
@@ -388,14 +402,15 @@ function ConsentForm({
           </div>
 
           {workspaceAgents && (
-            <AgentPicker
+            <AgentScopePicker
               agents={workspaceAgents}
               tokenName={name}
-              value={agentPick}
+              value={grantPick}
               onChange={(pick) => {
-                setAgentPick(pick);
+                setGrantPick(pick);
                 setError('');
               }}
+              multi={multi}
               disabled={busy !== null}
               labelClassName="px-4 text-muted-foreground"
               fieldClassName="h-12 rounded-2xl px-4"
@@ -454,7 +469,7 @@ function ConsentForm({
           <Button
             type="submit"
             className="h-12 flex-1 rounded-2xl text-base"
-            disabled={busy !== null || !workspaceId || !name.trim()}
+            disabled={busy !== null || !workspaceId || !name.trim() || !ready}
           >
             {busy === 'approve' ? 'Approving…' : 'Approve'}
           </Button>

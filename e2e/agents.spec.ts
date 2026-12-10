@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { expect, type Page, test } from '@playwright/test';
 import { agentsResponseSchema } from '../packages/shared/src/agents';
-import { mcpTools } from '../packages/shared/src/mcp';
-import { createMcpTokenResponseSchema } from '../packages/shared/src/mcpTokens';
+import { mcpAgentTools, mcpTools } from '../packages/shared/src/mcp';
+import {
+  createMcpTokenResponseSchema,
+  mcpTokensResponseSchema,
+} from '../packages/shared/src/mcpTokens';
 import { STARTER_STATUSES } from '../packages/shared/src/statuses';
 import { APP_LOAD_TIMEOUT, connectMcp, postMcp, shapeRows, signUp } from './helpers';
 
@@ -231,7 +234,9 @@ test('a token created in Settings acts as the agent chosen for it', async ({ pag
     .getByRole('dialog', { name: 'Copy your token' })
     .getByRole('button', { name: 'Done' })
     .click();
-  await expect(page.getByText('Personal · as Reviewer')).toHaveCount(2);
+  await expect(page.getByRole('button', { name: /^Change agents for .+: Reviewer$/ })).toHaveCount(
+    2,
+  );
 
   // Renaming a token names its machine; its agent keeps its name.
   await page.getByRole('button', { name: 'Rename CI runner' }).click();
@@ -239,12 +244,101 @@ test('a token created in Settings acts as the agent chosen for it', async ({ pag
   await rename.getByLabel('Token name').fill('CI runner 2');
   await rename.getByRole('button', { name: 'Rename token' }).click();
   await expect(rename).toBeHidden();
-  await expect(page.getByText('Personal · as Reviewer')).toHaveCount(2);
+  await expect(page.getByRole('button', { name: /^Change agents for .+: Reviewer$/ })).toHaveCount(
+    2,
+  );
 
   await openAgents(page, f.workspaceId);
   const reviewer = page.getByRole('region', { name: 'Reviewer' });
   await expect(reviewer.getByText('T3 Code laptop')).toBeVisible();
   await expect(reviewer.getByText('CI runner 2')).toBeVisible();
+});
+
+test('a token shared by several agents is created, summarized and changed in place (THR-238)', async ({
+  page,
+  isMobile,
+}) => {
+  const f = await fixture(page);
+  const builder = await page.request.post('/api/agents', {
+    headers: f.headers,
+    data: { workspaceId: f.workspaceId, name: 'Builder' },
+  });
+  expect(builder.status(), await builder.text()).toBe(201);
+
+  await page.goto('/settings/mcp');
+  if (isMobile) await expect(page.getByRole('region', { name: 'MCP tokens' })).toBeVisible();
+  await page
+    .getByRole('button', { name: 'Create token', exact: true })
+    .click({ timeout: APP_LOAD_TIMEOUT });
+  const form = page.getByRole('dialog', { name: 'Create MCP token' });
+  await form.getByLabel('Token name').fill('Harness');
+  await form.getByRole('button', { name: 'Selected', exact: true }).click();
+  await expect(form.getByText(/give each agent its own token/)).toBeVisible();
+  await expect(form.getByRole('button', { name: 'Create token' })).toBeDisabled();
+  await form.getByRole('checkbox', { name: /Reviewer/ }).check();
+  await form.getByRole('checkbox', { name: /Builder/ }).check();
+  await form.getByLabel('Default agent').selectOption({ label: 'Builder' });
+  await form.getByRole('button', { name: 'Create token' }).click();
+  const reveal = page.getByRole('dialog', { name: 'Copy your token' });
+  const token = await reveal.getByRole('textbox', { name: 'MCP token' }).inputValue();
+  await reveal.getByRole('button', { name: 'Done' }).click();
+  const badge = page.getByRole('button', { name: /^Change agents for Harness: / });
+  await expect(badge).toHaveAccessibleName(
+    'Change agents for Harness: 2 agents · Default: Builder',
+  );
+
+  // Its client acts as either, by name, and falls back on the default.
+  const client = await connect(token);
+  const listed = await client.callTool({ name: 'list_agents', arguments: {} });
+  const roster = mcpAgentTools.list_agents.output.parse(listed.structuredContent);
+  expect(roster.agents.map(({ name }) => name).sort()).toEqual(['Builder', 'Reviewer']);
+  expect(roster.agents.find(({ id }) => id === roster.defaultAgentId)?.name).toBe('Builder');
+  await client.close();
+
+  // Changed in place: the same secret now acts as every agent and names one on each call.
+  await badge.click();
+  const change = page.getByRole('dialog', { name: 'Agents for Harness' });
+  await expect(change.getByRole('checkbox', { name: /Builder/ })).toBeChecked();
+  await change.getByRole('button', { name: 'All agents', exact: true }).click();
+  await change.getByLabel('Default agent').selectOption({ label: 'None — require asAgent' });
+  await change.getByRole('button', { name: 'Save' }).click();
+  await expect(change).toBeHidden();
+  await expect(badge).toHaveAccessibleName(
+    'Change agents for Harness: All agents · asAgent required',
+  );
+  await page.reload();
+  await expect(badge).toHaveAccessibleName(
+    'Change agents for Harness: All agents · asAgent required',
+    { timeout: APP_LOAD_TIMEOUT },
+  );
+  const again = await connect(token);
+  const refused = await again.callTool({ name: 'list_projects', arguments: {} });
+  expect(refused.isError).toBe(true);
+  await again.close();
+
+  // Settings → Agents lists it apart under each agent, and deleting one leaves it connected.
+  await openAgents(page, f.workspaceId);
+  const card = page.getByRole('region', { name: 'Builder' });
+  await expect(card.getByText('Harness')).toBeVisible();
+  await expect(card.getByText('Shared', { exact: true })).toBeVisible();
+  await expect(
+    card.getByText(/^Token · All agents · Not used yet|^Token · All agents · Last used/),
+  ).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Move Harness to another agent' })).toHaveCount(0);
+  await card.getByRole('button', { name: 'Delete agent' }).click();
+  const confirm = page.getByRole('dialog', { name: 'Delete Builder' });
+  await expect(confirm).toContainText(
+    '“Harness” is shared with other agents. It stays connected, but can no longer act as Builder.',
+  );
+  await confirm.getByRole('button', { name: 'Delete agent' }).click();
+  await expect(card).toBeHidden();
+  const tokens = await page.request.get('/api/mcp-tokens', { headers: f.headers });
+  const { tokens: listedTokens, agentGrants } = mcpTokensResponseSchema.parse(await tokens.json());
+  const harness = listedTokens.find(({ name }) => name === 'Harness')!;
+  expect(agentGrants.find(({ tokenId }) => tokenId === harness.id)).toMatchObject({
+    agentScope: 'all',
+    agentId: null,
+  });
 });
 
 test('limits an agent to a tier and chosen projects, which its client follows (THR-215)', async ({

@@ -29,7 +29,7 @@ test('create a workspace MCP token, reveal it once, rename it and revoke it in S
   await expect(secret).toBeFocused();
   await reveal.getByRole('button', { name: 'Done' }).click();
   await expect(reveal).toBeHidden();
-  await expect(page.getByText('Review agent', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Rename Review agent' })).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'MCP token' })).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Rename Review agent' }).click();
@@ -46,10 +46,10 @@ test('create a workspace MCP token, reveal it once, rename it and revoke it in S
   await expect(name).toHaveValue('Release agent');
   await name.press('Enter');
   await expect(rename).toBeHidden();
-  await expect(page.getByText('Release agent', { exact: true })).toBeVisible();
-  await expect(page.getByText('Review agent', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Rename Release agent' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Rename Review agent' })).toHaveCount(0);
   await page.reload();
-  await expect(page.getByText('Release agent', { exact: true })).toBeVisible({
+  await expect(page.getByRole('button', { name: 'Rename Release agent' })).toBeVisible({
     timeout: APP_LOAD_TIMEOUT,
   });
 

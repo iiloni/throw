@@ -22,6 +22,7 @@ import {
   Plus,
   ShieldCheck,
   SquarePen,
+  Users,
 } from 'lucide-react';
 import { type FormEvent, useContext, useEffect, useId, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -192,12 +193,38 @@ export function AgentSettings({
   );
 }
 
-function connectionLine(connection: AgentConnection) {
+type SharedConnection = Agent['sharedConnections'][number];
+
+function connectionLine(connection: AgentConnection | SharedConnection) {
   const kind = connection.kind === 'app' ? (connection.clientName ?? 'App') : 'Token';
   const used = connection.lastUsedAt
     ? `Last used ${when.format(new Date(connection.lastUsedAt))}`
     : 'Not used yet';
-  return `${kind} · ${used}`;
+  if (!('agentScope' in connection)) return `${kind} · ${used}`;
+  // A shared one (THR-237) says whom it is shared among, and whether calls default to this one.
+  const among = connection.agentScope === 'all' ? 'All agents' : 'Selected agents';
+  return [kind, among, connection.isDefault && 'Default', used].filter(Boolean).join(' · ');
+}
+
+/**
+ * What deleting an agent does to the tokens and apps shared with it (THR-237): they stay, and
+ * those that defaulted to it must name an agent on every call.
+ */
+export function sharedDeleteNotice(agent: Pick<Agent, 'name' | 'sharedConnections'>) {
+  const shared = agent.sharedConnections;
+  if (shared.length === 0) return null;
+  const defaults = shared.filter(({ isDefault }) => isDefault).length;
+  if (shared.length === 1) {
+    const only = shared[0]!;
+    const stays = `“${only.name}” is shared with other agents. It stays connected, but can no longer act as ${agent.name}.`;
+    return defaults
+      ? `${stays} Its calls will have to name their agent, since this was its default.`
+      : stays;
+  }
+  const stay = `${shared.length} shared tokens and apps stay connected, but can no longer act as ${agent.name}.`;
+  return defaults
+    ? `${stay} ${defaults === 1 ? 'The one' : `The ${defaults}`} that defaulted to it will have to name an agent on every call.`
+    : stay;
 }
 
 const TIERS: { value: AgentAccess; icon: LucideIcon; description: string }[] = [
@@ -317,7 +344,7 @@ function AgentCard({
             </Button>
           </SettingsRow>
         )}
-        {agent.connections.length === 0 ? (
+        {agent.connections.length === 0 && agent.sharedConnections.length === 0 ? (
           <SettingsRow
             label="Nothing connected"
             description="Choose this agent when you create a token or approve an app."
@@ -344,6 +371,22 @@ function AgentCard({
             </SettingsRow>
           ))
         )}
+        {agent.sharedConnections.map((connection) => (
+          <SettingsRow
+            key={connection.id}
+            icon={connection.kind === 'app' ? AppWindow : KeyRound}
+            label={
+              <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+                <span className="break-all">{connection.name}</span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-foreground/[0.06] px-2 py-px font-medium text-muted-foreground text-xs leading-5">
+                  <Users aria-hidden className="size-3" />
+                  Shared
+                </span>
+              </span>
+            }
+            description={connectionLine(connection)}
+          />
+        ))}
         <InstructionsField
           key={agent.instructions ?? ''}
           value={agent.instructions}
@@ -854,6 +897,7 @@ function DeleteAgent({
   const close = () => {
     if (!busy) onClose();
   };
+  const notice = sharedDeleteNotice(agent);
   async function remove() {
     if (busy) return;
     setBusy(true);
@@ -879,6 +923,7 @@ function DeleteAgent({
           token it came through. Webhooks that wake on its mentions are deleted with it. To keep its
           comments, history and webhooks under another agent, merge it instead.
         </p>
+        {notice && <p className="break-words text-muted-foreground text-sm">{notice}</p>}
         {error && (
           <p role="alert" className="text-destructive text-sm">
             {error}
