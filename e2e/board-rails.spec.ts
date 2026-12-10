@@ -44,15 +44,54 @@ test.describe('desktop rails', () => {
         }),
     );
 
-  /** Closes the backlog to its strip, once it has opened and the strip it leaves has settled. */
-  async function closeBacklog(page: Page) {
+  /**
+   * Starts recording the backlog's width, and the room its row leaves it beside the closed strip
+   * and the gaps either side, as each frame is drawn; the function returned stops and returns
+   * them. They are read in a ResizeObserver made after the board's: the board sets the rail's
+   * width from the row in its own observer, which runs only as a frame is drawn, so a read
+   * between frames (a timer after one) can find the row already moved by work done since and
+   * the rail not yet caught up, though no frame ever shows them apart.
+   */
+  async function recordDrawnWidths(page: Page) {
+    await page.evaluate(() => {
+      const aside = document.querySelector<HTMLElement>('aside[data-origin="backlog"]')!;
+      const row = aside.parentElement!;
+      const drawn: { width: number; room: number }[] = [];
+      const observer = new ResizeObserver(() =>
+        drawn.push({
+          width: aside.getBoundingClientRect().width,
+          room: row.getBoundingClientRect().width - 64 - 40,
+        }),
+      );
+      observer.observe(row);
+      observer.observe(aside);
+      Object.assign(window, { drawnWidths: { drawn, observer } });
+    });
+    return () =>
+      page.evaluate(() => {
+        const { drawn, observer } = (
+          window as unknown as {
+            drawnWidths: { drawn: { width: number; room: number }[]; observer: ResizeObserver };
+          }
+        ).drawnWidths;
+        observer.disconnect();
+        return drawn;
+      });
+  }
+
+  /** Closes a rail to its strip, once it has opened and the strip it leaves has settled. */
+  async function closeRail(page: Page, name: 'Backlog' | 'Closed') {
     // Clicked while the opening rail still clips it, the button is first scrolled into view,
-    // which leaves the rail's content shifted sideways.
-    const close = rail(page, 'Backlog').getByRole('button', { name: 'Close backlog' });
+    // which leaves the rail's content shifted sideways. The rail opening the rest of the way
+    // then shifts it back under the pointer between press and release, which lands on the
+    // button beside it, and the click on neither.
+    const close = rail(page, name).getByRole('button', { name: `Close ${name.toLowerCase()}` });
     await expect(close).toBeInViewport({ ratio: 1 });
     await close.click();
-    await expect.poll(() => widthOf(rail(page, 'Backlog'))).toBe(64);
+    await expect.poll(() => widthOf(rail(page, name))).toBe(64);
   }
+
+  const closeBacklog = (page: Page) => closeRail(page, 'Backlog');
 
   /**
    * Waits, in the page, until every rearranging place has sat unshifted and still, with no copy
@@ -333,7 +372,16 @@ test.describe('desktop rails', () => {
     // A wide window opens the backlog as a column; both rails start from their strips here.
     await closeBacklog(page);
 
-    async function press(name: 'backlog' | 'closed', hold: number, drift = 0) {
+    /**
+     * Presses a strip for `hold` ms, and on until `opened` shows when it is given: the page
+     * times the hold, and a long task there can hold its timer back past the release, which as
+     * input runs ahead of it and makes the press a click.
+     */
+    async function press(
+      name: 'backlog' | 'closed',
+      hold: number,
+      { drift = 0, opened }: { drift?: number; opened?: Locator } = {},
+    ) {
       // A closing rail's strip is as wide as the rail still is.
       const box = (await (await settled(strip(name))).boundingBox())!;
       const x = box.x + box.width / 2;
@@ -342,6 +390,7 @@ test.describe('desktop rails', () => {
       await page.mouse.down();
       if (drift) await page.mouse.move(x + drift, y, { steps: 4 });
       await page.waitForTimeout(hold);
+      if (opened) await expect(opened).toBeVisible();
       await page.mouse.up();
     }
 
@@ -350,6 +399,7 @@ test.describe('desktop rails', () => {
       ['closed', closed, backlog],
     ] as const) {
       const otherName = name === 'backlog' ? 'closed' : 'backlog';
+      const title = name === 'backlog' ? 'Backlog' : 'Closed';
       // The other rail stands open as a column, to see the gallery send it back to its strip.
       await strip(otherName).click();
       await expect(other.getByRole('button', { name: 'Open as a gallery' })).toBeVisible();
@@ -357,21 +407,21 @@ test.describe('desktop rails', () => {
       // Let go early: a click, which opens a column.
       await press(name, 120);
       await expect(zone.getByRole('button', { name: 'Open as a gallery' })).toBeVisible();
-      await zone.getByRole('button', { name: `Close ${name}` }).click();
+      await closeRail(page, title);
 
       // Moved off the strip while held: nothing opens, however long it is held.
-      await press(name, 700, name === 'backlog' ? 80 : -80);
+      await press(name, 700, { drift: name === 'backlog' ? 80 : -80 });
       await page.waitForTimeout(300);
       await expect(strip(name)).toBeVisible();
       await expect(zone.getByRole('button', { name: 'Back to a column' })).toHaveCount(0);
 
       // Held: the gallery, which letting go does not take back to a column.
-      await press(name, 700);
-      await expect(zone.getByRole('button', { name: 'Back to a column' })).toBeVisible();
+      const gallery = zone.getByRole('button', { name: 'Back to a column' });
+      await press(name, 700, { opened: gallery });
       await expect(strip(otherName)).toBeVisible();
       await page.waitForTimeout(300);
-      await expect(zone.getByRole('button', { name: 'Back to a column' })).toBeVisible();
-      await zone.getByRole('button', { name: `Close ${name}` }).click();
+      await expect(gallery).toBeVisible();
+      await closeRail(page, title);
       await expect(strip(name)).toBeVisible();
     }
 
@@ -437,17 +487,17 @@ test.describe('desktop rails', () => {
     await backlog.getByRole('button', { name: 'Open as a gallery' }).click();
     await settled(card(page, 'Pane four'));
     const wide = await restingWidth(backlog);
-    // Every frame of the pane opening: the gallery's width, and the room its row leaves it
-    // beside the closed strip and the gaps either side. Sampling runs until the gallery has
-    // narrowed and it and its cards have held still for a while, however long a loaded host
-    // takes to open the pane, with a ceiling that leaves a failure to narrow to the checks.
+    const drawnWidths = await recordDrawnWidths(page);
+    // Every frame of the pane opening: the gallery's width and its last card's place. Sampling
+    // runs until the gallery has narrowed and it and its cards have held still for a while,
+    // however long a loaded host takes to open the pane, with a ceiling that leaves a failure to
+    // narrow to the checks.
     const frames = page.evaluate(
       (wide) =>
-        new Promise<{ width: number; room: number; card: number }[]>((resolve) => {
+        new Promise<{ width: number; card: number }[]>((resolve) => {
           const aside = document.querySelector<HTMLElement>('aside[data-origin="backlog"]')!;
-          const row = aside.parentElement!;
           const last = [...aside.querySelectorAll<HTMLElement>('[data-slot]')].at(-1)!;
-          const seen: { width: number; room: number; card: number }[] = [];
+          const seen: { width: number; card: number }[] = [];
           const started = performance.now();
           let still = started;
           // Read once each frame has been laid out and drawn, not part way through one.
@@ -456,7 +506,6 @@ test.describe('desktop rails', () => {
               const now = performance.now();
               const frame = {
                 width: aside.getBoundingClientRect().width,
-                room: row.getBoundingClientRect().width - 64 - 40,
                 card: last.getBoundingClientRect().left,
               };
               const previous = seen.at(-1);
@@ -477,14 +526,16 @@ test.describe('desktop rails', () => {
     );
     await card(page, 'Pane one').click();
     const seen = await frames;
+    const drawn = await drawnWidths();
     await expect(page.getByRole('region', { name: 'Task', exact: true })).toBeVisible();
     const narrow = seen.at(-1)!.width;
     expect(narrow).toBeLessThan(wide - 200);
     // It narrows with the pane, frame by frame, rather than chasing it with a spring re-aimed
     // every frame, which lagged behind the pane and then bounced past where it ends up.
-    for (const frame of seen) expect(Math.abs(frame.width - frame.room)).toBeLessThan(1);
-    for (let index = 1; index < seen.length; index++)
-      expect(seen[index]!.width).toBeLessThanOrEqual(seen[index - 1]!.width + 0.5);
+    expect(drawn.length).toBeGreaterThan(1);
+    for (const frame of drawn) expect(Math.abs(frame.width - frame.room)).toBeLessThan(1);
+    for (let index = 1; index < drawn.length; index++)
+      expect(drawn[index]!.width).toBeLessThanOrEqual(drawn[index - 1]!.width + 0.5);
     // The cards are laid out once for the narrower gallery, as Catch's are beside a note, so
     // each springs one way to its new place instead of being re-aimed on every frame.
     const moves = seen.map((frame) => frame.card);
@@ -533,67 +584,66 @@ test.describe('desktop rails', () => {
     const sampleMotion = (opening: boolean) =>
       page.evaluate(
         (opening) =>
-          new Promise<
-            { width: number; room: number; masonry: string; cardX: number; headerRight: number }[]
-          >((resolve) => {
-            const aside = document.querySelector<HTMLElement>('aside[data-origin="backlog"]')!;
-            const row = aside.parentElement!;
-            const grid = aside.querySelector<HTMLElement>('[data-masonry]')!;
-            // Fifth card moves between row 1 (5 columns) and row 2 (4 columns) on sidebar toggle.
-            const fifth = aside.querySelectorAll<HTMLElement>('[data-slot]')[4]!;
-            const closeBtn = aside.querySelector<HTMLElement>(
-              'button[aria-label="Close backlog"]',
-            )!;
-            const seen: {
-              width: number;
-              room: number;
-              masonry: string;
-              cardX: number;
-              headerRight: number;
-            }[] = [];
-            const started = performance.now();
-            let still = started;
-            // Every frame until the sidebar has slid all the way (open to its own width, or
-            // closed and gone) and the gallery and card have held still for a while, however
-            // long a loaded host takes, with a ceiling that leaves a failure to the checks. Its
-            // spring rests a pixel or so short of closed until it is removed.
-            const sample = () =>
-              setTimeout(() => {
-                const now = performance.now();
-                const frame = {
-                  width: aside.getBoundingClientRect().width,
-                  room: row.getBoundingClientRect().width - 64 - 40,
-                  masonry: grid.getAttribute('data-masonry') ?? '',
-                  cardX: fifth.getBoundingClientRect().left - grid.getBoundingClientRect().left,
-                  headerRight: closeBtn.getBoundingClientRect().right,
-                };
-                const previous = seen.at(-1);
-                seen.push(frame);
-                const search = document.querySelector<HTMLElement>('search[data-docked]');
-                const slid = opening
-                  ? search !== null &&
-                    search.parentElement!.getBoundingClientRect().width >=
-                      search.getBoundingClientRect().width - 0.5
-                  : search === null;
-                if (
-                  !previous ||
-                  !slid ||
-                  Math.abs(frame.width - previous.width) > 0.5 ||
-                  Math.abs(frame.cardX - previous.cardX) > 0.5
-                )
-                  still = now;
-                if (now - still < 300 && now - started < 10_000) requestAnimationFrame(sample);
-                else resolve(seen);
-              });
-            requestAnimationFrame(sample);
-          }),
+          new Promise<{ width: number; masonry: string; cardX: number; headerRight: number }[]>(
+            (resolve) => {
+              const aside = document.querySelector<HTMLElement>('aside[data-origin="backlog"]')!;
+              const grid = aside.querySelector<HTMLElement>('[data-masonry]')!;
+              // Fifth card moves between row 1 (5 columns) and row 2 (4 columns) on sidebar toggle.
+              const fifth = aside.querySelectorAll<HTMLElement>('[data-slot]')[4]!;
+              const closeBtn = aside.querySelector<HTMLElement>(
+                'button[aria-label="Close backlog"]',
+              )!;
+              const seen: {
+                width: number;
+                masonry: string;
+                cardX: number;
+                headerRight: number;
+              }[] = [];
+              const started = performance.now();
+              let still = started;
+              // Every frame until the sidebar has slid all the way (open to its own width, or
+              // closed and gone) and the gallery and card have held still for a while, however
+              // long a loaded host takes, with a ceiling that leaves a failure to the checks. Its
+              // spring rests a pixel or so short of closed until it is removed.
+              const sample = () =>
+                setTimeout(() => {
+                  const now = performance.now();
+                  const frame = {
+                    width: aside.getBoundingClientRect().width,
+                    masonry: grid.getAttribute('data-masonry') ?? '',
+                    cardX: fifth.getBoundingClientRect().left - grid.getBoundingClientRect().left,
+                    headerRight: closeBtn.getBoundingClientRect().right,
+                  };
+                  const previous = seen.at(-1);
+                  seen.push(frame);
+                  const search = document.querySelector<HTMLElement>('search[data-docked]');
+                  const slid = opening
+                    ? search !== null &&
+                      search.parentElement!.getBoundingClientRect().width >=
+                        search.getBoundingClientRect().width - 0.5
+                    : search === null;
+                  if (
+                    !previous ||
+                    !slid ||
+                    Math.abs(frame.width - previous.width) > 0.5 ||
+                    Math.abs(frame.cardX - previous.cardX) > 0.5
+                  )
+                    still = now;
+                  if (now - still < 300 && now - started < 10_000) requestAnimationFrame(sample);
+                  else resolve(seen);
+                });
+              requestAnimationFrame(sample);
+            },
+          ),
         opening,
       );
 
     // Open the docked search sidebar while the backlog gallery is expanded.
+    let drawnWidths = await recordDrawnWidths(page);
     const expandFrames = sampleMotion(true);
     await page.keyboard.press('ControlOrMeta+k');
     const expanded = await expandFrames;
+    let drawn = await drawnWidths();
     await expect(
       page.getByRole('search', { name: 'Search the board', exact: true }),
     ).toHaveAttribute('data-docked', '');
@@ -601,7 +651,8 @@ test.describe('desktop rails', () => {
     const narrow = expanded.at(-1)!.width;
     expect(narrow).toBeLessThan(wide - 300);
     // The rail follows the row frame-by-frame while the sidebar slides in.
-    for (const frame of expanded) expect(Math.abs(frame.width - frame.room)).toBeLessThan(1);
+    expect(drawn.length).toBeGreaterThan(1);
+    for (const frame of drawn) expect(Math.abs(frame.width - frame.room)).toBeLessThan(1);
     // Masonry computes once for the resting width instead of recomputing on every animation frame.
     const expandLayouts = new Set(expanded.map((frame) => frame.masonry));
     expect(expandLayouts.size).toBeLessThanOrEqual(2);
@@ -623,15 +674,18 @@ test.describe('desktop rails', () => {
     expect(fifthNarrow!.y).toBeGreaterThan(firstNarrow!.y + 40);
 
     // Collapse the docked search sidebar and verify the reverse transition.
+    drawnWidths = await recordDrawnWidths(page);
     const collapseFrames = sampleMotion(false);
     await page.keyboard.press('Escape');
     const collapsed = await collapseFrames;
+    drawn = await drawnWidths();
     await expect(page.getByRole('search', { name: 'Search the board', exact: true })).toHaveCount(
       0,
     );
 
     expect(collapsed.at(-1)!.width).toBeCloseTo(wide, 0);
-    for (const frame of collapsed) expect(Math.abs(frame.width - frame.room)).toBeLessThan(1);
+    expect(drawn.length).toBeGreaterThan(1);
+    for (const frame of drawn) expect(Math.abs(frame.width - frame.room)).toBeLessThan(1);
     const collapseLayouts = new Set(collapsed.map((frame) => frame.masonry));
     expect(collapseLayouts.size).toBeLessThanOrEqual(2);
     const collapseHeaderRights = collapsed.map((frame) => frame.headerRight);
