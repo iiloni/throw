@@ -110,7 +110,7 @@ export function AgentScopePicker({
       agents={agents}
       tokenName={tokenName}
       value={value.pinned}
-      onChange={(pick) => onChange({ ...value, pinned: pick })}
+      onChange={(pick) => onChange({ ...value, scope: 'pinned', pinned: pick })}
       disabled={disabled}
       fieldClassName={fieldClassName}
       labelClassName={labelClassName}

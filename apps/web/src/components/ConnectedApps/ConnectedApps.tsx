@@ -153,6 +153,16 @@ export function ConnectedApps() {
                 ? { ...current, agentGrants: withGrant(current.agentGrants, saved) }
                 : current,
             );
+            // The server's word replaces the guess: a new agent named here has its id only there.
+            void api.oauthGrants(AbortSignal.timeout(10_000)).then(
+              ({ grants, agentGrants }) =>
+                setState((current) =>
+                  current.status === 'ready'
+                    ? { status: 'ready', grants, agentGrants: agentGrants ?? [] }
+                    : current,
+                ),
+              () => {},
+            );
             // The agents' own lists of what acts as them, and any agent the change started.
             mcp?.refresh();
           }}

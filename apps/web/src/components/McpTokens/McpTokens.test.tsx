@@ -26,6 +26,7 @@ vi.mock('@/lib/api', () => ({
 }));
 
 import { ApiError } from '@/lib/api';
+import { CompatibilityError } from '@/lib/compatibility';
 import { McpTokens } from './McpTokens';
 
 const workspaceId = '0199a0a0-0000-7000-8000-000000000001';
@@ -440,4 +441,44 @@ test('keeps the change open when an agent has gone, and drops a revoked token', 
   expect(await within(dialog).findByText('This token has been revoked.')).toBeVisible();
   expect(handlers.removed).toHaveBeenCalledWith(token.id);
   expect(handlers.regranted).not.toHaveBeenCalled();
+});
+
+test('asks the server afresh before sharing a token, and says when it is too old', async () => {
+  support.multi = true;
+  support.ensure.mockRejectedValueOnce(new CompatibilityError('server-too-old'));
+  show({ agents: team });
+  const dialog = await openCreate();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'All agents' }));
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Create token' }));
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+    'Sharing among agents needs a newer Throw server.',
+  );
+  expect(support.ensure).toHaveBeenCalledWith(true);
+  expect(api.createMcpToken).not.toHaveBeenCalled();
+});
+
+test('keeps a change open to retry when the server is too old to share tokens', async () => {
+  support.multi = true;
+  api.updateMcpToken.mockResolvedValue(token);
+  show({
+    agents: team,
+    agentGrants: [
+      { tokenId: token.id, agentScope: 'pinned', agentId: reviewerId, allowedAgentIds: [] },
+    ],
+  });
+  fireEvent.click(screen.getByRole('button', { name: /^Change agents for Code agent/ }));
+  const dialog = await screen.findByRole('dialog', { name: 'Agents for Code agent' });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'All agents' }));
+  support.ensure.mockRejectedValueOnce(new CompatibilityError('server-too-old'));
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+    'Sharing among agents needs a newer Throw server.',
+  );
+  expect(api.updateMcpToken).not.toHaveBeenCalled();
+  const save = within(dialog).getByRole('button', { name: 'Save' });
+  expect(save).toBeEnabled();
+  fireEvent.click(save);
+  await waitFor(() =>
+    expect(api.updateMcpToken).toHaveBeenCalledWith(token.id, { agentScope: 'all', agent: null }),
+  );
 });

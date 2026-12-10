@@ -137,7 +137,7 @@ const builder = option('0199a0a0-0000-7000-8000-0000000000a2', 'Builder');
 
 it('badges the agents an app acts as, and changes them without reinstalling it', async () => {
   support.multi = true;
-  api.oauthGrants.mockResolvedValue({
+  api.oauthGrants.mockResolvedValueOnce({
     grants: [grant],
     agentGrants: [
       {
@@ -161,6 +161,13 @@ it('badges the agents an app acts as, and changes them without reinstalling it',
   expect(within(dialog).getByRole('checkbox', { name: /Reviewer/ })).toBeChecked();
   fireEvent.click(within(dialog).getByRole('button', { name: 'One agent' }));
   fireEvent.change(within(dialog).getByLabelText('Agent'), { target: { value: builder.id } });
+  // The list is read again after saving: a new agent named there has its id only on the server.
+  api.oauthGrants.mockResolvedValue({
+    grants: [grant],
+    agentGrants: [
+      { tokenId: grant.id, agentScope: 'pinned', agentId: builder.id, allowedAgentIds: [] },
+    ],
+  });
   fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
   await waitFor(() =>
     expect(api.updateOauthGrant).toHaveBeenCalledWith(grant.id, {
@@ -169,7 +176,8 @@ it('badges the agents an app acts as, and changes them without reinstalling it',
     }),
   );
   await waitFor(() => expect(dialog).not.toBeInTheDocument());
-  expect(screen.getByText('Builder')).toBeInTheDocument();
+  await waitFor(() => expect(api.oauthGrants).toHaveBeenCalledTimes(2));
+  expect(await screen.findByText('Builder')).toBeInTheDocument();
   expect(refresh).toHaveBeenCalled();
 });
 

@@ -20,7 +20,11 @@ import { SettingsRow, SettingsSection } from '@/components/SettingsSection/Setti
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ApiError, api } from '@/lib/api';
-import { useMultiAgentTokensSupport } from '@/lib/compatibility';
+import {
+  CompatibilityError,
+  ensureMultiAgentTokensSupport,
+  useMultiAgentTokensSupport,
+} from '@/lib/compatibility';
 import { agentOf, grantOf, McpSettingsContext } from '@/lib/mcpSettings';
 import { getServerUrl } from '@/lib/serverUrl';
 
@@ -257,11 +261,17 @@ function CreateToken({
     setBusy(true);
     setError('');
     try {
+      // Asked afresh: a form opened before the server changed could send fields it refuses.
+      if (sharing) await ensureMultiAgentTokensSupport(true);
       const created = await api.createMcpToken(body.data);
       onCreate(created.metadata, created.agents, created.agentGrant);
       setToken(created.token);
-    } catch {
-      setError('Could not create the token. Try again.');
+    } catch (failure) {
+      setError(
+        failure instanceof CompatibilityError && failure.issue === 'server-too-old'
+          ? 'Sharing among agents needs a newer Throw server.'
+          : 'Could not create the token. Try again.',
+      );
     } finally {
       setBusy(false);
     }

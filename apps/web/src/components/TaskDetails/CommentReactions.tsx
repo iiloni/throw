@@ -80,15 +80,27 @@ export function reactorName(reaction: CommentReaction, agent: Mentionable | null
     : `${author(reaction.userId)} via ${reaction.viaTokenName}`;
 }
 
-type Reactor = { name: string; agent: Mentionable | null };
+type Reactor = { key: string; name: string; agent: Mentionable | null };
+
+/**
+ * Who a reaction is from, as the server tells them apart: the person, or the agent (or, from
+ * an older server, the token) they reacted as. Two agents or people can share a name.
+ */
+const reactorKey = (reaction: CommentReaction) =>
+  reaction.viaTokenName === null
+    ? reaction.userId
+    : reaction.viaAgentId
+      ? `${reaction.userId}:agent:${reaction.viaAgentId}`
+      : `${reaction.userId}:token:${reaction.viaTokenName}`;
 
 /** A group's reactors, each once, oldest first. */
 export function reactorsOf(group: ReactionGroup, agentOf: AgentOf = noAgent): Reactor[] {
   const reactors = new Map<string, Reactor>();
   for (const reaction of group.reactions) {
+    const key = reactorKey(reaction);
+    if (reactors.has(key)) continue;
     const agent = agentOf(reaction);
-    const name = reactorName(reaction, agent);
-    if (!reactors.has(name)) reactors.set(name, { name, agent });
+    reactors.set(key, { key, name: reactorName(reaction, agent), agent });
   }
   return [...reactors.values()];
 }
@@ -280,7 +292,7 @@ export function ReactionTray({
               <span className="sr-only">{nameOf(group.emoji)}:</span>
               <span className="min-w-0">
                 {reactorsOf(group, agentOf).map((reactor, index) => (
-                  <Fragment key={reactor.name}>
+                  <Fragment key={reactor.key}>
                     {index > 0 && ', '}
                     <span className="inline-flex items-center gap-1 align-bottom">
                       {reactor.agent && (

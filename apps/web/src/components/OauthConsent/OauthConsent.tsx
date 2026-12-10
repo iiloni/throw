@@ -27,7 +27,11 @@ import { Input } from '@/components/ui/input';
 import { arrivedBySwitching, switchAccount } from '@/lib/accounts';
 import { ApiError, api } from '@/lib/api';
 import { endExpiredSession, getAuthToken, getSignedInUser } from '@/lib/auth';
-import { useMultiAgentTokensSupport } from '@/lib/compatibility';
+import {
+  CompatibilityError,
+  ensureMultiAgentTokensSupport,
+  useMultiAgentTokensSupport,
+} from '@/lib/compatibility';
 import { useEntryMotion } from '@/lib/entryMotion';
 import { isLoopbackHost, safeCallback, suggestedName } from '@/lib/oauthConsent';
 import { leaveForCallback } from '@/lib/pageLoad';
@@ -271,6 +275,20 @@ function ConsentForm({
     }
     setBusy(decision);
     setError('');
+    if (decision === 'approve' && sharing) {
+      // Asked afresh: a page opened before the server changed could send fields it refuses.
+      try {
+        await ensureMultiAgentTokensSupport(true);
+      } catch (failure) {
+        setBusy(null);
+        setError(
+          failure instanceof CompatibilityError && failure.issue === 'server-too-old'
+            ? 'Sharing among agents needs a newer Throw server.'
+            : 'Could not reach Throw. Check your connection and try again.',
+        );
+        return;
+      }
+    }
     try {
       const { callbackUrl } =
         decision === 'approve' && body.success

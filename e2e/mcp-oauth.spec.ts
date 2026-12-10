@@ -408,12 +408,14 @@ test('an app approved for every agent names one per call, and changes agents in 
     .object({ workspaces: z.array(z.object({ id: z.string() })) })
     .parse(await (await page.request.get('/api/mcp-tokens', { headers: account.headers })).json());
   const workspaceId = tokens.workspaces[0]!.id;
+  const agentIds = new Map<string, string>();
   for (const name of ['Reviewer', 'Builder']) {
     const made = await page.request.post('/api/agents', {
       headers: account.headers,
       data: { workspaceId, name },
     });
     expect(made.status(), await made.text()).toBe(201);
+    agentIds.set(name, z.object({ id: z.string() }).parse(await made.json()).id);
   }
   const connection = await startConnection(page);
   const { arrivals } = await watchCallback(page);
@@ -464,6 +466,22 @@ test('an app approved for every agent names one per call, and changes agents in 
   await change.getByRole('button', { name: 'Save' }).click();
   await expect(change).toBeHidden();
   await expect(badge).toHaveAccessibleName('Change agents for Claude: Reviewer');
+  const grants = z
+    .object({
+      agentGrants: z.array(
+        z.object({
+          agentScope: z.string(),
+          agentId: z.string().nullable(),
+          allowedAgentIds: z.array(z.string()),
+        }),
+      ),
+    })
+    .parse(
+      await (await page.request.get('/api/mcp-oauth/grants', { headers: account.headers })).json(),
+    );
+  expect(grants.agentGrants).toEqual([
+    { agentScope: 'pinned', agentId: agentIds.get('Reviewer'), allowedAgentIds: [] },
+  ]);
   const pinned = await postMcp(page.request, {
     headers: {
       Authorization: `Bearer ${access_token}`,
