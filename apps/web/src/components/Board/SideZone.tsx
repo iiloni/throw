@@ -14,6 +14,7 @@ import {
   motion,
   useMotionValue,
   useReducedMotion,
+  type Variants,
 } from 'motion/react';
 import {
   Fragment,
@@ -505,6 +506,21 @@ function DwellRing({ active }: { active: boolean }) {
  * a gallery goes back to a column from its header, and Escape returns it to the state it
  * came from (panel or strip).
  */
+/** What a rail shows: the dropzones for a held card, its strip, or its cards. */
+type RailView = 'tiles' | 'strip' | 'open';
+
+/**
+ * The strip fades in and out, except that it goes at once as the rail opens: the rail
+ * springing wide reveals the cards in its place, and a strip fading over them reads as a ghost.
+ */
+const stripFade: Variants = {
+  hidden: (next: RailView) => ({
+    opacity: 0,
+    transition: { duration: next === 'open' ? 0 : 0.16 },
+  }),
+  shown: { opacity: 1, transition: { duration: 0.16 } },
+};
+
 export function SideZone({ zone, geometry }: { zone: Zone; geometry: RailGeometry }) {
   const state = board.use();
   const held = drag.use();
@@ -541,6 +557,11 @@ export function SideZone({ zone, geometry }: { zone: Zone; geometry: RailGeometr
   );
   const width = useRailSpring(geometry.drawn, geometry.mode, geometry.tracking);
   const start = zone === 'backlog';
+  const shown: RailView = tiles
+    ? 'tiles'
+    : view === 'strip' && !geometry.tracking
+      ? 'strip'
+      : 'open';
   // A gallery takes the board, remembering where it came from so Escape can return it there.
   const setView = (next: ZoneState) => setZoneView(zone, next);
   // The snap the held edge would make if let go now, to mark crossing into another.
@@ -691,14 +712,9 @@ export function SideZone({ zone, geometry }: { zone: Zone; geometry: RailGeometr
       // Anything clicked in a peek (a card, a filter, its header's buttons) keeps it open.
       onClickCapture={peeking ? keepPeek : undefined}
     >
-      {/*
-        Clips the rail's content as it springs; the edge's grip reaches out past it. Each view
-        it cross-fades between keeps a layer of its own while shown (`[&>*]`), not only while
-        its fade runs: an Android WebView dropping that layer as a fade ended drew the panel's
-        header blank for a frame before painting it into the rail again.
-      */}
-      <div className="absolute inset-0 overflow-hidden [&>*]:will-change-[opacity]">
-        <AnimatePresence initial={false}>
+      {/* Clips the rail's content as it springs; the edge's grip reaches out past it. */}
+      <div className="absolute inset-0 overflow-hidden">
+        <AnimatePresence initial={false} custom={shown}>
           {tiles ? (
             // The rail keeps its width and turns into the targets: nothing on the board moves
             // or is covered for a card that is only passing.
@@ -769,10 +785,11 @@ export function SideZone({ zone, geometry }: { zone: Zone; geometry: RailGeometr
                 // A strip's width at its edge, whatever the rail's: crossing a panel opening or
                 // closing, its label stays where the strip is rather than floating over the cards.
                 style={{ width: STRIP_WIDTH, [start ? 'left' : 'right']: 0 }}
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.16 }}
+                custom={shown}
+                variants={stripFade}
+                initial="hidden"
+                animate="shown"
+                exit="hidden"
               >
                 <span className="relative flex">
                   <Icon className="size-5" aria-hidden />
@@ -791,7 +808,12 @@ export function SideZone({ zone, geometry }: { zone: Zone; geometry: RailGeometr
               // The header follows the rail's live width down to a single column, so its
               // actions stay at the rail's edge while the search sidebar or task pane slides.
               style={{ width: `max(100%, ${PANEL_WIDTH}px)`, [start ? 'left' : 'right']: 0 }}
-              initial={{ opacity: 0 }}
+              // Shown whole as the rail springs open, which reveals it: a fade in would lend it
+              // a layer of its own for the fade, and an Android WebView dropped that layer as the
+              // fade ended and drew the header blank for a frame. A layer kept for good instead
+              // made the edge's grip and the cards' shadows beside the rail blink. It fades out
+              // as the rail closes, under the strip coming back.
+              initial={false}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.2 }}

@@ -262,7 +262,15 @@ test.describe('board side fades', () => {
     // Every frame of the rail's spring: the fade at the rail's edge, and the scroller untouched.
     const frames = page.evaluate(
       () =>
-        new Promise<{ gap: number; mask: string; style: string | null }[]>((resolve) => {
+        new Promise<
+          {
+            gap: number;
+            mask: string;
+            style: string | null;
+            panel: string | null;
+            strip: boolean;
+          }[]
+        >((resolve) => {
           const rail = document.querySelector<HTMLElement>(
             '[data-board-row] > .board-rail[data-side="start"]',
           )!;
@@ -270,13 +278,22 @@ test.describe('board side fades', () => {
           const view = document.querySelector<HTMLElement>(
             '[data-seam] > [data-slot="scroll-area-viewport"]',
           )!;
-          const seen: { gap: number; mask: string; style: string | null }[] = [];
+          const seen: {
+            gap: number;
+            mask: string;
+            style: string | null;
+            panel: string | null;
+            strip: boolean;
+          }[] = [];
           const started = performance.now();
           requestAnimationFrame(function sample(now) {
+            const panel = rail.querySelector('.column-head')?.parentElement;
             seen.push({
               gap: Math.abs(fade.getBoundingClientRect().left - rail.getBoundingClientRect().right),
               mask: getComputedStyle(view).maskImage,
               style: view.getAttribute('style'),
+              panel: panel ? getComputedStyle(panel).opacity : null,
+              strip: rail.querySelector('button.spotlight-strip') !== null,
             });
             if (now - started < 900) requestAnimationFrame(sample);
             else resolve(seen);
@@ -292,21 +309,17 @@ test.describe('board side fades', () => {
       expect(frame.gap).toBeLessThan(1);
       expect(frame.mask).toBe('none');
       expect(frame.style).toBe(before);
+      // The rail springing open reveals its cards whole: nothing fades in over them, nor does
+      // the strip linger across them.
+      if (frame.panel !== null) {
+        expect(frame.panel).toBe('1');
+        expect(frame.strip).toBe(false);
+      }
     }
+    expect(seen.some((frame) => frame.panel !== null)).toBe(true);
     await expect(page.getByRole('heading', { name: 'Backlog', exact: true })).toBeVisible();
     await fadeStands(page, 'left', 'Backlog');
     await expect.poll(() => fade(page, 'left')).toBe(1);
-
-    // The views the rail cross-fades keep their layers once the fade ends, rather than dropping
-    // them and painting the panel into the rail again.
-    const views = await page.evaluate(() =>
-      [
-        ...document.querySelectorAll<HTMLElement>(
-          '[data-board-row] > .board-rail[data-side="start"] > .overflow-hidden > *',
-        ),
-      ].map((view) => getComputedStyle(view).willChange),
-    );
-    expect(views).toEqual(['opacity']);
 
     // Closing, the strip fades in at the rail's edge at its own width, never across the panel.
     const closing = page.evaluate(
