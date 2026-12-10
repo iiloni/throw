@@ -2,7 +2,7 @@
 
 Status: accepted (2026-11-22); quiet windows added 2026-11-23, made webhook-wide 2026-11-25,
 typing heartbeat added 2026-12-04, quiet mode added 2026-12-04, mention webhooks added
-2026-12-09
+2026-12-09 and woken by replies 2026-12-11
 
 ## Context
 
@@ -53,7 +53,8 @@ signing secret as UTF-8. The body is:
 `taskId`/`taskKey` appear for task and comment events, `statusTo` when a status changed,
 and `changedFields` for task and structure events (`project.name`, `status.isDefault`, …),
 so a receiver can filter without reading the feed. Comment events also carry `comment`: its `id`,
-and for a created or edited comment its `replyToId` (or null) and the `mentions` in it
+and for a created or edited comment its `replyToId` (or null), the `replyToAgentId` of the
+agent who wrote that comment (or null; THR-251) and the `mentions` in it
 (`[{ "kind": "agent", "id": "…", "name": "Throw Orchestrator" }]`, with current names), so an
 agent can tell it was asked something without reading the feed. The text stays out (added
 2026-12-05). Shared Zod schemas in
@@ -213,7 +214,14 @@ A webhook that wakes an agent for every change wakes it for every keystroke some
 saves. An agent that is asked things in comments only needs waking when it is asked. A
 webhook can therefore **follow one agent's mentions** (THR-216): `mentionAgentId`, one of the
 owner's own agents in the webhook's workspace (Settings' **Sends** field: "When @Name is
-mentioned").
+mentioned or replied to").
+
+- **Replies count as mentions** (THR-251). Someone answering the agent's comment with Reply
+  is talking to it, whether or not they repeat `@Name`. A new comment that replies to one the
+  agent wrote (`comments.via_agent_id`, which a merge repoints) wakes it as a mention would,
+  under the same rules below. Only the reply's creation does: editing it or deleting it
+  wakes nobody again, as an edit that keeps a mention does not. A reply whose target was
+  deleted before it was written is a plain comment.
 
 - **What it follows.** Only `comment.created` and `comment.updated` whose body newly
   `@mentions` the agent (`throw-mention:agent:<id>`): every agent a new comment mentions,
@@ -236,11 +244,12 @@ mentioned").
   widening it to every change.
 - **Narrowing drops what no longer fits.** Changing a webhook to follow one agent's mentions,
   or to one project, deletes its waiting (unattempted, pending or held) deliveries that the new
-  target would not have queued: anything but a comment notice mentioning that agent, or a
-  notice from another project. Retries and deliveries under way are left alone. Widening keeps
+  target would not have queued: anything but a comment notice mentioning that agent or a new
+  comment's notice whose `replyToAgentId` is that agent, or a notice from another project. Retries and deliveries under way are left alone. Widening keeps
   everything waiting. The change takes the workspace's webhook lock, as writes that fold do.
 - **Reading what woke it.** The agent calls `list_changes({ since, mentionedOnly: true })`
-  ([ADR 0014](0014-mcp-server.md#change-feed)) for only the comments mentioning it.
+  ([ADR 0014](0014-mcp-server.md#change-feed)) for only the comments mentioning it and the
+  replies to its comments.
 
 ### Delivery
 

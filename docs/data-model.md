@@ -506,7 +506,9 @@ A mention names a workspace participant in a comment by who they are, not by spe
   There are no notifications or inboxes yet; a mention is something an agent filtering the
   feed or a webhook can act on. A webhook can follow one agent's mentions alone
   (`webhooks.mention_agent_id`, THR-216), and `list_changes({ mentionedOnly: true })` reads
-  only the comments that mention the calling agent.
+  only the comments that mention the calling agent. Both count a new reply to the agent's
+  comment as a mention (THR-251), which `get_task` and `list_changes` mark with
+  `repliesToYou`.
 
 ## Agent
 

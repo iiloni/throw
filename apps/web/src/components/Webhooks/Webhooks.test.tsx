@@ -262,11 +262,13 @@ test("creates a webhook that wakes on one of the user's agents' mentions", async
   expect(sends).toHaveValue('');
   expect([...sends.querySelectorAll('option')].map((option) => option.textContent)).toEqual([
     'Every change',
-    'When @Reviewer is mentioned',
-    'When @Orchestrator is mentioned',
+    'When @Reviewer is mentioned or replied to',
+    'When @Orchestrator is mentioned or replied to',
   ]);
   fireEvent.change(sends, { target: { value: reviewerId } });
-  expect(screen.getByText(/newly mentions @Reviewer/)).toBeInTheDocument();
+  expect(
+    screen.getByText(/newly mentions @Reviewer or replies to one of its comments/),
+  ).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Agent' } });
   fireEvent.change(screen.getByLabelText('Receiver URL'), {
     target: { value: 'https://hooks.example.com/throw' },
@@ -281,7 +283,9 @@ test('names the agent a webhook wakes on its row, and can follow every change ag
   api.updateWebhook.mockResolvedValue({ webhook: agent });
   renderReady({ ...withAgents, webhooks: [{ ...agent, mentionAgentId: reviewerId }] });
   expect(
-    screen.getByText('Personal · All projects · When @Reviewer is mentioned · No deliveries yet'),
+    screen.getByText(
+      'Personal · All projects · When @Reviewer is mentioned or replied to · No deliveries yet',
+    ),
   ).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Edit Agent' }));
   const sends = screen.getByLabelText('Sends');

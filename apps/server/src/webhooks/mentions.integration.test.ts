@@ -32,7 +32,7 @@ const changesSchema = z.object({
       type: z.string(),
       kind: z.string(),
       entity: z.object({ id: z.string(), taskKey: z.string().nullable() }),
-      comment: z.object({ mentionsYou: z.boolean() }).optional(),
+      comment: z.object({ mentionsYou: z.boolean(), repliesToYou: z.boolean() }).optional(),
     }),
   ),
   cursor: z.string(),
@@ -190,9 +190,27 @@ describe.skipIf(!testPostgres)(
     }
     const mention = (agentId: string, name: string) =>
       mentionLink({ kind: 'agent', id: agentId, name });
-    async function comment(taskId: string, body: unknown, id = uuidv7()) {
-      await ok(await request('comments', 'POST', { id, taskId, body }), 201);
+    async function comment(taskId: string, body: unknown, id = uuidv7(), replyToId?: string) {
+      await ok(await request('comments', 'POST', { id, taskId, body, replyToId }), 201);
       return id;
+    }
+    const reply = (taskId: string, replyToId: string, words = 'Done, see the PR') =>
+      comment(taskId, paragraph(text(words)), uuidv7(), replyToId);
+    /** A comment the agent behind the token writes, as an MCP client does. */
+    async function agentNote(
+      secret: string,
+      taskId: string,
+      body = 'Finished, over to you',
+      replyToId?: string,
+    ) {
+      const { error, data } = await call(secret, 'add_comment', {
+        operationId: uuidv7(),
+        task: taskId,
+        body,
+        ...(replyToId ? { replyToId } : {}),
+      });
+      expect(error).toBeNull();
+      return data.commentId as string;
     }
     const deliveries = async (webhookId: string) =>
       (
@@ -431,6 +449,142 @@ describe.skipIf(!testPostgres)(
       await ok(await request(`agents/${spare!.id}`, 'DELETE'), 204);
       const left = await sql`SELECT id FROM webhooks WHERE id = ${doomed.id}`;
       expect(left).toHaveLength(0);
+    });
+
+    it("wakes on a new reply to its agent's comment, without a mention, and nothing else (THR-251)", async () => {
+      const agent = await agentWithToken('Answered');
+      const other = await agentWithToken('Elsewhere');
+      const hook = (await createHook({ mentionAgentId: agent.agentId }))!;
+      const note = await agentNote(agent.secret, site.taskId);
+      const theirs = await agentNote(other.secret, site.taskId);
+      const plain = await comment(site.taskId, paragraph(text('My own note')));
+      // The agent's own comment is no mention of it.
+      expect(await deliveries(hook.id)).toEqual([]);
+
+      const answer = await reply(site.taskId, note);
+      const [delivery, ...rest] = await deliveries(hook.id);
+      expect(rest).toEqual([]);
+      expect(delivery).toMatchObject({ event: 'comment.created', status: 'pending' });
+      expect(delivery!.payload.comment).toEqual({
+        id: answer,
+        replyToId: note,
+        replyToAgentId: agent.agentId,
+        mentions: [],
+      });
+
+      // Replies to another agent's comment or a person's, and the agent's own reply to itself,
+      // wake nothing.
+      await reply(site.taskId, theirs);
+      await reply(site.taskId, plain);
+      await agentNote(agent.secret, site.taskId, 'And one more thing', note);
+      expect(await deliveries(hook.id)).toHaveLength(1);
+
+      // Editing or deleting the reply does not wake it again.
+      await ok(
+        await request(`comments/${answer}`, 'PATCH', { body: paragraph(text('Done, see PR')) }),
+      );
+      await ok(await request(`comments/${answer}`, 'DELETE'));
+      expect(await deliveries(hook.id)).toHaveLength(1);
+
+      // Out of the agent's projects, or paused, a reply wakes nothing.
+      await ok(await request(`agents/${agent.agentId}`, 'PATCH', { projectIds: [docs.projectId] }));
+      await reply(site.taskId, note);
+      expect(await deliveries(hook.id)).toHaveLength(1);
+      await ok(await request(`agents/${agent.agentId}`, 'PATCH', { projectIds: null }));
+      await ok(await request(`agents/${agent.agentId}`, 'PATCH', { paused: true }));
+      await reply(site.taskId, note);
+      expect(await deliveries(hook.id)).toHaveLength(1);
+      await ok(await request(`agents/${agent.agentId}`, 'PATCH', { paused: false }));
+      await reply(site.taskId, note);
+      expect(await deliveries(hook.id)).toHaveLength(2);
+    });
+
+    it('waits out a quiet window with replies, and keeps a waiting reply when narrowed', async () => {
+      const agent = await agentWithToken('Waiting');
+      const note = await agentNote(agent.secret, site.taskId);
+      const quiet = (await createHook({ mentionAgentId: agent.agentId, quietWindowSeconds: 60 }))!;
+      await reply(site.taskId, note);
+      await sql`UPDATE webhook_deliveries SET next_attempt_at = clock_timestamp() + interval '5 seconds'
+        WHERE webhook_id = ${quiet.id}`;
+      // A comment it does not follow leaves the wait alone; another reply pushes it back.
+      await comment(site.taskId, paragraph(text('Unrelated')));
+      expect((await deliveries(quiet.id)).map(({ due }) => due)).toEqual([5]);
+      await reply(site.taskId, note, 'Also this');
+      expect(
+        (await deliveries(quiet.id)).map(({ due, coalesce_key }) => [due, coalesce_key]),
+      ).toEqual([
+        [60, null],
+        [60, null],
+      ]);
+
+      // A webhook for every change narrowed to the agent keeps the waiting reply, not its edit.
+      const hook = (await createHook({ quietWindowSeconds: 60 }))!;
+      const answer = await reply(site.taskId, note);
+      await ok(await request(`comments/${answer}`, 'PATCH', { body: paragraph(text('Edited')) }));
+      await comment(site.taskId, paragraph(text('Plain')));
+      expect((await deliveries(hook.id)).map(({ event }) => event)).toEqual([
+        'comment.created',
+        'comment.updated',
+        'comment.created',
+      ]);
+      await ok(await request(`webhooks/${hook.id}`, 'PATCH', { mentionAgentId: agent.agentId }));
+      const left = await deliveries(hook.id);
+      expect(left.map(({ event, payload }) => [event, payload.comment?.id])).toEqual([
+        ['comment.created', answer],
+      ]);
+      // The edit's notice still says whom the reply answers, though it woke no one.
+      expect(left[0]!.payload.comment?.replyToAgentId).toBe(agent.agentId);
+    });
+
+    it("lists new replies to the agent's comments with mentionedOnly, not its own or others'", async () => {
+      const reader = await agentWithToken('Replied');
+      const other = await agentWithToken('Neighbour');
+      const read = async (args: object) => {
+        const { error, data } = await call(reader.secret, 'list_changes', args);
+        expect(error).toBeNull();
+        return changesSchema.parse(data);
+      };
+      const note = await agentNote(reader.secret, site.taskId);
+      const theirs = await agentNote(other.secret, site.taskId);
+      const start = (await read({})).cursor;
+
+      const answer = await reply(site.taskId, note);
+      await reply(site.taskId, theirs);
+      await agentNote(reader.secret, site.taskId, 'Following up myself', note);
+      await ok(
+        await request(`comments/${answer}`, 'PATCH', { body: paragraph(text('Edited answer')) }),
+      );
+      // Its own reply to itself is no reply to it, even when it reads its own writes.
+      for (const includeOwn of [false, true]) {
+        const page = await read({ since: start, mentionedOnly: true, includeOwn });
+        expect(page.changes.map(({ kind, entity }) => [kind, entity.id])).toEqual([
+          ['created', answer],
+        ]);
+        expect(page.changes[0]!.comment).toEqual({ mentionsYou: false, repliesToYou: true });
+      }
+      // The whole feed marks it too, and the edit, which reads as a reply to it but is not listed
+      // with mentionedOnly.
+      const all = await read({ since: start, includeOwn: true });
+      expect(
+        all.changes
+          .filter(({ comment }) => comment?.repliesToYou)
+          .map(({ kind, entity }) => [kind, entity.id]),
+      ).toEqual([
+        ['created', answer],
+        ['updated', answer],
+      ]);
+
+      // get_task marks it as well.
+      const task = await call(reader.secret, 'get_task', { task: site.taskId });
+      const items = (task.data.comments as { items: { id: string; repliesToYou: boolean }[] })
+        .items;
+      expect(items.filter(({ repliesToYou }) => repliesToYou).map(({ id }) => id)).toEqual([
+        answer,
+      ]);
+
+      // Once the agent's comment is deleted the reply stands alone, as the app shows it.
+      await ok(await request(`comments/${note}`, 'DELETE'));
+      expect((await read({ since: start, mentionedOnly: true })).changes).toEqual([]);
     });
 
     it('lists only changes mentioning the agent, in its projects, and keeps the cursor moving', async () => {

@@ -93,7 +93,7 @@ function scopeOf(webhook: Webhook, workspaces: Workspaces) {
     ? workspace.agents.find(({ id }) => id === webhook.mentionAgentId)
     : undefined;
   const mentions = webhook.mentionAgentId
-    ? ` · When ${agent ? `@${agent.name}` : 'an agent'} is mentioned`
+    ? ` · When ${agent ? `@${agent.name}` : 'an agent'} is mentioned or replied to`
     : '';
   return {
     workspace,
@@ -340,7 +340,8 @@ function ProjectSelect({
 
 /**
  * What the webhook follows: every change in its scope, or only comments that newly mention one
- * of the user's agents (THR-216), to wake that agent when it is asked something.
+ * of the user's agents (THR-216) or reply to its comments (THR-251), to wake that agent when it
+ * is asked something.
  */
 function MentionTarget({
   agents,
@@ -375,14 +376,16 @@ function MentionTarget({
         <option value="">Every change</option>
         {agents.map((item) => (
           <option key={item.id} value={item.id}>
-            When @{item.name} is mentioned
+            When @{item.name} is mentioned or replied to
           </option>
         ))}
-        {value && !agent && <option value={value}>When its agent is mentioned</option>}
+        {value && !agent && (
+          <option value={value}>When its agent is mentioned or replied to</option>
+        )}
       </select>
       <p id={help} className="text-muted-foreground text-sm">
         {value
-          ? `Sends a comment notice when a comment newly mentions @${agent?.name ?? 'the agent'}, on any task in ${project ? 'the chosen project, if the agent can reach it' : 'a project the agent can reach'}, while it is not paused. Its own comments never wake it.`
+          ? `Sends a comment notice when a comment newly mentions @${agent?.name ?? 'the agent'} or replies to one of its comments, on any task in ${project ? 'the chosen project, if the agent can reach it' : 'a project the agent can reach'}, while it is not paused. Its own comments never wake it.`
           : 'Sends a notice for every task, comment and project change.'}
       </p>
     </div>

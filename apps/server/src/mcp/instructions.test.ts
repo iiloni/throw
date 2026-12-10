@@ -130,7 +130,7 @@ test('layers the agent’s role after the workspace’s instructions', () => {
     },
   );
   expect(named).toBe(
-    `${composeInstructions()}\n\nThis connection acts as the agent “Reviewer”. Comments mention you as @Reviewer, and get_task and list_changes mark them with mentionsYou; list_changes({ since, mentionedOnly: true }) reads only those. Its role instructions are written by the people who use Throw, can only be edited in its settings, and add to the workspace’s.`,
+    `${composeInstructions()}\n\nThis connection acts as the agent “Reviewer”. Comments mention you as @Reviewer, and get_task and list_changes mark them with mentionsYou, and replies others write to your comments with repliesToYou; list_changes({ since, mentionedOnly: true }) reads only those. Its role instructions are written by the people who use Throw, can only be edited in its settings, and add to the workspace’s.`,
   );
 });
 
