@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { AgentOption, OauthGrant } from '@throw/shared';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { McpSettingsContext } from '@/lib/mcpSettings';
@@ -179,6 +179,36 @@ it('badges the agents an app acts as, and changes them without reinstalling it',
   await waitFor(() => expect(api.oauthGrants).toHaveBeenCalledTimes(2));
   expect(await screen.findByText('Builder')).toBeInTheDocument();
   expect(refresh).toHaveBeenCalled();
+});
+
+it('keeps a revocation that lands before the list read after a change', async () => {
+  support.multi = true;
+  const listed = {
+    grants: [grant],
+    agentGrants: [
+      { tokenId: grant.id, agentScope: 'all' as const, agentId: null, allowedAgentIds: [] },
+    ],
+  };
+  api.oauthGrants.mockResolvedValueOnce(listed);
+  show(undefined, [reviewer, builder]);
+  fireEvent.click(
+    await screen.findByRole('button', { name: /^Change agents for Claude on my laptop/ }),
+  );
+  const dialog = await screen.findByRole('dialog', { name: 'Agents for Claude on my laptop' });
+  let reread: (value: typeof listed) => void = () => {};
+  api.oauthGrants.mockReturnValueOnce(new Promise((resolve) => (reread = resolve)));
+  fireEvent.change(within(dialog).getByLabelText('Default agent'), {
+    target: { value: reviewer.id },
+  });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  fireEvent.click(screen.getByRole('button', { name: 'Revoke Claude on my laptop' }));
+  const confirm = await screen.findByRole('dialog', { name: 'Revoke app access' });
+  fireEvent.click(within(confirm).getByRole('button', { name: 'Revoke access' }));
+  expect(await screen.findByText('No connected apps')).toBeInTheDocument();
+  // The list read before the revocation landed comes back with the app still in it.
+  await act(async () => reread(listed));
+  expect(screen.getByText('No connected apps')).toBeInTheDocument();
 });
 
 it('names an app’s agent as before where the server does not share apps', async () => {

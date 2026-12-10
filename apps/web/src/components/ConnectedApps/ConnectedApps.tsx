@@ -1,6 +1,6 @@
 import { type AgentGrant, type OauthGrant, oauthClientDomain } from '@throw/shared';
 import { AppWindow } from 'lucide-react';
-import { useContext, useEffect, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { AgentGrantBadge } from '@/components/AgentPicker/AgentScopePicker';
 import { ChangeAgents } from '@/components/AgentPicker/ChangeAgents';
 import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurface';
@@ -32,12 +32,16 @@ export function ConnectedApps() {
   const agentsIn = (workspaceId: string) =>
     agents?.filter((agent) => agent.workspaceId === workspaceId) ?? [];
   const agentGrants = state.status === 'ready' ? state.agentGrants : [];
-  const drop = (id: string) =>
+  // Each local change counts, so a re-read that a later change overtook is dropped.
+  const edits = useRef(0);
+  const drop = (id: string) => {
+    edits.current += 1;
     setState((current) =>
       current.status === 'ready'
         ? { ...current, grants: current.grants.filter((grant) => grant.id !== id) }
         : current,
     );
+  };
   /** The badge for an app's agents, where the server shares apps among them. */
   const badge = (grant: OauthGrant) => {
     const agentGrant = agents && grantOf(agentGrants, grant.id);
@@ -148,6 +152,7 @@ export function ConnectedApps() {
             await api.updateOauthGrant(regranting.id, fields);
           }}
           onSaved={(saved) => {
+            const edit = ++edits.current;
             setState((current) =>
               current.status === 'ready'
                 ? { ...current, agentGrants: withGrant(current.agentGrants, saved) }
@@ -155,12 +160,14 @@ export function ConnectedApps() {
             );
             // The server's word replaces the guess: a new agent named here has its id only there.
             void api.oauthGrants(AbortSignal.timeout(10_000)).then(
-              ({ grants, agentGrants }) =>
+              ({ grants, agentGrants }) => {
+                if (edit !== edits.current) return;
                 setState((current) =>
                   current.status === 'ready'
                     ? { status: 'ready', grants, agentGrants: agentGrants ?? [] }
                     : current,
-                ),
+                );
+              },
               () => {},
             );
             // The agents' own lists of what acts as them, and any agent the change started.
