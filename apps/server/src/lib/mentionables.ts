@@ -11,10 +11,31 @@ import {
 } from '@throw/shared';
 import { asc, eq, sql } from 'drizzle-orm';
 import type { Db, Transaction } from '../db/client';
-import { agents, mcpTokens, user, workspaceMembers } from '../db/schema';
+import { agents, mcpTokenAgents, mcpTokens, user, workspaceMembers } from '../db/schema';
 import type { McpActor } from './mcpTokens';
 
 type Queryable = Db | Transaction;
+
+/**
+ * Whether some token or app of the agent's owner in its workspace can act as it: pinned to it,
+ * shared with it by a `selected` allowlist, or shared with all the owner's agents there
+ * (THR-237), as `tokenAgents` reads them. A shared token's default alone does not count, since
+ * it is only ever one of those. Revoking deletes the token, so every row left can still call.
+ */
+const canBeActedAs = sql<boolean>`EXISTS (
+  SELECT 1 FROM ${mcpTokens}
+  WHERE ${mcpTokens.userId} = ${agents.userId}
+    AND ${mcpTokens.workspaceId} = ${agents.workspaceId}
+    AND (
+      (${mcpTokens.agentScope} = 'pinned' AND ${mcpTokens.agentId} = ${agents.id})
+      OR ${mcpTokens.agentScope} = 'all'
+      OR (${mcpTokens.agentScope} = 'selected' AND EXISTS (
+        SELECT 1 FROM ${mcpTokenAgents}
+        WHERE ${mcpTokenAgents.tokenId} = ${mcpTokens.id}
+          AND ${mcpTokenAgents.agentId} = ${agents.id}
+      ))
+    )
+)`;
 
 /**
  * Who a comment in `workspaceId` can mention (docs/data-model.md, "Mentions"): its members by
@@ -40,7 +61,7 @@ export async function workspaceMentionables(
         color: agents.color,
         icon: agents.icon,
         paused: agents.paused,
-        connected: sql<boolean>`EXISTS (SELECT 1 FROM ${mcpTokens} WHERE ${mcpTokens.agentId} = ${agents.id})`,
+        connected: canBeActedAs,
       })
       .from(agents)
       .innerJoin(
