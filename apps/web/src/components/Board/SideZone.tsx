@@ -691,8 +691,13 @@ export function SideZone({ zone, geometry }: { zone: Zone; geometry: RailGeometr
       // Anything clicked in a peek (a card, a filter, its header's buttons) keeps it open.
       onClickCapture={peeking ? keepPeek : undefined}
     >
-      {/* Clips the rail's content as it springs; the edge's grip reaches out past it. */}
-      <div className="absolute inset-0 overflow-hidden">
+      {/*
+        Clips the rail's content as it springs; the edge's grip reaches out past it. Each view
+        it cross-fades between keeps a layer of its own while shown (`[&>*]`), not only while
+        its fade runs: an Android WebView dropping that layer as a fade ended drew the panel's
+        header blank for a frame before painting it into the rail again.
+      */}
+      <div className="absolute inset-0 overflow-hidden [&>*]:will-change-[opacity]">
         <AnimatePresence initial={false}>
           {tiles ? (
             // The rail keeps its width and turns into the targets: nothing on the board moves
@@ -760,7 +765,10 @@ export function SideZone({ zone, geometry }: { zone: Zone; geometry: RailGeometr
                   peek.cancelDwell();
                   stripPress.onPointerLeave();
                 }}
-                className="spotlight-strip group absolute inset-0 flex select-none flex-col items-center gap-4 pt-[calc(var(--safe-top)+2.375rem)] text-muted-foreground outline-none [-webkit-touch-callout:none] hover:bg-foreground/[0.04] hover:text-foreground active:bg-foreground/[0.07] focus-visible:ring-[3px] focus-visible:ring-ring/60 focus-visible:ring-inset"
+                className="spotlight-strip group absolute inset-y-0 flex select-none flex-col items-center gap-4 pt-[calc(var(--safe-top)+2.375rem)] text-muted-foreground outline-none [-webkit-touch-callout:none] hover:bg-foreground/[0.04] hover:text-foreground active:bg-foreground/[0.07] focus-visible:ring-[3px] focus-visible:ring-ring/60 focus-visible:ring-inset"
+                // A strip's width at its edge, whatever the rail's: crossing a panel opening or
+                // closing, its label stays where the strip is rather than floating over the cards.
+                style={{ width: STRIP_WIDTH, [start ? 'left' : 'right']: 0 }}
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}

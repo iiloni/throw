@@ -245,7 +245,7 @@ test.describe('board side fades', () => {
     await assertSides(page, card(page, 'Low priority'), { stickyBacklog: true });
   });
 
-  test('a sticky backlog opening over scrolled columns moves its fade with it, and masks nothing', async ({
+  test('a sticky backlog opening over scrolled columns moves its fade with it, masks nothing and closes to its edge', async ({
     page,
   }) => {
     // Still a desktop board, too narrow for its columns between the strips.
@@ -296,6 +296,45 @@ test.describe('board side fades', () => {
     await expect(page.getByRole('heading', { name: 'Backlog', exact: true })).toBeVisible();
     await fadeStands(page, 'left', 'Backlog');
     await expect.poll(() => fade(page, 'left')).toBe(1);
+
+    // The views the rail cross-fades keep their layers once the fade ends, rather than dropping
+    // them and painting the panel into the rail again.
+    const views = await page.evaluate(() =>
+      [
+        ...document.querySelectorAll<HTMLElement>(
+          '[data-board-row] > .board-rail[data-side="start"] > .overflow-hidden > *',
+        ),
+      ].map((view) => getComputedStyle(view).willChange),
+    );
+    expect(views).toEqual(['opacity']);
+
+    // Closing, the strip fades in at the rail's edge at its own width, never across the panel.
+    const closing = page.evaluate(
+      () =>
+        new Promise<{ offset: number; width: number }[]>((resolve) => {
+          const rail = document.querySelector<HTMLElement>(
+            '[data-board-row] > .board-rail[data-side="start"]',
+          )!;
+          const seen: { offset: number; width: number }[] = [];
+          const started = performance.now();
+          requestAnimationFrame(function sample(now) {
+            const strip = rail.querySelector<HTMLElement>('button.spotlight-strip');
+            if (strip) {
+              const box = strip.getBoundingClientRect();
+              seen.push({ offset: box.left - rail.getBoundingClientRect().left, width: box.width });
+            }
+            if (now - started < 900) requestAnimationFrame(sample);
+            else resolve(seen);
+          });
+        }),
+    );
+    await page.getByRole('button', { name: 'Close backlog' }).click();
+    const strips = await closing;
+    expect(strips.length).toBeGreaterThan(4);
+    for (const strip of strips) {
+      expect(Math.abs(strip.offset)).toBeLessThan(1);
+      expect(strip.width).toBeLessThan(65);
+    }
   });
 
   test('fade the workspace board at its end, the open task and its start', async ({ page }) => {
