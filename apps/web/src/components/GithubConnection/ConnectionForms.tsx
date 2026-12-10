@@ -1,21 +1,28 @@
 import {
+  type CreateGithubConnection,
   createGithubConnectionSchema,
   type GithubAuthMode,
-  type GithubConnection,
+  type GithubRepositoryConnection,
   githubTokenSchema,
   parseGithubRepository,
-  type UpdateGithubConnection,
+  sameGithubRepository,
+  type UpdateGithubRepositoryConnection,
 } from '@throw/shared';
 import { Check, KeyRound, type LucideIcon, Webhook } from 'lucide-react';
-import { type FormEvent, type ReactNode, useContext, useId, useState } from 'react';
+import { type FormEvent, type ReactNode, useId, useState } from 'react';
 import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurface';
-import { SettingsSection } from '@/components/SettingsSection/SettingsSection';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { api } from '@/lib/api';
-import { GithubConnectionContext } from '@/lib/githubSettings';
+import { ApiError } from '@/lib/api';
 import { haptics } from '@/lib/haptics';
-import { webhookErrorMessage } from '@/lib/webhookSettings';
+import { errorBody } from '@/lib/webhookSettings';
+
+/** The server's reason for a refusal it explains (a bad field, a repository already taken). */
+export function githubErrorMessage(error: unknown, fallback: string) {
+  if (error instanceof ApiError && (error.status === 400 || error.status === 409))
+    return errorBody(error.message) ?? fallback;
+  return fallback;
+}
 
 const REPOSITORY_HINT = 'Enter the repository as owner/name, or paste its GitHub address.';
 
@@ -174,9 +181,34 @@ function TokenField({
   );
 }
 
-/** A project with no repository: what to connect, and how Throw may reach it. */
-export function Connect({ projectId }: { projectId: string }) {
-  const settings = useContext(GithubConnectionContext)!;
+/** The fields of a repository the forms and its section read. */
+export type RepositoryFields = Pick<
+  GithubRepositoryConnection,
+  'id' | 'repository' | 'authMode' | 'enabled' | 'hasToken' | 'webhookUrl' | 'lastDelivery'
+>;
+
+/**
+ * A repository the workspace does not connect yet: its name and how Throw may reach it.
+ * `existing` are the workspace's repositories, which are followed rather than connected again;
+ * `children` go between the fields and the button, such as the projects to follow it.
+ */
+export function NewRepositoryForm({
+  existing,
+  existingHint,
+  submitLabel = 'Connect repository',
+  onSubmit,
+  onCancel,
+  children,
+}: {
+  existing: readonly string[];
+  /** What to say when the repository is one of `existing`. */
+  existingHint: (repository: string) => string;
+  submitLabel?: string;
+  /** Rejects with the server's refusal, which the form shows. */
+  onSubmit: (body: CreateGithubConnection) => Promise<void>;
+  onCancel?: () => void;
+  children?: ReactNode;
+}) {
   const [repository, setRepository] = useState('');
   const [authMode, setAuthMode] = useState<GithubAuthMode>('webhook');
   const [token, setToken] = useState('');
@@ -196,66 +228,70 @@ export function Connect({ projectId }: { projectId: string }) {
       );
       return;
     }
+    const taken = existing.find((name) => sameGithubRepository(name, body.data.repository));
+    if (taken) return setError(existingHint(taken));
     setBusy(true);
     setError('');
     try {
-      const result = await api.createGithubConnection(projectId, {
+      await onSubmit({
         repository: body.data.repository,
         authMode: body.data.authMode,
         ...(body.data.token === undefined ? {} : { token: body.data.token }),
       });
       haptics.success();
-      // A repository the workspace already connects is bound, and its webhook is already set up.
-      if (result.secret === null) settings.changed(result.connection);
-      else settings.showSecret({ ...result, secret: result.secret }, false);
     } catch (failure) {
-      setError(webhookErrorMessage(failure, 'Could not connect the repository. Try again.'));
-    } finally {
+      setError(githubErrorMessage(failure, 'Could not connect the repository. Try again.'));
       setBusy(false);
     }
   }
 
   return (
-    <SettingsSection
-      title="Connect a repository"
-      description="Link this project’s tasks to pull requests and issues in one repository. GitHub sends Throw signed webhooks, and Throw checks each one’s signature and repository before using it."
-    >
-      <form onSubmit={submit} className="flex flex-col gap-5 p-4">
-        <RepositoryField
-          value={repository}
-          onChange={setRepository}
-          disabled={busy}
-          hint="For example, octo-org/website, or the repository’s address."
-        />
-        <AuthMode value={authMode} onChange={setAuthMode} disabled={busy} />
-        {authMode === 'token' && (
-          <TokenField value={token} onChange={setToken} disabled={busy} stored={false} />
-        )}
-        {error && (
-          <p role="alert" className="text-destructive text-sm">
-            {error}
-          </p>
-        )}
-        <div className="flex justify-end">
-          <Button type="submit" className="min-h-11" disabled={busy || !repository.trim()}>
-            {busy ? 'Connecting…' : 'Connect repository'}
+    <form onSubmit={submit} className="flex flex-col gap-5">
+      <RepositoryField
+        value={repository}
+        onChange={setRepository}
+        disabled={busy}
+        hint="For example, octo-org/website, or the repository’s address."
+      />
+      <AuthMode value={authMode} onChange={setAuthMode} disabled={busy} />
+      {authMode === 'token' && (
+        <TokenField value={token} onChange={setToken} disabled={busy} stored={false} />
+      )}
+      {children}
+      {error && (
+        <p role="alert" className="text-destructive text-sm">
+          {error}
+        </p>
+      )}
+      <div className="flex flex-wrap justify-end gap-2">
+        {onCancel && (
+          <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>
+            Cancel
           </Button>
-        </div>
-      </form>
-    </SettingsSection>
+        )}
+        <Button type="submit" className="min-h-11" disabled={busy || !repository.trim()}>
+          {busy ? 'Connecting…' : submitLabel}
+        </Button>
+      </div>
+    </form>
   );
 }
 
-export function EditConnection({
+/** Changes a repository's name, access and token, for every project that follows it. */
+export function EditRepository({
   connection,
   initialAuthMode = connection.authMode,
+  shared,
+  onSave,
   onClose,
 }: {
-  connection: GithubConnection;
+  connection: RepositoryFields;
   initialAuthMode?: GithubAuthMode;
+  /** Other projects follow it too, so the change reaches them. */
+  shared?: boolean;
+  onSave: (changes: UpdateGithubRepositoryConnection) => Promise<void>;
   onClose: () => void;
 }) {
-  const settings = useContext(GithubConnectionContext)!;
   const [repository, setRepository] = useState(connection.repository);
   const [authMode, setAuthMode] = useState(initialAuthMode);
   const [token, setToken] = useState('');
@@ -265,7 +301,7 @@ export function EditConnection({
     if (!busy) onClose();
   };
   const parsed = parseGithubRepository(repository);
-  const changes: UpdateGithubConnection = {
+  const changes: UpdateGithubRepositoryConnection = {
     ...(parsed !== connection.repository ? { repository } : {}),
     ...(authMode !== connection.authMode ? { authMode } : {}),
     ...(authMode === 'token' && token.trim() ? { token } : {}),
@@ -283,19 +319,17 @@ export function EditConnection({
     setBusy(true);
     setError('');
     try {
-      settings.changed(
-        (await api.updateGithubConnection(connection.projectId, changes)).connection,
-      );
+      await onSave(changes);
       haptics.success();
       onClose();
     } catch (failure) {
-      setError(webhookErrorMessage(failure, 'Could not save the connection. Try again.'));
+      setError(githubErrorMessage(failure, 'Could not save the repository. Try again.'));
       setBusy(false);
     }
   }
 
   return (
-    <ManagementSurface open title="Edit GitHub connection" onClose={close} fit>
+    <ManagementSurface open title={`Edit ${connection.repository}`} onClose={close} fit>
       <form onSubmit={save} className="flex flex-col gap-5 pb-1">
         <RepositoryField
           value={repository}
@@ -314,6 +348,11 @@ export function EditConnection({
         )}
         {authMode === 'webhook' && connection.hasToken && (
           <p className="text-muted-foreground text-sm">Saving deletes the stored access token.</p>
+        )}
+        {shared && (
+          <p className="text-muted-foreground text-sm">
+            Other projects follow this repository too, and the change reaches them.
+          </p>
         )}
         {error && (
           <p role="alert" className="text-destructive text-sm">

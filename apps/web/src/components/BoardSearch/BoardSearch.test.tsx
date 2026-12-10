@@ -472,9 +472,14 @@ describe('relation filters', () => {
 });
 
 describe('release filters', () => {
-  const release = (id: string, tagName: string, extra: { isDraft?: boolean } = {}) => ({
+  const release = (
+    id: string,
+    tagName: string,
+    extra: { isDraft?: boolean; repo?: string } = {},
+  ) => ({
     id,
     projectId: project.id,
+    repo: extra.repo ?? 'org/garden',
     tagName,
     name: null,
     isDraft: extra.isDraft ?? false,
@@ -554,6 +559,33 @@ describe('release filters', () => {
     fireEvent.click(within(section).getByRole('button', { name: /^Unreleased,/ }));
     expect(board.get().filter.unreleased).toBe(true);
     expect(screen.getByRole('group', { name: 'Active filters' })).toHaveTextContent(/Unreleased/);
+  });
+
+  it('names the repository once the releases come from more than one', () => {
+    receiveBoard(
+      {
+        ...projectBoardData(project, statuses, [task('Weed beds', 2)], [], secondaryTagsByTask([])),
+        releases: {
+          releases: [release('r2', 'v1.0.0', { repo: 'org/shed' }), release('r1', 'v1.0.0')],
+          byTask: new Map([['Weed beds', new Set(['r1', 'r2'])]]),
+          unreleased: new Set(),
+        },
+      },
+      { rename: () => {}, place: () => true, send: () => true },
+    );
+    render(<BoardSearchSidebar />);
+    const section = screen.getByRole('region', { name: 'Release' });
+    const chips = within(section).getAllByRole('button', { name: /^Release / });
+    expect(chips.map((chip) => chip.getAttribute('aria-label'))).toEqual([
+      'Release v1.0.0 in shed, 1 task',
+      'Release v1.0.0 in garden, 1 task',
+    ]);
+    expect(chips[0]).toHaveTextContent(/^shedv1\.0\.01$/);
+    fireEvent.click(chips[0]!);
+    const active = screen.getByRole('group', { name: 'Active filters' });
+    expect(
+      within(active).getByRole('button', { name: 'Remove release v1.0.0 in shed filter' }),
+    ).toHaveTextContent('shedv1.0.0');
   });
 
   it('folds a long release history behind a count until it is asked for', () => {

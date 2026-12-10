@@ -6,6 +6,8 @@ import { type APIRequestContext, expect, type Page, test } from '@playwright/tes
 import {
   githubConnectionResponseSchema,
   githubConnectionSecretResponseSchema,
+  githubRepositoryConnectionSecretResponseSchema,
+  githubRepositoryConnectionsResponseSchema,
 } from '../packages/shared/src/github';
 import { STARTER_STATUSES } from '../packages/shared/src/statuses';
 import { webhooksResponseSchema } from '../packages/shared/src/webhooks';
@@ -18,13 +20,17 @@ async function firstWorkspace(request: APIRequestContext, account: Account) {
   return webhooksResponseSchema.parse(await response.json()).workspaces[0]!.id;
 }
 
-async function makeProject(request: APIRequestContext, account: Account) {
+async function makeProject(
+  request: APIRequestContext,
+  account: Account,
+  { name = 'Linked', key = 'LNK' } = {},
+) {
   const workspaceId = await firstWorkspace(request, account);
   const project = {
     id: randomUUID(),
     workspaceId,
-    name: 'Linked',
-    key: 'LNK',
+    name,
+    key,
     color: 'teal',
     icon: null,
     position: 'a0',
@@ -299,31 +305,70 @@ for (const action of ['disable', 'purge'] as const) {
   });
 }
 
-async function openGithubPage(page: Page, isMobile: boolean) {
+const workspaceRoute = (workspaceId: string, rest = '') =>
+  `/api/integrations/github/workspaces/${workspaceId}/connections${rest}`;
+
+/** The workspace's repositories, each with the projects that follow it. */
+async function repositories(request: APIRequestContext, account: Account, workspaceId: string) {
+  const response = await request.get(workspaceRoute(workspaceId), { headers: account.headers });
+  expect(response.status()).toBe(200);
+  return githubRepositoryConnectionsResponseSchema.parse(await response.json()).connections;
+}
+
+/** Connects the workspace to a repository through its own route, followed by `projectIds`. */
+async function connectRepository(
+  request: APIRequestContext,
+  account: Account,
+  workspaceId: string,
+  data: { repository: string; projectIds?: string[] },
+) {
+  const response = await request.post(workspaceRoute(workspaceId), {
+    headers: account.headers,
+    data,
+  });
+  expect(response.status(), await response.text()).toBe(201);
+  return githubRepositoryConnectionSecretResponseSchema.parse(await response.json());
+}
+
+/** The settings pages: the project's group, or the workspace's, by the name it is listed under. */
+async function openSettingsPage(page: Page, isMobile: boolean, group: string, name: string) {
   if (isMobile) {
     await page.getByRole('button', { name: /^Settings page: / }).click();
     await page
       .getByRole('dialog', { name: 'Settings', exact: true })
-      .getByRole('link', { name: 'GitHub', exact: true })
+      .getByRole('region', { name: group, exact: true })
+      .getByRole('link', { name, exact: true })
       .click();
   } else
     await page
       .getByRole('navigation', { name: 'Settings pages' })
-      .getByRole('link', { name: 'GitHub', exact: true })
+      .getByRole('region', { name: group, exact: true })
+      .getByRole('link', { name, exact: true })
       .click({ timeout: APP_LOAD_TIMEOUT });
+}
+
+async function openGithubPage(page: Page, isMobile: boolean, project = 'Linked') {
+  await openSettingsPage(page, isMobile, project, 'GitHub');
   await expect(page).toHaveURL(/section=github/);
 }
 
-test('connect a repository in project settings and see GitHub’s ping', async ({
+async function openProjectSettings(
+  page: Page,
+  project: { workspaceId: string; id: string; name: string },
+) {
+  await page.goto(`/w/${project.workspaceId}/p/${project.id}/settings`);
+  await expect(page.getByLabel('Project name', { exact: true })).toHaveValue(project.name, {
+    timeout: APP_LOAD_TIMEOUT,
+  });
+}
+
+test('connect a repository in project settings, see GitHub’s ping, and follow it again', async ({
   page,
   isMobile,
 }) => {
   const account = await signUp(page);
   const project = await makeProject(page.request, account);
-  await page.goto(`/w/${project.workspaceId}/p/${project.id}/settings`);
-  await expect(page.getByLabel('Project name', { exact: true })).toHaveValue('Linked', {
-    timeout: APP_LOAD_TIMEOUT,
-  });
+  await openProjectSettings(page, project);
   await openGithubPage(page, isMobile);
 
   await page.getByRole('textbox', { name: 'Repository' }).fill('octo-org/website');
@@ -337,27 +382,165 @@ test('connect a repository in project settings and see GitHub’s ping', async (
   await setup.getByRole('button', { name: 'Done' }).click();
   await expect(setup).toBeHidden();
 
-  await expect(page.getByText('octo-org/website', { exact: true })).toBeVisible();
-  await expect(page.getByRole('status').filter({ hasText: 'No deliveries yet' })).toBeVisible();
+  const repository = page.getByRole('region', { name: 'octo-org/website' });
+  await expect(
+    repository.getByRole('status').filter({ hasText: 'No deliveries yet' }),
+  ).toBeVisible();
   expect((await deliver(page.request, url, secret)).status()).toBe(200);
-  await page.getByRole('button', { name: 'Check for new deliveries' }).click();
-  await expect(page.getByRole('status').filter({ hasText: /^Received ping/ })).toBeVisible();
+  await repository.getByRole('button', { name: 'Check for new deliveries' }).click();
+  await expect(
+    repository.getByRole('status').filter({ hasText: /^Received\s*ping/ }),
+  ).toBeVisible();
 
   // The secret is not shown again after a reload.
   await page.reload();
-  await expect(page.getByRole('status').filter({ hasText: /^Received ping/ })).toBeVisible({
+  await expect(repository.getByRole('status').filter({ hasText: /^Received\s*ping/ })).toBeVisible({
     timeout: APP_LOAD_TIMEOUT,
   });
   await expect(page.getByRole('textbox', { name: 'Secret' })).toHaveCount(0);
-  await expect(page.getByRole('textbox', { name: 'Payload URL' })).toHaveValue(url);
+  await repository.getByRole('button', { name: 'Show webhook of octo-org/website' }).click();
+  const webhook = page.getByRole('dialog', { name: 'Webhook of octo-org/website' });
+  await expect(webhook.getByRole('textbox', { name: 'Payload URL' })).toHaveValue(url);
+  await webhook.getByRole('button', { name: 'Done' }).click();
+  await expect(webhook).toBeHidden();
 
-  await page.getByRole('button', { name: 'Disconnect GitHub' }).click();
+  // Stopping leaves the repository to the workspace, to follow again in one tap.
+  await repository.getByRole('button', { name: 'Stop following' }).click();
   await page
-    .getByRole('dialog', { name: 'Disconnect octo-org/website?' })
-    .getByRole('button', { name: 'Disconnect' })
+    .getByRole('dialog', { name: 'Stop following octo-org/website?' })
+    .getByRole('button', { name: 'Stop following' })
     .click();
-  await expect(page.getByRole('button', { name: 'Connect repository' })).toBeVisible();
-  expect((await deliver(page.request, url, secret)).status()).toBe(404);
+  const follow = page.getByRole('button', { name: 'Follow octo-org/website' });
+  await expect(follow).toBeVisible();
+  await expect(repository).toHaveCount(0);
+  // No project follows it, so GitHub's deliveries are recorded and ignored.
+  expect((await deliver(page.request, url, secret)).status()).toBe(202);
+  await expect(page.getByLabel(/Webhook and access token/)).toHaveCount(0);
+  await follow.click();
+  await expect(repository).toBeVisible();
+  expect((await deliver(page.request, url, secret)).status()).toBe(200);
+  expect((await connection(page.request, account, project.id))?.repository).toBe(
+    'octo-org/website',
+  );
+});
+
+test('a project follows several repositories, one of them shared with another project', async ({
+  page,
+  isMobile,
+}) => {
+  const account = await signUp(page);
+  const first = await makeProject(page.request, account);
+  const second = await makeProject(page.request, account, { name: 'Website', key: 'WEB' });
+  const shared = await connectRepository(page.request, account, first.workspaceId, {
+    repository: 'octo-org/website',
+    projectIds: [first.id],
+  });
+  await openProjectSettings(page, second);
+  await openGithubPage(page, isMobile, 'Website');
+
+  // Picking the workspace's repository asks for nothing more.
+  const offer = page.getByRole('region', { name: 'Follow a repository' });
+  await expect(offer.getByText(/Webhook only · Followed by Linked/)).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Repository' })).toHaveCount(0);
+  await offer.getByRole('button', { name: 'Follow octo-org/website' }).click();
+  const website = page.getByRole('region', { name: 'octo-org/website' });
+  await expect(website.getByText('Also followed by Linked.')).toBeVisible();
+
+  // A new repository is connected apart, with its access, and followed at once.
+  await page.getByRole('button', { name: 'Connect a new repository' }).click();
+  const connect = page.getByRole('dialog', { name: 'Connect a new repository' });
+  await connect.getByRole('textbox', { name: 'Repository' }).fill('octo-org/website');
+  await connect.getByRole('button', { name: 'Connect and follow' }).click();
+  await expect(connect.getByRole('alert')).toHaveText(
+    'This project already follows octo-org/website.',
+  );
+  await connect.getByRole('textbox', { name: 'Repository' }).fill('octo-org/api');
+  await connect.getByRole('button', { name: 'Connect and follow' }).click();
+  const setup = page.getByRole('dialog', { name: 'Add the webhook on GitHub' });
+  const apiUrl = await setup.getByRole('textbox', { name: 'Payload URL' }).inputValue();
+  const apiSecret = await setup.getByRole('textbox', { name: 'Secret' }).inputValue();
+  await setup.getByRole('button', { name: 'Done' }).click();
+  await expect(page.getByRole('region', { name: 'octo-org/api' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Status rules' })).toHaveCount(1);
+  await expect(page.getByRole('region', { name: 'Add a repository' })).toBeVisible();
+
+  const listed = await repositories(page.request, account, first.workspaceId);
+  expect(listed.map((item) => [item.repository, item.projectIds.toSorted()])).toEqual([
+    ['octo-org/api', [second.id]],
+    ['octo-org/website', [first.id, second.id].toSorted()],
+  ]);
+  // Each repository's deliveries reach the project.
+  expect((await deliver(page.request, shared.connection.webhookUrl, shared.secret)).status()).toBe(
+    200,
+  );
+  expect(
+    (await deliver(page.request, apiUrl, apiSecret, { repository: 'octo-org/api' })).status(),
+  ).toBe(200);
+  await page.reload();
+  await expect(
+    page
+      .getByRole('region', { name: 'octo-org/api' })
+      .getByRole('status')
+      .filter({ hasText: /^Received\s*ping/ }),
+  ).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+});
+
+test('manage the workspace’s repositories in Settings → GitHub', async ({ page, isMobile }) => {
+  const account = await signUp(page);
+  const first = await makeProject(page.request, account);
+  const second = await makeProject(page.request, account, { name: 'Website', key: 'WEB' });
+  await connectRepository(page.request, account, first.workspaceId, {
+    repository: 'octo-org/website',
+    projectIds: [first.id, second.id],
+  });
+  const workspace = webhooksResponseSchema
+    .parse(await (await page.request.get('/api/webhooks', { headers: account.headers })).json())
+    .workspaces.find((item) => item.id === first.workspaceId)!;
+  // Listed with the workspace's own pages.
+  await openProjectSettings(page, first);
+  await openSettingsPage(page, isMobile, workspace.name, 'GitHub');
+  await expect(page).toHaveURL(new RegExp(`/w/${first.workspaceId}/github$`));
+
+  const website = page.getByRole('region', { name: 'octo-org/website' });
+  await expect(website).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  const followers = website.getByTestId('github-followers');
+  await expect(followers.getByRole('link')).toHaveCount(2);
+  expect((await followers.getByRole('link').allInnerTexts()).toSorted()).toEqual([
+    'Linked',
+    'Website',
+  ]);
+
+  // A new repository, followed by the projects chosen.
+  await page.getByRole('button', { name: 'Connect a repository' }).click();
+  const connect = page.getByRole('dialog', { name: 'Connect a repository' });
+  await connect.getByRole('textbox', { name: 'Repository' }).fill('octo-org/api');
+  await connect.getByText('Website', { exact: true }).click();
+  await connect.getByRole('button', { name: 'Connect repository' }).click();
+  const setup = page.getByRole('dialog', { name: 'Add the webhook on GitHub' });
+  await expect(setup.getByRole('textbox', { name: 'Secret' })).toHaveValue(/^throw_ghsec_/);
+  await setup.getByRole('button', { name: 'Done' }).click();
+  const api = page.getByRole('region', { name: 'octo-org/api' });
+  await expect(api.getByTestId('github-followers').getByRole('link')).toHaveText(['Website']);
+
+  // Turned off for every project that follows it.
+  await website.getByRole('switch', { name: 'Receive deliveries from octo-org/website' }).click();
+  await expect(website.getByText('Off: deliveries are recorded and ignored.')).toBeVisible();
+  await expect
+    .poll(async () => (await connection(page.request, account, second.id))?.enabled)
+    .toBe(false);
+
+  // Deleting it says who follows it.
+  await website.getByRole('button', { name: 'Delete repository' }).click();
+  const confirm = page.getByRole('dialog', { name: 'Delete octo-org/website?' });
+  await expect(
+    confirm.getByText(/(Linked and Website|Website and Linked) follow it/),
+  ).toBeVisible();
+  await confirm.getByRole('button', { name: 'Delete' }).click();
+  await expect(website).toHaveCount(0);
+  expect(
+    (await repositories(page.request, account, first.workspaceId)).map((item) => item.repository),
+  ).toEqual(['octo-org/api']);
+  expect(await connection(page.request, account, first.id)).toBeNull();
 });
 
 test('choose, clear and keep a status rule in project settings', async ({ page, isMobile }) => {
@@ -372,10 +555,7 @@ test('choose, clear and keep a status rule in project settings', async ({ page, 
       })
     ).status(),
   ).toBe(201);
-  await page.goto(`/w/${project.workspaceId}/p/${project.id}/settings`);
-  await expect(page.getByLabel('Project name', { exact: true })).toHaveValue('Linked', {
-    timeout: APP_LOAD_TIMEOUT,
-  });
+  await openProjectSettings(page, project);
   await openGithubPage(page, isMobile);
 
   const merged = page.getByRole('button', { name: /^Pull request merged/ });
@@ -412,23 +592,25 @@ async function connectedPage(page: Page, isMobile: boolean, data: Record<string,
     data: { repository: 'octo-org/website', ...data },
   });
   expect(made.status(), await made.text()).toBe(201);
-  await page.goto(`/w/${project.workspaceId}/p/${project.id}/settings`);
-  await expect(page.getByLabel('Project name', { exact: true })).toHaveValue('Linked', {
-    timeout: APP_LOAD_TIMEOUT,
-  });
+  const connectionId = githubConnectionSecretResponseSchema.parse(await made.json()).connection.id!;
+  await openProjectSettings(page, project);
   await openGithubPage(page, isMobile);
-  return { account, project };
+  return { account, project, connectionId };
 }
 
 const token = 'github_pat_11AAAAAAA0123456789abcdef';
 
 // GitHub itself is never called: each answer stands in for the server's.
-test('sync a connection’s past pull requests and releases in project settings', async ({
+test('sync a repository’s past pull requests and releases in project settings', async ({
   page,
   isMobile,
 }) => {
-  const { project } = await connectedPage(page, isMobile, { authMode: 'token', token });
-  const history = page.getByRole('region', { name: 'History' });
+  const { project, connectionId } = await connectedPage(page, isMobile, {
+    authMode: 'token',
+    token,
+  });
+  const repository = page.getByRole('region', { name: 'octo-org/website' });
+  const history = repository.getByTestId('github-history');
   const answers: { status: number; headers?: Record<string, string>; json: object }[] = [
     {
       status: 429,
@@ -452,12 +634,15 @@ test('sync a connection’s past pull requests and releases in project settings'
   const held = new Promise<void>((resolve) => {
     answer = resolve;
   });
-  await page.route(`**${managed(project.id, '/backfill')}`, async (route) => {
-    expect(route.request().method()).toBe('POST');
-    const next = answers[calls++]!;
-    if (calls === 2) await held;
-    await route.fulfill(next);
-  });
+  await page.route(
+    `**${managed(project.id, `/connections/${connectionId}/backfill`)}`,
+    async (route) => {
+      expect(route.request().method()).toBe('POST');
+      const next = answers[calls++]!;
+      if (calls === 2) await held;
+      await route.fulfill(next);
+    },
+  );
 
   const sync = history.getByRole('button', { name: 'Sync now' });
   await sync.click();
@@ -478,23 +663,27 @@ test('sync a connection’s past pull requests and releases in project settings'
   expect(calls).toBe(2);
 
   // Nothing in the section runs wider than the screen.
-  expect(await history.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+  expect(await repository.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
     true,
   );
 
   // Off, it says what it waits for.
-  await page.getByRole('switch', { name: 'Receive deliveries' }).click();
-  await expect(history.getByText('Turn on Receive deliveries to sync.')).toBeVisible();
+  await repository
+    .getByRole('switch', { name: 'Receive deliveries from octo-org/website' })
+    .click();
+  await expect(history.getByText('Turn on deliveries to sync.')).toBeVisible();
   await expect(sync).toHaveCount(0);
 });
 
-test('a webhook-only connection adds a token to sync its history', async ({ page, isMobile }) => {
+test('a webhook-only repository adds a token to sync its history', async ({ page, isMobile }) => {
   await connectedPage(page, isMobile, {});
-  const history = page.getByRole('region', { name: 'History' });
+  const history = page
+    .getByRole('region', { name: 'octo-org/website' })
+    .getByTestId('github-history');
   await expect(history.getByText(/Needs a read-only GitHub access token/)).toBeVisible();
   await expect(history.getByRole('button', { name: 'Sync now' })).toHaveCount(0);
   await history.getByRole('button', { name: 'Add token' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Edit GitHub connection' });
+  const dialog = page.getByRole('dialog', { name: 'Edit octo-org/website' });
   await dialog.getByLabel('Personal access token', { exact: true }).fill(token);
   await dialog.getByRole('button', { name: 'Save' }).click();
   await expect(dialog).toBeHidden();

@@ -85,11 +85,11 @@ async function mergedBoard(page: Page) {
   await expect
     .poll(async () => (await shapeRows(page.request, 'task-github-links', board.headers)).length)
     .toBe(2);
-  async function release(tagName: string, taskTitle: string) {
+  async function release(tagName: string, taskTitle: string, repo = REPO) {
     const base = `/api/integrations/github/projects/${board.projectId}/releases`;
     const created = await page.request.post(base, {
       headers: board.headers,
-      data: { repo: REPO, tagName, publishedAt: '2026-11-26T08:00:00Z' },
+      data: { repo, tagName, publishedAt: '2026-11-26T08:00:00Z' },
     });
     expect(created.status()).toBe(201);
     const { id } = await created.json();
@@ -190,4 +190,46 @@ test('the task pane shows the release that shipped a task, or that its merge awa
     timeout: APP_LOAD_TIMEOUT,
   });
   if (isMobile) await page.screenshot({ path: test.info().outputPath('unreleased-pill.png') });
+});
+
+test('releases name their repository once a project’s come from two', async ({
+  page,
+  isMobile,
+}) => {
+  const SECOND = 'octo-org/api';
+  const board = await mergedBoard(page);
+  await board.release('v1.0.0', 'Review this');
+  await board.release('v1.0.0', 'Review this', SECOND);
+  await card(page, 'Review this').click();
+  const pane = await showLinks(page);
+  const releases = pane.getByRole('list', { name: 'Releases' });
+  const pill = releases.getByRole('link', { name: 'Release v1.0.0 in api. Open on GitHub' });
+  await expect(pill).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  await expect(pill).toHaveAttribute('href', `https://github.com/${SECOND}/releases/tag/v1.0.0`);
+  await expect(
+    releases.getByRole('link', { name: 'Release v1.0.0 in website. Open on GitHub' }),
+  ).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('release-pills-two-repositories.png') });
+  if (isMobile) await page.goBack();
+  else await page.keyboard.press('Escape');
+  await expect(page.getByLabel('Task', { exact: true })).toHaveCount(0);
+
+  await openFilters(page, isMobile);
+  const chip = filters(page, isMobile).getByRole('button', { name: /^Release v1\.0\.0 in api,/ });
+  await expect(chip).toHaveAccessibleName('Release v1.0.0 in api, 1 task');
+  await expect(chip).toContainText('api');
+  await expect(
+    filters(page, isMobile).getByRole('button', { name: /^Release v1\.0\.0 in website,/ }),
+  ).toBeVisible();
+  await chip.click();
+  await expect(chip).toHaveAttribute('aria-pressed', 'true');
+  await page.screenshot({ path: test.info().outputPath('release-filter-two-repositories.png') });
+  if (isMobile) await page.getByRole('button', { name: 'Close', exact: true }).click();
+  const remove = chips(page).getByRole('button', {
+    name: 'Remove release v1.0.0 in api filter',
+    exact: true,
+  });
+  await expect(remove).toContainText('api');
+  await remove.click();
+  await expect(chips(page)).toHaveCount(0);
 });

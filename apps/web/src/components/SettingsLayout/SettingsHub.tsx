@@ -9,7 +9,12 @@ import {
   type SettingsPageGroup,
 } from '@/components/SettingsLayout/SettingsLayout';
 import { useRemindersSupport } from '@/lib/compatibility';
-import { GithubConnectionContext, useGithubConnection } from '@/lib/githubSettings';
+import {
+  GithubConnectionContext,
+  useGithubConnection,
+  useWorkspaceGithub,
+  WorkspaceGithubContext,
+} from '@/lib/githubSettings';
 import { McpSettingsContext, useMcpSettings } from '@/lib/mcpSettings';
 import { useDesktop } from '@/lib/media';
 import { settingsSectionSchema } from '@/lib/projectSettings';
@@ -20,6 +25,7 @@ import {
   settingsPageFor,
   useAdminAccess,
   workspaceAgentsPage,
+  workspaceGithubPage,
   workspaceSettingsPage,
 } from '@/lib/settings';
 import { useWebhookSettings, WebhookSettingsContext } from '@/lib/webhookSettings';
@@ -49,7 +55,8 @@ export function SettingsHub({
   const admin = useAdminAccess();
   const mcp = useMcpSettings();
   const webhooks = useWebhookSettings();
-  const github = useGithubConnection(project?.id);
+  const github = useGithubConnection(project);
+  const workspaceGithub = useWorkspaceGithub(workspace?.id);
   const wide = useDesktop();
 
   const appPage = settingsPageFor(pathname);
@@ -63,6 +70,9 @@ export function SettingsHub({
     mcp.state.status === 'ready'
       ? mcp.state.inventory.agents !== undefined
       : listed(mcp.state.status, agentsOpen);
+  // Workspace repositories come with a server that connects them per workspace (THR-233).
+  const githubOpen = routeId === '/_app/w/$workspaceId/github';
+  const showGithub = listed(workspaceGithub.state.status, githubOpen);
   // An admin page opened before the server confirms the role is not listed, so it is not shown
   // as the open one either.
   const appHidden =
@@ -113,6 +123,7 @@ export function SettingsHub({
             pages: [
               workspaceSettingsPage(workspace),
               ...(showAgents ? [workspaceAgentsPage(workspace)] : []),
+              ...(showGithub ? [workspaceGithubPage(workspace)] : []),
             ],
           },
         ]
@@ -135,6 +146,8 @@ export function SettingsHub({
     current = workspaceSettingsPage(workspace);
   } else if (agentsOpen && workspace && showAgents) {
     current = workspaceAgentsPage(workspace);
+  } else if (githubOpen && workspace && showGithub) {
+    current = workspaceGithubPage(workspace);
   } else if (!appHidden) {
     current = appPage;
   }
@@ -154,16 +167,18 @@ export function SettingsHub({
     <McpSettingsContext value={mcp}>
       <WebhookSettingsContext value={webhooks}>
         <GithubConnectionContext value={github}>
-          <SettingsLayout
-            title="Settings"
-            groups={groups}
-            current={current}
-            wide={wide}
-            back={back}
-            roomy={!appHidden && appPage?.section === 'Admin'}
-          >
-            {children}
-          </SettingsLayout>
+          <WorkspaceGithubContext value={workspaceGithub}>
+            <SettingsLayout
+              title="Settings"
+              groups={groups}
+              current={current}
+              wide={wide}
+              back={back}
+              roomy={!appHidden && appPage?.section === 'Admin'}
+            >
+              {children}
+            </SettingsLayout>
+          </WorkspaceGithubContext>
         </GithubConnectionContext>
       </WebhookSettingsContext>
     </McpSettingsContext>

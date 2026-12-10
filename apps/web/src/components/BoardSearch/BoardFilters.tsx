@@ -60,7 +60,7 @@ import { TagIcon } from '@/components/TagIcon/TagIcon';
 import { TagTree } from '@/components/TagTree/TagTree';
 import { useCollapsedTags } from '@/components/TagTree/useCollapsedTags';
 import { ScrollArea, ScrollAreaViewport, ScrollBar } from '@/components/ui/scroll-area';
-import { type BoardRelease, releaseQualifier } from '@/lib/githubReleases';
+import { type BoardRelease, releaseQualifier, releaseRepoNames } from '@/lib/githubReleases';
 import { haptics } from '@/lib/haptics';
 import { springs } from '@/lib/motion';
 import { usePersistentState } from '@/lib/storage';
@@ -232,7 +232,8 @@ const RELEASES_SHOWN = 8;
 /**
  * Unreleased (merged work no shipped release holds yet) and the board's releases, newest
  * first: a card in any of the chosen ones stays. On the workspace board, a release names its
- * project when releases come from more than one.
+ * project when releases come from more than one; on either board, it names its repository when
+ * a project's releases come from more than one (`releaseRepoNames`).
  */
 function ReleaseControls({
   data,
@@ -247,6 +248,7 @@ function ReleaseControls({
   const releases = data.releases?.releases ?? [];
   const members = data.project.members;
   const several = !!members && new Set(releases.map((release) => release.projectId)).size > 1;
+  const repoName = useMemo(() => releaseRepoNames(releases), [releases]);
   const shown = all
     ? releases
     : releases.filter(
@@ -273,6 +275,7 @@ function ReleaseControls({
         const on = filter.releaseIds.includes(release.id);
         const count = counts.releases.get(release.id) ?? 0;
         const qualifier = releaseQualifier(release);
+        const repo = repoName?.(release.repo);
         const member = several
           ? members?.find((project) => project.id === release.projectId)
           : undefined;
@@ -281,7 +284,12 @@ function ReleaseControls({
             key={release.id}
             type="button"
             data-release={release.tagName}
-            aria-label={[`Release ${release.tagName}`, member?.name, qualifier, tasksLabel(count)]
+            aria-label={[
+              repo ? `Release ${release.tagName} in ${repo}` : `Release ${release.tagName}`,
+              member?.name,
+              qualifier,
+              tasksLabel(count),
+            ]
               .filter(Boolean)
               .join(', ')}
             aria-pressed={on}
@@ -294,6 +302,14 @@ function ReleaseControls({
               </span>
             ) : (
               <Rocket className="size-4 shrink-0" aria-hidden />
+            )}
+            {repo && (
+              <span
+                data-release-repo=""
+                className="min-w-0 max-w-[50%] shrink truncate font-normal opacity-60"
+              >
+                {repo}
+              </span>
             )}
             <span className="truncate">{release.tagName}</span>
             {qualifier && (
@@ -890,6 +906,8 @@ export function ActiveFilters({
 }) {
   const { project, releases } = current(state);
   const { filter, sort } = state;
+  const listed = releases?.releases;
+  const repoName = useMemo(() => (listed ? releaseRepoNames(listed) : null), [listed]);
   const scope = (project.members ?? []).filter((member) => filter.projectIds.includes(member.id));
   const words = filter.query.trim();
   function removeTag(id: string) {
@@ -1039,13 +1057,17 @@ export function ActiveFilters({
           </FilterChip>
         )}
         {filter.releaseIds.map((id) => {
-          const name = releases?.releases.find((release) => release.id === id)?.tagName;
+          const release = listed?.find((row) => row.id === id);
+          const name = release?.tagName;
+          const repo = release && repoName?.(release.repo);
           return (
             <FilterChip key={`release:${id}`}>
               <button
                 type="button"
                 aria-label={
-                  name ? `Remove release ${name} filter` : 'Remove unavailable release filter'
+                  name
+                    ? `Remove release ${name}${repo ? ` in ${repo}` : ''} filter`
+                    : 'Remove unavailable release filter'
                 }
                 onClick={() =>
                   setFilter({ releaseIds: filter.releaseIds.filter((value) => value !== id) })
@@ -1053,6 +1075,7 @@ export function ActiveFilters({
                 className={badge}
               >
                 <Rocket className="size-3.5" aria-hidden />
+                {repo && <span className="font-normal opacity-60">{repo}</span>}
                 {name ?? 'Unavailable release'}
                 <X className="size-3.5" aria-hidden />
               </button>

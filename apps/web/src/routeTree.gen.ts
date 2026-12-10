@@ -32,6 +32,7 @@ import { Route as AppSettingsAdminUsersRouteImport } from './routes/_app/setting
 import { Route as AppWWorkspaceIdIndexRouteImport } from './routes/_app/w.$workspaceId.index'
 import { Route as AppWWorkspaceIdAgentsRouteImport } from './routes/_app/w.$workspaceId.agents'
 import { Route as AppWWorkspaceIdBoardRouteImport } from './routes/_app/w.$workspaceId.board'
+import { Route as AppWWorkspaceIdGithubRouteImport } from './routes/_app/w.$workspaceId.github'
 import { Route as AppWWorkspaceIdSettingsRouteImport } from './routes/_app/w.$workspaceId.settings'
 import { Route as AppWWorkspaceIdTrashRouteImport } from './routes/_app/w.$workspaceId.trash'
 import { Route as AppWWorkspaceIdPProjectIdRouteImport } from './routes/_app/w.$workspaceId.p.$projectId'
@@ -153,6 +154,11 @@ const AppWWorkspaceIdBoardRoute = AppWWorkspaceIdBoardRouteImport.update({
   path: '/w/$workspaceId/board',
   getParentRoute: () => AppRoute,
 } as any)
+const AppWWorkspaceIdGithubRoute = AppWWorkspaceIdGithubRouteImport.update({
+  id: '/w/$workspaceId/github',
+  path: '/w/$workspaceId/github',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppWWorkspaceIdSettingsRoute = AppWWorkspaceIdSettingsRouteImport.update({
   id: '/w/$workspaceId/settings',
   path: '/w/$workspaceId/settings',
@@ -203,6 +209,7 @@ export interface FileRoutesByFullPath {
   '/settings/admin/users': typeof AppSettingsAdminUsersRoute
   '/w/$workspaceId/agents': typeof AppWWorkspaceIdAgentsRoute
   '/w/$workspaceId/board': typeof AppWWorkspaceIdBoardRoute
+  '/w/$workspaceId/github': typeof AppWWorkspaceIdGithubRoute
   '/w/$workspaceId/settings': typeof AppWWorkspaceIdSettingsRoute
   '/w/$workspaceId/trash': typeof AppWWorkspaceIdTrashRoute
   '/settings/admin/': typeof AppSettingsAdminIndexRoute
@@ -230,6 +237,7 @@ export interface FileRoutesByTo {
   '/settings/admin/users': typeof AppSettingsAdminUsersRoute
   '/w/$workspaceId/agents': typeof AppWWorkspaceIdAgentsRoute
   '/w/$workspaceId/board': typeof AppWWorkspaceIdBoardRoute
+  '/w/$workspaceId/github': typeof AppWWorkspaceIdGithubRoute
   '/w/$workspaceId/settings': typeof AppWWorkspaceIdSettingsRoute
   '/w/$workspaceId/trash': typeof AppWWorkspaceIdTrashRoute
   '/settings/admin': typeof AppSettingsAdminIndexRoute
@@ -261,6 +269,7 @@ export interface FileRoutesById {
   '/_app/settings/admin/users': typeof AppSettingsAdminUsersRoute
   '/_app/w/$workspaceId/agents': typeof AppWWorkspaceIdAgentsRoute
   '/_app/w/$workspaceId/board': typeof AppWWorkspaceIdBoardRoute
+  '/_app/w/$workspaceId/github': typeof AppWWorkspaceIdGithubRoute
   '/_app/w/$workspaceId/settings': typeof AppWWorkspaceIdSettingsRoute
   '/_app/w/$workspaceId/trash': typeof AppWWorkspaceIdTrashRoute
   '/_app/settings/admin/': typeof AppSettingsAdminIndexRoute
@@ -292,6 +301,7 @@ export interface FileRouteTypes {
     | '/settings/admin/users'
     | '/w/$workspaceId/agents'
     | '/w/$workspaceId/board'
+    | '/w/$workspaceId/github'
     | '/w/$workspaceId/settings'
     | '/w/$workspaceId/trash'
     | '/settings/admin/'
@@ -319,6 +329,7 @@ export interface FileRouteTypes {
     | '/settings/admin/users'
     | '/w/$workspaceId/agents'
     | '/w/$workspaceId/board'
+    | '/w/$workspaceId/github'
     | '/w/$workspaceId/settings'
     | '/w/$workspaceId/trash'
     | '/settings/admin'
@@ -349,6 +360,7 @@ export interface FileRouteTypes {
     | '/_app/settings/admin/users'
     | '/_app/w/$workspaceId/agents'
     | '/_app/w/$workspaceId/board'
+    | '/_app/w/$workspaceId/github'
     | '/_app/w/$workspaceId/settings'
     | '/_app/w/$workspaceId/trash'
     | '/_app/settings/admin/'
@@ -530,6 +542,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppWWorkspaceIdBoardRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/w/$workspaceId/github': {
+      id: '/_app/w/$workspaceId/github'
+      path: '/w/$workspaceId/github'
+      fullPath: '/w/$workspaceId/github'
+      preLoaderRoute: typeof AppWWorkspaceIdGithubRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/w/$workspaceId/settings': {
       id: '/_app/w/$workspaceId/settings'
       path: '/w/$workspaceId/settings'
@@ -616,6 +635,7 @@ interface AppRouteChildren {
   AppIndexRoute: typeof AppIndexRoute
   AppWWorkspaceIdAgentsRoute: typeof AppWWorkspaceIdAgentsRoute
   AppWWorkspaceIdBoardRoute: typeof AppWWorkspaceIdBoardRoute
+  AppWWorkspaceIdGithubRoute: typeof AppWWorkspaceIdGithubRoute
   AppWWorkspaceIdSettingsRoute: typeof AppWWorkspaceIdSettingsRoute
   AppWWorkspaceIdTrashRoute: typeof AppWWorkspaceIdTrashRoute
   AppWWorkspaceIdIndexRoute: typeof AppWWorkspaceIdIndexRoute
@@ -629,6 +649,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppIndexRoute: AppIndexRoute,
   AppWWorkspaceIdAgentsRoute: AppWWorkspaceIdAgentsRoute,
   AppWWorkspaceIdBoardRoute: AppWWorkspaceIdBoardRoute,
+  AppWWorkspaceIdGithubRoute: AppWWorkspaceIdGithubRoute,
   AppWWorkspaceIdSettingsRoute: AppWWorkspaceIdSettingsRoute,
   AppWWorkspaceIdTrashRoute: AppWWorkspaceIdTrashRoute,
   AppWWorkspaceIdIndexRoute: AppWWorkspaceIdIndexRoute,

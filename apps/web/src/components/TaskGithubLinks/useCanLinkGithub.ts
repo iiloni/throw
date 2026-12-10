@@ -1,12 +1,14 @@
 import { useGithubReleases } from '@/lib/collections';
-import { useGithubRepository } from '@/lib/githubLinks';
+import { useGithubRepositories } from '@/lib/githubLinks';
 
 /**
- * Whether a project's tasks have anything on GitHub to be linked to: the project is connected
- * to a repository, or has releases, which outlive its connection (ADR 0017).
+ * Whether a project's tasks have anything on GitHub to be linked to: the project follows a
+ * repository whose connection is on, or has releases, which outlive its connections (ADR 0017).
  */
 export function useCanLinkGithub(projectId: string) {
-  const repository = useGithubRepository(projectId);
+  const repositories = useGithubRepositories(projectId);
   const { releases } = useGithubReleases();
-  return Boolean(repository) || releases.some((release) => release.projectId === projectId);
+  return (
+    (repositories?.length ?? 0) > 0 || releases.some((release) => release.projectId === projectId)
+  );
 }

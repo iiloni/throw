@@ -137,16 +137,27 @@ GitHub repositories connect to a workspace, one connection per repository (ADR 0
 (`project_github_settings`), shared by every repository it follows. `routes/github.ts` declares
 the workspace routes (`/api/integrations/github/workspaces/:workspaceId/connections`) and the
 project's bindings, rules and older single-repository routes, and `github/connections.ts`
-carries them out; the older routes act on the repository the project followed first. Project settings' GitHub page (`components/GithubConnection`) still uses
-those older routes. `apps/server/src/github` verifies GitHub's signed webhooks at
+carries them out; the older routes act on the repository the project followed first.
+Settings → GitHub (`/w/:workspaceId/github`, `components/WorkspaceGithub`, THR-234) lists the
+workspace's repositories with who follows each, connects one (for the projects chosen), edits,
+turns off, rotates and deletes them. Project settings' GitHub page (`components/GithubConnection`)
+lists the repositories the project follows, each a `RepositorySection` (`Repository.tsx`, shared
+with the workspace page) with its own History sync, follows another of the workspace's in one tap
+or connects a new one apart (`NewRepositoryForm`), and stops following. Both read
+`lib/githubSettings.ts` (`useGithubConnection`, `useWorkspaceGithub`), which `SettingsHub`
+provides; against a server older than THR-233 the project page falls back to the older routes
+and one repository (`legacy`). Forms a `ManagementSurface` draws are handed their actions as
+props, since a phone draws them in the shell's drawer, outside these contexts.
+`apps/server/src/github` verifies GitHub's signed webhooks at
 `/api/integrations/github/webhooks/<token>`, deduplicates them by `X-GitHub-Delivery` once per
 connection and hands them to `githubHandlers` in `github/dispatch.ts` once per active project
 that follows the repository, in project id order (`dispatchGithubEvent`).
 Its opt-in status rules (`github/statusRules.ts`) move linked tasks when a pull request or issue
 changes state, in the delivery's transaction and as a board move would; the link and status
 change share one history entry and one webhook (`recordGithubChange` in `github/linkData.ts`).
-The app reads and saves them through `statusRules` on the connection (`saveGithubStatusRules`),
-from the GitHub page's Status rules (`GithubConnection/StatusRules.tsx`): a status menu on
+The app reads them from the project's view and saves them with `PATCH …/status-rules`
+(`saveRules` in `lib/githubSettings.ts`), from the GitHub page's Status rules, shown once for all
+its repositories (`GithubConnection/StatusRules.tsx`): a status menu on
 desktop and the drawer's status grid (`StatusOptions`) on a phone.
 A task moves between parents from its More actions (`promoteSubtask`, `nestTask` and the
 `parentCandidates` picker in `TaskDetails/ParentPicker.tsx`) and, on desktop boards, by drag:
@@ -168,8 +179,9 @@ release through `BoardData.releases` (`boardReleases` in `lib/githubReleases.ts`
 repository) imports one repository's GitHub history from before the connection into a project
 (`github/backfill.ts`, ADR 0017), one run at a time per binding: links, releases and bindings, without status rules, history
 entries or outbound webhooks. `github/api.ts` reads GitHub within its limits and
-`github/releasePlan.ts` picks each task's earliest release. The GitHub page's History section
-(`GithubConnection/History.tsx`) runs it when the connection says `canBackfill`.
+`github/releasePlan.ts` picks each task's earliest release. Each repository's History row on the
+project's GitHub page (`GithubConnection/History.tsx`) runs it when the connection says
+`canBackfill`.
 Descriptions and comments draw `#KEY-N` task references as links over their plain stored
 text, so Markdown and MCP keep `#KEY-N` (`lib/taskReferences.ts`; the server's
 `mcp/markdown.ts` leaves `#` unescaped before one). The app route's `TaskReferencesProvider` indexes
@@ -178,8 +190,12 @@ the task whose text it is; the editor decorates with `DescriptionEditor/taskRefe
 tasks after `#` (`DescriptionTaskMenu.tsx`) and shows `TaskReferenceCard` on desktop.
 A task's linked pull requests and issues show in its Links tab or side column
 (`components/TaskGithubLinks`). Link to GitHub (`GithubLinkPicker.tsx` there) is its own picker,
-apart from the relation picker: it links a pasted address or `#123` while the project is connected
-(`lib/githubLinks.ts`) and binds the project's releases (`lib/releaseBindings.ts`), online only.
+apart from the relation picker: it links a pasted address, `owner/repo#123`, `repo#123` or `#123`
+from any repository the project follows and has on (`useGithubRepositories`, `pastedGithubItems`
+in `lib/githubLinks.ts`; with several, `#123` offers each repository) and binds the project's
+releases (`lib/releaseBindings.ts`), online only. Release pills, picker options and the boards'
+Release filter name a release's repository only where one project's releases span several
+(`releaseRepoNames` in `lib/githubReleases.ts`).
 The web links in a task's description and comments preview after its GitHub links (ADR 0020):
 `taskLinks` in `@throw/shared` (`links.ts`) reads them, `lib/linkPreviews.ts` pairs them with the
 synced `link-previews` rows (a background collection) and leaves out pull requests and issues the

@@ -277,6 +277,7 @@ export function TaskDetails({
         links={githubLinks}
         releases={released.releases}
         unreleased={released.unreleased}
+        repoName={released.repoName}
       />
       <TaskLinkPreviews links={webLinks} workspaceId={task.workspaceId} />
     </div>

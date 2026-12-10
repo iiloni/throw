@@ -5,7 +5,7 @@ import { updateSyncStatus } from '@/lib/syncStatus';
 import { GithubLinkPicker } from './GithubLinkPicker';
 
 const fake = vi.hoisted(() => ({
-  repository: 'org/repo' as string | null | undefined,
+  repositories: ['org/repo'] as readonly string[] | undefined,
   links: [] as TaskGithubLink[],
   releases: [] as GithubRelease[],
   bindings: [] as { taskId: string; releaseId: string }[],
@@ -28,7 +28,7 @@ vi.mock('@/lib/collections', () => ({
 }));
 vi.mock('@/lib/githubLinks', async (original) => ({
   ...(await original<typeof import('@/lib/githubLinks')>()),
-  useGithubRepository: () => fake.repository,
+  useGithubRepositories: () => fake.repositories,
   linkGithub: fake.linkGithub,
 }));
 vi.mock('@/lib/api', async (original) => ({
@@ -79,7 +79,7 @@ beforeEach(() => {
     deletedAt: null,
     createdAt: '2026-11-01T00:00:00.000Z',
   };
-  fake.repository = 'org/repo';
+  fake.repositories = ['org/repo'];
   fake.links = [];
   fake.releases = [
     release('r1', 'v1.0.0', { name: 'First light' }),
@@ -173,6 +173,72 @@ describe('pull requests and issues', () => {
   });
 });
 
+describe('a project following several repositories', () => {
+  beforeEach(() => {
+    fake.repositories = ['org/repo', 'team/app'];
+  });
+
+  it('offers a number in each, naming the repository, and links the one picked', async () => {
+    fake.links = [
+      {
+        taskId: 'elsewhere',
+        projectId: 'p',
+        repo: 'team/app',
+        kind: 'issue',
+        number: 12,
+        title: 'Crash on start',
+      },
+    ].map((link) => ({ ...link, id: 'l1' }) as TaskGithubLink);
+    const onPicked = vi.fn();
+    render(<GithubLinkPicker task={task} onPicked={onPicked} />);
+    type('#12');
+    // Known as an issue of team/app, it leads; org/repo has never seen it.
+    expect(options()).toEqual([
+      'Link issue #12team/app · Crash on start',
+      'Link pull request #12org/repo',
+      'Link issue #12org/repo',
+    ]);
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    expect(fake.linkGithub).toHaveBeenCalledWith(
+      task.id,
+      'p',
+      'https://github.com/team/app/issues/12',
+    );
+    await waitFor(() => expect(onPicked).toHaveBeenCalled());
+  });
+
+  it('takes repo#12 and an address from either, and explains other repositories', () => {
+    render(<GithubLinkPicker task={task} onPicked={vi.fn()} />);
+    type('app#3');
+    expect(options()).toEqual(['Link pull request #3team/app', 'Link issue #3team/app']);
+    type('https://github.com/team/app/pull/4');
+    expect(options()).toEqual(['Link pull request #4team/app']);
+    type('https://github.com/a/b/pull/4');
+    expect(options()).toEqual(['Link pull request #4This project follows org/repo and team/app.']);
+    type('other#3');
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'This project follows org/repo and team/app.',
+    );
+    type('someone/app#3');
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'This project follows org/repo and team/app.',
+    );
+  });
+
+  it('says where to paste from, and names the repositories of releases', () => {
+    fake.releases = [release('r1', 'v1.0.0'), release('r2', 'v2.0.0', { repo: 'team/app' })];
+    render(<GithubLinkPicker task={task} onPicked={vi.fn()} />);
+    expect(screen.getByRole('option', { name: /v2\.0\.0/ })).toHaveTextContent(/app$/);
+    expect(screen.getByRole('option', { name: /v1\.0\.0/ })).toHaveTextContent(/repo$/);
+    cleanup();
+    fake.releases = [];
+    render(<GithubLinkPicker task={task} onPicked={vi.fn()} />);
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Paste the address of a pull request or issue from org/repo or team/app, or its number, such as #123 or repo#123.',
+    );
+  });
+});
+
 describe('releases', () => {
   it('lists the project’s own, newest first, with what each one is', () => {
     render(<GithubLinkPicker task={task} onPicked={vi.fn()} />);
@@ -246,7 +312,7 @@ describe('releases', () => {
 
 describe('without a connection', () => {
   it('takes releases only while the project is disconnected, and says why', async () => {
-    fake.repository = null;
+    fake.repositories = [];
     render(<GithubLinkPicker task={task} onPicked={vi.fn()} />);
     expect(screen.getByText(/Connect the project to a repository/)).toBeInTheDocument();
     expect(field()).toHaveAttribute('placeholder', 'Search releases');
