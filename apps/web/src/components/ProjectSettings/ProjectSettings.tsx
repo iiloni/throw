@@ -21,6 +21,7 @@ import { uploadProjectIcon } from '@/lib/projectIcons';
 import { type SettingsSection as ProjectSection, projectKeyIssue } from '@/lib/projectSettings';
 import {
   changeProjectKey,
+  projectsIn,
   restoreProject,
   setPriorityNames,
   setProjectInstructions,
@@ -97,7 +98,7 @@ export function ProjectSettings({
       {section === 'github' && (
         <GithubConnectionSettings
           project={project}
-          projects={projects}
+          projects={projectsIn(projects, project.workspaceId)}
           statuses={awaitingStatuses ? null : ownStatuses}
         />
       )}

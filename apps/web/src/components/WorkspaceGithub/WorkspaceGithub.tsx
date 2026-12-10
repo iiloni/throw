@@ -8,7 +8,12 @@ import { Check, Plus, Trash2 } from 'lucide-react';
 import { useContext, useState } from 'react';
 import { NewRepositoryForm } from '@/components/GithubConnection/ConnectionForms';
 import { projectNames } from '@/components/GithubConnection/GithubConnection';
-import { Confirm, RemoveRow, RepositorySection } from '@/components/GithubConnection/Repository';
+import {
+  Confirm,
+  RemoveRow,
+  RepositorySection,
+  useRefreshOnFocus,
+} from '@/components/GithubConnection/Repository';
 import { SecretSurface } from '@/components/GithubConnection/WebhookSetup';
 import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurface';
 import { ProjectIcon } from '@/components/ProjectIcon/ProjectIcon';
@@ -30,6 +35,7 @@ export function WorkspaceGithubSettings({ projects }: { projects: readonly Proje
   // The project page open beside this one shows the same repositories.
   const project = useContext(GithubConnectionContext);
   const [creating, setCreating] = useState(false);
+  useRefreshOnFocus(workspace?.refresh);
   if (!workspace) return null;
   const { state } = workspace;
   const changed = () => project?.refresh();
@@ -233,10 +239,11 @@ function WorkspaceRepository({
         {() => (
           <div className="flex flex-col gap-2 px-4 py-3.5" data-testid="github-followers">
             <p className="text-muted-foreground text-xs">Followed by</p>
-            {followers.length === 0 ? (
+            {following.length === 0 ? (
               <p className="text-muted-foreground text-sm">
-                No project yet. Deliveries are ignored until one follows it from its GitHub
-                settings.
+                {followers.length
+                  ? 'Only projects in the trash. Deliveries are ignored until another follows it from its GitHub settings.'
+                  : 'No project yet. Deliveries are ignored until one follows it from its GitHub settings.'}
               </p>
             ) : (
               <ul className="flex flex-wrap gap-1.5">

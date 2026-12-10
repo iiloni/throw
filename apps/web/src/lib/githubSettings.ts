@@ -52,11 +52,28 @@ type ProjectState =
       setup?: GithubSetup;
     };
 
-/** A history sync of one repository into the project, from its start until settings closes. */
-export type GithubBackfill =
-  | { status: 'running' }
-  | { status: 'done'; result: GithubBackfillResult }
-  | { status: 'failed'; message: string };
+/**
+ * A history sync of one repository into the project, from its start until settings closes. It
+ * names the repository it read, so a renamed or replaced one (a legacy server's has no id of
+ * its own) does not show it.
+ */
+export type GithubBackfill = Pick<GithubConnection, 'repository' | 'createdAt'> &
+  (
+    | { status: 'running' }
+    | { status: 'done'; result: GithubBackfillResult }
+    | { status: 'failed'; message: string }
+  );
+
+/** The sync shown for a repository: the one last run for it as it is now. */
+export function backfillOf(
+  backfills: ReadonlyMap<string, GithubBackfill>,
+  connection: ProjectRepository,
+) {
+  const run = backfills.get(connection.id);
+  return run?.repository === connection.repository && run.createdAt === connection.createdAt
+    ? run
+    : null;
+}
 
 /** The id a legacy server's one connection goes by, since it has none of its own. */
 const FIRST = 'first';
@@ -173,6 +190,10 @@ export function useGithubConnection(project: { id: string; workspaceId: string }
         item.id === connection.id ? connection : item,
       ),
     });
+  const forgetBackfill = (connectionId: string) => {
+    const next = new Map(store.backfills.get());
+    if (next.delete(connectionId)) store.backfills.set(next);
+  };
   const byId = (connectionId: string) => {
     const found = ready().connections.find((item) => item.id === connectionId);
     if (!found) throw new Error('The project does not follow that repository');
@@ -223,13 +244,20 @@ export function useGithubConnection(project: { id: string; workspaceId: string }
         ...body,
         projectIds: [projectId],
       });
-      applyView(await api.githubConnection(projectId, AbortSignal.timeout(10_000)), {
+      const setup: GithubSetup = {
         connectionId: made.connection.id,
         repository: made.connection.repository,
         webhookUrl: made.connection.webhookUrl,
         secret: made.secret,
         rotated: false,
-      });
+      };
+      // The secret is shown once, so it is kept however the project's view is read back.
+      try {
+        applyView(await api.githubConnection(projectId, AbortSignal.timeout(10_000)), setup);
+      } catch {
+        apply({ setup });
+        refresh();
+      }
     },
     /** Stops following a repository, which stays the workspace's. */
     async unbind(connectionId: string) {
@@ -237,9 +265,11 @@ export function useGithubConnection(project: { id: string; workspaceId: string }
       if (ready().legacy) {
         await api.deleteGithubConnection(projectId);
         apply({ connections: [], statusRules: null, setup: undefined });
+        forgetBackfill(connectionId);
         return;
       }
       applyView(await api.unbindGithubRepository(projectId, connectionId));
+      forgetBackfill(connectionId);
     },
     /** Changes a repository for every project that follows it. */
     async update(connectionId: string, changes: UpdateGithubRepositoryConnection) {
@@ -300,18 +330,21 @@ export function useGithubConnection(project: { id: string; workspaceId: string }
     async startBackfill(connectionId: string) {
       if (!projectId) return false;
       const legacy = ready().legacy;
+      const { repository, createdAt } = byId(connectionId);
       const set = (run: GithubBackfill) =>
         store.backfills.set(new Map(store.backfills.get()).set(connectionId, run));
-      const run: GithubBackfill = { status: 'running' };
+      const run: GithubBackfill = { repository, createdAt, status: 'running' };
       set(run);
       let outcome: GithubBackfill;
       try {
         outcome = {
+          repository,
+          createdAt,
           status: 'done',
           result: await api.backfillGithub(projectId, legacy ? undefined : connectionId),
         };
       } catch (error) {
-        outcome = { status: 'failed', message: backfillErrorMessage(error) };
+        outcome = { repository, createdAt, status: 'failed', message: backfillErrorMessage(error) };
         // It may have been refused because the repository is no longer what this page shows.
         refresh();
       }

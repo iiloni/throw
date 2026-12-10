@@ -126,6 +126,15 @@ function RefreshButton({ onRefresh }: { onRefresh: () => void }) {
 export const accessLabel = (mode: GithubAuthMode) =>
   mode === 'token' ? 'Webhook and access token' : 'Webhook only';
 
+/** Reads the page's repositories again on return, for deliveries GitHub made meanwhile. */
+export function useRefreshOnFocus(refresh: (() => void) | undefined) {
+  useEffect(() => {
+    if (!refresh) return;
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, [refresh]);
+}
+
 /** What one repository does to the workspace: the actions a section offers on it. */
 export type RepositoryActions = {
   update: (changes: UpdateGithubRepositoryConnection) => Promise<void>;
@@ -162,14 +171,6 @@ export function RepositorySection({
   const [toggling, setToggling] = useState(false);
   const [error, setError] = useState('');
   const close = () => setSurface(null);
-  const { refresh } = actions;
-
-  // A delivery GitHub made while the page was in the background shows on return.
-  useEffect(() => {
-    const onFocus = () => refresh();
-    window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
-  }, [refresh]);
 
   async function toggle(enabled: boolean) {
     setToggling(true);
@@ -233,7 +234,7 @@ export function RepositorySection({
             {error || 'Off: deliveries are recorded and ignored.'}
           </p>
         )}
-        <LastDelivery delivery={connection.lastDelivery} onRefresh={refresh} />
+        <LastDelivery delivery={connection.lastDelivery} onRefresh={actions.refresh} />
         {children?.(() => setSurface('token'))}
         <SettingsRow icon={Webhook} label="Webhook" description="Payload URL, secret and address">
           <Button

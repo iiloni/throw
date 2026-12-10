@@ -239,6 +239,8 @@ export function NewRepositoryForm({
         ...(body.data.token === undefined ? {} : { token: body.data.token }),
       });
       haptics.success();
+      // The caller usually closes the form; one left open can be used again.
+      setBusy(false);
     } catch (failure) {
       setError(githubErrorMessage(failure, 'Could not connect the repository. Try again.'));
       setBusy(false);

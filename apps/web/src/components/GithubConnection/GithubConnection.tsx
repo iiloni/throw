@@ -14,7 +14,13 @@ import {
 import { haptics } from '@/lib/haptics';
 import { NewRepositoryForm } from './ConnectionForms';
 import { GithubHistory } from './History';
-import { accessLabel, Confirm, RemoveRow, RepositorySection } from './Repository';
+import {
+  accessLabel,
+  Confirm,
+  RemoveRow,
+  RepositorySection,
+  useRefreshOnFocus,
+} from './Repository';
 import { GithubStatusRules } from './StatusRules';
 import { SecretSurface } from './WebhookSetup';
 
@@ -47,6 +53,7 @@ export function GithubConnectionSettings({
 }) {
   const settings = useContext(GithubConnectionContext);
   const workspace = useContext(WorkspaceGithubContext);
+  useRefreshOnFocus(settings?.refresh);
   if (!settings) return null;
   const { state, retry, dismissSecret } = settings;
   if (state.status !== 'ready')
@@ -105,15 +112,39 @@ export function GithubConnectionSettings({
         />
       )}
 
-      {(!state.legacy || state.connections.length === 0) && (
-        <AddRepository
-          project={project}
-          projects={projects}
-          followed={state.connections}
-          repositories={repositories}
-          legacy={state.legacy}
-          onChanged={changed}
-        />
+      {!state.legacy &&
+      state.connections.length === 0 &&
+      (workspace?.state.status === 'loading' || workspace?.state.status === 'error') ? (
+        // Whether the workspace already connects a repository is not known yet.
+        workspace.state.status === 'loading' ? (
+          <SettingsSection title="Add a repository">
+            <p role="status" className="px-4 py-5 text-muted-foreground text-sm">
+              Loading the workspace’s repositories…
+            </p>
+          </SettingsSection>
+        ) : (
+          <SettingsSection title="Add a repository">
+            <SettingsRow
+              label="Could not load the workspace’s repositories"
+              description="Check your connection and try again."
+            >
+              <Button type="button" variant="secondary" onClick={workspace.retry}>
+                Retry
+              </Button>
+            </SettingsRow>
+          </SettingsSection>
+        )
+      ) : (
+        (!state.legacy || state.connections.length === 0) && (
+          <AddRepository
+            project={project}
+            projects={projects}
+            followed={state.connections}
+            repositories={repositories}
+            legacy={state.legacy}
+            onChanged={changed}
+          />
+        )
       )}
 
       {state.setup && <SecretSurface setup={state.setup} onDone={dismissSecret} />}

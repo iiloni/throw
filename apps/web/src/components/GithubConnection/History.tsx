@@ -4,6 +4,7 @@ import { useContext } from 'react';
 import { Collapse } from '@/components/Collapse/Collapse';
 import { Button } from '@/components/ui/button';
 import {
+  backfillOf,
   type GithubBackfill,
   GithubConnectionContext,
   type ProjectRepository,
@@ -65,7 +66,7 @@ export function GithubHistory({
   // Absent from a server older than the import.
   if (connection.canBackfill === undefined) return null;
 
-  const own = settings.backfills.get(connection.id) ?? null;
+  const own = backfillOf(settings.backfills, connection);
   const running = own?.status === 'running';
   // What an earlier sync did says nothing about a connection that cannot sync now.
   const run = running || connection.canBackfill ? own : null;

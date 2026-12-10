@@ -244,6 +244,35 @@ test('connects a new repository, follows it and shows the URL and secret once', 
   expect(screen.getByRole('heading', { name: 'iiloni/throw' })).toBeInTheDocument();
 });
 
+test('keeps the new secret when the project cannot be read back after connecting', async () => {
+  serve([], []);
+  api.createGithubRepository.mockImplementation(async () => {
+    api.githubConnection.mockRejectedValueOnce(new Error('offline'));
+    api.githubConnection.mockResolvedValue(view([connection]));
+    return { secret: 'throw_ghsec_once', connection: repository(connection) };
+  });
+  render(<Settings />);
+  fireEvent.change(await screen.findByLabelText('Repository'), {
+    target: { value: 'iiloni/throw' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Connect repository' }));
+  await screen.findByRole('dialog', { name: 'Add the webhook on GitHub' });
+  expect(screen.getByLabelText('Secret')).toHaveValue('throw_ghsec_once');
+  expect(await screen.findByRole('heading', { name: 'iiloni/throw' })).toBeInTheDocument();
+});
+
+test('waits for the workspace’s repositories before offering a new one, and retries them', async () => {
+  const { ApiError } = await import('@/lib/api');
+  api.githubConnection.mockResolvedValue(view([]));
+  api.githubRepositories.mockRejectedValueOnce(new ApiError(500, 'Down'));
+  api.githubRepositories.mockResolvedValue({ connections: [repository(second, [otherId])] });
+  render(<Settings />);
+  expect(await screen.findByText('Could not load the workspace’s repositories')).toBeVisible();
+  expect(screen.queryByLabelText('Repository')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(await screen.findByRole('button', { name: 'Follow iiloni/catch' })).toBeInTheDocument();
+});
+
 test('on an older server, connects through the project and follows one repository', async () => {
   const { id: _, ...legacy } = connection;
   api.githubConnection.mockResolvedValueOnce({ connection: null });
@@ -638,6 +667,27 @@ test('syncs each repository’s history apart, through a visit to another page',
   );
   expect(result).not.toHaveTextContent('older pull requests');
   expect(section('iiloni/throw').queryByTestId('github-history-result')).not.toBeInTheDocument();
+});
+
+test('forgets a repository’s sync once the project stops following it', async () => {
+  serve([syncable]);
+  api.backfillGithub.mockResolvedValue(synced);
+  api.unbindGithubRepository.mockResolvedValue(view([]));
+  api.bindGithubRepository.mockResolvedValue(view([syncable]));
+  render(<Settings />);
+  fireEvent.click(await syncButton());
+  expect(await screen.findByText('History synced')).toBeInTheDocument();
+  api.githubRepositories.mockResolvedValue({ connections: [repository(syncable, [])] });
+  fireEvent.click(screen.getByRole('button', { name: 'Stop following' }));
+  fireEvent.click(
+    within(screen.getByRole('dialog', { name: 'Stop following iiloni/throw?' })).getByRole(
+      'button',
+      { name: 'Stop following' },
+    ),
+  );
+  fireEvent.click(await screen.findByRole('button', { name: 'Follow iiloni/throw' }));
+  expect(await syncButton()).toBeEnabled();
+  expect(screen.queryByText('History synced')).not.toBeInTheDocument();
 });
 
 test('an older server syncs the one repository through the project', async () => {
