@@ -321,33 +321,51 @@ test.describe('board side fades', () => {
     await fadeStands(page, 'left', 'Backlog');
     await expect.poll(() => fade(page, 'left')).toBe(1);
 
-    // Closing, the strip fades in at the rail's edge at its own width, never across the panel.
+    // Closing, the cards stay whole while the rail clips them away, and the strip fades in at
+    // the rail's edge at its own width once they have gone: the two are never drawn over each
+    // other.
+    type Closing = {
+      offset: number | null;
+      width: number | null;
+      strip: number | null;
+      panel: number | null;
+    };
     const closing = page.evaluate(
       () =>
-        new Promise<{ offset: number; width: number }[]>((resolve) => {
+        new Promise<Closing[]>((resolve) => {
           const rail = document.querySelector<HTMLElement>(
             '[data-board-row] > .board-rail[data-side="start"]',
           )!;
-          const seen: { offset: number; width: number }[] = [];
+          const seen: Closing[] = [];
           const started = performance.now();
           requestAnimationFrame(function sample(now) {
             const strip = rail.querySelector<HTMLElement>('button.spotlight-strip');
-            if (strip) {
-              const box = strip.getBoundingClientRect();
-              seen.push({ offset: box.left - rail.getBoundingClientRect().left, width: box.width });
-            }
-            if (now - started < 900) requestAnimationFrame(sample);
+            const panel = rail.querySelector('.column-head')?.parentElement;
+            const box = strip?.getBoundingClientRect();
+            seen.push({
+              offset: box ? box.left - rail.getBoundingClientRect().left : null,
+              width: box ? box.width : null,
+              strip: strip ? Number(getComputedStyle(strip).opacity) : null,
+              panel: panel ? Number(getComputedStyle(panel).opacity) : null,
+            });
+            if (now - started < 1200) requestAnimationFrame(sample);
             else resolve(seen);
           });
         }),
     );
     await page.getByRole('button', { name: 'Close backlog' }).click();
-    const strips = await closing;
-    expect(strips.length).toBeGreaterThan(4);
-    for (const strip of strips) {
-      expect(Math.abs(strip.offset)).toBeLessThan(1);
-      expect(strip.width).toBeLessThan(65);
+    const frames2 = await closing;
+    expect(frames2.length).toBeGreaterThan(4);
+    for (const frame of frames2) {
+      if (frame.offset !== null) expect(Math.abs(frame.offset)).toBeLessThan(1);
+      if (frame.width !== null) expect(frame.width).toBeLessThan(65);
+      if (frame.panel !== null) {
+        expect(frame.panel).toBe(1);
+        expect(frame.strip ?? 0).toBe(0);
+      }
     }
+    expect(frames2.some((frame) => frame.panel !== null && frame.strip !== null)).toBe(true);
+    expect(frames2.at(-1)).toMatchObject({ panel: null, strip: 1 });
   });
 
   test('fade the workspace board at its end, the open task and its start', async ({ page }) => {

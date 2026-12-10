@@ -12,6 +12,7 @@ import {
   animate,
   type MotionValue,
   motion,
+  type TargetAndTransition,
   useMotionValue,
   useReducedMotion,
   type Variants,
@@ -509,16 +510,38 @@ function DwellRing({ active }: { active: boolean }) {
 /** What a rail shows: the dropzones for a held card, its strip, or its cards. */
 type RailView = 'tiles' | 'strip' | 'open';
 
+/** What the rail is turning to, and from: handed to the views coming and going. */
+type RailTurn = { next: RailView; reduced: boolean };
+
 /**
- * The strip fades in and out, except that it goes at once as the rail opens: the rail
- * springing wide reveals the cards in its place, and a strip fading over them reads as a ghost.
+ * Opening and closing, a rail's strip and cards are never drawn over each other: a strip fading
+ * across the cards, or the cards across its label, read as a ghost (and flickered on an Android
+ * WebView). Opening, the strip goes at once and the rail springing wide reveals the cards whole.
+ * Closing, the cards stay whole while the narrowing rail clips them away, and go once its spring
+ * has run (`springs.smooth`, as `useRailSpring` springs it); the strip waits for them to go
+ * before it fades in at its edge. A held card's dropzones cross-fade with either as before.
  */
+const CLOSING = springs.smooth.visualDuration;
+const FADE = 0.16;
+
 const stripFade: Variants = {
-  hidden: (next: RailView) => ({
+  hidden: ({ next }: RailTurn) => ({
     opacity: 0,
-    transition: { duration: next === 'open' ? 0 : 0.16 },
+    transition: { duration: next === 'open' ? 0 : FADE },
   }),
-  shown: { opacity: 1, transition: { duration: 0.16 } },
+  shown: { opacity: 1, transition: { duration: FADE } },
+};
+
+/**
+ * Closing, the cards are held (on a property nothing draws from, so no layer is made for it)
+ * until the rail has closed, then go at once. Any other change fades them out.
+ */
+const cardsFade: Variants = {
+  shown: { opacity: 1, '--rail-closing': 0 },
+  hidden: ({ next, reduced }: RailTurn): TargetAndTransition =>
+    next === 'strip'
+      ? { '--rail-closing': 1, transition: { duration: reduced ? 0 : CLOSING } }
+      : { opacity: 0, transition: { duration: 0.2 } },
 };
 
 export function SideZone({ zone, geometry }: { zone: Zone; geometry: RailGeometry }) {
@@ -562,6 +585,12 @@ export function SideZone({ zone, geometry }: { zone: Zone; geometry: RailGeometr
     : view === 'strip' && !geometry.tracking
       ? 'strip'
       : 'open';
+  // Closing from its cards, the strip waits for them to go (the presence's exit completing).
+  // Derived in render, so the strip coming in reads it in the same commit.
+  const [closing, setClosing] = useState({ shown, waiting: false });
+  if (closing.shown !== shown)
+    setClosing({ shown, waiting: closing.shown === 'open' && shown === 'strip' && !reduced });
+  const turn: RailTurn = { next: shown, reduced: reduced ?? false };
   // A gallery takes the board, remembering where it came from so Escape can return it there.
   const setView = (next: ZoneState) => setZoneView(zone, next);
   // The snap the held edge would make if let go now, to mark crossing into another.
@@ -714,7 +743,11 @@ export function SideZone({ zone, geometry }: { zone: Zone; geometry: RailGeometr
     >
       {/* Clips the rail's content as it springs; the edge's grip reaches out past it. */}
       <div className="absolute inset-0 overflow-hidden">
-        <AnimatePresence initial={false} custom={shown}>
+        <AnimatePresence
+          initial={false}
+          custom={turn}
+          onExitComplete={() => setClosing((now) => ({ ...now, waiting: false }))}
+        >
           {tiles ? (
             // The rail keeps its width and turns into the targets: nothing on the board moves
             // or is covered for a card that is only passing.
@@ -785,10 +818,10 @@ export function SideZone({ zone, geometry }: { zone: Zone; geometry: RailGeometr
                 // A strip's width at its edge, whatever the rail's: crossing a panel opening or
                 // closing, its label stays where the strip is rather than floating over the cards.
                 style={{ width: STRIP_WIDTH, [start ? 'left' : 'right']: 0 }}
-                custom={shown}
+                custom={turn}
                 variants={stripFade}
                 initial="hidden"
-                animate="shown"
+                animate={closing.waiting ? 'hidden' : 'shown'}
                 exit="hidden"
               >
                 <span className="relative flex">
@@ -808,15 +841,14 @@ export function SideZone({ zone, geometry }: { zone: Zone; geometry: RailGeometr
               // The header follows the rail's live width down to a single column, so its
               // actions stay at the rail's edge while the search sidebar or task pane slides.
               style={{ width: `max(100%, ${PANEL_WIDTH}px)`, [start ? 'left' : 'right']: 0 }}
-              // Shown whole as the rail springs open, which reveals it: a fade in would lend it
-              // a layer of its own for the fade, and an Android WebView dropped that layer as the
-              // fade ended and drew the header blank for a frame. A layer kept for good instead
-              // made the edge's grip and the cards' shadows beside the rail blink. It fades out
-              // as the rail closes, under the strip coming back.
+              // Shown whole as the rail springs open, which reveals it, and kept whole as it
+              // closes, which clips it away (`cardsFade`): a fade in lent it a layer that an
+              // Android WebView dropped as the fade ended, drawing the header blank for a frame.
+              custom={turn}
+              variants={cardsFade}
               initial={false}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.2 }}
+              animate="shown"
+              exit="hidden"
             >
               <div className="column-head flex h-14 shrink-0 items-center gap-2 pr-2.5 pl-5">
                 <h2 className="font-display font-semibold text-lg tracking-[-0.01em]">{title}</h2>
