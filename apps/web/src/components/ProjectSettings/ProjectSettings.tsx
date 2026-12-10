@@ -21,6 +21,7 @@ import { uploadProjectIcon } from '@/lib/projectIcons';
 import { type SettingsSection as ProjectSection, projectKeyIssue } from '@/lib/projectSettings';
 import {
   changeProjectKey,
+  projectsIn,
   restoreProject,
   setPriorityNames,
   setProjectInstructions,
@@ -41,6 +42,7 @@ export function ProjectSettings({
 }) {
   const { statuses, isLoading } = useStatuses();
   const { tasks, isLoading: loadingTasks } = useTasks();
+  const { projects } = useProjects();
   const ownStatuses = statusesOf(statuses, project.id);
   const awaitingStatuses = useAwaitingSync(isLoading, ownStatuses.length);
   const awaitingTasks = useAwaitingSync(loadingTasks, tasks.length);
@@ -95,7 +97,8 @@ export function ProjectSettings({
       {section === 'tags' && <TagManager projectId={project.id} titled={false} />}
       {section === 'github' && (
         <GithubConnectionSettings
-          projectId={project.id}
+          project={project}
+          projects={projectsIn(projects, project.workspaceId)}
           statuses={awaitingStatuses ? null : ownStatuses}
         />
       )}

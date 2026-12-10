@@ -1,4 +1,4 @@
-import { type GithubRelease, sameGithubRepository, type Task } from '@throw/shared';
+import type { GithubRelease, Task } from '@throw/shared';
 import { Check, Rocket, X } from 'lucide-react';
 import { useId, useMemo, useRef, useState } from 'react';
 import { Highlighted } from '@/components/CommandPalette/SearchContent';
@@ -13,15 +13,24 @@ import {
   useTaskGithubReleasesOf,
 } from '@/lib/collections';
 import {
+  followedRepositoriesText,
   GithubLinkError,
   githubKindLabel,
+  githubRepositoryName,
   linkGithub,
+  listRepositories,
+  namesGithubRepository,
   type PastedGithubItem,
   pastedGithubItems,
-  useGithubRepository,
+  useGithubRepositories,
   useShownGithubLinks,
 } from '@/lib/githubLinks';
-import { pickableReleases, releaseQualifier, releaseShipped } from '@/lib/githubReleases';
+import {
+  pickableReleases,
+  releaseQualifier,
+  releaseRepoNames,
+  releaseShipped,
+} from '@/lib/githubReleases';
 import { haptics } from '@/lib/haptics';
 import {
   ReleaseBindingError,
@@ -33,15 +42,22 @@ import { highlight } from '@/lib/taskSearch';
 import { cn } from '@/lib/utils';
 import { GithubStateIcon } from './TaskGithubLinks';
 
-/** Any GitHub address or `#12`, to explain one that cannot be linked rather than search for it. */
-const githubText = /^(?:(?:https?:\/\/)?(?:www\.)?github\.com\/|#\d+$)/i;
+/**
+ * Any GitHub address, `#12`, `repo#12` or `owner/repo#12`, to explain one that cannot be linked
+ * rather than search for it.
+ */
+const githubText = /^(?:(?:https?:\/\/)?(?:www\.)?github\.com\/|(?:[\w.-]+(?:\/[\w.-]+)?)?#\d+$)/i;
+
+/** Repositories named one by one in the picker's hint; past these it speaks of them together. */
+const REPOSITORIES_NAMED = 3;
 
 const publishedOn = (date: string) =>
   new Date(date).toLocaleDateString(undefined, { dateStyle: 'medium' });
 
 /**
  * Links the task to GitHub, apart from its relations to other tasks: a pull request or issue
- * of the connected repository, pasted or named by its number, or the project's releases, which
+ * of a repository the project follows, pasted or named by its number (offered in each of them
+ * when it follows several, so a tap picks the repository), or the project's releases, which
  * a tap binds the task to or takes it out of. Linking an item closes the picker, as it does in
  * the relation picker; releases stay open to show what is chosen. Everything here is online
  * only, since the server makes the rows (ADR 0017).
@@ -63,7 +79,7 @@ export function GithubLinkPicker({
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const { offline } = useSyncStatus();
-  const repository = useGithubRepository(task.projectId);
+  const repositories = useGithubRepositories(task.projectId);
   const { links: allLinks } = useTaskGithubLinks();
   const { links: ownLinks } = useTaskGithubLinksOf(task.id);
   const shownLinks = useShownGithubLinks(ownLinks);
@@ -82,17 +98,19 @@ export function GithubLinkPicker({
     () => allReleases.filter((release) => release.projectId === task.projectId),
     [allReleases, task.projectId],
   );
-  const canPaste = Boolean(repository) && !offline;
+  const canPaste = (repositories?.length ?? 0) > 0 && !offline;
   const items =
-    canPaste && repository ? pastedGithubItems(query, repository, shownLinks, known) : [];
+    canPaste && repositories ? pastedGithubItems(query, repositories, shownLinks, known) : [];
+  // Items name their repository once there is more than one to tell apart.
+  const nameItemRepos = (repositories?.length ?? 0) > 1;
   const searching = query.trim() !== '';
   const releases =
     items.length > 0 ? [] : pickableReleases(projectReleases, task.projectId, bound, query);
-  // Repositories are named once there is more than the connected one to tell apart.
-  const nameRepos =
-    new Set(projectReleases.map((release) => release.repo.toLowerCase())).size > 1 ||
-    (Boolean(repository) &&
-      projectReleases.some((release) => !sameGithubRepository(release.repo, repository!)));
+  // Releases name their repository once there is more than one to tell apart.
+  const repoName = useMemo(
+    () => releaseRepoNames(projectReleases, repositories),
+    [projectReleases, repositories],
+  );
 
   const options = [
     ...items.map((item) => ({
@@ -158,20 +176,28 @@ export function GithubLinkPicker({
 
   const note = offline
     ? 'You are offline. GitHub links and releases can be changed once you are connected.'
-    : repository === null
+    : repositories?.length === 0
       ? 'Connect the project to a repository in its settings to link pull requests and issues.'
       : null;
   const empty = searching
-    ? githubText.test(query.trim()) && repository && !offline
-      ? projectReleases.length > 0
-        ? 'Only pull requests, issues and the releases of this project can be linked.'
-        : 'Only pull requests and issues can be linked.'
+    ? githubText.test(query.trim()) && canPaste && repositories
+      ? namesGithubRepository(query)
+        ? followedRepositoriesText(repositories)
+        : projectReleases.length > 0
+          ? 'Only pull requests, issues and the releases of this project can be linked.'
+          : 'Only pull requests and issues can be linked.'
       : projectReleases.length > 0
         ? `No releases match “${query.trim()}”.`
         : 'Nothing to link by that name.'
-    : repository
-      ? `Paste the address of a pull request or issue from ${repository}, or its number, such as #123.`
-      : 'This project has no releases yet.';
+    : repositories?.length === 1
+      ? `Paste the address of a pull request or issue from ${repositories[0]}, or its number, such as #123.`
+      : repositories && repositories.length > 1
+        ? `Paste the address of a pull request or issue from ${
+            repositories.length > REPOSITORIES_NAMED
+              ? 'a repository this project follows'
+              : listRepositories(repositories, 'or')
+          }, or its number, such as #123 or ${githubRepositoryName(repositories[0]!)}#123.`
+        : 'This project has no releases yet.';
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2.5 px-3 pt-2 pb-2">
@@ -214,6 +240,7 @@ export function GithubLinkPicker({
                   key={option.key}
                   id={optionId(option.key)}
                   item={option.item}
+                  nameRepo={nameItemRepos}
                   active={option.key === active}
                   disabled={option.disabled}
                   linking={linking === option.key}
@@ -227,7 +254,7 @@ export function GithubLinkPicker({
                   release={option.release}
                   query={query}
                   bound={bound.has(option.release.id)}
-                  nameRepo={nameRepos}
+                  repoName={repoName?.(option.release.repo) ?? null}
                   active={option.key === active}
                   disabled={option.disabled}
                   onHover={() => setActiveKey(option.key)}
@@ -308,13 +335,16 @@ type OptionProps = {
 function ItemOption({
   id,
   item,
+  nameRepo,
   active,
   disabled,
   linking,
   onHover,
   onPick,
-}: OptionProps & { item: PastedGithubItem; linking: boolean }) {
+}: OptionProps & { item: PastedGithubItem; nameRepo: boolean; linking: boolean }) {
   const blocked = item.problem !== null;
+  const details =
+    item.problem ?? (nameRepo ? [item.repo, item.title].filter(Boolean).join(' · ') : null);
   return (
     <button
       type="button"
@@ -342,7 +372,7 @@ function ItemOption({
             : `Link ${githubKindLabel[item.kind].toLowerCase()} #${item.number}`}
         </span>
         <span className="truncate text-muted-foreground text-xs">
-          {item.problem ?? item.title ?? item.repo}
+          {details ?? item.title ?? item.repo}
         </span>
       </span>
     </button>
@@ -355,18 +385,23 @@ function ReleaseOption({
   release,
   query,
   bound,
-  nameRepo,
+  repoName,
   active,
   disabled,
   onHover,
   onPick,
-}: OptionProps & { release: GithubRelease; query: string; bound: boolean; nameRepo: boolean }) {
+}: OptionProps & {
+  release: GithubRelease;
+  query: string;
+  bound: boolean;
+  repoName: string | null;
+}) {
   const qualifier = releaseQualifier(release);
   const details = [
     release.name && release.name !== release.tagName ? release.name : null,
     qualifier,
     release.publishedAt && publishedOn(release.publishedAt),
-    nameRepo && release.repo,
+    repoName,
   ].filter(Boolean);
   return (
     <button

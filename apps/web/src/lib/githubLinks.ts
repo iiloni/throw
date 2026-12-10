@@ -130,60 +130,98 @@ export type PastedGithubItem = LinkedItem & {
 // Any page of an item, such as a pull request's files or one of its comments.
 const itemAddress =
   /^(https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/(?:pull|issues)\/\d+)(?:[/?#]\S*)?$/i;
-const shorthand = /^#([1-9]\d*)$/;
+// `#12`, `repo#12` or `owner/repo#12`.
+const shorthand = /^(?:(?:([\w.-]+)\/)?([\w.-]+))?#([1-9]\d*)$/;
+
+/** The repository's name without its owner, as `repo#12` names it. */
+export const githubRepositoryName = (repository: string) =>
+  repository.slice(repository.indexOf('/') + 1);
+
+/** `a/b`, `a/b and c/d` or `a/b, c/d or e/f`. */
+export function listRepositories(repositories: readonly string[], word: 'and' | 'or') {
+  if (repositories.length < 2) return repositories.join('');
+  return `${repositories.slice(0, -1).join(', ')} ${word} ${repositories.at(-1)}`;
+}
+
+/** Why an item of another repository cannot be linked to the project's tasks. */
+export const followedRepositoriesText = (repositories: readonly string[]) =>
+  `This project follows ${listRepositories(repositories, 'and')}.`;
+
+/** Whether the text is `repo#12` or `owner/repo#12`, naming a repository. */
+export const namesGithubRepository = (text: string) => !!shorthand.exec(text.trim())?.[2];
 
 /**
- * What typed or pasted text would add to a task: a pull request's or issue's address, or `#12`
- * for one of the connected repository. Each says why it cannot be added here, if it cannot.
- * Empty when the text names no such item, so a search goes on as one. GitHub numbers pull
- * requests and issues together, so `#12` offers the kind another link in the project knows it
- * as, or both when none does.
+ * What typed or pasted text would add to a task: a pull request's or issue's address, or a
+ * number of a repository the project follows: `#12` in any of them, `repo#12` in those of that
+ * name, `owner/repo#12` in that one. Each says why it cannot be added here, if it cannot. Empty
+ * when the text names no such item, so a search goes on as one. GitHub numbers pull requests
+ * and issues together, so a number offers, in each repository, the kind another link in the
+ * project knows it as, or both when none does; repositories where it is known come first.
  */
 export function pastedGithubItems(
   text: string,
-  repository: string,
+  repositories: readonly string[],
   links: readonly LinkedItem[],
   known: readonly (LinkedItem & Pick<TaskGithubLink, 'title'>)[] = [],
 ): PastedGithubItem[] {
   const value = text.trim();
-  const number = shorthand.exec(value)?.[1];
-  const address = itemAddress.exec(value)?.[1];
-  const parsed = number
-    ? (['pr', 'issue'] as const).map((kind) =>
-        parseGithubLink(githubItemUrl(repository, kind, Number(number))),
-      )
-    : [address ? parseGithubLink(address) : null];
-  const items = parsed
-    .filter((item) => item !== null)
-    .map((item) => {
-      const same = (link: LinkedItem) =>
-        sameGithubRepository(link.repo, item.repo) &&
-        link.kind === item.kind &&
-        link.number === item.number;
-      const found = known.find((link) => same(link) && link.title !== githubReference(link));
-      return {
-        ...item,
-        title: found?.title ?? null,
-        problem: !sameGithubRepository(item.repo, repository)
-          ? `This project follows ${repository}.`
-          : links.some(same)
-            ? 'Already linked to this task.'
-            : null,
-        known: known.some(same),
-      };
+  const describe = (item: NonNullable<ReturnType<typeof parseGithubLink>>) => {
+    const same = (link: LinkedItem) =>
+      sameGithubRepository(link.repo, item.repo) &&
+      link.kind === item.kind &&
+      link.number === item.number;
+    const found = known.find((link) => same(link) && link.title !== githubReference(link));
+    const followed = repositories.find((repository) => sameGithubRepository(repository, item.repo));
+    return {
+      ...item,
+      repo: followed ?? item.repo,
+      title: found?.title ?? null,
+      problem: !followed
+        ? followedRepositoriesText(repositories)
+        : links.some(same)
+          ? 'Already linked to this task.'
+          : null,
+      known: known.some(same),
+    };
+  };
+  const strip = ({ known: _, ...item }: ReturnType<typeof describe>): PastedGithubItem => item;
+
+  const short = shorthand.exec(value);
+  if (short) {
+    const [, owner, name, number] = short;
+    const chosen = repositories.filter((repository) =>
+      owner
+        ? sameGithubRepository(repository, `${owner}/${name}`)
+        : name
+          ? githubRepositoryName(repository).toLowerCase() === name.toLowerCase()
+          : true,
+    );
+    const groups = chosen.map((repository) => {
+      const items = (['pr', 'issue'] as const)
+        .map((kind) => parseGithubLink(githubItemUrl(repository, kind, Number(number))))
+        .filter((item) => item !== null)
+        .map(describe);
+      const certain = items.filter((item) => item.known);
+      return certain.length ? certain : items;
     });
-  const certain = items.filter((item) => item.known);
-  return (certain.length ? certain : items).map(({ known: _, ...item }) => item);
+    const isKnown = (group: ReturnType<typeof describe>[]) => group.some((item) => item.known);
+    return [...groups.filter(isKnown), ...groups.filter((group) => !isKnown(group))]
+      .flat()
+      .map(strip);
+  }
+  const address = itemAddress.exec(value)?.[1];
+  const item = address ? parseGithubLink(address) : null;
+  return item ? [strip(describe(item))] : [];
 }
 
-/** The connected repository of each project the device has asked about, while it links. */
-const repositories = createStore<ReadonlyMap<string, { repository: string | null; at: number }>>(
-  new Map(),
-);
+/** The repositories each project the device has asked about can link from, while it links. */
+const repositories = createStore<
+  ReadonlyMap<string, { repositories: readonly string[]; at: number }>
+>(new Map());
 const FRESH_MS = 60_000;
 
-function remember(projectId: string, repository: string | null) {
-  repositories.set(new Map(repositories.get()).set(projectId, { repository, at: Date.now() }));
+function remember(projectId: string, followed: readonly string[], at = Date.now()) {
+  repositories.set(new Map(repositories.get()).set(projectId, { repositories: followed, at }));
 }
 
 const asking = new Map<string, Promise<void>>();
@@ -193,30 +231,53 @@ function ask(projectId: string) {
   if (asking.has(projectId)) return;
   const request = api
     .githubConnection(projectId, AbortSignal.timeout(10_000))
-    .then(({ connection }) =>
-      remember(projectId, connection?.enabled ? connection.repository : null),
+    .then(({ connection, connections }) =>
+      remember(
+        projectId,
+        // Servers older than workspace connections (THR-233) name only one.
+        (connections ?? (connection ? [connection] : []))
+          .filter((followed) => followed.enabled)
+          .map((followed) => followed.repository),
+      ),
     )
     .catch((error: unknown) => {
-      if (error instanceof ApiError && error.status === 404) remember(projectId, null);
+      if (error instanceof ApiError && error.status === 404) remember(projectId, []);
     })
     .finally(() => asking.delete(projectId));
   asking.set(projectId, request);
 }
 
 /**
- * The repository a project can link pull requests and issues from, or null: none connected,
- * the connection is off, or the server is older than the integration. Undefined until the
- * device has been able to ask. Asked again after a minute, or once back online; a failed
- * request keeps what was known.
+ * The repositories a project can link pull requests and issues from: those it follows whose
+ * connection is on. Empty when there are none, or the server is older than the integration.
+ * Undefined until the device has been able to ask. Asked again after a minute, or once back
+ * online; a failed request keeps what was known.
  */
-export function useGithubRepository(projectId: string) {
+export function useGithubRepositories(projectId: string): readonly string[] | undefined {
   const known = repositories.use().get(projectId);
   const fresh = known !== undefined && Date.now() - known.at < FRESH_MS;
   const { offline } = useSyncStatus();
   useEffect(() => {
     if (!fresh && !offline) ask(projectId);
   }, [projectId, fresh, offline]);
-  return known?.repository;
+  return known?.repositories;
+}
+
+/**
+ * Forgets that the project follows the item's repository, which the server just refused, and
+ * asks again what it follows.
+ */
+function forgetRepository(projectId: string, url: string) {
+  const known = repositories.get().get(projectId);
+  if (!known) return;
+  const repo = parseGithubLink(url)?.repo;
+  remember(
+    projectId,
+    known.repositories.filter(
+      (repository) => repo === undefined || !sameGithubRepository(repository, repo),
+    ),
+    0,
+  );
 }
 
 export class GithubLinkError extends Error {}
@@ -224,7 +285,8 @@ export class GithubLinkError extends Error {}
 function linkErrorMessage(error: unknown, adding: boolean) {
   if (error instanceof CompatibilityError) return 'Update Throw to change GitHub links.';
   if (error instanceof ApiError) {
-    if (error.status === 409) return 'Only items from the connected repository can be linked.';
+    if (error.status === 409)
+      return 'Only items from a repository this project follows can be linked.';
     if (error.status === 400) return 'Paste the address of a pull request or an issue.';
     if (error.status === 404)
       return adding ? 'This task can no longer be linked.' : 'This server has no GitHub links.';
@@ -235,14 +297,14 @@ function linkErrorMessage(error: unknown, adding: boolean) {
 
 /**
  * Links a pasted pull request or issue to the task and waits for the link to sync. A refusal
- * because the connection went away forgets the repository, so the picker stops offering it.
+ * because the connection went away forgets that repository, so the picker stops offering it.
  */
 export async function linkGithub(taskId: string, projectId: string, url: string) {
   try {
     const { txid } = await api.linkGithub(taskId, { url });
     if (txid !== null) await awaitGithubLinksTxid(txid);
   } catch (error) {
-    if (error instanceof ApiError && error.status === 409) remember(projectId, null);
+    if (error instanceof ApiError && error.status === 409) forgetRepository(projectId, url);
     throw new GithubLinkError(linkErrorMessage(error, true));
   }
 }

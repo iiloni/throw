@@ -1,8 +1,20 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { type GithubConnection, NO_GITHUB_STATUS_RULES, type Status } from '@throw/shared';
-import type { ContextType, ReactNode } from 'react';
+import {
+  type GithubConnection,
+  type GithubRepositoryConnection,
+  type GithubStatusRules,
+  NO_GITHUB_STATUS_RULES,
+  type Project,
+  type Status,
+} from '@throw/shared';
+import type { ReactNode } from 'react';
 import { beforeEach, expect, test, vi } from 'vitest';
-import { GithubConnectionContext, useGithubConnection } from '@/lib/githubSettings';
+import {
+  GithubConnectionContext,
+  useGithubConnection,
+  useWorkspaceGithub,
+  WorkspaceGithubContext,
+} from '@/lib/githubSettings';
 import { GithubConnectionSettings } from './GithubConnection';
 
 const api = vi.hoisted(() => ({
@@ -13,6 +25,15 @@ const api = vi.hoisted(() => ({
   rotateGithubSecret: vi.fn(),
   rotateGithubUrl: vi.fn(),
   backfillGithub: vi.fn(),
+  bindGithubRepository: vi.fn(),
+  unbindGithubRepository: vi.fn(),
+  updateGithubStatusRules: vi.fn(),
+  githubRepositories: vi.fn(),
+  createGithubRepository: vi.fn(),
+  updateGithubRepository: vi.fn(),
+  deleteGithubRepository: vi.fn(),
+  rotateGithubRepositorySecret: vi.fn(),
+  rotateGithubRepositoryUrl: vi.fn(),
 }));
 vi.mock('@/lib/api', () => ({
   api,
@@ -26,6 +47,9 @@ vi.mock('@/lib/api', () => ({
       super(message);
     }
   },
+}));
+vi.mock('@tanstack/react-router', () => ({
+  Link: ({ children }: { children: ReactNode }) => <a href="/">{children}</a>,
 }));
 vi.mock('@/lib/haptics', () => ({
   haptics: { success: vi.fn(), warning: vi.fn(), selection: vi.fn(), toggle: vi.fn() },
@@ -49,7 +73,6 @@ vi.mock('@/components/ManagementSurface/ManagementSurface', () => ({
 
 beforeEach(() => {
   for (const mock of Object.values(api)) mock.mockReset();
-  for (const mock of Object.values(handlers)) mock?.mockReset();
   layout({ desktop: true });
   vi.stubGlobal(
     'ResizeObserver',
@@ -70,20 +93,22 @@ function layout({ desktop }: { desktop: boolean }) {
   }));
 }
 
-const handlers = {
-  dismissSecret: vi.fn(),
-  showSecret: vi.fn(),
-  retry: vi.fn(),
-  refresh: vi.fn(),
-  changed: vi.fn(),
-  removed: vi.fn(),
-  backfill: null,
-  startBackfill: vi.fn(),
-};
+const workspaceId = '019a0000-0000-7000-8000-00000000000a';
 const projectId = '019a0000-0000-7000-8000-00000000000b';
-const connection: GithubConnection = {
+const otherId = '019a0000-0000-7000-8000-00000000000c';
+const throwId = '019a0000-0000-7000-8000-0000000000d1';
+const catchId = '019a0000-0000-7000-8000-0000000000d2';
+const project = { id: projectId, workspaceId };
+const projects = [
+  { id: projectId, workspaceId, name: 'Throw' },
+  { id: otherId, workspaceId, name: 'Catch' },
+] as Project[];
+
+type Bound = GithubConnection & { id: string };
+const connection: Bound = {
+  id: throwId,
   projectId,
-  workspaceId: '019a0000-0000-7000-8000-00000000000a',
+  workspaceId,
   repository: 'iiloni/throw',
   authMode: 'webhook',
   enabled: true,
@@ -91,6 +116,36 @@ const connection: GithubConnection = {
   webhookUrl: 'https://throw.example.com/api/integrations/github/webhooks/token',
   createdAt: '2026-11-26T10:00:00.000Z',
   lastDelivery: null,
+  statusRules: NO_GITHUB_STATUS_RULES,
+  canBackfill: false,
+};
+const second: Bound = {
+  ...connection,
+  id: catchId,
+  repository: 'iiloni/catch',
+  webhookUrl: `${connection.webhookUrl}-catch`,
+};
+const repository = (
+  bound: Bound,
+  projectIds: string[] = [projectId],
+): GithubRepositoryConnection => ({
+  id: bound.id,
+  workspaceId,
+  repository: bound.repository,
+  authMode: bound.authMode,
+  enabled: bound.enabled,
+  hasToken: bound.hasToken,
+  webhookUrl: bound.webhookUrl,
+  createdAt: bound.createdAt,
+  lastDelivery: bound.lastDelivery,
+  projectIds,
+});
+
+/** A server's answer for the project: every repository it follows and its rules. */
+const view = (connections: Bound[], rules: Partial<GithubStatusRules> = {}) => {
+  const statusRules = { ...NO_GITHUB_STATUS_RULES, ...rules };
+  const listed = connections.map((item) => ({ ...item, statusRules }));
+  return { connection: listed[0] ?? null, connections: listed, statusRules };
 };
 
 const status = (
@@ -100,7 +155,7 @@ const status = (
   position = 'a0',
 ): Status => ({
   id: `019a0000-0000-7000-8000-0000000000${id}`,
-  workspaceId: connection.workspaceId,
+  workspaceId,
   projectId,
   name,
   category,
@@ -114,45 +169,53 @@ const statuses: Status[] = [
   status('c4', 'Done', 'done'),
 ];
 const [, inProgress, inReview, done] = statuses as [Status, Status, Status, Status];
-const withRules = (rules: Partial<typeof NO_GITHUB_STATUS_RULES> = {}): GithubConnection => ({
-  ...connection,
-  statusRules: { ...NO_GITHUB_STATUS_RULES, ...rules },
-});
 
-function renderWith(state: NonNullable<ContextType<typeof GithubConnectionContext>>) {
-  return render(
-    <GithubConnectionContext value={state}>
-      <GithubConnectionSettings projectId={projectId} statuses={statuses} />
-    </GithubConnectionContext>,
-  );
-}
-
-function Settings({ visible = true }: { visible?: boolean }) {
-  const settings = useGithubConnection(projectId);
+function Settings({
+  visible = true,
+  ruleStatuses = statuses,
+}: {
+  visible?: boolean;
+  ruleStatuses?: Status[] | null;
+}) {
+  const settings = useGithubConnection(project);
+  const workspace = useWorkspaceGithub(workspaceId);
   return (
-    <GithubConnectionContext value={settings}>
-      {visible && <GithubConnectionSettings projectId={projectId} statuses={statuses} />}
-    </GithubConnectionContext>
+    <WorkspaceGithubContext value={workspace}>
+      <GithubConnectionContext value={settings}>
+        {visible && (
+          <GithubConnectionSettings project={project} projects={projects} statuses={ruleStatuses} />
+        )}
+      </GithubConnectionContext>
+    </WorkspaceGithubContext>
   );
 }
 
-const ready = (value: GithubConnection | null) => ({
-  state: { status: 'ready' as const, connection: value },
-  ...handlers,
-});
+/** The server answers the project with `connections` and the workspace with `repositories`. */
+function serve(connections: Bound[], repositories = connections.map((item) => repository(item))) {
+  api.githubConnection.mockResolvedValue(view(connections));
+  api.githubRepositories.mockResolvedValue({ connections: repositories });
+}
 
-test('says an older server has no GitHub integration, offering nothing', () => {
-  renderWith({ state: { status: 'unavailable' }, ...handlers });
-  expect(screen.getByText('GitHub needs a newer Throw server')).toBeInTheDocument();
+const section = (name: string) => within(screen.getByRole('region', { name }));
+
+test('says an older server has no GitHub integration, offering nothing', async () => {
+  const { ApiError } = await import('@/lib/api');
+  api.githubConnection.mockRejectedValue(new ApiError(404, 'Not found'));
+  api.githubRepositories.mockRejectedValue(new ApiError(404, 'Not found'));
+  render(<Settings />);
+  expect(await screen.findByText('GitHub needs a newer Throw server')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Connect repository' })).not.toBeInTheDocument();
 });
 
-test('connects a pasted repository address and shows the URL and secret once', async () => {
-  api.githubConnection.mockResolvedValue({ connection: null });
+test('connects a new repository, follows it and shows the URL and secret once', async () => {
+  serve([], []);
   let finish!: () => void;
-  api.createGithubConnection.mockReturnValue(
+  api.createGithubRepository.mockReturnValue(
     new Promise((resolve) => {
-      finish = () => resolve({ secret: 'throw_ghsec_once', connection });
+      finish = () => {
+        serve([connection]);
+        resolve({ secret: 'throw_ghsec_once', connection: repository(connection) });
+      };
     }),
   );
   const page = render(<Settings />);
@@ -164,9 +227,10 @@ test('connects a pasted repository address and shows the URL and secret once', a
   await act(async () => finish());
   page.rerender(<Settings />);
   const dialog = await screen.findByRole('dialog', { name: 'Add the webhook on GitHub' });
-  expect(api.createGithubConnection).toHaveBeenCalledWith(projectId, {
+  expect(api.createGithubRepository).toHaveBeenCalledWith(workspaceId, {
     repository: 'iiloni/throw',
     authMode: 'webhook',
+    projectIds: [projectId],
   });
   expect(screen.getByLabelText('Secret')).toHaveValue('throw_ghsec_once');
   expect(within(dialog).getByLabelText('Payload URL')).toHaveValue(connection.webhookUrl);
@@ -177,11 +241,64 @@ test('connects a pasted repository address and shows the URL and secret once', a
   );
   fireEvent.click(screen.getByRole('button', { name: 'Done' }));
   expect(screen.queryByLabelText('Secret')).not.toBeInTheDocument();
-  expect(screen.getByText(connection.repository)).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'iiloni/throw' })).toBeInTheDocument();
+});
+
+test('keeps the new secret when the project cannot be read back after connecting', async () => {
+  serve([], []);
+  api.createGithubRepository.mockImplementation(async () => {
+    api.githubConnection.mockRejectedValueOnce(new Error('offline'));
+    api.githubConnection.mockResolvedValue(view([connection]));
+    return { secret: 'throw_ghsec_once', connection: repository(connection) };
+  });
+  render(<Settings />);
+  fireEvent.change(await screen.findByLabelText('Repository'), {
+    target: { value: 'iiloni/throw' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Connect repository' }));
+  await screen.findByRole('dialog', { name: 'Add the webhook on GitHub' });
+  expect(screen.getByLabelText('Secret')).toHaveValue('throw_ghsec_once');
+  expect(await screen.findByRole('heading', { name: 'iiloni/throw' })).toBeInTheDocument();
+});
+
+test('waits for the workspace’s repositories before offering a new one, and retries them', async () => {
+  const { ApiError } = await import('@/lib/api');
+  api.githubConnection.mockResolvedValue(view([]));
+  api.githubRepositories.mockRejectedValueOnce(new ApiError(500, 'Down'));
+  api.githubRepositories.mockResolvedValue({ connections: [repository(second, [otherId])] });
+  render(<Settings />);
+  expect(await screen.findByText('Could not load the workspace’s repositories')).toBeVisible();
+  expect(screen.queryByLabelText('Repository')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(await screen.findByRole('button', { name: 'Follow iiloni/catch' })).toBeInTheDocument();
+});
+
+test('on an older server, connects through the project and follows one repository', async () => {
+  const { id: _, ...legacy } = connection;
+  api.githubConnection.mockResolvedValueOnce({ connection: null });
+  api.githubRepositories.mockResolvedValue({ connections: [] });
+  api.createGithubConnection.mockResolvedValue({ secret: 'throw_ghsec_old', connection: legacy });
+  render(<Settings />);
+  fireEvent.change(await screen.findByLabelText('Repository'), {
+    target: { value: 'iiloni/throw' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Connect repository' }));
+  await screen.findByRole('dialog', { name: 'Add the webhook on GitHub' });
+  expect(api.createGithubConnection).toHaveBeenCalledWith(projectId, {
+    repository: 'iiloni/throw',
+    authMode: 'webhook',
+  });
+  expect(api.createGithubRepository).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+  // One repository is all an older server keeps, so there is nothing more to add.
+  expect(screen.queryByText('Connect a new repository')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Disconnect GitHub' })).toBeInTheDocument();
 });
 
 test('asks for a token only in token mode, and checks the repository first', async () => {
-  renderWith(ready(null));
+  serve([], []);
+  render(<Settings />);
+  await screen.findByLabelText('Repository');
   expect(screen.queryByLabelText('Personal access token')).not.toBeInTheDocument();
   fireEvent.click(screen.getByLabelText(/Webhook and access token/));
   const token = screen.getByLabelText('Personal access token');
@@ -189,12 +306,66 @@ test('asks for a token only in token mode, and checks the repository first', asy
   fireEvent.change(screen.getByLabelText('Repository'), { target: { value: 'not a repo' } });
   fireEvent.submit(token.closest('form')!);
   expect(await screen.findByRole('alert')).toHaveTextContent('owner/name');
-  expect(api.createGithubConnection).not.toHaveBeenCalled();
+  expect(api.createGithubRepository).not.toHaveBeenCalled();
 });
 
-test('shows the connection and its last delivery, never a secret or token', () => {
-  renderWith(
-    ready({
+test('follows a repository the workspace connects in one tap, with no access to choose', async () => {
+  serve([], [repository(second, [otherId])]);
+  api.bindGithubRepository.mockResolvedValue(view([second]));
+  render(<Settings />);
+  const follow = await screen.findByRole('button', { name: 'Follow iiloni/catch' });
+  const offered = section('Follow a repository');
+  expect(offered.getByText(/Webhook only · Followed by Catch/)).toBeInTheDocument();
+  // Picking an existing repository is apart from connecting a new one.
+  expect(screen.queryByLabelText(/Webhook and access token/)).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('Repository')).not.toBeInTheDocument();
+  fireEvent.click(follow);
+  expect(await screen.findByRole('heading', { name: 'iiloni/catch' })).toBeInTheDocument();
+  expect(api.bindGithubRepository).toHaveBeenCalledWith(projectId, catchId);
+  // The workspace's list is read again, for who follows what.
+  await waitFor(() => expect(api.githubRepositories).toHaveBeenCalledTimes(2));
+});
+
+test('connects another repository apart from those the workspace has, and refuses theirs', async () => {
+  serve([connection], [repository(connection), repository(second, [otherId])]);
+  render(<Settings />);
+  await screen.findByRole('button', { name: 'Follow iiloni/catch' });
+  fireEvent.click(screen.getByRole('button', { name: 'Connect a new repository' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Connect a new repository' }));
+  fireEvent.change(dialog.getByLabelText('Repository'), { target: { value: 'IIloni/Catch' } });
+  fireEvent.click(dialog.getByRole('button', { name: 'Connect and follow' }));
+  expect(await dialog.findByRole('alert')).toHaveTextContent(
+    'The workspace already connects iiloni/catch. Follow it from the list instead.',
+  );
+  fireEvent.change(dialog.getByLabelText('Repository'), { target: { value: 'iiloni/throw' } });
+  fireEvent.click(dialog.getByRole('button', { name: 'Connect and follow' }));
+  expect(await dialog.findByRole('alert')).toHaveTextContent(
+    'This project already follows iiloni/throw.',
+  );
+  expect(api.createGithubRepository).not.toHaveBeenCalled();
+});
+
+test('lists each repository it follows, who else follows it, and stops following one', async () => {
+  serve([connection, second], [repository(connection, [projectId, otherId]), repository(second)]);
+  api.unbindGithubRepository.mockResolvedValue(view([connection]));
+  render(<Settings />);
+  const throwSection = await screen.findByRole('region', { name: 'iiloni/throw' });
+  expect(within(throwSection).getByText('Also followed by Catch.')).toBeInTheDocument();
+  const catchSection = section('iiloni/catch');
+  expect(catchSection.queryByText(/Also followed by/)).not.toBeInTheDocument();
+  fireEvent.click(catchSection.getByRole('button', { name: 'Stop following' }));
+  const confirm = within(screen.getByRole('dialog', { name: 'Stop following iiloni/catch?' }));
+  expect(confirm.getByText(/stays connected to the workspace/)).toBeInTheDocument();
+  fireEvent.click(confirm.getByRole('button', { name: 'Stop following' }));
+  await waitFor(() =>
+    expect(screen.queryByRole('heading', { name: 'iiloni/catch' })).not.toBeInTheDocument(),
+  );
+  expect(api.unbindGithubRepository).toHaveBeenCalledWith(projectId, catchId);
+});
+
+test('shows a repository and its last delivery, never a secret or token', async () => {
+  serve([
+    {
       ...connection,
       authMode: 'token',
       hasToken: true,
@@ -205,56 +376,66 @@ test('shows the connection and its last delivery, never a secret or token', () =
         status: 'error',
         detail: 'The delivery is for iiloni/catch, not iiloni/throw.',
       },
-    }),
-  );
-  expect(screen.getByText('iiloni/throw')).toBeInTheDocument();
-  expect(screen.getByText('Webhook and access token')).toBeInTheDocument();
-  expect(screen.getByLabelText('Payload URL')).toHaveValue(connection.webhookUrl);
-  expect(screen.getByRole('status')).toHaveTextContent(/^Refused push/);
-  expect(screen.getByText(/not iiloni\/throw/)).toBeInTheDocument();
+    },
+  ]);
+  render(<Settings />);
+  const repo = within(await screen.findByRole('region', { name: 'iiloni/throw' }));
+  expect(repo.getByText('Webhook and access token')).toBeInTheDocument();
+  expect(repo.getByTestId('github-last-delivery')).toHaveTextContent(/Refused\s*push/);
+  expect(repo.getByText(/not iiloni\/throw/)).toBeInTheDocument();
   expect(screen.queryByLabelText('Secret')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Check for new deliveries' }));
-  expect(handlers.refresh).toHaveBeenCalled();
+  fireEvent.click(repo.getByRole('button', { name: 'Show webhook of iiloni/throw' }));
+  expect(screen.getByLabelText('Payload URL')).toHaveValue(connection.webhookUrl);
+  fireEvent.click(repo.getByRole('button', { name: 'Check for new deliveries' }));
+  await waitFor(() => expect(api.githubConnection).toHaveBeenCalledTimes(2));
 });
 
 test('rotates the secret after confirming and reveals the new one', async () => {
-  api.rotateGithubSecret.mockResolvedValue({ secret: 'throw_ghsec_new', connection });
-  api.githubConnection.mockResolvedValue({ connection });
+  serve([connection]);
+  api.rotateGithubRepositorySecret.mockResolvedValue({
+    secret: 'throw_ghsec_new',
+    connection: repository(connection),
+  });
   render(<Settings />);
-  fireEvent.click(await screen.findByRole('button', { name: 'New secret' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Show webhook of iiloni/throw' }));
+  fireEvent.click(screen.getByRole('button', { name: 'New secret' }));
   fireEvent.click(screen.getByRole('button', { name: 'Make new secret' }));
   await screen.findByRole('dialog', { name: 'Copy the new secret' });
   expect(screen.getByLabelText('Secret')).toHaveValue('throw_ghsec_new');
-  expect(api.rotateGithubSecret).toHaveBeenCalledWith(projectId);
+  expect(api.rotateGithubRepositorySecret).toHaveBeenCalledWith(workspaceId, throwId);
 });
 
-test('turns deliveries off and disconnects', async () => {
-  api.updateGithubConnection.mockResolvedValue({ connection: { ...connection, enabled: false } });
-  api.deleteGithubConnection.mockResolvedValue(new Response(null, { status: 204 }));
-  renderWith(ready(connection));
-  fireEvent.click(screen.getByRole('switch', { name: 'Receive deliveries' }));
-  await waitFor(() =>
-    expect(api.updateGithubConnection).toHaveBeenCalledWith(projectId, { enabled: false }),
+test('turns deliveries off for every project that follows it', async () => {
+  serve([connection]);
+  api.updateGithubRepository.mockResolvedValue({
+    connection: repository({ ...connection, enabled: false }),
+  });
+  render(<Settings />);
+  fireEvent.click(
+    await screen.findByRole('switch', { name: 'Receive deliveries from iiloni/throw' }),
   );
-  fireEvent.click(screen.getByRole('button', { name: 'Disconnect GitHub' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
-  await waitFor(() => expect(handlers.removed).toHaveBeenCalled());
-  expect(api.deleteGithubConnection).toHaveBeenCalledWith(projectId);
+  await waitFor(() =>
+    expect(api.updateGithubRepository).toHaveBeenCalledWith(workspaceId, throwId, {
+      enabled: false,
+    }),
+  );
+  expect(await screen.findByText('Off: deliveries are recorded and ignored.')).toBeInTheDocument();
 });
 
 test('edits the repository, and leaving token mode says the token is deleted', async () => {
-  api.updateGithubConnection.mockResolvedValue({ connection });
-  renderWith(ready({ ...connection, authMode: 'token', hasToken: true }));
-  fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-  const dialog = within(screen.getByRole('dialog', { name: 'Edit GitHub connection' }));
+  serve([{ ...connection, authMode: 'token', hasToken: true }]);
+  api.updateGithubRepository.mockResolvedValue({ connection: repository(connection) });
+  render(<Settings />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit iiloni/throw' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Edit iiloni/throw' }));
   expect(dialog.getByLabelText('Replace access token')).toHaveValue('');
-  fireEvent.click(screen.getByLabelText(/Webhook only/));
-  expect(screen.getByText('Saving deletes the stored access token.')).toBeInTheDocument();
-  fireEvent.change(dialog.getByLabelText('Repository'), { target: { value: 'iiloni/catch' } });
+  fireEvent.click(dialog.getByLabelText(/Webhook only/));
+  expect(dialog.getByText('Saving deletes the stored access token.')).toBeInTheDocument();
+  fireEvent.change(dialog.getByLabelText('Repository'), { target: { value: 'iiloni/website' } });
   fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
   await waitFor(() =>
-    expect(api.updateGithubConnection).toHaveBeenCalledWith(projectId, {
-      repository: 'iiloni/catch',
+    expect(api.updateGithubRepository).toHaveBeenCalledWith(workspaceId, throwId, {
+      repository: 'iiloni/website',
       authMode: 'webhook',
     }),
   );
@@ -263,103 +444,120 @@ test('edits the repository, and leaving token mode says the token is deleted', a
 test('keeps the confirmed new URL when an earlier refresh finishes', async () => {
   const webhookUrl = `${connection.webhookUrl}-new`;
   let finish!: () => void;
-  api.githubConnection.mockResolvedValueOnce({ connection }).mockReturnValueOnce(
+  serve([connection]);
+  api.githubConnection.mockResolvedValueOnce(view([connection])).mockReturnValueOnce(
     new Promise((resolve) => {
-      finish = () => resolve({ connection });
+      finish = () => resolve(view([connection]));
     }),
   );
-  api.rotateGithubUrl.mockResolvedValue({ connection: { ...connection, webhookUrl } });
+  api.rotateGithubRepositoryUrl.mockResolvedValue({
+    connection: repository({ ...connection, webhookUrl }),
+  });
   render(<Settings />);
   fireEvent.click(await screen.findByRole('button', { name: 'Check for new deliveries' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Show webhook of iiloni/throw' }));
   fireEvent.click(screen.getByRole('button', { name: 'New URL' }));
-  expect(api.rotateGithubUrl).not.toHaveBeenCalled();
+  expect(api.rotateGithubRepositoryUrl).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Make new URL' }));
   await waitFor(() => expect(screen.getByLabelText('Payload URL')).toHaveValue(webhookUrl));
-  expect(api.rotateGithubUrl).toHaveBeenCalledWith(projectId);
+  expect(api.rotateGithubRepositoryUrl).toHaveBeenCalledWith(workspaceId, throwId);
   await act(async () => finish());
   expect(screen.getByLabelText('Payload URL')).toHaveValue(webhookUrl);
 });
 
 const ruleButton = (name: RegExp) => screen.getByRole('button', { name });
 
-test('offers no status rules on a server older than them', () => {
-  renderWith(ready(connection));
+test('offers no status rules on a server older than them', async () => {
+  const { id: _, statusRules: __, ...legacy } = connection;
+  api.githubConnection.mockResolvedValue({ connection: legacy });
+  api.githubRepositories.mockResolvedValue({ connections: [] });
+  render(<Settings />);
+  await screen.findByRole('heading', { name: 'iiloni/throw' });
   expect(screen.queryByRole('heading', { name: 'Status rules' })).not.toBeInTheDocument();
   expect(screen.queryByText('Pull request merged')).not.toBeInTheDocument();
 });
 
-test('shows each rule’s status, and a rule naming a missing status as off', () => {
-  renderWith(
-    ready(
-      withRules({
-        prReadyForReview: inReview.id,
-        prMerged: '019a0000-0000-7000-8000-0000000000ff',
-      }),
-    ),
+test('shows each rule’s status once for every repository, and a missing status as off', async () => {
+  api.githubConnection.mockResolvedValue(
+    view([connection, second], {
+      prReadyForReview: inReview.id,
+      prMerged: '019a0000-0000-7000-8000-0000000000ff',
+    }),
   );
-  expect(screen.getByRole('heading', { name: 'Status rules' })).toBeInTheDocument();
+  api.githubRepositories.mockResolvedValue({ connections: [] });
+  render(<Settings />);
+  expect(await screen.findAllByRole('heading', { name: 'Status rules' })).toHaveLength(1);
+  expect(screen.getByText(/in any of these repositories/)).toBeInTheDocument();
   expect(ruleButton(/^Ready for review/)).toHaveAccessibleName('Ready for review In review');
   expect(ruleButton(/^Pull request merged/)).toHaveAccessibleName('Pull request merged Off');
   expect(ruleButton(/^Issue closed/)).toHaveAccessibleName('Issue closed Off');
 });
 
 test('saves a picked status at once, then what the server answers', async () => {
+  serve([connection]);
   let finish!: () => void;
-  api.updateGithubConnection.mockReturnValue(
+  api.updateGithubStatusRules.mockReturnValue(
     new Promise((resolve) => {
-      finish = () => resolve({ connection: withRules({ prMerged: done.id }) });
+      finish = () => resolve({ statusRules: { ...NO_GITHUB_STATUS_RULES, prMerged: done.id } });
     }),
   );
-  renderWith(ready(withRules()));
+  render(<Settings />);
+  await screen.findByRole('heading', { name: 'Status rules' });
   fireEvent.keyDown(ruleButton(/^Pull request merged/), { key: 'Enter' });
   const menu = await screen.findByRole('menu');
   expect(within(menu).getByRole('menuitemradio', { name: 'Off' })).toBeChecked();
   fireEvent.click(within(menu).getByRole('menuitemradio', { name: 'Done' }));
   await waitFor(() =>
-    expect(api.updateGithubConnection).toHaveBeenCalledWith(projectId, {
-      statusRules: { prMerged: done.id },
-    }),
+    expect(api.updateGithubStatusRules).toHaveBeenCalledWith(projectId, { prMerged: done.id }),
   );
   expect(ruleButton(/^Pull request merged/)).toHaveAccessibleName('Pull request merged Done');
   await act(async () => finish());
-  expect(handlers.changed).toHaveBeenCalledWith(withRules({ prMerged: done.id }));
+  expect(ruleButton(/^Pull request merged/)).toHaveAccessibleName('Pull request merged Done');
 });
 
-test('turns a rule off', async () => {
-  api.updateGithubConnection.mockResolvedValue({ connection: withRules() });
-  renderWith(ready(withRules({ prDraftOpened: inProgress.id })));
+test('an older server saves the rules through the project’s connection', async () => {
+  const { id: _, ...legacy } = connection;
+  api.githubConnection.mockResolvedValue({ connection: legacy });
+  api.githubRepositories.mockResolvedValue({ connections: [] });
+  api.updateGithubConnection.mockResolvedValue({
+    connection: { ...legacy, statusRules: { ...NO_GITHUB_STATUS_RULES, prDraftOpened: null } },
+  });
+  render(<Settings />);
+  await screen.findByRole('heading', { name: 'Status rules' });
   fireEvent.keyDown(ruleButton(/^Draft pull request opened/), { key: 'Enter' });
-  const menu = await screen.findByRole('menu');
-  expect(within(menu).getByRole('menuitemradio', { name: 'In progress' })).toBeChecked();
-  fireEvent.click(within(menu).getByRole('menuitemradio', { name: 'Off' }));
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: 'In progress' }));
   await waitFor(() =>
     expect(api.updateGithubConnection).toHaveBeenCalledWith(projectId, {
-      statusRules: { prDraftOpened: null },
+      statusRules: { prDraftOpened: inProgress.id },
     }),
   );
+  expect(api.updateGithubStatusRules).not.toHaveBeenCalled();
 });
 
-test('returns a rule that failed to save, says why and reloads the connection', async () => {
+test('returns a rule that failed to save, says why and reloads the repositories', async () => {
   const { ApiError } = await import('@/lib/api');
-  api.updateGithubConnection.mockRejectedValue(new ApiError(400, 'Not a status of the project'));
-  renderWith(ready(withRules()));
+  serve([connection]);
+  api.updateGithubStatusRules.mockRejectedValue(new ApiError(400, 'Not a status of the project'));
+  render(<Settings />);
+  await screen.findByRole('heading', { name: 'Status rules' });
   fireEvent.keyDown(ruleButton(/^Issue closed/), { key: 'Enter' });
   fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Done' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('no longer in this project');
   expect(ruleButton(/^Issue closed/)).toHaveAccessibleName('Issue closed Off');
-  expect(handlers.refresh).toHaveBeenCalled();
-  expect(handlers.changed).not.toHaveBeenCalled();
+  await waitFor(() => expect(api.githubConnection).toHaveBeenCalledTimes(2));
 });
 
 test('saves picks one after another, each on the answer before it', async () => {
+  serve([connection]);
   const answers: (() => void)[] = [];
-  api.updateGithubConnection.mockImplementation(
-    (_project: string, body: { statusRules: object }) =>
+  api.updateGithubStatusRules.mockImplementation(
+    (_project: string, rules: Partial<GithubStatusRules>) =>
       new Promise((resolve) => {
-        answers.push(() => resolve({ connection: withRules(body.statusRules) }));
+        answers.push(() => resolve({ statusRules: { ...NO_GITHUB_STATUS_RULES, ...rules } }));
       }),
   );
-  renderWith(ready(withRules()));
+  render(<Settings />);
+  await screen.findByRole('heading', { name: 'Status rules' });
   fireEvent.keyDown(ruleButton(/^Pull request merged/), { key: 'Enter' });
   fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Done' }));
   fireEvent.keyDown(ruleButton(/^Issue closed/), { key: 'Enter' });
@@ -367,49 +565,43 @@ test('saves picks one after another, each on the answer before it', async () => 
   await waitFor(() => expect(answers).toHaveLength(1));
   await act(async () => answers[0]!());
   await waitFor(() => expect(answers).toHaveLength(2));
-  expect(api.updateGithubConnection).toHaveBeenLastCalledWith(projectId, {
-    statusRules: { issueClosed: done.id },
+  expect(api.updateGithubStatusRules).toHaveBeenLastCalledWith(projectId, {
+    issueClosed: done.id,
   });
 });
 
 test('a phone picks a rule’s status in the drawer, off included', async () => {
   layout({ desktop: false });
-  api.updateGithubConnection.mockResolvedValue({ connection: withRules({ prClosed: done.id }) });
-  renderWith(ready(withRules({ prClosed: inReview.id })));
+  api.githubConnection.mockResolvedValue(view([connection], { prClosed: inReview.id }));
+  api.githubRepositories.mockResolvedValue({ connections: [] });
+  api.updateGithubStatusRules.mockResolvedValue({ statusRules: NO_GITHUB_STATUS_RULES });
+  render(<Settings />);
+  await screen.findByRole('heading', { name: 'Status rules' });
   fireEvent.click(ruleButton(/^Pull request closed/));
   const picker = within(await screen.findByRole('dialog', { name: 'Pull request closed' }));
   expect(picker.getByRole('radio', { name: 'In review' })).toBeChecked();
   fireEvent.click(picker.getByRole('radio', { name: 'Off' }));
   await waitFor(() =>
-    expect(api.updateGithubConnection).toHaveBeenCalledWith(projectId, {
-      statusRules: { prClosed: null },
-    }),
+    expect(api.updateGithubStatusRules).toHaveBeenCalledWith(projectId, { prClosed: null }),
   );
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 });
 
-test('says the rules wait while deliveries are off', () => {
-  renderWith(ready({ ...withRules(), enabled: false }));
+test('says the rules wait while every repository is off', async () => {
+  serve([{ ...connection, enabled: false }]);
+  render(<Settings />);
   expect(
-    screen.getByText(/no rule moves a task until they are turned back on/),
+    await screen.findByText(/no rule moves a task until they are turned back on/),
   ).toBeInTheDocument();
 });
 
-test('says statuses are loading before offering any', () => {
-  render(
-    <GithubConnectionContext value={ready(withRules())}>
-      <GithubConnectionSettings projectId={projectId} statuses={null} />
-    </GithubConnectionContext>,
-  );
-  expect(screen.getByText('Loading statuses…')).toBeInTheDocument();
+test('says statuses are loading before offering any', async () => {
+  serve([connection]);
+  render(<Settings ruleStatuses={null} />);
+  expect(await screen.findByText('Loading statuses…')).toBeInTheDocument();
 });
 
-const syncable: GithubConnection = {
-  ...connection,
-  authMode: 'token',
-  hasToken: true,
-  canBackfill: true,
-};
+const syncable: Bound = { ...connection, authMode: 'token', hasToken: true, canBackfill: true };
 const synced = {
   prsScanned: 120,
   linksAdded: 4,
@@ -420,29 +612,34 @@ const synced = {
 };
 const syncButton = () => screen.findByRole('button', { name: 'Sync now' });
 
-test('offers no history sync on a server older than it', () => {
-  renderWith(ready({ ...connection, authMode: 'token', hasToken: true }));
-  expect(screen.queryByRole('heading', { name: 'History' })).not.toBeInTheDocument();
+test('offers no history sync on a server older than it', async () => {
+  const { canBackfill: _, ...older } = connection;
+  serve([{ ...older, authMode: 'token', hasToken: true }]);
+  render(<Settings />);
+  await screen.findByRole('heading', { name: 'iiloni/throw' });
+  expect(screen.queryByText('Sync past PRs & releases')).not.toBeInTheDocument();
 });
 
-test('a webhook-only connection says the history needs a token, and offers to add one', () => {
-  renderWith(ready({ ...connection, canBackfill: false }));
-  expect(screen.getByText(/Needs a read-only GitHub access token/)).toBeInTheDocument();
+test('a webhook-only repository says the history needs a token, and offers to add one', async () => {
+  serve([connection]);
+  render(<Settings />);
+  expect(await screen.findByText(/Needs a read-only GitHub access token/)).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Sync now' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Add token' }));
-  const dialog = within(screen.getByRole('dialog', { name: 'Edit GitHub connection' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Edit iiloni/throw' }));
   expect(dialog.getByLabelText('Personal access token')).toBeRequired();
 });
 
-test('a connection that is off says what turns the history sync on', () => {
-  renderWith(ready({ ...syncable, enabled: false, canBackfill: false }));
-  expect(screen.getByText('Turn on Receive deliveries to sync.')).toBeInTheDocument();
+test('a repository that is off says what turns the history sync on', async () => {
+  serve([{ ...syncable, enabled: false, canBackfill: false }]);
+  render(<Settings />);
+  expect(await screen.findByText('Turn on deliveries to sync.')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Sync now' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Add token' })).not.toBeInTheDocument();
 });
 
-test('syncs the history once at a time, through a visit to another page, and sums it up', async () => {
-  api.githubConnection.mockResolvedValue({ connection: syncable });
+test('syncs each repository’s history apart, through a visit to another page', async () => {
+  serve([syncable, { ...second, authMode: 'token', hasToken: true, canBackfill: true }]);
   let finish!: () => void;
   api.backfillGithub.mockReturnValue(
     new Promise((resolve) => {
@@ -450,27 +647,62 @@ test('syncs the history once at a time, through a visit to another page, and sum
     }),
   );
   const page = render(<Settings />);
-  fireEvent.click(await syncButton());
-  const busy = screen.getByRole('button', { name: 'Syncing…' });
+  await screen.findByRole('heading', { name: 'iiloni/catch' });
+  fireEvent.click(section('iiloni/catch').getByRole('button', { name: 'Sync now' }));
+  const busy = section('iiloni/catch').getByRole('button', { name: 'Syncing…' });
   expect(busy).toBeDisabled();
   expect(screen.getByText(/This can take a minute/)).toBeInTheDocument();
+  // The other repository syncs on its own.
+  expect(section('iiloni/throw').getByRole('button', { name: 'Sync now' })).toBeEnabled();
   fireEvent.click(busy);
-  expect(api.backfillGithub).toHaveBeenCalledExactlyOnceWith(projectId);
+  expect(api.backfillGithub).toHaveBeenCalledExactlyOnceWith(projectId, catchId);
 
   page.rerender(<Settings visible={false} />);
   page.rerender(<Settings />);
-  expect(screen.getByRole('button', { name: 'Syncing…' })).toBeDisabled();
+  expect(section('iiloni/catch').getByRole('button', { name: 'Syncing…' })).toBeDisabled();
   await act(async () => finish());
-  const result = screen.getByTestId('github-history-result');
+  const result = section('iiloni/catch').getByTestId('github-history-result');
   expect(result).toHaveTextContent(
     '4 links added, 1 link updated, 3 releases synced, 2 tasks matched to a release. 120 pull requests read.',
   );
   expect(result).not.toHaveTextContent('older pull requests');
+  expect(section('iiloni/throw').queryByTestId('github-history-result')).not.toBeInTheDocument();
+});
+
+test('forgets a repository’s sync once the project stops following it', async () => {
+  serve([syncable]);
+  api.backfillGithub.mockResolvedValue(synced);
+  api.unbindGithubRepository.mockResolvedValue(view([]));
+  api.bindGithubRepository.mockResolvedValue(view([syncable]));
+  render(<Settings />);
+  fireEvent.click(await syncButton());
+  expect(await screen.findByText('History synced')).toBeInTheDocument();
+  api.githubRepositories.mockResolvedValue({ connections: [repository(syncable, [])] });
+  fireEvent.click(screen.getByRole('button', { name: 'Stop following' }));
+  fireEvent.click(
+    within(screen.getByRole('dialog', { name: 'Stop following iiloni/throw?' })).getByRole(
+      'button',
+      { name: 'Stop following' },
+    ),
+  );
+  fireEvent.click(await screen.findByRole('button', { name: 'Follow iiloni/throw' }));
   expect(await syncButton()).toBeEnabled();
+  expect(screen.queryByText('History synced')).not.toBeInTheDocument();
+});
+
+test('an older server syncs the one repository through the project', async () => {
+  const { id: _, ...legacy } = syncable;
+  api.githubConnection.mockResolvedValue({ connection: legacy });
+  api.githubRepositories.mockResolvedValue({ connections: [] });
+  api.backfillGithub.mockResolvedValue(synced);
+  render(<Settings />);
+  fireEvent.click(await syncButton());
+  expect(await screen.findByText('History synced')).toBeInTheDocument();
+  expect(api.backfillGithub).toHaveBeenCalledExactlyOnceWith(projectId, undefined);
 });
 
 test('says when a sync added nothing, and when GitHub held more than it read', async () => {
-  api.githubConnection.mockResolvedValue({ connection: syncable });
+  serve([syncable]);
   api.backfillGithub.mockResolvedValue({
     prsScanned: 500,
     linksAdded: 0,
@@ -521,13 +753,13 @@ test.each([
   [404, '404 Not Found', undefined, 'This server cannot sync GitHub history.'],
 ])('says why a sync failed (%i, %s) and can run again', async (code, body, wait, message) => {
   const { ApiError } = await import('@/lib/api');
-  api.githubConnection.mockResolvedValue({ connection: syncable });
+  serve([syncable]);
   api.backfillGithub.mockRejectedValueOnce(new ApiError(code, body, false, wait));
   api.backfillGithub.mockResolvedValueOnce(synced);
   render(<Settings />);
   fireEvent.click(await syncButton());
   expect(await screen.findByRole('alert')).toHaveTextContent(message);
-  // The connection may no longer be what the page shows.
+  // The repository may no longer be what the page shows.
   expect(api.githubConnection).toHaveBeenCalledTimes(2);
   fireEvent.click(await syncButton());
   expect(await screen.findByText('History synced')).toBeInTheDocument();
@@ -538,35 +770,23 @@ test.each([
   [new DOMException('timed out', 'TimeoutError'), /may still finish on the server/],
   [new TypeError('Failed to fetch'), /Check your connection and try again/],
 ])('says a sync got no answer (%s)', async (failure, message) => {
-  api.githubConnection.mockResolvedValue({ connection: syncable });
+  serve([syncable]);
   api.backfillGithub.mockRejectedValue(failure);
   render(<Settings />);
   fireEvent.click(await syncButton());
   expect(await screen.findByRole('alert')).toHaveTextContent(message);
 });
 
-test('a sync refused because the connection changed shows what it needs now', async () => {
+test('a sync refused because the repository changed shows what it needs now', async () => {
   const { ApiError } = await import('@/lib/api');
+  serve([syncable]);
   api.githubConnection
-    .mockResolvedValueOnce({ connection: syncable })
-    .mockResolvedValue({ connection: { ...connection, canBackfill: false } });
+    .mockResolvedValueOnce(view([syncable]))
+    .mockResolvedValue(view([{ ...connection, canBackfill: false }]));
   api.backfillGithub.mockRejectedValue(
     new ApiError(422, '{"error":"Importing history needs an access token on the connection."}'),
   );
   render(<Settings />);
   fireEvent.click(await syncButton());
   expect(await screen.findByRole('button', { name: 'Add token' })).toBeInTheDocument();
-});
-
-test('leaves out what a sync of another repository did', () => {
-  renderWith({
-    ...ready(syncable),
-    backfill: {
-      createdAt: syncable.createdAt,
-      repository: 'iiloni/catch',
-      status: 'done',
-      result: synced,
-    },
-  });
-  expect(screen.queryByTestId('github-history-result')).not.toBeInTheDocument();
 });

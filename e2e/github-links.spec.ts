@@ -266,6 +266,63 @@ test('a pasted pull request or issue links from Link to GitHub, apart from task 
   await expect(open()).toHaveCount(0);
 });
 
+test('a project following two repositories offers a number in each and links from either', async ({
+  page,
+}) => {
+  const board = await fixture(page);
+  const SECOND = 'octo-org/api';
+  await connect(page.request, board.headers, board.projectId);
+  const added = await page.request.post(
+    `/api/integrations/github/workspaces/${board.workspaceId}/connections`,
+    { headers: board.headers, data: { repository: SECOND, projectIds: [board.projectId] } },
+  );
+  expect(added.status(), await added.text()).toBe(201);
+  await page.goto(
+    `/w/${board.workspaceId}/p/${board.projectId}?view=board&task=${board.ids['Low priority']}`,
+  );
+  let pane = await showLinks(page);
+  const open = () => pane.getByRole('button', { name: 'Link to GitHub', exact: true });
+  await open().click();
+  const field = page.getByRole('combobox', { name: 'Find on GitHub' });
+  const option = page.locator('[data-github-option]');
+  await expect(page.getByRole('status')).toContainText(
+    `from ${REPO} or ${SECOND}, or its number, such as #123 or website#123.`,
+  );
+
+  // A bare number could be either kind in either repository, each named.
+  await field.fill('#7');
+  await expect(option).toHaveText([
+    new RegExp(`Link pull request #7${REPO}`),
+    new RegExp(`Link issue #7${REPO}`),
+    new RegExp(`Link pull request #7${SECOND}`),
+    new RegExp(`Link issue #7${SECOND}`),
+  ]);
+  await page.screenshot({ path: test.info().outputPath('picker-two-repositories.png') });
+  // The repository's name narrows it to that one; another repository's is explained.
+  await field.fill('api#7');
+  await expect(option).toHaveText([/Link pull request #7/, /Link issue #7/]);
+  await expect(option.first()).toContainText(SECOND);
+  await field.fill('someone/else#7');
+  await expect(option).toHaveCount(0);
+  await expect(page.getByRole('status')).toHaveText(`This project follows ${REPO} and ${SECOND}.`);
+
+  // An address from the second repository links.
+  await field.fill(`https://github.com/${SECOND}/pull/9/files`);
+  await expect(option).toHaveCount(1);
+  await expect(option).toContainText(SECOND);
+  await field.press('Enter');
+  await expect(field).toHaveCount(0);
+  pane = await showLinks(page);
+  await expect(
+    pane
+      .getByRole('region', { name: 'GitHub' })
+      .getByRole('link', { name: new RegExp(`Pull request ${SECOND}#9`) }),
+  ).toBeVisible();
+  await expect
+    .poll(async () => (await linkRows(page.request, board.headers)).map((row) => row.repo))
+    .toEqual([SECOND]);
+});
+
 test('a late cancelled CI suite leaves the replacement checks passing', async ({ page }) => {
   const board = await fixture(page);
   const row = await taskRow(page, board.headers, board.ids['Review this']!);

@@ -24,7 +24,7 @@ import {
   githubTone,
   unlinkGithub,
 } from '@/lib/githubLinks';
-import { releaseQualifier, releaseShipped } from '@/lib/githubReleases';
+import { type ReleaseRepoName, releaseQualifier, releaseShipped } from '@/lib/githubReleases';
 import { haptics } from '@/lib/haptics';
 import { ReleaseBindingError, setReleaseBinding } from '@/lib/releaseBindings';
 import { cn } from '@/lib/utils';
@@ -163,18 +163,21 @@ const pill =
  * Where the task's work shipped, as quiet pills: each release or tag it is bound to, newest
  * first, opening it on GitHub, and Merged · unreleased while a merged pull request waits for a
  * shipped release. A release that is a draft, a pre-release, a bare tag or no longer published
- * says so beside its tag; only a shipped one takes the green mark. Each has a remove button,
- * always shown, which takes the task out of the release.
+ * says so beside its tag; only a shipped one takes the green mark. Where the project's releases
+ * come from more than one repository, each names its own before the tag. Each has a remove
+ * button, always shown, which takes the task out of the release.
  */
 export function TaskReleases({
   taskId,
   releases,
   unreleased,
+  repoName,
   className,
 }: {
   taskId: string;
   releases: readonly GithubRelease[];
   unreleased: boolean;
+  repoName?: ReleaseRepoName | null;
   className?: string;
 }) {
   if (releases.length === 0 && !unreleased) return null;
@@ -183,6 +186,7 @@ export function TaskReleases({
       {releases.map((release) => {
         const qualifier = releaseQualifier(release);
         const shipped = releaseShipped(release);
+        const repo = repoName?.(release.repo);
         return (
           <li
             key={release.id}
@@ -194,7 +198,7 @@ export function TaskReleases({
               target="_blank"
               rel="noopener noreferrer"
               aria-label={[
-                `Release ${release.tagName}`,
+                repo ? `Release ${release.tagName} in ${repo}` : `Release ${release.tagName}`,
                 release.name && release.name !== release.tagName && release.name,
                 qualifier,
                 'Open on GitHub',
@@ -209,13 +213,25 @@ export function TaskReleases({
               >
                 <Rocket aria-hidden className="size-3.5" />
               </span>
+              {repo && (
+                <span
+                  data-release-repo=""
+                  className="min-w-0 max-w-[50%] shrink truncate font-normal text-muted-foreground"
+                >
+                  {repo}
+                </span>
+              )}
               <span className="min-w-0 truncate tabular-nums">{release.tagName}</span>
               {qualifier && (
                 <span className="shrink-0 font-normal text-muted-foreground">{qualifier}</span>
               )}
             </a>
             <IconButton
-              label={`Remove release ${release.tagName}`}
+              label={
+                repo
+                  ? `Remove release ${release.tagName} in ${repo}`
+                  : `Remove release ${release.tagName}`
+              }
               className="relative size-7 shrink-0 rounded-full text-muted-foreground hover:bg-foreground/[0.1] hover:text-foreground after:absolute after:-inset-y-2 after:-right-1 after:left-0 [&_svg]:size-3.5"
               onClick={() => {
                 haptics.selection();
@@ -261,12 +277,14 @@ export function TaskGithubLinks({
   links,
   releases = [],
   unreleased = false,
+  repoName,
   className,
 }: {
   taskId: string;
   links: readonly TaskGithubLink[];
   releases?: readonly GithubRelease[];
   unreleased?: boolean;
+  repoName?: ReleaseRepoName | null;
   className?: string;
 }) {
   const released = releases.length > 0 || unreleased;
@@ -279,7 +297,12 @@ export function TaskGithubLinks({
       {released && (
         <div className="flex flex-col gap-1.5">
           <h2 className="px-1 font-medium text-muted-foreground text-xs">Release</h2>
-          <TaskReleases taskId={taskId} releases={releases} unreleased={unreleased} />
+          <TaskReleases
+            taskId={taskId}
+            releases={releases}
+            unreleased={unreleased}
+            repoName={repoName}
+          />
         </div>
       )}
       {groups.map((group) => (

@@ -16,6 +16,7 @@ const access = vi.hoisted(() => ({
   mcpStatus: 'ready' as 'loading' | 'ready' | 'unavailable' | 'error',
   webhooksStatus: 'ready' as 'loading' | 'ready' | 'unavailable' | 'error',
   githubStatus: 'ready' as 'loading' | 'ready' | 'unavailable' | 'error',
+  workspaceGithubStatus: 'ready' as 'loading' | 'ready' | 'unavailable' | 'error',
 }));
 
 vi.mock('@tanstack/react-router', () => ({
@@ -80,12 +81,18 @@ vi.mock('@/lib/githubSettings', async (actual) => ({
   useGithubConnection: () => ({
     state:
       access.githubStatus === 'ready'
-        ? { status: 'ready', connection: null }
+        ? { status: 'ready', connections: [], statusRules: null, legacy: false }
         : { status: access.githubStatus },
     retry: vi.fn(),
     refresh: vi.fn(),
-    changed: vi.fn(),
-    removed: vi.fn(),
+  }),
+  useWorkspaceGithub: () => ({
+    state:
+      access.workspaceGithubStatus === 'ready'
+        ? { status: 'ready', connections: [] }
+        : { status: access.workspaceGithubStatus },
+    retry: vi.fn(),
+    refresh: vi.fn(),
   }),
 }));
 vi.mock('@/lib/settings', async (actual) => ({
@@ -118,6 +125,7 @@ beforeEach(() => {
   access.mcpStatus = 'ready';
   access.webhooksStatus = 'ready';
   access.githubStatus = 'ready';
+  access.workspaceGithubStatus = 'ready';
 });
 
 it('shows project pages beside User and Admin sections and Back to board when a project is active', () => {
@@ -255,6 +263,37 @@ it('lists the GitHub page once the server confirms it, or while it is open', () 
     </SettingsHub>,
   );
   expect(within(projectGroup()).getByRole('link', { name: 'GitHub' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
+});
+
+it('lists the workspace’s GitHub page once the server has workspace repositories', () => {
+  const workspace = { id: 'ws-1', name: 'Studio', position: 'a0' };
+  const studio = () =>
+    within(screen.getByRole('navigation', { name: 'Settings pages' })).getByRole('region', {
+      name: 'Studio',
+    });
+  access.workspaceGithubStatus = 'unavailable';
+  const { rerender } = render(
+    <SettingsHub workspace={workspace} project={project}>
+      <p>Body</p>
+    </SettingsHub>,
+  );
+  expect(within(studio()).queryByRole('link', { name: 'GitHub' })).not.toBeInTheDocument();
+
+  access.workspaceGithubStatus = 'ready';
+  routerState.match = {
+    routeId: '/_app/w/$workspaceId/github',
+    pathname: '/w/ws-1/github',
+    search: {},
+  };
+  rerender(
+    <SettingsHub workspace={workspace} project={project}>
+      <p>GitHub body</p>
+    </SettingsHub>,
+  );
+  expect(within(studio()).getByRole('link', { name: 'GitHub' })).toHaveAttribute(
     'aria-current',
     'page',
   );

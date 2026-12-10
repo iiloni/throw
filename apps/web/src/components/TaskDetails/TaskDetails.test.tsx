@@ -49,7 +49,7 @@ vi.mock('@/lib/collections', () => ({
 }));
 vi.mock('@/lib/githubLinks', async (original) => ({
   ...(await original<typeof import('@/lib/githubLinks')>()),
-  useGithubRepository: () => null,
+  useGithubRepositories: () => [],
 }));
 vi.mock('@/components/Board/state', () => ({
   board: { use: () => ({ taskTrail: [], openTaskId: 'task-1' }) },

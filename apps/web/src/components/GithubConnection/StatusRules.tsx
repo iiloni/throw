@@ -1,7 +1,7 @@
 import {
   compareStatuses,
-  type GithubConnection,
   type GithubStatusTrigger,
+  type GithubStatusRules as Rules,
   type Status,
 } from '@throw/shared';
 import {
@@ -24,11 +24,7 @@ import { SettingsSection } from '@/components/SettingsSection/SettingsSection';
 import { StatusOptions } from '@/components/TaskDetails/TaskPickers';
 import { ScrollBox } from '@/components/ui/scroll-area';
 import { ApiError } from '@/lib/api';
-import {
-  GithubConnectionContext,
-  githubStatusRules,
-  saveGithubStatusRules,
-} from '@/lib/githubSettings';
+import { GithubConnectionContext } from '@/lib/githubSettings';
 import { haptics } from '@/lib/haptics';
 import { useDesktop } from '@/lib/media';
 import { cn } from '@/lib/utils';
@@ -77,20 +73,26 @@ const RULES: readonly Rule[] = [
 const OFF = 'off';
 
 /**
- * The project's GitHub status rules (ADR 0017): each event's target status, or off. A pick
- * shows at once and saves in the order made; a failed save returns the rule to what the
- * server holds and says so. Absent on a server older than the rules.
+ * The project's GitHub status rules (ADR 0017), shared by every repository it follows: each
+ * event's target status, or off. A pick shows at once and saves in the order made; a failed
+ * save returns the rule to what the server holds and says so. Absent on a server older than
+ * the rules (`rules` null).
  */
 export function GithubStatusRules({
-  connection,
+  rules,
+  enabled,
+  several,
   statuses,
 }: {
-  connection: GithubConnection;
+  rules: Rules | null;
+  /** Whether any repository the project follows is on. */
+  enabled: boolean;
+  /** The project follows more than one repository. */
+  several: boolean;
   /** The project's statuses, or null while they first load. */
   statuses: readonly Status[] | null;
 }) {
   const settings = useContext(GithubConnectionContext)!;
-  const rules = githubStatusRules(connection);
   const [pending, setPending] = useState<Partial<Record<GithubStatusTrigger, string | null>>>({});
   const [error, setError] = useState('');
   // One save at a time, so each answer holds every rule saved before it.
@@ -113,9 +115,7 @@ export function GithubStatusRules({
       });
     queue.current = queue.current.then(async () => {
       try {
-        settings.changed(
-          await saveGithubStatusRules(connection.projectId, { [trigger]: statusId }),
-        );
+        await settings.saveRules({ [trigger]: statusId });
       } catch (failure) {
         setError(
           failure instanceof ApiError && failure.status === 400
@@ -135,9 +135,9 @@ export function GithubStatusRules({
     <SettingsSection
       title="Status rules"
       description={
-        connection.enabled
-          ? 'When GitHub reports a change to a linked pull request or issue, its task moves to the status chosen here. Each move shows in the task’s history as GitHub’s.'
-          : 'Deliveries are off, so no rule moves a task until they are turned back on.'
+        enabled
+          ? `When GitHub reports a change to a linked pull request or issue${several ? ' in any of these repositories' : ''}, its task moves to the status chosen here. Each move shows in the task’s history as GitHub’s.`
+          : `Deliveries are off, so no rule moves a task until ${several ? 'a repository is' : 'they are'} turned back on.`
       }
     >
       {sorted === null ? (

@@ -4,6 +4,7 @@ import type {
   CreateCommentReaction,
   CreateGithubConnection,
   CreateGithubRelease,
+  CreateGithubRepositoryConnection,
   CreateMcpToken,
   CreateProject,
   CreateStatus,
@@ -12,6 +13,7 @@ import type {
   CreateTaskRelation,
   CreateWebhook,
   CreateWorkspace,
+  GithubStatusRules,
   OauthApproval,
   PushSubscriptionInput,
   RefreshLinkPreview,
@@ -27,6 +29,7 @@ import type {
   UpdateAgent,
   UpdateComment,
   UpdateGithubConnection,
+  UpdateGithubRepositoryConnection,
   UpdateMcpToken,
   UpdateProject,
   UpdateStatus,
@@ -47,6 +50,10 @@ import {
   githubConnectResponseSchema,
   githubReleasesResponseSchema,
   githubReleaseWriteSchema,
+  githubRepositoryConnectionResponseSchema,
+  githubRepositoryConnectionSecretResponseSchema,
+  githubRepositoryConnectionsResponseSchema,
+  githubStatusRulesResponseSchema,
   type linkGithubRequestSchema,
   mcpTokenSchema,
   mcpTokensResponseSchema,
@@ -324,12 +331,66 @@ export const api = {
       method: 'POST',
       signal: AbortSignal.timeout(20_000),
     }).then(githubConnectionResponseSchema.parse),
-  // The server reads GitHub for up to a minute before it writes.
-  backfillGithub: (projectId: string) =>
-    request<unknown>(`/integrations/github/projects/${projectId}/backfill`, {
+  // The server reads GitHub for up to a minute before it writes. Without a connection, the
+  // repository the project followed first.
+  backfillGithub: (projectId: string, connectionId?: string) =>
+    request<unknown>(
+      `/integrations/github/projects/${projectId}${connectionId ? `/connections/${connectionId}` : ''}/backfill`,
+      { method: 'POST', signal: AbortSignal.timeout(120_000) },
+    ).then(githubBackfillResultSchema.parse),
+  // A project follows any of its workspace's repositories (ADR 0017, THR-233).
+  bindGithubRepository: (projectId: string, connectionId: string) =>
+    request<unknown>(`/integrations/github/projects/${projectId}/connections/${connectionId}`, {
+      method: 'PUT',
+      signal: AbortSignal.timeout(20_000),
+    }).then(githubConnectionResponseSchema.parse),
+  unbindGithubRepository: (projectId: string, connectionId: string) =>
+    request<unknown>(`/integrations/github/projects/${projectId}/connections/${connectionId}`, {
+      method: 'DELETE',
+      signal: AbortSignal.timeout(20_000),
+    }).then(githubConnectionResponseSchema.parse),
+  updateGithubStatusRules: (projectId: string, rules: Partial<GithubStatusRules>) =>
+    request<unknown>(`/integrations/github/projects/${projectId}/status-rules`, {
+      method: 'PATCH',
+      body: JSON.stringify(rules),
+      signal: AbortSignal.timeout(20_000),
+    }).then(githubStatusRulesResponseSchema.parse),
+  githubRepositories: (workspaceId: string, signal?: AbortSignal) =>
+    request<unknown>(`/integrations/github/workspaces/${workspaceId}/connections`, {
+      cache: 'no-store',
+      signal,
+    }).then(githubRepositoryConnectionsResponseSchema.parse),
+  createGithubRepository: (workspaceId: string, body: CreateGithubRepositoryConnection) =>
+    request<unknown>(`/integrations/github/workspaces/${workspaceId}/connections`, {
       method: 'POST',
-      signal: AbortSignal.timeout(120_000),
-    }).then(githubBackfillResultSchema.parse),
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    }).then(githubRepositoryConnectionSecretResponseSchema.parse),
+  updateGithubRepository: (
+    workspaceId: string,
+    connectionId: string,
+    body: UpdateGithubRepositoryConnection,
+  ) =>
+    request<unknown>(`/integrations/github/workspaces/${workspaceId}/connections/${connectionId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    }).then(githubRepositoryConnectionResponseSchema.parse),
+  deleteGithubRepository: (workspaceId: string, connectionId: string) =>
+    apiResponse(`/integrations/github/workspaces/${workspaceId}/connections/${connectionId}`, {
+      method: 'DELETE',
+      signal: AbortSignal.timeout(20_000),
+    }),
+  rotateGithubRepositorySecret: (workspaceId: string, connectionId: string) =>
+    request<unknown>(
+      `/integrations/github/workspaces/${workspaceId}/connections/${connectionId}/secret`,
+      { method: 'POST', signal: AbortSignal.timeout(20_000) },
+    ).then(githubRepositoryConnectionSecretResponseSchema.parse),
+  rotateGithubRepositoryUrl: (workspaceId: string, connectionId: string) =>
+    request<unknown>(
+      `/integrations/github/workspaces/${workspaceId}/connections/${connectionId}/url`,
+      { method: 'POST', signal: AbortSignal.timeout(20_000) },
+    ).then(githubRepositoryConnectionResponseSchema.parse),
   // A task's pull request and issue links (ADR 0017): online only, since a link needs the
   // connection the server holds. The new row arrives through the links shape.
   linkGithub: (taskId: string, body: LinkGithubRequest) =>

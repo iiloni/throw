@@ -31,7 +31,7 @@ type Page =
 
 const BOARD = /^\/w\/([^/]+)\/(?:p\/([^/]+)|board)$/;
 const PROJECT_PAGE = /^\/w\/[^/]+\/p\/([^/]+)\/(settings|trash)$/;
-const WORKSPACE_SETTINGS = /^\/w\/([^/]+)\/(settings|agents)$/;
+const WORKSPACE_SETTINGS = /^\/w\/([^/]+)\/(settings|agents|github)$/;
 const WORKSPACE_TRASH = /^\/w\/([^/]+)\/trash$/;
 const PROJECT_SECTIONS = settingsSectionSchema.options;
 
@@ -74,7 +74,7 @@ export function pageAt({ pathname, search }: Location): Page | null {
       kind: 'settings',
       key: `w:${workspace[1]}:${workspace[2]}`,
       frame: 'app',
-      order: workspace[2] === 'agents' ? 2.1 : 2,
+      order: workspace[2] === 'agents' ? 2.1 : workspace[2] === 'github' ? 2.2 : 2,
     };
   const trash = WORKSPACE_TRASH.exec(path);
   if (trash) return { kind: 'other', key: `trash:${trash[1]}` };

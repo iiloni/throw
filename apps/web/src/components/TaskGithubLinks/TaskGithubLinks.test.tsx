@@ -269,6 +269,33 @@ describe('the task pane’s release pills', () => {
     expect(pills()).toEqual(['v1.0.0Tag']);
   });
 
+  it('names each release’s repository once the project’s releases come from more than one', () => {
+    const rows = [
+      release('0199a0a0-0000-7000-8000-000000000010', 'v1.0.0'),
+      release('0199a0a0-0000-7000-8000-000000000011', 'v1.0.0', {
+        repo: 'org/app',
+        url: 'https://github.com/org/app/releases/tag/v1.0.0',
+      }),
+      // Another project's releases leave this one's quiet.
+      release('0199a0a0-0000-7000-8000-000000000012', 'v2.0.0', {
+        projectId: 'other',
+        repo: 'org/other',
+      }),
+    ];
+    const own = taskReleases('t1', rows, [{ taskId: 't1', releaseId: rows[1]!.id }], []);
+    render(<TaskGithubLinks taskId="t1" links={[]} {...own} />);
+    expect(pills()).toEqual(['appv1.0.0']);
+    expect(
+      screen.getByRole('link', { name: 'Release v1.0.0 in app. Open on GitHub' }),
+    ).toHaveAttribute('href', 'https://github.com/org/app/releases/tag/v1.0.0');
+    expect(
+      screen.getByRole('button', { name: 'Remove release v1.0.0 in app' }),
+    ).toBeInTheDocument();
+    expect(
+      taskReleases('t1', rows, [{ taskId: 't1', releaseId: rows[2]!.id }], []).repoName,
+    ).toBeNull();
+  });
+
   it('takes the task out of a release from its pill, and says when that fails', async () => {
     const { ReleaseBindingError } = await import('@/lib/releaseBindings');
     const own = release('0199a0a0-0000-7000-8000-00000000000f', 'v1.0.0');

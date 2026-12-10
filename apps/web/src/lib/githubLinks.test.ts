@@ -32,7 +32,7 @@ const {
   pullRequestsByTask,
   sortGithubLinks,
   unlinkGithub,
-  useGithubRepository,
+  useGithubRepositories,
   useShownGithubLinks,
   resetGithubRepositories,
 } = await import('./githubLinks');
@@ -166,7 +166,7 @@ describe('a pasted GitHub item', () => {
       'https://github.com/org/repo/issues/new',
       'https://github.com.evil/org/repo/pull/5',
     ])
-      expect(pastedGithubItems(text, 'org/repo', []), text).toEqual([]);
+      expect(pastedGithubItems(text, ['org/repo'], []), text).toEqual([]);
   });
 
   it('is offered from the connected repository, from any of its pages', () => {
@@ -176,14 +176,14 @@ describe('a pasted GitHub item', () => {
       'https://github.com/org/repo/pull/5?notification=1',
       'https://github.com/org/repo/pull/5#issuecomment-9',
     ])
-      expect(pastedGithubItems(text, 'org/repo', []), text).toEqual([
+      expect(pastedGithubItems(text, ['org/repo'], []), text).toEqual([
         { ...item, url: 'https://github.com/org/repo/pull/5' },
       ]);
   });
 
   it('says why it cannot be linked from another repository, or a second time', () => {
     const problem = (text: string, links: Parameters<typeof pastedGithubItems>[2]) =>
-      pastedGithubItems(text, 'Org/Repo', links)[0]?.problem;
+      pastedGithubItems(text, ['Org/Repo'], links)[0]?.problem;
     expect(problem('https://github.com/a/b/issues/1', [])).toBe('This project follows Org/Repo.');
     const linked = [{ repo: 'org/repo', kind: 'issue', number: 1 }] as const;
     expect(problem('https://github.com/org/repo/issues/1', linked)).toBe(
@@ -194,7 +194,7 @@ describe('a pasted GitHub item', () => {
   });
 
   it('is either kind by number, until another link in the project knows which', () => {
-    expect(pastedGithubItems('#5', 'org/repo', []).map((row) => row.url)).toEqual([
+    expect(pastedGithubItems('#5', ['org/repo'], []).map((row) => row.url)).toEqual([
       'https://github.com/org/repo/pull/5',
       'https://github.com/org/repo/issues/5',
     ]);
@@ -202,7 +202,7 @@ describe('a pasted GitHub item', () => {
       link({ number: 5, kind: 'issue', title: 'Crash on start' }),
       link({ number: 6, title: 'org/repo#6' }),
     ];
-    expect(pastedGithubItems(' #5 ', 'org/repo', [], known)).toEqual([
+    expect(pastedGithubItems(' #5 ', ['org/repo'], [], known)).toEqual([
       {
         ...item,
         kind: 'issue',
@@ -211,10 +211,67 @@ describe('a pasted GitHub item', () => {
       },
     ]);
     // A placeholder title, until GitHub sends the real one, says nothing.
-    expect(pastedGithubItems('#6', 'org/repo', [], known)[0]?.title).toBeNull();
-    expect(pastedGithubItems('#5', 'org/repo', known, known)[0]?.problem).toBe(
+    expect(pastedGithubItems('#6', ['org/repo'], [], known)[0]?.title).toBeNull();
+    expect(pastedGithubItems('#5', ['org/repo'], known, known)[0]?.problem).toBe(
       'Already linked to this task.',
     );
+  });
+
+  it('is offered from any repository the project follows, and explains the others', () => {
+    const followed = ['org/repo', 'Team/App'];
+    expect(pastedGithubItems('https://github.com/team/app/pull/3/files', followed, [])).toEqual([
+      {
+        repo: 'Team/App',
+        kind: 'pr',
+        number: 3,
+        url: 'https://github.com/team/app/pull/3',
+        title: null,
+        problem: null,
+      },
+    ]);
+    expect(pastedGithubItems('https://github.com/a/b/issues/1', followed, [])[0]?.problem).toBe(
+      'This project follows org/repo and Team/App.',
+    );
+    expect(
+      pastedGithubItems('https://github.com/a/b/issues/1', [...followed, 'x/y'], [])[0]?.problem,
+    ).toBe('This project follows org/repo, Team/App and x/y.');
+  });
+
+  it('takes owner/repo#12 and repo#12 for repositories the project follows', () => {
+    const followed = ['org/repo', 'team/app', 'fork/app'];
+    const urls = (text: string) => pastedGithubItems(text, followed, []).map((row) => row.url);
+    expect(urls('Org/Repo#7')).toEqual([
+      'https://github.com/org/repo/pull/7',
+      'https://github.com/org/repo/issues/7',
+    ]);
+    expect(urls('REPO#7')).toEqual(urls('org/repo#7'));
+    // A name several owners share offers each of them.
+    expect(urls('app#7')).toEqual([
+      'https://github.com/team/app/pull/7',
+      'https://github.com/team/app/issues/7',
+      'https://github.com/fork/app/pull/7',
+      'https://github.com/fork/app/issues/7',
+    ]);
+    expect(urls('team/app#7')).toHaveLength(2);
+    // Nothing offered for a repository the project does not follow, so the picker explains.
+    for (const text of ['other#7', 'someone/repo#7', 'org/repo#0']) expect(urls(text)).toEqual([]);
+  });
+
+  it('offers a number in every repository followed, known ones first', () => {
+    const followed = ['org/repo', 'team/app'];
+    expect(pastedGithubItems('#5', followed, []).map((row) => row.url)).toEqual([
+      'https://github.com/org/repo/pull/5',
+      'https://github.com/org/repo/issues/5',
+      'https://github.com/team/app/pull/5',
+      'https://github.com/team/app/issues/5',
+    ]);
+    const known = [link({ repo: 'team/app', number: 5, kind: 'issue', title: 'Crash' })];
+    const rows = pastedGithubItems('#5', followed, known, known);
+    expect(rows.map((row) => [row.url, row.title, row.problem])).toEqual([
+      ['https://github.com/team/app/issues/5', 'Crash', 'Already linked to this task.'],
+      ['https://github.com/org/repo/pull/5', null, null],
+      ['https://github.com/org/repo/issues/5', null, null],
+    ]);
   });
 });
 
@@ -245,7 +302,7 @@ describe('linking and unlinking', () => {
   it('words refusals for the picker and the pane', async () => {
     fake.link.mockRejectedValueOnce(new ApiError(409, 'conflict'));
     await expect(linkGithub('t1', 'p', 'x')).rejects.toThrow(
-      new GithubLinkError('Only items from the connected repository can be linked.'),
+      new GithubLinkError('Only items from a repository this project follows can be linked.'),
     );
     fake.link.mockRejectedValueOnce(new TypeError('Failed to fetch'));
     await expect(linkGithub('t1', 'p', 'x')).rejects.toThrow(/Could not reach the server/);
@@ -254,45 +311,71 @@ describe('linking and unlinking', () => {
   });
 });
 
-describe('the connected repository', () => {
-  it('is asked for once however many pickers want it', async () => {
+describe('the repositories followed', () => {
+  it('are asked for once however many pickers want them', async () => {
     fake.connection.mockResolvedValueOnce({
       connection: { enabled: true, repository: 'org/repo' },
     });
-    const first = renderHook(() => useGithubRepository('p1'));
-    const second = renderHook(() => useGithubRepository('p1'));
-    await waitFor(() => expect(first.result.current).toBe('org/repo'));
-    expect(second.result.current).toBe('org/repo');
+    const first = renderHook(() => useGithubRepositories('p1'));
+    const second = renderHook(() => useGithubRepositories('p1'));
+    await waitFor(() => expect(first.result.current).toEqual(['org/repo']));
+    expect(second.result.current).toBe(first.result.current);
     expect(fake.connection).toHaveBeenCalledTimes(1);
   });
 
-  it('is none while the connection is off, or on a server without the integration', async () => {
+  it('are those whose connection is on', async () => {
+    fake.connection.mockResolvedValueOnce({
+      connection: { enabled: true, repository: 'org/repo' },
+      connections: [
+        { enabled: true, repository: 'org/repo' },
+        { enabled: false, repository: 'org/off' },
+        { enabled: true, repository: 'team/app' },
+      ],
+    });
+    const hook = renderHook(() => useGithubRepositories('p6'));
+    await waitFor(() => expect(hook.result.current).toEqual(['org/repo', 'team/app']));
+  });
+
+  it('are none while the connection is off, or on a server without the integration', async () => {
     fake.connection.mockResolvedValueOnce({ connection: { enabled: false, repository: 'a/b' } });
-    const off = renderHook(() => useGithubRepository('p2'));
+    const off = renderHook(() => useGithubRepositories('p2'));
     fake.connection.mockRejectedValueOnce(new ApiError(404, 'Not found'));
-    const older = renderHook(() => useGithubRepository('p3'));
+    const older = renderHook(() => useGithubRepositories('p3'));
     await waitFor(() => expect(fake.connection).toHaveBeenCalledTimes(2));
     await new Promise((resolve) => setTimeout(resolve));
-    expect(off.result.current).toBeNull();
-    expect(older.result.current).toBeNull();
+    expect(off.result.current).toEqual([]);
+    expect(older.result.current).toEqual([]);
   });
 
-  it('is forgotten when linking finds the connection gone', async () => {
-    fake.connection.mockResolvedValue({ connection: { enabled: true, repository: 'org/repo' } });
-    const hook = renderHook(() => useGithubRepository('p4'));
-    await waitFor(() => expect(hook.result.current).toBe('org/repo'));
+  it('forget the one linking finds gone, and are asked for again', async () => {
+    fake.connection.mockResolvedValueOnce({
+      connection: { enabled: true, repository: 'org/repo' },
+      connections: [
+        { enabled: true, repository: 'org/repo' },
+        { enabled: true, repository: 'team/app' },
+      ],
+    });
+    const hook = renderHook(() => useGithubRepositories('p4'));
+    await waitFor(() => expect(hook.result.current).toHaveLength(2));
+    let answer: (value: unknown) => void = () => {};
+    fake.connection.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
     fake.link.mockRejectedValueOnce(new ApiError(409, 'gone'));
-    await expect(linkGithub('t1', 'p4', 'x')).rejects.toBeInstanceOf(GithubLinkError);
-    await waitFor(() => expect(hook.result.current).toBeNull());
+    await expect(
+      linkGithub('t1', 'p4', 'https://github.com/Team/App/pull/1'),
+    ).rejects.toBeInstanceOf(GithubLinkError);
+    await waitFor(() => expect(hook.result.current).toEqual(['org/repo']));
+    expect(fake.connection).toHaveBeenCalledTimes(2);
+    answer({ connection: null, connections: [] });
+    await waitFor(() => expect(hook.result.current).toEqual([]));
   });
 
-  it('is unknown while the device cannot ask, and asked for once it is back online', async () => {
+  it('are unknown while the device cannot ask, and asked for once it is back online', async () => {
     updateSyncStatus({ offline: true });
-    const hook = renderHook(() => useGithubRepository('p5'));
+    const hook = renderHook(() => useGithubRepositories('p5'));
     expect(hook.result.current).toBeUndefined();
     expect(fake.connection).not.toHaveBeenCalled();
     fake.connection.mockResolvedValueOnce({ connection: null });
     act(() => updateSyncStatus({ offline: false }));
-    await waitFor(() => expect(hook.result.current).toBeNull());
+    await waitFor(() => expect(hook.result.current).toEqual([]));
   });
 });

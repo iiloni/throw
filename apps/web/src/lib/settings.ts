@@ -8,6 +8,7 @@ import {
   Columns3,
   DatabaseBackup,
   Download,
+  FolderGit2,
   GitPullRequest,
   Keyboard,
   KeyRound,
@@ -109,6 +110,19 @@ export function workspaceAgentsPage(workspace: Workspace) {
     icon: Bot,
     link: linkOptions({
       to: '/w/$workspaceId/agents',
+      params: { workspaceId: workspace.id },
+    }),
+  };
+}
+
+/** A workspace's GitHub repositories (ADR 0017), listed once the server answers that it has them. */
+export function workspaceGithubPage(workspace: Workspace) {
+  return {
+    key: `workspace:${workspace.id}:github`,
+    label: 'GitHub',
+    icon: FolderGit2,
+    link: linkOptions({
+      to: '/w/$workspaceId/github',
       params: { workspaceId: workspace.id },
     }),
   };

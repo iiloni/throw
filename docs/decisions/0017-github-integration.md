@@ -3,7 +3,8 @@
 Status: accepted (2026-11-26) for the connection and inbound webhooks (THR-122), links
 (THR-123), their cards in the app (THR-124), status rules (THR-125), release bindings
 (THR-126) and the history backfill (THR-167); amended (2026-12-09) for workspace connections
-shared by projects (THR-233). Later parts of the integration amend this record as they land.
+shared by projects (THR-233) and their settings, link picker and release names in the app
+(THR-234). Later parts of the integration amend this record as they land.
 
 ## Context
 
@@ -21,6 +22,7 @@ repository so tasks can show and follow that work. It is built in parts:
 | THR-126 | Tasks bound to the releases and tags that shipped them. |
 | THR-167 | A one-time import of the pull requests and releases from before the connection. |
 | THR-233 | Connections that belong to the workspace, one per repository, which any number of its projects follow; status rules that belong to the project. |
+| THR-234 | The workspace's GitHub settings, a project's several repositories in its settings, and linking and release names across them. |
 
 Throw is self-hosted, often on a home server behind a tunnel, so the integration must work
 without a public GitHub App registered for each server.
@@ -191,18 +193,28 @@ it back if the server refuses; adding cannot be optimistic, since the server bui
 
 Linking by hand has its own picker, Link to GitHub, apart from the relation picker, which
 links tasks only. It opens beside Link a task (in the Links tab, the side column and the dock's
-More panel) while the project has an enabled connection (asked of `GET …/projects/:projectId`
-once a minute per project while a picker or pane is open) or any recorded release. Its one field
-takes a pull request's or issue's address (any of its pages), or `#123` for the connected
-repository, which offers the kind the project's other links know that number as, or both. An
+More panel) while the project follows a repository that is on (asked of `GET
+…/projects/:projectId` once a minute per project while a picker or pane is open) or has any
+recorded release. Its one field takes a pull request's or issue's address (any of its pages)
+from any repository the project follows and has on, `owner/repo#123`, `repo#123` (each followed
+repository of that name), or `#123`, which offers the kind the project's other links know that
+number as, or both. With several repositories, `#123` offers each of them, those where the number
+is known first, and every offer names its repository; one repository keeps the bare `#123`. An
 item from another repository or already linked says why it cannot be added. Otherwise the field
 searches the project's releases, newest first with their qualifier; picking one binds the task
 to it or takes it out, shown at once and put back if the server refuses, and the picker stays
 open. A release pill has its own remove button. A project without a connection, a connection
 that is off or an older server (404) offers releases only and says so, since bindings need no
 connection; a device offline can read the picker but change nothing. A 409 when linking forgets
-the repository, so the offer goes away. Removal is offered whether or not the project is still
+that repository and asks again, so its offer goes away. Removal is offered whether or not the project is still
 connected.
+
+A release is named by its tag. Where one project's releases (with, in the picker, the
+repositories it follows) span more than one repository, release pills, picker options and the
+boards' Release filter add the repository: its name alone, or `owner/repo` when two repositories
+in view share a name, since a tag such as `v1.0.0` can then be two releases. A project with one
+repository stays quiet, and on the workspace board the project's icon already tells projects
+apart.
 
 A board card shows its most relevant pull request (open, then draft, merged and closed, then
 the newest) as a quiet `#number` beside its identifier, with `+n` for others, tinted by state:
@@ -214,7 +226,26 @@ mark alone. The boundaries supply links through `TaskPullRequestsContext`; the p
 none.
 
 
-### Status rules
+### Settings in the app (THR-234)
+
+Settings → GitHub (`/w/:workspaceId/github`) is the workspace's page, listed once its server
+answers the workspace route (an older one answers 404 and the page is not listed). Each
+repository shows its access (Edit changes the name, access and token), its switch, the last
+delivery, the webhook's values behind Show (with New secret and New URL), the projects that
+follow it, and Delete, which names them. Connecting one there takes the projects to bind at once
+and shows its webhook and secret once, as a project did before.
+
+A project's GitHub page lists the repositories it follows in the order it followed them, each
+with the same rows (its changes reach every project that follows it, which the page says) and
+its own history sync, and Stop following, which leaves it to the workspace. The status rules
+follow, once for all of them. Then what it can follow next, kept apart so nothing on screen is
+ignored: a repository the workspace already connects is followed in one tap, with no access to
+choose since that is the workspace's; Connect a new repository opens its own form, with access
+and token, which connects it to the workspace, binds the project and shows the secret once. A
+repository the workspace has is refused in that form with a pointer to the list. Against a server
+older than THR-233 (no `connections` in the answer) the page shows the one repository through
+the project's own routes, with Disconnect as before, and offers no second.
+
 
 Status rules (THR-125) are the first automatic writes that change a task's own fields: links
 are the task's GitHub data, and a rule moves the task itself. They are opt-in

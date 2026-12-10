@@ -95,8 +95,10 @@ integrations.
   notices, such as a blank new task or an edit made and undone, stay held. A webhook can
   instead wake one of the user's agents only when a comment @mentions it, and the agent
   then reads just those comments from the feed.
-- An opt-in GitHub connection per project, in project settings: GitHub sends the project's
-  repository events as signed webhooks. Task keys in pull requests and issues link them to
+- Opt-in GitHub repositories: a workspace connects each repository once (Settings → GitHub),
+  and any of its projects follows any number of them from project settings, where a new one can
+  also be connected and followed at once. GitHub sends each repository's events as signed
+  webhooks. Task keys in pull requests and issues link them to
   tasks. Devices sync link metadata, review decisions and check counts for offline use.
   The task view lists linked pull requests and issues with their state, review and checks,
   and takes a pasted address to link one by hand; a card shows a quiet pull request mark,
@@ -295,9 +297,10 @@ one (2026-11-22). A link is one of three kinds, and each task sees it from its o
   how; one linked that way, or whose reverse is linked, cannot be picked. With a keyboard at
   hand the search takes focus at once; a touch screen keeps its keyboard down until the
   field is tapped, so the suggestions stay in view.
-- “Link to GitHub” sits beside “Link a task” while the project is connected to a repository or
+- “Link to GitHub” sits beside “Link a task” while the project follows a repository or
   has releases ([ADR 0017](decisions/0017-github-integration.md)). Its picker links a pasted
-  pull request or issue (or `#123`), or puts the task in and takes it out of the project's
+  pull request or issue from any repository the project follows (or `owner/repo#123`,
+  `repo#123`, or `#123`, which offers each repository when there are several), or puts the task in and takes it out of the project's
   releases. It is kept apart from relations, which are between tasks. It works online only, and
   releases alone are offered while the project is disconnected.
 - A card whose blocker is still open (not closed, not in the trash, in any project) shows a
@@ -1147,6 +1150,11 @@ tooltips, the list and the keys themselves.
   edited, merged into another, or deleted once nothing is connected, and a connection moves
   to another agent. Creating a token in `/settings/mcp` and approving an app at
   `/oauth/consent` pick its agent, an existing one or a new one by name.
+- `/w/:workspaceId/github` is the workspace's GitHub page in Settings (THR-234), listed once
+  the server has workspace repositories: each repository with its access, switch, last
+  delivery, webhook and the projects that follow it. A repository is connected there (for the
+  projects chosen) or from a project's GitHub page, edited, turned off and deleted there, the
+  deletion naming the projects that follow it.
 - `/settings` redirects to `/settings/general`. Settings is one hub with the active or
   remembered project's pages (when the workspace has a project), the workspace's page, Catch's
   User pages — General
