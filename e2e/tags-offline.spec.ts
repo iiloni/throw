@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
-import { APP_LOAD_TIMEOUT, shapeRows, signUp } from './helpers';
+import {
+  APP_LOAD_TIMEOUT,
+  shapeRows,
+  signUp,
+  waitForCachedProject,
+  waitForQueuedWrites,
+} from './helpers';
 import { tagTaskUpdate } from './tag-helpers';
 
 test('offline tag creation and assignments survive reload and sync beside another device', async ({
@@ -53,6 +59,17 @@ test('offline tag creation and assignments survive reload and sync beside anothe
       { timeout: APP_LOAD_TIMEOUT },
     )
     .toBe(true);
+  // The offline reload opens the board from the device's copy of the project, and the page
+  // only leaves the workspace's for it once the project has arrived.
+  const statuses = await shapeRows(page.request, 'statuses', account.headers);
+  await waitForCachedProject(
+    page,
+    projectId,
+    statuses.map((row) => String(row.id)),
+  );
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Offline tags', {
+    timeout: APP_LOAD_TIMEOUT,
+  });
   await page.route('**/api/**', (route) => route.abort('connectionfailed'));
   const offline = await page.evaluate(
     async ({ projectId, online }) => {
@@ -74,6 +91,8 @@ test('offline tag creation and assignments survive reload and sync beside anothe
   await expect(page.getByRole('status').filter({ hasText: 'unsaved' })).toBeVisible({
     timeout: 40_000,
   });
+  // The status counts a write before the outbox has stored it, and a reload aborts the rest.
+  await waitForQueuedWrites(page);
   await page.reload();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Offline tags', {
     timeout: APP_LOAD_TIMEOUT,
@@ -198,6 +217,11 @@ for (const mode of ['update', 'create'] as const) {
         { timeout: APP_LOAD_TIMEOUT },
       )
       .toBe(true);
+    // The workspace page leaves for the board once the project arrives. Going offline before
+    // it has can leave the page there, loading, after the connection returns.
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Tags', {
+      timeout: APP_LOAD_TIMEOUT,
+    });
     await page.evaluate(async () => {
       await import(/* @vite-ignore */ '/src/lib/tags.ts');
       await import(/* @vite-ignore */ '/src/lib/tasks.ts');
