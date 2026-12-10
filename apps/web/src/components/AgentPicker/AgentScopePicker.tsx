@@ -1,8 +1,11 @@
 import type { AgentChoice, AgentGrant, AgentOption, AgentScope } from '@throw/shared';
 import { ChevronDown, ShieldAlert, Users } from 'lucide-react';
+import { motion, useReducedMotion } from 'motion/react';
 import { Fragment, useId } from 'react';
 import { AgentAvatar } from '@/components/AgentAvatar/AgentAvatar';
+import { AnimatedHeight } from '@/components/AnimatedHeight/AnimatedHeight';
 import { SegmentedChoice } from '@/components/SegmentedChoice/SegmentedChoice';
+import { curves } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { type AgentPick, AgentPicker, agentChoiceOf, initialAgentPick } from './AgentPicker';
 
@@ -97,6 +100,7 @@ export function AgentScopePicker({
   fieldClassName?: string;
   labelClassName?: string;
 }) {
+  const reducedMotion = useReducedMotion();
   const defaultId = useId();
   const defaultHintId = useId();
   const sharing = multi && agents.length > 0;
@@ -150,71 +154,91 @@ export function AgentScopePicker({
             }
           />
         </div>
-        <p className="break-words text-muted-foreground text-xs">{SCOPE_HINTS[scope]}</p>
       </fieldset>
 
-      {scope === 'pinned' ? (
-        pinned
-      ) : (
-        <>
-          {scope === 'selected' && (
-            <fieldset disabled={disabled} className="flex min-w-0 flex-col gap-1">
-              <legend className={cn('mb-1 font-medium text-sm', labelClassName)}>Its agents</legend>
-              {agents.map((agent) => (
-                <label
-                  key={agent.id}
-                  className="flex min-h-11 cursor-pointer items-center gap-3 rounded-xl px-2 hover:bg-foreground/[0.04] has-[:disabled]:cursor-default"
-                >
-                  <AgentAvatar agent={agent} className="size-8 [&_svg]:size-4" />
-                  <span className="min-w-0 flex-1 break-words text-sm">
-                    <span className="font-medium">{agent.name}</span>
-                    {agent.paused && <span className="text-muted-foreground"> (paused)</span>}
-                    {agent.subtitle && (
-                      <span className="block text-muted-foreground text-xs">{agent.subtitle}</span>
+      {/* The fields change with the scope: the surface springs to their height (its margin
+          keeps their focus rings clear of its clip) while the new ones fade in. */}
+      <div className="-m-1">
+        <AnimatedHeight anchor="top">
+          <motion.div
+            key={scope}
+            initial={reducedMotion ? false : { opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={curves.enter}
+            className="flex flex-col gap-3 p-1"
+          >
+            <p className="-mt-1 break-words text-muted-foreground text-xs">{SCOPE_HINTS[scope]}</p>
+            {scope === 'pinned' ? (
+              pinned
+            ) : (
+              <>
+                {scope === 'selected' && (
+                  <fieldset disabled={disabled} className="flex min-w-0 flex-col gap-1">
+                    <legend className={cn('mb-1 font-medium text-sm', labelClassName)}>
+                      Its agents
+                    </legend>
+                    {agents.map((agent) => (
+                      <label
+                        key={agent.id}
+                        className="flex min-h-11 cursor-pointer items-center gap-3 rounded-xl px-2 hover:bg-foreground/[0.04] has-[:disabled]:cursor-default"
+                      >
+                        <AgentAvatar agent={agent} className="size-8 [&_svg]:size-4" />
+                        <span className="min-w-0 flex-1 break-words text-sm">
+                          <span className="font-medium">{agent.name}</span>
+                          {agent.paused && <span className="text-muted-foreground"> (paused)</span>}
+                          {agent.subtitle && (
+                            <span className="block text-muted-foreground text-xs">
+                              {agent.subtitle}
+                            </span>
+                          )}
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={value.allowed.includes(agent.id)}
+                          onChange={() => toggle(agent.id)}
+                          className="size-4 shrink-0 accent-brand"
+                        />
+                      </label>
+                    ))}
+                  </fieldset>
+                )}
+                <div className="flex flex-col gap-2">
+                  <label htmlFor={defaultId} className={cn('font-medium text-sm', labelClassName)}>
+                    Default agent
+                  </label>
+                  <select
+                    id={defaultId}
+                    value={fallback?.id ?? ''}
+                    onChange={(event) =>
+                      onChange({ ...value, defaultId: event.target.value || null })
+                    }
+                    aria-describedby={defaultHintId}
+                    disabled={disabled}
+                    className={cn(
+                      'min-h-11 rounded-lg border border-input bg-background px-3 text-base focus-visible:outline-2 focus-visible:outline-ring',
+                      fieldClassName,
                     )}
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={value.allowed.includes(agent.id)}
-                    onChange={() => toggle(agent.id)}
-                    className="size-4 shrink-0 accent-brand"
-                  />
-                </label>
-              ))}
-            </fieldset>
-          )}
-          <div className="flex flex-col gap-2">
-            <label htmlFor={defaultId} className={cn('font-medium text-sm', labelClassName)}>
-              Default agent
-            </label>
-            <select
-              id={defaultId}
-              value={fallback?.id ?? ''}
-              onChange={(event) => onChange({ ...value, defaultId: event.target.value || null })}
-              aria-describedby={defaultHintId}
-              disabled={disabled}
-              className={cn(
-                'min-h-11 rounded-lg border border-input bg-background px-3 text-base focus-visible:outline-2 focus-visible:outline-ring',
-                fieldClassName,
-              )}
-            >
-              <option value="">None — require asAgent</option>
-              {eligible.map((agent) => (
-                <option key={agent.id} value={agent.id}>
-                  {agent.name}
-                  {agent.paused ? ' (paused)' : ''}
-                </option>
-              ))}
-            </select>
-            <p id={defaultHintId} className="break-words text-muted-foreground text-xs">
-              {fallback
-                ? `A call that names no agent acts as “${fallback.name}”.`
-                : 'Every call must name its agent with asAgent.'}
-            </p>
-          </div>
-          <SharedCredentialNotice />
-        </>
-      )}
+                  >
+                    <option value="">None — require asAgent</option>
+                    {eligible.map((agent) => (
+                      <option key={agent.id} value={agent.id}>
+                        {agent.name}
+                        {agent.paused ? ' (paused)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                  <p id={defaultHintId} className="break-words text-muted-foreground text-xs">
+                    {fallback
+                      ? `A call that names no agent acts as “${fallback.name}”.`
+                      : 'Every call must name its agent with asAgent.'}
+                  </p>
+                </div>
+                <SharedCredentialNotice />
+              </>
+            )}
+          </motion.div>
+        </AnimatedHeight>
+      </div>
     </div>
   );
 }

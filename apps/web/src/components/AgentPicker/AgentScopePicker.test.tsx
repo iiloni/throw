@@ -121,7 +121,7 @@ describe('AgentScopePicker', () => {
     expect(screen.queryByLabelText('Agent')).toBeNull();
     expect(screen.queryByRole('checkbox')).toBeNull();
     expect(screen.getByLabelText('Default agent')).toHaveValue('');
-    expect(screen.getByText(/give each agent its own token/)).toBeVisible();
+    expect(screen.getByText(/give each agent its own token/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Selected' }));
     expect(screen.getAllByRole('checkbox')).toHaveLength(2);
   });
