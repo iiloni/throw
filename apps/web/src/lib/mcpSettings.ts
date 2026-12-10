@@ -1,6 +1,7 @@
 import type { AgentGrant, McpToken, McpTokensResponse } from '@throw/shared';
 import { createContext, useEffect, useRef, useState } from 'react';
 import { ApiError, api } from './api';
+import { refreshMentionables } from './mentionables';
 
 type State =
   | { status: 'loading' | 'unavailable' | 'error' }
@@ -21,6 +22,13 @@ export const withGrant = (grants: readonly AgentGrant[], grant: AgentGrant) => [
   ...grants.filter(({ tokenId }) => tokenId !== grant.tokenId),
   grant,
 ];
+
+/**
+ * Asks again who a workspace's comments can @mention: which agents some token or app can act
+ * as decides which the picker offers (THR-250).
+ */
+export const refreshConnected = (workspaceId: string) =>
+  void refreshMentionables(workspaceId, true);
 
 export function useMcpSettings() {
   const [state, setState] = useState<State>({ status: 'loading' });
@@ -47,6 +55,9 @@ export function useMcpSettings() {
     );
     return () => abort.abort();
   }, [state.status]);
+
+  const tokenOf = (id: string) =>
+    state.status === 'ready' ? state.inventory.tokens.find((token) => token.id === id) : undefined;
 
   function retry() {
     setState({ status: 'loading' });
@@ -82,6 +93,7 @@ export function useMcpSettings() {
           }
         : current,
     );
+    refreshConnected(token.workspaceId);
   }
 
   /**
@@ -90,6 +102,8 @@ export function useMcpSettings() {
    */
   function regranted(grant: AgentGrant) {
     changes.current += 1;
+    const token = tokenOf(grant.tokenId);
+    if (token) refreshConnected(token.workspaceId);
     setState((current) =>
       current.status === 'ready'
         ? {
@@ -121,6 +135,8 @@ export function useMcpSettings() {
 
   function removed(id: string) {
     changes.current += 1;
+    const token = tokenOf(id);
+    if (token) refreshConnected(token.workspaceId);
     setState((current) =>
       current.status === 'ready'
         ? {

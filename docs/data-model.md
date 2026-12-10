@@ -479,8 +479,10 @@ A mention names a workspace participant in a comment by who they are, not by spe
 - **Participants** are the workspace's members, by user id (`person`), and its members'
   agents, by agent id (`agent`; see [Agent](#agent)). `GET /api/workspaces/:id/mentionables`
   lists them for members, each with its current name and, for an agent, its subtitle, look,
-  whether it is paused and whether it has a connected token; a device keeps the last answer
-  for offline use.
+  whether it is paused and whether it is connected: whether some token or app of its owner in
+  the workspace can act as it, pinned to it or shared with it (`selected` or `all`, THR-237).
+  A device keeps the last answer for offline use, and Settings asks again when a token's or
+  app's agents change.
 - **Stored** in the comment's body as a BlockNote link to `throw-mention:<kind>:<id>` whose
   text is `@` and the name at the time (`mentionLink` in `packages/shared`'s `mentions.ts`,
   used by both apps). A new inline node type would stop older apps opening the comment
