@@ -50,9 +50,12 @@ type FeedRow = {
   entity_id: string;
   user_id: string | null;
   via_token_name: string | null;
+  via_agent_id: string | null;
   created_at: string;
   /** A comment's reply target as it stands now: the target is fixed, but may be deleted. */
   reply_to_id: string | null;
+  /** The agent who wrote that target, as a merge of agents leaves it. */
+  reply_to_agent_id: string | null;
 } & (
   | { source: 'task'; kind: ActivityKind; fields: ActivityChange[] }
   | {
@@ -108,6 +111,7 @@ function formatChange(
   row: FeedRow,
   names: MentionNames | undefined,
   you: (mentions: readonly CommentMention[]) => boolean,
+  agentId: string,
 ): Change {
   const after = row.source === 'comment' ? row.fields[1] : null;
   const mentions = after ? commentMentions(after, names) : [];
@@ -149,6 +153,7 @@ function formatChange(
             replyToId: row.reply_to_id,
             mentions,
             mentionsYou: you(mentions),
+            repliesToYou: row.reply_to_agent_id === agentId && row.via_agent_id !== agentId,
           },
         }
       : {}),
@@ -213,7 +218,7 @@ function readBatch(
       : sql``;
     return sql`(
       SELECT a.id, ${source}::text AS source, a.txid, a.feed_order, a.project_id, a.user_id,
-             a.via_token_name, a.created_at, a.kind, ${projection}
+             a.via_token_name, a.via_agent_id, a.created_at, a.kind, ${projection}
       FROM ${table} a ${joins}
       WHERE a.workspace_id = ${actor.workspaceId}::uuid
         AND a.workspace_id IN (${memberWorkspaces(tx, actor.userId, actor.workspaceId)})
@@ -236,7 +241,7 @@ function readBatch(
     sql`task_activity`,
     sql`
     a.task_id AS entity_id, 'task'::text AS entity_type, ${taskFields} AS fields, ${taskMetadata},
-    NULL::uuid AS reply_to_id
+    NULL::uuid AS reply_to_id, NULL::uuid AS reply_to_agent_id
   `,
     taskJoins,
     sql`AND EXISTS (
@@ -250,14 +255,21 @@ function readBatch(
     sql`
     a.comment_id AS entity_id, 'comment'::text AS entity_type,
     jsonb_build_array(a.before_body, a.after_body) AS fields, ${taskMetadata},
-    c.reply_to_id
+    c.reply_to_id, r.via_agent_id AS reply_to_agent_id
   `,
-    sql`${taskJoins} LEFT JOIN comments c ON c.id = a.comment_id AND c.workspace_id = a.workspace_id`,
+    sql`${taskJoins}
+      LEFT JOIN comments c ON c.id = a.comment_id AND c.workspace_id = a.workspace_id
+      LEFT JOIN comments r ON r.id = c.reply_to_id AND r.workspace_id = a.workspace_id`,
     // The comment after the change holds a mention link to the agent, wherever it lies in the
-    // body, as `commentMentions` reads it for `mentionsYou`.
+    // body, as `commentMentions` reads it for `mentionsYou`. Or someone else wrote it in reply
+    // to the agent's comment (THR-251, `repliesToYou`), which only its creation counts as, as a
+    // mention webhook is woken. The reply is read as it stands: once either comment is
+    // deleted, it no longer reads as a reply to the agent.
     mentionedOnly
-      ? sql`AND jsonb_path_exists(a.after_body, ${MENTION_PATH}::jsonpath,
-          jsonb_build_object('href', ${mentionHref({ kind: 'agent', id: actor.viaAgentId })}::text))`
+      ? sql`AND (jsonb_path_exists(a.after_body, ${MENTION_PATH}::jsonpath,
+            jsonb_build_object('href', ${mentionHref({ kind: 'agent', id: actor.viaAgentId })}::text))
+          OR (a.kind = 'created' AND r.via_agent_id = ${actor.viaAgentId}::uuid
+            AND a.via_agent_id IS DISTINCT FROM ${actor.viaAgentId}::uuid))`
       : sql``,
   );
   const structure = page(
@@ -266,7 +278,7 @@ function readBatch(
     sql`
     a.entity_id, a.entity_type, a.changes AS fields,
     NULL::uuid AS task_id, a.project_key, NULL::text AS task_title, NULL::integer AS task_number,
-    NULL::uuid AS reply_to_id
+    NULL::uuid AS reply_to_id, NULL::uuid AS reply_to_agent_id
   `,
   );
   // A mentions-only read pages through comments alone. Its cursors still pass every other
@@ -340,7 +352,7 @@ export function listChanges(actor: McpActor, input: McpInput<'list_changes'>): P
       );
       const { names } = await mentionsIn(tx, actor.workspaceId, bodies);
       const you = mentionsYou(actor);
-      const changes = page.map((row) => formatChange(row, names, you));
+      const changes = page.map((row) => formatChange(row, names, you, actor.viaAgentId));
       if (rows.length <= input.limit)
         return { changes, cursor: checkpoint(through), hasMore: false };
 

@@ -121,10 +121,12 @@ and leaves held deliveries and retries alone.
 A webhook can follow one of its owner's agents' `@mentions` alone (`webhooks.mention_agent_id`,
 THR-216; Settings' Sends field behind the list's `mentionTargets`): `followsChange` sends it
 only comments that newly mention the agent (`mentionedAgentIds`, from `newlyMentionedAgents` in
-`lib/commentWrites.ts`), in projects the unpaused agent reaches, never the agent's own. A merge
-repoints it (`mergeAgents`) and deleting the agent deletes it. MCP's
-`list_changes({ mentionedOnly: true })` reads only comments with `mentionsYou`, filtered in SQL
-so cursors still pass everything else.
+`lib/commentWrites.ts`) or are new replies to the agent's comments (`repliedAgentId`, THR-251;
+the payload's `comment.replyToAgentId`, which narrowing keeps), in its own project if it has one
+and only where the unpaused agent reaches, never the agent's own. A merge repoints it (`mergeAgents`) and deleting the agent
+deletes it. MCP's `list_changes({ mentionedOnly: true })` reads only comments with
+`mentionsYou` and new replies others wrote to the agent's comments (`repliesToYou`, also on
+`get_task`), filtered in SQL so cursors still pass everything else.
 Quiet mode pauses a user's webhooks in a workspace until it is turned off (`webhook_quiet_modes`,
 `webhooks/quietMode.ts`, `/api/webhooks/quiet-mode`): changes fold as in a window, the worker
 claims none of their deliveries, and turning it off sends what has a net change at once and

@@ -168,6 +168,12 @@ const comment = z.object({
     .boolean()
     .default(false)
     .describe('The comment @mentions the agent this connection’s token belongs to.'),
+  repliesToYou: z
+    .boolean()
+    .default(false)
+    .describe(
+      'Someone else wrote it in reply to a comment by the agent this connection’s token belongs to.',
+    ),
   reactions: z
     .array(reactionGroup)
     .default([])
@@ -280,6 +286,10 @@ const feedChange = z.object({
         .describe('The comment it replies to, while that comment still exists.'),
       mentions: commentMentions,
       mentionsYou: z.boolean().describe('After this change it @mentions your agent.'),
+      repliesToYou: z
+        .boolean()
+        .default(false)
+        .describe('Someone else wrote it in reply to a comment by your agent.'),
     })
     .optional()
     .describe('For a comment created or updated: what it replies to and whom it mentions.'),
@@ -307,7 +317,7 @@ export const mcpTools = {
         .boolean()
         .default(false)
         .describe(
-          'Only comments created or edited to @mention your agent (mentionsYou). The cursor still moves past every other change.',
+          'Only comments created or edited to @mention your agent (mentionsYou), and comments others create in reply to your agent’s comments (repliesToYou). The cursor still moves past every other change.',
         ),
       limit: z.int().min(1).max(50).default(20),
     }),

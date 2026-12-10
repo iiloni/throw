@@ -194,11 +194,15 @@ export const webhookPayloadSchema = z.object({
     .object({ id: z.uuid(), name: z.string(), category: statusCategorySchema })
     .nullable()
     .optional(),
-  /** A comment event's comment: what it replies to and whom it mentions (not on deletes). */
+  /**
+   * A comment event's comment: what it replies to, the agent who wrote that comment (THR-251)
+   * and whom it mentions (not on deletes).
+   */
   comment: z
     .object({
       id: z.uuid(),
       replyToId: z.uuid().nullable().optional(),
+      replyToAgentId: z.uuid().nullable().optional(),
       mentions: z.array(commentMentionSchema).optional(),
     })
     .optional(),

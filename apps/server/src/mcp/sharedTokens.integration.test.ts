@@ -564,6 +564,75 @@ describe.skipIf(!testPostgres)(
       await sql`DELETE FROM webhooks WHERE id = ${hook.id}`;
     });
 
+    it('wakes and lists replies to one agent’s comments from the token’s other agent, not itself (THR-251)', async () => {
+      const shared = (await token({
+        agentScope: 'selected',
+        allowedAgentIds: [orchestrator, reviewer],
+        agent: { id: orchestrator },
+      }))!;
+      const hook = z.object({ webhook: z.object({ id: z.string() }) }).parse(
+        await ok(
+          await request('webhooks', 'POST', {
+            workspaceId,
+            name: 'Wake the reviewer on replies',
+            url: 'https://example.com/hook',
+            ignoreTokenWrites: false,
+            mentionAgentId: reviewer,
+          }),
+          201,
+        ),
+      ).webhook;
+      const deliveries = async () =>
+        (await sql`SELECT 1 FROM webhook_deliveries WHERE webhook_id = ${hook.id}`).length;
+      const cursor = (await call(shared.secret, 'list_changes', { asAgent: 'Reviewer' })).data
+        .cursor as string;
+      const note = await commentNote(shared.secret, 'Reviewed, two nits', 'Reviewer');
+      const replyAs = async (asAgent: string, body: string) => {
+        const written = await call(shared.secret, 'add_comment', {
+          operationId: uuidv7(),
+          task: site.taskId,
+          body,
+          replyToId: note.data.commentId,
+          asAgent,
+        });
+        expect(written.error).toBeNull();
+        return written.data.commentId as string;
+      };
+      // The reviewer following up its own comment through the token wakes nothing.
+      const own = await replyAs('Reviewer', 'One more nit');
+      expect(await deliveries()).toBe(0);
+      // The orchestrator answering it through the same token does, without a mention.
+      const answer = await replyAs('Orchestrator', 'Both fixed');
+      expect(await deliveries()).toBe(1);
+
+      const listed = await call(shared.secret, 'list_changes', {
+        since: cursor,
+        mentionedOnly: true,
+        includeOwn: true,
+        asAgent: 'Reviewer',
+      });
+      expect(listed.data.changes).toEqual([
+        expect.objectContaining({
+          entity: expect.objectContaining({ id: answer }),
+          comment: expect.objectContaining({ mentionsYou: false, repliesToYou: true }),
+        }),
+      ]);
+      const items = async (asAgent: string) =>
+        new Map(
+          (
+            await call(shared.secret, 'get_task', { task: site.taskId, asAgent })
+          ).data.comments.items.map(
+            ({ id, repliesToYou }: { id: string; repliesToYou: boolean }) => [id, repliesToYou],
+          ),
+        );
+      const forReviewer = await items('Reviewer');
+      expect([forReviewer.get(own), forReviewer.get(answer)]).toEqual([false, true]);
+      // The orchestrator did not write the comment both replied to.
+      const forOrchestrator = await items('Orchestrator');
+      expect([forOrchestrator.get(own), forOrchestrator.get(answer)]).toEqual([false, false]);
+      await sql`DELETE FROM webhooks WHERE id = ${hook.id}`;
+    });
+
     it('tells a shared token’s client its agents on connecting', async () => {
       const latecomer = await agent('Latecomer', { subtitle: 'Joins later' });
       await ok(

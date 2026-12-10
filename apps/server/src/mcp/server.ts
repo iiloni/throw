@@ -186,7 +186,7 @@ export function throwMcpServer(connection: McpActor | SharedCredential, instruct
   register(
     'list_changes',
     mcpTools.list_changes,
-    'Follow task, comment and board structure changes in this workspace. Start with list_changes({}) to get a cursor and no changes, then read the board with list_tasks or get_task. Changes that happen during those reads can appear again, so handle duplicates. Pass the cursor as since to read exact changes in transaction order, or pass since: { after: "<ISO timestamp>" } for an approximate catch-up that returns a normal snapshot cursor. Offline writes are dated when they arrive. Your token’s writes are excluded unless includeOwn is true. Pass mentionedOnly: true to read only comments that @mention your agent, as when a webhook wakes you for a mention; the cursor still moves past everything else. While hasMore is true, pass the latest cursor as since with the same includeOwn and mentionedOnly settings. Save the final cursor for the next poll. A cursor_invalid error supplies a new starting cursor.',
+    'Follow task, comment and board structure changes in this workspace. Start with list_changes({}) to get a cursor and no changes, then read the board with list_tasks or get_task. Changes that happen during those reads can appear again, so handle duplicates. Pass the cursor as since to read exact changes in transaction order, or pass since: { after: "<ISO timestamp>" } for an approximate catch-up that returns a normal snapshot cursor. Offline writes are dated when they arrive. Your token’s writes are excluded unless includeOwn is true. Pass mentionedOnly: true to read only comments that @mention your agent and replies others write to its comments, as when a webhook wakes you for a mention or reply; the cursor still moves past everything else. While hasMore is true, pass the latest cursor as since with the same includeOwn and mentionedOnly settings. Save the final cursor for the next poll. A cursor_invalid error supplies a new starting cursor.',
     listChanges,
     true,
   );
@@ -282,7 +282,7 @@ export function throwMcpServer(connection: McpActor | SharedCredential, instruct
   register(
     'get_task',
     mcpTools.get_task,
-    'Read a task by UUID or current key (such as THR-12), its Markdown description and version, its relations to other tasks (blocked is true while a blocking task is open), and pages of subtasks, comments with their emoji reactions, and history. A comment that replies to another carries replyToId and a short replyTo quote; mentions lists whom it @mentions (by id, with their names now), and mentionsYou is true when it names the agent your token belongs to.',
+    'Read a task by UUID or current key (such as THR-12), its Markdown description and version, its relations to other tasks (blocked is true while a blocking task is open), and pages of subtasks, comments with their emoji reactions, and history. A comment that replies to another carries replyToId and a short replyTo quote; mentions lists whom it @mentions (by id, with their names now), and mentionsYou is true when it names the agent your token belongs to; repliesToYou is true when someone else wrote it in reply to that agent’s comment.',
     getTask,
     true,
   );

@@ -401,7 +401,7 @@ describe.skipIf(!testPostgres)(
         name: 'Throw Orchestrator',
       };
       expect(payloads.map((payload) => payload.comment)).toEqual([
-        { id, replyToId: commentId, mentions: [mention] },
+        { id, replyToId: commentId, replyToAgentId: null, mentions: [mention] },
         { id },
       ]);
       expect(JSON.stringify(payloads)).not.toContain('can you take this');
@@ -417,6 +417,7 @@ describe.skipIf(!testPostgres)(
             replyToId: null,
             mentions: [mention],
             mentionsYou: true,
+            repliesToYou: false,
           },
         ],
         ['deleted', undefined],
