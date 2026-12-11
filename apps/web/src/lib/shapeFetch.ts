@@ -1,7 +1,10 @@
 import { uuidv7 } from 'uuidv7';
 import {
+  checkCompatibility,
+  commentReadsSupported,
   compatibleShapeFetch,
   waitForCommentReactions,
+  waitForCommentReads,
   waitForCustomProjectIcons,
   waitForGithubLinks,
   waitForGithubReleases,
@@ -90,4 +93,17 @@ export const linkPreviewsShapeFetch: typeof fetch = async (input, init) => {
 export const remindersShapeFetch: typeof fetch = async (input, init) => {
   await waitForReminders(signalOf(input, init));
   return shapeFetch(input, init);
+};
+
+/** The user's own comment read state (THR-240), held back until the server says it keeps it. */
+export const commentReadsShapeFetch: typeof fetch = async (input, init) => {
+  for (;;) {
+    await waitForCommentReads(signalOf(input, init));
+    const response = await shapeFetch(input, init);
+    if (response.status !== 404) return response;
+    // A cached capability can outlive a downgrade. Keep Electric alive through the gap.
+    await checkCompatibility(true);
+    if (commentReadsSupported()) return response;
+    await response.body?.cancel();
+  }
 };

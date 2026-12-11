@@ -23,8 +23,8 @@ import {
   useCommentReply,
   useHasCommentDraft,
 } from '@/lib/commentDrafts';
+import { useMarkCommentsRead } from '@/lib/commentReads';
 import { addComment } from '@/lib/comments';
-import { commentsSeenKey, useMarkCommentsSeen } from '@/lib/commentsSeen';
 import { useCommentReactionsSupport, useCommentRepliesSupport } from '@/lib/compatibility';
 import { haptics } from '@/lib/haptics';
 import { getServerUrl } from '@/lib/serverUrl';
@@ -384,8 +384,8 @@ export function TaskTimeline({
     [task.id, setComposingFor],
   );
   // Comments on screen are read: the task's card stops marking them new.
-  useMarkCommentsSeen(
-    commentsSeenKey(signedInUserId),
+  useMarkCommentsRead(
+    signedInUserId,
     task.id,
     comments.map((item) => item.comment),
     active && tab === 'comments' && shown === 'comments',

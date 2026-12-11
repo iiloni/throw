@@ -24,7 +24,9 @@ import {
   activityEntrySchema,
   type Comment,
   type CommentReaction,
+  type CommentRead,
   commentReactionSchema,
+  commentReadSchema,
   commentSchema,
   createStatusSchema,
   createWorkspaceSchema,
@@ -83,6 +85,7 @@ import { reportRefusedChanges } from './refusedChanges';
 import { getServerUrl } from './serverUrl';
 import {
   commentReactionsShapeFetch,
+  commentReadsShapeFetch,
   githubLinksShapeFetch,
   githubReleasesShapeFetch,
   linkPreviewsShapeFetch,
@@ -524,6 +527,23 @@ export const remindersCollection = createCollection(
   ),
 );
 
+/**
+ * How far the signed-in user has read each task's comments, on any of their devices (THR-240),
+ * keyed by task: the shape holds only their rows. Only from a server that keeps them.
+ */
+export const commentReadsCollection = createCollection(
+  persisted(
+    electricCollectionOptions({
+      ...syncedLater,
+      id: 'comment-reads',
+      schema: commentReadSchema,
+      getKey: (read) => read.taskId,
+      shapeOptions: { ...shapeOptions('comment-reads'), fetchClient: commentReadsShapeFetch },
+    }),
+    1,
+  ),
+);
+
 const backgroundCollections = [
   projectIconsCollection,
   taskGithubLinksCollection,
@@ -534,6 +554,7 @@ const backgroundCollections = [
   commentReactionsCollection,
   linkPreviewsCollection,
   remindersCollection,
+  commentReadsCollection,
 ];
 
 /** Starts the collections a board's first paint does not need, and lets Electric catch up. */
@@ -556,6 +577,7 @@ const writableCollections = {
   taskTags: taskTagsCollection,
   taskRelations: taskRelationsCollection,
   reminders: remindersCollection,
+  commentReads: commentReadsCollection,
 };
 
 type WritableCollection = (typeof writableCollections)[keyof typeof writableCollections];
@@ -587,7 +609,7 @@ async function pushWrites({
         waits.push({ collections: [taskTagsCollection], txid: response.secondaryTagsTxid });
     }
   } catch (error) {
-    const classified = classifyWriteError(error);
+    const classified = classifyWriteError(error, transaction.metadata.quiet === true);
     if (classified instanceof NonRetriableError) settlePendingWrite(transaction.id);
     throw classified;
   }
@@ -907,6 +929,22 @@ function send(
           remindersCollection,
         );
   }
+  if (mutation.collection.id === commentReadsCollection.id) {
+    // Every task a write marks goes in one request, sent with the first; rows are never deleted.
+    const reads = mutations.filter(
+      (other) => other.collection.id === commentReadsCollection.id && other.type !== 'delete',
+    );
+    if (reads[0] !== mutation) return null;
+    return sending(
+      api.markCommentReads({
+        reads: reads.map((read) => ({
+          taskId: String(read.key),
+          readAt: (read.modified as CommentRead).readAt,
+        })),
+      }),
+      commentReadsCollection,
+    );
+  }
   throw new NonRetriableError(`Writes to ${mutation.collection.id} are not supported`);
 }
 
@@ -915,11 +953,11 @@ function send(
  * the user may sign in again) and one that will never succeed. Retried errors get fixed
  * messages: the outbox gives up on any whose message mentions some 4xx status codes.
  */
-function classifyWriteError(error: unknown): Error {
+function classifyWriteError(error: unknown, quiet: boolean): Error {
   // A protocol mismatch must never become a permanent rejection that discards local edits.
   if (error instanceof CompatibilityError) return new Error(error.message);
-  if (error instanceof NonRetriableError) return reject(error.message);
-  if (error instanceof z.ZodError) return reject('Invalid change');
+  if (error instanceof NonRetriableError) return reject(error.message, quiet);
+  if (error instanceof z.ZodError) return reject('Invalid change', quiet);
   if (error instanceof ApiError) {
     if (error.status === 401) {
       // A replaced token says nothing about the current session; the retry sends the new one.
@@ -931,16 +969,16 @@ function classifyWriteError(error: unknown): Error {
       return new Error('Server unavailable');
     }
     // A 404 is an edit to something deleted on another device before it arrived.
-    if (error.status === 404) return reject('It was deleted on another device.');
-    return reject(writeRefusalMessage(error.message) ?? 'The server turned it down.');
+    if (error.status === 404) return reject('It was deleted on another device.', quiet);
+    return reject(writeRefusalMessage(error.message) ?? 'The server turned it down.', quiet);
   }
   // `fetch` rejects when the server cannot be reached.
   updateSyncStatus({ offline: true });
   return new Error('Server unreachable');
 }
 
-function reject(reason: string) {
-  reportUnsaved(reason);
+function reject(reason: string, quiet: boolean) {
+  if (!quiet) reportUnsaved(reason);
   return new NonRetriableError(reason);
 }
 
@@ -988,15 +1026,20 @@ for (const queued of await executor.peekOutbox()) {
  * the server. The returned transaction's `isPersisted.promise` settles once the server has
  * them, which offline can be much later.
  */
-export function write(mutate: () => void): Transaction {
+export function write(
+  mutate: () => void,
+  /** For a write the user did not ask for, such as a read mark: failures stay silent. */
+  { quiet = false } = {},
+): Transaction {
   if (user && localStorage.getItem(removedKey(user.id)) === 'true') {
     const reason = 'This account is signing out. Changes cannot be saved.';
-    reportUnsaved(reason);
+    if (!quiet) reportUnsaved(reason);
     throw new Error(reason);
   }
   const offline = executor.createOfflineTransaction({
     mutationFnName: 'push',
     autoCommit: false,
+    metadata: { quiet },
     // Ordered within a millisecond, unlike the outbox's own times (see `orderQueuedWrites`).
     idempotencyKey: uuidv7(),
   });
@@ -1009,7 +1052,7 @@ export function write(mutate: () => void): Transaction {
       settlePendingWrite(transaction.id);
       // `pushWrites` reports the changes the server refused. Anything else failed on the
       // device: in a tab without the outbox, a write that could not be sent straight away.
-      if (!(error instanceof NonRetriableError)) {
+      if (!(error instanceof NonRetriableError) && !quiet) {
         reportUnsaved(
           getSyncStatus().sharedTab
             ? 'Throw is open in another tab, and only that tab can save changes offline.'
@@ -1246,6 +1289,27 @@ export function useReminders(): ReadonlyMap<string, Reminder> {
   const rows = useSteadyRows(data);
   return useMemo(
     () => (rows.length === 0 ? noReminders : new Map(rows.map((row) => [row.taskId, row]))),
+    [rows],
+  );
+}
+
+const emptyCommentReads: CommentRead[] = [];
+const noCommentReads: ReadonlyMap<string, number> = new Map();
+
+/**
+ * How far the signed-in user has read each task's comments on any device (THR-240), as epoch
+ * milliseconds by task. Empty from a server without them, and steady as `useReminders` is.
+ */
+export function useCommentReads(): ReadonlyMap<string, number> {
+  const { data = emptyCommentReads } = useLiveQuery((q) =>
+    q.from({ read: commentReadsCollection }),
+  );
+  const rows = useSteadyRows(data);
+  return useMemo(
+    () =>
+      rows.length === 0
+        ? noCommentReads
+        : new Map(rows.map((row) => [row.taskId, Date.parse(row.readAt)])),
     [rows],
   );
 }

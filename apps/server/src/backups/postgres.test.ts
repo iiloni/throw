@@ -113,3 +113,11 @@ it('retains personal schedules and their delivery credentials across restore', (
   expect(SHAPES.reminders!.where).toBe('user_id = $1');
   expect(SHAPES.reminders!.columns).not.toContain('fire_at');
 });
+
+it('backs up comment read state and syncs each reader only their own', () => {
+  const shape = SHAPES['comment-reads']!;
+  expect(shape.table).toBe('task_comment_reads');
+  expect(CREDENTIAL_TABLES).not.toContain(shape.table);
+  expect(shape.where).toBe('user_id = $1');
+  expect(shape.columns).toEqual(['user_id', 'task_id', 'workspace_id', 'read_at']);
+});

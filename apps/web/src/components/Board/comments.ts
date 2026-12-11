@@ -30,11 +30,15 @@ export function isUnreadComment(comment: CountedComment, userId: string | null, 
   return Date.parse(comment.createdAt) > readUpTo;
 }
 
-/** Each commented task's count; without a `seen` record yet, nothing is unread. */
+/**
+ * Each commented task's count; without a `seen` record yet, nothing is unread. `reads` are the
+ * read times synced from the user's devices (THR-240), which count as well.
+ */
 export function commentCountsByTask(
   comments: Iterable<CountedComment>,
   userId: string | null,
   seen: CommentsSeen | null,
+  reads?: ReadonlyMap<string, number>,
 ) {
   const counts = new Map<string, TaskCommentCount>();
   for (const comment of comments) {
@@ -44,7 +48,8 @@ export function commentCountsByTask(
       counts.set(comment.taskId, count);
     }
     count.total += 1;
-    if (seen && isUnreadComment(comment, userId, seenAt(seen, comment.taskId))) count.unread += 1;
+    if (seen && isUnreadComment(comment, userId, seenAt(seen, comment.taskId, reads)))
+      count.unread += 1;
   }
   return counts;
 }

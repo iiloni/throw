@@ -14,6 +14,7 @@ import type {
   CreateWebhook,
   CreateWorkspace,
   GithubStatusRules,
+  MarkCommentReads,
   OauthApproval,
   PushSubscriptionInput,
   RefreshLinkPreview,
@@ -78,6 +79,7 @@ import { getAuthToken } from './auth';
 import {
   compatibleFetch,
   ensureCommentReactionsSupport,
+  ensureCommentReadsSupport,
   ensureCommentRepliesSupport,
   ensureCustomProjectIconsSupport,
   ensureGithubReleasesSupport,
@@ -543,6 +545,20 @@ export const api = {
       body,
       ensureCommentReactionsSupport,
     ),
+  /** Tasks' comments read up to a time; each task keeps the later of its own and the sent one. */
+  async markCommentReads(body: MarkCommentReads) {
+    await ensureCommentReadsSupport();
+    try {
+      return await request<TxidResponse>('/comment-reads', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+    } catch (error) {
+      // An unreachable task is skipped. A missing route can mean the server was downgraded.
+      if (error instanceof ApiError && error.status === 404) await ensureCommentReadsSupport(true);
+      throw error;
+    }
+  },
   /** A reminder is saved whole, so replaying an insert or an update is the same request. */
   saveReminder: (taskId: string, body: SaveReminder) =>
     writeWithCapability<TxidResponse>(`/reminders/${taskId}`, 'PUT', body, ensureRemindersSupport),

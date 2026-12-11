@@ -512,9 +512,10 @@ A card with comments shows a quiet count beside its identifier: a speech bubble 
 at the identifier's weight, left out while there are none (THR-197). Comments from someone
 else, or from an agent through one of the person's tokens, written since the task's comments
 were last on screen fill the bubble and count in jade, at the same width, and the count says
-how many are new (“3 comments, 1 new”). What has been read is kept per account on the device,
-with no server record; a device starts its record when it first shows a board, so earlier
-comments do not all read as new. The parent pill is what gives way on a crowded footer.
+how many are new (“3 comments, 1 new”). What has been read is kept per account and synced to
+all of the account's devices (THR-240), so reading a task's comments on one quiets its card on
+the others. Each device also starts its own record when it first shows a board, so comments
+from before then do not all read as new there. The parent pill is what gives way on a crowded footer.
 
 Subtask progress is an expandable underlay, like link and media previews on a Catch card.
 Folded, it shows one pip per subtask and a count. Unfolded, it lists the subtasks:
