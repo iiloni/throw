@@ -609,7 +609,7 @@ async function pushWrites({
         waits.push({ collections: [taskTagsCollection], txid: response.secondaryTagsTxid });
     }
   } catch (error) {
-    const classified = classifyWriteError(error);
+    const classified = classifyWriteError(error, transaction.metadata.quiet === true);
     if (classified instanceof NonRetriableError) settlePendingWrite(transaction.id);
     throw classified;
   }
@@ -953,11 +953,11 @@ function send(
  * the user may sign in again) and one that will never succeed. Retried errors get fixed
  * messages: the outbox gives up on any whose message mentions some 4xx status codes.
  */
-function classifyWriteError(error: unknown): Error {
+function classifyWriteError(error: unknown, quiet: boolean): Error {
   // A protocol mismatch must never become a permanent rejection that discards local edits.
   if (error instanceof CompatibilityError) return new Error(error.message);
-  if (error instanceof NonRetriableError) return reject(error.message);
-  if (error instanceof z.ZodError) return reject('Invalid change');
+  if (error instanceof NonRetriableError) return reject(error.message, quiet);
+  if (error instanceof z.ZodError) return reject('Invalid change', quiet);
   if (error instanceof ApiError) {
     if (error.status === 401) {
       // A replaced token says nothing about the current session; the retry sends the new one.
@@ -969,16 +969,16 @@ function classifyWriteError(error: unknown): Error {
       return new Error('Server unavailable');
     }
     // A 404 is an edit to something deleted on another device before it arrived.
-    if (error.status === 404) return reject('It was deleted on another device.');
-    return reject(writeRefusalMessage(error.message) ?? 'The server turned it down.');
+    if (error.status === 404) return reject('It was deleted on another device.', quiet);
+    return reject(writeRefusalMessage(error.message) ?? 'The server turned it down.', quiet);
   }
   // `fetch` rejects when the server cannot be reached.
   updateSyncStatus({ offline: true });
   return new Error('Server unreachable');
 }
 
-function reject(reason: string) {
-  reportUnsaved(reason);
+function reject(reason: string, quiet: boolean) {
+  if (!quiet) reportUnsaved(reason);
   return new NonRetriableError(reason);
 }
 
@@ -1039,6 +1039,7 @@ export function write(
   const offline = executor.createOfflineTransaction({
     mutationFnName: 'push',
     autoCommit: false,
+    metadata: { quiet },
     // Ordered within a millisecond, unlike the outbox's own times (see `orderQueuedWrites`).
     idempotencyKey: uuidv7(),
   });

@@ -184,6 +184,12 @@ test('a new device lights up nothing old, and an upgraded one shares what it rea
   const upgraded = await device({ since: 0, tasks: { [f.taskId]: Date.now() } });
   // A brand-new device, which starts its record from now.
   const fresh = await device(null);
+  const syncedKey = `throw-comments-seen-synced:${new URL(page.url()).origin}:${f.userId}`;
+  const upload = Promise.withResolvers<void>();
+  await upgraded.page.route('**/api/comment-reads', async (route) => {
+    await upload.promise;
+    await route.continue();
+  });
   try {
     await old.page.goto(boardUrl);
     await expect(markOn(old.page)).toHaveAccessibleName('2 comments, 1 new', {
@@ -196,12 +202,19 @@ test('a new device lights up nothing old, and an upgraded one shares what it rea
     await expect(markOn(fresh.page)).toHaveAttribute('data-comment-mark', 'read');
 
     // Opening a board on the upgraded device shares its earlier read with the others.
+    const requested = upgraded.page.waitForRequest('**/api/comment-reads');
     await upgraded.page.goto(boardUrl);
     await expect(markOn(upgraded.page)).toHaveAccessibleName('2 comments', {
       timeout: APP_LOAD_TIMEOUT,
     });
+    await requested;
+    const shared = () => upgraded.page.evaluate((key) => localStorage.getItem(key), syncedKey);
+    expect(await shared()).toBeNull();
+    upload.resolve();
     await expect(markOn(old.page)).toHaveAccessibleName('2 comments');
+    await expect.poll(shared).toBe('true');
   } finally {
+    upload.resolve();
     for (const { context } of [old, upgraded, fresh]) await context.close();
   }
 });

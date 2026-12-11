@@ -19,6 +19,7 @@ import {
 import { commentReadsSupported, useCommentReadsSupport } from './compatibility';
 import { getServerUrl } from './serverUrl';
 import { readPreference, writePreference } from './storage';
+import { useSyncStatus } from './syncStatus';
 
 /**
  * Comment read state across the user's devices (THR-240). Each device still keeps its own
@@ -47,36 +48,41 @@ function unsentReads(wanted: Iterable<[string, number]>) {
   return rows;
 }
 
-/** Writes tasks' read times through the outbox, in one request; false when it could not. */
+/** Writes tasks' read times through the outbox, in one request. */
 function writeReads(rows: ReturnType<typeof unsentReads>) {
-  if (rows.length === 0 || !signedInUserId) return true;
+  if (rows.length === 0 || !signedInUserId) return;
   const userId = signedInUserId;
-  try {
-    write(
-      () => {
-        for (const { taskId, workspaceId, readAt, exists } of rows) {
-          if (exists) {
-            commentReadsCollection.update(taskId, (draft) => {
-              draft.readAt = readAt;
-            });
-          } else {
-            commentReadsCollection.insert({ taskId, workspaceId, userId, readAt });
-          }
+  return write(
+    () => {
+      for (const { taskId, workspaceId, readAt, exists } of rows) {
+        if (exists) {
+          commentReadsCollection.update(taskId, (draft) => {
+            draft.readAt = readAt;
+          });
+        } else {
+          commentReadsCollection.insert({ taskId, workspaceId, userId, readAt });
         }
-      },
-      { quiet: true },
-    );
-    return true;
-  } catch {
-    // Signing out, or the row arrived between the check and the write: the next read retries.
-    return false;
-  }
+      }
+    },
+    { quiet: true },
+  ).isPersisted.promise;
 }
+
+const pendingReads = new Set<Promise<unknown>>();
 
 /** Records a task's comments as read up to `at` (a comment's server time) on every device. */
 export function markCommentsRead(taskId: string, at: number) {
   if (!commentReadsSupported()) return;
-  writeReads(unsentReads([[taskId, at]]));
+  try {
+    const pending = writeReads(unsentReads([[taskId, at]]));
+    if (pending) {
+      pendingReads.add(pending);
+      const settled = () => pendingReads.delete(pending);
+      void pending.then(settled, settled);
+    }
+  } catch {
+    // A read mark is passive and the device already has its own record.
+  }
 }
 
 /**
@@ -93,9 +99,11 @@ export function useMarkCommentsRead(
   useMarkCommentsSeen(commentsSeenKey(userId), taskId, list, shown);
   const newest = shown ? newestCommentAt(list) : Number.NEGATIVE_INFINITY;
   const supported = useCommentReadsSupport();
+  const { offline, sharedTab, signedOut } = useSyncStatus();
+  const canWrite = !signedOut && (!offline || !sharedTab);
   useEffect(() => {
-    if (supported && Number.isFinite(newest)) markCommentsRead(taskId, newest);
-  }, [supported, taskId, newest]);
+    if (supported && canWrite && Number.isFinite(newest)) markCommentsRead(taskId, newest);
+  }, [supported, canWrite, taskId, newest]);
 }
 
 const syncedKey = (userId: string) => `throw-comments-seen-synced:${getServerUrl()}:${userId}`;
@@ -107,19 +115,22 @@ const sharing = new Set<string>();
  * it writes only what moves a task forward.
  */
 export async function shareCommentsSeen(userId: string) {
+  if (userId !== signedInUserId || !commentReadsSupported()) return;
   const key = commentsSeenKey(userId);
   const done = syncedKey(userId);
   if (!key || sharing.has(done) || readPreference(done, z.boolean(), false)) return;
   sharing.add(done);
   try {
-    await Promise.all([
-      tasksCollection.toArrayWhenReady(),
-      commentReadsCollection.toArrayWhenReady(),
-    ]);
+    await Promise.all([tasksCollection.preload(), commentReadsCollection.preload()]);
+    // A read shown optimistically may still fail. Let it settle before counting it as shared.
+    while (pendingReads.size > 0) await Promise.allSettled(pendingReads);
+    if (!commentReadsSupported()) return;
     const seen: CommentsSeen | null = readCommentsSeen(key);
     const rows = seen ? unsentReads(Object.entries(seen.tasks)) : [];
-    if (!commentReadsSupported() || !writeReads(rows.slice(0, MAX_COMMENT_READS))) return;
+    await writeReads(rows.slice(0, MAX_COMMENT_READS));
     writePreference(done, true);
+  } catch {
+    // A failed write leaves the record available for the next attempt.
   } finally {
     sharing.delete(done);
   }
@@ -133,8 +144,9 @@ export function useCommentReadState(userId: string | null) {
   const seen = useCommentsSeen(commentsSeenKey(userId));
   const reads = useCommentReads();
   const supported = useCommentReadsSupport();
+  const { offline, signedOut } = useSyncStatus();
   useEffect(() => {
-    if (supported && userId && seen) void shareCommentsSeen(userId);
-  }, [supported, userId, seen]);
-  return { seen, reads };
+    if (supported && userId && seen && !offline && !signedOut) void shareCommentsSeen(userId);
+  }, [supported, userId, seen, offline, signedOut]);
+  return { seen, reads: supported ? reads : undefined };
 }

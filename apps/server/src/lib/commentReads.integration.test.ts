@@ -154,6 +154,27 @@ describe.skipIf(!base)('comment read state against Postgres', () => {
     expect(clamped).toBeLessThanOrEqual(Date.now() + 5_000);
   });
 
+  it('uses the latest read time for UUIDs written in either case', async () => {
+    const id = await task();
+    await mark([
+      { taskId: id, readAt: '2026-01-01T00:00:00.000Z' },
+      { taskId: id.toUpperCase(), readAt: '2026-01-02T00:00:00.000Z' },
+    ]);
+    expect(await readAt(id)).toBe('2026-01-02T00:00:00.000Z');
+  });
+
+  it('chooses the latest timestamp within a millisecond', async () => {
+    const id = await task();
+    const latest = '2026-01-02T00:00:00.000002Z';
+    await mark([
+      { taskId: id, readAt: '2026-01-02T00:00:00.000001Z' },
+      { taskId: id, readAt: latest },
+    ]);
+    const [row] = await sql`SELECT read_at = ${latest}::timestamptz AS latest
+      FROM task_comment_reads WHERE user_id = ${owner.id} AND task_id = ${id}`;
+    expect(row?.latest).toBe(true);
+  });
+
   it('keeps each member’s reads apart and skips tasks the reader cannot reach', async () => {
     const id = await task();
     // Not a member yet: nothing is stored, and the write is not refused either.

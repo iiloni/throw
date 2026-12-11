@@ -39,8 +39,9 @@ device means:
 - later reads on any device reach all of them.
 
 So that reads made before the upgrade reach the other devices, each device sends the task
-reads its record holds (at most 2000, the record's own limit) once per server and account, when
-it first shows a board against a server with the capability.
+reads its record holds (at most 2000, the record's own limit) once per server and account, from
+a board connected to a server with the capability. It records completion after the batch is
+acknowledged, so a failed or interrupted upload can be retried.
 
 ## Consequences
 

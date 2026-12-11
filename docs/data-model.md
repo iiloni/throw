@@ -637,7 +637,8 @@ signed-in user's rows (`user_id = $1`).
   (`lib/commentsSeen.ts`), whose `since` counts every older comment as read there. A card's
   comments are new after the later of that record and the synced row, so a new device or an
   upgraded one lights up nothing it did not before. The first time a device reaches a server
-  with read state it sends the task reads its record holds, once.
+  with read state it sends the task reads its record holds and records completion when the
+  server acknowledges them.
 - Servers without it (ADR 0003) say so through the `commentReads` capability; the app then
   holds the shape back, writes nothing and reads only the device's record.
 

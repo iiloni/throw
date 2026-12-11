@@ -3,7 +3,11 @@ import type { CommentRead, Task } from '@throw/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // As in `taskRelations.test.ts`: real collections in memory, and writes that are never sent.
-const fake = vi.hoisted(() => ({ written: [] as Transaction[], supported: true }));
+const fake = vi.hoisted(() => ({
+  written: [] as Transaction[],
+  supported: true,
+  persist: async () => {},
+}));
 vi.mock('./collections', async () => {
   const { createCollection, createTransaction, localOnlyCollectionOptions } = await import(
     '@tanstack/react-db'
@@ -21,9 +25,10 @@ vi.mock('./collections', async () => {
     ),
     useCommentReads: () => new Map(),
     write(mutate: () => void) {
-      const transaction = createTransaction({ autoCommit: false, mutationFn: async () => {} });
+      const transaction = createTransaction({ autoCommit: false, mutationFn: fake.persist });
       transaction.mutate(mutate);
       fake.written.push(transaction);
+      void transaction.commit().catch(() => {});
       return transaction;
     },
   };
@@ -52,11 +57,15 @@ function mutations() {
 beforeEach(() => {
   fake.written.length = 0;
   fake.supported = true;
+  fake.persist = async () => {};
   localStorage.clear();
 });
 afterEach(() => {
   // Undo the optimistic rows, so each test starts with none.
-  for (const transaction of fake.written) transaction.rollback();
+  for (const transaction of fake.written)
+    if (transaction.state === 'pending' || transaction.state === 'persisting')
+      transaction.rollback();
+  if (commentReadsCollection.has(B)) commentReadsCollection.delete(B);
 });
 
 describe('comment reads across devices', () => {
@@ -92,8 +101,12 @@ describe('comment reads across devices', () => {
       JSON.stringify({ since: at(1), tasks: { [A]: at(4), [B]: at(2), [GONE]: at(3) } }),
     );
     // B was already read further on another device.
-    markCommentsRead(B, at(3));
-    fake.written.length = 0;
+    commentReadsCollection.insert({
+      taskId: B,
+      workspaceId: WORKSPACE,
+      userId: 'me',
+      readAt: new Date(at(3)).toISOString(),
+    });
     await shareCommentsSeen('me');
     expect(fake.written).toHaveLength(1);
     expect(mutations().map((mutation) => [mutation.key, mutation.modified.readAt])).toEqual([
@@ -114,5 +127,19 @@ describe('comment reads across devices', () => {
     fake.supported = true;
     await shareCommentsSeen('me');
     expect(fake.written).toHaveLength(1);
+  });
+
+  it('retries sharing if the outbox could not save the batch', async () => {
+    localStorage.setItem(
+      commentsSeenKey('me')!,
+      JSON.stringify({ since: at(1), tasks: { [A]: at(4) } }),
+    );
+    fake.persist = async () => {
+      throw new Error('Server unreachable');
+    };
+    await shareCommentsSeen('me');
+    fake.persist = async () => {};
+    await shareCommentsSeen('me');
+    expect(fake.written).toHaveLength(2);
   });
 });

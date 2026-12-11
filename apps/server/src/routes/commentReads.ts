@@ -21,10 +21,13 @@ export const commentReadRoutes = new Hono<AppEnv>()
   .use(requireUser)
   .post('/', zValidator('json', markCommentReadsSchema), async (c) => {
     const userId = c.get('user')!.id;
-    const latest = new Map<string, string>();
+    const timesByTask = new Map<string, string[]>();
     for (const { taskId, readAt } of c.req.valid('json').reads) {
-      const known = latest.get(taskId);
-      if (!known || Date.parse(readAt) > Date.parse(known)) latest.set(taskId, readAt);
+      // PostgreSQL returns UUIDs in lowercase, regardless of the request's spelling.
+      const key = taskId.toLowerCase();
+      const times = timesByTask.get(key);
+      if (times) times.push(readAt);
+      else timesByTask.set(key, [readAt]);
     }
     const txid = await db.transaction(async (tx) => {
       const reachable = await tx
@@ -37,7 +40,7 @@ export const commentReadRoutes = new Hono<AppEnv>()
             eq(workspaceMembers.userId, userId),
           ),
         )
-        .where(inArray(tasks.id, [...latest.keys()]))
+        .where(inArray(tasks.id, [...timesByTask.keys()]))
         // Held until the insert, so a purge or a departure cannot break its foreign keys.
         .orderBy(tasks.id)
         .for('key share');
@@ -49,7 +52,11 @@ export const commentReadRoutes = new Hono<AppEnv>()
             userId,
             taskId: task.id,
             workspaceId: task.workspaceId,
-            readAt: sql`LEAST(${latest.get(task.id)!}::timestamptz, now())`,
+            // Compare at PostgreSQL's timestamp precision, including fractional seconds.
+            readAt: sql`LEAST(GREATEST(${sql.join(
+              timesByTask.get(task.id)!.map((time) => sql`${time}::timestamptz`),
+              sql`, `,
+            )}), now())`,
           })),
         )
         .onConflictDoUpdate({
