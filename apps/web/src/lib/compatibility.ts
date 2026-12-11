@@ -79,6 +79,7 @@ const agentAccess = serverCapability('agent-access');
 const multiAgentTokens = serverCapability('multi-agent-tokens');
 const linkPreviews = serverCapability('link-previews');
 const reminders = serverCapability('reminders');
+const commentReads = serverCapability('comment-reads');
 
 // A capability saved by one tab also updates the other tabs' live values.
 window.addEventListener('storage', ({ key }) => {
@@ -92,6 +93,7 @@ window.addEventListener('storage', ({ key }) => {
   multiAgentTokens.readStorage(key);
   linkPreviews.readStorage(key);
   reminders.readStorage(key);
+  commentReads.readStorage(key);
 });
 
 export const useTaskSizeSupport = taskSize.useSupport;
@@ -133,6 +135,14 @@ export const ensureRemindersSupport = reminders.ensureSupport;
 export const waitForReminders = reminders.waitForSupport;
 /** Whether the server last said it keeps reminders, for code outside React. */
 export const remindersSupported = reminders.isSupported;
+/**
+ * Comment read state kept per account (THR-240): an older server has neither the shape nor the
+ * route, so each device keeps reading only its own record (`lib/commentsSeen.ts`).
+ */
+export const useCommentReadsSupport = commentReads.useSupport;
+export const ensureCommentReadsSupport = commentReads.ensureSupport;
+export const waitForCommentReads = commentReads.waitForSupport;
+export const commentReadsSupported = commentReads.isSupported;
 
 let checkedUntil = 0;
 let checking: Promise<void> | null = null;
@@ -158,6 +168,7 @@ export function checkCompatibility(force = false): Promise<void> {
       multiAgentTokens.remember(server, false);
       linkPreviews.remember(server, false);
       reminders.remember(server, false);
+      commentReads.remember(server, false);
       githubLinksServer.set(null);
       githubReleasesServer.set(null);
       updateSyncStatus({ incompatibility: 'server-too-old' });
@@ -176,6 +187,7 @@ export function checkCompatibility(force = false): Promise<void> {
       multiAgentTokens.remember(server, range.data.multiAgentTokens);
       linkPreviews.remember(server, range.data.linkPreviews);
       reminders.remember(server, range.data.reminders);
+      commentReads.remember(server, range.data.commentReads);
       githubLinksServer.set(range.data.githubTaskLinks ? server : null);
       githubReleasesServer.set(range.data.githubReleases ? server : null);
       updateSyncStatus({

@@ -25,7 +25,7 @@ import {
   useTaskRelations,
   useTasks,
 } from '@/lib/collections';
-import { commentsSeenKey, useCommentsSeen } from '@/lib/commentsSeen';
+import { useCommentReadState } from '@/lib/commentReads';
 import { pullRequestsByTask, useShownGithubLinks } from '@/lib/githubLinks';
 import { boardReleases } from '@/lib/githubReleases';
 import { useLaunchScreenReady } from '@/lib/launchScreen';
@@ -73,10 +73,10 @@ export function ProjectBoard({
   const pulls = useMemo(() => pullRequestsByTask(shownGithub), [shownGithub]);
   const reminders = useReminders();
   const comments = useComments();
-  const commentsSeen = useCommentsSeen(commentsSeenKey(signedInUserId));
+  const commentsRead = useCommentReadState(signedInUserId);
   const commentCounts = useMemo(
-    () => commentCountsByTask(comments, signedInUserId, commentsSeen),
-    [comments, commentsSeen],
+    () => commentCountsByTask(comments, signedInUserId, commentsRead.seen, commentsRead.reads),
+    [comments, commentsRead.seen, commentsRead.reads],
   );
   const { releases } = useGithubReleases();
   const { bindings } = useTaskGithubReleases();

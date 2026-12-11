@@ -1174,6 +1174,31 @@ export const reminders = pgTable(
   ],
 );
 
+/**
+ * How far each person has read each task's comments, across their devices (THR-240). Private
+ * to the reader, as reminders are: leaving the workspace or purging the task removes it.
+ */
+export const taskCommentReads = pgTable(
+  'task_comment_reads',
+  {
+    userId: text().notNull(),
+    taskId: uuid()
+      .notNull()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
+    workspaceId: uuid().notNull(),
+    readAt: timestamp({ withTimezone: true }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.taskId] }),
+    foreignKey({
+      columns: [table.workspaceId, table.userId],
+      foreignColumns: [workspaceMembers.workspaceId, workspaceMembers.userId],
+    }).onDelete('cascade'),
+    index().on(table.taskId),
+    index().on(table.workspaceId, table.userId),
+  ],
+);
+
 export const reminderSettings = pgTable('reminder_settings', {
   userId: text()
     .primaryKey()

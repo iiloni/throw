@@ -210,8 +210,13 @@ fetching; sharp is the image's one native dependency (see the Dockerfile's deplo
 Board cards show a pull request mark from `TaskPullRequestsContext` (`Board/githubLinks.ts`),
 previewed on hover with a mouse.
 Board cards count their comments from `TaskCommentsContext` (`Board/comments.ts`), filled in
-jade while some are unread. Read is device-local per account (`lib/commentsSeen.ts`): the
-timeline marks a task's comments read while its Comments tab shows them.
+jade while some are unread. The timeline marks a task's comments read while its Comments tab
+shows them (`useMarkCommentsRead` in `lib/commentReads.ts`), in the device's own record
+(`lib/commentsSeen.ts`, whose `since` is where that device began reading) and, behind the
+`commentReads` capability, in the synced per-user `comment-reads` shape (`task_comment_reads`,
+ADR 0022), written through the outbox to the monotonic `POST /api/comment-reads`. A task is read
+up to the later of the two (`seenAt`), and a device shares its earlier record once
+(`shareCommentsSeen`).
 The activity log syncs to devices and comments are built (`lib/comments.ts`), with a
 timeline query in `collections.ts` and the task's tabs in `TaskDetails/TaskTimeline.tsx`. The
 History tab's newest-first rail is `TaskDetails/TaskHistory.tsx`, worded by `history.ts`; comment
@@ -641,8 +646,8 @@ Catch's, so stacks of both run side by side on one machine.
 2. Clients never talk to Electric directly. `GET /api/shapes/*` is an auth proxy that pins
    each shape to rows in the signed-in user's workspaces and an explicit column list.
 3. Rows belong to a workspace, and a user reaches them through the
-   `workspace_members` filter (ADR 0004). Personal reminders additionally belong to one user
-   (ADR 0021). The first version has one member per workspace.
+   `workspace_members` filter (ADR 0004). Personal reminders and comment read state additionally
+   belong to one user (ADR 0021, ADR 0022). The first version has one member per workspace.
 4. Writes are optimistic and queued: `write()` applies them to the collection immediately and
    stores them in an outbox, which sends them to the REST API in order, retrying until the
    server has them. The API returns the Postgres `txid` so the optimistic state is dropped

@@ -14,6 +14,7 @@ import type {
   CreateWebhook,
   CreateWorkspace,
   GithubStatusRules,
+  MarkCommentReads,
   OauthApproval,
   PushSubscriptionInput,
   RefreshLinkPreview,
@@ -78,6 +79,7 @@ import { getAuthToken } from './auth';
 import {
   compatibleFetch,
   ensureCommentReactionsSupport,
+  ensureCommentReadsSupport,
   ensureCommentRepliesSupport,
   ensureCustomProjectIconsSupport,
   ensureGithubReleasesSupport,
@@ -543,6 +545,9 @@ export const api = {
       body,
       ensureCommentReactionsSupport,
     ),
+  /** Tasks' comments read up to a time; each task keeps the later of its own and the sent one. */
+  markCommentReads: (body: MarkCommentReads) =>
+    writeWithCapability<TxidResponse>('/comment-reads', 'POST', body, ensureCommentReadsSupport),
   /** A reminder is saved whole, so replaying an insert or an update is the same request. */
   saveReminder: (taskId: string, body: SaveReminder) =>
     writeWithCapability<TxidResponse>(`/reminders/${taskId}`, 'PUT', body, ensureRemindersSupport),

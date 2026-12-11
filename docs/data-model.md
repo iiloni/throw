@@ -612,6 +612,35 @@ One emoji one reactor put on a comment, added and removed by clients through the
 - Servers without reactions (ADR 0003) say so through the `commentReactions` capability; the
   app then hides them and holds the shape back.
 
+## Comment read
+
+How far each person has read each task's comments, across their devices (THR-240,
+[ADR 0022](decisions/0022-comment-read-state.md)): `task_comment_reads`, synced as
+`comment-reads`. The primary key is `(user_id, task_id)`. As with a reminder, the server copies
+the task's `workspace_id` and binds the row to that workspace membership, so leaving the
+workspace, deleting the account or purging the task deletes it, and the shape holds only the
+signed-in user's rows (`user_id = $1`).
+
+| Field | Who sets it | Notes |
+| --- | --- | --- |
+| `taskId` | Client | Fixed. |
+| `readAt` | Client, kept monotonic by the server | The newest comment time (the server's clock) the person has had on screen in the task's Comments tab. |
+| `userId`, `workspaceId` | Server | The reader, and the task's workspace. |
+
+- **Only forward.** `POST /api/comment-reads` takes a batch of `{ taskId, readAt }` (up to
+  2000) and keeps, per task, the later of the stored and sent times, so a replay, a late outbox
+  write or another device's older read never makes comments new again. A time ahead of the
+  server's clock is cut to it. A write that moves nothing answers `{ txid: null }`, and a task
+  out of reach (purged meanwhile, another workspace) is skipped rather than refused.
+- **Private and quiet.** No activity entry, change feed or webhook; MCP does not read it.
+- **The device still says where reading began.** Each device keeps its own record
+  (`lib/commentsSeen.ts`), whose `since` counts every older comment as read there. A card's
+  comments are new after the later of that record and the synced row, so a new device or an
+  upgraded one lights up nothing it did not before. The first time a device reaches a server
+  with read state it sends the task reads its record holds, once.
+- Servers without it (ADR 0003) say so through the `commentReads` capability; the app then
+  holds the shape back, writes nothing and reads only the device's record.
+
 ## Project icon
 
 An image uploaded as a project's icon (THR-189, ADR 0019): one row per project

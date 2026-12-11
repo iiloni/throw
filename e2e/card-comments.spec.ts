@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { expect, type Page, test } from '@playwright/test';
+import { type Browser, expect, type Page, test } from '@playwright/test';
 import { createMcpTokenResponseSchema } from '../packages/shared/src/mcpTokens';
 import { STARTER_STATUSES } from '../packages/shared/src/statuses';
 import { APP_LOAD_TIMEOUT, connectMcp, shapeRows, signUp } from './helpers';
@@ -64,7 +64,7 @@ async function fixture(page: Page) {
   });
   expect(tokenResponse.status()).toBe(201);
   const { token } = createMcpTokenResponseSchema.parse(await tokenResponse.json());
-  return { workspaceId, projectId, taskId, token };
+  return { workspaceId, projectId, taskId, token, userId: account.user.id };
 }
 
 test('a card counts its comments, marks an agent’s as new and clears once read', async ({
@@ -99,4 +99,109 @@ test('a card counts its comments, marks an agent’s as new and clears once read
   await expect(mark).toHaveAccessibleName('2 comments', { timeout: APP_LOAD_TIMEOUT });
   await expect(mark).toHaveAttribute('data-comment-mark', 'read');
   await agent.close();
+});
+
+/** The same account on another device: its login, without this device's own read record. */
+async function anotherDevice(page: Page, browser: Browser, keep = false) {
+  const storageState = await page.context().storageState();
+  if (!keep)
+    for (const origin of storageState.origins)
+      origin.localStorage = origin.localStorage.filter(
+        (item) => !item.name.startsWith('throw-comments-seen'),
+      );
+  return browser.newContext({ storageState, viewport: page.viewportSize()! });
+}
+
+async function agentComments(token: string, text: string) {
+  const agent = await connect(token);
+  const result = await agent.callTool({
+    name: 'add_comment',
+    arguments: { task: 'CMT-1', body: text },
+  });
+  expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
+  await agent.close();
+}
+
+test('reading a task’s comments on one device quiets its card on the account’s others', async ({
+  page,
+  browser,
+}) => {
+  const f = await fixture(page);
+  const boardUrl = `/w/${f.workspaceId}/p/${f.projectId}?view=board`;
+  const markOn = (on: Page) =>
+    on.getByRole('article', { name: 'CMT-1 Talk it through' }).locator('[data-comment-mark]');
+  await page.goto(boardUrl);
+  await expect(markOn(page)).toHaveAccessibleName('1 comment', { timeout: APP_LOAD_TIMEOUT });
+  // The second device starts its own record from before the agent's comment, so the person's
+  // older comment stays quiet there too.
+  const context = await anotherDevice(page, browser, true);
+  try {
+    const other = await context.newPage();
+    await other.goto(boardUrl);
+    await expect(markOn(other)).toHaveAccessibleName('1 comment', { timeout: APP_LOAD_TIMEOUT });
+
+    await agentComments(f.token, 'Picked this up.');
+    await expect(markOn(page)).toHaveAccessibleName('2 comments, 1 new');
+    await expect(markOn(other)).toHaveAccessibleName('2 comments, 1 new');
+
+    // Reading them on the other device syncs back here without a reload.
+    await markOn(other).click();
+    await expect(other.getByText('Picked this up.')).toBeVisible();
+    await expect(markOn(page)).toHaveAccessibleName('2 comments');
+    await expect(markOn(page)).toHaveAttribute('data-comment-mark', 'read');
+  } finally {
+    await context.close();
+  }
+});
+
+test('a new device lights up nothing old, and an upgraded one shares what it read', async ({
+  page,
+  browser,
+}) => {
+  const f = await fixture(page);
+  const boardUrl = `/w/${f.workspaceId}/p/${f.projectId}?view=board`;
+  const markOn = (on: Page) =>
+    on.getByRole('article', { name: 'CMT-1 Talk it through' }).locator('[data-comment-mark]');
+  await agentComments(f.token, 'Before either device.');
+  const key = `throw-comments-seen:${new URL(page.url()).origin}:${f.userId}`;
+  /** A device of the account whose own record, until it has one, is `record`. */
+  async function device(record: unknown) {
+    const context = await anotherDevice(page, browser);
+    const opened = await context.newPage();
+    await opened.addInitScript(
+      ([key, record]) => {
+        if (record !== null && !localStorage.getItem(key!))
+          localStorage.setItem(key!, JSON.stringify(record));
+      },
+      [key, record] as const,
+    );
+    return { context, page: opened };
+  }
+
+  // A device whose reading began long ago, before the agent's comment: it is new there.
+  const old = await device({ since: 0, tasks: {} });
+  // A device that read the task before its server kept read state: only its record knows.
+  const upgraded = await device({ since: 0, tasks: { [f.taskId]: Date.now() } });
+  // A brand-new device, which starts its record from now.
+  const fresh = await device(null);
+  try {
+    await old.page.goto(boardUrl);
+    await expect(markOn(old.page)).toHaveAccessibleName('2 comments, 1 new', {
+      timeout: APP_LOAD_TIMEOUT,
+    });
+    await fresh.page.goto(boardUrl);
+    await expect(markOn(fresh.page)).toHaveAccessibleName('2 comments', {
+      timeout: APP_LOAD_TIMEOUT,
+    });
+    await expect(markOn(fresh.page)).toHaveAttribute('data-comment-mark', 'read');
+
+    // Opening a board on the upgraded device shares its earlier read with the others.
+    await upgraded.page.goto(boardUrl);
+    await expect(markOn(upgraded.page)).toHaveAccessibleName('2 comments', {
+      timeout: APP_LOAD_TIMEOUT,
+    });
+    await expect(markOn(old.page)).toHaveAccessibleName('2 comments');
+  } finally {
+    for (const { context } of [old, upgraded, fresh]) await context.close();
+  }
 });

@@ -92,6 +92,24 @@ describe('comment counts', () => {
     expect(later.get('a')).toEqual({ total: 2, unread: 1 });
   });
 
+  it('clears a task read on another device, and keeps what this device already read', () => {
+    const comments = [comment('a', day('3')), comment('b', day('3')), comment('c', day('5'))];
+    // Another device read `a` up to its comment; this one read `c`; `b` is read nowhere.
+    const reads = new Map([
+      ['a', at('3')],
+      ['c', at('1')],
+    ]);
+    const local = withTaskSeen(seen, 'c', at('5'));
+    const counts = commentCountsByTask(comments, me, local, reads);
+    expect(counts.get('a')?.unread).toBe(0);
+    expect(counts.get('b')?.unread).toBe(1);
+    expect(counts.get('c')?.unread).toBe(0);
+    // Synced reads never light up what the device counted as read before it started.
+    expect(
+      commentCountsByTask([comment('d', day('1'))], me, seen, new Map([['d', 0]])).get('d')?.unread,
+    ).toBe(0);
+  });
+
   it('names the count and what is new', () => {
     expect(commentMarkLabel({ total: 1, unread: 0 })).toBe('1 comment');
     expect(commentMarkLabel({ total: 3, unread: 1 })).toBe('3 comments, 1 new');

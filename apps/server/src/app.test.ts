@@ -74,6 +74,7 @@ describe('protocol gate', () => {
       multiAgentTokens: true,
       linkPreviews: true,
       reminders: true,
+      commentReads: true,
     });
   });
 

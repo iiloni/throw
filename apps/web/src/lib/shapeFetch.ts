@@ -2,6 +2,7 @@ import { uuidv7 } from 'uuidv7';
 import {
   compatibleShapeFetch,
   waitForCommentReactions,
+  waitForCommentReads,
   waitForCustomProjectIcons,
   waitForGithubLinks,
   waitForGithubReleases,
@@ -89,5 +90,11 @@ export const linkPreviewsShapeFetch: typeof fetch = async (input, init) => {
 /** The user's own reminders (ADR 0021), held back until the server says it keeps them. */
 export const remindersShapeFetch: typeof fetch = async (input, init) => {
   await waitForReminders(signalOf(input, init));
+  return shapeFetch(input, init);
+};
+
+/** The user's own comment read state (THR-240), held back until the server says it keeps it. */
+export const commentReadsShapeFetch: typeof fetch = async (input, init) => {
+  await waitForCommentReads(signalOf(input, init));
   return shapeFetch(input, init);
 };
