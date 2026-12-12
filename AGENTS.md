@@ -19,7 +19,10 @@ their dock, pages and move target with `useDrawerSlot`, and management forms len
 through `ManagementSurface`. On a phone the title, or a pull down from
 the top of a board, opens the shell's project switcher as a drawer page
 (`AppShell/ProjectSwitcher.tsx`, `AppShell/SwitcherPull.tsx`); on a board its footer opens
-`BoardSettingsControls` as one of its own views. Page changes animate through the router's
+`BoardSettingsControls` as one of its own views. A swipe up from a project board's columns,
+begun where they already rest at their end, raises the backlog drawer through the drawer's
+`lift` (`Board/backlogPull.ts`, `Drawer/lift.ts`), following the finger as its dock does. Both
+pulls claim touches by the rules in `Board/boardPull.ts` (`useBoardPull`, `claims`). Page changes animate through the router's
 view transitions (`lib/pageTransition.ts`, ADR 0013): boards cross-fade, ordered pages
 slide, and content enters once per document with `useEntryMotion` (`lib/entryMotion.ts`),
 except that a board switched to settles its content in on every visit.
