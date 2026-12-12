@@ -11,7 +11,7 @@ import {
   Webhook,
   WebhookOff,
 } from 'lucide-react';
-import { motion, Reorder, useReducedMotion } from 'motion/react';
+import { type MotionStyle, motion, Reorder, useReducedMotion } from 'motion/react';
 import { DropdownMenu } from 'radix-ui';
 import {
   type HTMLAttributes,
@@ -72,7 +72,7 @@ import { WebUpdatePrompt } from '@/components/WebUpdatePrompt/WebUpdatePrompt';
 import { getSignedInUser, pagePath } from '@/lib/auth';
 import { useProjects, useWorkspaces } from '@/lib/collections';
 import { useDesktop, useMedia } from '@/lib/media';
-import { springs } from '@/lib/motion';
+import { useNavRail } from '@/lib/navRail';
 import { moveProject, projectsIn } from '@/lib/projects';
 import { useHeldOrder } from '@/lib/reorder';
 import { pageBounceY } from '@/lib/scrollBounce';
@@ -117,6 +117,8 @@ export function AppShell() {
   const desktop = useDesktop();
   const expanded = railChoice ?? wide;
   const reduced = useReducedMotion();
+  const railRef = useRef<HTMLElement>(null);
+  const rail = useNavRail(railRef, expanded, reduced ?? false);
   const [palette, setPalette] = useState<{ mode: PaletteMode; seed: string } | null>(null);
   const [pendingTask, setPendingTask] = useState<{
     projectId: string;
@@ -434,20 +436,31 @@ export function AppShell() {
         <div className="flex min-h-dvh">
           {desktop && (
             <motion.aside
+              ref={railRef}
               aria-label="Navigation rail"
               data-rail=""
               data-expanded={expanded}
-              initial={false}
-              animate={{ width: expanded ? 248 : 80 }}
-              transition={reduced ? { duration: 0 } : { ...springs.smooth, bounce: 0 }}
-              className="glass sticky top-0 flex h-dvh shrink-0 flex-col overflow-visible border-y-0 border-l-0 pt-[calc(var(--safe-top)+0.75rem)] pb-[calc(var(--safe-bottom)+0.75rem)] pl-[var(--safe-left)]"
+              style={
+                {
+                  width: rail.width,
+                  '--rail-open': rail.open,
+                  '--rail-slack': rail.slack,
+                } as MotionStyle
+              }
+              className="glass sticky top-0 flex h-dvh shrink-0 flex-col overflow-visible border-y-0! border-l-0! pt-[calc(var(--safe-top)+0.75rem)] pb-[calc(var(--safe-bottom)+0.75rem)] pl-[var(--safe-left)]"
             >
               {/*
-              Inset so the mark sits on the rail's icon column. The lockup measures this box
-              and falls back to the mark alone once the collapsed rail is too narrow for it.
+              Inset so the mark sits on the rail's icon column. The lockup is laid out for the
+              open rail and fades over the mark as the rail shuts, so neither changes its
+              artwork or size on the way: the mark stands where the lockup's own icon does.
             */}
-              <div className="mb-2 overflow-hidden pr-3 pl-[1.125rem]">
-                <BrandLockup orientation="horizontal" iconSize={32} />
+              <div className="relative mb-2 overflow-hidden pr-3 pl-[1.125rem]">
+                <div className="absolute top-0 left-[1.125rem]">
+                  <BrandLockup orientation="horizontal" iconSize={32} mark decorative={expanded} />
+                </div>
+                <div className="rail-span rail-label relative">
+                  <BrandLockup orientation="horizontal" iconSize={32} decorative={!expanded} />
+                </div>
               </div>
               <div className="overflow-hidden px-3">
                 <ShellMenu expanded={expanded} />
@@ -482,11 +495,11 @@ export function AppShell() {
                   >
                     <span className="relative flex items-center justify-center">
                       <Search className="size-5" aria-hidden />
-                      {searchFiltered && !expanded && (
+                      {searchFiltered && (
                         <span
                           aria-hidden
                           data-search-filter-dot=""
-                          className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-brand"
+                          className="rail-shut absolute -top-0.5 -right-0.5 size-2 rounded-full bg-brand"
                         />
                       )}
                     </span>
@@ -534,7 +547,7 @@ export function AppShell() {
                             expanded={expanded}
                             active={projectBoard && project?.id === item.id}
                             tint={item.color}
-                            className={expanded ? 'pr-11' : undefined}
+                            menuRoom
                             onClick={() => selectProject(item.workspaceId, item.id)}
                           >
                             {/* An app icon fills more of the row than a line icon: at 28 px
@@ -546,30 +559,35 @@ export function AppShell() {
                               customClassName="size-7"
                             />
                           </RailButton>
-                          {expanded && (
-                            <DropdownMenu.Root>
-                              <DropdownMenu.Trigger asChild>
-                                <button
-                                  type="button"
-                                  aria-label={`Project menu for ${item.name}`}
-                                  className="absolute top-2 right-1 flex size-8 items-center justify-center rounded-full bg-background/80 text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-                                >
-                                  <MoreHorizontal aria-hidden className="size-4" />
-                                </button>
-                              </DropdownMenu.Trigger>
-                              <DropdownMenu.Portal>
-                                <DropdownMenu.Content
-                                  align="start"
-                                  side="right"
-                                  sideOffset={8}
-                                  collisionPadding={12}
-                                  className="shell-menu glass-thick z-40 min-w-52 rounded-2xl p-2"
-                                >
-                                  <ProjectDropdownItems project={item} />
-                                </DropdownMenu.Content>
-                              </DropdownMenu.Portal>
-                            </DropdownMenu.Root>
-                          )}
+                          {/* Kept as the rail shuts, fading with the labels; out of reach once it has. */}
+                          <DropdownMenu.Root>
+                            <DropdownMenu.Trigger asChild>
+                              <button
+                                type="button"
+                                aria-label={`Project menu for ${item.name}`}
+                                inert={!expanded}
+                                aria-hidden={!expanded || undefined}
+                                tabIndex={expanded ? undefined : -1}
+                                className={cn(
+                                  'rail-label absolute top-2 right-1 flex size-8 items-center justify-center rounded-full bg-background/80 text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring',
+                                  !expanded && 'pointer-events-none',
+                                )}
+                              >
+                                <MoreHorizontal aria-hidden className="size-4" />
+                              </button>
+                            </DropdownMenu.Trigger>
+                            <DropdownMenu.Portal>
+                              <DropdownMenu.Content
+                                align="start"
+                                side="right"
+                                sideOffset={8}
+                                collisionPadding={12}
+                                className="shell-menu glass-thick z-40 min-w-52 rounded-2xl p-2"
+                              >
+                                <ProjectDropdownItems project={item} />
+                              </DropdownMenu.Content>
+                            </DropdownMenu.Portal>
+                          </DropdownMenu.Root>
                         </RailReorderItem>
                       </ProjectContextMenu>
                     ))}
@@ -643,7 +661,7 @@ export function AppShell() {
                   >
                     <span className="relative flex items-center justify-center">
                       <Settings aria-hidden className="size-5" />
-                      {!expanded && <UpdateDot className="absolute -top-0.5 -right-0.5" />}
+                      <UpdateDot className="rail-shut absolute -top-0.5 -right-0.5" />
                     </span>
                   </RailButton>
                 </SettingsContextMenu>
@@ -726,6 +744,7 @@ function RailButton({
   disabled,
   connected,
   badge,
+  menuRoom = false,
   children,
   onClick,
   href,
@@ -752,6 +771,8 @@ function RailButton({
   /** Extends flush into the docked search sidebar at the same elevation with concave fillets. */
   connected?: boolean;
   badge?: ReactNode;
+  /** Leaves room at the end of the open row for a menu button laid over it. */
+  menuRoom?: boolean;
   /** A project's color: its icon takes it, and so does the row while it is the open one. */
   tint?: string | null;
   children: ReactNode;
@@ -784,19 +805,24 @@ function RailButton({
       className,
     ),
   };
+  // Laid out for the open rail and clipped by the row, so the label and badge fade with the
+  // rail's width instead of re-truncating or appearing in a row too narrow for them.
   const content = (
-    <span className="flex min-w-0 flex-1 items-center gap-3 overflow-hidden">
-      <span className="flex size-10 shrink-0 items-center justify-center">{children}</span>
-      <span
-        aria-hidden={!expanded}
-        className={cn(
-          'min-w-0 truncate whitespace-nowrap transition-opacity duration-150',
-          !expanded && 'opacity-0',
+    <span className="flex min-w-0 flex-1 overflow-hidden">
+      <span className="rail-span flex items-center gap-3">
+        <span className="flex size-10 shrink-0 items-center justify-center">{children}</span>
+        <span
+          aria-hidden={!expanded}
+          className={cn('rail-label min-w-0 truncate whitespace-nowrap', menuRoom && 'mr-9')}
+        >
+          {label}
+        </span>
+        {badge && (
+          <span aria-hidden={!expanded} className="rail-label ml-auto flex shrink-0 items-center">
+            {badge}
+          </span>
         )}
-      >
-        {label}
       </span>
-      {expanded && badge}
     </span>
   );
   // A collapsed rail shows only icons, so each names itself beside the rail; extra status hints

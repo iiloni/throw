@@ -39,6 +39,7 @@ import { ProjectIcon } from '@/components/ProjectIcon/ProjectIcon';
 import { ScrollArea, ScrollAreaViewport, ScrollBar } from '@/components/ui/scroll-area';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { afterPaint, animateSteadySpring, springs, stopSteady } from '@/lib/motion';
+import { railSlide } from '@/lib/navRail';
 import { useMotionCheck } from '@/lib/useMotionCheck';
 import { cn } from '@/lib/utils';
 import { BoardColumn, ColumnHeader } from './BoardColumn';
@@ -104,6 +105,10 @@ const PANE_MARGIN = 24;
 /**
  * An element's width, followed as it changes. `hold` stops following it while nothing drawn
  * reads it, and takes it up again where it has got to: each change renders the board.
+ *
+ * While the navigation rail springs open or shut (`railSlide`), it is the width the element
+ * will rest at, taken once: the board is laid out for it at once, clipped or uncovered as the
+ * rail moves, rather than rendered on every frame of the spring.
  */
 export function useWidth() {
   const ref = useRef<HTMLDivElement>(null);
@@ -115,18 +120,29 @@ export function useWidth() {
     // Rendered before the frame is painted, so what is laid out from the width (a gallery
     // beside the task pane sliding open) keeps up with it instead of trailing a frame behind.
     const observer = new ResizeObserver(([entry]) => {
-      if (!held.current) flushSync(() => setWidth(entry!.contentRect.width));
+      if (!held.current && railSlide.get() === null)
+        flushSync(() => setWidth(entry!.contentRect.width));
     });
     observer.observe(element);
-    return () => observer.disconnect();
+    const unsubscribe = railSlide.subscribe(() => {
+      if (!held.current) setWidth(restingWidth(element));
+    });
+    return () => {
+      observer.disconnect();
+      unsubscribe();
+    };
   }, []);
   const hold = useCallback((holding: boolean) => {
     if (held.current === holding) return;
     held.current = holding;
-    if (!holding && ref.current) setWidth(ref.current.getBoundingClientRect().width);
+    if (!holding && ref.current) setWidth(restingWidth(ref.current));
   }, []);
   return [ref, width, hold] as const;
 }
+
+/** An element beside the navigation rail as wide as it will be once the rail rests. */
+const restingWidth = (element: Element) =>
+  element.getBoundingClientRect().width + (railSlide.get() ?? 0);
 
 /** The columns' own gap, which follows each of the scroller's end spacers. */
 const COLUMN_GAP = 12;
