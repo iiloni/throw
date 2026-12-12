@@ -71,11 +71,17 @@ type Before = {
   root: Box;
   /** Everything but the cards, rails and dock: what stands behind the cards. */
   chrome: Still;
-  /** Each card on screen, by task, with a copy of it. */
-  cards: Map<string, { box: Box; still: Still }>;
+  /** Each card on screen, by task, with a copy of it and how much of it was drawn. */
+  cards: Map<string, { box: Box; clip: Insets; still: Still }>;
   /** The rails and the dock, with where each slides off to. */
-  slides: { box: Box; still: Still; dx: number; dy: number }[];
+  slides: { box: Box; still: Still; dx: number; dy: number; dock: boolean }[];
 };
+
+/**
+ * How far in from each side of its box an element is cut off by the scrollers and rails it
+ * stands in. A side nothing cuts is negative, leaving its shadow and focus ring room.
+ */
+type Insets = { top: number; right: number; bottom: number; left: number };
 
 type Still = {
   copy: HTMLElement;
@@ -148,19 +154,109 @@ function areaOf(root: HTMLElement): Box {
   return { ...box, width: Math.max(box.width, root.scrollWidth) };
 }
 
+/** The scrollers and clips between an element and `root`, which cut off what it draws. */
+function clippersOf(element: HTMLElement, root: HTMLElement) {
+  const clippers: HTMLElement[] = [];
+  for (let node = element.parentElement; node && node !== root; node = node.parentElement) {
+    const style = getComputedStyle(node);
+    if (style.overflowX !== 'visible' || style.overflowY !== 'visible') clippers.push(node);
+  }
+  return clippers;
+}
+
+/**
+ * Room left past a side of a card nothing cuts, for what it draws outside its box: its shadow
+ * and focus ring.
+ */
+export const REACH = 32;
+
+/**
+ * `visible` less what `cover` lies over, where that is one side of it: a rail lying over the
+ * end of the columns' scroller, the full height of the card's place there.
+ */
+function uncover(visible: Box, box: Box, cover: Box): Box {
+  const right = visible.x + visible.width;
+  const top = Math.max(visible.y, box.y);
+  const bottom = Math.min(visible.y + visible.height, box.y + box.height);
+  if (cover.y > top + 1 || cover.y + cover.height < bottom - 1) return visible;
+  if (cover.x >= right || cover.x + cover.width <= visible.x) return visible;
+  if (cover.x + cover.width / 2 <= visible.x + visible.width / 2) {
+    const x = Math.min(Math.max(visible.x, cover.x + cover.width), right);
+    return { ...visible, x, width: right - x };
+  }
+  return { ...visible, width: Math.max(cover.x, visible.x) - visible.x };
+}
+
+/**
+ * What of `box`, and of `reach` around it, is drawn: inside `area`, every clip in `clippers`,
+ * and out from under every one of `covers`.
+ */
+function visibleOf(box: Box, area: Box, clippers: Box[], covers: Box[], reach = 0): Box {
+  let visible = intersect(
+    {
+      x: box.x - reach,
+      y: box.y - reach,
+      width: box.width + 2 * reach,
+      height: box.height + 2 * reach,
+    },
+    area,
+  );
+  for (const clip of clippers) visible = intersect(visible, clip);
+  for (const cover of covers) visible = uncover(visible, box, cover);
+  return visible;
+}
+
+/** `visible` as insets from each side of `box`. */
+export function insetsOf(box: Box, visible: Box): Insets {
+  return {
+    top: visible.y - box.y,
+    right: box.x + box.width - (visible.x + visible.width),
+    bottom: box.y + box.height - (visible.y + visible.height),
+    left: visible.x - box.x,
+  };
+}
+
+/** The insets `t` of the way from `from` to `to`. */
+export function blendInsets(from: Insets, to: Insets, t: number): Insets {
+  return {
+    top: from.top + (to.top - from.top) * t,
+    right: from.right + (to.right - from.right) * t,
+    bottom: from.bottom + (to.bottom - from.bottom) * t,
+    left: from.left + (to.left - from.left) * t,
+  };
+}
+
+/**
+ * A copy's clip. Its sides are flat, as its scroller's are; where nothing cuts the card, its
+ * own rounding stands inside the clip untouched.
+ */
+export function clipPathOf({ top, right, bottom, left }: Insets) {
+  return `inset(${top}px ${right}px ${bottom}px ${left}px)`;
+}
+
+/** Whether a box is drawn on screen, by enough to be followed there. */
+function seen(visible: Box) {
+  return visible.width >= 8 && visible.height >= 8;
+}
+
+/**
+ * Where an element is, and what of it is drawn: inside every scroller and clip between it and
+ * `root`, and out from under `covers`.
+ */
+function sight(element: HTMLElement, root: HTMLElement, area: Box, covers: HTMLElement[] = []) {
+  const box = boxOf(element);
+  const clips = clippersOf(element, root).map(boxOf);
+  const over = covers.filter((cover) => !cover.contains(element)).map(boxOf);
+  return {
+    box,
+    shown: seen(visibleOf(box, area, clips, over)),
+    clip: insetsOf(box, visibleOf(box, area, clips, over, REACH)),
+  };
+}
+
 /** Whether an element is drawn on screen: inside every scroller and clip between it and `root`. */
 function shown(element: HTMLElement, root: HTMLElement) {
-  let visible = intersect(boxOf(element), areaOf(root));
-  for (
-    let node = element.parentElement;
-    node && node !== root && visible.width >= 8 && visible.height >= 8;
-    node = node.parentElement
-  ) {
-    const style = getComputedStyle(node);
-    if (style.overflowX !== 'visible' || style.overflowY !== 'visible')
-      visible = intersect(visible, boxOf(node));
-  }
-  return visible.width >= 8 && visible.height >= 8;
+  return sight(element, root, areaOf(root)).shown;
 }
 
 /** Each task's card under `root`, by the place its list or gallery gives it. */
@@ -226,9 +322,15 @@ function before(root: HTMLElement): Before {
       scrolls.push(...still.scrolls);
     }
 
-  const cards = new Map<string, { box: Box; still: Still }>();
-  for (const [key, place] of places)
-    if (shown(place, root)) cards.set(key, { box: boxOf(place), still: stillOf(place) });
+  // A card partly scrolled out of its list, or under a rail lying over the columns' scroller,
+  // is copied as cut off as it was drawn: its copy flies over the headers and rails around it.
+  const area = areaOf(root);
+  const rails = sliding.filter((element) => element.matches('.board-rail'));
+  const cards = new Map<string, { box: Box; clip: Insets; still: Still }>();
+  for (const [key, place] of places) {
+    const { box, shown, clip } = sight(place, root, area, rails);
+    if (shown) cards.set(key, { box, clip, still: stillOf(place) });
+  }
 
   const slides = sliding
     .filter((element) => shown(element, root))
@@ -241,6 +343,7 @@ function before(root: HTMLElement): Before {
         still: stillOf(element, (original) => all.has(original)),
         dx: dock ? 0 : end ? box.x + box.width - at.x : box.x - (at.x + at.width),
         dy: dock ? box.y + box.height - at.y : 0,
+        dock,
       };
     });
   return { root: box, chrome: { copy: frame, scrolls }, cards, slides };
@@ -395,8 +498,10 @@ function morph(root: HTMLElement, was: Before, compact: boolean) {
   );
 
   // The rails and dock going slide off the edge they stand at.
+  const docks: HTMLElement[] = [];
   for (const slide of was.slides) {
     const holder = place(layer, slide.still, slide.box, origin, true);
+    if (slide.dock) docks.push(holder);
     ends.push(
       run(
         springs.pane,
@@ -457,7 +562,17 @@ function morph(root: HTMLElement, was: Before, compact: boolean) {
 
   // Every card on screen is drawn where it was until it knows where it goes.
   const copies = new Map<string, HTMLElement>();
-  for (const [key, card] of was.cards) copies.set(key, place(layer, card.still, card.box, origin));
+  // Each is cut off as it was, rather than drawn whole over the headers and rails around it.
+  for (const [key, card] of was.cards) {
+    const copy = place(layer, card.still, card.box, origin);
+    copy.style.clipPath = clipPathOf(card.clip);
+    copies.set(key, copy);
+  }
+  // The dock going stays over the cards, as it stood over them.
+  const lift = () => {
+    for (const dock of docks) if (dock.parentElement === layer) layer.append(dock);
+  };
+  lift();
   const hidden = [...cardsIn(root).values()];
   for (const element of hidden) hide(element);
   ends.push(() => {
@@ -473,7 +588,13 @@ function morph(root: HTMLElement, was: Before, compact: boolean) {
     // Where every card stands is read before any is changed, which would have each read lay
     // the page out again.
     const cards = [...now].map(([key, element]) => ({ key, element, on: shown(element, root) }));
-    const flights: { copy: HTMLElement; element: HTMLElement; from: Box }[] = [];
+    const flights: {
+      copy: HTMLElement;
+      element: HTMLElement;
+      from: Box;
+      clip: Insets;
+      clippers: HTMLElement[];
+    }[] = [];
     const still: HTMLElement[] = [];
     const arriving: HTMLElement[] = [];
     for (const { key, element, on } of cards) {
@@ -482,7 +603,8 @@ function morph(root: HTMLElement, was: Before, compact: boolean) {
         copies.delete(key);
         hide(element);
         copy.style.height = 'auto';
-        flights.push({ copy, element, from: was.cards.get(key)!.box });
+        const { box: from, clip } = was.cards.get(key)!;
+        flights.push({ copy, element, from, clip, clippers: clippersOf(element, root) });
         continue;
       }
       still.push(element);
@@ -492,17 +614,27 @@ function morph(root: HTMLElement, was: Before, compact: boolean) {
     for (const element of arriving) ends.push(fadeIn(element, curves.enter));
     // The cards travelling pass over the ones fading where they were.
     for (const { copy } of flights) layer.append(copy);
+    lift();
     // One spring carries every card, so each frame reads where they all go before it moves
     // any: reading a place after moving a copy would lay the page out again for every card.
     // A place may still be settling (a page turning to it), so each copy heads for where its
-    // card is now rather than where it was when it set off.
+    // card is now rather than where it was when it set off. Its clip turns from what cut the
+    // card off where it was to what cuts it off there, so it lands as cut off as the card.
     const fly = (t: number) => {
       const base = boxOf(layer);
-      const targets = flights.map(({ element }) => boxOf(element));
-      flights.forEach(({ copy, from }, index) => {
+      const area = areaOf(root);
+      const targets = flights.map(({ element, clippers }) => {
+        const box = boxOf(element);
+        return {
+          box,
+          clip: insetsOf(box, visibleOf(box, area, clippers.map(boxOf), [], REACH)),
+        };
+      });
+      flights.forEach(({ copy, from, clip }, index) => {
         const to = targets[index]!;
-        copy.style.transform = `translate(${from.x + (to.x - from.x) * t - base.x}px, ${from.y + (to.y - from.y) * t - base.y}px)`;
-        copy.style.width = `${from.width + (to.width - from.width) * t}px`;
+        copy.style.transform = `translate(${from.x + (to.box.x - from.x) * t - base.x}px, ${from.y + (to.box.y - from.y) * t - base.y}px)`;
+        copy.style.width = `${from.width + (to.box.width - from.width) * t}px`;
+        copy.style.clipPath = clipPathOf(blendInsets(clip, to.clip, t));
       });
     };
     // Landed, each card fades from its copy into itself: the card in place differs from what
@@ -531,7 +663,7 @@ function morph(root: HTMLElement, was: Before, compact: boolean) {
           reveal(flights.map(({ element }) => element));
         }),
       );
-    // A card with no place on screen in the new layout fades where it was.
+    // A card with no place on screen in the new layout fades where it was, cut off as it was.
     for (const copy of copies.values()) {
       copy.style.height = 'auto';
       const start = copy.style.transform;

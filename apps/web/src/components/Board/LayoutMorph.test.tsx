@@ -1,7 +1,52 @@
 import { render } from '@testing-library/react';
 import { useRef } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { LayoutMorph } from './LayoutMorph';
+import { blendInsets, clipPathOf, insetsOf, LayoutMorph, REACH } from './LayoutMorph';
+
+/** Each element's box in a layout jsdom does not draw, by its id. */
+function lay(boxes: Record<string, DOMRect>) {
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    const id = this.id || this.closest('[id]')?.id || '';
+    return boxes[id] ?? new DOMRect(0, 0, 400, 600);
+  });
+}
+
+/** A full layout whose card is half scrolled up out of its column's list, under its header. */
+function Scrolled({ compact, rail = false }: { compact: boolean; rail?: boolean }) {
+  const root = useRef<HTMLDivElement>(null);
+  return (
+    <div ref={root} id="half" className="relative flex">
+      {compact ? (
+        <div data-compact-board="" id="compact">
+          <div id="pager" style={{ overflow: 'hidden' }}>
+            <div data-rearrange-card="" id="landed">
+              <article data-card-id="task">Compact card</article>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div data-board-layout="" id="full">
+          {rail && (
+            <aside className="board-rail" id="rail">
+              Backlog
+            </aside>
+          )}
+          <div className="column-head" id="head">
+            Build
+          </div>
+          <div id="list" style={{ overflowY: 'auto' }}>
+            <div data-rearrange-card="" id="card">
+              <article data-card-id="task">Full card</article>
+            </div>
+          </div>
+        </div>
+      )}
+      <LayoutMorph root={root} compact={compact} reduced={false} />
+    </div>
+  );
+}
 
 function Half({ compact, reduced }: { compact: boolean; reduced: boolean }) {
   const root = useRef<HTMLDivElement>(null);
@@ -42,6 +87,67 @@ describe('LayoutMorph', () => {
     // Nothing in it is the board: no ids, cards or layouts for anything to find.
     expect(layer?.querySelector('[id], [data-card-id], [data-board-layout]')).toBeNull();
     expect(layer?.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('keeps a partly scrolled card cut off at its list as it is copied over the headers', () => {
+    lay({
+      half: new DOMRect(0, 0, 400, 600),
+      full: new DOMRect(0, 0, 400, 600),
+      head: new DOMRect(0, 0, 400, 48),
+      list: new DOMRect(0, 48, 400, 552),
+      // Its top 40 px are scrolled up under the header, out of the list.
+      card: new DOMRect(16, 8, 368, 100),
+    });
+    const { container, rerender } = render(<Scrolled compact={false} />);
+    rerender(<Scrolled compact />);
+    const copy = [...container.querySelectorAll<HTMLElement>('[data-layout-morph] > div')].find(
+      (holder) => holder.textContent === 'Full card',
+    );
+    // Cut at the list's top. Its other sides keep room for its shadow, as far as the list's
+    // own sides, which cut it there too.
+    expect(copy?.style.clipPath).toBe(
+      clipPathOf({ top: 40, right: -16, bottom: -REACH, left: -16 }),
+    );
+  });
+
+  it('keeps a card scrolled under a rail lying over the columns cut off at its edge', () => {
+    lay({
+      half: new DOMRect(0, 0, 400, 600),
+      full: new DOMRect(0, 0, 400, 600),
+      rail: new DOMRect(0, 0, 120, 600),
+      head: new DOMRect(0, 0, 400, 48),
+      list: new DOMRect(0, 48, 400, 552),
+      // Scrolled sideways, its first 20 px lie under the rail.
+      card: new DOMRect(100, 100, 200, 100),
+    });
+    const { container, rerender } = render(<Scrolled compact={false} rail />);
+    rerender(<Scrolled compact rail />);
+    const copy = [...container.querySelectorAll<HTMLElement>('[data-layout-morph] > div')].find(
+      (holder) => holder.textContent === 'Full card',
+    );
+    expect(copy?.style.clipPath).toBe(
+      clipPathOf({ top: -REACH, right: -REACH, bottom: -REACH, left: 20 }),
+    );
+  });
+
+  it('reads what cuts a card off as insets from its box, and blends between two', () => {
+    const box = { x: 100, y: 100, width: 200, height: 80 };
+    expect(insetsOf(box, { x: 100, y: 130, width: 180, height: 70 })).toEqual({
+      top: 30,
+      right: 20,
+      bottom: -20,
+      left: 0,
+    });
+    const from = { top: 40, right: -REACH, bottom: -REACH, left: -REACH };
+    const to = { top: -REACH, right: -REACH, bottom: 12, left: -REACH };
+    expect(blendInsets(from, to, 0)).toEqual(from);
+    expect(blendInsets(from, to, 1)).toEqual(to);
+    expect(blendInsets(from, to, 0.5)).toEqual({
+      top: 4,
+      right: -REACH,
+      bottom: -10,
+      left: -REACH,
+    });
   });
 
   it('switches in place with reduced motion', () => {

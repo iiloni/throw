@@ -388,6 +388,147 @@ test.describe('the board beside a task on a narrow desktop', () => {
     await expect(card(page, 'Idea for later')).toBeInViewport();
   });
 
+  test('keeps a card scrolled part way out of its column cut off at the list as it is carried', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ ...FOLDABLE, height: 560 });
+    const board = await fixture(page);
+    for (let index = 0; index < 8; index++)
+      await board.add(`More work ${index + 1}`, 'Build', 3, `b${index}`);
+    const build = board.status('Build');
+    // The column's list in either layout, outside the morph's layer.
+    const list = page.locator(
+      `[data-drop-list="status:${build}"] [data-slot="scroll-area-viewport"]`,
+    );
+
+    /**
+     * Scrolls the Build column's list so a card stands half out of it at the top, and names it
+     * and a card shown whole well beneath it, which opens without scrolling the list.
+     */
+    const cutOne = () =>
+      list.evaluate(async (viewport) => {
+        const cards = () => [...viewport.querySelectorAll<HTMLElement>('[data-rearrange-card]')];
+        const second = cards()[2]!;
+        const edge = viewport.getBoundingClientRect().top;
+        const at = second.getBoundingClientRect();
+        viewport.scrollTop += at.top + at.height / 2 - edge;
+        // Still scrolled there a moment later: nothing settling on the board has moved it.
+        await new Promise((done) => setTimeout(done, 300));
+        const top = viewport.getBoundingClientRect().top;
+        const cut = cards().find((card) => {
+          const box = card.getBoundingClientRect();
+          return box.top < top - 10 && box.bottom > top + 10;
+        });
+        // Well inside the list: opening a card by its edge scrolls it clear of the list's fade.
+        const bottom = viewport.getBoundingClientRect().bottom;
+        const whole = cards().find((card) => {
+          const box = card.getBoundingClientRect();
+          return box.top > top + 64 && box.bottom < bottom - 64;
+        });
+        return {
+          cut: cut?.querySelector<HTMLElement>('[data-card-id]')?.dataset.cardId ?? null,
+          whole: whole?.querySelector<HTMLElement>('[data-card-id]')?.dataset.cardId ?? null,
+        };
+      });
+    /** The list's edges as the board stands now. */
+    const edges = () =>
+      list.evaluate((viewport) => {
+        const box = viewport.getBoundingClientRect();
+        return { top: box.top, bottom: box.bottom };
+      });
+    type Edges = { top: number; bottom: number };
+    type Drawn = { top: number; bottom: number; cut: number };
+    /** What of each card's copy is drawn, every frame the morph's layer is up. */
+    const sampleCopies = () =>
+      page.evaluate(() => {
+        const frames: Drawn[][] = [];
+        const state = { frames, done: false, seen: false };
+        (window as unknown as { copies_: typeof state }).copies_ = state;
+        const sample = () => {
+          const layer = document.querySelector('[data-layout-morph]');
+          if (layer) {
+            state.seen = true;
+            const drawn: Drawn[] = [];
+            for (const holder of layer.children as HTMLCollectionOf<HTMLElement>) {
+              const clip = holder.style.clipPath.match(/^inset\((.+)\)$/);
+              if (!clip) continue;
+              // Shortened as a box's sides are: top, then right, bottom (or top) and left.
+              const sides = clip[1]!.split(' ').map((side) => Number.parseFloat(side));
+              const top = sides[0]!;
+              const bottom = sides[2] ?? top;
+              const box = holder.getBoundingClientRect();
+              if (Number(getComputedStyle(holder).opacity) < 0.05) continue;
+              drawn.push({ top: box.top + top, bottom: box.bottom - bottom, cut: top });
+            }
+            frames.push(drawn);
+          } else if (state.seen) {
+            state.done = true;
+            return;
+          }
+          if (frames.length < 240) requestAnimationFrame(sample);
+          else state.done = true;
+        };
+        requestAnimationFrame(sample);
+      });
+    const sampled = async () => {
+      await page.waitForFunction(
+        () => (window as unknown as { copies_: { done: boolean } }).copies_.done,
+      );
+      return page.evaluate(
+        () => (window as unknown as { copies_: { frames: Drawn[][] } }).copies_.frames,
+      );
+    };
+    /**
+     * No copy is drawn above or below both lists: over a header, the columns' track or past the
+     * board's edges.
+     */
+    const insideLists = (frames: Drawn[][], from: Edges, to: Edges) => {
+      expect(frames.length).toBeGreaterThan(4);
+      // The copy of the card cut off where it set off is cut off as it was.
+      expect(frames[0]!.some((copy) => copy.cut > 10)).toBe(true);
+      const top = Math.min(from.top, to.top) - 1;
+      const bottom = Math.max(from.bottom, to.bottom) + 1;
+      for (const frame of frames)
+        for (const copy of frame) {
+          expect(copy.top).toBeGreaterThanOrEqual(top);
+          expect(copy.bottom).toBeLessThanOrEqual(bottom);
+        }
+    };
+
+    /** `cutOne`, once the board has settled enough for it to hold. */
+    const cutSettled = async () => {
+      let cut: Awaited<ReturnType<typeof cutOne>> = { cut: null, whole: null };
+      await expect
+        .poll(async () => {
+          cut = await cutOne();
+          return cut.cut !== null && cut.whole !== null;
+        })
+        .toBe(true);
+      return cut;
+    };
+
+    // The full board, with a card half scrolled up under the column's header.
+    await expect(card(page, 'More work 8')).toBeAttached();
+    const full = await cutSettled();
+    const fullEdges = await edges();
+    await sampleCopies();
+    await page.locator(`[data-card-id="${full.whole}"]:not([data-overlay])`).first().click();
+    await expect(compactBoard(page)).toBeVisible();
+    const opening = await sampled();
+    await expect(page.locator('[data-layout-morph]')).toHaveCount(0);
+    const compactEdges = await edges();
+    insideLists(opening, fullEdges, compactEdges);
+
+    // And back: the compact column's card cut off under the columns' track.
+    await cutSettled();
+    await sampleCopies();
+    await page.getByRole('button', { name: 'Back to the board', exact: true }).click();
+    await expect(compactBoard(page)).toHaveCount(0);
+    const closing = await sampled();
+    await expect(page.locator('[data-layout-morph]')).toHaveCount(0);
+    insideLists(closing, compactEdges, await edges());
+  });
+
   test('the cross-project board pages through its lanes beside a task', async ({ page }) => {
     await page.setViewportSize(FOLDABLE);
     await workspaceFixture(page);
