@@ -245,7 +245,7 @@ test.describe('board side fades', () => {
     await assertSides(page, card(page, 'Low priority'), { stickyBacklog: true });
   });
 
-  test('a sticky backlog opening over scrolled columns moves its fade with it, masks nothing and closes to its edge', async ({
+  test('a sticky backlog opening over scrolled columns moves its fade with it, masks nothing and cross-fades with its strip', async ({
     page,
   }) => {
     // Still a desktop board, too narrow for its columns between the strips.
@@ -259,113 +259,101 @@ test.describe('board side fades', () => {
     await expect.poll(() => fade(page, 'left')).toBe(1);
     await fadeStands(page, 'left', 'Backlog');
 
-    // Every frame of the rail's spring: the fade at the rail's edge, and the scroller untouched.
-    const frames = page.evaluate(
-      () =>
-        new Promise<
-          {
-            gap: number;
-            mask: string;
-            style: string | null;
-            panel: string | null;
-            strip: boolean;
-          }[]
-        >((resolve) => {
-          const rail = document.querySelector<HTMLElement>(
-            '[data-board-row] > .board-rail[data-side="start"]',
-          )!;
-          const fade = rail.querySelector<HTMLElement>(':scope > [data-side-fade]')!;
-          const view = document.querySelector<HTMLElement>(
-            '[data-seam] > [data-slot="scroll-area-viewport"]',
-          )!;
-          const seen: {
-            gap: number;
-            mask: string;
-            style: string | null;
-            panel: string | null;
-            strip: boolean;
-          }[] = [];
-          const started = performance.now();
-          requestAnimationFrame(function sample(now) {
-            const panel = rail.querySelector('.column-head')?.parentElement;
-            seen.push({
-              gap: Math.abs(fade.getBoundingClientRect().left - rail.getBoundingClientRect().right),
-              mask: getComputedStyle(view).maskImage,
-              style: view.getAttribute('style'),
-              panel: panel ? getComputedStyle(panel).opacity : null,
-              strip: rail.querySelector('button.spotlight-strip') !== null,
-            });
-            if (now - started < 900) requestAnimationFrame(sample);
-            else resolve(seen);
-          });
-        }),
-    );
-    await page.getByRole('button', { name: /^Open backlog/ }).click();
-    const seen = await frames;
-    const before = seen[0]!.style;
-    // A headless browser may draw few frames; enough of them to have seen the spring.
-    expect(seen.length).toBeGreaterThan(4);
-    for (const frame of seen) {
-      expect(frame.gap).toBeLessThan(1);
-      expect(frame.mask).toBe('none');
-      expect(frame.style).toBe(before);
-      // The rail springing open reveals its cards whole: nothing fades in over them, nor does
-      // the strip linger across them.
-      if (frame.panel !== null) {
-        expect(frame.panel).toBe('1');
-        expect(frame.strip).toBe(false);
-      }
-    }
-    expect(seen.some((frame) => frame.panel !== null)).toBe(true);
-    await expect(page.getByRole('heading', { name: 'Backlog', exact: true })).toBeVisible();
-    await fadeStands(page, 'left', 'Backlog');
-    await expect.poll(() => fade(page, 'left')).toBe(1);
-
-    // Closing, the cards stay whole while the rail clips them away, and the strip fades in at
-    // the rail's edge at its own width once they have gone: the two are never drawn over each
-    // other.
-    type Closing = {
+    // Every frame of the rail's spring: the fade at the rail's edge, the scroller untouched, and
+    // the strip and cards cross-fading (THR-244). The fade is stepped on the main thread, never a
+    // compositor animation, whose layer an Android WebView drew blank as it was dropped; and the
+    // two always add up to the whole, so no frame shows an empty rail between them.
+    type RailFrame = {
+      gap: number;
+      mask: string;
+      style: string | null;
       offset: number | null;
       width: number | null;
       strip: number | null;
       panel: number | null;
+      fading: number;
     };
-    const closing = page.evaluate(
-      () =>
-        new Promise<Closing[]>((resolve) => {
-          const rail = document.querySelector<HTMLElement>(
-            '[data-board-row] > .board-rail[data-side="start"]',
-          )!;
-          const seen: Closing[] = [];
-          const started = performance.now();
-          requestAnimationFrame(function sample(now) {
-            const strip = rail.querySelector<HTMLElement>('button.spotlight-strip');
-            const panel = rail.querySelector('.column-head')?.parentElement;
-            const box = strip?.getBoundingClientRect();
-            seen.push({
-              offset: box ? box.left - rail.getBoundingClientRect().left : null,
-              width: box ? box.width : null,
-              strip: strip ? Number(getComputedStyle(strip).opacity) : null,
-              panel: panel ? Number(getComputedStyle(panel).opacity) : null,
+    const sample = (ms: number) =>
+      page.evaluate(
+        (ms) =>
+          new Promise<RailFrame[]>((resolve) => {
+            const rail = document.querySelector<HTMLElement>(
+              '[data-board-row] > .board-rail[data-side="start"]',
+            )!;
+            const fade = rail.querySelector<HTMLElement>(':scope > [data-side-fade]')!;
+            const view = document.querySelector<HTMLElement>(
+              '[data-seam] > [data-slot="scroll-area-viewport"]',
+            )!;
+            const seen: RailFrame[] = [];
+            const started = performance.now();
+            requestAnimationFrame(function sample(now) {
+              const strip = rail.querySelector<HTMLElement>('button.spotlight-strip');
+              const panel = rail.querySelector<HTMLElement>('.column-head')?.parentElement;
+              const box = strip?.getBoundingClientRect();
+              seen.push({
+                gap: Math.abs(
+                  fade.getBoundingClientRect().left - rail.getBoundingClientRect().right,
+                ),
+                mask: getComputedStyle(view).maskImage,
+                style: view.getAttribute('style'),
+                offset: box ? box.left - rail.getBoundingClientRect().left : null,
+                width: box ? box.width : null,
+                strip: strip ? Number(getComputedStyle(strip).opacity) : null,
+                panel: panel ? Number(getComputedStyle(panel).opacity) : null,
+                // Opacity run as an animation is the compositor's; a hover's colour is not.
+                fading: [strip, panel]
+                  .flatMap((element) => (element ? element.getAnimations() : []))
+                  .filter((animation) =>
+                    animation instanceof CSSTransition
+                      ? animation.transitionProperty === 'opacity'
+                      : ((animation.effect as KeyframeEffect | null)?.getKeyframes() ?? []).some(
+                          (keyframe) => 'opacity' in keyframe,
+                        ),
+                  ).length,
+              });
+              if (now - started < ms) requestAnimationFrame(sample);
+              else resolve(seen);
             });
-            if (now - started < 1200) requestAnimationFrame(sample);
-            else resolve(seen);
-          });
-        }),
-    );
-    await page.getByRole('button', { name: 'Close backlog' }).click();
-    const frames2 = await closing;
-    expect(frames2.length).toBeGreaterThan(4);
-    for (const frame of frames2) {
-      if (frame.offset !== null) expect(Math.abs(frame.offset)).toBeLessThan(1);
-      if (frame.width !== null) expect(frame.width).toBeLessThan(65);
-      if (frame.panel !== null) {
-        expect(frame.panel).toBe(1);
-        expect(frame.strip ?? 0).toBe(0);
+          }),
+        ms,
+      );
+    const crossFades = (seen: RailFrame[], before: string | null) => {
+      // A headless browser may draw few frames; enough of them to have seen the spring.
+      expect(seen.length).toBeGreaterThan(4);
+      for (const frame of seen) {
+        expect(frame.gap).toBeLessThan(1);
+        expect(frame.mask).toBe('none');
+        expect(frame.style).toBe(before);
+        expect(frame.fading).toBe(0);
+        // The strip keeps a strip's width at the rail's edge, under the cards it crosses.
+        if (frame.offset !== null) expect(Math.abs(frame.offset)).toBeLessThan(1);
+        if (frame.width !== null) expect(frame.width).toBeLessThan(65);
+        expect(frame.strip !== null || frame.panel !== null).toBe(true);
+        expect((frame.strip ?? 0) + (frame.panel ?? 0)).toBeGreaterThan(0.95);
       }
-    }
-    expect(frames2.some((frame) => frame.panel !== null && frame.strip !== null)).toBe(true);
-    expect(frames2.at(-1)).toMatchObject({ panel: null, strip: 1 });
+      // Some frame caught the two between them.
+      expect(
+        seen.some(
+          (frame) =>
+            frame.strip !== null && frame.panel !== null && frame.strip > 0 && frame.panel > 0,
+        ),
+      ).toBe(true);
+    };
+
+    const opening = sample(900);
+    await page.getByRole('button', { name: /^Open backlog/ }).click();
+    const opened = await opening;
+    crossFades(opened, opened[0]!.style);
+    expect(opened.at(-1)).toMatchObject({ panel: 1, strip: null });
+    await expect(page.getByRole('heading', { name: 'Backlog', exact: true })).toBeVisible();
+    await fadeStands(page, 'left', 'Backlog');
+    await expect.poll(() => fade(page, 'left')).toBe(1);
+
+    const closing = sample(1200);
+    await page.getByRole('button', { name: 'Close backlog' }).click();
+    const closed = await closing;
+    crossFades(closed, closed[0]!.style);
+    expect(closed.at(-1)).toMatchObject({ panel: null, strip: 1 });
   });
 
   test('fade the workspace board at its end, the open task and its start', async ({ page }) => {
