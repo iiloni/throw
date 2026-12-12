@@ -8,7 +8,13 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react';
-import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react';
+import {
+  AnimatePresence,
+  motion,
+  useIsPresent,
+  useReducedMotion,
+  useTransform,
+} from 'motion/react';
 import { DropdownMenu } from 'radix-ui';
 import {
   type ReactNode,
@@ -34,7 +40,9 @@ import { curves, springs } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { BoardSettingsContent } from './BoardSettingsPanel';
 import { useBacklogPull } from './backlogPull';
+import type { PullCue } from './boardPull';
 import { CardList } from './CardList';
+import { MAX_PEEK, useClosedPull } from './closedPull';
 import { drag, holding, makingWay } from './drag';
 import { StatusGlyph } from './glyphs';
 import type { Status, Task } from './model';
@@ -146,6 +154,14 @@ export function PhoneBoard({
   const columnsRef = useRef<HTMLDivElement>(null);
   const [lift] = useState(createDrawerLift);
   useBacklogPull(columnsRef, lift, !covered);
+  // Pulled on past the last column, the board runs on into its closed tasks.
+  const closedPull = useClosedPull(columnsRef, pagerRef, {
+    enabled: !covered && page === pages.length - 1,
+    onOpen: () => setDrawerPage('closed'),
+  });
+  const reduced = useReducedMotion() ?? false;
+  // The columns give a little to the pull, as an overscroll would; reduced motion keeps them still.
+  const pagerX = useTransform(closedPull.travel, (at) => (reduced ? 0 : at * -0.5));
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
@@ -213,10 +229,11 @@ export function PhoneBoard({
         data-board-cover=""
         inert={covered}
       >
-        <div
+        <motion.div
           ref={pagerRef}
           data-pager=""
           {...pager}
+          style={{ x: pagerX }}
           className="phone-pager flex min-h-0 flex-1 snap-x snap-mandatory overflow-x-auto overflow-y-hidden [scrollbar-width:none]"
         >
           {pages.map((status) => (
@@ -229,10 +246,11 @@ export function PhoneBoard({
               />
             </div>
           ))}
-        </div>
+        </motion.div>
         <PeekEdge side={-1} shown={page > 0} />
         <PeekEdge side={1} shown={page < pages.length - 1} />
         {done && <DonePocket status={done} shown={page === pages.length - 1} />}
+        <ClosedPeek cue={closedPull} />
       </div>
 
       <BoardDrawer
@@ -465,9 +483,7 @@ function FlowCount({ count, current }: { count: number; current: boolean }) {
  * the count bumps as it arrives.
  */
 function ClosedCount({ onOpen }: { onOpen: () => void }) {
-  const state = board.use();
-  const closedStatuses = zoneStatuses('closed', current(state).project.statuses);
-  const count = closedStatuses.reduce((sum, status) => sum + countIn(state, status.id), 0);
+  const { closedStatuses, count } = useClosedCount();
   return (
     <button
       type="button"
@@ -488,6 +504,52 @@ function ClosedCount({ onOpen }: { onOpen: () => void }) {
         {count}
       </motion.span>
     </button>
+  );
+}
+
+function useClosedCount() {
+  const state = board.use();
+  const closedStatuses = zoneStatuses('closed', current(state).project.statuses);
+  const count = closedStatuses.reduce((sum, status) => sum + countIn(state, status.id), 0);
+  return { closedStatuses, count };
+}
+
+/**
+ * The cue of a pull past the last column (`closedPull.ts`): the closed count as a pill that
+ * peeks in at the screen's edge with the finger, where the done pocket stands for a held card,
+ * and fills in brand once letting go would open the closed tasks. With reduced motion it does
+ * not slide but fades in where it stands.
+ */
+function ClosedPeek({ cue }: { cue: PullCue }) {
+  const reduced = useReducedMotion() ?? false;
+  const { count } = useClosedCount();
+  const armed = cue.armed.use();
+  const x = useTransform(cue.travel, (at) => (reduced ? -MAX_PEEK : -at));
+  const opacity = useTransform(cue.travel, reduced ? [12, 40] : [0, 8], [0, 1]);
+  return (
+    <motion.div
+      aria-hidden
+      data-closed-peek=""
+      data-armed={armed ? '' : undefined}
+      style={{ x, opacity, width: MAX_PEEK, right: -MAX_PEEK }}
+      className={cn(
+        'pointer-events-none absolute top-1/2 z-10 -mt-7 flex h-14 items-center gap-1.5 rounded-l-full pl-4 font-semibold text-sm transition-colors',
+        armed ? 'bg-brand text-brand-foreground' : 'bg-foreground/[0.07] text-foreground',
+      )}
+    >
+      <motion.span
+        className="flex"
+        animate={{ scale: armed ? 1.2 : 1 }}
+        transition={reduced ? { duration: 0 } : springs.snappy}
+      >
+        <CheckCheck
+          aria-hidden
+          className={cn('size-4', !armed && 'text-brand-link')}
+          strokeWidth={2.5}
+        />
+      </motion.span>
+      <span className="tabular-nums">{count}</span>
+    </motion.div>
   );
 }
 
