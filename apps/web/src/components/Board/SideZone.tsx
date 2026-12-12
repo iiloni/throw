@@ -12,8 +12,10 @@ import {
   animate,
   type MotionValue,
   motion,
+  type TargetAndTransition,
   useMotionValue,
   useReducedMotion,
+  type Variants,
 } from 'motion/react';
 import {
   Fragment,
@@ -505,6 +507,43 @@ function DwellRing({ active }: { active: boolean }) {
  * a gallery goes back to a column from its header, and Escape returns it to the state it
  * came from (panel or strip).
  */
+/** What a rail shows: the dropzones for a held card, its strip, or its cards. */
+type RailView = 'tiles' | 'strip' | 'open';
+
+/** What the rail is turning to, and from: handed to the views coming and going. */
+type RailTurn = { next: RailView; reduced: boolean };
+
+/**
+ * Opening and closing, a rail's strip and cards are never drawn over each other: a strip fading
+ * across the cards, or the cards across its label, read as a ghost (and flickered on an Android
+ * WebView). Opening, the strip goes at once and the rail springing wide reveals the cards whole.
+ * Closing, the cards stay whole while the narrowing rail clips them away, and go once its spring
+ * has run (`springs.smooth`, as `useRailSpring` springs it); the strip waits for them to go
+ * before it fades in at its edge. A held card's dropzones cross-fade with either as before.
+ */
+const CLOSING = springs.smooth.visualDuration;
+const FADE = 0.16;
+
+const stripFade: Variants = {
+  hidden: ({ next }: RailTurn) => ({
+    opacity: 0,
+    transition: { duration: next === 'open' ? 0 : FADE },
+  }),
+  shown: { opacity: 1, transition: { duration: FADE } },
+};
+
+/**
+ * Closing, the cards are held (on a property nothing draws from, so no layer is made for it)
+ * until the rail has closed, then go at once. Any other change fades them out.
+ */
+const cardsFade: Variants = {
+  shown: { opacity: 1, '--rail-closing': 0 },
+  hidden: ({ next, reduced }: RailTurn): TargetAndTransition =>
+    next === 'strip'
+      ? { '--rail-closing': 1, transition: { duration: reduced ? 0 : CLOSING } }
+      : { opacity: 0, transition: { duration: 0.2 } },
+};
+
 export function SideZone({ zone, geometry }: { zone: Zone; geometry: RailGeometry }) {
   const state = board.use();
   const held = drag.use();
@@ -541,6 +580,17 @@ export function SideZone({ zone, geometry }: { zone: Zone; geometry: RailGeometr
   );
   const width = useRailSpring(geometry.drawn, geometry.mode, geometry.tracking);
   const start = zone === 'backlog';
+  const shown: RailView = tiles
+    ? 'tiles'
+    : view === 'strip' && !geometry.tracking
+      ? 'strip'
+      : 'open';
+  // Closing from its cards, the strip waits for them to go (the presence's exit completing).
+  // Derived in render, so the strip coming in reads it in the same commit.
+  const [closing, setClosing] = useState({ shown, waiting: false });
+  if (closing.shown !== shown)
+    setClosing({ shown, waiting: closing.shown === 'open' && shown === 'strip' && !reduced });
+  const turn: RailTurn = { next: shown, reduced: reduced ?? false };
   // A gallery takes the board, remembering where it came from so Escape can return it there.
   const setView = (next: ZoneState) => setZoneView(zone, next);
   // The snap the held edge would make if let go now, to mark crossing into another.
@@ -693,7 +743,11 @@ export function SideZone({ zone, geometry }: { zone: Zone; geometry: RailGeometr
     >
       {/* Clips the rail's content as it springs; the edge's grip reaches out past it. */}
       <div className="absolute inset-0 overflow-hidden">
-        <AnimatePresence initial={false}>
+        <AnimatePresence
+          initial={false}
+          custom={turn}
+          onExitComplete={() => setClosing((now) => ({ ...now, waiting: false }))}
+        >
           {tiles ? (
             // The rail keeps its width and turns into the targets: nothing on the board moves
             // or is covered for a card that is only passing.
@@ -760,11 +814,15 @@ export function SideZone({ zone, geometry }: { zone: Zone; geometry: RailGeometr
                   peek.cancelDwell();
                   stripPress.onPointerLeave();
                 }}
-                className="spotlight-strip group absolute inset-0 flex select-none flex-col items-center gap-4 pt-[calc(var(--safe-top)+2.375rem)] text-muted-foreground outline-none [-webkit-touch-callout:none] hover:bg-foreground/[0.04] hover:text-foreground active:bg-foreground/[0.07] focus-visible:ring-[3px] focus-visible:ring-ring/60 focus-visible:ring-inset"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.16 }}
+                className="spotlight-strip group absolute inset-y-0 flex select-none flex-col items-center gap-4 pt-[calc(var(--safe-top)+2.375rem)] text-muted-foreground outline-none [-webkit-touch-callout:none] hover:bg-foreground/[0.04] hover:text-foreground active:bg-foreground/[0.07] focus-visible:ring-[3px] focus-visible:ring-ring/60 focus-visible:ring-inset"
+                // A strip's width at its edge, whatever the rail's: crossing a panel opening or
+                // closing, its label stays where the strip is rather than floating over the cards.
+                style={{ width: STRIP_WIDTH, [start ? 'left' : 'right']: 0 }}
+                custom={turn}
+                variants={stripFade}
+                initial="hidden"
+                animate={closing.waiting ? 'hidden' : 'shown'}
+                exit="hidden"
               >
                 <span className="relative flex">
                   <Icon className="size-5" aria-hidden />
@@ -783,10 +841,14 @@ export function SideZone({ zone, geometry }: { zone: Zone; geometry: RailGeometr
               // The header follows the rail's live width down to a single column, so its
               // actions stay at the rail's edge while the search sidebar or task pane slides.
               style={{ width: `max(100%, ${PANEL_WIDTH}px)`, [start ? 'left' : 'right']: 0 }}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.2 }}
+              // Shown whole as the rail springs open, which reveals it, and kept whole as it
+              // closes, which clips it away (`cardsFade`): a fade in lent it a layer that an
+              // Android WebView dropped as the fade ended, drawing the header blank for a frame.
+              custom={turn}
+              variants={cardsFade}
+              initial={false}
+              animate="shown"
+              exit="hidden"
             >
               <div className="column-head flex h-14 shrink-0 items-center gap-2 pr-2.5 pl-5">
                 <h2 className="font-display font-semibold text-lg tracking-[-0.01em]">{title}</h2>
@@ -835,6 +897,8 @@ export function SideZone({ zone, geometry }: { zone: Zone; geometry: RailGeometr
           )}
         </AnimatePresence>
       </div>
+      {/* Where a sticky rail lies over the columns' scroller, they fade at its edge (styles.css). */}
+      <span aria-hidden data-side-fade={start ? 'left' : 'right'} />
       {showsRailEdge(view, geometry.tracking, tiles) && (
         <SplitHandle
           width={geometry.drawn}

@@ -1340,50 +1340,49 @@ body:has(section.board-column[data-column-color]) .column-strip {
  * fade where they go rather than being cut down a straight line. On the left that is the
  * board's start or a sticky backlog rail; on the right, a sticky closed rail, the split view's
  * seam beside an open task, or the window's edge. As at a column's ends, a fade and no shadow,
- * so it reads the same on light and dark. The mask stays and only its widths change, so a fade
- * eases in and out as columns come to run on (as the pane opens) instead of popping. Not
- * inherited: the board's cards are not restyled on every frame of it. A mask leaves hit
- * testing alone, so the faded cards still take clicks and drags.
+ * so it reads the same on light and dark.
+ *
+ * A scrim of the page's own colour, not a mask: a mask over the whole board, moved with a
+ * sticky rail on every frame of its spring, re-rendered every column under it (each masked
+ * itself) and ran an Android WebView out of tiles. The scroller's own scrims stand at its ends
+ * (`SeamFades`), under a sticky rail; a sticky rail carries one at its inner edge, so it moves
+ * with the rail as laid out. Each eases in and out by opacity alone as columns come to run on
+ * (as the pane opens) instead of popping, and takes no pointer, so the cards under it still
+ * take clicks and drags. Over the columns and under the scroller's bar.
  */
-@property --edge-left {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
+[data-side-fade] {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 10;
+  width: 1rem;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 160ms ease;
 }
-@property --edge-right {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
+[data-side-fade="left"] {
+  left: 0;
+  background-image: linear-gradient(to right, var(--background), transparent);
 }
-/* What of the scroller's ends a sticky rail lies over: the columns end at its edge. */
-@property --inset-left {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
+[data-side-fade="right"] {
+  right: 0;
+  background-image: linear-gradient(to left, var(--background), transparent);
 }
-@property --inset-right {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
+.board-rail[data-side="start"] > [data-side-fade] {
+  left: 100%;
 }
-[data-slot="scroll-area"][data-seam] > [data-slot="scroll-area-viewport"] {
-  --side-fade: 1rem;
-  transition:
-    --edge-left 160ms ease,
-    --edge-right 160ms ease;
-  mask-image: linear-gradient(
-    to right,
-    #0000 var(--inset-left),
-    #000 calc(var(--inset-left) + var(--edge-left)),
-    #000 calc(100% - var(--inset-right) - var(--edge-right)),
-    #0000 calc(100% - var(--inset-right))
-  );
+.board-rail[data-side="end"] > [data-side-fade] {
+  right: 100%;
 }
-[data-slot="scroll-area"][data-seam][data-more-left] > [data-slot="scroll-area-viewport"] {
-  --edge-left: var(--side-fade);
-}
-[data-slot="scroll-area"][data-seam][data-more-right] > [data-slot="scroll-area-viewport"] {
-  --edge-right: var(--side-fade);
+[data-seam][data-more-left] > [data-side-fade="left"],
+[data-seam][data-more-right] > [data-side-fade="right"],
+[data-board-row]:has(> [data-board-layout] > [data-seam][data-more-left])
+  > .board-rail[data-side="start"]:not([data-peek])
+  > [data-side-fade],
+[data-board-row]:has(> [data-board-layout] > [data-seam][data-more-right])
+  > .board-rail[data-side="end"]:not([data-peek])
+  > [data-side-fade] {
+  opacity: 1;
 }
 :root[data-hide-scrollbars] [data-slot="scroll-area-scrollbar"] {
   display: none;
