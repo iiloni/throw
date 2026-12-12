@@ -20,7 +20,7 @@ export function AgentWebhooks({ agent }: { agent: Pick<Agent, 'id' | 'name' | 'w
   const add = () =>
     setSurface({
       kind: 'create',
-      preset: { workspaceId: agent.workspaceId, mentionAgentId: agent.id },
+      preset: { workspaceId: agent.workspaceId, mentionAgentId: agent.id, agentName: agent.name },
     });
 
   return (

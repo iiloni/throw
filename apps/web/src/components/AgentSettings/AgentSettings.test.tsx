@@ -515,7 +515,11 @@ test('adds a webhook already linked to the agent, in its workspace (THR-252)', a
   fireEvent.click(within(card).getByRole('button', { name: 'Add a webhook for Spare' }));
   const form = await screen.findByRole('dialog', { name: 'Create webhook' });
   expect(within(form).queryByLabelText('Workspace')).toBeNull();
-  expect(within(form).getByLabelText('Sends')).toHaveValue(spare.id);
+  // The agent is fixed, not a choice, so nothing in the form can drop the link.
+  expect(within(form).getByRole('group', { name: 'Sends' })).toHaveTextContent(
+    'When @Spare is mentioned or replied to',
+  );
+  expect(within(form).queryByRole('combobox', { name: 'Sends' })).toBeNull();
   fireEvent.change(within(form).getByLabelText('Project'), { target: { value: site.id } });
   fireEvent.change(within(form).getByLabelText('Wakes it for'), {
     target: { value: 'project_and_mentions' },
@@ -533,6 +537,35 @@ test('adds a webhook already linked to the agent, in its workspace (THR-252)', a
     agentTrigger: 'project_and_mentions',
   });
   expect(webhookHandlers.added).toHaveBeenCalledWith(created);
+});
+
+test('links a webhook to an agent the list has not caught up with yet (THR-252)', async () => {
+  const created = { ...hook, id: '0199a0a0-0000-7000-8000-0000000000d3', mentionAgentId: spare.id };
+  api.createWebhook.mockResolvedValue({ secret: 'throw_whsec_x', webhook: created });
+  const [listed] = inventory().workspaces;
+  await showWithWebhooks(
+    inventory({
+      workspaces: [{ ...listed!, agents: listed!.agents.filter(({ id }) => id !== spare.id) }],
+    }),
+  );
+  const card = screen.getByRole('region', { name: 'Spare' });
+  fireEvent.click(within(card).getByRole('button', { name: 'Add a webhook for Spare' }));
+  const form = await screen.findByRole('dialog', { name: 'Create webhook' });
+  expect(within(form).getByRole('group', { name: 'Sends' })).toHaveTextContent(
+    'When @Spare is mentioned or replied to',
+  );
+  fireEvent.change(within(form).getByLabelText('Project'), { target: { value: site.id } });
+  expect(within(form).getByLabelText('Wakes it for')).toHaveValue('mentions');
+  fireEvent.change(within(form).getByLabelText('Name'), { target: { value: 'Spare wake' } });
+  fireEvent.change(within(form).getByLabelText('Receiver URL'), {
+    target: { value: 'https://hooks.example.com/throw' },
+  });
+  fireEvent.click(within(form).getByRole('button', { name: 'Create webhook' }));
+  await waitFor(() => expect(api.createWebhook).toHaveBeenCalled());
+  expect(api.createWebhook.mock.calls[0]![0]).toMatchObject({
+    mentionAgentId: spare.id,
+    agentTrigger: 'mentions',
+  });
 });
 
 test('refreshes linked webhooks when an agent changes, and lists none from an older server (THR-252)', async () => {

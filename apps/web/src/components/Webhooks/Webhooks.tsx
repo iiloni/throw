@@ -138,8 +138,11 @@ export function scopeOf(webhook: Webhook, workspaces: Workspaces, { withWorkspac
   };
 }
 
-/** What a new webhook starts with, such as the agent whose card it was added from. */
-export type WebhookPreset = { workspaceId: string; mentionAgentId: string };
+/**
+ * What a new webhook starts with: the agent whose card it was added from, which then stays fixed.
+ * The name is the card's, as the list may not have the agent yet.
+ */
+export type WebhookPreset = { workspaceId: string; mentionAgentId: string; agentName: string };
 
 export type Surface =
   | { kind: 'create'; preset?: WebhookPreset }
@@ -458,13 +461,46 @@ function MentionTarget({
         )}
       </select>
       <p id={help} className="text-muted-foreground text-sm">
-        {!value
-          ? 'Sends a notice for every task, comment and project change.'
-          : project && agentTriggers
-            ? `Follows @${agent?.name ?? 'the agent'}: only the projects it can reach, nothing while it is paused, and never its own writes.`
-            : `Sends a comment notice when a comment newly mentions @${agent?.name ?? 'the agent'} or replies to one of its comments, on any task in ${project ? (agentTriggers ? 'the chosen project' : 'the chosen project, if the agent can reach it') : 'a project the agent can reach'}, while it is not paused. Its own comments never wake it.`}
+        {value
+          ? mentionHelp(agent?.name ?? 'the agent', project, agentTriggers)
+          : 'Sends a notice for every task, comment and project change.'}
       </p>
     </div>
+  );
+}
+
+function mentionHelp(agent: string, project: boolean, agentTriggers: boolean) {
+  return project && agentTriggers
+    ? `Follows @${agent}: only the projects it can reach, nothing while it is paused, and never its own writes.`
+    : `Sends a comment notice when a comment newly mentions @${agent} or replies to one of its comments, on any task in ${project ? (agentTriggers ? 'the chosen project' : 'the chosen project, if the agent can reach it') : 'a project the agent can reach'}, while it is not paused. Its own comments never wake it.`;
+}
+
+/**
+ * The agent a webhook added from its card follows, shown as fixed text rather than a choice: a
+ * webhook made there is that agent's, and unlinking it is an edit away.
+ */
+function LinkedAgent({
+  name,
+  paused,
+  project,
+  agentTriggers,
+}: {
+  name: string;
+  paused: boolean;
+  project: boolean;
+  agentTriggers: boolean;
+}) {
+  const help = useId();
+  return (
+    <fieldset aria-describedby={help} className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
+      <legend className="mb-2 p-0 font-medium text-sm">Sends</legend>
+      <p className="rounded-md border border-input px-3 py-2 text-sm">
+        When @{name} is mentioned or replied to{paused ? ' (paused)' : ''}
+      </p>
+      <p id={help} className="text-muted-foreground text-sm">
+        {mentionHelp(name, project, agentTriggers)}
+      </p>
+    </fieldset>
   );
 }
 
@@ -626,8 +662,9 @@ function CreateWebhook({
   const projects = workspace?.projects ?? [];
   const agents = workspace?.agents ?? [];
   const agent = agents.find(({ id }) => id === mentionAgentId);
+  const agentName = agent?.name ?? preset?.agentName;
   const project = projects.find(({ id }) => id === projectId);
-  const trigger = agent && project ? agentTrigger : 'mentions';
+  const trigger = mentionAgentId && agentName && project ? agentTrigger : 'mentions';
   const issue = agentTriggers ? reachIssue(agent, projectId, projects) : null;
   const close = () => {
     if (!busy) onClose();
@@ -746,19 +783,29 @@ function CreateWebhook({
               />
             )}
           </Field>
-          {mentionTargets && agents.length > 0 && (
-            <MentionTarget
-              agents={agents}
+          {preset ? (
+            <LinkedAgent
+              name={preset.agentName}
+              paused={agent?.paused ?? false}
               project={projectId !== null}
               agentTriggers={agentTriggers}
-              value={mentionAgentId}
-              onChange={setMentionAgentId}
-              disabled={busy}
             />
+          ) : (
+            mentionTargets &&
+            agents.length > 0 && (
+              <MentionTarget
+                agents={agents}
+                project={projectId !== null}
+                agentTriggers={agentTriggers}
+                value={mentionAgentId}
+                onChange={setMentionAgentId}
+                disabled={busy}
+              />
+            )
           )}
-          {agentTriggers && agent && project && (
+          {agentTriggers && mentionAgentId && agentName && project && (
             <AgentTrigger
-              agent={agent.name}
+              agent={agentName}
               project={project.name}
               value={trigger}
               onChange={setAgentTrigger}

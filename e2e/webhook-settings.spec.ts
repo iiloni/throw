@@ -324,7 +324,9 @@ test('one webhook wakes an orchestrator for its project and its mentions anywher
     const form = page.getByRole('dialog', { name: 'Create webhook' });
     await form.getByLabel('Name').fill('Wake the orchestrator');
     await form.getByLabel('Receiver URL').fill(receiver.url());
-    await expect(form.getByLabel('Sends')).toHaveValue(agentId);
+    await expect(form.getByRole('group', { name: 'Sends' })).toContainText(
+      'When @Orchestrator is mentioned or replied to',
+    );
     await form.getByLabel('Project').selectOption({ label: 'Site (SITE)' });
     await form
       .getByLabel('Wakes it for')
