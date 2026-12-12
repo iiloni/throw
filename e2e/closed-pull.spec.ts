@@ -17,17 +17,24 @@ async function middle(page: Page, name: string): Promise<Point> {
 /** How far the pill has come in from the screen's right edge. */
 const peeked = async (page: Page) => width(page) - (await peek(page).boundingBox())!.x;
 
+/** Waits until the pager rests on its last page: a pull never starts while it is still snapping. */
+async function pagerAtEnd(page: Page) {
+  await expect(current(page)).toHaveAttribute('aria-label', /^Review, /);
+  const pager = page.locator('[data-pager]');
+  const end = () =>
+    pager.evaluate(
+      (element) => element.scrollLeft + element.clientWidth >= element.scrollWidth - 1,
+    );
+  await expect.poll(end).toBe(true);
+  // Still there a moment later, not passing through on a fling's snap.
+  await page.waitForTimeout(200);
+  await expect.poll(end).toBe(true);
+  await boardAtRest(page);
+}
+
 async function turnToLast(page: Page) {
   await page.getByRole('button', { name: /^Review, / }).click();
-  await expect(current(page)).toHaveAttribute('aria-label', /^Review, /);
-  await expect
-    .poll(() =>
-      page
-        .locator('[data-pager]')
-        .evaluate((pager) => pager.scrollLeft + pager.clientWidth >= pager.scrollWidth - 1),
-    )
-    .toBe(true);
-  await boardAtRest(page);
+  await pagerAtEnd(page);
 }
 
 test.describe('on a phone', () => {
@@ -44,16 +51,16 @@ test.describe('on a phone', () => {
     const tray = drawer(page);
     await expect(current(page)).toHaveAttribute('aria-label', /^Build, /);
 
-    // From an earlier column the swipe turns the page, as it always has.
+    // From an earlier column the swipe turns the page, as it always has. Well past half the
+    // page, so the snap turns it however slowly a loaded runner delivers the moves.
     let touch = await finger(page);
     let from = await middle(page, 'Build');
-    await touch.press(from, 30);
-    await touch.move({ x: from.x - 220, y: from.y }, 240);
+    const across = width(page);
+    await touch.press({ x: across * 0.85, y: from.y }, 30);
+    await touch.move({ x: across * 0.1, y: from.y }, 200);
     await touch.lift();
-    await expect(current(page)).toHaveAttribute('aria-label', /^Review, /);
-    await page.waitForTimeout(600);
+    await pagerAtEnd(page);
     await expect(tray).not.toHaveAttribute('data-page', 'closed');
-    await boardAtRest(page);
 
     // On the last column, a short pull peeks the pill in and springs it back on release.
     from = await middle(page, 'Review');
