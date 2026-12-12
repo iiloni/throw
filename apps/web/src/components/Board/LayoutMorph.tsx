@@ -72,7 +72,7 @@ type Before = {
   /** Everything but the cards, rails and dock: what stands behind the cards. */
   chrome: Still;
   /** Each card on screen, by task, with a copy of it and how much of it was drawn. */
-  cards: Map<string, { box: Box; clip: Insets; still: Still }>;
+  cards: Map<string, { box: Box; cut: Cut; still: Still }>;
   /** The rails and the dock, with where each slides off to. */
   slides: { box: Box; still: Still; dx: number; dy: number; dock: boolean }[];
 };
@@ -82,6 +82,17 @@ type Before = {
  * stands in. A side nothing cuts is negative, leaving its shadow and focus ring room.
  */
 type Insets = { top: number; right: number; bottom: number; left: number };
+
+/**
+ * How a card is cut off: at its `insets`, and faded out over `fades` in from each of them, as
+ * its scroller fades what runs on past its ends.
+ */
+export type Cut = { insets: Insets; fades: Insets };
+
+/** A scroller or clip, and how far in from each of its sides it fades what it holds. */
+type Clipper = { box: Box; fades: Insets };
+
+const NONE: Insets = { top: 0, right: 0, bottom: 0, left: 0 };
 
 type Still = {
   copy: HTMLElement;
@@ -164,6 +175,34 @@ function clippersOf(element: HTMLElement, root: HTMLElement) {
   return clippers;
 }
 
+function lengthOf(style: CSSStyleDeclaration, property: string) {
+  return Number.parseFloat(style.getPropertyValue(property)) || 0;
+}
+
+/**
+ * Where `element` cuts off what it holds, and how far in it fades it out first: a list's
+ * scrolled ends (`[data-edges]` in styles.css) and the board's sides (`[data-seam]`), which end
+ * at a sticky rail's edge where one lies over the scroller.
+ */
+function clipperOf(element: HTMLElement): Clipper {
+  const box = boxOf(element);
+  const area = element.dataset.slot === 'scroll-area-viewport' ? element.parentElement : null;
+  if (!area) return { box, fades: NONE };
+  const fades = { ...NONE };
+  if (area.hasAttribute('data-edges')) {
+    const style = getComputedStyle(area);
+    fades.top = lengthOf(style, '--edge-top');
+    fades.bottom = lengthOf(style, '--edge-bottom');
+  }
+  if (!area.hasAttribute('data-seam')) return { box, fades };
+  const style = getComputedStyle(element);
+  fades.left = lengthOf(style, '--edge-left');
+  fades.right = lengthOf(style, '--edge-right');
+  const left = lengthOf(style, '--inset-left');
+  const right = lengthOf(style, '--inset-right');
+  return { box: { ...box, x: box.x + left, width: box.width - left - right }, fades };
+}
+
 /**
  * Room left past a side of a card nothing cuts, for what it draws outside its box: its shadow
  * and focus ring.
@@ -216,6 +255,39 @@ export function insetsOf(box: Box, visible: Box): Insets {
   };
 }
 
+/**
+ * How `box` is cut off: inside `area`, every one of `clippers` and out from under `covers`,
+ * faded in from each side a clipper cuts it at, as that clipper fades.
+ */
+function cutOf(box: Box, area: Box, clippers: Clipper[], covers: Box[]): Cut {
+  const visible = visibleOf(
+    box,
+    area,
+    clippers.map((clipper) => clipper.box),
+    covers,
+    REACH,
+  );
+  const insets = insetsOf(box, visible);
+  const fade = (side: keyof Insets, edgeOf: (clip: Box) => number, edge: number) =>
+    insets[side] <= 0.5 - REACH
+      ? 0
+      : Math.max(
+          0,
+          ...clippers
+            .filter((clipper) => Math.abs(edgeOf(clipper.box) - edge) < 1)
+            .map((clipper) => clipper.fades[side]),
+        );
+  return {
+    insets,
+    fades: {
+      top: fade('top', (clip) => clip.y, visible.y),
+      right: fade('right', (clip) => clip.x + clip.width, visible.x + visible.width),
+      bottom: fade('bottom', (clip) => clip.y + clip.height, visible.y + visible.height),
+      left: fade('left', (clip) => clip.x, visible.x),
+    },
+  };
+}
+
 /** The insets `t` of the way from `from` to `to`. */
 export function blendInsets(from: Insets, to: Insets, t: number): Insets {
   return {
@@ -234,6 +306,41 @@ export function clipPathOf({ top, right, bottom, left }: Insets) {
   return `inset(${top}px ${right}px ${bottom}px ${left}px)`;
 }
 
+/** The cut `t` of the way from `from` to `to`. */
+export function blendCut(from: Cut, to: Cut, t: number): Cut {
+  return {
+    insets: blendInsets(from.insets, to.insets, t),
+    fades: blendInsets(from.fades, to.fades, t),
+  };
+}
+
+/**
+ * A copy's fade at the sides it is cut at, as its scroller draws it there, or none. Laid over
+ * its box and the reach around it, which its clip bounds.
+ */
+export function maskOf({ insets, fades }: Cut) {
+  if (!fades.top && !fades.right && !fades.bottom && !fades.left) return 'none';
+  const at = (side: keyof Insets) => REACH + insets[side];
+  const across = (from: keyof Insets, to: keyof Insets, direction: string) =>
+    `linear-gradient(${direction}, #0000 ${at(from)}px, #000 ${at(from) + fades[from]}px, #000 calc(100% - ${at(to) + fades[to]}px), #0000 calc(100% - ${at(to)}px))`;
+  return `${across('top', 'bottom', 'to bottom')}, ${across('left', 'right', 'to right')}`;
+}
+
+/** Draws a copy cut off as `cut` has it: clipped at its insets and faded in from them. */
+function cutCopy(copy: HTMLElement, cut: Cut) {
+  copy.style.clipPath = clipPathOf(cut.insets);
+  copy.style.maskImage = maskOf(cut);
+}
+
+/** Lays a copy's mask over its box and the reach around it, where its shadow draws. */
+function maskReach(copy: HTMLElement) {
+  copy.style.setProperty('mask-size', `calc(100% + ${2 * REACH}px) calc(100% + ${2 * REACH}px)`);
+  copy.style.setProperty('mask-position', `${-REACH}px ${-REACH}px`);
+  copy.style.setProperty('mask-repeat', 'no-repeat');
+  copy.style.setProperty('mask-clip', 'no-clip');
+  copy.style.setProperty('mask-composite', 'intersect');
+}
+
 /** Whether a box is drawn on screen, by enough to be followed there. */
 function seen(visible: Box) {
   return visible.width >= 8 && visible.height >= 8;
@@ -245,12 +352,19 @@ function seen(visible: Box) {
  */
 function sight(element: HTMLElement, root: HTMLElement, area: Box, covers: HTMLElement[] = []) {
   const box = boxOf(element);
-  const clips = clippersOf(element, root).map(boxOf);
+  const clippers = clippersOf(element, root).map(clipperOf);
   const over = covers.filter((cover) => !cover.contains(element)).map(boxOf);
   return {
     box,
-    shown: seen(visibleOf(box, area, clips, over)),
-    clip: insetsOf(box, visibleOf(box, area, clips, over, REACH)),
+    shown: seen(
+      visibleOf(
+        box,
+        area,
+        clippers.map((clipper) => clipper.box),
+        over,
+      ),
+    ),
+    cut: cutOf(box, area, clippers, over),
   };
 }
 
@@ -326,10 +440,10 @@ function before(root: HTMLElement): Before {
   // is copied as cut off as it was drawn: its copy flies over the headers and rails around it.
   const area = areaOf(root);
   const rails = sliding.filter((element) => element.matches('.board-rail'));
-  const cards = new Map<string, { box: Box; clip: Insets; still: Still }>();
+  const cards = new Map<string, { box: Box; cut: Cut; still: Still }>();
   for (const [key, place] of places) {
-    const { box, shown, clip } = sight(place, root, area, rails);
-    if (shown) cards.set(key, { box, clip, still: stillOf(place) });
+    const { box, shown, cut } = sight(place, root, area, rails);
+    if (shown) cards.set(key, { box, cut, still: stillOf(place) });
   }
 
   const slides = sliding
@@ -562,10 +676,12 @@ function morph(root: HTMLElement, was: Before, compact: boolean) {
 
   // Every card on screen is drawn where it was until it knows where it goes.
   const copies = new Map<string, HTMLElement>();
-  // Each is cut off as it was, rather than drawn whole over the headers and rails around it.
+  // Each is cut off as it was, rather than drawn whole over the headers and rails around it,
+  // and fades out where its list faded it.
   for (const [key, card] of was.cards) {
     const copy = place(layer, card.still, card.box, origin);
-    copy.style.clipPath = clipPathOf(card.clip);
+    maskReach(copy);
+    cutCopy(copy, card.cut);
     copies.set(key, copy);
   }
   // The dock going stays over the cards, as it stood over them.
@@ -592,7 +708,7 @@ function morph(root: HTMLElement, was: Before, compact: boolean) {
       copy: HTMLElement;
       element: HTMLElement;
       from: Box;
-      clip: Insets;
+      cut: Cut;
       clippers: HTMLElement[];
     }[] = [];
     const still: HTMLElement[] = [];
@@ -603,8 +719,8 @@ function morph(root: HTMLElement, was: Before, compact: boolean) {
         copies.delete(key);
         hide(element);
         copy.style.height = 'auto';
-        const { box: from, clip } = was.cards.get(key)!;
-        flights.push({ copy, element, from, clip, clippers: clippersOf(element, root) });
+        const { box: from, cut } = was.cards.get(key)!;
+        flights.push({ copy, element, from, cut, clippers: clippersOf(element, root) });
         continue;
       }
       still.push(element);
@@ -618,23 +734,21 @@ function morph(root: HTMLElement, was: Before, compact: boolean) {
     // One spring carries every card, so each frame reads where they all go before it moves
     // any: reading a place after moving a copy would lay the page out again for every card.
     // A place may still be settling (a page turning to it), so each copy heads for where its
-    // card is now rather than where it was when it set off. Its clip turns from what cut the
-    // card off where it was to what cuts it off there, so it lands as cut off as the card.
+    // card is now rather than where it was when it set off. Its clip and fade turn from what
+    // cut the card off where it was to what cuts it off there, so it lands as cut off and
+    // faded as the card.
     const fly = (t: number) => {
       const base = boxOf(layer);
       const area = areaOf(root);
       const targets = flights.map(({ element, clippers }) => {
         const box = boxOf(element);
-        return {
-          box,
-          clip: insetsOf(box, visibleOf(box, area, clippers.map(boxOf), [], REACH)),
-        };
+        return { box, cut: cutOf(box, area, clippers.map(clipperOf), []) };
       });
-      flights.forEach(({ copy, from, clip }, index) => {
+      flights.forEach(({ copy, from, cut }, index) => {
         const to = targets[index]!;
         copy.style.transform = `translate(${from.x + (to.box.x - from.x) * t - base.x}px, ${from.y + (to.box.y - from.y) * t - base.y}px)`;
         copy.style.width = `${from.width + (to.box.width - from.width) * t}px`;
-        copy.style.clipPath = clipPathOf(blendInsets(clip, to.clip, t));
+        cutCopy(copy, blendCut(cut, to.cut, t));
       });
     };
     // Landed, each card fades from its copy into itself: the card in place differs from what
@@ -663,7 +777,8 @@ function morph(root: HTMLElement, was: Before, compact: boolean) {
           reveal(flights.map(({ element }) => element));
         }),
       );
-    // A card with no place on screen in the new layout fades where it was, cut off as it was.
+    // A card with no place on screen in the new layout fades where it was, cut off and faded at
+    // its list's edge as it was.
     for (const copy of copies.values()) {
       copy.style.height = 'auto';
       const start = copy.style.transform;

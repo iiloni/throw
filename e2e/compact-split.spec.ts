@@ -401,10 +401,7 @@ test.describe('the board beside a task on a narrow desktop', () => {
       `[data-drop-list="status:${build}"] [data-slot="scroll-area-viewport"]`,
     );
 
-    /**
-     * Scrolls the Build column's list so a card stands half out of it at the top, and names it
-     * and a card shown whole well beneath it, which opens without scrolling the list.
-     */
+    /** Scrolls the Build column's list so a card stands half out of it at the top. */
     const cutOne = () =>
       list.evaluate(async (viewport) => {
         const cards = () => [...viewport.querySelectorAll<HTMLElement>('[data-rearrange-card]')];
@@ -415,20 +412,10 @@ test.describe('the board beside a task on a narrow desktop', () => {
         // Still scrolled there a moment later: nothing settling on the board has moved it.
         await new Promise((done) => setTimeout(done, 300));
         const top = viewport.getBoundingClientRect().top;
-        const cut = cards().find((card) => {
+        return cards().some((card) => {
           const box = card.getBoundingClientRect();
           return box.top < top - 10 && box.bottom > top + 10;
         });
-        // Well inside the list: opening a card by its edge scrolls it clear of the list's fade.
-        const bottom = viewport.getBoundingClientRect().bottom;
-        const whole = cards().find((card) => {
-          const box = card.getBoundingClientRect();
-          return box.top > top + 64 && box.bottom < bottom - 64;
-        });
-        return {
-          cut: cut?.querySelector<HTMLElement>('[data-card-id]')?.dataset.cardId ?? null,
-          whole: whole?.querySelector<HTMLElement>('[data-card-id]')?.dataset.cardId ?? null,
-        };
       });
     /** The list's edges as the board stands now. */
     const edges = () =>
@@ -437,7 +424,7 @@ test.describe('the board beside a task on a narrow desktop', () => {
         return { top: box.top, bottom: box.bottom };
       });
     type Edges = { top: number; bottom: number };
-    type Drawn = { top: number; bottom: number; cut: number };
+    type Drawn = { top: number; bottom: number; cut: number; faded: boolean };
     /** What of each card's copy is drawn, every frame the morph's layer is up. */
     const sampleCopies = () =>
       page.evaluate(() => {
@@ -458,7 +445,12 @@ test.describe('the board beside a task on a narrow desktop', () => {
               const bottom = sides[2] ?? top;
               const box = holder.getBoundingClientRect();
               if (Number(getComputedStyle(holder).opacity) < 0.05) continue;
-              drawn.push({ top: box.top + top, bottom: box.bottom - bottom, cut: top });
+              drawn.push({
+                top: box.top + top,
+                bottom: box.bottom - bottom,
+                cut: top,
+                faded: holder.style.maskImage.includes('gradient'),
+              });
             }
             frames.push(drawn);
           } else if (state.seen) {
@@ -484,8 +476,9 @@ test.describe('the board beside a task on a narrow desktop', () => {
      */
     const insideLists = (frames: Drawn[][], from: Edges, to: Edges) => {
       expect(frames.length).toBeGreaterThan(4);
-      // The copy of the card cut off where it set off is cut off as it was.
-      expect(frames[0]!.some((copy) => copy.cut > 10)).toBe(true);
+      // The copy of the card cut off where it set off is cut off as it was, and fades out
+      // there as its list faded it.
+      expect(frames[0]!.some((copy) => copy.cut > 10 && copy.faded)).toBe(true);
       const top = Math.min(from.top, to.top) - 1;
       const bottom = Math.max(from.bottom, to.bottom) + 1;
       for (const frame of frames)
@@ -496,23 +489,15 @@ test.describe('the board beside a task on a narrow desktop', () => {
     };
 
     /** `cutOne`, once the board has settled enough for it to hold. */
-    const cutSettled = async () => {
-      let cut: Awaited<ReturnType<typeof cutOne>> = { cut: null, whole: null };
-      await expect
-        .poll(async () => {
-          cut = await cutOne();
-          return cut.cut !== null && cut.whole !== null;
-        })
-        .toBe(true);
-      return cut;
-    };
+    const cutSettled = () => expect.poll(cutOne).toBe(true);
 
-    // The full board, with a card half scrolled up under the column's header.
+    // The full board, with a card half scrolled up under the column's header. The task opens
+    // from another column, which leaves this one as it stands.
     await expect(card(page, 'More work 8')).toBeAttached();
-    const full = await cutSettled();
+    await cutSettled();
     const fullEdges = await edges();
     await sampleCopies();
-    await page.locator(`[data-card-id="${full.whole}"]:not([data-overlay])`).first().click();
+    await card(page, 'Review this').click();
     await expect(compactBoard(page)).toBeVisible();
     const opening = await sampled();
     await expect(page.locator('[data-layout-morph]')).toHaveCount(0);
@@ -520,6 +505,13 @@ test.describe('the board beside a task on a narrow desktop', () => {
     insideLists(opening, fullEdges, compactEdges);
 
     // And back: the compact column's card cut off under the columns' track.
+    await flow(page)
+      .getByRole('button', { name: /^Build, \d+ tasks?$/ })
+      .click();
+    await expect(flow(page).getByRole('button', { name: /^Build, \d+ tasks?$/ })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
     await cutSettled();
     await sampleCopies();
     await page.getByRole('button', { name: 'Back to the board', exact: true }).click();

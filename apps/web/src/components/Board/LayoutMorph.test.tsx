@@ -1,7 +1,7 @@
 import { render } from '@testing-library/react';
-import { useRef } from 'react';
+import { type CSSProperties, useRef } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { blendInsets, clipPathOf, insetsOf, LayoutMorph, REACH } from './LayoutMorph';
+import { blendInsets, clipPathOf, insetsOf, LayoutMorph, maskOf, REACH } from './LayoutMorph';
 
 /** Each element's box in a layout jsdom does not draw, by its id. */
 function lay(boxes: Record<string, DOMRect>) {
@@ -14,7 +14,16 @@ function lay(boxes: Record<string, DOMRect>) {
 }
 
 /** A full layout whose card is half scrolled up out of its column's list, under its header. */
-function Scrolled({ compact, rail = false }: { compact: boolean; rail?: boolean }) {
+function Scrolled({
+  compact,
+  rail = false,
+  edges = false,
+}: {
+  compact: boolean;
+  rail?: boolean;
+  /** Its list fades out at its scrolled ends, as a board's lists do. */
+  edges?: boolean;
+}) {
   const root = useRef<HTMLDivElement>(null);
   return (
     <div ref={root} id="half" className="relative flex">
@@ -36,9 +45,15 @@ function Scrolled({ compact, rail = false }: { compact: boolean; rail?: boolean 
           <div className="column-head" id="head">
             Build
           </div>
-          <div id="list" style={{ overflowY: 'auto' }}>
-            <div data-rearrange-card="" id="card">
-              <article data-card-id="task">Full card</article>
+          <div
+            data-slot="scroll-area"
+            data-edges={edges ? '' : undefined}
+            style={{ '--edge-top': '18px' } as CSSProperties}
+          >
+            <div data-slot="scroll-area-viewport" id="list" style={{ overflowY: 'auto' }}>
+              <div data-rearrange-card="" id="card">
+                <article data-card-id="task">Full card</article>
+              </div>
             </div>
           </div>
         </div>
@@ -110,6 +125,27 @@ describe('LayoutMorph', () => {
     );
   });
 
+  it('fades the copy in from its cut as its list fades its scrolled end', () => {
+    lay({
+      half: new DOMRect(0, 0, 400, 600),
+      full: new DOMRect(0, 0, 400, 600),
+      head: new DOMRect(0, 0, 400, 48),
+      list: new DOMRect(0, 48, 400, 552),
+      card: new DOMRect(16, 8, 368, 100),
+    });
+    const { container, rerender } = render(<Scrolled compact={false} edges />);
+    rerender(<Scrolled compact edges />);
+    const copy = [...container.querySelectorAll<HTMLElement>('[data-layout-morph] > div')].find(
+      (holder) => holder.textContent === 'Full card',
+    );
+    const insets = { top: 40, right: -16, bottom: -REACH, left: -16 };
+    expect(copy?.style.clipPath).toBe(clipPathOf(insets));
+    // Only the cut end fades, over as much as the list's own fade.
+    expect(copy?.style.maskImage).toBe(
+      maskOf({ insets, fades: { top: 18, right: 0, bottom: 0, left: 0 } }),
+    );
+  });
+
   it('keeps a card scrolled under a rail lying over the columns cut off at its edge', () => {
     lay({
       half: new DOMRect(0, 0, 400, 600),
@@ -148,6 +184,15 @@ describe('LayoutMorph', () => {
       bottom: -10,
       left: -REACH,
     });
+  });
+
+  it('draws a fade from a cut side over the reach a copy is laid in, and none uncut', () => {
+    const insets = { top: 40, right: -REACH, bottom: -REACH, left: -REACH };
+    expect(maskOf({ insets, fades: { top: 0, right: 0, bottom: 0, left: 0 } })).toBe('none');
+    expect(maskOf({ insets, fades: { top: 18, right: 0, bottom: 0, left: 0 } })).toBe(
+      `linear-gradient(to bottom, #0000 ${REACH + 40}px, #000 ${REACH + 58}px, #000 calc(100% - 0px), #0000 calc(100% - 0px)), ` +
+        'linear-gradient(to right, #0000 0px, #000 0px, #000 calc(100% - 0px), #0000 calc(100% - 0px))',
+    );
   });
 
   it('switches in place with reduced motion', () => {
