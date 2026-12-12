@@ -447,7 +447,7 @@ export function AppShell() {
                   '--rail-slack': rail.slack,
                 } as MotionStyle
               }
-              className="glass sticky top-0 flex h-dvh shrink-0 flex-col overflow-visible border-y-0 border-l-0 pt-[calc(var(--safe-top)+0.75rem)] pb-[calc(var(--safe-bottom)+0.75rem)] pl-[var(--safe-left)]"
+              className="glass sticky top-0 flex h-dvh shrink-0 flex-col overflow-visible border-y-0! border-l-0! pt-[calc(var(--safe-top)+0.75rem)] pb-[calc(var(--safe-bottom)+0.75rem)] pl-[var(--safe-left)]"
             >
               {/*
               Inset so the mark sits on the rail's icon column. The lockup is laid out for the

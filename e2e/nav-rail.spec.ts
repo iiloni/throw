@@ -69,6 +69,14 @@ test.describe('navigation rail', () => {
     await fixture(page);
     const rail = page.getByRole('complementary', { name: 'Navigation rail', exact: true });
     await expect(rail).toHaveAttribute('data-expanded', 'true');
+    // Only its inner edge has a border: one on the screen's edge would narrow every row and
+    // take its centre off the icon column.
+    expect(
+      await rail.evaluate((element) => {
+        const style = getComputedStyle(element);
+        return [style.borderLeftWidth, style.borderTopWidth, style.borderBottomWidth];
+      }),
+    ).toEqual(['0px', '0px', '0px']);
 
     for (const expanded of ['false', 'true']) {
       const samples = await sampleToggle(page);

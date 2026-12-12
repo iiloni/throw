@@ -150,12 +150,14 @@ test('brand surfaces preserve artwork, contrast and usable layout on light and d
         ),
       )
       .toBe(true);
-    // The mark shares the collapsed rail's icon column.
+    // The mark shares the collapsed rail's icon column: Settings' icon, not its row, whose
+    // centre is only on the column while the row is the width of a rail without borders.
     await expect
       .poll(async () => {
         const mark = await brand.boundingBox();
         const settings = await page
           .getByRole('link', { name: 'Settings', exact: true })
+          .locator('svg')
           .boundingBox();
         return Math.abs(mark!.x + mark!.width / 2 - (settings!.x + settings!.width / 2));
       })
