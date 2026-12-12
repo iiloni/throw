@@ -157,6 +157,9 @@ that follows the repository, in project id order (`dispatchGithubEvent`).
 Its opt-in status rules (`github/statusRules.ts`) move linked tasks when a pull request or issue
 changes state, in the delivery's transaction and as a board move would; the link and status
 change share one history entry and one webhook (`recordGithubChange` in `github/linkData.ts`).
+GitHub does not order deliveries, so a rule answers the first state-changing action a link
+gets, not a change in its shown state: the link's server-only `ruleState` (`changesState`)
+lets an `opened` that follows `labeled` fire and keeps a late `opened` from moving anything.
 The app reads them from the project's view and saves them with `PATCH …/status-rules`
 (`saveRules` in `lib/githubSettings.ts`), from the GitHub page's Status rules, shown once for all
 its repositories (`GithubConnection/StatusRules.tsx`): a status menu on

@@ -1024,6 +1024,10 @@ export const taskGithubLinks = pgTable(
     >(),
     reviews:
       jsonb().$type<Record<string, { state: TaskGithubLink['reviewDecision']; id: number }>>(),
+    // The state the last state-changing delivery (`opened`, `closed`…) put the item in, which
+    // its status rules have answered. Null until one arrives: a delivery such as `labeled` can
+    // link an item before its `opened` does (ADR 0017).
+    ruleState: text().$type<TaskGithubLink['state']>(),
   },
   (t) => [
     index().on(t.workspaceId),
