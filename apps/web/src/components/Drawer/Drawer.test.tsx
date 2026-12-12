@@ -10,7 +10,8 @@ vi.mock('motion/react', async (original) => ({
   useReducedMotion: () => motionPreference.reduced,
 }));
 
-import { Drawer, type DrawerPage } from './Drawer';
+import { type Detent, Drawer, type DrawerPage } from './Drawer';
+import { createDrawerLift } from './lift';
 
 const HEIGHT = 800;
 const HALF = Math.round(HEIGHT * 0.42);
@@ -429,5 +430,76 @@ describe('Drawer motion', () => {
     }
     expect(onSettle).toHaveBeenCalledTimes(1);
     expect(offset()).toBe(0);
+  });
+});
+
+describe('Drawer lift', () => {
+  function lifted({
+    detent = 'closed',
+    page = null,
+    detents,
+    gesturesDisabled,
+  }: {
+    detent?: Detent;
+    page?: DrawerPage | null;
+    detents?: Detent[];
+    gesturesDisabled?: boolean;
+  } = {}) {
+    const lift = createDrawerLift();
+    const onDetent = vi.fn();
+    render(
+      <Drawer
+        label="Backlog"
+        dock={<p>Dock</p>}
+        detent={detent}
+        detents={detents}
+        onDetent={onDetent}
+        page={page}
+        onClosePage={() => {}}
+        gesturesDisabled={gesturesDisabled}
+        lift={lift}
+      >
+        <p>Backlog list</p>
+      </Drawer>,
+    );
+    return { lift, onDetent };
+  }
+
+  it('follows the finger up from the dock and settles at the height a dock pull would', async () => {
+    const { lift, onDetent } = lifted();
+    await settled();
+    expect(lift.ready()).toBe(true);
+    act(() => {
+      for (let step = 0; step < 6; step++) lift.move(-50);
+    });
+    now += 16;
+    await settled();
+    expect(offset()).toBe(HEIGHT - 300);
+    act(() => lift.end(-300, 0));
+    expect(onDetent).toHaveBeenCalledWith('half');
+  });
+
+  it('springs back to the dock from a short lift, and goes higher when flung', async () => {
+    const { lift, onDetent } = lifted();
+    await settled();
+    act(() => lift.move(-60));
+    act(() => lift.end(-60, 0));
+    await settled();
+    expect(onDetent).not.toHaveBeenCalled();
+    expect(offset()).toBe(HEIGHT);
+    act(() => lift.move(-60));
+    act(() => lift.end(-60, -3000));
+    expect(onDetent).toHaveBeenCalledWith('half');
+  });
+
+  it('is not ready while open, paged, held or without heights to rise to', async () => {
+    expect(lifted({ detent: 'half' }).lift.ready()).toBe(false);
+    expect(lifted({ page: settings }).lift.ready()).toBe(false);
+    expect(lifted({ gesturesDisabled: true }).lift.ready()).toBe(false);
+    expect(lifted({ detents: ['closed'] }).lift.ready()).toBe(false);
+    // Unconnected, a lift does nothing.
+    const orphan = createDrawerLift();
+    expect(orphan.ready()).toBe(false);
+    expect(() => orphan.move(-40)).not.toThrow();
   });
 });

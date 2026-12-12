@@ -184,6 +184,7 @@ function ShellDrawer({ host }: { host: Host }) {
         move={slot?.move}
         floatMove={slot?.floatMove}
         onSettle={slot?.onSettle}
+        lift={slot?.lift}
       >
         {/* A new screen's content is its own, as its dock is, never the last screen's reused. */}
         <Fragment key={id ?? NONE}>{slot?.children ?? null}</Fragment>
