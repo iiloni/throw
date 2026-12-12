@@ -58,27 +58,56 @@ export const webhookUrlSchema = z
   .max(MAX_WEBHOOK_URL_LENGTH)
   .pipe(z.url({ protocol: /^https?$/ }));
 
-export const createWebhookSchema = z.strictObject({
-  workspaceId: z.uuid(),
-  /** Limits events to one project in the workspace. Null follows the whole workspace. */
-  projectId: z.uuid().nullable().default(null),
-  name: webhookNameSchema,
-  url: webhookUrlSchema,
-  /** Skips writes made through MCP tokens, so an agent is not woken by its own changes. */
-  ignoreTokenWrites: z.boolean().default(true),
-  /**
-   * Seconds without changes before a delivery is sent. Left out means 0, so a client only
-   * sends it to a server that lists `quietWindow` support and older servers keep accepting
-   * the body.
-   */
-  quietWindowSeconds: webhookQuietWindowSchema.optional(),
-  /**
-   * Follows only comments that `@mention` this agent of the user's in the workspace (THR-216).
-   * Left out or null follows every change in scope. Sent only to a server that lists
-   * `mentionTargets`, as older servers refuse the field.
-   */
-  mentionAgentId: z.uuid().nullable().optional(),
-});
+/**
+ * What a webhook linked to an agent (`mentionAgentId`) wakes it for (THR-252). `mentions`: only
+ * comments that newly mention the agent or reply to its comments, in the webhook's project or,
+ * without one, every project the agent reaches. `project_and_mentions`: every change in the
+ * webhook's project, and the agent's mentions and replies in any project it reaches, as one
+ * webhook with one delivery per change. Either way the agent's pause and project scope apply,
+ * and its own writes never wake it.
+ */
+export const WEBHOOK_AGENT_TRIGGERS = ['mentions', 'project_and_mentions'] as const;
+export const webhookAgentTriggerSchema = z.enum(WEBHOOK_AGENT_TRIGGERS);
+export type WebhookAgentTrigger = z.infer<typeof webhookAgentTriggerSchema>;
+
+const triggerNeeds = {
+  message: 'Every change in a project and an agent’s mentions needs both an agent and a project',
+  path: ['agentTrigger'],
+};
+
+export const createWebhookSchema = z
+  .strictObject({
+    workspaceId: z.uuid(),
+    /** Limits events to one project in the workspace. Null follows the whole workspace. */
+    projectId: z.uuid().nullable().default(null),
+    name: webhookNameSchema,
+    url: webhookUrlSchema,
+    /** Skips writes made through MCP tokens, so an agent is not woken by its own changes. */
+    ignoreTokenWrites: z.boolean().default(true),
+    /**
+     * Seconds without changes before a delivery is sent. Left out means 0, so a client only
+     * sends it to a server that lists `quietWindow` support and older servers keep accepting
+     * the body.
+     */
+    quietWindowSeconds: webhookQuietWindowSchema.optional(),
+    /**
+     * Follows only comments that `@mention` this agent of the user's in the workspace (THR-216).
+     * Left out or null follows every change in scope. Sent only to a server that lists
+     * `mentionTargets`, as older servers refuse the field.
+     */
+    mentionAgentId: z.uuid().nullable().optional(),
+    /**
+     * What the agent is woken for (THR-252). Left out means `mentions`. Sent only to a server that
+     * lists `agentTriggers`, as older servers refuse the field.
+     */
+    agentTrigger: webhookAgentTriggerSchema.optional(),
+  })
+  .refine(
+    (body) =>
+      body.agentTrigger !== 'project_and_mentions' ||
+      (Boolean(body.mentionAgentId) && body.projectId !== null),
+    triggerNeeds,
+  );
 
 export const updateWebhookSchema = z
   .strictObject({
@@ -89,6 +118,11 @@ export const updateWebhookSchema = z
     enabled: z.boolean(),
     quietWindowSeconds: webhookQuietWindowSchema,
     mentionAgentId: z.uuid().nullable(),
+    /**
+     * Checked against the agent and project the webhook has after the change. Left out, a
+     * change that leaves it without an agent or a project goes back to `mentions`.
+     */
+    agentTrigger: webhookAgentTriggerSchema,
   })
   .partial()
   .refine((body) => Object.keys(body).length > 0, 'Change at least one field');
@@ -107,6 +141,8 @@ export const webhookSchema = z.object({
   quietWindowSeconds: z.number().int().min(0).default(0),
   /** The agent whose `@mentions` it follows, or null for every change. Absent from older servers. */
   mentionAgentId: z.uuid().nullable().default(null),
+  /** What the linked agent is woken for. Absent from servers before THR-252: `mentions`. */
+  agentTrigger: webhookAgentTriggerSchema.default('mentions'),
   createdAt: timestampSchema,
   lastDeliveryAt: timestampSchema.nullable(),
   lastDeliveryStatus: webhookDeliveryStatusSchema.nullable(),
@@ -121,13 +157,31 @@ export const webhooksResponseSchema = z.object({
   quietWindow: z.boolean().default(false),
   /** The server accepts `mentionAgentId` (THR-216). Older servers leave it out and refuse it. */
   mentionTargets: z.boolean().default(false),
+  /**
+   * The server accepts `agentTrigger`, checks a linked agent's project scope and lists each
+   * agent's pause and projects (THR-252). Older servers leave it out and refuse the field.
+   */
+  agentTriggers: z.boolean().default(false),
   workspaces: z.array(
     z.object({
       id: z.uuid(),
       name: z.string(),
       projects: z.array(z.object({ id: z.uuid(), name: z.string(), key: z.string() })),
-      /** The user's own agents there, which a webhook can follow the mentions of. */
-      agents: z.array(z.object({ id: z.uuid(), name: z.string() })).default([]),
+      /**
+       * The user's own agents there, which a webhook can link to. A webhook follows only what
+       * its agent may read: nothing while it is `paused`, and only its `projectIds` (null for
+       * every project). Both absent from servers before THR-252.
+       */
+      agents: z
+        .array(
+          z.object({
+            id: z.uuid(),
+            name: z.string(),
+            paused: z.boolean().default(false),
+            projectIds: z.array(z.uuid()).nullable().default(null),
+          }),
+        )
+        .default([]),
     }),
   ),
 });

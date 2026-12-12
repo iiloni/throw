@@ -6,6 +6,7 @@ const inventory: WebhooksResponse = {
   webhooks: [],
   quietWindow: true,
   mentionTargets: true,
+  agentTriggers: true,
   workspaces: [],
 };
 const webhooks = vi.hoisted(() => vi.fn());
@@ -28,6 +29,7 @@ const webhook: Webhook = {
   enabled: true,
   quietWindowSeconds: 0,
   mentionAgentId: null,
+  agentTrigger: 'mentions',
   createdAt: '2026-12-04T10:00:00.000Z',
   lastDeliveryAt: null,
   lastDeliveryStatus: null,
@@ -53,7 +55,14 @@ it('asks again about quiet mode whenever a webhook is added, changed or removed'
 it('refreshes behind what is shown, unless the page changed a webhook meanwhile', async () => {
   const { result } = renderHook(() => useWebhookSettings());
   await waitFor(() => expect(result.current.state.status).toBe('ready'));
-  const agents = [{ id: '019a0000-0000-7000-8000-0000000000a1', name: 'Reviewer' }];
+  const agents = [
+    {
+      id: '019a0000-0000-7000-8000-0000000000a1',
+      name: 'Reviewer',
+      paused: false,
+      projectIds: null,
+    },
+  ];
   const fresh: WebhooksResponse = {
     ...inventory,
     workspaces: [{ id: webhook.workspaceId, name: 'Personal', projects: [], agents }],

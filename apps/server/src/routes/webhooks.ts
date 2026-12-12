@@ -17,7 +17,7 @@ import { uuidv7 } from 'uuidv7';
 import { z } from 'zod';
 import type { AppEnv } from '../context';
 import { type Db, db, type Transaction } from '../db/client';
-import { agents, projects, webhooks, workspaces } from '../db/schema';
+import { agentProjectScopes, agents, projects, webhooks, workspaces } from '../db/schema';
 import { requireUser } from '../lib/requireUser';
 import { isMember, memberWorkspaces } from '../lib/workspaces';
 import { webhookPolicy, webhookSecretKey } from '../webhooks/config';
@@ -42,6 +42,7 @@ function metadata(row: Row): Webhook {
     enabled: row.enabled,
     quietWindowSeconds: row.quietWindowSeconds,
     mentionAgentId: row.mentionAgentId,
+    agentTrigger: row.agentTrigger,
     createdAt: row.createdAt.toISOString(),
     lastDeliveryAt: row.lastDeliveryAt?.toISOString() ?? null,
     lastDeliveryStatus: row.lastDeliveryStatus ?? null,
@@ -72,12 +73,20 @@ async function activeProject(
 }
 
 /**
- * The user's own agent in the workspace, whose mentions a webhook may follow (THR-216). Held
- * until the write commits, so a merge or deletion of the agent waits for it.
+ * Checks the agent a webhook links to (THR-216): the user's own in the workspace, reaching the
+ * webhook's project, if it has one, through its project scope (THR-252), since the webhook
+ * follows only what the agent may read. Held until the write commits, so a merge, deletion or
+ * change of the agent's projects waits for it. Answers what is wrong, or null.
  */
-async function ownAgent(tx: Transaction, userId: string, workspaceId: string, agentId: string) {
+async function checkAgent(
+  tx: Transaction,
+  userId: string,
+  workspaceId: string,
+  agentId: string,
+  projectId: string | null,
+) {
   const [agent] = await tx
-    .select({ id: agents.id })
+    .select({ id: agents.id, name: agents.name, projectScope: agents.projectScope })
     .from(agents)
     .where(
       and(
@@ -88,10 +97,25 @@ async function ownAgent(tx: Transaction, userId: string, workspaceId: string, ag
       ),
     )
     .for('key share');
-  return agent;
+  if (!agent) return agentNotFound;
+  if (projectId === null || agent.projectScope === 'all') return null;
+  const [reached] = await tx
+    .select({ projectId: agentProjectScopes.projectId })
+    .from(agentProjectScopes)
+    .where(
+      and(eq(agentProjectScopes.agentId, agent.id), eq(agentProjectScopes.projectId, projectId)),
+    );
+  return reached
+    ? null
+    : {
+        error: `${agent.name} cannot reach that project. Choose one of its projects, or change its access in Settings → Agents.`,
+      };
 }
 
 const agentNotFound = { error: 'Choose one of your agents in the webhook’s workspace' };
+const triggerNeeds = {
+  error: 'Every change in a project and an agent’s mentions needs both an agent and a project',
+};
 
 const ownWebhook = (userId: string, id: string) =>
   db
@@ -137,18 +161,38 @@ export const webhookRoutes = new Hono<AppEnv>()
         )
         .orderBy(projects.position, projects.id),
       db
-        .select({ id: agents.id, workspaceId: agents.workspaceId, name: agents.name })
+        .select({
+          id: agents.id,
+          workspaceId: agents.workspaceId,
+          name: agents.name,
+          paused: agents.paused,
+          projectScope: agents.projectScope,
+        })
         .from(agents)
         .where(
           and(eq(agents.userId, userId), inArray(agents.workspaceId, memberWorkspaces(db, userId))),
         )
         .orderBy(agents.name, agents.id),
     ]);
+    const selected = own.filter(({ projectScope }) => projectScope === 'selected');
+    const scopes = selected.length
+      ? await db
+          .select({ agentId: agentProjectScopes.agentId, projectId: agentProjectScopes.projectId })
+          .from(agentProjectScopes)
+          .where(
+            inArray(
+              agentProjectScopes.agentId,
+              selected.map(({ id }) => id),
+            ),
+          )
+          .orderBy(agentProjectScopes.projectId)
+      : [];
     return c.json(
       webhooksResponseSchema.parse({
         webhooks: rows.map(metadata),
         quietWindow: true,
         mentionTargets: true,
+        agentTriggers: true,
         workspaces: reachable.map((workspace) => ({
           ...workspace,
           projects: active
@@ -156,7 +200,15 @@ export const webhookRoutes = new Hono<AppEnv>()
             .map(({ id, name, key }) => ({ id, name, key })),
           agents: own
             .filter((agent) => agent.workspaceId === workspace.id)
-            .map(({ id, name }) => ({ id, name })),
+            .map(({ id, name, paused, projectScope }) => ({
+              id,
+              name,
+              paused,
+              projectIds:
+                projectScope === 'all'
+                  ? null
+                  : scopes.filter((scope) => scope.agentId === id).map((scope) => scope.projectId),
+            })),
         })),
       }),
     );
@@ -208,11 +260,16 @@ export const webhookRoutes = new Hono<AppEnv>()
       if (!workspace) return 'workspace';
       if (body.projectId && !(await activeProject(tx, userId, body.workspaceId, body.projectId)))
         return 'project';
-      if (
-        body.mentionAgentId &&
-        !(await ownAgent(tx, userId, body.workspaceId, body.mentionAgentId))
-      )
-        return 'agent';
+      if (body.mentionAgentId) {
+        const refused = await checkAgent(
+          tx,
+          userId,
+          body.workspaceId,
+          body.mentionAgentId,
+          body.projectId,
+        );
+        if (refused) return refused;
+      }
       const [inserted] = await tx
         .insert(webhooks)
         .values({
@@ -226,13 +283,14 @@ export const webhookRoutes = new Hono<AppEnv>()
           ignoreTokenWrites: body.ignoreTokenWrites,
           quietWindowSeconds: body.quietWindowSeconds ?? 0,
           mentionAgentId: body.mentionAgentId ?? null,
+          agentTrigger: body.agentTrigger ?? 'mentions',
         })
         .returning();
       return inserted!;
     });
     if (row === 'workspace') return c.json({ error: 'Workspace not found' }, 404);
     if (row === 'project') return c.json({ error: 'Project not found' }, 404);
-    if (row === 'agent') return c.json(agentNotFound, 400);
+    if ('error' in row) return c.json(row, 400);
     return c.json(webhookSecretResponseSchema.parse({ secret, webhook: metadata(row) }), 201);
   })
   .patch('/:id', idParam, zValidator('json', updateWebhookSchema), async (c) => {
@@ -251,29 +309,54 @@ export const webhookRoutes = new Hono<AppEnv>()
     }
     if (body.projectId && !(await activeProject(db, userId, current.workspaceId, body.projectId)))
       return c.json({ error: 'Project not found' }, 404);
+    const target = {
+      projectId: body.projectId !== undefined ? body.projectId : current.projectId,
+      mentionAgentId:
+        body.mentionAgentId !== undefined ? body.mentionAgentId : current.mentionAgentId,
+      agentTrigger: body.agentTrigger ?? current.agentTrigger,
+    };
+    if (
+      target.agentTrigger === 'project_and_mentions' &&
+      (!target.mentionAgentId || !target.projectId)
+    ) {
+      // An app from before THR-252 sends no trigger: clearing the agent or the project leaves
+      // what it shows, a plain webhook or one of the agent's mentions alone.
+      if (body.agentTrigger) return c.json(triggerNeeds, 400);
+      target.agentTrigger = 'mentions';
+    }
+    const retargeted =
+      target.projectId !== current.projectId ||
+      target.mentionAgentId !== current.mentionAgentId ||
+      target.agentTrigger !== current.agentTrigger;
     const updated = await db.transaction(async (tx) => {
-      if (
-        body.mentionAgentId &&
-        !(await ownAgent(tx, userId, current.workspaceId, body.mentionAgentId))
-      )
-        return 'agent' as const;
+      // A change of the agent or its project is checked again; a rename leaves be one whose
+      // agent's scope has narrowed since, which follows nothing there meanwhile.
+      if (retargeted && target.mentionAgentId) {
+        const refused = await checkAgent(
+          tx,
+          userId,
+          current.workspaceId,
+          target.mentionAgentId,
+          target.projectId,
+        );
+        if (refused) return refused;
+      }
       const [row] = await tx
         .update(webhooks)
-        .set({ ...body, ...(url === undefined ? {} : { url }) })
+        .set({
+          ...body,
+          ...(url === undefined ? {} : { url }),
+          agentTrigger: target.agentTrigger,
+        })
         .where(and(eq(webhooks.id, id), eq(webhooks.userId, userId)))
         .returning();
       if (row && body.quietWindowSeconds !== undefined)
         await shortenWaiting(tx, row, body.quietWindowSeconds);
       // What waits under a wider target than the new one would never have been queued.
-      if (row)
-        await dropUnfollowed(tx, row, {
-          mentionAgentId:
-            body.mentionAgentId !== current.mentionAgentId ? body.mentionAgentId : undefined,
-          projectId: body.projectId !== current.projectId ? body.projectId : undefined,
-        });
+      if (row && retargeted) await dropUnfollowed(tx, row, target);
       return row;
     });
-    if (updated === 'agent') return c.json(agentNotFound, 400);
+    if (updated && 'error' in updated) return c.json(updated, 400);
     if (!updated) return c.json({ error: 'Webhook not found' }, 404);
     return c.json(webhookResponseSchema.parse({ webhook: metadata(updated) }));
   })
