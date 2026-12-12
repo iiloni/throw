@@ -78,7 +78,10 @@ its face. `useBoardHandoff`
 carries the column in view and list scrolls between the two layouts, and `LayoutMorph` morphs
 from one to the other: copies of the cards on screen fly to their new places, rails and the dock
 slide off or in at their edges, and only the surfaces behind the cards fade; the new headers wait
-for the old ones to go, and each landed card fades from its copy into itself. Each layout takes its
+for the old ones to go, and each landed card fades from its copy into itself. Each copy keeps a
+`clip-path` turning from what cut its card off where it stood (its list's scroll, a sticky rail)
+to what cuts it off where it lands, so a part-scrolled card never draws over a header or `FlowTrack`,
+and a mask carrying its list's edge fade (`[data-edges]`, `[data-seam]`) across with it. Each layout takes its
 resting width at once, clipped by the half while the pane slides (`useWidening` for the full one),
 and the board stops following the row's width meanwhile (`useWidth`'s `hold`). The pane's slide
 steps by painted frames, so mounting a layout costs no motion, and the pane holds BlockNote back
