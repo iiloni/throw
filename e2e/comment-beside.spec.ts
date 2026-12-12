@@ -1,0 +1,267 @@
+import { randomUUID } from 'node:crypto';
+import { expect, type Page, test } from '@playwright/test';
+import { card, fixture } from './board-helpers';
+import { APP_LOAD_TIMEOUT } from './helpers';
+
+/**
+ * Writing a comment beside the thread (THR-254, ADR 0012): in an expanded task's workspace the
+ * composer can take a pane of its own beyond the comments, so a long comment can be read while
+ * it is answered. The column steps aside and the card narrows for it.
+ */
+
+const pane = (page: Page) => page.getByLabel('Task', { exact: true });
+const activity = (page: Page) => page.locator('[data-task-activity]');
+const thread = (page: Page) => page.locator('[data-task-timeline="pane"]');
+const besidePane = (page: Page) => page.locator('[data-comment-beside]');
+const column = (page: Page) => page.locator('[data-task-column]');
+const taskCard = (page: Page) => pane(page).locator('[data-task-card]');
+const editorIn = (scope: ReturnType<Page['locator']>) =>
+  scope.locator('.comment-composer [contenteditable="true"]');
+const toggle = (page: Page, name: string) =>
+  pane(page)
+    .getByRole('button', { name, exact: true })
+    .and(page.locator('[data-comment-beside-toggle]'));
+
+const LONG = Array.from(
+  { length: 14 },
+  (_, index) =>
+    `Point ${index + 1}: the outbox replays every write in order, and a refused one is kept for review rather than dropped.`,
+).join(' ');
+
+/** Paragraph comments on the task, oldest first, posted as another device would. */
+async function postComments(
+  page: Page,
+  headers: Record<string, string>,
+  taskId: string,
+  texts: string[],
+) {
+  const ids: string[] = [];
+  for (const text of texts) {
+    const id = randomUUID();
+    const response = await page.request.post('/api/comments', {
+      headers,
+      data: {
+        id,
+        taskId,
+        body: [{ type: 'paragraph', content: [{ type: 'text', text, styles: {} }], children: [] }],
+      },
+    });
+    expect(response.status(), await response.text()).toBe(201);
+    ids.push(id);
+  }
+  return ids;
+}
+
+/** The activity pane's width on every painted frame until it has rested at `goal`. */
+function sampleActivity(page: Page, goal: number) {
+  return page.evaluate(
+    (goal) =>
+      new Promise<number[]>((resolve) => {
+        const samples: number[] = [];
+        const started = performance.now();
+        let rested = 0;
+        const step = () => {
+          const width =
+            document.querySelector('[data-task-activity]')?.getBoundingClientRect().width ?? 0;
+          samples.push(width);
+          if (Math.abs(width - goal) < 1) rested += 1;
+          if (rested >= 3 || performance.now() - started > 4000) return resolve(samples);
+          requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      }),
+    goal,
+  );
+}
+
+const box = async (locator: ReturnType<Page['locator']>) => (await locator.boundingBox())!;
+
+/** The width `locator` comes to rest at: the same on several frames in a row. */
+async function restingWidth(locator: ReturnType<Page['locator']>) {
+  return locator.evaluate(
+    (element) =>
+      new Promise<number>((resolve) => {
+        let last = -1;
+        let same = 0;
+        const started = performance.now();
+        const step = () => {
+          const width = element.getBoundingClientRect().width;
+          same = Math.abs(width - last) < 0.01 ? same + 1 : 0;
+          last = width;
+          if (same >= 5 || performance.now() - started > 4000) return resolve(width);
+          requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      }),
+  );
+}
+
+async function openExpanded(page: Page, title: string, withColumn = true) {
+  await card(page, title).click();
+  await expect(pane(page)).toBeVisible();
+  await expect(pane(page).locator('.bn-editor[contenteditable="true"]').first()).toBeVisible({
+    timeout: APP_LOAD_TIMEOUT,
+  });
+  const expand = pane(page).getByRole('button', { name: 'Expand task' });
+  if (await expand.isVisible()) await expand.click();
+  await expect(activity(page)).toBeVisible();
+  if (withColumn) await expect(column(page)).not.toHaveAttribute('inert');
+}
+
+test.describe('writing a comment beside the thread', () => {
+  test.skip(({ isMobile }) => isMobile, 'Only a desktop workspace has room for it');
+
+  test('answers a long comment side by side, keeping the draft and reply through every move', async ({
+    page,
+    browser,
+  }, testInfo) => {
+    testInfo.annotations.push({ type: 'browser version', description: browser.version() });
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const f = await fixture(page);
+    const [long] = await postComments(page, f.headers, f.ids['Board parent']!, [
+      LONG,
+      'A short follow-up.',
+      'Another note further down.',
+      LONG,
+    ]);
+    await openExpanded(page, 'Board parent');
+    const longItem = thread(page).locator(`[id="history-${long}"]`);
+    // The comments posted from the API have to sync in first.
+    await expect(longItem).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+
+    // Replying in the pane: the composer opens under the thread, with the toggle beside Cancel.
+    await longItem.hover();
+    await longItem.getByRole('button', { name: 'Reply' }).click();
+    const below = editorIn(thread(page));
+    await expect(below).toBeFocused({ timeout: APP_LOAD_TIMEOUT });
+    await page.keyboard.type('First thoughts');
+    // Read once the expanded workspace has finished opening.
+    const restingActivity = await restingWidth(activity(page));
+    const threadWidth = (await box(thread(page))).width;
+    const restingCard = await restingWidth(taskCard(page));
+
+    // Writing beside: the pane widens on painted frames, never back and forth.
+    const besideToggle = toggle(page, 'Write beside the comments');
+    await expect(besideToggle).toBeVisible();
+    const widening = sampleActivity(page, restingActivity + 12 + 360);
+    await besideToggle.click();
+    const grown = await widening;
+    const target = (await box(activity(page))).width;
+    expect(target).toBeGreaterThan(restingActivity + 300);
+    expect(grown.filter((w) => w > restingActivity + 20 && w < target - 20).length).toBeGreaterThan(
+      2,
+    );
+    for (let index = 1; index < grown.length; index++)
+      expect(grown[index]!).toBeGreaterThanOrEqual(grown[index - 1]! - 1);
+
+    // The same draft, its reply and the caret carry over; the column steps aside.
+    const beside = editorIn(besidePane(page));
+    await expect(beside).toBeFocused();
+    await expect(beside).toContainText('First thoughts');
+    await expect(besidePane(page)).not.toHaveAttribute('inert');
+    await expect(besidePane(page).locator('[data-reply-banner]')).toBeVisible();
+    await expect(column(page)).toHaveAttribute('inert', '');
+    await expect(thread(page).locator('[data-comment-beside-note]')).toBeVisible();
+    await expect(thread(page).locator('.comment-composer')).toHaveCount(0);
+    // The thread keeps its width, and the comment answered is marked there and in view.
+    expect(Math.abs((await box(thread(page))).width - threadWidth)).toBeLessThan(1.5);
+    await expect(longItem).toHaveAttribute('data-reply-target', '');
+    await expect(longItem).toBeInViewport();
+    // The card gives up room but keeps a measure to read, beside the thread and the composer.
+    await expect.poll(async () => (await box(taskCard(page))).width).toBeGreaterThanOrEqual(400);
+    expect((await box(taskCard(page))).width).toBeLessThan(restingCard);
+    const [cardBox, threadBox, besideBox] = await Promise.all([
+      box(taskCard(page)),
+      box(thread(page)),
+      box(besidePane(page)),
+    ]);
+    expect(cardBox.x + cardBox.width).toBeLessThanOrEqual(threadBox.x + 1);
+    expect(threadBox.x + threadBox.width).toBeLessThanOrEqual(besideBox.x + 1);
+    expect(besideBox.x + besideBox.width).toBeLessThanOrEqual(1920);
+    await page.screenshot({ path: testInfo.outputPath('beside.png') });
+
+    // The banner shows the comment answered again, after scrolling away from it.
+    await thread(page)
+      .locator('[data-slot="scroll-area-viewport"]')
+      .evaluate((element) => element.scrollTo({ top: element.scrollHeight }));
+    await besidePane(page).locator('[data-reply-show]').click();
+    await expect(longItem).toBeInViewport();
+
+    // Its shortcut writes below the thread again, with everything written beside.
+    await beside.click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' and more');
+    await page.keyboard.press('ControlOrMeta+Shift+F');
+    await expect(below).toBeFocused();
+    await expect(below).toContainText('First thoughts and more');
+    await expect(thread(page).locator('[data-reply-banner]')).toBeVisible();
+    await expect(column(page)).not.toHaveAttribute('inert');
+    await expect(besidePane(page)).toHaveCount(0);
+    // Within a pixel: Firefox snaps a pane's fractional width differently once it has moved.
+    await expect
+      .poll(async () => Math.abs((await box(activity(page))).width - restingActivity))
+      .toBeLessThan(1.5);
+
+    // Back beside; a narrower window ends the workspace and the comment returns to the card.
+    await toggle(page, 'Write beside the comments').click();
+    await expect(editorIn(besidePane(page))).toBeFocused();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect(activity(page)).toHaveCount(0);
+    const inline = editorIn(taskCard(page));
+    await expect(inline).toContainText('First thoughts and more');
+    await expect(taskCard(page).locator('[data-reply-banner]')).toBeVisible();
+    await expect(taskCard(page).locator('[data-comment-beside-toggle]')).toHaveCount(0);
+    // Wide again, the comment goes back beside: the device remembers the choice.
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await expect(editorIn(besidePane(page))).toContainText('First thoughts and more');
+    await expect(besidePane(page)).not.toHaveAttribute('inert');
+
+    // Sending posts the reply to the thread and gives the column back.
+    await editorIn(besidePane(page)).click();
+    await page.keyboard.press('ControlOrMeta+Enter');
+    const posted = thread(page).getByRole('article', { name: 'You commented' }).last();
+    await expect(posted).toContainText('First thoughts and more');
+    await expect(posted.locator('[data-reply-quote]')).toBeVisible();
+    await expect(besidePane(page)).toHaveCount(0);
+    await expect(column(page)).not.toHaveAttribute('inert');
+    await expect(longItem).not.toHaveAttribute('data-reply-target');
+
+    // The next comment opens beside the thread at once; cancelling folds it all back.
+    await page.locator('body').press('c');
+    await expect(editorIn(besidePane(page))).toBeFocused({ timeout: APP_LOAD_TIMEOUT });
+    await expect(editorIn(besidePane(page))).toHaveText('');
+    await besidePane(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(besidePane(page)).toHaveCount(0);
+    await expect(thread(page).getByRole('button', { name: /Write a comment/ })).toBeVisible();
+  });
+
+  test('switches in place with reduced motion', async ({ page }) => {
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await fixture(page);
+    await openExpanded(page, 'Earlier position', false);
+    const resting = await restingWidth(activity(page));
+    await page.locator('body').press('ControlOrMeta+Shift+F');
+    await expect(editorIn(besidePane(page))).toBeFocused({ timeout: APP_LOAD_TIMEOUT });
+    // No frames in between: the pane is at its new width on the next one.
+    const widths = await page.evaluate(
+      () =>
+        new Promise<number[]>((resolve) => {
+          const samples: number[] = [];
+          const step = () => {
+            samples.push(
+              document.querySelector('[data-task-activity]')?.getBoundingClientRect().width ?? 0,
+            );
+            if (samples.length < 3) requestAnimationFrame(step);
+            else resolve(samples);
+          };
+          requestAnimationFrame(step);
+        }),
+    );
+    expect(widths.every((width) => width > resting + 300)).toBe(true);
+    await page.keyboard.press('ControlOrMeta+Shift+F');
+    await expect(besidePane(page)).toHaveCount(0);
+    expect(Math.abs((await box(activity(page))).width - resting)).toBeLessThan(1.5);
+  });
+});

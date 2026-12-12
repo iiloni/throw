@@ -4,7 +4,16 @@ import {
   type Mentionable,
   withMentionNames,
 } from '@throw/shared';
-import { CloudUpload, Pencil, PenLine, Reply, SmilePlus, Trash2, UserRound } from 'lucide-react';
+import {
+  CloudUpload,
+  PanelRightOpen,
+  Pencil,
+  PenLine,
+  Reply,
+  SmilePlus,
+  Trash2,
+  UserRound,
+} from 'lucide-react';
 import {
   AnimatePresence,
   motion,
@@ -581,10 +590,13 @@ const CommentCard = memo(function CommentCard({
 function CommentItem({
   id,
   arrive,
+  replyingTo,
   children,
 }: {
   id: string;
   arrive: boolean;
+  /** The comment being answered beside the thread, marked so it is found at a glance. */
+  replyingTo: boolean;
   children: ReactNode;
 }) {
   const present = useIsPresent();
@@ -594,6 +606,7 @@ function CommentItem({
   return (
     <motion.li
       id={`history-${id}`}
+      data-reply-target={replyingTo ? '' : undefined}
       tabIndex={-1}
       inert={!present}
       initial={
@@ -620,7 +633,7 @@ function CommentItem({
       onAnimationComplete={() => present && setMoving(false)}
       // Clipped only while its room changes, so a focus ring shows at rest.
       style={{ overflow: moving ? 'clip' : undefined }}
-      className="scroll-m-6 rounded-2xl outline-none [overflow-wrap:anywhere] focus:ring-2 focus:ring-ring/60"
+      className="scroll-m-6 rounded-2xl outline-none [overflow-wrap:anywhere] focus:ring-2 focus:ring-ring/60 [&[data-reply-target]>div>article]:ring-brand/45"
     >
       {/* The gap below sits inside the item, so it opens and folds with the comment. */}
       <div className="pb-2">{children}</div>
@@ -640,12 +653,15 @@ export function CommentList({
   loading,
   reactions = null,
   onReply,
+  replyingTo = null,
 }: {
   comments: CommentEntry[];
   loading: boolean;
   reactions?: readonly CommentReaction[] | null;
   /** Starts a reply to a comment; absent where the server takes no replies. */
   onReply?: (commentId: string) => void;
+  /** The comment answered by one being written beside the thread (THR-254). */
+  replyingTo?: string | null;
 }) {
   const byId = useMemo(
     () => new Map(comments.map((item) => [item.id, item.comment] as const)),
@@ -669,7 +685,12 @@ export function CommentList({
     <ol>
       <AnimatePresence initial={false}>
         {comments.map((item) => (
-          <CommentItem key={item.id} id={item.id} arrive={settled}>
+          <CommentItem
+            key={item.id}
+            id={item.id}
+            arrive={settled}
+            replyingTo={item.id === replyingTo}
+          >
             <CommentCard
               comment={item.comment}
               pending={item.pending}
@@ -688,31 +709,53 @@ export function CommentList({
 
 /**
  * The prompt to write a comment, which opens into the composer in its place; posting or
- * cancelling folds it back.
+ * cancelling folds it back. A comment written beside the thread (THR-254) leaves a note here
+ * that goes to it.
  */
 export function CommentPrompt({
   composing,
   hasDraft,
   onCompose,
   composer,
+  beside = false,
+  onShowBeside,
 }: {
   composing: boolean;
   hasDraft: boolean;
   onCompose: () => void;
   /** A `bare` composer: the prompt's surface is its surface, so the one card grows into it. */
   composer: ReactNode;
+  /** The comment is being written in the pane beside the thread rather than here. */
+  beside?: boolean;
+  onShowBeside?: () => void;
 }) {
+  const away = composing && beside;
   return (
     <Swap
-      swapKey={composing ? 'compose' : 'prompt'}
-      reveal={composing}
+      swapKey={away ? 'beside' : composing ? 'compose' : 'prompt'}
+      reveal={composing && !beside}
       className={cn(
         commentSurface,
         'transition-shadow duration-200',
-        composing && 'focus-within:ring-ring/45',
+        composing && !beside && 'focus-within:ring-ring/45',
       )}
     >
-      {composing ? (
+      {away ? (
+        <button
+          type="button"
+          data-comment-beside-note=""
+          className="flex min-h-12 w-full items-center gap-2.5 rounded-2xl px-3.5 text-left text-muted-foreground text-sm outline-none transition-colors hover:bg-foreground/[0.035] hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/60 focus-visible:ring-inset sm:px-4"
+          onClick={onShowBeside}
+        >
+          <span
+            aria-hidden
+            className="flex size-6 shrink-0 items-center justify-center rounded-full bg-brand/15 text-brand-link [&_svg]:size-3.5"
+          >
+            <PanelRightOpen />
+          </span>
+          Writing beside the comments
+        </button>
+      ) : composing ? (
         <div className="px-3.5 pt-3 pb-2 sm:px-4">{composer}</div>
       ) : (
         <button
