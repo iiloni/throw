@@ -13,7 +13,11 @@ The repository has the stack end to end (auth, sync, the outbox, local persisten
 task model (workspaces, projects, statuses, tasks and subtasks, with keys, numbers, the trash
 and ADR 0005's conflict rule; see `docs/data-model.md`), and the responsive app shell. The
 shell owns workspace and project management, a desktop navigation rail and remembered
-navigation. On a phone the shell also owns the one drawer (`Drawer/DrawerHost.tsx`, ADR 0009),
+navigation. The rail springs its width by painted frames (`useNavRail` in `lib/navRail.ts`):
+its labels, badges, project menus and lockup are laid out for the open rail, clipped, and
+faded by how open it is (`--rail-open`, `rail-label` / `rail-shut` in `styles.css`), never
+swapped mid-spring, and while it moves `railSlide` hands boards their resting width once
+(`useWidth`). On a phone the shell also owns the one drawer (`Drawer/DrawerHost.tsx`, ADR 0009),
 which stays mounted as screens change: each board, the dependency graph and settings hand it
 their dock, pages and move target with `useDrawerSlot`, and management forms lend it pages
 through `ManagementSurface`. On a phone the title, or a pull down from

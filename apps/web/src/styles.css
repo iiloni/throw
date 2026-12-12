@@ -1204,6 +1204,26 @@ body:has(section.board-column[data-column-color]) .column-strip {
 }
 
 /*
+ * The desktop navigation rail's contents, as it springs open or shut (`useNavRail`). A row's
+ * label and badge are laid out at the open rail's width (`rail-span`, overhanging the row by
+ * `--rail-slack`) and clipped by the row, so their text never re-truncates on the way, and
+ * they fade by how open the rail is (`--rail-open`, 0 to 1) rather than by its state, which
+ * flips at the click: gone before the rail is too narrow for them, back once there is room.
+ * What only the shut rail shows (`rail-shut`) fades the other way. Outside the rail, nothing
+ * sets either property, and labels simply show.
+ */
+.rail-span {
+  flex-shrink: 0;
+  width: calc(100% + var(--rail-slack, 0px));
+}
+.rail-label {
+  opacity: clamp(0, calc((var(--rail-open, 1) - 0.4) * 2), 1);
+}
+.rail-shut {
+  opacity: clamp(0, calc((0.6 - var(--rail-open, 1)) * 2), 1);
+}
+
+/*
  * Joins the active Search button in the navigation rail seamlessly into the docked search
  * sidebar at the same opaque elevation, with concave fillets curving into the seam.
  */

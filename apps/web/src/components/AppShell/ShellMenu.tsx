@@ -66,17 +66,23 @@ export function ShellMenu({
       type="button"
       data-shell-menu
       aria-label="Switch workspace"
-      className="flex h-12 w-full items-center gap-3 rounded-2xl px-2 outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring"
+      className="flex h-12 w-full items-center rounded-2xl px-2 outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring"
     >
-      <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-foreground/[0.08]">
-        <Layers className="size-5" aria-hidden />
+      {/* Laid out for the open rail and faded with its width, as the rail's rows are. */}
+      <span className="flex min-w-0 flex-1 overflow-hidden">
+        <span className="rail-span flex items-center gap-3">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-foreground/[0.08]">
+            <Layers className="size-5" aria-hidden />
+          </span>
+          <span
+            aria-hidden={!expanded}
+            className="rail-label flex min-w-0 flex-1 items-center gap-3"
+          >
+            <span className="min-w-0 flex-1 truncate text-left font-semibold text-sm">{title}</span>
+            <ChevronDown aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+          </span>
+        </span>
       </span>
-      {expanded && (
-        <>
-          <span className="min-w-0 flex-1 truncate text-left font-semibold text-sm">{title}</span>
-          <ChevronDown aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-        </>
-      )}
     </button>
   );
   return (
