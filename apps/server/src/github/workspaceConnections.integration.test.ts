@@ -663,9 +663,10 @@ describe.skipIf(!testPostgres)('workspace GitHub connections', { timeout: 30_000
           WHERE task_id = ${taskId} AND kind = 'updated' AND change->>'field' = 'statusId'
           ORDER BY created_at`
       ).map((row) => row.status_id as string);
-    async function setup(key: string) {
+    async function setup(key: string, title = `${key}-1 race`) {
       const made = await project(key);
       const work = await task(made.id, 'Race');
+      const other = await task(made.id, 'Other');
       const repository = `acme/${key.toLowerCase()}`;
       const connection = await connectWorkspace(repository, [made.id]);
       await ok(
@@ -673,6 +674,7 @@ describe.skipIf(!testPostgres)('workspace GitHub connections', { timeout: 30_000
           prDraftOpened: made.progress,
           prReadyForReview: made.review,
           prMerged: made.done,
+          issueClosed: made.done,
         }),
       );
       const send = (
@@ -682,9 +684,15 @@ describe.skipIf(!testPostgres)('workspace GitHub connections', { timeout: 30_000
         deliver(
           connection,
           'pull_request',
-          pullRequest(repository, 5, `${key}-1 race`, { action, ...options }),
+          pullRequest(repository, 5, title, { action, ...options }),
         );
-      return { ...made, work, send };
+      const sendIssue = (action: string, state: 'open' | 'closed', updatedAt: number) =>
+        deliver(connection, 'issues', {
+          action,
+          repository: { full_name: repository },
+          issue: { number: 9, title, state, updated_at: new Date(updatedAt).toISOString() },
+        });
+      return { ...made, work, other, send, sendIssue };
     }
 
     it('fires the draft rule for an opened that follows a labeled or assigned', async () => {
@@ -717,6 +725,46 @@ describe.skipIf(!testPostgres)('workspace GitHub connections', { timeout: 30_000
       expect(await statusOf(race.work)).toBe(race.review);
       expect(await moves(race.work)).toEqual([race.progress, race.review]);
       expect(await linksOf(race.work)).toMatchObject([{ number: 5, state: 'open' }]);
+    });
+
+    it('keeps a merge a late opened of the same second reports as open', async () => {
+      const race = await setup('MRG');
+      const at = clock + 1;
+      await ok(await race.send('closed', { merged: true, updatedAt: at }));
+      await ok(await race.send('opened', { updatedAt: at }));
+      expect(await moves(race.work)).toEqual([race.done]);
+      const [link] = await sql`SELECT state, merged_at FROM task_github_links
+        WHERE task_id = ${race.work}`;
+      expect(link).toMatchObject({ state: 'merged', merged_at: expect.any(String) });
+    });
+
+    it('ignores a stale opened that a task restored from the trash still shows', async () => {
+      const race = await setup('TRS', 'TRS-1 TRS-2 race');
+      const at = clock + 1;
+      await ok(await race.send('labeled', { draft: true, updatedAt: at + 1_000 }));
+      await sql`UPDATE tasks SET deleted_at = now() WHERE id = ${race.other}`;
+      await ok(await race.send('ready_for_review', { updatedAt: at + 2_000 }));
+      await sql`UPDATE tasks SET deleted_at = NULL WHERE id = ${race.other}`;
+      // The restored task's link still shows the draft, but GitHub has since reported it ready.
+      await ok(await race.send('opened', { draft: true, updatedAt: at }));
+      expect(await moves(race.work)).toEqual([race.review]);
+      expect(await moves(race.other)).toEqual([]);
+    });
+
+    it('fires an issue’s next close when its reopening arrives after it', async () => {
+      const race = await setup('ISS');
+      const at = clock + 1;
+      await ok(await race.sendIssue('opened', 'open', at));
+      await ok(await race.sendIssue('closed', 'closed', at + 1_000));
+      expect(await moves(race.work)).toEqual([race.done]);
+      // Someone reopened the issue and put the task back to work.
+      await sql`UPDATE tasks SET status_id = ${race.progress}, closed_at = NULL
+        WHERE id = ${race.work}`;
+      await ok(await race.sendIssue('labeled', 'open', at + 3_000));
+      await ok(await race.sendIssue('closed', 'closed', at + 4_000));
+      await ok(await race.sendIssue('reopened', 'open', at + 2_000));
+      expect(await moves(race.work)).toEqual([race.done, race.done]);
+      expect(await statusOf(race.work)).toBe(race.done);
     });
 
     it('links an old pull request whose title gains a key without moving its task', async () => {

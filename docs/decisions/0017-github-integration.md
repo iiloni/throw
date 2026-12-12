@@ -276,17 +276,21 @@ each active task the delivery links or refreshes:
 - **Only on a change of state.** The delivery's `action` must be one that changes the item's
   state (`opened`, `reopened`, `ready_for_review`, `converted_to_draft`, `closed`; an issue's
   `reopened` and `closed`), the resulting state must be the rule's, and it must differ from the
-  link's server-only `ruleState`: the state the last such delivery left it in, null until one
-  arrives. An `edited` title, a `synchronize` push, labels, reviews and checks never move a
+  link's server-only `ruleState` (the state the last such delivery left it in, null until one
+  arrives) or from the state the link showed before the delivery. The second keeps a close
+  that GitHub sends before the `reopened` it follows, once `labeled` has shown the item open
+  again. An `edited` title, a `synchronize` push, labels, reviews and checks never move a
   task, even when they first link it, and they leave `ruleState` alone. GitHub does not order
   its deliveries, and `gh pr create --label …` routinely sends `labeled` or `assigned` before
   `opened`; that `opened` still fires its rule, because it is the first state-changing delivery
   the link has had. An `opened` only ever fires first: once any state has been answered, a late
   or repeated one moves nothing and leaves the link's state as it is, so it never pulls a task
-  back from where `ready_for_review` put it. A delivery older than the link (`updated_at`
-  before its `sourceUpdatedAt`) writes nothing and links no new task, but its change of state is
-  still answered on links that show the same state, since the delivery that linked first may
-  have reported a later update. A second notice of the same state finds nothing to answer.
+  back from where `ready_for_review` put it, nor clears a merge it already shows. A delivery
+  older than the item's newest report on any task's link (`updated_at` before its
+  `sourceUpdatedAt`) writes nothing and links no new task. While that newest report still shows
+  the delivery's state, its change of state is still answered on the links that show it, since
+  the delivery that linked first may have reported a later update. A second notice of the same
+  state finds nothing to answer.
 - **Several pull requests move a task together.** A merge or close moves it only when no
   other pull request of the task is open or a draft, and counts as merged when any of them
   merged; so merging one of two leaves the task where it is until the other closes. A new

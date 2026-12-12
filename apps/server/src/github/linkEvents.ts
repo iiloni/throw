@@ -1,5 +1,5 @@
 import { type ActivityChange, githubItemUrl } from '@throw/shared';
-import { and, eq, inArray, not, or } from 'drizzle-orm';
+import { and, eq, inArray, not, or, sql } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import { z } from 'zod';
 import type { Transaction } from '../db/client';
@@ -80,7 +80,7 @@ export async function writeLink(
     repo: string;
     kind: LinkRow['kind'];
     number: number;
-    metadata: ReturnType<typeof itemMetadata>;
+    metadata: ReturnType<typeof itemMetadata> & { ruleState?: LinkRow['ruleState'] };
     /** Any link to the same item, whose reviews and checks a new one takes. */
     known?: LinkRow;
   },
@@ -179,13 +179,18 @@ export const handleItem: GithubEventHandler = async (tx, { connection, event, pa
     .for('no key update', { of: tasks });
   const metadata = itemMetadata(data, pull);
   const { state, sourceUpdatedAt } = metadata;
-  // A delivery older than what the links show writes nothing and links no other task. GitHub
-  // does not order deliveries, so an `opened` may follow a `labeled` that reported a later
-  // update: its change of state is still answered where the links still show it.
-  const stale = rows.some(
-    ({ link }) => link?.sourceUpdatedAt && link.sourceUpdatedAt > sourceUpdatedAt,
-  );
-  if (stale && !rows.some(({ link }) => link?.state === state)) return { status: 'ok' };
+  // A delivery older than the newest report of the item, on any task's link, writes nothing
+  // and links no other task. GitHub does not order deliveries, so an `opened` may follow a
+  // `labeled` that reported a later update: while the newest report still shows its state, that
+  // change of state is answered on the links that show it.
+  const [newest] = await tx
+    .select({ state: links.state, at: links.sourceUpdatedAt })
+    .from(links)
+    .where(matching)
+    .orderBy(sql`${links.sourceUpdatedAt} DESC NULLS LAST`)
+    .limit(1);
+  const stale = !!newest?.at && newest.at > sourceUpdatedAt;
+  if (stale && newest.state !== state) return { status: 'ok' };
   const source = {
     connectionId: connection.id,
     repo,
@@ -217,23 +222,34 @@ export const handleItem: GithubEventHandler = async (tx, { connection, event, pa
     if (stale && link?.state !== state) continue;
     const answered = link ? link.ruleState : null;
     const answers = changesState({ kind, action: deliveryAction, state, answered });
-    // A late `opened` is older than the state already answered, which the link keeps.
-    const shown =
-      link && deliveryAction === 'opened' && !answers
-        ? { ...source, metadata: { ...metadata, state: link.state } }
-        : source;
+    const ruleState = answers ? state : answered;
+    // A late pull request `opened` is older than the state already answered: the link keeps
+    // what it shows, including a merge it may already report.
+    const superseded = link && kind === 'pr' && deliveryAction === 'opened' && !answers;
     let linkItem: ActivityChange | undefined;
-    const written = stale && link ? link : await writeLink(tx, shown, task, link);
-    const now = shown.metadata.state;
-    if (link?.state !== now) linkItem = linkChange(written, link?.state ?? null, now);
-    if (answers && answered !== state)
-      await tx.update(links).set({ ruleState: state }).where(eq(links.id, written.id));
+    if (stale || superseded) {
+      // Only the server's marker changes, so the synced `updatedAt` is left as it was.
+      if (link && ruleState !== answered)
+        await tx
+          .update(links)
+          .set({ ruleState, updatedAt: link.updatedAt })
+          .where(eq(links.id, link.id));
+    } else {
+      const written = await writeLink(
+        tx,
+        { ...source, metadata: { ...metadata, ruleState } },
+        task,
+        link,
+      );
+      if (link?.state !== state) linkItem = linkChange(written, link?.state ?? null, state);
+    }
     const trigger =
       ruled &&
       statusTrigger({
         kind,
         action: deliveryAction,
         state,
+        previous: link?.state ?? null,
         answered,
         others: others.filter((other) => other.taskId === task.taskId).map((o) => o.state),
       });
