@@ -41,6 +41,7 @@ export function publicLink(row: LinkRow): TaskGithubLink {
     reviews: _reviews,
     headSha: _head,
     sourceUpdatedAt: _source,
+    ruleState: _ruleState,
     createdAt,
     updatedAt,
     mergedAt,

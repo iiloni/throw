@@ -71,7 +71,7 @@ export function SegmentedChoice<T extends string | number>({
       {index >= 0 && (
         <motion.span
           aria-hidden
-          className="absolute top-1.5 bottom-1.5 left-0 rounded-xl bg-card shadow-sm"
+          className="absolute top-1.5 bottom-1.5 left-0 rounded-xl segment-chosen"
           style={{ x, width }}
         />
       )}

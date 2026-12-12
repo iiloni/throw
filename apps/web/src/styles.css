@@ -458,6 +458,13 @@
    * mode leaves it to the shadow.
    */
   --raise: light-dark(transparent, oklch(1 0 0 / 0.05));
+  /*
+   * The chosen segment of a segmented control (`segment-chosen`). Light mode keeps a white pill
+   * lifted by its shadow; in dark mode the card colour would sit darker than the track and the
+   * shadow vanishes, so the pill is lighter than any surface it rests on and lit along its top.
+   */
+  --segment: light-dark(oklch(1 0 0), oklch(0.375 0.012 70));
+  --segment-highlight: light-dark(transparent, oklch(1 0 0 / 0.07));
   --ring: light-dark(#0b7765, #70ddc6);
 
   /* Explicit UI palette, independent of icon/channel tokens and their transforms. */
@@ -742,6 +749,7 @@
   --color-link-accent: var(--link-accent);
   --color-brand: var(--brand);
   --color-brand-foreground: var(--brand-foreground);
+  --color-segment: var(--segment);
 }
 
 @utility glass {
@@ -817,6 +825,14 @@
     background-color: var(--chosen-bg, var(--card));
     backdrop-filter: none;
   }
+}
+
+/*
+ * The chosen segment's pill. Tailwind's shadows compose with its focus rings, so a focused
+ * segment keeps its lift; the inset top highlight only draws in dark mode.
+ */
+@utility segment-chosen {
+  @apply bg-segment shadow-sm inset-shadow-[0_1px_0_var(--segment-highlight)];
 }
 
 /* Catch's filter chips and tag badges. A tag's color sets `--badge-glass`/`--badge-solid`. */

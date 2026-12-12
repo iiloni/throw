@@ -8,9 +8,12 @@ import {
 import { NavigationRoute, registerRoute } from 'workbox-routing';
 import {
   isOutsideApp,
+  notificationIconUrl,
   notificationPath,
   OPEN_TASK_MESSAGE,
   readPushMessage,
+  rememberedNotificationIcon,
+  type ShownNotification,
   WHICH_ACCOUNT_MESSAGE,
 } from './lib/notifications';
 
@@ -32,7 +35,6 @@ registerRoute(
 
 // Reminders arrive as Web Push messages from the Throw server (ADR 0021).
 const precachedUrls = precached.map((entry) => (typeof entry === 'string' ? entry : entry.url));
-const appIcon = precachedUrls.find((url) => url.endsWith('pwa-192x192.png'));
 
 self.addEventListener('push', (event) => {
   let data: unknown = null;
@@ -41,11 +43,17 @@ self.addEventListener('push', (event) => {
   } catch {
     // Not ours, or not JSON; a notification still shows (see `readPushMessage`).
   }
-  const { title, body, taskId, userId } = readPushMessage(data);
+  event.waitUntil(showReminder(readPushMessage(data)));
+});
+
+async function showReminder({ title, body, taskId, userId }: ShownNotification) {
+  // The icon the device chose in Settings → General, read at each push so a change applies
+  // to the next reminder without updating the worker.
+  const chosen = await rememberedNotificationIcon();
   // `renotify` is in browsers but not yet in TypeScript's types.
   const options: NotificationOptions & { renotify: boolean } = {
     body,
-    icon: appIcon,
+    icon: notificationIconUrl(precachedUrls, chosen, import.meta.env.THROW_CHANNEL),
     // A reminder that rings again replaces its last notification instead of stacking.
     tag: taskId ?? 'throw',
     // And alerts again when it does, which a replaced notification otherwise would not.
@@ -53,8 +61,8 @@ self.addEventListener('push', (event) => {
     // Whose task it is: the browser may be signed in to several accounts (ADR 0016).
     data: { taskId, userId },
   };
-  event.waitUntil(self.registration.showNotification(title, options));
-});
+  await self.registration.showNotification(title, options);
+}
 
 /**
  * The window showing an account, when several are open: tabs can show different accounts

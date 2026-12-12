@@ -24,6 +24,7 @@ import { type PhoneCapture, usePhonePalette } from '@/components/CommandPalette/
 import { DockFace } from '@/components/Drawer/DockFace';
 import type { Detent, DrawerPage } from '@/components/Drawer/Drawer';
 import { useDrawerSlot } from '@/components/Drawer/DrawerHost';
+import { createDrawerLift, type DrawerLift } from '@/components/Drawer/lift';
 import { IconButton } from '@/components/IconButton/IconButton';
 import { ProjectIcon } from '@/components/ProjectIcon/ProjectIcon';
 import { ScrollArea, ScrollAreaViewport, ScrollBar } from '@/components/ui/scroll-area';
@@ -32,6 +33,7 @@ import { haptics } from '@/lib/haptics';
 import { curves, springs } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { BoardSettingsContent } from './BoardSettingsPanel';
+import { useBacklogPull } from './backlogPull';
 import { CardList } from './CardList';
 import { drag, holding, makingWay } from './drag';
 import { StatusGlyph } from './glyphs';
@@ -140,6 +142,10 @@ export function PhoneBoard({
   const covered = drawerPage !== null || capture.card !== null || state.openTaskId !== null;
   // Back lets go of selected cards before it closes anything else.
   useBackHandler(state.selection.length > 0, () => update({ selection: [] }));
+  // A swipe up from the columns raises the backlog, as a pull on the dock does.
+  const columnsRef = useRef<HTMLDivElement>(null);
+  const [lift] = useState(createDrawerLift);
+  useBacklogPull(columnsRef, lift, !covered);
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
@@ -201,7 +207,12 @@ export function PhoneBoard({
         <NarrowedBar />
       </header>
 
-      <div className="relative flex min-h-0 flex-1" data-board-cover="" inert={covered}>
+      <div
+        ref={columnsRef}
+        className="relative flex min-h-0 flex-1"
+        data-board-cover=""
+        inert={covered}
+      >
         <div
           ref={pagerRef}
           data-pager=""
@@ -233,6 +244,7 @@ export function PhoneBoard({
         capture={capture}
         onSearch={palette ? () => setDrawerPage('search') : undefined}
         onChange={onBacklogChange}
+        lift={lift}
         onCreate={(inBacklog) => {
           if (onCreate) return onCreate();
           // Capture lands where a new card would: the backlog while it is open, else this column.
@@ -560,6 +572,7 @@ function BoardDrawer({
   capture,
   onSearch,
   onChange,
+  lift,
 }: {
   page: BoardPage | null;
   onClosePage: () => void;
@@ -570,6 +583,8 @@ function BoardDrawer({
   capture: PhoneCapture;
   onSearch?: () => void;
   onChange?: (open: boolean) => void;
+  /** A swipe up from the board, raising the backlog (`backlogPull.ts`). */
+  lift: DrawerLift;
 }) {
   const state = board.use();
   const held = drag.use();
@@ -743,6 +758,7 @@ function BoardDrawer({
     card: task ? null : capture.card,
     raised: !!task || raised,
     onSettle: saveDetent,
+    lift: task || capturing ? null : lift,
     children: (
       <div
         className="flex min-h-0 flex-1 flex-col"
