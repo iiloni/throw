@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { Agent, Project, Workspace } from '@throw/shared';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { Agent, Project, Webhook, WebhooksResponse, Workspace } from '@throw/shared';
 import { beforeEach, expect, test, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({
@@ -9,6 +9,8 @@ const api = vi.hoisted(() => ({
   deleteAgent: vi.fn(),
   mergeAgent: vi.fn(),
   moveAgentConnection: vi.fn(),
+  createWebhook: vi.fn(),
+  updateWebhook: vi.fn(),
 }));
 const refreshMentionables = vi.hoisted(() => vi.fn());
 const support = vi.hoisted(() => ({ agentAccess: true, ensureAgentAccess: vi.fn() }));
@@ -36,6 +38,7 @@ vi.mock('@/lib/api', () => ({
 
 import { ApiError } from '@/lib/api';
 import { CompatibilityError } from '@/lib/compatibility';
+import { WebhookSettingsContext } from '@/lib/webhookSettings';
 import { AgentSettings, sharedDeleteNotice } from './AgentSettings';
 
 vi.stubGlobal(
@@ -427,4 +430,120 @@ test('asks the server again before saving access, and says when it is too old', 
   );
   expect(support.ensureAgentAccess).toHaveBeenCalledWith(true);
   expect(api.updateAgent).not.toHaveBeenCalled();
+});
+
+const hook: Webhook = {
+  id: '0199a0a0-0000-7000-8000-0000000000d1',
+  workspaceId: workspace.id,
+  projectId: site.id,
+  name: 'Orchestrator wake',
+  url: 'https://hooks.example.com/throw',
+  ignoreTokenWrites: false,
+  enabled: true,
+  quietWindowSeconds: 0,
+  mentionAgentId: reviewer.id,
+  agentTrigger: 'project_and_mentions',
+  createdAt: '2026-12-01T12:00:00.000Z',
+  lastDeliveryAt: null,
+  lastDeliveryStatus: null,
+  lastResponseStatus: null,
+  lastError: null,
+};
+const webhookHandlers = {
+  retry: vi.fn(),
+  refresh: vi.fn(),
+  added: vi.fn(),
+  replaced: vi.fn(),
+  removed: vi.fn(),
+};
+const inventory = (extra: Partial<WebhooksResponse> = {}): WebhooksResponse => ({
+  webhooks: [hook],
+  quietWindow: true,
+  mentionTargets: true,
+  agentTriggers: true,
+  workspaces: [
+    {
+      id: workspace.id,
+      name: workspace.name,
+      projects: projects.map(({ id, name, key }) => ({ id, name, key: key ?? '' })),
+      agents: [
+        { id: reviewer.id, name: 'Reviewer', paused: false, projectIds: [docs.id] },
+        { id: spare.id, name: 'Spare', paused: false, projectIds: null },
+      ],
+    },
+  ],
+  ...extra,
+});
+
+async function showWithWebhooks(webhooks: WebhooksResponse) {
+  for (const handler of Object.values(webhookHandlers)) handler.mockReset();
+  api.agents.mockResolvedValue({ agents: [reviewer, spare] });
+  render(
+    <WebhookSettingsContext
+      value={{ state: { status: 'ready', inventory: webhooks }, ...webhookHandlers }}
+    >
+      <AgentSettings workspace={workspace} projects={projects} />
+    </WebhookSettingsContext>,
+  );
+  return screen.findByRole('region', { name: 'Reviewer' });
+}
+
+test('lists the webhooks linked to each agent, with what they follow and why they may not send (THR-252)', async () => {
+  const card = await showWithWebhooks(inventory());
+  // The list is read again on arriving, for agents and webhooks changed on other pages.
+  expect(webhookHandlers.refresh).toHaveBeenCalled();
+  expect(within(card).getByText('Orchestrator wake')).toBeInTheDocument();
+  expect(
+    within(card).getByText(
+      'Site · Every change, and when @Reviewer is mentioned or replied to anywhere · @Reviewer can’t reach Site · No deliveries yet',
+    ),
+  ).toBeInTheDocument();
+  const empty = screen.getByRole('region', { name: 'Spare' });
+  expect(within(empty).getByText('No webhooks')).toBeInTheDocument();
+
+  fireEvent.click(within(card).getByRole('button', { name: 'Edit webhook Orchestrator wake' }));
+  const form = await screen.findByRole('dialog', { name: 'Edit webhook' });
+  expect(within(form).getByLabelText('Wakes it for')).toHaveValue('project_and_mentions');
+  expect(within(form).getByRole('alert')).toHaveTextContent('@Reviewer can’t reach Site');
+});
+
+test('adds a webhook already linked to the agent, in its workspace (THR-252)', async () => {
+  const created = { ...hook, id: '0199a0a0-0000-7000-8000-0000000000d2', mentionAgentId: spare.id };
+  api.createWebhook.mockResolvedValue({ secret: 'throw_whsec_x', webhook: created });
+  await showWithWebhooks(inventory());
+  const card = screen.getByRole('region', { name: 'Spare' });
+  fireEvent.click(within(card).getByRole('button', { name: 'Add a webhook for Spare' }));
+  const form = await screen.findByRole('dialog', { name: 'Create webhook' });
+  expect(within(form).queryByLabelText('Workspace')).toBeNull();
+  expect(within(form).getByLabelText('Sends')).toHaveValue(spare.id);
+  fireEvent.change(within(form).getByLabelText('Project'), { target: { value: site.id } });
+  fireEvent.change(within(form).getByLabelText('Wakes it for'), {
+    target: { value: 'project_and_mentions' },
+  });
+  fireEvent.change(within(form).getByLabelText('Name'), { target: { value: 'Spare wake' } });
+  fireEvent.change(within(form).getByLabelText('Receiver URL'), {
+    target: { value: 'https://hooks.example.com/throw' },
+  });
+  fireEvent.click(within(form).getByRole('button', { name: 'Create webhook' }));
+  await waitFor(() => expect(api.createWebhook).toHaveBeenCalled());
+  expect(api.createWebhook.mock.calls[0]![0]).toMatchObject({
+    workspaceId: workspace.id,
+    projectId: site.id,
+    mentionAgentId: spare.id,
+    agentTrigger: 'project_and_mentions',
+  });
+  expect(webhookHandlers.added).toHaveBeenCalledWith(created);
+});
+
+test('refreshes linked webhooks when an agent changes, and lists none from an older server (THR-252)', async () => {
+  api.updateAgent.mockResolvedValue({ ...reviewer, paused: true });
+  const card = await showWithWebhooks(inventory());
+  webhookHandlers.refresh.mockClear();
+  fireEvent.click(within(card).getByRole('switch', { name: 'Pause Reviewer' }));
+  await waitFor(() => expect(webhookHandlers.refresh).toHaveBeenCalled());
+  cleanup();
+
+  const old = await showWithWebhooks(inventory({ mentionTargets: false }));
+  expect(within(old).queryByText('Orchestrator wake')).toBeNull();
+  expect(within(old).queryByText('No webhooks')).toBeNull();
 });

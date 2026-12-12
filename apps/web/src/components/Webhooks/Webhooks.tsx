@@ -4,11 +4,13 @@ import {
   updateWebhookSchema,
   WEBHOOK_QUIET_WINDOW_PRESETS,
   type Webhook,
+  type WebhookAgentTrigger,
   type WebhooksResponse,
   webhookUrlSchema,
 } from '@throw/shared';
 import { Copy, Plus, Webhook as WebhookIcon } from 'lucide-react';
 import {
+  type ContextType,
   type FormEvent,
   type ReactNode,
   useCallback,
@@ -27,6 +29,8 @@ import { api } from '@/lib/api';
 import { WebhookSettingsContext, webhookErrorMessage } from '@/lib/webhookSettings';
 
 type Workspaces = WebhooksResponse['workspaces'];
+type WebhookAgent = Workspaces[number]['agents'][number];
+type Settings = NonNullable<ContextType<typeof WebhookSettingsContext>>;
 
 const when = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
@@ -77,7 +81,7 @@ function quietWindowLabel(seconds: number) {
   return `${minutes} minute${minutes === 1 ? '' : 's'}`;
 }
 
-function rowSummary(webhook: Webhook, scope: string) {
+export function rowSummary(webhook: Webhook, scope: string) {
   if (!webhook.enabled) return `${scope} · Off`;
   const quiet = webhook.quietWindowSeconds
     ? ` · ${quietWindowLabel(webhook.quietWindowSeconds)} quiet window`
@@ -85,27 +89,123 @@ function rowSummary(webhook: Webhook, scope: string) {
   return `${scope}${quiet} · ${deliverySummary(webhook)}`;
 }
 
-function scopeOf(webhook: Webhook, workspaces: Workspaces) {
+/**
+ * Why a webhook linked to an agent sends less than it says (THR-252): it follows only what the
+ * agent may read, so nothing while the agent is paused and nothing in a project out of its
+ * reach. `blocks`: the server refuses linking the agent to that project.
+ */
+export function reachIssue(
+  agent: WebhookAgent | undefined,
+  projectId: string | null,
+  projects: Workspaces[number]['projects'],
+) {
+  if (!agent) return null;
+  if (projectId && agent.projectIds && !agent.projectIds.includes(projectId)) {
+    const project = projects.find(({ id }) => id === projectId);
+    return {
+      blocks: true,
+      short: `@${agent.name} can’t reach ${project?.name ?? 'its project'}`,
+      message: `@${agent.name} can’t reach ${project?.name ?? 'that project'}, so nothing there would wake it. Choose one of its projects, or change its access in Settings → Agents.`,
+    };
+  }
+  if (agent.paused)
+    return {
+      blocks: false,
+      short: `@${agent.name} is paused`,
+      message: `@${agent.name} is paused, so this webhook sends nothing until you resume it.`,
+    };
+  return null;
+}
+
+/** A webhook's workspace, project and what it follows; `withWorkspace: false` leaves the first out. */
+export function scopeOf(webhook: Webhook, workspaces: Workspaces, { withWorkspace = true } = {}) {
   const workspace = workspaces.find(({ id }) => id === webhook.workspaceId);
   if (!workspace) return null;
   const project = workspace.projects.find(({ id }) => id === webhook.projectId);
   const agent = webhook.mentionAgentId
     ? workspace.agents.find(({ id }) => id === webhook.mentionAgentId)
     : undefined;
-  const mentions = webhook.mentionAgentId
-    ? ` · When ${agent ? `@${agent.name}` : 'an agent'} is mentioned or replied to`
-    : '';
+  const who = agent ? `@${agent.name}` : 'an agent';
+  const mentions = !webhook.mentionAgentId
+    ? ''
+    : webhook.agentTrigger === 'project_and_mentions'
+      ? ` · Every change, and when ${who} is mentioned or replied to anywhere`
+      : ` · When ${who} is mentioned or replied to`;
+  const issue = reachIssue(agent, webhook.projectId, workspace.projects);
   return {
     workspace,
-    label: `${workspace.name} · ${webhook.projectId ? (project?.name ?? 'Project in the trash') : 'All projects'}${mentions}`,
+    label: `${withWorkspace ? `${workspace.name} · ` : ''}${webhook.projectId ? (project?.name ?? 'Project in the trash') : 'All projects'}${mentions}${issue ? ` · ${issue.short}` : ''}`,
   };
 }
 
-type Surface =
-  | { kind: 'create' }
+/** What a new webhook starts with, such as the agent whose card it was added from. */
+export type WebhookPreset = { workspaceId: string; mentionAgentId: string };
+
+export type Surface =
+  | { kind: 'create'; preset?: WebhookPreset }
   | { kind: 'edit'; id: string }
   | { kind: 'delete'; webhook: Webhook }
   | { kind: 'secret'; webhook: Webhook; secret: string; title: string };
+
+/**
+ * The forms a webhook list opens: Settings → Webhooks, and each agent's card in Settings →
+ * Agents (THR-252). Handed the settings' actions as props, since on a phone a
+ * `ManagementSurface` draws them in the shell's drawer, outside the hub's contexts.
+ */
+export function WebhookSurfaces({
+  surface,
+  onSurface,
+  inventory,
+  settings,
+}: {
+  surface: Surface | null;
+  onSurface: (surface: Surface | null) => void;
+  inventory: WebhooksResponse;
+  settings: Settings;
+}) {
+  const close = () => onSurface(null);
+  const editing =
+    surface?.kind === 'edit' ? inventory.webhooks.find(({ id }) => id === surface.id) : undefined;
+  return (
+    <>
+      {surface?.kind === 'create' && (
+        <CreateWebhook
+          workspaces={inventory.workspaces}
+          quietWindow={inventory.quietWindow}
+          mentionTargets={inventory.mentionTargets}
+          agentTriggers={inventory.agentTriggers}
+          preset={surface.preset}
+          onCreate={settings.added}
+          onClose={close}
+        />
+      )}
+      {editing && (
+        <EditWebhook
+          webhook={editing}
+          workspaces={inventory.workspaces}
+          quietWindow={inventory.quietWindow}
+          mentionTargets={inventory.mentionTargets}
+          agentTriggers={inventory.agentTriggers}
+          onChange={settings.replaced}
+          onRotated={(webhook, secret) => {
+            settings.replaced(webhook);
+            onSurface({ kind: 'secret', webhook, secret, title: 'Copy the new secret' });
+          }}
+          onDelete={() => onSurface({ kind: 'delete', webhook: editing })}
+          onClose={close}
+        />
+      )}
+      {surface?.kind === 'delete' && (
+        <DeleteWebhook webhook={surface.webhook} onDelete={settings.removed} onClose={close} />
+      )}
+      {surface?.kind === 'secret' && (
+        <ManagementSurface open title={surface.title} onClose={close} fit>
+          <RevealSecret secret={surface.secret} onDone={close} />
+        </ManagementSurface>
+      )}
+    </>
+  );
+}
 
 function WebhookList({ inventory }: { inventory: WebhooksResponse }) {
   const settings = useContext(WebhookSettingsContext)!;
@@ -116,9 +216,6 @@ function WebhookList({ inventory }: { inventory: WebhooksResponse }) {
   const [surface, setSurface] = useState<Surface | null>(null);
   const [toggling, setToggling] = useState<string | null>(null);
   const [error, setError] = useState('');
-  const close = () => setSurface(null);
-  const editing =
-    surface?.kind === 'edit' ? inventory.webhooks.find(({ id }) => id === surface.id) : undefined;
 
   async function toggle(webhook: Webhook, enabled: boolean) {
     setToggling(webhook.id);
@@ -212,38 +309,12 @@ function WebhookList({ inventory }: { inventory: WebhooksResponse }) {
         </p>
       </SettingsSection>
 
-      {surface?.kind === 'create' && (
-        <CreateWebhook
-          workspaces={inventory.workspaces}
-          quietWindow={inventory.quietWindow}
-          mentionTargets={inventory.mentionTargets}
-          onCreate={settings.added}
-          onClose={close}
-        />
-      )}
-      {editing && (
-        <EditWebhook
-          webhook={editing}
-          workspaces={inventory.workspaces}
-          quietWindow={inventory.quietWindow}
-          mentionTargets={inventory.mentionTargets}
-          onChange={settings.replaced}
-          onRotated={(webhook, secret) => {
-            settings.replaced(webhook);
-            setSurface({ kind: 'secret', webhook, secret, title: 'Copy the new secret' });
-          }}
-          onDelete={() => setSurface({ kind: 'delete', webhook: editing })}
-          onClose={close}
-        />
-      )}
-      {surface?.kind === 'delete' && (
-        <DeleteWebhook webhook={surface.webhook} onDelete={settings.removed} onClose={close} />
-      )}
-      {surface?.kind === 'secret' && (
-        <ManagementSurface open title={surface.title} onClose={close} fit>
-          <RevealSecret secret={surface.secret} onDone={close} />
-        </ManagementSurface>
-      )}
+      <WebhookSurfaces
+        surface={surface}
+        onSurface={setSurface}
+        inventory={inventory}
+        settings={settings}
+      />
     </div>
   );
 }
@@ -346,6 +417,7 @@ function ProjectSelect({
 function MentionTarget({
   agents,
   project,
+  agentTriggers,
   value,
   onChange,
   disabled,
@@ -353,6 +425,8 @@ function MentionTarget({
   agents: Workspaces[number]['agents'];
   /** Whether the webhook is limited to one project. */
   project: boolean;
+  /** The server checks the agent's reach and offers what it wakes for (THR-252). */
+  agentTriggers: boolean;
   value: string | null;
   onChange: (agentId: string | null) => void;
   disabled: boolean;
@@ -376,7 +450,7 @@ function MentionTarget({
         <option value="">Every change</option>
         {agents.map((item) => (
           <option key={item.id} value={item.id}>
-            When @{item.name} is mentioned or replied to
+            When @{item.name} is mentioned or replied to{item.paused ? ' (paused)' : ''}
           </option>
         ))}
         {value && !agent && (
@@ -384,11 +458,72 @@ function MentionTarget({
         )}
       </select>
       <p id={help} className="text-muted-foreground text-sm">
-        {value
-          ? `Sends a comment notice when a comment newly mentions @${agent?.name ?? 'the agent'} or replies to one of its comments, on any task in ${project ? 'the chosen project, if the agent can reach it' : 'a project the agent can reach'}, while it is not paused. Its own comments never wake it.`
-          : 'Sends a notice for every task, comment and project change.'}
+        {!value
+          ? 'Sends a notice for every task, comment and project change.'
+          : project && agentTriggers
+            ? `Follows @${agent?.name ?? 'the agent'}: only the projects it can reach, nothing while it is paused, and never its own writes.`
+            : `Sends a comment notice when a comment newly mentions @${agent?.name ?? 'the agent'} or replies to one of its comments, on any task in ${project ? (agentTriggers ? 'the chosen project' : 'the chosen project, if the agent can reach it') : 'a project the agent can reach'}, while it is not paused. Its own comments never wake it.`}
       </p>
     </div>
+  );
+}
+
+/**
+ * What a webhook linked to an agent and a project wakes it for (THR-252): mentions in the project
+ * alone, or every change there with its mentions anywhere, so one webhook wakes an agent that
+ * looks after a project without a second one for its mentions elsewhere.
+ */
+function AgentTrigger({
+  agent,
+  project,
+  value,
+  onChange,
+  disabled,
+}: {
+  agent: string;
+  project: string;
+  value: WebhookAgentTrigger;
+  onChange: (trigger: WebhookAgentTrigger) => void;
+  disabled: boolean;
+}) {
+  const id = useId();
+  const help = useId();
+  return (
+    <div className="flex flex-col gap-2">
+      <label htmlFor={id} className="font-medium text-sm">
+        Wakes it for
+      </label>
+      <select
+        id={id}
+        value={value}
+        onChange={(event) => onChange(event.target.value as WebhookAgentTrigger)}
+        className={selectClass}
+        aria-describedby={help}
+        disabled={disabled}
+      >
+        <option value="mentions">Mentions and replies in {project}</option>
+        <option value="project_and_mentions">
+          Every change in {project}, and mentions and replies anywhere
+        </option>
+      </select>
+      <p id={help} className="text-muted-foreground text-sm">
+        {value === 'project_and_mentions'
+          ? `Sends every task, comment and project change in ${project}, and comments in any other project @${agent} can reach that mention it or reply to it. A mention in ${project} is sent once.`
+          : `Sends only comments in ${project} that mention @${agent} or reply to one of its comments.`}
+      </p>
+    </div>
+  );
+}
+
+function ReachNotice({ issue }: { issue: ReturnType<typeof reachIssue> }) {
+  if (!issue) return null;
+  return (
+    <p
+      role={issue.blocks ? 'alert' : 'status'}
+      className={issue.blocks ? 'text-destructive text-sm' : 'text-muted-foreground text-sm'}
+    >
+      {issue.message}
+    </p>
   );
 }
 
@@ -459,20 +594,28 @@ function CreateWebhook({
   workspaces,
   quietWindow,
   mentionTargets,
+  agentTriggers,
+  preset,
   onCreate,
   onClose,
 }: {
   workspaces: Workspaces;
   quietWindow: boolean;
   mentionTargets: boolean;
+  agentTriggers: boolean;
+  /** Starts linked to an agent, in its workspace, which then stays fixed. */
+  preset?: WebhookPreset;
   onCreate: (webhook: Webhook) => void;
   onClose: () => void;
 }) {
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
-  const [workspaceId, setWorkspaceId] = useState(workspaces[0]?.id ?? '');
+  const [workspaceId, setWorkspaceId] = useState(preset?.workspaceId ?? workspaces[0]?.id ?? '');
   const [projectId, setProjectId] = useState<string | null>(null);
-  const [mentionAgentId, setMentionAgentId] = useState<string | null>(null);
+  const [mentionAgentId, setMentionAgentId] = useState<string | null>(
+    preset?.mentionAgentId ?? null,
+  );
+  const [agentTrigger, setAgentTrigger] = useState<WebhookAgentTrigger>('mentions');
   const [ignoreTokenWrites, setIgnoreTokenWrites] = useState(true);
   const [quietWindowSeconds, setQuietWindowSeconds] = useState(0);
   const [secret, setSecret] = useState<string | null>(null);
@@ -482,13 +625,17 @@ function CreateWebhook({
   const workspace = workspaces.find(({ id }) => id === workspaceId);
   const projects = workspace?.projects ?? [];
   const agents = workspace?.agents ?? [];
+  const agent = agents.find(({ id }) => id === mentionAgentId);
+  const project = projects.find(({ id }) => id === projectId);
+  const trigger = agent && project ? agentTrigger : 'mentions';
+  const issue = agentTriggers ? reachIssue(agent, projectId, projects) : null;
   const close = () => {
     if (!busy) onClose();
   };
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || secret) return;
+    if (busy || secret || issue?.blocks) return;
     const body = createWebhookSchema.safeParse({
       name,
       url,
@@ -498,6 +645,7 @@ function CreateWebhook({
       // An older server refuses the field, so it is sent only to one that lists support.
       ...(quietWindow ? { quietWindowSeconds } : {}),
       ...(mentionTargets && mentionAgentId ? { mentionAgentId } : {}),
+      ...(agentTriggers && mentionTargets && mentionAgentId ? { agentTrigger: trigger } : {}),
     });
     if (!body.success) {
       setError(
@@ -563,28 +711,30 @@ function CreateWebhook({
               />
             )}
           </Field>
-          <Field label="Workspace">
-            {(id) => (
-              <select
-                id={id}
-                value={workspaceId}
-                onChange={(event) => {
-                  setWorkspaceId(event.target.value);
-                  setProjectId(null);
-                  setMentionAgentId(null);
-                }}
-                className={selectClass}
-                required
-                disabled={busy}
-              >
-                {workspaces.map((workspace) => (
-                  <option key={workspace.id} value={workspace.id}>
-                    {workspace.name}
-                  </option>
-                ))}
-              </select>
-            )}
-          </Field>
+          {!preset && (
+            <Field label="Workspace">
+              {(id) => (
+                <select
+                  id={id}
+                  value={workspaceId}
+                  onChange={(event) => {
+                    setWorkspaceId(event.target.value);
+                    setProjectId(null);
+                    setMentionAgentId(null);
+                  }}
+                  className={selectClass}
+                  required
+                  disabled={busy}
+                >
+                  {workspaces.map((workspace) => (
+                    <option key={workspace.id} value={workspace.id}>
+                      {workspace.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Field>
+          )}
           <Field label="Project">
             {(id) => (
               <ProjectSelect
@@ -600,11 +750,22 @@ function CreateWebhook({
             <MentionTarget
               agents={agents}
               project={projectId !== null}
+              agentTriggers={agentTriggers}
               value={mentionAgentId}
               onChange={setMentionAgentId}
               disabled={busy}
             />
           )}
+          {agentTriggers && agent && project && (
+            <AgentTrigger
+              agent={agent.name}
+              project={project.name}
+              value={trigger}
+              onChange={setAgentTrigger}
+              disabled={busy}
+            />
+          )}
+          <ReachNotice issue={issue} />
           <IgnoreTokenWrites
             checked={ignoreTokenWrites}
             onChange={setIgnoreTokenWrites}
@@ -626,7 +787,10 @@ function CreateWebhook({
             <Button type="button" variant="secondary" disabled={busy} onClick={close}>
               Cancel
             </Button>
-            <Button type="submit" disabled={busy || !name.trim() || !url.trim()}>
+            <Button
+              type="submit"
+              disabled={busy || !name.trim() || !url.trim() || issue?.blocks === true}
+            >
               {busy ? 'Creating…' : 'Create webhook'}
             </Button>
           </div>
@@ -641,6 +805,7 @@ function EditWebhook({
   workspaces,
   quietWindow,
   mentionTargets,
+  agentTriggers,
   onChange,
   onRotated,
   onDelete,
@@ -650,6 +815,7 @@ function EditWebhook({
   workspaces: Workspaces;
   quietWindow: boolean;
   mentionTargets: boolean;
+  agentTriggers: boolean;
   onChange: (webhook: Webhook) => void;
   onRotated: (webhook: Webhook, secret: string) => void;
   onDelete: () => void;
@@ -659,6 +825,7 @@ function EditWebhook({
   const [url, setUrl] = useState(webhook.url);
   const [projectId, setProjectId] = useState(webhook.projectId);
   const [mentionAgentId, setMentionAgentId] = useState(webhook.mentionAgentId);
+  const [agentTrigger, setAgentTrigger] = useState(webhook.agentTrigger);
   const [ignoreTokenWrites, setIgnoreTokenWrites] = useState(webhook.ignoreTokenWrites);
   const [quietWindowSeconds, setQuietWindowSeconds] = useState(webhook.quietWindowSeconds);
   const [busy, setBusy] = useState<'save' | 'test' | 'secret' | null>(null);
@@ -666,6 +833,11 @@ function EditWebhook({
   const [error, setError] = useState('');
   const [result, setResult] = useState('');
   const workspace = workspaces.find(({ id }) => id === webhook.workspaceId);
+  const projects = workspace?.projects ?? [];
+  const agent = workspace?.agents.find(({ id }) => id === mentionAgentId);
+  const project = projects.find(({ id }) => id === projectId);
+  // Without both an agent and a project there is nothing to combine; the server agrees.
+  const trigger = mentionAgentId && projectId ? agentTrigger : 'mentions';
   const close = () => {
     if (!busy) onClose();
   };
@@ -675,14 +847,22 @@ function EditWebhook({
     ...(url.trim() !== webhook.url ? { url } : {}),
     ...(projectId !== webhook.projectId ? { projectId } : {}),
     ...(mentionAgentId !== webhook.mentionAgentId ? { mentionAgentId } : {}),
+    ...(agentTriggers && trigger !== webhook.agentTrigger ? { agentTrigger: trigger } : {}),
     ...(ignoreTokenWrites !== webhook.ignoreTokenWrites ? { ignoreTokenWrites } : {}),
     ...(quietWindowSeconds !== webhook.quietWindowSeconds ? { quietWindowSeconds } : {}),
   };
   const dirty = Object.keys(changes).length > 0;
+  const issue = agentTriggers ? reachIssue(agent, projectId, projects) : null;
+  // A webhook left out of its agent's reach since may still be renamed; a new target may not.
+  const retargeted =
+    changes.projectId !== undefined ||
+    changes.mentionAgentId !== undefined ||
+    changes.agentTrigger !== undefined;
+  const refused = issue?.blocks === true && retargeted;
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || !dirty) return;
+    if (busy || !dirty || refused) return;
     const body = updateWebhookSchema.safeParse(changes);
     if (!body.success) {
       setError(
@@ -771,7 +951,7 @@ function EditWebhook({
           {(id) => (
             <ProjectSelect
               id={id}
-              projects={workspace?.projects ?? []}
+              projects={projects}
               value={projectId}
               onChange={setProjectId}
               disabled={busy !== null}
@@ -782,11 +962,22 @@ function EditWebhook({
           <MentionTarget
             agents={workspace?.agents ?? []}
             project={projectId !== null}
+            agentTriggers={agentTriggers}
             value={mentionAgentId}
             onChange={setMentionAgentId}
             disabled={busy !== null}
           />
         ) : null}
+        {agentTriggers && agent && project && (
+          <AgentTrigger
+            agent={agent.name}
+            project={project.name}
+            value={trigger}
+            onChange={setAgentTrigger}
+            disabled={busy !== null}
+          />
+        )}
+        <ReachNotice issue={issue} />
         <IgnoreTokenWrites
           checked={ignoreTokenWrites}
           onChange={setIgnoreTokenWrites}
@@ -864,7 +1055,10 @@ function EditWebhook({
             {dirty ? 'Cancel' : 'Done'}
           </Button>
           {dirty && (
-            <Button type="submit" disabled={busy !== null || !name.trim() || !url.trim()}>
+            <Button
+              type="submit"
+              disabled={busy !== null || !name.trim() || !url.trim() || refused}
+            >
               {busy === 'save' ? 'Saving…' : 'Save'}
             </Button>
           )}

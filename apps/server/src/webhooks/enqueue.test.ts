@@ -69,7 +69,7 @@ describe('followsChange for a mention webhook (THR-216)', () => {
     ignoreTokenWrites: false,
     projectTrashed: false,
     mentionAgentId: reviewer,
-    mentionReaches: true,
+    agentReaches: true,
   };
   const comment = {
     projectId,
@@ -95,11 +95,11 @@ describe('followsChange for a mention webhook (THR-216)', () => {
     expect(followsChange(hook, reply, user)).toBe(true);
     expect(followsChange(hook, { ...reply, repliedAgentId: otherProject }, user)).toBe(false);
     expect(followsChange(hook, reply, { ...token, viaAgentId: reviewer })).toBe(false);
-    expect(followsChange({ ...hook, mentionReaches: false }, reply, user)).toBe(false);
+    expect(followsChange({ ...hook, agentReaches: false }, reply, user)).toBe(false);
   });
 
   it('stays quiet where its agent cannot act, or for the agent’s own comments', () => {
-    expect(followsChange({ ...hook, mentionReaches: false }, comment, user)).toBe(false);
+    expect(followsChange({ ...hook, agentReaches: false }, comment, user)).toBe(false);
     expect(followsChange(hook, comment, { ...token, viaAgentId: reviewer })).toBe(false);
     // Another agent's comment wakes it, unless the webhook ignores token writes.
     expect(followsChange(hook, comment, token)).toBe(true);
@@ -109,6 +109,72 @@ describe('followsChange for a mention webhook (THR-216)', () => {
   it('still keeps to its project', () => {
     expect(followsChange({ ...hook, projectId: otherProject }, comment, user)).toBe(false);
     expect(followsChange({ ...hook, projectId }, comment, user)).toBe(true);
+  });
+});
+
+describe('followsChange for an agent-linked webhook of its project and mentions (THR-252)', () => {
+  const orchestrator = '019a0000-0000-7000-8000-0000000000a2';
+  const hook = {
+    projectId,
+    ignoreTokenWrites: false,
+    projectTrashed: false,
+    mentionAgentId: orchestrator,
+    agentTrigger: 'project_and_mentions' as const,
+    agentReaches: true,
+  };
+  const taskChange = { projectId, entityType: 'task' as const, kind: 'updated' };
+  const mention = {
+    projectId: otherProject,
+    entityType: 'comment' as const,
+    kind: 'created',
+    mentionedAgentIds: [orchestrator],
+  };
+
+  it('follows every change in its project', () => {
+    expect(followsChange(hook, taskChange, user)).toBe(true);
+    expect(followsChange(hook, { projectId, entityType: 'comment', kind: 'created' }, user)).toBe(
+      true,
+    );
+    expect(followsChange(hook, { ...taskChange, projectId: otherProject }, user)).toBe(false);
+  });
+
+  it('follows mentions and replies in any project the agent reaches, once each', () => {
+    expect(followsChange(hook, mention, user)).toBe(true);
+    expect(
+      followsChange(
+        hook,
+        { ...mention, mentionedAgentIds: [], repliedAgentId: orchestrator },
+        user,
+      ),
+    ).toBe(true);
+    // A mention in its own project is one change, followed once.
+    expect(followsChange(hook, { ...mention, projectId }, user)).toBe(true);
+    // A plain comment elsewhere is not followed.
+    expect(followsChange(hook, { ...mention, mentionedAgentIds: [] }, user)).toBe(false);
+  });
+
+  it('follows the agent: nothing while it cannot act, and never its own writes', () => {
+    const away = { ...hook, agentReaches: false };
+    expect(followsChange(away, taskChange, user)).toBe(false);
+    expect(followsChange(away, mention, user)).toBe(false);
+    const own = { ...token, viaAgentId: orchestrator };
+    expect(followsChange(hook, taskChange, own)).toBe(false);
+    expect(followsChange(hook, { ...mention, projectId }, own)).toBe(false);
+    // Another agent's writes still wake it.
+    expect(followsChange(hook, taskChange, token)).toBe(true);
+  });
+
+  it('keeps the agent’s mentions coming while its project is in the trash', () => {
+    const trashed = { ...hook, projectTrashed: true };
+    expect(followsChange(trashed, taskChange, user)).toBe(false);
+    expect(followsChange(trashed, mention, user)).toBe(true);
+  });
+
+  it('as mentions alone, keeps the agent’s mentions to its project', () => {
+    const mentions = { ...hook, agentTrigger: 'mentions' as const };
+    expect(followsChange(mentions, taskChange, user)).toBe(false);
+    expect(followsChange(mentions, mention, user)).toBe(false);
+    expect(followsChange(mentions, { ...mention, projectId }, user)).toBe(true);
   });
 });
 

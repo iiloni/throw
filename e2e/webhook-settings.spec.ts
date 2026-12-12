@@ -235,3 +235,145 @@ test('a webhook that wakes an agent only when it is @mentioned, read back with m
     await receiver.close();
   }
 });
+
+test('one webhook wakes an orchestrator for its project and its mentions anywhere, made from its agent (THR-252)', async ({
+  page,
+}) => {
+  const account = await signUp(page);
+  const request = page.request;
+  const { workspaces } = webhooksResponseSchema.parse(
+    await (await request.get('/api/webhooks', { headers: account.headers })).json(),
+  );
+  const workspaceId = workspaces[0]!.id;
+  const made = await request.post('/api/mcp-tokens', {
+    headers: account.headers,
+    data: { name: 'Orchestrator thread', workspaceId, agent: { name: 'Orchestrator' } },
+  });
+  expect(made.status(), await made.text()).toBe(201);
+  const { metadata, agents } = createMcpTokenResponseSchema.parse(await made.json());
+  const agentId = agents!.find(({ tokenIds }) => tokenIds.includes(metadata.id))!.id;
+  /** A project with one task in it. */
+  async function board(name: string, key: string) {
+    const projectId = randomUUID();
+    const statuses = STARTER_STATUSES.map((status, i) => ({
+      ...status,
+      id: randomUUID(),
+      position: `a${i}`,
+      isDefault: true,
+    }));
+    const created = await request.post('/api/projects', {
+      headers: account.headers,
+      data: {
+        id: projectId,
+        workspaceId,
+        name,
+        key,
+        color: 'teal',
+        icon: null,
+        position: `a${key}`,
+        statuses,
+      },
+    });
+    expect(created.status(), await created.text()).toBe(201);
+    const taskId = randomUUID();
+    const task = await request.post('/api/tasks', {
+      headers: account.headers,
+      data: {
+        id: taskId,
+        projectId,
+        title: `${name} work`,
+        description: null,
+        descriptionVersion: null,
+        position: 'a0',
+        parentId: null,
+      },
+    });
+    expect(task.status(), await task.text()).toBe(201);
+    return { projectId, taskId };
+  }
+  const site = await board('Site', 'SITE');
+  const docs = await board('Docs', 'DOCS');
+  const mentionIn = async (taskId: string) => {
+    const id = randomUUID();
+    const response = await request.post('/api/comments', {
+      headers: account.headers,
+      data: {
+        id,
+        taskId,
+        body: [
+          {
+            type: 'paragraph',
+            content: [
+              { type: 'text', text: 'Over to ', styles: {} },
+              mentionLink({ kind: 'agent', id: agentId, name: 'Orchestrator' }),
+            ],
+          },
+        ],
+      },
+    });
+    expect(response.status(), await response.text()).toBe(201);
+    return id;
+  };
+
+  const receiver = await startReceiver();
+  try {
+    await page.goto(`/w/${workspaceId}/agents`);
+    const card = page.getByRole('region', { name: 'Orchestrator' });
+    await expect(card.getByText('No webhooks')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+    await card.getByRole('button', { name: 'Add a webhook for Orchestrator' }).click();
+    const form = page.getByRole('dialog', { name: 'Create webhook' });
+    await form.getByLabel('Name').fill('Wake the orchestrator');
+    await form.getByLabel('Receiver URL').fill(receiver.url());
+    await expect(form.getByLabel('Sends')).toHaveValue(agentId);
+    await form.getByLabel('Project').selectOption({ label: 'Site (SITE)' });
+    await form
+      .getByLabel('Wakes it for')
+      .selectOption({ label: 'Every change in Site, and mentions and replies anywhere' });
+    await form.getByRole('button', { name: 'Create webhook' }).click();
+    const reveal = page.getByRole('dialog', { name: 'Copy your signing secret' });
+    const secret = await reveal.getByRole('textbox', { name: 'Signing secret' }).inputValue();
+    await reveal.getByRole('button', { name: 'Done' }).click();
+    await expect(card.getByText('Wake the orchestrator')).toBeVisible();
+    await expect(
+      card.getByText(
+        'Site · Every change, and when @Orchestrator is mentioned or replied to anywhere · No deliveries yet',
+      ),
+    ).toBeVisible();
+
+    // A change in its project, a mention elsewhere and a mention in its project: one each.
+    const renamed = await request.patch(`/api/tasks/${site.taskId}`, {
+      headers: account.headers,
+      data: {
+        changeId: randomUUID(),
+        changes: { title: { before: 'Site work', after: 'Site work, planned' } },
+      },
+    });
+    expect(renamed.status(), await renamed.text()).toBe(200);
+    const changed = await receiver.next(({ payload }) => payload.event === 'task.updated');
+    expectSigned(changed, secret);
+    expect(changed.payload).toMatchObject({ projectId: site.projectId, taskId: site.taskId });
+    const elsewhere = await mentionIn(docs.taskId);
+    await receiver.next(({ payload }) => payload.comment?.id === elsewhere);
+    const inside = await mentionIn(site.taskId);
+    await receiver.next(({ payload }) => payload.comment?.id === inside);
+    // A change in the other project wakes nothing; nor is the mention in Site sent twice.
+    const other = await request.patch(`/api/tasks/${docs.taskId}`, {
+      headers: account.headers,
+      data: {
+        changeId: randomUUID(),
+        changes: { title: { before: 'Docs work', after: 'Docs work, later' } },
+      },
+    });
+    expect(other.status(), await other.text()).toBe(200);
+    const last = await mentionIn(docs.taskId);
+    await receiver.next(({ payload }) => payload.comment?.id === last);
+    expect(receiver.received.map(({ payload }) => [payload.event, payload.projectId])).toEqual([
+      ['task.updated', site.projectId],
+      ['comment.created', docs.projectId],
+      ['comment.created', site.projectId],
+      ['comment.created', docs.projectId],
+    ]);
+  } finally {
+    await receiver.close();
+  }
+});
