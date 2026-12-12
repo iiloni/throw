@@ -67,7 +67,12 @@ stays mounted, inert and laid out for the split beneath (`BoardUnderPane`, `Open
 so collapsing never re-lays it out or starts a `LayoutMorph`. A pane 1200 px wide or more (an
 expanded one on most monitors) is a workspace: comments and history move to their own scrolling
 activity pane beyond the column, the card keeps an 840 px measure and the whole task stands
-centred past that (`useTaskWorkspace`, ADR 0012).
+centred past that (`useTaskWorkspace`, ADR 0012). There the composer's toggle (or `Mod+Shift+F`,
+`commentBeside`) writes the comment in a pane of its own beyond the thread (THR-254): the column
+steps aside, the card narrows (to `REPLY_CARD_MIN`) once the workspace has grown into its margin
+(`sideReplyLayout`), and the comment answered is marked and kept in view in the thread. The
+choice is a device preference (`throw-comment-beside`); the draft and reply move between the two
+places through `lib/commentDrafts.ts`.
 When the board beside an open desktop pane would rest narrower than `COMPACT_BELOW` (an
 unfolded foldable or a narrow window), both desktop boards take a phone's layout in that half
 (`Board/CompactSplitBoard.tsx`): columns page one at a time under the `FlowTrack` (the pager is

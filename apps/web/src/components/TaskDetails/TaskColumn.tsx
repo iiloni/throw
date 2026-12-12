@@ -20,6 +20,7 @@ import {
   columnProgress,
   columnSpace,
   foldHeight,
+  sideReplyLayout,
   workspaceFits,
   workspaceMaxWidth,
 } from './taskColumn';
@@ -57,10 +58,30 @@ function useSteadyTarget(
   }, [value, target, animate, held]);
 }
 
+/**
+ * Whether a comment is being written in a pane of its own beside the thread (THR-254), and how
+ * far its layout has got there: the column steps aside for it and the card narrows.
+ */
+export type SideReply = { on: boolean; progress: MotionValue<number> };
+
+/**
+ * Springs the layout of a comment written beside the thread in or out, as the column's and the
+ * workspace's are: by painted frames on `springs.pane`, at once with reduced motion.
+ */
+export function useSideReply(on: boolean): SideReply {
+  const reduced = useReducedMotion() ?? false;
+  const leaving = !useIsPresent();
+  const progress = useMotionValue(on ? 1 : 0);
+  useSteadyTarget(progress, on ? 1 : 0, !reduced, leaving);
+  return { on, progress };
+}
+
 export type TaskColumnLayout = {
   /** The pane is wide enough for the column. */
   fits: boolean;
   /** The column is where the extras are: it fits and has something in it. */
+  extras: boolean;
+  /** The column can be reached: it holds the extras and no reply has taken its room. */
   open: boolean;
   /** How far the pane's layout is to the side: the inline copies of the extras fold with it. */
   inline: MotionValue<number>;
@@ -68,6 +89,8 @@ export type TaskColumnLayout = {
   closed: MotionValue<number>;
   /** Space the card leaves beside itself for the column. */
   space: MotionValue<number>;
+  /** That space as it would be with no reply beside the thread, which the workspace's cap reads. */
+  restSpace: MotionValue<number>;
   opacity: MotionValue<number>;
   visibility: MotionValue<'hidden' | 'visible'>;
   /** Mounted while it can open, or is still shutting, so its last extra can close it. */
@@ -89,9 +112,12 @@ export type TaskColumnLayout = {
 export function useTaskColumn({
   paneWidth,
   sources,
+  reply,
 }: {
   paneWidth: number | null;
   sources: readonly ColumnSource[];
+  /** A comment written beside the thread, for which the column steps aside. */
+  reply?: SideReply;
 }): TaskColumnLayout {
   const fits = columnFits(paneWidth);
   const hasExtras = sources.some((source) => source.has);
@@ -109,9 +135,15 @@ export function useTaskColumn({
   useSteadyTarget(layout, fits ? 1 : 0, !reduced, leaving);
   useSteadyTarget(shown, hasExtras ? 1 : 0, !reduced && loaded, leaving);
   const progress = useTransform(() => columnProgress(layout.get(), shown.get()));
-  const space = useTransform(() => columnSpace(progress.get()));
-  const opacity = useTransform(() => columnOpacity(progress.get()));
-  const visibility = useTransform(() => (progress.get() === 0 ? 'hidden' : 'visible'));
+  // A reply beside the thread shuts the column without moving its extras back into the card:
+  // they wait in the column for it to open again.
+  const none = useMotionValue(0);
+  const aside = reply?.progress ?? none;
+  const drawn = useTransform(() => progress.get() * (1 - aside.get()));
+  const space = useTransform(() => columnSpace(drawn.get()));
+  const restSpace = useTransform(() => columnSpace(progress.get()));
+  const opacity = useTransform(() => columnOpacity(drawn.get()));
+  const visibility = useTransform(() => (drawn.get() === 0 ? 'hidden' : 'visible'));
   // A new extra follows only the layout, so with the column there it goes straight to it
   // rather than showing inline first.
   const inline = useTransform(() => 1 - layout.get());
@@ -120,10 +152,12 @@ export function useTaskColumn({
   const inlineMounted = useMotionCheck(layout, (value) => value < 1) || !fits;
   return {
     fits,
-    open: fits && hasExtras,
+    extras: fits && hasExtras,
+    open: fits && hasExtras && !reply?.on,
     inline,
     closed,
     space,
+    restSpace,
     opacity,
     visibility,
     columnMounted,
@@ -147,6 +181,17 @@ export type TaskWorkspaceLayout = {
   paneMounted: boolean;
   /** Mounted while the inline copy shows, or is about to. */
   inlineMounted: boolean;
+  /** The activity pane's content, wider while a reply is written beside the thread. */
+  contentWidth: MotionValue<number>;
+  /** The pane a comment is written in beside the thread, beyond it (THR-254). */
+  reply: {
+    on: boolean;
+    width: number;
+    opacity: MotionValue<number>;
+    visibility: MotionValue<'hidden' | 'visible'>;
+    /** Mounted while it is open, or is still shutting. */
+    mounted: boolean;
+  };
 };
 
 /**
@@ -158,9 +203,12 @@ export type TaskWorkspaceLayout = {
 export function useTaskWorkspace({
   paneWidth,
   column,
+  reply,
 }: {
   paneWidth: number | null;
   column: TaskColumnLayout;
+  /** A comment written beside the thread: the pane widens beyond the thread for it. */
+  reply?: SideReply;
 }): TaskWorkspaceLayout {
   const fits = workspaceFits(paneWidth);
   const reduced = useReducedMotion() ?? false;
@@ -171,17 +219,34 @@ export function useTaskWorkspace({
   const [laidOut, setLaidOut] = useState(paneWidth ?? 0);
   if (fits && paneWidth !== null && paneWidth !== laidOut) setLaidOut(paneWidth);
   const width = activityWidth(laidOut);
-  const space = useTransform(() => activitySpace(layout.get(), width));
+  const restSpace = useTransform(() => activitySpace(layout.get(), width));
+  // A reply beside the thread takes the column's room and some of the card's, while the task's
+  // whole width stays as it rests without one.
+  // The column's having extras is read as it rests, so it does not change under a reply.
+  const { width: replyWidth, grow } = sideReplyLayout({
+    paneWidth: laidOut,
+    activity: width,
+    column: column.extras,
+  });
+  const none = useMotionValue(0);
+  const aside = reply?.progress ?? none;
+  const space = useTransform(() => restSpace.get() + activitySpace(aside.get(), replyWidth));
+  const contentWidth = useTransform(() => width + activitySpace(aside.get(), replyWidth));
   const opacity = useTransform(() => columnOpacity(layout.get()));
   const visibility = useTransform(() => (layout.get() === 0 ? 'hidden' : 'visible'));
   const inline = useTransform(() => 1 - layout.get());
-  const maxWidth = useTransform(() =>
-    workspaceMaxWidth({
+  const maxWidth = useTransform(() => {
+    const rest = workspaceMaxWidth({
       progress: layout.get(),
       paneWidth: laidOut,
-      beside: space.get() + column.space.get(),
-    }),
-  );
+      beside: restSpace.get() + column.restSpace.get(),
+    });
+    // A reply beside the thread widens the task into the margin it stands centred in.
+    return rest === 'none' ? rest : rest + grow * aside.get();
+  });
+  const replyOpacity = useTransform(() => columnOpacity(aside.get()));
+  const replyVisibility = useTransform(() => (aside.get() === 0 ? 'hidden' : 'visible'));
+  const replyMounted = useMotionCheck(aside, (value) => value > 0) || (reply?.on ?? false);
   const paneMounted = useMotionCheck(layout, (value) => value > 0) || fits;
   const inlineMounted = useMotionCheck(layout, (value) => value < 1) || !fits;
   return {
@@ -194,6 +259,14 @@ export function useTaskWorkspace({
     maxWidth,
     paneMounted,
     inlineMounted,
+    contentWidth,
+    reply: {
+      on: reply?.on ?? false,
+      width: replyWidth,
+      opacity: replyOpacity,
+      visibility: replyVisibility,
+      mounted: replyMounted,
+    },
   };
 }
 
@@ -305,20 +378,23 @@ export function TaskColumnFrame({
           data-task-activity=""
           inert={!workspace.fits}
           aria-hidden={!workspace.fits || undefined}
-          className="absolute inset-y-0 right-0 min-h-0 overflow-hidden"
+          // Clipped, not hidden: a hidden box can be scrolled, and focusing the reply's editor
+          // as it slides in would scroll it.
+          className="absolute inset-y-0 right-0 min-h-0 overflow-clip"
           style={{
             width: workspace.space,
             opacity: workspace.opacity,
             visibility: workspace.visibility,
           }}
         >
-          {/* At its full width throughout, as the column is, so it never reflows opening. */}
-          <div
-            className="absolute inset-y-0 right-0 flex flex-col overflow-hidden rounded-3xl bg-card shadow-[0_1px_2px_oklch(0_0_0/0.06),0_12px_32px_-16px_oklch(0_0_0/0.18)]"
-            style={{ width: workspace.width }}
+          {/* At its full width throughout, as the column is, so it never reflows opening. A
+              reply beside the thread widens it beyond the thread, which keeps its width. */}
+          <motion.div
+            className="absolute inset-y-0 right-0 overflow-clip"
+            style={{ width: workspace.contentWidth }}
           >
             {activity}
-          </div>
+          </motion.div>
         </motion.aside>
       )}
     </motion.div>

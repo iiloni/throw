@@ -1,6 +1,13 @@
 import type { ActivityEntry, Task } from '@throw/shared';
 import { History, Link2, MessageCircle } from 'lucide-react';
-import { cancelFrame, frame, motion, useReducedMotion } from 'motion/react';
+import {
+  animate,
+  cancelFrame,
+  frame,
+  type MotionValue,
+  motion,
+  useReducedMotion,
+} from 'motion/react';
 import {
   type ReactNode,
   useCallback,
@@ -27,13 +34,17 @@ import { useMarkCommentsRead } from '@/lib/commentReads';
 import { addComment } from '@/lib/comments';
 import { useCommentReactionsSupport, useCommentRepliesSupport } from '@/lib/compatibility';
 import { haptics } from '@/lib/haptics';
+import { springs } from '@/lib/motion';
 import { getServerUrl } from '@/lib/serverUrl';
 import { useShortcut } from '@/lib/shortcuts';
 import { usePersistentState } from '@/lib/storage';
+import { cn } from '@/lib/utils';
 import { CommentComposer } from './CommentComposer';
+import { lightComment } from './CommentReply';
 import { CommentList, CommentPrompt } from './Comments';
 import type { HistoryContext } from './history';
 import { TaskHistory } from './TaskHistory';
+import { activitySurface } from './timelineParts';
 
 const FOCUS_EVENT = 'throw:focus-history';
 const FOCUS_LINKS_EVENT = 'throw:focus-links';
@@ -163,6 +174,105 @@ function focusComposer(section: HTMLElement) {
   requestAnimationFrame(step);
 }
 
+/**
+ * Puts the caret at the end of the comment being written in `container` once its editor is
+ * there and can be reached: written beside the thread or below it, the comment's other place
+ * mounts a fresh editor from its draft (THR-254). Gives up after a moment, or once focus has
+ * gone somewhere other than the page itself.
+ */
+function moveCaretTo(container: () => HTMLElement | null) {
+  const from = document.activeElement;
+  const started = performance.now();
+  function step() {
+    const active = document.activeElement;
+    if (
+      active &&
+      active !== from &&
+      active !== document.body &&
+      !active.closest('.comment-composer')
+    )
+      return;
+    const editor = [
+      ...(container()?.querySelectorAll<HTMLElement>(
+        '.comment-composer [contenteditable="true"]',
+      ) ?? []),
+    ].find((element) => !element.closest('[inert], [hidden]'));
+    if (editor && document.activeElement === editor) return;
+    if (editor) {
+      editor.focus({ preventScroll: true });
+      if (document.activeElement === editor) {
+        const selection = window.getSelection();
+        selection?.selectAllChildren(editor);
+        selection?.collapseToEnd();
+        return;
+      }
+    }
+    if (performance.now() - started < REVEAL_WITHIN) requestAnimationFrame(step);
+  }
+  requestAnimationFrame(step);
+}
+
+/**
+ * Scrolls the thread's own scroller to the comment `id`, its head just below the scroller's
+ * top so a long one reads from its start, and lights it. Only the thread scrolls.
+ */
+function showInThread(section: HTMLElement, id: string, reducedMotion: boolean, light: boolean) {
+  const item = section.querySelector<HTMLElement>(`[id="history-${id}"]`);
+  const scroller = item?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
+  if (!item || !scroller) return;
+  const view = scroller.getBoundingClientRect();
+  const box = item.getBoundingClientRect();
+  // Already in full view: nothing to move.
+  if (!light && box.top >= view.top && box.bottom <= view.bottom) return;
+  const top = scroller.scrollTop + box.top - view.top - REVEAL_MARGIN;
+  threadScrolls.get(scroller)?.stop();
+  if (reducedMotion) scroller.scrollTop = top;
+  else {
+    // Frame by frame rather than the browser's smooth scroll, which Firefox drops when the
+    // thread's foot shrinks under it (the composer folding to its note) and clamps the scroll.
+    const stop = () => {
+      controls.stop();
+      settle();
+    };
+    const settle = () => {
+      threadScrolls.delete(scroller);
+      scroller.removeEventListener('wheel', stop);
+      scroller.removeEventListener('touchstart', stop);
+    };
+    const controls = animate(scroller.scrollTop, top, {
+      ...springs.pane,
+      onUpdate: (value) => {
+        scroller.scrollTop = value;
+      },
+      onComplete: settle,
+    });
+    threadScrolls.set(scroller, { stop });
+    // The reader's own scroll ends it.
+    scroller.addEventListener('wheel', stop, { passive: true });
+    scroller.addEventListener('touchstart', stop, { passive: true });
+  }
+  if (light) lightComment(item);
+}
+
+const threadScrolls = new WeakMap<HTMLElement, { stop: () => void }>();
+
+/**
+ * A comment written beside the thread in a workspace (THR-254): whether it is, the toggle, and
+ * the geometry of the pane it is written in (`TaskWorkspaceLayout`).
+ */
+export type BesideComposer = {
+  on: boolean;
+  /** This device writes comments beside the thread when there is room (`on` while writing). */
+  preferred: boolean;
+  /** Turns writing beside the thread on or off; `true` turns it on whatever it was. */
+  toggle: (on?: boolean) => void;
+  threadWidth: number;
+  width: number;
+  opacity: MotionValue<number>;
+  visibility: MotionValue<'hidden' | 'visible'>;
+  mounted: boolean;
+};
+
 export function TaskRefusalNotice({ taskId }: { taskId: string }) {
   const { timeline } = useTaskTimeline(taskId);
   const storageKey = `throw-refusals:${getServerUrl()}:${signedInUserId}:${taskId}`;
@@ -225,6 +335,7 @@ export function TaskTimeline({
   variant = 'inline',
   active = true,
   composer,
+  beside: besideLayout,
 }: {
   task: Task;
   context: HistoryContext;
@@ -241,6 +352,8 @@ export function TaskTimeline({
   active?: boolean;
   /** Which task a comment is being written for, kept by the caller so both copies share it. */
   composer?: { taskId: string | null; set: (taskId: string | null) => void };
+  /** In a workspace's pane, writing a comment beside the thread rather than below it. */
+  beside?: BesideComposer;
   /**
    * Relations as a 3rd tab on narrow panes and phones; wide desktop panes move them to the
    * side column (ADR 0012) and animate the 3rd tab out.
@@ -260,6 +373,17 @@ export function TaskTimeline({
   const repliesSupported = useCommentRepliesSupport();
   const replyToId = useCommentReply(task.id);
   const pane = variant === 'pane';
+  const beside = pane ? besideLayout : undefined;
+  const besideOn = beside?.on ?? false;
+  const besidePane = useRef<HTMLDivElement | null>(null);
+  // Each time a comment moves beside the thread its editor starts afresh from the draft, even
+  // when the last one is still fading out (a comment just sent).
+  const [besideSession, setBesideSession] = useState(0);
+  const [wasBeside, setWasBeside] = useState(besideOn);
+  if (wasBeside !== besideOn) {
+    setWasBeside(besideOn);
+    if (besideOn) setBesideSession(besideSession + 1);
+  }
   // Which task the composer is open for: the timeline stays mounted as the pane switches tasks.
   const [ownComposingFor, setOwnComposingFor] = useState<string | null>(null);
   const composingFor = composer ? composer.taskId : ownComposingFor;
@@ -342,7 +466,8 @@ export function TaskTimeline({
     () => {
       if (tab !== 'comments') turnTo('comments');
       if (!composing) setComposingFor(task.id);
-      if (section.current) focusComposer(section.current);
+      if (beside?.preferred) moveCaretTo(() => besidePane.current);
+      else if (section.current) focusComposer(section.current);
     },
     active,
   );
@@ -379,9 +504,37 @@ export function TaskTimeline({
     (commentId: string) => {
       storeCommentReply(task.id, commentId);
       setComposingFor(task.id);
-      if (section.current) focusComposer(section.current);
+      if (beside?.preferred) moveCaretTo(() => besidePane.current);
+      else if (section.current) focusComposer(section.current);
     },
-    [task.id, setComposingFor],
+    [task.id, setComposingFor, beside?.preferred],
+  );
+  const replyTargetId = replyTarget?.id ?? null;
+  // Moving beside the thread brings the comment being answered into view there, to read.
+  useEffect(() => {
+    if (!besideOn || !replyTargetId || !section.current) return;
+    showInThread(section.current, replyTargetId, reducedMotion === true, false);
+  }, [besideOn, replyTargetId, reducedMotion]);
+  const toggleBeside = useCallback(
+    (on?: boolean) => {
+      if (!beside) return;
+      const next = on ?? !beside.on;
+      beside.toggle(next);
+      moveCaretTo(() => (next ? besidePane.current : section.current));
+    },
+    [beside],
+  );
+  // Writes beside the thread, or below it again; from the task, starts a comment beside it.
+  useShortcut(
+    'commentBeside',
+    () => {
+      if (!beside) return false;
+      if (composing) return toggleBeside();
+      if (tab !== 'comments') turnTo('comments');
+      setComposingFor(task.id);
+      toggleBeside(true);
+    },
+    active && beside !== undefined,
   );
   // Comments on screen are read: the task's card stops marking them new.
   useMarkCommentsRead(
@@ -443,6 +596,39 @@ export function TaskTimeline({
       options={tabOptions}
     />
   );
+  /**
+   * The comment being written: below the thread in its prompt, or filling the pane beside it.
+   * Both read the draft as they mount, so moving between them keeps the text.
+   */
+  const commentComposer = (filling: boolean, session = 0) => (
+    <CommentComposer
+      key={filling ? `beside:${task.id}:${session}` : task.id}
+      bare
+      fill={filling}
+      draftFor={task.id}
+      mentionsIn={task.workspaceId}
+      replyTo={repliesSupported ? replyTarget : null}
+      onClearReply={() => storeCommentReply(task.id, null)}
+      onShowReply={
+        filling && replyTargetId
+          ? () =>
+              section.current &&
+              showInThread(section.current, replyTargetId, reducedMotion === true, true)
+          : undefined
+      }
+      beside={beside && { on: filling, toggle: () => toggleBeside(!filling) }}
+      onSave={(body) => {
+        addComment(task.id, body, repliesSupported ? (replyTarget?.id ?? null) : null);
+        storeCommentReply(task.id, null);
+        haptics.success();
+        setComposingFor(null);
+      }}
+      onCancel={() => {
+        storeCommentReply(task.id, null);
+        setComposingFor(null);
+      }}
+    />
+  );
   // Panels stay mounted, so a comment being written survives switching tabs or hiding them.
   const panels = (
     <motion.div style={{ x: swipe.x, opacity: swipe.opacity }}>
@@ -459,31 +645,15 @@ export function TaskTimeline({
           loading={isLoading}
           reactions={reactionsSupported ? reactions : null}
           onReply={repliesSupported ? reply : undefined}
+          replyingTo={besideOn && composing ? replyTargetId : null}
         />
         <CommentPrompt
           composing={composing}
           hasDraft={hasDraft}
           onCompose={() => setComposingFor(task.id)}
-          composer={
-            <CommentComposer
-              key={task.id}
-              bare
-              draftFor={task.id}
-              mentionsIn={task.workspaceId}
-              replyTo={repliesSupported ? replyTarget : null}
-              onClearReply={() => storeCommentReply(task.id, null)}
-              onSave={(body) => {
-                addComment(task.id, body, repliesSupported ? (replyTarget?.id ?? null) : null);
-                storeCommentReply(task.id, null);
-                haptics.success();
-                setComposingFor(null);
-              }}
-              onCancel={() => {
-                storeCommentReply(task.id, null);
-                setComposingFor(null);
-              }}
-            />
-          }
+          beside={besideOn}
+          onShowBeside={() => moveCaretTo(() => besidePane.current)}
+          composer={commentComposer(false)}
         />
       </div>
       <div
@@ -527,21 +697,39 @@ export function TaskTimeline({
   // Swiping sideways over the tabs or a panel turns between them; scrolling stays the pane's.
   if (pane)
     return (
-      <section
-        aria-label="Task history"
-        data-task-timeline="pane"
-        className="flex min-h-0 flex-1 touch-pan-y flex-col"
-        ref={sectionRef}
-        {...swipe.handlers}
-      >
-        <div className="shrink-0 px-4 pt-4 pb-1">{tabs}</div>
-        <ScrollArea className="min-h-0 flex-1 [--scrollbar-inset:0.75rem]">
-          <ScrollAreaViewport>
-            <div className="px-4 pb-6">{panels}</div>
-          </ScrollAreaViewport>
-          <ScrollBar />
-        </ScrollArea>
-      </section>
+      // The thread keeps its width; a comment written beside it stands beyond, where the
+      // workspace widens the pane to show it (THR-254).
+      <div className="absolute inset-y-0 left-0 flex gap-3">
+        <section
+          aria-label="Task history"
+          data-task-timeline="pane"
+          className={cn(activitySurface, 'touch-pan-y')}
+          style={{ width: beside?.threadWidth }}
+          ref={sectionRef}
+          {...swipe.handlers}
+        >
+          <div className="shrink-0 px-4 pt-4 pb-1">{tabs}</div>
+          <ScrollArea className="min-h-0 flex-1 [--scrollbar-inset:0.75rem]">
+            <ScrollAreaViewport>
+              <div className="px-4 pb-6">{panels}</div>
+            </ScrollAreaViewport>
+            <ScrollBar />
+          </ScrollArea>
+        </section>
+        {beside?.mounted && (
+          <motion.div
+            ref={besidePane}
+            data-comment-beside=""
+            inert={!besideOn}
+            aria-hidden={!besideOn || undefined}
+            className={activitySurface}
+            style={{ width: beside.width, opacity: beside.opacity, visibility: beside.visibility }}
+          >
+            {/* Kept as it was while it fades out, a comment just sent with it. */}
+            {commentComposer(true, besideSession)}
+          </motion.div>
+        )}
+      </div>
     );
   return (
     <section

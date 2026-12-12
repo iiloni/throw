@@ -1,6 +1,7 @@
 # 0012: The task's side column
 
-Status: accepted (2026-11-19; expanded pane and workspace 2026-11-28)
+Status: accepted (2026-11-19; expanded pane and workspace 2026-11-28; writing beside the
+thread 2026-12-12)
 
 ## Context
 
@@ -94,6 +95,26 @@ the room being made (0 → 0.3 → 1), and only the destination copy is mounted 
 interactive and answering the task's keys (`active`); a comment being written is shared by
 both copies, and its draft is kept as ever. The activity pane is a complementary landmark
 labeled “Task activity”, after the column in the DOM.
+
+**A comment can be written beside the thread (2026-12-12, THR-254).** Answering a long comment
+in the activity pane meant scrolling between it and the composer below it. In a workspace the
+composer has a toggle beside Cancel (and `Mod+Shift+F`, the `commentBeside` shortcut, which also
+starts a comment there from the task) that moves it into a pane of its own beyond the thread, as
+wide as the thread (`sideReplyLayout` in `taskColumn.ts`): the thread keeps its width and its
+scroll, the comment being answered is brought into view and marked there, and the reply banner
+shows it again. The column steps aside for it (its extras wait there, inert, rather than folding
+back into the card), the task grows into the margin a centred workspace leaves in the pane, and
+only then does the card narrow, to no less than 400 px (`REPLY_CARD_MIN`); past that the new pane
+narrows instead, to the thread's narrowest. It is laid out as the workspace is, on one progress
+value (`useSideReply`) springing on `springs.pane` by painted frames, which the column's space, the
+activity pane's width and the workspace's cap all read: the pane fades in over the room being
+made (0 → 0.3 → 1), and reduced motion switches at once. The thread's prompt leaves a note that
+goes to the comment beside it. Each place mounts its own editor from the draft
+(`lib/commentDrafts.ts`), so the text and the comment replied to carry over, the caret lands at
+the end of the text, and an editor fading out (a comment just sent) is never written to. The
+choice is a device preference, as expanding is: the next comment opens beside the thread while
+there is room. A pane narrowing below the workspace brings the comment back into the card, and
+widening again returns it beside the thread; sending or cancelling folds the layout back.
 
 ## Consequences
 

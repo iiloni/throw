@@ -209,6 +209,82 @@ it('offers to resume a draft, and opens the composer in its place', () => {
   expect(screen.queryByRole('button', { name: 'Resume comment draft' })).toBeNull();
 });
 
+describe('writing beside the thread (THR-254)', () => {
+  const target = comment({
+    id: '018f0000-0000-7000-8000-000000000021',
+    userId: 'someone',
+    body: body('A long proposal'),
+  });
+
+  it('offers the toggle only where there is room, named for where the comment goes', () => {
+    const toggle = vi.fn();
+    const props = { draftFor: target.taskId, onSave: vi.fn(), onCancel: vi.fn() };
+    const { rerender } = render(<CommentComposer {...props} />);
+    expect(
+      screen.queryByRole('button', { name: /beside the comments|below the comments/ }),
+    ).toBeNull();
+    rerender(<CommentComposer {...props} beside={{ on: false, toggle }} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Write beside the comments' }));
+    expect(toggle).toHaveBeenCalledTimes(1);
+    rerender(<CommentComposer {...props} fill beside={{ on: true, toggle }} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Write below the comments' }));
+    expect(toggle).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('region', { name: 'Comment editor' })).toHaveAttribute(
+      'data-comment-composer',
+      'beside',
+    );
+  });
+
+  it('shows the comment answered from the banner, beside the thread', () => {
+    const onShowReply = vi.fn();
+    render(
+      <CommentComposer
+        draftFor={target.taskId}
+        fill
+        replyTo={target}
+        onClearReply={vi.fn()}
+        onShowReply={onShowReply}
+        onSave={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: /Another member.*A long proposal\. Show that comment$/ }),
+    );
+    expect(onShowReply).toHaveBeenCalled();
+  });
+
+  it('leaves a note in the prompt that goes to the comment beside', () => {
+    const onShowBeside = vi.fn();
+    const props = { hasDraft: true, onCompose: vi.fn(), composer: <p>Composer</p> };
+    const { rerender } = render(
+      <CommentPrompt {...props} composing beside onShowBeside={onShowBeside} />,
+    );
+    expect(screen.queryByText('Composer')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Writing beside the comments' }));
+    expect(onShowBeside).toHaveBeenCalled();
+    // Brought back below the thread, the composer takes its place again.
+    rerender(<CommentPrompt {...props} composing onShowBeside={onShowBeside} />);
+    expect(screen.getByText('Composer')).toBeInTheDocument();
+    // Not writing at all, the prompt is the prompt, whichever way the device writes.
+    rerender(<CommentPrompt {...props} composing={false} beside />);
+    expect(screen.getByRole('button', { name: 'Resume comment draft' })).toBeInTheDocument();
+  });
+
+  it('marks the comment being answered in the thread', () => {
+    const other = comment({ id: '018f0000-0000-7000-8000-000000000022' });
+    const { container } = render(
+      <CommentList comments={list([target, other])} loading={false} replyingTo={target.id} />,
+    );
+    expect(container.querySelector(`[id="history-${target.id}"]`)).toHaveAttribute(
+      'data-reply-target',
+    );
+    expect(container.querySelector(`[id="history-${other.id}"]`)).not.toHaveAttribute(
+      'data-reply-target',
+    );
+  });
+});
+
 describe('replies', () => {
   const question = comment({
     id: '018f0000-0000-7000-8000-000000000011',

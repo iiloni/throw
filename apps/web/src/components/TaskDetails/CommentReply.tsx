@@ -15,6 +15,12 @@ export function jumpToComment(from: HTMLElement, id: string, reducedMotion: bool
   if (!item) return false;
   item.scrollIntoView({ block: 'center', behavior: reducedMotion ? 'instant' : 'smooth' });
   item.focus({ preventScroll: true });
+  lightComment(item);
+  return true;
+}
+
+/** Lights the card of the comment `item` briefly, so the eye finds it where it landed. */
+export function lightComment(item: HTMLElement) {
   const card = item.querySelector<HTMLElement>('article');
   if (card && typeof card.animate === 'function') {
     const rest = getComputedStyle(card).backgroundColor;
@@ -31,7 +37,6 @@ export function jumpToComment(from: HTMLElement, id: string, reducedMotion: bool
       },
     );
   }
-  return true;
 }
 
 /**
@@ -69,9 +74,18 @@ function Quote({ target, reducedMotion }: { target: Comment; reducedMotion: bool
 
 /**
  * Above a new comment, the comment it will reply to, which can be let go. It opens and folds
- * its own room, so setting a reply on an open composer moves nothing abruptly.
+ * its own room, so setting a reply on an open composer moves nothing abruptly. Written beside
+ * the thread, pressing it shows that comment there (`onShow`).
  */
-export function ReplyBanner({ target, onClear }: { target: Comment | null; onClear: () => void }) {
+export function ReplyBanner({
+  target,
+  onClear,
+  onShow,
+}: {
+  target: Comment | null;
+  onClear: () => void;
+  onShow?: () => void;
+}) {
   const reducedMotion = useReducedMotion();
   return (
     <AnimatePresence initial={false}>
@@ -98,13 +112,21 @@ export function ReplyBanner({ target, onClear }: { target: Comment | null; onCle
             className="mb-2 flex min-w-0 items-center gap-2 rounded-lg border-brand/60 border-l-2 bg-foreground/[0.035] py-0.5 pr-0.5 pl-2.5 text-xs"
           >
             <Reply aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-            <p className="min-w-0 flex-1 truncate">
-              <span className="text-muted-foreground">Replying to </span>
-              <span className="font-medium">
-                <Speaker target={target} />
-              </span>
-              <span className="text-muted-foreground"> · {<Excerpt target={target} />}</span>
-            </p>
+            {onShow ? (
+              <button
+                type="button"
+                data-reply-show=""
+                onClick={onShow}
+                className="min-w-0 flex-1 truncate rounded-md py-1 text-left outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60"
+              >
+                <BannerText target={target} />
+                <span className="sr-only">. Show that comment</span>
+              </button>
+            ) : (
+              <p className="min-w-0 flex-1 truncate">
+                <BannerText target={target} />
+              </p>
+            )}
             <IconButton
               label="Cancel reply"
               className="size-7 text-muted-foreground hover:text-foreground pointer-coarse:size-9 [&_svg]:size-3.5"
@@ -116,6 +138,18 @@ export function ReplyBanner({ target, onClear }: { target: Comment | null; onCle
         </motion.div>
       )}
     </AnimatePresence>
+  );
+}
+
+function BannerText({ target }: { target: Comment }) {
+  return (
+    <>
+      <span className="text-muted-foreground">Replying to </span>
+      <span className="font-medium">
+        <Speaker target={target} />
+      </span>
+      <span className="text-muted-foreground"> · {<Excerpt target={target} />}</span>
+    </>
   );
 }
 
