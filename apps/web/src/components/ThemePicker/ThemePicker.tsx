@@ -44,7 +44,7 @@ export function ThemePicker({
                 layoutId="theme-indicator"
                 data-slot="theme-indicator"
                 aria-hidden
-                className="absolute inset-0 rounded-xl bg-card shadow-sm"
+                className="absolute inset-0 rounded-xl segment-chosen"
                 transition={springs.snappy}
               />
             )}

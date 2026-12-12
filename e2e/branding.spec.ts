@@ -1,7 +1,11 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
 import { APP_LOAD_TIMEOUT, signUp, switcherItem, waitForShapeRow } from './helpers';
 
-async function contrast(locator: Locator, ink: 'color' | 'borderColor', surface: 'self' | 'page') {
+async function contrast(
+  locator: Locator,
+  ink: 'color' | 'borderColor' | 'backgroundColor',
+  surface: 'self' | 'page',
+) {
   return locator.evaluate(
     (element, { ink, surface }) => {
       const canvas = document.createElement('canvas');
@@ -29,7 +33,7 @@ async function contrast(locator: Locator, ink: 'color' | 'borderColor', surface:
 /** The selected surface on desktop, or the board tray's primary action on a phone. */
 async function paintedWithToken(
   locator: Locator,
-  token: '--accent' | '--brand' | '--card' | '--tint' = '--accent',
+  token: '--accent' | '--brand' | '--card' | '--segment' | '--tint' = '--accent',
 ) {
   return locator.evaluate((element, token) => {
     const probe = document.createElement('span');
@@ -192,12 +196,14 @@ test('brand surfaces preserve artwork, contrast and usable layout on light and d
     // Selection moves with the route: the project left behind returns to the neutral rail.
     await expect.poll(() => paintedWithToken(selected, '--tint')).toBe(false);
   }
-  // The chosen theme sits on a raised card, as Catch's theme picker has it.
+  // The chosen theme sits on a raised pill, as Catch's theme picker has it. In dark mode the
+  // pill is lighter than the page and its track, not the darker card colour (THR-248).
   const theme = page
     .getByRole('button', { name: 'Dark', exact: true, pressed: true })
     .locator('[data-slot="theme-indicator"]');
-  await expect.poll(() => paintedWithToken(theme, '--card')).toBe(true);
+  await expect.poll(() => paintedWithToken(theme, '--segment')).toBe(true);
   expect(await contrast(theme, 'color', 'self')).toBeGreaterThanOrEqual(4.5);
+  expect(await contrast(theme, 'backgroundColor', 'page')).toBeGreaterThanOrEqual(1.5);
   await page.screenshot({ path: info.outputPath('settings-dark.png') });
 
   // Sync feedback and the board controls must fit a narrow phone.
