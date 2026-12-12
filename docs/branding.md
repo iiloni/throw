@@ -132,9 +132,11 @@ also live in `main/res` with channel suffixes. Native identity is `org.iloni.thr
   Catch's shared note, Throw's ribbons and project accent take the channel's color.
   Android 13's `mipmap-anydpi-v33` also references the shared alpha-only monochrome PNG.
   Android applies masking and tinting.
-- Each launcher alias uses its channel's icon for both icon and round icon; the
-  application icon (app info, recents) is the installed flavor's, set by the preview and
-  dev manifests.
+- Each launcher alias uses its channel's icon for both icon and round icon. The
+  application icon (app info, recents, and the notification shade where SystemUI draws app
+  icons) is fixed in the APK and no switcher choice changes it: stable and preview builds
+  use Stable's, as Catch does, so a preview build set to Stable shows Stable in the shade;
+  the dev manifest sets Dev's.
 - On Android 12 and later, the system splash uses the launched alias's adaptive icon.
   On older versions, Throw selects the corresponding primary icon PNG for the 288 dp
   AndroidX splash slot. Each icon has a glow in its own channel color.

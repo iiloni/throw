@@ -73,6 +73,15 @@ public class AppIconsTest {
     }
 
     @Test
+    public void theApplicationIconIsStablesExceptOnDev() {
+        // SystemUI's redesigned notification shade draws this icon, and no switch changes it.
+        int expected = context.getPackageName().endsWith(".dev") ? R.mipmap.ic_launcher_dev : R.mipmap.ic_launcher;
+        assertEquals(expected, context.getApplicationInfo().icon);
+        AppIcons.set(context, ICONS[0]);
+        assertEquals(expected, context.getApplicationInfo().icon);
+    }
+
+    @Test
     public void theSelectedIconFollowsTheSwitcher() {
         assertEquals(channel, AppIcons.selectedIndex(context));
         for (int round = 0; round < 2; round++) {

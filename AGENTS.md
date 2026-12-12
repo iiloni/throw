@@ -105,7 +105,8 @@ General picks the clock (`lib/clock.ts`). `sw.ts` shows pushes and opens the tas
 (`lib/notifications.ts`, `lib/reminderNotifications.ts`); a push wears the app icon chosen in
 Settings → General, which `useApplyAppIcon` keeps in the Cache API for the worker
 (`rememberNotificationIcon`). Native reminders tint Throw's mark with the chosen icon's accent
-(`AppIcons.selectedIndex`); a shade that shows app icons draws the APK's manifest icon instead. On Android (THR-223), `lib/nativeReminders.ts` hands
+(`AppIcons.selectedIndex`); a shade that shows app icons draws the APK's manifest icon, which is
+Stable's on stable and preview builds (as in Catch) and Dev's on dev. On Android (THR-223), `lib/nativeReminders.ts` hands
 `ReminderAlarms` sixteen wall times per reminder after local hydration. `ReminderReceiver` rings
 offline, reschedules after boot and handles Snooze and Done (dismiss this occurrence).
 `ReminderRefreshService` refreshes the active account hourly. The outbox or the job's
