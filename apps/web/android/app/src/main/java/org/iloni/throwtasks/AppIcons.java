@@ -44,11 +44,15 @@ final class AppIcons {
         for (int i = 0; i <= fallback; i++) {
             if (component(context, i).equals(launched)) return i;
         }
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            PackageManager manager = context.getPackageManager();
-            for (int i = 0; i <= fallback; i++) {
-                if (enabled(manager.getComponentEnabledSetting(component(context, i)), i == fallback)) return i;
-            }
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.S ? selectedIndex(context) : fallback;
+    }
+
+    /** The icon the switcher chose: the launcher alias it left enabled, else the channel's own. */
+    static int selectedIndex(Context context) {
+        int fallback = defaultIndex(context);
+        PackageManager manager = context.getPackageManager();
+        for (int i = 0; i <= fallback; i++) {
+            if (enabled(manager.getComponentEnabledSetting(component(context, i)), i == fallback)) return i;
         }
         return fallback;
     }

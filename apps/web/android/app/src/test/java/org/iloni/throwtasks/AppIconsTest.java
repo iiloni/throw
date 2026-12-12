@@ -73,6 +73,19 @@ public class AppIconsTest {
     }
 
     @Test
+    public void theSelectedIconFollowsTheSwitcher() {
+        assertEquals(channel, AppIcons.selectedIndex(context));
+        for (int round = 0; round < 2; round++) {
+            for (int i = channel; i >= 0; i--) {
+                AppIcons.set(context, ICONS[i]);
+                assertEquals(i, AppIcons.selectedIndex(context));
+            }
+            AppIcons.set(context, ICONS[channel]);
+            assertEquals(channel, AppIcons.selectedIndex(context));
+        }
+    }
+
+    @Test
     public void launchSplashFollowsTheSelectedAlias() {
         for (int i = 0; i <= channel; i++) {
             AppIcons.set(context, ICONS[i]);

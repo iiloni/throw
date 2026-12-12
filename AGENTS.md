@@ -102,7 +102,10 @@ and `lib/reminders.ts` sets, snoozes and clears them through the outbox. The tas
 per browser (`lib/push.ts`, which also unsubscribes on sign-out) and syncs the snooze length and
 quick times (`lib/snooze.ts`, `lib/reminderSettings.ts`, which reports the device's zone). Settings →
 General picks the clock (`lib/clock.ts`). `sw.ts` shows pushes and opens the task on a click
-(`lib/notifications.ts`, `lib/reminderNotifications.ts`). On Android (THR-223), `lib/nativeReminders.ts` hands
+(`lib/notifications.ts`, `lib/reminderNotifications.ts`); a push wears the app icon chosen in
+Settings → General, which `useApplyAppIcon` keeps in the Cache API for the worker
+(`rememberNotificationIcon`). Native reminders tint Throw's mark with the chosen icon's accent
+(`AppIcons.selectedIndex`); a shade that shows app icons draws the APK's manifest icon instead. On Android (THR-223), `lib/nativeReminders.ts` hands
 `ReminderAlarms` sixteen wall times per reminder after local hydration. `ReminderReceiver` rings
 offline, reschedules after boot and handles Snooze and Done (dismiss this occurrence).
 `ReminderRefreshService` refreshes the active account hourly. The outbox or the job's

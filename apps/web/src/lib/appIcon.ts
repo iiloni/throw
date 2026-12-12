@@ -2,13 +2,15 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import { useEffect } from 'react';
 import { toast } from 'sonner';
 import { z } from 'zod';
+import { APP_ICONS, type AppIcon, appIconBase, appIconChoices } from './appIconChannels';
+import { rememberNotificationIcon } from './notifications';
 import { usePersistentState } from './storage';
 import { useUpdates } from './updates';
 
+export { type AppIcon, appIconBase, appIconChoices };
+
 export const APP_ICON_KEY = 'throw-app-icon';
-const iconSchema = z.enum(['stable', 'preview', 'dev']);
-export type AppIcon = z.infer<typeof iconSchema>;
-const ICONS = iconSchema.options;
+const iconSchema = z.enum(APP_ICONS);
 
 // A local plugin in the Android project (AppIconsPlugin.java), ported from Catch.
 const AppIcons = registerPlugin<{
@@ -21,20 +23,6 @@ const previewSchema = z.object({
 
 export function appIconLabel(icon: AppIcon) {
   return icon === 'dev' ? 'Dev' : icon === 'preview' ? 'Preview' : 'Stable';
-}
-
-/** Where a build's own artwork lives: stable at the root, other channels in their folder. */
-export function appIconBase(icon: AppIcon) {
-  return icon === 'stable' ? '' : `/${icon}`;
-}
-
-/**
- * The icons a build can wear: its own channel's and those of the channels it comes before.
- * Stable has only its own, preview adds Stable, and dev can show any of the three. The
- * Android app refuses the same choices (AppIcons.java), and index.html restores them.
- */
-export function appIconChoices(channel: AppIcon): AppIcon[] {
-  return ICONS.slice(0, ICONS.indexOf(channel) + 1);
 }
 
 /** The installed build's channel: the Android app's own once known, else the web build's. */
@@ -77,11 +65,15 @@ export function applyBrowserIcon(icon: AppIcon) {
     ?.setAttribute('href', `/manifest-${icon}.webmanifest`);
 }
 
-/** Keeps the browser and launcher icons on the device's choice, restoring it at launch. */
+/**
+ * Keeps the browser and launcher icons, and the service worker's reminder notifications, on
+ * the device's choice, restoring it at launch.
+ */
 export function useApplyAppIcon() {
   const { icon } = useAppIconPreference();
   useEffect(() => {
     applyBrowserIcon(icon);
+    if (Capacitor.getPlatform() === 'web') void rememberNotificationIcon(icon);
     let stopped = false;
     void setNativeAppIcon(icon).catch(() => {
       if (!stopped) toast.error('Could not change the app icon. Try again.');

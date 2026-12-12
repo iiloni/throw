@@ -164,6 +164,27 @@ public class ReminderAlarmsTest {
     }
 
     @Test
+    public void notificationsTakeTheChosenAppIconsAccent() throws Exception {
+        String[] icons = {"stable", "preview", "dev"};
+        int channel = AppIcons.defaultIndex(context);
+        ReminderAlarms.test(context);
+        Notification first = notifications.getNotification("test", 0);
+        assertEquals(AppIcons.glowColor(context, channel), first.color);
+        // A preview build switched to Stable, then back, and dev through every icon.
+        for (int round = 0; round < 2; round++) {
+            for (int i = channel; i >= 0; i--) {
+                AppIcons.set(context, icons[i]);
+                ReminderAlarms.clear(context, ACCOUNT, false);
+                ReminderAlarms.preferences(context).edit().putBoolean("enabled", true).apply();
+                sync(alarms(wall(-1)));
+                Notification posted = notifications.getNotification(TASK, 0);
+                assertEquals(icons[i], AppIcons.glowColor(context, i), posted.color);
+                assertEquals(R.mipmap.ic_launcher_monochrome, posted.getSmallIcon().getResId());
+            }
+        }
+    }
+
+    @Test
     public void doneDismissesThisOccurrenceAndTheTapNamesTheTaskAndAccount() throws Exception {
         sync(alarms(wall(-1), wall(5)));
         Notification posted = notifications.getAllNotifications().get(0);
