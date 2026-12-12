@@ -54,8 +54,9 @@ export async function loadStatusRules(tx: Transaction, projectId: string) {
   return statusRulesOf(row);
 }
 
-// The actions that change a pull request's or issue's state. Others (`edited`, `synchronize`,
-// `labeled`…) refresh a link without moving its task, even when they first link it.
+// The actions that change a pull request's or issue's state, and the states each can leave it
+// in. Others (`edited`, `synchronize`, `labeled`…) refresh a link without moving its task, even
+// when they first link it. GitHub does not order its deliveries, so they may come first.
 const PR_ACTIONS: Record<string, readonly LinkState[]> = {
   opened: ['draft', 'open'],
   reopened: ['draft', 'open'],
@@ -63,14 +64,37 @@ const PR_ACTIONS: Record<string, readonly LinkState[]> = {
   converted_to_draft: ['draft'],
   closed: ['merged', 'closed'],
 };
-const ISSUE_ACTIONS: Record<string, readonly LinkState[]> = { closed: ['closed'] };
+const ISSUE_ACTIONS: Record<string, readonly LinkState[]> = {
+  reopened: ['open'],
+  closed: ['closed'],
+};
 
 /**
- * Which rule a delivery fires for one task, or null (ADR 0017). A rule fires only when the
- * delivery's action changed the item's state, or first linked it in that state. With several
- * linked pull requests, the task follows them together: a draft does not pull it back while
- * another is ready for review, and it moves on a close only when the last open one closes,
- * as merged when any of them merged. Issues follow the same rule for closing.
+ * Whether a delivery reports a change of state that the link's rules answer: an action that
+ * changes state and agrees with the item's. `answered` is the link's `ruleState`, the state the
+ * last such delivery left it in. An `opened` is only ever the first, so once another state is
+ * answered a late one is history that must not pull the task back.
+ */
+export function changesState(input: {
+  kind: TaskGithubLink['kind'];
+  action: string | undefined;
+  state: LinkState;
+  answered: LinkState | null;
+}) {
+  const { kind, action, state, answered } = input;
+  if (action === undefined) return false;
+  const actions = kind === 'pr' ? PR_ACTIONS : ISSUE_ACTIONS;
+  if (!Object.hasOwn(actions, action) || !actions[action]!.includes(state)) return false;
+  return action !== 'opened' || answered === null;
+}
+
+/**
+ * Which rule a delivery fires for one task, or null (ADR 0017). A rule fires for the first
+ * delivery whose action put the item in a state, whether or not another delivery linked it
+ * first, and not again for that state until another has been answered. With several linked pull
+ * requests, the task follows them together: a draft does not pull it back while another is
+ * ready for review, and it moves on a close only when the last open one closes, as merged when
+ * any of them merged. Issues follow the same rule for closing.
  *
  * `others` holds the states of the task's other links of the same kind.
  */
@@ -78,15 +102,13 @@ export function statusTrigger(input: {
   kind: TaskGithubLink['kind'];
   action: string | undefined;
   state: LinkState;
-  previous: LinkState | null;
+  answered: LinkState | null;
   others: readonly LinkState[];
 }): GithubStatusTrigger | null {
-  const { kind, action, state, previous, others } = input;
-  if (previous === state || action === undefined) return null;
-  const actions = kind === 'pr' ? PR_ACTIONS : ISSUE_ACTIONS;
-  if (!Object.hasOwn(actions, action) || !actions[action]!.includes(state)) return null;
+  const { kind, state, answered, others } = input;
+  if (answered === state || !changesState(input)) return null;
   const stillOpen = others.some((other) => other === 'open' || other === 'draft');
-  if (kind === 'issue') return stillOpen ? null : 'issueClosed';
+  if (kind === 'issue') return state === 'closed' && !stillOpen ? 'issueClosed' : null;
   if (state === 'draft') return others.includes('open') ? null : 'prDraftOpened';
   if (state === 'open') return 'prReadyForReview';
   if (stillOpen) return null;

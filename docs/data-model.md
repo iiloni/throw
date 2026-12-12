@@ -734,6 +734,11 @@ a restore. Members manage them through `/api/integrations/github`.
 - **Links and releases stay per project.** `task_github_links`, `github_releases` and
   `task_github_releases` keep their `project_id`; a repository two projects follow gets its own
   rows in each.
+- **A link remembers the state its rules answered.** `task_github_links.rule_state`, kept off
+  the synced shape, is the state the last state-changing delivery (`opened`, `closed`…) left the
+  item in, null until one arrives. A status rule fires when a delivery changes it, so an
+  `opened` that GitHub sends after the `labeled` that linked the item still fires, and a late
+  `opened` after another change fires nothing (THR-257, ADR 0017).
 
 ## What other tables keep doing
 

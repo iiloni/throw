@@ -16,7 +16,13 @@ import {
   taskFields,
 } from './linkData';
 import { reconcileSignals } from './linkSignals';
-import { loadStatusRules, moveForRule, type StatusMove, statusTrigger } from './statusRules';
+import {
+  changesState,
+  loadStatusRules,
+  moveForRule,
+  type StatusMove,
+  statusTrigger,
+} from './statusRules';
 
 const item = z.object({
   number: z.int().positive().max(2147483647),
@@ -173,8 +179,13 @@ export const handleItem: GithubEventHandler = async (tx, { connection, event, pa
     .for('no key update', { of: tasks });
   const metadata = itemMetadata(data, pull);
   const { state, sourceUpdatedAt } = metadata;
-  if (rows.some(({ link }) => link?.sourceUpdatedAt && link.sourceUpdatedAt > sourceUpdatedAt))
-    return { status: 'ok' };
+  // A delivery older than what the links show writes nothing and links no other task. GitHub
+  // does not order deliveries, so an `opened` may follow a `labeled` that reported a later
+  // update: its change of state is still answered where the links still show it.
+  const stale = rows.some(
+    ({ link }) => link?.sourceUpdatedAt && link.sourceUpdatedAt > sourceUpdatedAt,
+  );
+  if (stale && !rows.some(({ link }) => link?.state === state)) return { status: 'ok' };
   const source = {
     connectionId: connection.id,
     repo,
@@ -203,16 +214,27 @@ export const handleItem: GithubEventHandler = async (tx, { connection, event, pa
   const deliveryAction = action.safeParse(payload).data?.action;
   const changed: { task: LinkTask; link?: ActivityChange; move: StatusMove | null }[] = [];
   for (const { task, link } of rows) {
+    if (stale && link?.state !== state) continue;
+    const answered = link ? link.ruleState : null;
+    const answers = changesState({ kind, action: deliveryAction, state, answered });
+    // A late `opened` is older than the state already answered, which the link keeps.
+    const shown =
+      link && deliveryAction === 'opened' && !answers
+        ? { ...source, metadata: { ...metadata, state: link.state } }
+        : source;
     let linkItem: ActivityChange | undefined;
-    const written = await writeLink(tx, source, task, link);
-    if (link?.state !== state) linkItem = linkChange(written, link?.state ?? null, state);
+    const written = stale && link ? link : await writeLink(tx, shown, task, link);
+    const now = shown.metadata.state;
+    if (link?.state !== now) linkItem = linkChange(written, link?.state ?? null, now);
+    if (answers && answered !== state)
+      await tx.update(links).set({ ruleState: state }).where(eq(links.id, written.id));
     const trigger =
       ruled &&
       statusTrigger({
         kind,
         action: deliveryAction,
         state,
-        previous: link?.state ?? null,
+        answered,
         others: others.filter((other) => other.taskId === task.taskId).map((o) => o.state),
       });
     const target = trigger ? rules[trigger] : null;

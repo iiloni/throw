@@ -1,13 +1,13 @@
 import { NO_GITHUB_STATUS_RULES, updateGithubConnectionSchema } from '@throw/shared';
 import { describe, expect, it } from 'vitest';
-import { statusRuleSet, statusRulesOf, statusTrigger } from './statusRules';
+import { changesState, statusRuleSet, statusRulesOf, statusTrigger } from './statusRules';
 
 const pr = (
   action: string | undefined,
   state: 'draft' | 'open' | 'merged' | 'closed',
-  previous: 'draft' | 'open' | 'merged' | 'closed' | null = null,
+  answered: 'draft' | 'open' | 'merged' | 'closed' | null = null,
   others: ('draft' | 'open' | 'merged' | 'closed')[] = [],
-) => statusTrigger({ kind: 'pr', action, state, previous, others });
+) => statusTrigger({ kind: 'pr', action, state, answered, others });
 
 describe('GitHub status triggers', () => {
   it('fire on the action that put a pull request in each state', () => {
@@ -23,7 +23,7 @@ describe('GitHub status triggers', () => {
         kind: 'issue',
         action: 'closed',
         state: 'closed',
-        previous: 'open',
+        answered: 'open',
         others: [],
       }),
     ).toBe('issueClosed');
@@ -44,11 +44,47 @@ describe('GitHub status triggers', () => {
         kind: 'issue',
         action: 'reopened',
         state: 'open',
-        previous: 'closed',
+        answered: 'closed',
         others: [],
       }),
     ).toBeNull();
     expect(pr('hasOwnProperty', 'open', 'draft')).toBeNull();
+  });
+
+  it('fire for the first change of state even when another delivery linked the item first', () => {
+    // `labeled` or `assigned` linked a draft without answering it; `opened` then arrives.
+    expect(pr('labeled', 'draft')).toBeNull();
+    expect(pr('opened', 'draft', null)).toBe('prDraftOpened');
+    expect(pr('opened', 'open', null)).toBe('prReadyForReview');
+    // A close that a non-state delivery already showed is still answered.
+    expect(pr('closed', 'merged', 'open')).toBe('prMerged');
+  });
+
+  it('never answer an opened twice, nor a late one after another change', () => {
+    expect(pr('opened', 'draft', 'draft')).toBeNull();
+    // `ready_for_review` was answered before the draft's `opened` arrived.
+    expect(pr('opened', 'draft', 'open')).toBeNull();
+    expect(pr('opened', 'open', 'closed')).toBeNull();
+    expect(changesState({ kind: 'pr', action: 'opened', state: 'draft', answered: 'open' })).toBe(
+      false,
+    );
+    // Other changes answer each time the state moves on.
+    expect(pr('converted_to_draft', 'draft', 'open')).toBe('prDraftOpened');
+    expect(pr('ready_for_review', 'open', 'draft')).toBe('prReadyForReview');
+    expect(pr('reopened', 'draft', 'closed')).toBe('prDraftOpened');
+  });
+
+  it('answer an issue reopening without a rule, so its next close fires again', () => {
+    const issue = (action: string, state: 'open' | 'closed', answered: 'open' | 'closed') => ({
+      kind: 'issue' as const,
+      action,
+      state,
+      answered,
+    });
+    expect(changesState(issue('reopened', 'open', 'closed'))).toBe(true);
+    expect(statusTrigger({ ...issue('reopened', 'open', 'closed'), others: [] })).toBeNull();
+    expect(statusTrigger({ ...issue('closed', 'closed', 'open'), others: [] })).toBe('issueClosed');
+    expect(statusTrigger({ ...issue('closed', 'closed', 'closed'), others: [] })).toBeNull();
   });
 
   it('move a task with several pull requests only when the last open one closes', () => {
@@ -67,7 +103,7 @@ describe('GitHub status triggers', () => {
         kind: 'issue',
         action: 'closed',
         state: 'closed',
-        previous: 'open',
+        answered: 'open',
         others: ['open'],
       }),
     ).toBeNull();
