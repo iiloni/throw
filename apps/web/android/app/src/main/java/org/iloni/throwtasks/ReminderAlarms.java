@@ -234,7 +234,13 @@ final class ReminderAlarms {
             NotificationChannel channel = new NotificationChannel(CHANNEL, "Task reminders", NotificationManager.IMPORTANCE_HIGH);
             context.getSystemService(NotificationManager.class).createNotificationChannel(channel);
         }
+        // The small icon is Throw's mark on every channel, so the chosen app icon shows in its
+        // accent. A shade that shows app icons instead (SystemUI's notifications redesign) draws
+        // the APK's manifest icon, which no app can change at runtime; preview builds use
+        // Stable's there, as Catch does (THR-256).
+        int icon = AppIcons.selectedIndex(context);
         return new NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.mipmap.ic_launcher_monochrome)
+                .setColor(AppIcons.glowColor(context, icon))
                 .setContentTitle(title).setContentText(body.isEmpty() ? null : body)
                 .setCategory(NotificationCompat.CATEGORY_REMINDER).setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setDefaults(NotificationCompat.DEFAULT_ALL).setAutoCancel(true);
