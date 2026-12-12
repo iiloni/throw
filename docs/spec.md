@@ -715,6 +715,11 @@ own way in and out, so the board is not a row of identical pages.
   were closed (today,
   yesterday, this week, earlier) and filtered by closed status. A card held there reopens
   through the move drawer.
+- Pulling left on the last column, where the done pocket waits for a held card, also opens
+  the closed tasks: a pill with the closed count peeks in at the edge with the finger, arms
+  with a haptic past the release distance and opens them on release, or springs back if let
+  go short. From an earlier column the swipe turns the page; a swipe in from the screen's
+  right edge stays Android's back gesture.
 - A long press without movement selects a card. Moving after the press drags it. A touch
   that moves before the press completes scrolls. On Android the press, a page turn and the
   drop are felt as light haptic ticks.

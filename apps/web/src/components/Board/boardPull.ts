@@ -1,12 +1,17 @@
+import { animate, type MotionValue, motionValue } from 'motion/react';
 import { type RefObject, useEffect, useRef } from 'react';
+import { haptics } from '@/lib/haptics';
+import { springs } from '@/lib/motion';
+import { createStore } from '@/lib/store';
 import { drag, isPrimed } from './drag';
 import { board } from './state';
 
 /**
  * The pulls a phone board takes from its own surface (ADR 0009): down from the top for the
  * project switcher (`AppShell/SwitcherPull.tsx`), up from the foot for the backlog
- * (`backlogPull.ts`). Each claims a touch by the same rules, so they share them here: what
- * may start one, which way a touch must set off to be one, and the touch's life from there.
+ * (`backlogPull.ts`), and left past the last column for the closed tasks (`closedPull.ts`).
+ * Each claims a touch by the same rules, so they share them here: what may start one, which
+ * way a touch must set off to be one, and the touch's life from there.
  */
 
 /** Android's first touchmove can already be this far along; a later claim is not cancelable. */
@@ -19,6 +24,49 @@ const LEAD = 1.3;
 const FLING_WITHIN = 100;
 
 export type PullDirection = 'up' | 'down' | 'left' | 'right';
+
+/** Finger travel past this distance commits a pull that opens something on release. */
+export const RELEASE_DISTANCE = 90;
+
+/**
+ * What a pull that opens something draws while it is under way: how far its cue has come,
+ * damped to half the finger's travel up to `max`, and whether letting go would open it.
+ */
+export type PullCue = {
+  travel: MotionValue<number>;
+  armed: ReturnType<typeof createStore<boolean>>;
+  max: number;
+};
+
+export function createPullCue(max: number): PullCue {
+  return { travel: motionValue(0), armed: createStore(false), max };
+}
+
+/** Where a pull's cue stands for a finger `distance` along it: resistance, then a stop. */
+export function damped(distance: number, max: number) {
+  return Math.min(Math.max(0, distance) * 0.5, max);
+}
+
+/** The finger is `distance` along the pull: the cue follows, and arms with a haptic past the release. */
+export function followPull(cue: PullCue, distance: number) {
+  cue.travel.set(damped(distance, cue.max));
+  const past = distance > RELEASE_DISTANCE;
+  if (past !== cue.armed.get()) {
+    cue.armed.set(past);
+    if (past) haptics.threshold();
+  }
+}
+
+/**
+ * The finger let go or the pull was cancelled: the cue springs home (in place at once with
+ * reduced motion). Returns whether it was armed, so letting go opens what it pulled.
+ */
+export function releasePull(cue: PullCue, reducedMotion: boolean) {
+  const open = cue.armed.get();
+  cue.armed.set(false);
+  animate(cue.travel, 0, reducedMotion ? { duration: 0 } : springs.snappy);
+  return open;
+}
 
 /**
  * Whether nothing has the board: no open task, selection, held or primed card, selected text,
@@ -111,8 +159,8 @@ export function useBoardPull(
   }: {
     enabled: boolean;
     direction: PullDirection;
-    /** Read as the touch begins, before anything moves. */
-    canStart: (target: Element, surface: HTMLElement) => boolean;
+    /** Read as the touch begins, before anything moves, with where on the screen it began. */
+    canStart: (target: Element, surface: HTMLElement, at: { x: number; y: number }) => boolean;
     /** The touch became a pull. */
     onStart?: () => void;
     onMove: (move: PullMove) => void;
@@ -149,8 +197,8 @@ export function useBoardPull(
       suppressClick = false;
       const touch = touches[0];
       if (touches.length !== 1 || !touch || !root || !pullsFrom(target, root)) return;
-      if (!latest.current.canStart(target, root)) return;
       const start = { x: touch.clientX, y: touch.clientY, time: timeStamp };
+      if (!latest.current.canStart(target, root, start)) return;
       gesture = {
         id: touch.identifier,
         start,
