@@ -349,6 +349,8 @@ beside the open one on wide screens, and a dock page picker on phones
 (`useDrawerSlot`). Workspace trash is `/w/:workspaceId/trash`. Settings and trash
 forms use `ManagementSurface`, a page lent to the shell's drawer on phones and centred
 dialogs on desktop; project appearance is edited in place on project settings' General page.
+A segmented control's chosen pill (`SegmentedChoice`, `ThemePicker`, `AppIconPicker`, board
+settings) is the `segment-chosen` utility: white in light mode, lighter than its track in dark.
 
 The workspace's page in that hub is `/w/:workspaceId/settings`
 (`components/WorkspaceSettings`). It and project settings' General page edit the layered AI

@@ -120,7 +120,7 @@ export function AppIconPicker() {
                 <motion.span
                   layoutId="app-icon-indicator"
                   aria-hidden
-                  className="absolute inset-0 rounded-xl bg-card shadow-sm"
+                  className="absolute inset-0 rounded-xl segment-chosen"
                   transition={springs.snappy}
                 />
               )}
