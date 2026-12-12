@@ -76,6 +76,26 @@ function sampleActivity(page: Page, goal: number) {
 
 const box = async (locator: ReturnType<Page['locator']>) => (await locator.boundingBox())!;
 
+/** The width `locator` comes to rest at: the same on several frames in a row. */
+async function restingWidth(locator: ReturnType<Page['locator']>) {
+  return locator.evaluate(
+    (element) =>
+      new Promise<number>((resolve) => {
+        let last = -1;
+        let same = 0;
+        const started = performance.now();
+        const step = () => {
+          const width = element.getBoundingClientRect().width;
+          same = Math.abs(width - last) < 0.01 ? same + 1 : 0;
+          last = width;
+          if (same >= 5 || performance.now() - started > 4000) return resolve(width);
+          requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      }),
+  );
+}
+
 async function openExpanded(page: Page, title: string, withColumn = true) {
   await card(page, title).click();
   await expect(pane(page)).toBeVisible();
@@ -107,7 +127,8 @@ test.describe('writing a comment beside the thread', () => {
     ]);
     await openExpanded(page, 'Board parent');
     const longItem = thread(page).locator(`[id="history-${long}"]`);
-    await expect(longItem).toBeVisible();
+    // The comments posted from the API have to sync in first.
+    await expect(longItem).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
 
     // Replying in the pane: the composer opens under the thread, with the toggle beside Cancel.
     await longItem.hover();
@@ -115,9 +136,10 @@ test.describe('writing a comment beside the thread', () => {
     const below = editorIn(thread(page));
     await expect(below).toBeFocused({ timeout: APP_LOAD_TIMEOUT });
     await page.keyboard.type('First thoughts');
+    // Read once the expanded workspace has finished opening.
+    const restingActivity = await restingWidth(activity(page));
     const threadWidth = (await box(thread(page))).width;
-    const restingActivity = (await box(activity(page))).width;
-    const restingCard = (await box(taskCard(page))).width;
+    const restingCard = await restingWidth(taskCard(page));
 
     // Writing beside: the pane widens on painted frames, never back and forth.
     const besideToggle = toggle(page, 'Write beside the comments');
@@ -143,7 +165,7 @@ test.describe('writing a comment beside the thread', () => {
     await expect(thread(page).locator('[data-comment-beside-note]')).toBeVisible();
     await expect(thread(page).locator('.comment-composer')).toHaveCount(0);
     // The thread keeps its width, and the comment answered is marked there and in view.
-    expect((await box(thread(page))).width).toBeCloseTo(threadWidth, 0);
+    expect(Math.abs((await box(thread(page))).width - threadWidth)).toBeLessThan(1.5);
     await expect(longItem).toHaveAttribute('data-reply-target', '');
     await expect(longItem).toBeInViewport();
     // The card gives up room but keeps a measure to read, beside the thread and the composer.
@@ -176,9 +198,10 @@ test.describe('writing a comment beside the thread', () => {
     await expect(thread(page).locator('[data-reply-banner]')).toBeVisible();
     await expect(column(page)).not.toHaveAttribute('inert');
     await expect(besidePane(page)).toHaveCount(0);
+    // Within a pixel: Firefox snaps a pane's fractional width differently once it has moved.
     await expect
-      .poll(async () => (await box(activity(page))).width)
-      .toBeCloseTo(restingActivity, 0);
+      .poll(async () => Math.abs((await box(activity(page))).width - restingActivity))
+      .toBeLessThan(1.5);
 
     // Back beside; a narrower window ends the workspace and the comment returns to the card.
     await toggle(page, 'Write beside the comments').click();
@@ -218,7 +241,7 @@ test.describe('writing a comment beside the thread', () => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await fixture(page);
     await openExpanded(page, 'Earlier position', false);
-    const resting = (await box(activity(page))).width;
+    const resting = await restingWidth(activity(page));
     await page.locator('body').press('ControlOrMeta+Shift+F');
     await expect(editorIn(besidePane(page))).toBeFocused({ timeout: APP_LOAD_TIMEOUT });
     // No frames in between: the pane is at its new width on the next one.
@@ -239,6 +262,6 @@ test.describe('writing a comment beside the thread', () => {
     expect(widths.every((width) => width > resting + 300)).toBe(true);
     await page.keyboard.press('ControlOrMeta+Shift+F');
     await expect(besidePane(page)).toHaveCount(0);
-    expect((await box(activity(page))).width).toBeCloseTo(resting, 0);
+    expect(Math.abs((await box(activity(page))).width - resting)).toBeLessThan(1.5);
   });
 });
