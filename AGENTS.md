@@ -13,13 +13,23 @@ The repository has the stack end to end (auth, sync, the outbox, local persisten
 task model (workspaces, projects, statuses, tasks and subtasks, with keys, numbers, the trash
 and ADR 0005's conflict rule; see `docs/data-model.md`), and the responsive app shell. The
 shell owns workspace and project management, a desktop navigation rail and remembered
-navigation. On a phone the shell also owns the one drawer (`Drawer/DrawerHost.tsx`, ADR 0009),
+navigation. The rail springs its width by painted frames (`useNavRail` in `lib/navRail.ts`):
+its labels, badges, project menus and lockup are laid out for the open rail, clipped, and
+faded by how open it is (`--rail-open`, `rail-label` / `rail-shut` in `styles.css`), never
+swapped mid-spring, and while it moves `railSlide` hands boards their resting width once
+(`useWidth`). On a phone the shell also owns the one drawer (`Drawer/DrawerHost.tsx`, ADR 0009),
 which stays mounted as screens change: each board, the dependency graph and settings hand it
 their dock, pages and move target with `useDrawerSlot`, and management forms lend it pages
 through `ManagementSurface`. On a phone the title, or a pull down from
 the top of a board, opens the shell's project switcher as a drawer page
 (`AppShell/ProjectSwitcher.tsx`, `AppShell/SwitcherPull.tsx`); on a board its footer opens
-`BoardSettingsControls` as one of its own views. Page changes animate through the router's
+`BoardSettingsControls` as one of its own views. A swipe up from a project board's columns,
+begun where they already rest at their end, raises the backlog drawer through the drawer's
+`lift` (`Board/backlogPull.ts`, `Drawer/lift.ts`), following the finger as its dock does. A
+pull left on the last column, from rest and clear of the right edge's back gesture, opens the
+Closed page (`Board/closedPull.ts`), with the closed count peeking in as its cue (`ClosedPeek`).
+All three pulls claim touches by the rules in `Board/boardPull.ts` (`useBoardPull`, `claims`),
+and the two that open something share its damped, arming cue (`createPullCue`, `followPull`). Page changes animate through the router's
 view transitions (`lib/pageTransition.ts`, ADR 0013): boards cross-fade, ordered pages
 slide, and content enters once per document with `useEntryMotion` (`lib/entryMotion.ts`),
 except that a board switched to settles its content in on every visit.
@@ -102,7 +112,11 @@ and `lib/reminders.ts` sets, snoozes and clears them through the outbox. The tas
 per browser (`lib/push.ts`, which also unsubscribes on sign-out) and syncs the snooze length and
 quick times (`lib/snooze.ts`, `lib/reminderSettings.ts`, which reports the device's zone). Settings →
 General picks the clock (`lib/clock.ts`). `sw.ts` shows pushes and opens the task on a click
-(`lib/notifications.ts`, `lib/reminderNotifications.ts`). On Android (THR-223), `lib/nativeReminders.ts` hands
+(`lib/notifications.ts`, `lib/reminderNotifications.ts`); a push wears the app icon chosen in
+Settings → General, which `useApplyAppIcon` keeps in the Cache API for the worker
+(`rememberNotificationIcon`). Native reminders tint Throw's mark with the chosen icon's accent
+(`AppIcons.selectedIndex`); a shade that shows app icons draws the APK's manifest icon, which is
+Stable's on stable and preview builds (as in Catch) and Dev's on dev. On Android (THR-223), `lib/nativeReminders.ts` hands
 `ReminderAlarms` sixteen wall times per reminder after local hydration. `ReminderReceiver` rings
 offline, reschedules after boot and handles Snooze and Done (dismiss this occurrence).
 `ReminderRefreshService` refreshes the active account hourly. The outbox or the job's
@@ -165,6 +179,9 @@ that follows the repository, in project id order (`dispatchGithubEvent`).
 Its opt-in status rules (`github/statusRules.ts`) move linked tasks when a pull request or issue
 changes state, in the delivery's transaction and as a board move would; the link and status
 change share one history entry and one webhook (`recordGithubChange` in `github/linkData.ts`).
+GitHub does not order deliveries, so a rule answers the first state-changing action a link
+gets, not a change in its shown state: the link's server-only `ruleState` (`changesState`)
+lets an `opened` that follows `labeled` fire and keeps a late `opened` from moving anything.
 The app reads them from the project's view and saves them with `PATCH …/status-rules`
 (`saveRules` in `lib/githubSettings.ts`), from the GitHub page's Status rules, shown once for all
 its repositories (`GithubConnection/StatusRules.tsx`): a status menu on
@@ -357,6 +374,8 @@ beside the open one on wide screens, and a dock page picker on phones
 (`useDrawerSlot`). Workspace trash is `/w/:workspaceId/trash`. Settings and trash
 forms use `ManagementSurface`, a page lent to the shell's drawer on phones and centred
 dialogs on desktop; project appearance is edited in place on project settings' General page.
+A segmented control's chosen pill (`SegmentedChoice`, `ThemePicker`, `AppIconPicker`, board
+settings) is the `segment-chosen` utility: white in light mode, lighter than its track in dark.
 
 The workspace's page in that hub is `/w/:workspaceId/settings`
 (`components/WorkspaceSettings`). It and project settings' General page edit the layered AI

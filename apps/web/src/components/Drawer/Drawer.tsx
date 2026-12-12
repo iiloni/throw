@@ -26,6 +26,7 @@ import { useBackHandler } from '@/lib/backButton';
 import { haptics } from '@/lib/haptics';
 import { animateSteadySpring, springs, stopSteady } from '@/lib/motion';
 import { cn } from '@/lib/utils';
+import type { DrawerLift, DrawerPullHandlers } from './lift';
 import { trackDrawerTravel } from './travel';
 import { useDrawerGesture } from './useDrawerGesture';
 
@@ -127,6 +128,7 @@ export function Drawer({
   floatMove = false,
   onSettle,
   screen = null,
+  lift = null,
 }: {
   label: string;
   /** The header at rest: the dock when collapsed. */
@@ -165,6 +167,11 @@ export function Drawer({
    * than sliding it: it comes and goes with its page, as each screen's own drawer did.
    */
   screen?: string | null;
+  /**
+   * A pull from outside the drawer, such as a swipe up from the board: it raises the drawer
+   * from its dock as a pull on the dock would, while nothing else holds the drawer.
+   */
+  lift?: DrawerLift | null;
 }) {
   const surface = useRef<HTMLElement>(null);
   const head = useRef<HTMLDivElement>(null);
@@ -296,9 +303,9 @@ export function Drawer({
     pulled.current ??= offsets();
     return pulled.current;
   };
-  useDrawerGesture(surface, {
-    disabled: sunk || moving || gesturesDisabled,
-    onMove: (dy) => {
+  const pullDisabled = sunk || moving || gesturesDisabled;
+  const pull = {
+    onMove: (dy: number) => {
       halt();
       // Pulled before it settled, the drawer shows what is beneath again.
       if (leaving) setLeaving(null);
@@ -307,7 +314,7 @@ export function Drawer({
       const top = paged && !halfPage ? at.page : 0;
       y.set(Math.min(at.closed, Math.max(top, y.get() + dy)));
     },
-    onEnd: (offset, velocity) => {
+    onEnd: (offset: number, velocity: number) => {
       const at = pullOffsets();
       pulled.current = null;
       if (page && halfPage) {
@@ -344,7 +351,27 @@ export function Drawer({
       pulled.current = null;
       slide(restingAt(offsets()));
     },
-  });
+  };
+  useDrawerGesture(surface, { disabled: pullDisabled, ...pull });
+
+  // A lift raises the drawer only from its dock at rest, and only to heights it has.
+  const lifting = useRef<DrawerPullHandlers | null>(null);
+  lifting.current = {
+    ready: () =>
+      !pullDisabled && !modal && detent === 'closed' && detents.some((at) => at !== 'closed'),
+    move: pull.onMove,
+    end: pull.onEnd,
+    cancel: pull.onCancel,
+  };
+  useEffect(() => {
+    if (!lift) return;
+    return lift.connect({
+      ready: () => lifting.current?.ready() ?? false,
+      move: (dy) => lifting.current?.move(dy),
+      end: (offset, velocity) => lifting.current?.end(offset, velocity),
+      cancel: () => lifting.current?.cancel(),
+    });
+  }, [lift]);
 
   useEffect(() => {
     const element = surface.current;

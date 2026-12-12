@@ -30,14 +30,9 @@ export function AccountSwitcher({ expanded }: { expanded: boolean }) {
               open && 'bg-accent/60',
             )}
           >
-            <span
-              aria-hidden
-              className={cn(
-                'min-w-0 truncate whitespace-nowrap transition-opacity duration-150',
-                !expanded && 'opacity-0',
-              )}
-            >
-              {label}
+            {/* Laid out for the open rail and faded with its width, as the rail's rows are. */}
+            <span aria-hidden className="flex min-w-0 flex-1 overflow-hidden">
+              <span className="rail-span rail-label truncate whitespace-nowrap">{label}</span>
             </span>
           </AccountSwipeButton>
         </PopoverTrigger>

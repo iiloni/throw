@@ -88,3 +88,23 @@ it('uses icon-only artwork below the stacked minimum', () => {
   act(() => state.resize(110));
   expect(screen.getByRole('img')).toHaveAttribute('src', '/icon-small.svg');
 });
+
+it('draws the mark alone on request, sized for the mark, and can stand unnamed beside a lockup', () => {
+  const { container } = render(
+    <>
+      <BrandLockup orientation="horizontal" iconSize={32} />
+      <BrandLockup orientation="horizontal" iconSize={32} mark decorative />
+    </>,
+  );
+  // The named one is the lockup; the mark is only drawn.
+  expect(screen.getByRole('img', { name: 'Throw' })).toHaveAttribute(
+    'src',
+    '/wordmarks/throw-lockup-horizontal-stable-dark-micro.svg',
+  );
+  const images = container.querySelectorAll('img');
+  expect(images).toHaveLength(2);
+  expect(images[1]).toHaveAttribute('src', '/favicon-mark.svg');
+  expect(images[1]).toHaveAttribute('alt', '');
+  // 32 px with the clear space on either side: as wide as the narrow lockup's own fallback.
+  expect((images[1]!.parentElement!.parentElement as HTMLElement).style.width).toBe('44px');
+});

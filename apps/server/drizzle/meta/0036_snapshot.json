@@ -1,5 +1,5 @@
 {
-  "id": "fe4d0e22-65b3-4e24-a42a-373a181474f1",
+  "id": "6d8b864d-0951-4f7d-ae47-daf35bc4486e",
   "prevId": "a8fd3842-b3bd-46dc-9e90-4eb0a0c56b07",
   "version": "7",
   "dialect": "postgresql",
@@ -4286,6 +4286,12 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false
+        },
+        "rule_state": {
+          "name": "rule_state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -5682,13 +5688,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "agent_trigger": {
-          "name": "agent_trigger",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'mentions'"
-        },
         "last_delivery_at": {
           "name": "last_delivery_at",
           "type": "timestamp with time zone",
@@ -5844,14 +5843,6 @@
         "webhooks_quiet_window_range": {
           "name": "webhooks_quiet_window_range",
           "value": "\"webhooks\".\"quiet_window_seconds\" BETWEEN 0 AND 600"
-        },
-        "webhooks_agent_trigger_check": {
-          "name": "webhooks_agent_trigger_check",
-          "value": "\"webhooks\".\"agent_trigger\" IN ('mentions', 'project_and_mentions')"
-        },
-        "webhooks_agent_trigger_target": {
-          "name": "webhooks_agent_trigger_target",
-          "value": "\"webhooks\".\"agent_trigger\" = 'mentions' OR (\"webhooks\".\"mention_agent_id\" IS NOT NULL AND \"webhooks\".\"project_id\" IS NOT NULL)"
         }
       },
       "isRLSEnabled": false
