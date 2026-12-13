@@ -76,6 +76,15 @@ const iconBox = (icon: Locator) =>
     return { width, height, slot: slot.backgroundColor, shadow: slot.boxShadow };
   });
 
+/**
+ * A square icon `side` px across. Blink's rects are float32 positions, so an icon in a surface
+ * still springing into place can measure a few ULPs off (40.00006 at a top past 512 px).
+ */
+function expectSquare(box: { width: number; height: number }, side: number) {
+  expect(box.width).toBeCloseTo(side, 1);
+  expect(box.height).toBeCloseTo(side, 1);
+}
+
 /** The custom icon wherever the project shows outside settings: the rail, or the switcher. */
 async function expectAround(page: Page, src: string | null) {
   const custom = 'img[data-project-icon="custom"]';
@@ -86,7 +95,8 @@ async function expectAround(page: Page, src: string | null) {
       await expect(item.locator(custom)).toHaveAttribute('src', src);
       // It fills the tile's 40 px icon slot itself, with no squircle behind it.
       const box = await iconBox(item.locator(custom));
-      expect(box).toMatchObject({ width: 40, height: 40, slot: 'rgba(0, 0, 0, 0)' });
+      expectSquare(box, 40);
+      expect(box.slot).toBe('rgba(0, 0, 0, 0)');
       expect(box.shadow).not.toContain('inset');
     } else await expect(item.locator(custom)).toHaveCount(0);
     await page.keyboard.press('Escape');
@@ -96,7 +106,7 @@ async function expectAround(page: Page, src: string | null) {
     if (src) {
       await expect(rail.locator(custom)).toHaveAttribute('src', src);
       // Larger than the rail's 20 px line icons.
-      expect(await iconBox(rail.locator(custom))).toMatchObject({ width: 28, height: 28 });
+      expectSquare(await iconBox(rail.locator(custom)), 28);
     } else await expect(rail.locator(custom)).toHaveCount(0);
   }
 }
@@ -125,7 +135,9 @@ test('uploads, shows, replaces and removes a custom project icon', async ({
   await expect(first).toBeVisible();
   const firstSrc = (await first.getAttribute('src'))!;
   // It fills the picker's slot, with nothing behind it.
-  expect(await iconBox(first)).toMatchObject({ width: 40, height: 40, slot: 'rgba(0, 0, 0, 0)' });
+  const firstBox = await iconBox(first);
+  expectSquare(firstBox, 40);
+  expect(firstBox.slot).toBe('rgba(0, 0, 0, 0)');
   expect(firstSrc).toMatch(/^data:image\/(webp|png);base64,/);
   expect(await page.evaluate(() => (window as { __svgRan?: boolean }).__svgRan)).toBeUndefined();
   const [row] = await shapeRows(page.request, 'project-icons', account.headers);
@@ -150,7 +162,8 @@ test('uploads, shows, replaces and removes a custom project icon', async ({
     // A phone board's title chip is the image alone.
     const title = page.getByRole('button', { name: 'Switch project or workspace', exact: true });
     const box = await iconBox(title.locator('img[data-project-icon="custom"]'));
-    expect(box).toMatchObject({ width: 36, height: 36, slot: 'rgba(0, 0, 0, 0)' });
+    expectSquare(box, 36);
+    expect(box.slot).toBe('rgba(0, 0, 0, 0)');
     expect(box.shadow).not.toContain('inset');
   }
   await expectAround(page, firstSrc);
