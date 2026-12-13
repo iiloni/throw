@@ -121,3 +121,29 @@ it('backs up comment read state and syncs each reader only their own', () => {
   expect(shape.where).toBe('user_id = $1');
   expect(shape.columns).toEqual(['user_id', 'task_id', 'workspace_id', 'read_at']);
 });
+
+it('retains notifications, settings and mutes and syncs only personal notification rows', () => {
+  const synced = Object.values(SHAPES).map(({ table }) => table);
+  for (const table of ['notification_settings', 'notification_muted_projects']) {
+    expect(CREDENTIAL_TABLES).not.toContain(table);
+    expect(synced).not.toContain(table);
+  }
+  const shape = SHAPES.notifications!;
+  expect(CREDENTIAL_TABLES).not.toContain(shape.table);
+  expect(shape.table).toBe('task_notifications');
+  expect(shape.where).toBe('user_id = $1');
+  expect(shape.columns).toEqual([
+    'user_id',
+    'task_id',
+    'workspace_id',
+    'project_id',
+    'last_event_at',
+    'read_at',
+    'event_count',
+    'kinds',
+    'has_mention',
+    'latest_kind',
+    'latest_actor',
+    'latest_summary',
+  ]);
+});

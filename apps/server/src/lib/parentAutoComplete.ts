@@ -3,6 +3,7 @@ import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import type { Transaction } from '../db/client';
 import { statuses, taskActivity, tasks } from '../db/schema';
+import { notifyTask } from '../notifications/write';
 import { enqueueWebhooks } from '../webhooks/enqueue';
 import type { WriteActor } from './writeActor';
 
@@ -142,4 +143,5 @@ export async function recordParentCompletion(
     statusTo,
     values: [item],
   });
+  await notifyTask(tx, actor, task.id, { kind: 'status', status: statusTo });
 }

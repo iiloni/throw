@@ -5,6 +5,7 @@ import { uuidv7 } from 'uuidv7';
 import type { Transaction } from '../db/client';
 import { projects, taskActivity, type taskGithubLinks, tasks } from '../db/schema';
 import type { WriteActor } from '../lib/writeActor';
+import { notifyTask } from '../notifications/write';
 import { enqueueWebhooks } from '../webhooks/enqueue';
 import type { StatusMove } from './statusRules';
 
@@ -131,4 +132,9 @@ export async function recordGithubChange(
     ...(move ? { statusTo: move.statusTo } : {}),
     values,
   });
+  if (move)
+    await notifyTask(tx, { kind: 'github' }, task.taskId, {
+      kind: 'status',
+      status: move.statusTo,
+    });
 }

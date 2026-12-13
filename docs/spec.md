@@ -67,7 +67,7 @@ integrations.
 - Custom statuses mapped to categories, five priority ranks, optional task sizes and nested tags.
 - The project board, the cross-project board and the task view, and a dependency graph
   of either board's blocking relations.
-- Comments and a full activity log.
+- Comments, a full activity log and personal [activity notifications](#activity-notifications).
 - Task relations across the projects of a workspace: blocks, duplicate of and relates to.
 - Search, filters and a temporary sort on the boards, and a command palette elsewhere.
 - Trash with restore.
@@ -119,7 +119,7 @@ integrations.
 
 | Item | Note |
 | --- | --- |
-| Teams, members, assignees, mention notifications to people | The data model leaves room; see [Workspace](#workspace). Mentions themselves are in comments. |
+| Teams, member management, assignees | The data model leaves room; see [Workspace](#workspace). Mentions themselves are in comments. |
 | Milestones | Room is left: one optional reference on a task. |
 | Task dates, recurring tasks | Arrive with or after milestones. |
 | Cycles and sprints | Not planned. |
@@ -356,8 +356,20 @@ beside it on the task, each under its own tab.
   or app connects, and agents writing through MCP mention by typing `@` and a name. A paused
   agent, or one with nothing connected, is left out of the `@` menu but its mentions still draw.
   Agents see whom a comment mentions, and whether it names them, through MCP and webhooks.
-  Mentions notify people of nothing yet; this is groundwork for teams. An agent can be woken
-  when it is mentioned, by a webhook that follows its mentions (see [In scope](#in-scope)).
+  A webhook can wake a mentioned agent (see [In scope](#in-scope)).
+
+### Activity notifications
+
+Activity groups external changes by task for each workspace member. New comments, direct
+replies, new mentions of the reader and status changes count by default. New tasks are
+opt-in. The reader can mute a project. Their own edits stay quiet, while their agents'
+writes and GitHub status rules count. A task in the trash generates nothing.
+
+A read applies across devices. By default the board's unread comment badge stays independent.
+Readers can choose to clear it when they mark a notification read. Read notifications expire
+after 30 days. Unread ones remain until read or removed with their task or membership.
+The server supplies the synced rows and settings first. The Activity view and opt-in Web
+Push follow separately ([ADR 0023](decisions/0023-notifications.md)).
 
 ### Closed and deleted tasks
 
@@ -1231,7 +1243,8 @@ and the move drawer on a phone, and by swiping to close.
   (Throw Dev), with separate device data and channel artwork. Bundled code works offline;
   stable/preview ask for the self-hosted server URL. Signed releases and web/Android update
   prompts follow [the release guide](releases.md).
-- Shapes are filtered by workspace and project membership, not by user ID as in Catch.
+- Workspace shapes filter by membership. Personal reminders, comment reads and activity
+  notifications also belong to one user and leave with that membership.
 
 ### Offline changes and conflicts
 
