@@ -9,6 +9,7 @@ import { ProjectIconsProvider } from '@/components/ProjectIcon/ProjectIconsProvi
 import { TaskReferencesProvider } from '@/components/TaskReferences/TaskReferences';
 import { arrivedBySwitching, followAccountChanges } from '@/lib/accounts';
 import { getAuthToken, getSignedInUser } from '@/lib/auth';
+import { focusComment } from '@/lib/commentFocus';
 import { useRemindersSupport } from '@/lib/compatibility';
 import { watchNativeReminders } from '@/lib/nativeReminders';
 import { watchNotificationSettings } from '@/lib/notificationSettings';
@@ -39,7 +40,8 @@ function App() {
     if (user && arrivedBySwitching()) toast(`Switched to ${user.name || user.email}`);
   }, []);
   // Reminders (ADR 0021): this browser's push subscription, the device's zone and the user's
-  // quick times stay current, and a tapped notification opens its task.
+  // quick times stay current, and a tapped notification (a reminder's or, ADR 0023, activity's)
+  // opens its task.
   useEffect(watchReminderSettings, []);
   // Activity settings (ADR 0023) stay current, so notification reads follow the user's choice.
   useEffect(watchNotificationSettings, []);
@@ -48,7 +50,9 @@ function App() {
   const navigate = useNavigate();
   useEffect(
     () =>
-      watchReminderNotifications((task) => {
+      watchReminderNotifications((task, commentId) => {
+        // Asked before the task opens, so its timeline finds the comment as it mounts.
+        if (commentId) focusComment(task.id, commentId);
         void navigate({
           to: '/w/$workspaceId/p/$projectId',
           params: { workspaceId: task.workspaceId, projectId: task.projectId },

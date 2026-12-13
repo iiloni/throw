@@ -139,7 +139,7 @@ function Value({
   );
 }
 
-/** One change, worded with its values as chips. */
+/** A line of a history entry: its label and values. Also tells what quiet mode holds. */
 export function HistoryLineText({ line, as: Tag = 'p' }: { line: HistoryLine; as?: 'p' | 'span' }) {
   const { label, subject, from, to, items, note, refused } = line;
   return (

@@ -3,9 +3,9 @@ import type { Db, Transaction } from '../db/client';
 import { webhookDeliveries, webhookQuietModes, webhooks } from '../db/schema';
 import { lockQuietWindows, WEBHOOK_CHANNEL } from './enqueue';
 
-type Owner = { userId: string; workspaceId: string };
+export type Owner = { userId: string; workspaceId: string };
 
-const isOwners = ({ userId, workspaceId }: Owner) =>
+export const isOwners = ({ userId, workspaceId }: Owner) =>
   and(eq(webhookQuietModes.userId, userId), eq(webhookQuietModes.workspaceId, workspaceId));
 
 /**

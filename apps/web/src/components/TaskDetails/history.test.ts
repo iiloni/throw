@@ -1,6 +1,7 @@
 import type { ActivityChange, ActivityEntry } from '@throw/shared';
 import { describe, expect, it } from 'vitest';
 import {
+  changedLine,
   changeLine,
   dayLabel,
   entryLines,
@@ -379,5 +380,17 @@ describe('relativeTime', () => {
     expect(relativeTimeChange(ago(90_000), now)).toBe(30_000);
     expect(relativeTimeChange(ago(3600_000 + 60_000), now)).toBe(3600_000 - 60_000);
     expect(relativeTimeChange(ago(7 * 3600_000), now)).toBeNull();
+  });
+});
+
+describe('changedLine', () => {
+  it('says a field changed without telling its values', () => {
+    expect(changedLine('description')).toEqual({
+      kind: 'description',
+      label: 'Description edited',
+    });
+    expect(changedLine('priority')).toEqual({ kind: 'priority', label: 'Priority changed' });
+    expect(changedLine('github')).toEqual({ kind: 'pull', label: 'GitHub link updated' });
+    expect(changedLine('somethingNew')).toEqual({ kind: 'field', label: 'Task field changed' });
   });
 });

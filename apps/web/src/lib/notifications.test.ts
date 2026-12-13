@@ -21,15 +21,66 @@ describe('reminder notifications', () => {
         body: 'Before Friday',
         userId: 'user-1',
       }),
-    ).toEqual({ title: 'Ship it', body: 'Before Friday', taskId: 'task-1', userId: 'user-1' });
-    expect(readPushMessage(null)).toEqual({ title: 'Throw', body: '', taskId: null, userId: null });
+    ).toEqual({
+      title: 'Ship it',
+      body: 'Before Friday',
+      taskId: 'task-1',
+      userId: 'user-1',
+      commentId: null,
+      tag: 'task-1',
+    });
+    expect(readPushMessage(null)).toEqual({
+      title: 'Throw',
+      body: '',
+      taskId: null,
+      userId: null,
+      commentId: null,
+      tag: 'throw',
+    });
     expect(readPushMessage({ title: 3, taskId: '' })).toMatchObject({
       title: 'Throw',
       taskId: null,
     });
   });
 
+  it('reads an activity push apart, under its reader’s tag for the task', () => {
+    const activity = {
+      type: 'activity',
+      taskId: 'task-1',
+      title: 'THR-42 · Ship it',
+      body: 'Orchestrator mentioned you',
+      userId: 'user-1',
+      workspaceId: 'w',
+      projectId: 'p',
+      taskKey: 'THR-42',
+      notificationKind: 'mention',
+      commentId: 'comment-1',
+      tag: 'throw-activity:user-1:task-1',
+    };
+    expect(readPushMessage(activity)).toEqual({
+      title: 'THR-42 · Ship it',
+      body: 'Orchestrator mentioned you',
+      taskId: 'task-1',
+      userId: 'user-1',
+      commentId: 'comment-1',
+      tag: 'throw-activity:user-1:task-1',
+    });
+    // A reminder never takes a comment or a tag of its own; a malformed tag falls back.
+    expect(readPushMessage({ ...activity, type: 'reminder' })).toMatchObject({
+      commentId: null,
+      tag: 'task-1',
+    });
+    expect(readPushMessage({ ...activity, tag: 'task-2' }).tag).toBe('task-1');
+    expect(
+      readPushMessage({ ...activity, taskId: null, tag: 'throw-activity:user-1:more' }),
+    ).toMatchObject({ taskId: null, tag: 'throw-activity:user-1:more' });
+  });
+
   it('opens a new window on the task, for its account', () => {
+    expect(notificationPath('task-1', 'user-1', 'comment-1')).toBe(
+      '/?reminder=task-1&account=user-1&comment=comment-1',
+    );
+    expect(notificationPath('task-1', 'user-1', null)).toBe('/?reminder=task-1&account=user-1');
     expect(notificationPath('task-1', 'user-1')).toBe('/?reminder=task-1&account=user-1');
     expect(notificationPath('task-1', null)).toBe('/?reminder=task-1');
     expect(notificationPath(null, 'user-1')).toBe('/');

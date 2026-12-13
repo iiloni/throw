@@ -200,7 +200,7 @@ export function startLinkPreviewWorker({
   let timer: NodeJS.Timeout | undefined;
   let stopped = !env.LINK_PREVIEWS;
   let scanning = false;
-  let again = false;
+  let scanRequested = false;
   let unlisten: (() => Promise<void>) | undefined;
   const idle = new Set<() => void>();
 
@@ -211,8 +211,12 @@ export function startLinkPreviewWorker({
     timer.unref();
   };
 
+  function isIdle() {
+    return !inFlight.size && !scanning && !scanRequested;
+  }
+
   function settleIdle() {
-    if (inFlight.size || scanning) return;
+    if (!isIdle()) return;
     for (const resolve of idle) resolve();
     idle.clear();
   }
@@ -230,11 +234,8 @@ export function startLinkPreviewWorker({
   }
 
   async function scan() {
-    if (stopped) return;
-    if (scanning) {
-      again = true;
-      return;
-    }
+    if (stopped || scanning) return;
+    scanRequested = false;
     scanning = true;
     let wait = IDLE_POLL_MS;
     try {
@@ -259,16 +260,16 @@ export function startLinkPreviewWorker({
       console.error('Link preview worker failed', error);
     } finally {
       scanning = false;
-      if (again) {
-        again = false;
-        schedule(0);
-      } else schedule(wait);
+      schedule(scanRequested ? 0 : wait);
       settleIdle();
     }
   }
 
   function wake() {
-    if (!stopped) schedule(0);
+    if (stopped || scanRequested) return;
+    // The current query may miss this commit. Keep the request until the next scan starts.
+    scanRequested = true;
+    if (!scanning) schedule(0);
   }
 
   if (!stopped) {
@@ -279,19 +280,21 @@ export function startLinkPreviewWorker({
         if (stopped) void unlisten();
       })
       .catch((error: unknown) => console.error('Link preview worker could not listen', error));
-    schedule(0);
+    wake();
   }
 
   return {
     wake,
-    /** Resolves once nothing is being fetched or scanned. For tests. */
+    /** Waits for fetches and requested scans, excluding the idle poll. For tests. */
     idle() {
-      if (!inFlight.size && !scanning) return Promise.resolve();
+      if (isIdle()) return Promise.resolve();
       return new Promise<void>((resolve) => idle.add(resolve));
     },
     async stop() {
       stopped = true;
       clearTimeout(timer);
+      scanRequested = false;
+      settleIdle();
       await unlisten?.();
     },
   };

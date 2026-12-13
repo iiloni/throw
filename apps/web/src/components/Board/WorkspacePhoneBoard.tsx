@@ -136,7 +136,7 @@ export function WorkspacePhoneBoard({
         <NarrowedBar />
       </header>
 
-      <div className="relative flex min-h-0 flex-1" data-board-cover="" inert={covered}>
+      <div className="relative flex min-h-0 flex-1" inert={covered}>
         <div
           ref={pagerRef}
           data-pager=""

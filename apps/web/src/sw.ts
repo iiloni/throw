@@ -33,7 +33,7 @@ registerRoute(
   new NavigationRoute(createHandlerBoundToURL('/index.html'), { denylist: [/^\/api\//] }),
 );
 
-// Reminders arrive as Web Push messages from the Throw server (ADR 0021).
+// Reminders (ADR 0021) and activity (ADR 0023) arrive as Web Push messages from the server.
 const precachedUrls = precached.map((entry) => (typeof entry === 'string' ? entry : entry.url));
 
 self.addEventListener('push', (event) => {
@@ -43,23 +43,31 @@ self.addEventListener('push', (event) => {
   } catch {
     // Not ours, or not JSON; a notification still shows (see `readPushMessage`).
   }
-  event.waitUntil(showReminder(readPushMessage(data)));
+  event.waitUntil(showNotification(readPushMessage(data)));
 });
 
-async function showReminder({ title, body, taskId, userId }: ShownNotification) {
+async function showNotification({
+  title,
+  body,
+  taskId,
+  userId,
+  commentId,
+  tag,
+}: ShownNotification) {
   // The icon the device chose in Settings → General, read at each push so a change applies
-  // to the next reminder without updating the worker.
+  // to the next notification without updating the worker.
   const chosen = await rememberedNotificationIcon();
   // `renotify` is in browsers but not yet in TypeScript's types.
   const options: NotificationOptions & { renotify: boolean } = {
     body,
     icon: notificationIconUrl(precachedUrls, chosen, import.meta.env.THROW_CHANNEL),
-    // A reminder that rings again replaces its last notification instead of stacking.
-    tag: taskId ?? 'throw',
+    // A reminder that rings again, or a task's newer activity, replaces the last notification
+    // instead of stacking.
+    tag,
     // And alerts again when it does, which a replaced notification otherwise would not.
     renotify: true,
     // Whose task it is: the browser may be signed in to several accounts (ADR 0016).
-    data: { taskId, userId },
+    data: { taskId, userId, commentId },
   };
   await self.registration.showNotification(title, options);
 }
@@ -91,7 +99,8 @@ self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const taskId: unknown = event.notification.data?.taskId;
   const userId: unknown = event.notification.data?.userId;
-  const path = notificationPath(taskId, userId);
+  const commentId: unknown = event.notification.data?.commentId;
+  const path = notificationPath(taskId, userId, commentId);
   event.waitUntil(
     (async () => {
       const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
@@ -112,7 +121,14 @@ self.addEventListener('notificationclick', (event) => {
         return;
       }
       // Navigating would reload the app; the app opens the task itself.
-      if (typeof taskId === 'string') open.postMessage({ type: OPEN_TASK_MESSAGE, taskId, userId });
+      if (typeof taskId === 'string') {
+        open.postMessage({
+          type: OPEN_TASK_MESSAGE,
+          taskId,
+          userId,
+          commentId: typeof commentId === 'string' ? commentId : null,
+        });
+      }
     })(),
   );
 });

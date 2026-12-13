@@ -35,6 +35,7 @@ import {
   projectBoardPath,
 } from '@/components/AppShell/ProjectMenu';
 import { ProjectSwitcher } from '@/components/AppShell/ProjectSwitcher';
+import { QuietModeHoverCard } from '@/components/AppShell/QuietModeHoverCard';
 import { RailReorderItem } from '@/components/AppShell/RailReorder';
 import { SettingsContextMenu } from '@/components/AppShell/SettingsMenu';
 import { ShellMenu } from '@/components/AppShell/ShellMenu';
@@ -667,29 +668,33 @@ export function AppShell() {
                 )}
 
                 {quietMode && (
-                  <RailButton
-                    label="Quiet mode"
-                    hintLabel={quietModeHint(quietMode.quiet, quietMode.usable)}
-                    expanded={expanded}
-                    disabled={!quietMode.usable}
-                    pressed={quietMode.quiet}
-                    active={quietMode.quiet}
-                    tint={quietMode.quiet ? 'amber' : undefined}
-                    badge={
-                      quietMode.quiet ? (
-                        <span className="mr-1.5 ml-auto shrink-0 font-medium text-tint-accent text-xs">
-                          On
-                        </span>
-                      ) : undefined
-                    }
-                    onClick={quietMode.toggle}
-                  >
-                    {quietMode.quiet ? (
-                      <WebhookOff aria-hidden className="size-5 text-tint-accent" />
-                    ) : (
-                      <Webhook aria-hidden className="size-5" />
-                    )}
-                  </RailButton>
+                  <QuietModeHoverCard workspaceId={workspace?.id} mode={quietMode}>
+                    <RailButton
+                      label="Quiet mode"
+                      hintLabel={quietModeHint(quietMode.quiet, quietMode.usable)}
+                      // While on, the preview of what waits stands in for the hint.
+                      hint={!quietMode.quiet}
+                      expanded={expanded}
+                      disabled={!quietMode.usable}
+                      pressed={quietMode.quiet}
+                      active={quietMode.quiet}
+                      tint={quietMode.quiet ? 'amber' : undefined}
+                      badge={
+                        quietMode.quiet ? (
+                          <span className="mr-1.5 ml-auto shrink-0 font-medium text-tint-accent text-xs">
+                            On
+                          </span>
+                        ) : undefined
+                      }
+                      onClick={quietMode.toggle}
+                    >
+                      {quietMode.quiet ? (
+                        <WebhookOff aria-hidden className="size-5 text-tint-accent" />
+                      ) : (
+                        <Webhook aria-hidden className="size-5" />
+                      )}
+                    </RailButton>
+                  </QuietModeHoverCard>
                 )}
                 <AccountSwitcher expanded={expanded} />
                 <SettingsContextMenu>
@@ -779,6 +784,7 @@ export function AppShell() {
 function RailButton({
   label,
   hintLabel,
+  hint: showHint = true,
   shortcut,
   expanded,
   active,
@@ -801,6 +807,8 @@ function RailButton({
   label: string;
   /** Extra tooltip and accessible description when status adds beyond `label` (e.g. active filters). */
   hintLabel?: string;
+  /** False leaves the hint out, for a control whose own popover (or a wrapper's) says more. */
+  hint?: boolean;
   /** A keyboard shortcut for the same action: the hint shows its keys, in either rail. */
   shortcut?: ShortcutId;
   expanded: boolean;
@@ -876,8 +884,8 @@ function RailButton({
       ref={ref}
       label={hintLabel ?? label}
       side="right"
-      disabled={expanded && !hintLabel && !shortcut}
-      describe={Boolean(hintLabel)}
+      disabled={!showHint || (expanded && !hintLabel && !shortcut)}
+      describe={showHint && Boolean(hintLabel)}
       shortcut={shortcut}
     >
       {control}

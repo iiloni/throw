@@ -126,7 +126,12 @@ so opening a task on either board reads it and a screen left under another reads
 `lib/notificationSettings.ts` caches the settings and project mutes per server and account
 (refreshed at launch and on return by `watchNotificationSettings`, cleared on sign-out) and
 sends changes online; Settings → Notifications shows them (`NotificationSettings/ActivitySettings.tsx`).
-Activity push follows separately.
+Activity Web Push (THR-268) follows the account's `pushMode` (`pushesActivity` in
+`@throw/shared`): `notifyTask` queues each push as a `NOTIFY` that only a commit delivers
+(`queueActivityPushes` in `notifications/push.ts`), and `startActivityPush` gathers bursts and sends
+them through `notifyUser`, outside any transaction. `sw.ts` shows them under a per-reader, per-task
+tag, and a tap opens the task in that account at the comment (`lib/commentFocus.ts`). A burst over
+`BURST_LIMIT` tasks folds the rest into one push with no task, whose tap only opens the app.
 The workspace's Activity page (`/w/:workspaceId/activity`, `components/Activity`, THR-267) has
 two tabs in its search params with its filters (`tab`, `project`, `actor`, `kind`): Unread, one row
 per task from `unreadIn` worded by `Activity/summary.ts`, with Mark read, Mark all read (scoped to
@@ -209,7 +214,11 @@ Quiet mode pauses a user's webhooks in a workspace until it is turned off (`webh
 claims none of their deliveries, and turning it off sends what has a net change at once and
 leaves `held` ones held. The rail's Quiet mode button and the phone switcher's switch show it
 while a webhook is on or it is on (`lib/webhookQuietMode.ts`; offline only while on, unchangeable);
-the phone title carries a mark.
+the phone title carries a mark. While it is on, the desktop rail's toggle previews what ending it
+sends in place of its hint (`AppShell/QuietModeHoverCard.tsx`, THR-253): `useQuietModeQueue` reads
+`GET /api/webhooks/quiet-mode/queued` (`webhooks/queued.ts`) each time it opens online, pending
+deliveries only, grouped by webhook and task or project setup, each task told by its key and
+its folds' net changes as History lines (`changeLine`, `HistoryLineText`).
 GitHub repositories connect to a workspace, one connection per repository (ADR 0017, THR-233:
 `github_connections`), and any number of its projects follow each one
 (`project_github_connections`); a project's status rules are its own
@@ -868,8 +877,9 @@ ids. Do not add a dependency on Catch's repository; the two release independentl
 - The drawer draws a screen's dock, pages and backlog in the shell (`DrawerHost`), outside
   the screen's React tree, so they read the shell's contexts. A board boundary's contexts
   reach them through `Board/drawerBridge.tsx`: a context the boundary adds for its cards or
-  task content joins `BoardDrawerBridge`, or drawer content reads its default. A board
-  covered by a drawer page marks what stops painting with `data-board-cover`.
+  task content joins `BoardDrawerBridge`, or drawer content reads its default. The board
+  stays painted under a drawer page; while search rests over all of it (`useCoverBoard`,
+  `isBoardCovered`) its cards change place at once rather than moving under the glass.
 - TanStack DB is pre-1.0. Keep its usage inside `src/lib/collections.ts`, `src/lib/localStore.ts`
   and route files so upgrades stay contained.
 - Bump a collection's `schemaVersion` in `collections.ts` whenever the columns its shape syncs

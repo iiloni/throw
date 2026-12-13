@@ -1,4 +1,10 @@
-import { DEFAULT_NOTIFICATION_SETTINGS, type NotificationActor } from '@throw/shared';
+import {
+  activityPushTag,
+  activityPushText,
+  DEFAULT_NOTIFICATION_SETTINGS,
+  type NotificationActor,
+  pushesActivity,
+} from '@throw/shared';
 import { and, eq, isNull, ne, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { Transaction } from '../db/client';
@@ -14,6 +20,7 @@ import {
 } from '../db/schema';
 import type { WriteActor } from '../lib/writeActor';
 import { type NotificationEvent, notificationKinds } from './events';
+import { queueActivityPushes } from './push';
 
 type Actor = WriteActor | { kind: 'github' };
 
@@ -79,11 +86,13 @@ export async function notifyTask(
 
   const rows = recipients.flatMap(
     ({ userId, workspaceId, projectId, title, key, number, settings }) => {
-      const kinds = notificationKinds(event, userId, settings ?? DEFAULT_NOTIFICATION_SETTINGS);
+      const chosen = settings ?? DEFAULT_NOTIFICATION_SETTINGS;
+      const kinds = notificationKinds(event, userId, chosen);
       const latestKind = kinds[0];
       if (!latestKind) return [];
       return [
         {
+          push: pushesActivity(chosen.pushMode, kinds),
           userId,
           workspaceId,
           projectId,
@@ -103,12 +112,33 @@ export async function notifyTask(
   );
   if (!rows.length) return;
   const latestActor = await describeActor(tx, actor);
+  // Sent only once the write commits (`queueActivityPushes`), never while it holds its locks.
+  await queueActivityPushes(
+    tx,
+    rows
+      .filter((row) => row.push)
+      .map(({ userId, workspaceId, projectId, latestKind, latestSummary }) => ({
+        userId,
+        message: {
+          type: 'activity' as const,
+          taskId,
+          ...activityPushText(latestKind, latestActor, latestSummary),
+          userId,
+          workspaceId,
+          projectId,
+          taskKey: latestSummary.taskKey,
+          notificationKind: latestKind,
+          ...(latestSummary.commentId ? { commentId: latestSummary.commentId } : {}),
+          tag: activityPushTag(userId, taskId),
+        },
+      })),
+  );
   // Electric's timestamp parser keeps milliseconds. The client must be able to echo the
   // exact time back, and a concurrent write must advance even within the same millisecond.
   const now = sql`date_trunc('milliseconds', clock_timestamp())`;
   await tx
     .insert(notifications)
-    .values(rows.map((row) => ({ ...row, latestActor, lastEventAt: now })))
+    .values(rows.map(({ push: _, ...row }) => ({ ...row, latestActor, lastEventAt: now })))
     .onConflictDoUpdate({
       target: [notifications.userId, notifications.taskId],
       set: {

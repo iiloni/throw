@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { activityChangeSchema } from './activity';
 import { commentMentionSchema } from './mentions';
 import { statusCategorySchema } from './statuses';
 import { timestampSchema } from './sync';
@@ -324,6 +325,91 @@ export const webhookQuietModeSchema = z.object({
 });
 
 /**
+ * What quiet mode has waiting to send (THR-253): the user's turned-on webhooks in a workspace
+ * with their unsent `pending` deliveries, grouped by what they announce. `held` deliveries, which
+ * have nothing to say, and `webhook.test` are left out. Each task's net changes are told as its
+ * activity log tells them, with names resolved, but never a description's or comment's text,
+ * nor a receiver's address. A webhook lists its `MAX_QUEUED_SUBJECTS` most recently changed
+ * subjects and counts the rest. An older server answers 404.
+ */
+export const MAX_QUEUED_SUBJECTS = 5;
+/** Changes told per task; the rest are counted. */
+export const MAX_QUEUED_CHANGES = 6;
+
+/**
+ * One net change waiting for a task, as an activity log item says it (`ActivityChange`, always
+ * applied). `valued` is false for a field changed without values to compare, such as a
+ * description, or a GitHub link (`relationId`, no `relation`), which says only that it changed.
+ */
+export const webhookQueuedChangeSchema = activityChangeSchema
+  .pick({
+    field: true,
+    tagId: true,
+    relationId: true,
+    relation: true,
+    previous: true,
+    requested: true,
+    previousName: true,
+    requestedName: true,
+  })
+  .extend({ valued: z.boolean() });
+
+export const webhookQueuedSubjectSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('task'),
+    taskId: z.uuid(),
+    /** Null once the task's project is gone. */
+    taskKey: z.string().nullable(),
+    /** Its waiting deliveries, comments included. */
+    deliveries: z.number().int().min(1),
+    /** Comment notices among them, each its own delivery. */
+    comments: z.number().int().min(0),
+    /**
+     * Deliveries among them that failed once and keep their own retry schedule. They are not
+     * told in `changes`, which are what ending quiet mode sends at once.
+     */
+    retrying: z.number().int().min(0),
+    /** The kinds of change folded into them, in `WEBHOOK_CHANGE_TYPES` order. */
+    changeTypes: z.array(webhookChangeTypeSchema),
+    /** Created while it waited: the status it was created in, if known. */
+    created: z.object({ statusName: z.string().nullable() }).nullable(),
+    deleted: z.boolean(),
+    /** Its net changes after any creation, oldest field first. */
+    changes: z.array(webhookQueuedChangeSchema),
+    moreChanges: z.number().int().min(0),
+  }),
+  z.object({
+    kind: z.literal('structure'),
+    /** Null for the workspace's own structure. */
+    projectId: z.uuid().nullable(),
+    projectKey: z.string().nullable(),
+    projectName: z.string().nullable(),
+    deliveries: z.number().int().min(1),
+  }),
+]);
+
+export const webhookQueuedWebhookSchema = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  /** Every delivery it has waiting. */
+  deliveries: z.number().int().min(0),
+  /** Deliveries that failed once and keep their retry schedule after quiet mode ends. */
+  retrying: z.number().int().min(0),
+  subjects: z.array(webhookQueuedSubjectSchema),
+  /** Subjects beyond those listed. */
+  moreSubjects: z.number().int().min(0),
+});
+
+export const webhookQueuedSchema = z.object({
+  workspaceId: z.uuid(),
+  quiet: z.boolean(),
+  /** Every waiting delivery across the webhooks. */
+  deliveries: z.number().int().min(0),
+  /** Only the webhooks with something waiting, the most recently changed first. */
+  webhooks: z.array(webhookQueuedWebhookSchema),
+});
+
+/**
  * The delivered body. It names what changed and leaves the content to MCP `list_changes`,
  * which a receiver calls with its saved cursor.
  */
@@ -370,3 +456,7 @@ export type WebhookPayload = z.infer<typeof webhookPayloadSchema>;
 export type WebhookTestResponse = z.infer<typeof webhookTestResponseSchema>;
 export type WebhookQuietMode = z.infer<typeof webhookQuietModeSchema>;
 export type SetWebhookQuietMode = z.infer<typeof setWebhookQuietModeSchema>;
+export type WebhookQueued = z.infer<typeof webhookQueuedSchema>;
+export type WebhookQueuedWebhook = z.infer<typeof webhookQueuedWebhookSchema>;
+export type WebhookQueuedSubject = z.infer<typeof webhookQueuedSubjectSchema>;
+export type WebhookQueuedChange = z.infer<typeof webhookQueuedChangeSchema>;

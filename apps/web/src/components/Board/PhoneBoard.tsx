@@ -223,12 +223,7 @@ export function PhoneBoard({
         <NarrowedBar />
       </header>
 
-      <div
-        ref={columnsRef}
-        className="relative flex min-h-0 flex-1"
-        data-board-cover=""
-        inert={covered}
-      >
+      <div ref={columnsRef} className="relative flex min-h-0 flex-1" inert={covered}>
         <motion.div
           ref={pagerRef}
           data-pager=""

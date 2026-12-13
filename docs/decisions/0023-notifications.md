@@ -65,13 +65,33 @@ checks at startup and hourly. Unread rows have no age limit. Whole-server backup
 retain all three tables. An in-app restore waits for active pruning and prevents a
 new pass until it finishes ([ADR 0011](0011-server-backups.md)).
 
+## Web Push
+
+Each account chooses a push mode, off by default. `mentions` rings only for an event whose
+kinds for that reader include a mention or a reply; `all` rings for any event that made a
+notification. Pushes follow every rule above, so a mute, a disabled kind, the trash or the
+reader's own direct edit rings nothing. They reuse the reminders' Web Push subscriptions
+and encryption ([ADR 0021](0021-reminders.md)), so they reach every browser where the
+account turned notifications on, and none in the Android app.
+
+No push service is called inside a write's transaction. `notifyTask` queues each push as a
+`NOTIFY` payload, which Postgres delivers only on commit and drops on rollback, and the
+server's listener sends it. Delivery is best effort: a failed send is logged, and a server
+down at that moment misses the push, while the notification row stays. Every server
+process listening would send a copy, which is acceptable because Throw runs one.
+
+The listener gathers what arrives within a quarter second. It keeps one push per reader and
+task, preferring a mention or reply. A burst over four tasks sends three and one more that
+names the rest. A push carries the task's key and title, who did what, the comment for
+comments and a per-reader, per-task tag, so a newer push for the task replaces the last
+one. A tap opens the task in that reader's account, at the comment when there is one.
+
 ## Compatibility and scope
 
 Protocol 1 advertises `notifications: true` ([ADR 0003](0003-api-compatibility.md)).
 Older clients ignore the addition. Clients reaching older servers must hold the
 shape and requests back, keeping pending reads for retry. There is no history backfill.
 
-The first server slice stores a push preference, off by default. Opt-in Web Push comes
-later. Raw GitHub link, review and check updates, reactions, drag reorders, native
-Android push and new MCP tools are outside v1. Personal time reminders (THR-47,
+Raw GitHub link, review and check updates, reactions, drag reorders, native Android push
+and new MCP tools are outside v1. Personal time reminders (THR-47,
 [ADR 0021](0021-reminders.md)) keep their separate schedule, settings and delivery.

@@ -40,6 +40,14 @@ export type Detent = 'closed' | 'half' | 'full';
 const GLASS_THICKENS_OVER = 160;
 
 /**
+ * How far below the top of the screen a page rests before the scrim behind it is at its full
+ * shade. A page at full height leaves nothing beside it to dim or tap, only the board seen
+ * through its glass, which it then shows as the backlog at full height does; a lower page, a
+ * card or a page dragged down dims what it leaves uncovered, darkening by how far it leaves.
+ */
+const SCRIM_SHADES_OVER = 160;
+
+/**
  * Glass the floating move target carries on below the screen's edge, out of sight. Its spring's
  * overshoot and the drawer's offset and counter-offset rounding apart on a dense screen would
  * otherwise each open a sliver under it, with the list showing through unblurred.
@@ -215,6 +223,7 @@ export function Drawer({
   const thickness = useTransform(y, (at) =>
     Math.min(1, Math.max(0, (closedAt.current - at) / GLASS_THICKENS_OVER)),
   );
+  const scrimShade = useTransform(y, (at) => Math.min(1, Math.max(0, at / SCRIM_SHADES_OVER)));
   // Holds the floating move target at the foot of the screen, wherever the drawer rests.
   const onScreen = useTransform(y, (at) => -at);
   const [typingInPage, setTypingInPage] = useState(false);
@@ -596,13 +605,16 @@ export function Drawer({
           <motion.div
             key="scrim"
             aria-hidden
-            className={cn('fixed inset-0 bg-black/30', raised ? 'z-[45]' : 'z-30')}
+            data-drawer-scrim=""
+            className={cn('fixed inset-0', raised ? 'z-[45]' : 'z-30')}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: reduced ? 0 : 0.25 }}
             onClick={closeTop}
-          />
+          >
+            <motion.div className="absolute inset-0 bg-black/30" style={{ opacity: scrimShade }} />
+          </motion.div>
         )}
       </AnimatePresence>
       <motion.section

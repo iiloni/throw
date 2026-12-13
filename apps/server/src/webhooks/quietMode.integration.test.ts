@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { API_PROTOCOL_HEADER, webhookQuietModeSchema } from '@throw/shared';
+import {
+  type ActivityChange,
+  API_PROTOCOL_HEADER,
+  MAX_QUEUED_SUBJECTS,
+  webhookQueuedSchema,
+  webhookQuietModeSchema,
+} from '@throw/shared';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
 import { uuidv7 } from 'uuidv7';
@@ -69,11 +75,13 @@ describe.skipIf(!testPostgres)('webhook quiet mode against Postgres', { timeout:
       VALUES (${id}, ${workspaceId}, ${key}, 'teal', 'a0', ${key})`;
     return { id, key };
   }
-  async function webhook(options: { account?: Account; seconds?: number; enabled?: boolean } = {}) {
+  async function webhook(
+    options: { account?: Account; seconds?: number; enabled?: boolean; name?: string } = {},
+  ) {
     const id = uuidv7();
     const as = options.account ?? owner;
     await sql`INSERT INTO webhooks (id, user_id, workspace_id, name, url, encrypted_secret, enabled, quiet_window_seconds)
-      VALUES (${id}, ${as.id}, ${as.workspaceId}, 'Receiver', 'https://example.com', 'x',
+      VALUES (${id}, ${as.id}, ${as.workspaceId}, ${options.name ?? 'Receiver'}, 'https://user:pass@example.com', 'x',
         ${options.enabled ?? true}, ${options.seconds ?? 0})`;
     return id;
   }
@@ -92,7 +100,7 @@ describe.skipIf(!testPostgres)('webhook quiet mode against Postgres', { timeout:
   /** A task change as the shared write functions announce it, with the values it set. */
   function change(
     taskId: string,
-    values: { field: 'title' | 'priority'; previous: unknown; requested: unknown }[],
+    values: ({ field: string; previous: unknown; requested: unknown } & Record<string, unknown>)[],
     event: 'task.created' | 'task.updated' = 'task.updated',
   ) {
     return modules.db.transaction((tx) =>
@@ -108,11 +116,58 @@ describe.skipIf(!testPostgres)('webhook quiet mode against Postgres', { timeout:
           kind: event === 'task.created' ? 'created' : 'updated',
           taskId,
           taskNumber: 1,
-          changedFields: values.map((value) => value.field),
-          values: values.map((value) => ({ ...value, applied: true })),
+          changedFields: [...new Set(values.map((value) => value.field))],
+          values: values.map((value) => ({ ...value, applied: true }) as ActivityChange),
         },
       ),
     );
+  }
+  const queued = async (as: Account = owner, workspaceId = as.workspaceId) => {
+    const response = await app.request(
+      `http://localhost:3000/api/webhooks/quiet-mode/queued?workspaceId=${workspaceId}`,
+      { headers: headers(as) },
+    );
+    expect(response.status).toBe(200);
+    return {
+      text: await response.clone().text(),
+      body: webhookQueuedSchema.parse(await response.json()),
+    };
+  };
+  /** A delivery queued as a write would, with what its payload names. */
+  async function queuedDelivery(
+    webhookId: string,
+    event: string,
+    payload: Record<string, unknown>,
+    options: { status?: string; attempts?: number; changeTypes?: string[] | null } = {},
+  ) {
+    const id = uuidv7();
+    const body = {
+      deliveryId: id,
+      event,
+      workspaceId: owner.workspaceId,
+      projectId,
+      projectKey,
+      ...payload,
+    };
+    await sql`INSERT INTO webhook_deliveries (id, webhook_id, event, payload, status, attempts, change_types)
+      VALUES (${id}, ${webhookId}, ${event}, ${JSON.stringify(body)}::jsonb, ${options.status ?? 'pending'},
+        ${options.attempts ?? 0}, ${options.changeTypes === undefined ? null : options.changeTypes})`;
+    return id;
+  }
+  async function task(title: string) {
+    const [status] = await sql`SELECT id FROM statuses WHERE project_id = ${projectId} LIMIT 1`;
+    let statusId = status?.id as string | undefined;
+    if (!statusId) {
+      statusId = uuidv7();
+      await sql`INSERT INTO statuses (id, workspace_id, project_id, name, category, position, is_default)
+        VALUES (${statusId}, ${owner.workspaceId}, ${projectId}, 'Doing', 'active', 'a0', true)`;
+    }
+    const id = uuidv7();
+    const [count] =
+      await sql`SELECT count(*)::int + 1 AS n FROM tasks WHERE project_id = ${projectId}`;
+    await sql`INSERT INTO tasks (id, workspace_id, project_id, status_id, number, title, position, priority)
+      VALUES (${id}, ${owner.workspaceId}, ${projectId}, ${statusId}, ${count!.n}, ${title}, 'a0', 3)`;
+    return id;
   }
   async function claimed() {
     const rows = await modules.claim();
@@ -309,5 +364,286 @@ describe.skipIf(!testPostgres)('webhook quiet mode against Postgres', { timeout:
     const rows = await deliveries(hook);
     expect(rows.map((row) => row.coalesce_key)).toEqual([null, `task:${id}`]);
     expect(await claimed()).toEqual([]);
+  });
+  it('previews only what ending quiet mode will send, grouped by webhook and task', async () => {
+    const hook = await webhook({ name: 'Agent' });
+    await toggle(true);
+    const named = await task('Write the docs');
+    await change(
+      named,
+      [{ field: 'title', previous: null, requested: 'New task' }],
+      'task.created',
+    );
+    await change(named, [{ field: 'title', previous: 'New task', requested: 'Write the docs' }]);
+    await change(named, [{ field: 'priority', previous: 3, requested: 1 }]);
+    // Held: an edit and its undo, and a blank new task, have nothing to say.
+    const undone = uuidv7();
+    await change(undone, [{ field: 'priority', previous: 3, requested: 1 }]);
+    await change(undone, [{ field: 'priority', previous: 1, requested: 3 }]);
+    const blank = uuidv7();
+    await change(
+      blank,
+      [{ field: 'title', previous: null, requested: 'New task' }],
+      'task.created',
+    );
+    // A comment waits as its own delivery; its text is never stored, let alone shown.
+    await queuedDelivery(
+      hook,
+      'comment.created',
+      { entityType: 'comment', kind: 'created', taskId: named, taskKey: `${projectKey}-1` },
+      { changeTypes: ['comments'] },
+    );
+    await queuedDelivery(
+      hook,
+      'structure.updated',
+      { entityType: 'status', kind: 'created' },
+      { changeTypes: ['structure'] },
+    );
+    // A retry keeps its schedule, but still sends; one from before `change_types` reads its event.
+    const retried = uuidv7();
+    await queuedDelivery(
+      hook,
+      'task.deleted',
+      { entityType: 'task', kind: 'deleted', taskId: retried, taskKey: `${projectKey}-9` },
+      { attempts: 2, changeTypes: null },
+    );
+    // Never waits, already sent, or not this webhook's to send.
+    await queuedDelivery(hook, 'webhook.test', { entityType: 'webhook', kind: 'test' });
+    await queuedDelivery(
+      hook,
+      'task.updated',
+      { entityType: 'task', kind: 'updated', taskId: uuidv7() },
+      { status: 'delivered', attempts: 1 },
+    );
+    const off = await webhook({ name: 'Off', enabled: false });
+    await queuedDelivery(off, 'task.updated', {
+      entityType: 'task',
+      kind: 'updated',
+      taskId: named,
+    });
+    const theirs = await webhook({ account: stranger, name: 'Theirs' });
+    await queuedDelivery(theirs, 'task.updated', {
+      entityType: 'task',
+      kind: 'updated',
+      taskId: named,
+    });
+
+    const held = await sql`SELECT count(*)::int AS n FROM webhook_deliveries
+      WHERE webhook_id = ${hook} AND status = 'held'`;
+    expect(held[0]!.n).toBe(2);
+
+    const { body, text } = await queued();
+    expect(body.quiet).toBe(true);
+    expect(body.deliveries).toBe(4);
+    expect(body.webhooks).toHaveLength(1);
+    const [listed] = body.webhooks;
+    expect(listed).toMatchObject({
+      id: hook,
+      name: 'Agent',
+      deliveries: 4,
+      retrying: 1,
+      moreSubjects: 0,
+    });
+    const tasks = new Map(
+      listed!.subjects.flatMap((subject) =>
+        subject.kind === 'task' ? [[subject.taskId, subject]] : [],
+      ),
+    );
+    expect(tasks.get(named)).toMatchObject({
+      taskKey: `${projectKey}-1`,
+      deliveries: 2,
+      comments: 1,
+      retrying: 0,
+      created: { statusName: null },
+      deleted: false,
+      moreChanges: 0,
+    });
+    // Told as the activity log tells them: what each field went from and to since the batch began.
+    expect(tasks.get(named)!.changes).toEqual([
+      { field: 'title', previous: 'New task', requested: 'Write the docs', valued: true },
+      { field: 'priority', previous: 3, requested: 1, valued: true },
+    ]);
+    expect(tasks.get(named)!.changeTypes).toEqual(expect.arrayContaining(['created', 'comments']));
+    // A purged task keeps the key its notice names.
+    expect(tasks.get(retried)).toMatchObject({
+      created: null,
+      deleted: true,
+      changes: [],
+      taskKey: `${projectKey}-9`,
+      deliveries: 1,
+      comments: 0,
+      retrying: 1,
+      changeTypes: ['deleted'],
+    });
+    expect(listed!.subjects.find((subject) => subject.kind === 'structure')).toEqual({
+      kind: 'structure',
+      projectId,
+      projectKey,
+      projectName: projectKey,
+      deliveries: 1,
+    });
+    expect(tasks.has(undone)).toBe(false);
+    expect(tasks.has(blank)).toBe(false);
+    expect(text).not.toContain('example.com');
+    expect(text).not.toContain('user:pass');
+
+    // Once it ends and the worker sends them, nothing is left waiting but the held ones.
+    await toggle(false);
+    await sql`UPDATE webhook_deliveries SET status = 'delivered'
+      WHERE webhook_id = ${hook} AND status = 'pending' AND attempts = 0`;
+    await sql`DELETE FROM webhook_deliveries WHERE webhook_id = ${hook} AND attempts > 0`;
+    const after = (await queued()).body;
+    expect(after).toEqual({
+      workspaceId: owner.workspaceId,
+      quiet: false,
+      deliveries: 0,
+      webhooks: [],
+    });
+  });
+
+  it('names the statuses, tags and tasks a change names, and never a description', async () => {
+    await webhook();
+    await toggle(true);
+    const subject = await task('Subject');
+    const blocker = await task('Blocker');
+    const [doing] = await sql`SELECT id FROM statuses WHERE project_id = ${projectId}`;
+    const done = uuidv7();
+    await sql`INSERT INTO statuses (id, workspace_id, project_id, name, category, position, is_default)
+      VALUES (${done}, ${owner.workspaceId}, ${projectId}, 'Done', 'done', 'a1', false)`;
+    const tag = uuidv7();
+    await sql`INSERT INTO tags (id, workspace_id, project_id, name)
+      VALUES (${tag}, ${owner.workspaceId}, ${projectId}, 'Docs')`;
+    await change(subject, [
+      { field: 'statusId', previous: doing!.id, requested: done },
+      { field: 'secondaryTags', tagId: tag, previous: null, requested: tag },
+      { field: 'relations', relation: 'blocked_by', previous: null, requested: blocker },
+      { field: 'description', previous: 'Old secret words', requested: 'New secret words' },
+      { field: 'priority', previous: 3, requested: 2 },
+    ]);
+    // Put back: nothing left to say about it.
+    await change(subject, [{ field: 'priority', previous: 2, requested: 3 }]);
+
+    const { body, text } = await queued();
+    const [told] = body.webhooks[0]!.subjects;
+    expect(told).toMatchObject({ kind: 'task', taskId: subject, created: null, deleted: false });
+    expect(told!.kind === 'task' && told!.changes).toEqual([
+      {
+        field: 'statusId',
+        previous: doing!.id,
+        requested: done,
+        previousName: 'Doing',
+        requestedName: 'Done',
+        valued: true,
+      },
+      {
+        field: 'secondaryTags',
+        tagId: tag,
+        previous: null,
+        requested: tag,
+        previousName: null,
+        requestedName: 'Docs',
+        valued: true,
+      },
+      {
+        field: 'relations',
+        relation: 'blocked_by',
+        previous: null,
+        requested: blocker,
+        previousName: null,
+        requestedName: `${projectKey}-2`,
+        valued: true,
+      },
+      { field: 'description', previous: null, requested: null, valued: false },
+    ]);
+    expect(text).not.toContain('secret words');
+  });
+
+  it('tells a task by its folds alone while an earlier delivery of it retries', async () => {
+    const hook = await webhook();
+    await toggle(true);
+    const moved = await task('Moved twice');
+    const [doing] = await sql`SELECT id FROM statuses WHERE project_id = ${projectId}`;
+    const done = uuidv7();
+    await sql`INSERT INTO statuses (id, workspace_id, project_id, name, category, position, is_default)
+      VALUES (${done}, ${owner.workspaceId}, ${projectId}, 'Done', 'done', 'a1', false)`;
+    // A move already sent once, failing, to Done: its own schedule says when it goes again.
+    await queuedDelivery(
+      hook,
+      'task.updated',
+      {
+        entityType: 'task',
+        kind: 'updated',
+        taskId: moved,
+        taskKey: `${projectKey}-1`,
+        changedFields: ['statusId'],
+        statusTo: { id: done, name: 'Done', category: 'done' },
+      },
+      { attempts: 1, changeTypes: ['moved'] },
+    );
+    await change(moved, [{ field: 'statusId', previous: doing!.id, requested: done }]);
+
+    const { body } = await queued();
+    const [listed] = body.webhooks;
+    expect(listed).toMatchObject({ deliveries: 2, retrying: 1 });
+    const [told] = listed!.subjects;
+    expect(told).toMatchObject({ kind: 'task', taskId: moved, deliveries: 2, retrying: 1 });
+    // What ending quiet mode sends is the fold's move, from where it began.
+    expect(told!.kind === 'task' && told!.changes).toEqual([
+      {
+        field: 'statusId',
+        previous: doing!.id,
+        requested: done,
+        previousName: 'Doing',
+        requestedName: 'Done',
+        valued: true,
+      },
+    ]);
+  });
+
+  it("lists a filtered webhook's deliveries as it will send them", async () => {
+    const hook = await webhook({ name: 'Moves' });
+    await sql`UPDATE webhooks SET change_types = ARRAY['moved'] WHERE id = ${hook}`;
+    await toggle(true);
+    const edited = await task('Edited only');
+    await change(edited, [{ field: 'priority', previous: 3, requested: 1 }]);
+    const moved = await task('Moved and edited');
+    await change(moved, [{ field: 'priority', previous: 3, requested: 2 }]);
+    await change(moved, [{ field: 'statusId', previous: uuidv7(), requested: uuidv7() }]);
+
+    const { body } = await queued();
+    expect(body.deliveries).toBe(1);
+    expect(body.webhooks[0]!.subjects).toEqual([
+      expect.objectContaining({ kind: 'task', taskId: moved, changeTypes: ['moved'] }),
+    ]);
+  });
+
+  it('lists the most recently changed subjects and counts the rest', async () => {
+    const hook = await webhook();
+    await toggle(true);
+    const ids: string[] = [];
+    for (let index = 0; index < MAX_QUEUED_SUBJECTS + 2; index++) {
+      const id = await task(`Task ${index}`);
+      ids.push(id);
+      await change(id, [{ field: 'priority', previous: 3, requested: 2 }]);
+      // Apart by more than the millisecond a change is timed to.
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    const { body } = await queued();
+    const [listed] = body.webhooks;
+    expect(listed!.id).toBe(hook);
+    expect(listed!.deliveries).toBe(ids.length);
+    expect(listed!.moreSubjects).toBe(2);
+    expect(listed!.subjects.map((subject) => subject.kind === 'task' && subject.taskId)).toEqual(
+      [...ids].reverse().slice(0, MAX_QUEUED_SUBJECTS),
+    );
+  });
+
+  it('keeps the preview private to members of the workspace', async () => {
+    await webhook();
+    const response = await app.request(
+      `http://localhost:3000/api/webhooks/quiet-mode/queued?workspaceId=${owner.workspaceId}`,
+      { headers: headers(stranger) },
+    );
+    expect(response.status).toBe(404);
   });
 });
