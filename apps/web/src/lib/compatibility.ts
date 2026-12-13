@@ -80,6 +80,7 @@ const multiAgentTokens = serverCapability('multi-agent-tokens');
 const linkPreviews = serverCapability('link-previews');
 const reminders = serverCapability('reminders');
 const commentReads = serverCapability('comment-reads');
+const notifications = serverCapability('notifications');
 
 // A capability saved by one tab also updates the other tabs' live values.
 window.addEventListener('storage', ({ key }) => {
@@ -94,6 +95,7 @@ window.addEventListener('storage', ({ key }) => {
   linkPreviews.readStorage(key);
   reminders.readStorage(key);
   commentReads.readStorage(key);
+  notifications.readStorage(key);
 });
 
 export const useTaskSizeSupport = taskSize.useSupport;
@@ -143,6 +145,14 @@ export const useCommentReadsSupport = commentReads.useSupport;
 export const ensureCommentReadsSupport = commentReads.ensureSupport;
 export const waitForCommentReads = commentReads.waitForSupport;
 export const commentReadsSupported = commentReads.isSupported;
+/**
+ * Activity notifications (ADR 0023): an older server has neither the shape nor the routes, so
+ * the settings stay hidden and queued reads wait for one that does.
+ */
+export const useNotificationsSupport = notifications.useSupport;
+export const ensureNotificationsSupport = notifications.ensureSupport;
+export const waitForNotifications = notifications.waitForSupport;
+export const notificationsSupported = notifications.isSupported;
 
 let checkedUntil = 0;
 let checking: Promise<void> | null = null;
@@ -169,6 +179,7 @@ export function checkCompatibility(force = false): Promise<void> {
       linkPreviews.remember(server, false);
       reminders.remember(server, false);
       commentReads.remember(server, false);
+      notifications.remember(server, false);
       githubLinksServer.set(null);
       githubReleasesServer.set(null);
       updateSyncStatus({ incompatibility: 'server-too-old' });
@@ -188,6 +199,7 @@ export function checkCompatibility(force = false): Promise<void> {
       linkPreviews.remember(server, range.data.linkPreviews);
       reminders.remember(server, range.data.reminders);
       commentReads.remember(server, range.data.commentReads);
+      notifications.remember(server, range.data.notifications);
       githubLinksServer.set(range.data.githubTaskLinks ? server : null);
       githubReleasesServer.set(range.data.githubReleases ? server : null);
       updateSyncStatus({

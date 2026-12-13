@@ -13,7 +13,7 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
-import { useRemindersSupport } from '@/lib/compatibility';
+import { useNotificationsSupport, useRemindersSupport } from '@/lib/compatibility';
 import { SETTINGS_TABS, useAdminAccess } from '@/lib/settings';
 import { UPDATE_READY_DESCRIPTION, useUpdateReady } from '@/lib/updateReady';
 
@@ -38,6 +38,7 @@ function SettingsMenuContent() {
   const admin = useAdminAccess();
   const updateReady = useUpdateReady();
   const reminders = useRemindersSupport();
+  const activity = useNotificationsSupport();
   return (
     <>
       {shell.board && <BoardToggles />}
@@ -46,7 +47,7 @@ function SettingsMenuContent() {
         {SETTINGS_TABS.filter(
           (tab) =>
             (tab.section === 'User' || admin) &&
-            (tab.path !== '/settings/notifications' || reminders),
+            (tab.path !== '/settings/notifications' || reminders || activity),
         ).map(({ path, label, icon: Icon }) => (
           <ContextMenuItem
             key={path}

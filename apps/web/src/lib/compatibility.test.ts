@@ -9,6 +9,8 @@ const fetcher = vi.fn();
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
 const compatible = { min: API_PROTOCOL_VERSION, max: API_PROTOCOL_VERSION };
 const newer = { min: API_PROTOCOL_VERSION + 1, max: API_PROTOCOL_VERSION + 1 };
+const WORKSPACE = '0199a0a0-0000-7000-8000-000000000101';
+const READ_AT = '2026-12-01T10:00:00.000Z';
 beforeEach(() => {
   vi.resetModules();
   fetcher.mockReset();
@@ -58,6 +60,72 @@ describe('client compatibility transport', () => {
     expect(commentReadsSupported()).toBe(false);
     fetcher
       .mockResolvedValueOnce(json({ ...compatible, commentReads: true }))
+      .mockResolvedValueOnce(json([]));
+    await checkCompatibility(true);
+    await expect(pending.then((response) => response.status)).resolves.toBe(200);
+    expect(fetcher.mock.lastCall?.[0]).toBe(url);
+  });
+
+  it('holds notification reads and settings back from a server without them', async () => {
+    fetcher.mockResolvedValueOnce(json(compatible));
+    const { api } = await import('./api');
+    const { notificationsSupported } = await import('./compatibility');
+    await expect(
+      api.markNotificationsRead({ workspaceId: WORKSPACE, before: READ_AT }),
+    ).rejects.toThrow('Waiting for a server update');
+    await expect(api.notificationSettings()).rejects.toThrow('Waiting for a server update');
+    await expect(api.updateNotificationSettings({ newTasks: true })).rejects.toThrow(
+      'Waiting for a server update',
+    );
+    await expect(api.muteProjectNotifications(WORKSPACE, true)).rejects.toThrow(
+      'Waiting for a server update',
+    );
+    expect(notificationsSupported()).toBe(false);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps notification reads queued when a downgraded server loses the route', async () => {
+    fetcher
+      .mockResolvedValueOnce(json({ ...compatible, notifications: true }))
+      .mockResolvedValueOnce(json({ error: 'Not found' }, 404))
+      .mockResolvedValueOnce(json(compatible));
+    const { api } = await import('./api');
+    const { notificationsSupported } = await import('./compatibility');
+    const body = [{ taskId: WORKSPACE, readAt: READ_AT }];
+    await expect(api.markNotificationsRead(body)).rejects.toThrow('Waiting for a server update');
+    expect(notificationsSupported()).toBe(false);
+    expect(fetcher.mock.calls.map(([input]) => input)).toEqual([
+      'https://throw.example/api/compatibility',
+      'https://throw.example/api/notifications/read',
+      'https://throw.example/api/compatibility',
+    ]);
+  });
+
+  it('drops a catch-up for a workspace the user has left', async () => {
+    fetcher
+      .mockResolvedValueOnce(json({ ...compatible, notifications: true }))
+      .mockResolvedValueOnce(json({ error: 'Workspace not found' }, 404))
+      .mockResolvedValueOnce(json({ ...compatible, notifications: true }));
+    const { api, ApiError } = await import('./api');
+    await expect(
+      api.markNotificationsRead({ workspaceId: WORKSPACE, before: READ_AT }),
+    ).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it('keeps the notifications shape alive when a downgraded server loses it', async () => {
+    const url = 'https://throw.example/api/shapes/notifications';
+    fetcher
+      .mockResolvedValueOnce(json({ ...compatible, notifications: true }))
+      .mockResolvedValueOnce(json({ error: 'Shape not found' }, 404))
+      .mockResolvedValueOnce(json(compatible));
+    const { notificationsShapeFetch } = await import('./shapeFetch');
+    (await import('./startupPhases')).startupPhases.releaseRemoteSync();
+    const { checkCompatibility, notificationsSupported } = await import('./compatibility');
+    const pending = notificationsShapeFetch(url);
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(3));
+    expect(notificationsSupported()).toBe(false);
+    fetcher
+      .mockResolvedValueOnce(json({ ...compatible, notifications: true }))
       .mockResolvedValueOnce(json([]));
     await checkCompatibility(true);
     await expect(pending.then((response) => response.status)).resolves.toBe(200);

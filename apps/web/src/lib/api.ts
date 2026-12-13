@@ -15,6 +15,7 @@ import type {
   CreateWorkspace,
   GithubStatusRules,
   MarkCommentReads,
+  MarkNotificationsRead,
   OauthApproval,
   PushSubscriptionInput,
   RefreshLinkPreview,
@@ -32,6 +33,7 @@ import type {
   UpdateGithubConnection,
   UpdateGithubRepositoryConnection,
   UpdateMcpToken,
+  UpdateNotificationSettings,
   UpdateOauthGrant,
   UpdateProject,
   UpdateStatus,
@@ -60,6 +62,7 @@ import {
   mcpTokenSchema,
   mcpTokensResponseSchema,
   mentionablesResponseSchema,
+  notificationSettingsResponseSchema,
   oauthCallbackSchema,
   oauthConsentSchema,
   oauthGrantsSchema,
@@ -85,6 +88,7 @@ import {
   ensureGithubReleasesSupport,
   ensureInstructionsSupport,
   ensureLinkPreviewsSupport,
+  ensureNotificationsSupport,
   ensureRemindersSupport,
   ensureStatusColorSupport,
   ensureTaskSizeSupport,
@@ -141,6 +145,11 @@ const asAccount = (token: string | undefined) =>
 /** Reminder and push routes exist only on a server that says it keeps reminders (ADR 0021). */
 async function reminderRequest<T>(path: string, init: RequestInit): Promise<T> {
   await ensureRemindersSupport();
+  return request<T>(path, init);
+}
+
+async function notificationRequest<T>(path: string, init: RequestInit): Promise<T> {
+  await ensureNotificationsSupport();
   return request<T>(path, init);
 }
 
@@ -559,6 +568,39 @@ export const api = {
       throw error;
     }
   },
+  /**
+   * Marks tasks' notifications read through times, or catches up a workspace or project
+   * through a cutoff (ADR 0023). Replays only ever move a read forward.
+   */
+  async markNotificationsRead(body: MarkNotificationsRead) {
+    await ensureNotificationsSupport();
+    try {
+      return await request<TxidResponse>('/notifications/read', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+    } catch (error) {
+      // A workspace the user left is a 404, and so is a server downgraded since bootstrap.
+      if (error instanceof ApiError && error.status === 404) await ensureNotificationsSupport(true);
+      throw error;
+    }
+  },
+  notificationSettings: () =>
+    notificationRequest<unknown>('/notifications/settings', {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(20_000),
+    }).then(notificationSettingsResponseSchema.parse),
+  updateNotificationSettings: (body: UpdateNotificationSettings) =>
+    notificationRequest<unknown>('/notifications/settings', {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    }).then(notificationSettingsResponseSchema.parse),
+  muteProjectNotifications: (projectId: string, muted: boolean) =>
+    notificationRequest<unknown>(`/notifications/muted-projects/${projectId}`, {
+      method: muted ? 'PUT' : 'DELETE',
+      signal: AbortSignal.timeout(20_000),
+    }).then(notificationSettingsResponseSchema.parse),
   /** A reminder is saved whole, so replaying an insert or an update is the same request. */
   saveReminder: (taskId: string, body: SaveReminder) =>
     writeWithCapability<TxidResponse>(`/reminders/${taskId}`, 'PUT', body, ensureRemindersSupport),

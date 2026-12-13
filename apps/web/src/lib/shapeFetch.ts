@@ -3,12 +3,14 @@ import {
   checkCompatibility,
   commentReadsSupported,
   compatibleShapeFetch,
+  notificationsSupported,
   waitForCommentReactions,
   waitForCommentReads,
   waitForCustomProjectIcons,
   waitForGithubLinks,
   waitForGithubReleases,
   waitForLinkPreviews,
+  waitForNotifications,
   waitForReminders,
 } from './compatibility';
 import { startupPhases } from './startupPhases';
@@ -96,14 +98,29 @@ export const remindersShapeFetch: typeof fetch = async (input, init) => {
 };
 
 /** The user's own comment read state (THR-240), held back until the server says it keeps it. */
-export const commentReadsShapeFetch: typeof fetch = async (input, init) => {
+export const commentReadsShapeFetch: typeof fetch = (input, init) =>
+  heldUntilSupported(input, init, waitForCommentReads, commentReadsSupported);
+
+/** The user's activity notifications (ADR 0023), held back until the server keeps them. */
+export const notificationsShapeFetch: typeof fetch = (input, init) =>
+  heldUntilSupported(input, init, waitForNotifications, notificationsSupported);
+
+/**
+ * A shape behind a capability. A cached capability can outlive a downgrade, so a 404 checks
+ * again and, while the server no longer has it, keeps Electric waiting through the gap.
+ */
+async function heldUntilSupported(
+  input: Parameters<typeof fetch>[0],
+  init: RequestInit | undefined,
+  wait: (signal?: AbortSignal | null) => Promise<void>,
+  supported: () => boolean,
+) {
   for (;;) {
-    await waitForCommentReads(signalOf(input, init));
+    await wait(signalOf(input, init));
     const response = await shapeFetch(input, init);
     if (response.status !== 404) return response;
-    // A cached capability can outlive a downgrade. Keep Electric alive through the gap.
     await checkCompatibility(true);
-    if (commentReadsSupported()) return response;
+    if (supported()) return response;
     await response.body?.cancel();
   }
-};
+}

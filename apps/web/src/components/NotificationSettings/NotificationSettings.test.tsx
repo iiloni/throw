@@ -22,6 +22,13 @@ vi.mock('@/lib/push', () => ({
   disablePush: push.disablePush,
   sendTestPush: push.sendTestPush,
 }));
+const server = vi.hoisted(() => ({ notifications: false }));
+vi.mock('@/lib/compatibility', () => ({
+  useNotificationsSupport: () => server.notifications,
+}));
+vi.mock('./ActivitySettings', () => ({
+  ActivitySettings: () => <section aria-label="Activity settings" />,
+}));
 const reminders = vi.hoisted(() => ({ setTimes: vi.fn() }));
 vi.mock('@/lib/reminderFormat', () => ({ formatTimeOfDay: (time: string) => time }));
 vi.mock('@/lib/reminderSettings', async () => {
@@ -53,6 +60,7 @@ beforeEach(() => {
   toast.mockReset();
   toast.error.mockReset();
   reminders.setTimes.mockReset();
+  server.notifications = false;
 });
 
 describe('NotificationSettings', () => {
@@ -77,6 +85,17 @@ describe('NotificationSettings', () => {
     await waitFor(() => expect(toggle).not.toBeChecked());
     expect(push.disablePush).toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: 'Send' })).toBeNull();
+  });
+
+  it('shows activity settings only where the server keeps notifications', () => {
+    const { unmount } = render(<NotificationSettings />);
+    expect(screen.queryByRole('region', { name: 'Activity settings' })).toBeNull();
+    expect(screen.getByRole('switch', { name: 'Reminder notifications' })).toBeInTheDocument();
+    unmount();
+    server.notifications = true;
+    render(<NotificationSettings />);
+    expect(screen.getByRole('region', { name: 'Activity settings' })).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'Reminder notifications' })).toBeInTheDocument();
   });
 
   it('reads what the device allows when the page opens', () => {

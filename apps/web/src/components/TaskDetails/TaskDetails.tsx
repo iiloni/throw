@@ -70,6 +70,7 @@ import { taskReleases } from '@/lib/githubReleases';
 import { haptics } from '@/lib/haptics';
 import { useTaskLinkPreviews } from '@/lib/linkPreviews';
 import { springs } from '@/lib/motion';
+import { useAutoClearNotification } from '@/lib/notificationsState';
 import { useShownReleaseBindings } from '@/lib/releaseBindings';
 import { removeReminder, snoozeReminder } from '@/lib/reminders';
 import { useShortcut } from '@/lib/shortcuts';
@@ -131,6 +132,8 @@ export function TaskDetails({
   /** On a phone, whether the board's drawer shows a page of the task's over its foot. */
   drawerPage?: boolean;
 }) {
+  // Opening a task, from either board and in a pane or a phone's screen, reads its activity.
+  useAutoClearNotification(task.id);
   const shareScroll = useContext(TaskScrollContext);
   const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null);
   const attachScroll = useCallback(

@@ -2,6 +2,7 @@ import type { Project, Status, Task } from '@throw/shared';
 import { describe, expect, it } from 'vitest';
 import {
   changeIdFor,
+  notificationReadsRequest,
   projectCreateRequest,
   projectUpdateRequest,
   statusUpdateRequest,
@@ -193,5 +194,36 @@ it('sends client-set tag fields without the device workspace column', () => {
     parentId: null,
     color: 'teal',
     icon: null,
+  });
+});
+
+describe('notification reads', () => {
+  const readAt = '2026-12-01T10:00:00.123Z';
+  it('send each task through the time it was marked read', () => {
+    expect(
+      notificationReadsRequest(
+        [
+          { taskId: id(1), readAt },
+          { taskId: id(2), readAt: '2026-12-01T11:00:00.000Z' },
+        ],
+        undefined,
+      ),
+    ).toEqual([
+      { taskId: id(1), readAt },
+      { taskId: id(2), readAt: '2026-12-01T11:00:00.000Z' },
+    ]);
+  });
+
+  it('send a catch-up as its cutoff, whatever tasks the device marked', () => {
+    const catchUp = { workspaceId: id(9), projectId: id(8), before: readAt };
+    expect(notificationReadsRequest([{ taskId: id(1), readAt }], catchUp)).toEqual(catchUp);
+    expect(
+      notificationReadsRequest([{ taskId: id(1), readAt }], { workspaceId: id(9), before: readAt }),
+    ).toEqual({ workspaceId: id(9), before: readAt });
+  });
+
+  it('refuse a row that was never marked read or a broken catch-up', () => {
+    expect(() => notificationReadsRequest([{ taskId: id(1), readAt: null }], undefined)).toThrow();
+    expect(() => notificationReadsRequest([], { workspaceId: 'nope', before: readAt })).toThrow();
   });
 });
