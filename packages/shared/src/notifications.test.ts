@@ -55,6 +55,12 @@ describe('activityPushText', () => {
     expect(activityPushText('comment', { kind: 'github' }, { ...summary, title: '' }).title).toBe(
       'THR-42',
     );
+    const long = { kind: 'user', id: 'u', name: 'N'.repeat(10_000) } as const;
+    expect(activityPushText('comment', long, summary).body).toBe(`${'N'.repeat(79)}… commented`);
+    const status = { id: crypto.randomUUID(), name: 'S'.repeat(500), category: 'done' } as const;
+    expect(activityPushText('status', { kind: 'github' }, { ...summary, status }).body).toBe(
+      `GitHub moved it to ${'S'.repeat(79)}…`,
+    );
   });
 });
 

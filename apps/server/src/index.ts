@@ -57,6 +57,8 @@ const reminderSchedule = startReminderSchedule();
 const notificationPruner = startNotificationPruner();
 // Sends the activity pushes each write queues as it commits (ADR 0023).
 const activityPush = startActivityPush();
+// Listening before the first request, so no write commits a push with nobody to send it.
+await activityPush.ready;
 const webhookWorker = startWebhookWorker({ paused: isBusy });
 // Picks up previews a previous run left pending, then each one a write adds.
 const linkPreviewWorker = startLinkPreviewWorker({ paused: isBusy });

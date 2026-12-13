@@ -98,23 +98,29 @@ export const activityPushTag = (userId: string, taskId: string | null) =>
   `throw-activity:${userId}:${taskId ?? 'more'}`;
 
 const TITLE_LIMIT = 200;
+const NAME_LIMIT = 80;
 
-/** What an activity push says: the task, then who did what to it. */
+const clip = (text: string, limit: number) =>
+  text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
+
+/**
+ * What an activity push says: the task, then who did what to it. Every part is capped, so a
+ * push stays well inside what a push service and Postgres's `NOTIFY` carry.
+ */
 export function activityPushText(
   kind: NotificationKind,
   actor: NotificationActor,
   summary: NotificationSummary,
 ) {
-  const name = actor.kind === 'github' ? 'GitHub' : actor.name.trim() || 'Someone';
-  const task =
-    summary.title.length > TITLE_LIMIT
-      ? `${summary.title.slice(0, TITLE_LIMIT - 1)}…`
-      : summary.title;
+  const name =
+    actor.kind === 'github' ? 'GitHub' : clip(actor.name.trim(), NAME_LIMIT) || 'Someone';
+  const task = clip(summary.title, TITLE_LIMIT);
+  const status = summary.status ? clip(summary.status.name, NAME_LIMIT) : null;
   const body = {
     mention: `${name} mentioned you`,
     reply: `${name} replied to you`,
     comment: `${name} commented`,
-    status: summary.status ? `${name} moved it to ${summary.status.name}` : `${name} moved it`,
+    status: status ? `${name} moved it to ${status}` : `${name} moved it`,
     created: `${name} created it`,
   }[kind];
   return { title: task ? `${summary.taskKey} · ${task}` : summary.taskKey, body };

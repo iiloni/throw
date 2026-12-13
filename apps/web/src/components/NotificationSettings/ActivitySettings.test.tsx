@@ -182,10 +182,21 @@ describe('ActivitySettings', () => {
     expect(screen.getByText(/all the activity chosen above/)).toBeInTheDocument();
   });
 
-  it('says when this browser would not ring for the chosen activity yet', () => {
+  it('says when this browser would not ring for the chosen activity yet, and why', () => {
     fake.settings = { ...fake.settings, pushMode: 'all' };
-    render(<ActivitySettings browserPush="off" />);
-    expect(screen.getByText(/Notifications are off in this browser/)).toBeInTheDocument();
+    const { rerender } = render(<ActivitySettings browserPush="off" />);
+    expect(screen.getByText(/turn them on above to get it here/)).toBeInTheDocument();
+    rerender(<ActivitySettings browserPush="blocked" />);
+    expect(screen.getByText(/blocked in this browser, so it rings only in others/)).toBeVisible();
+    expect(screen.queryByText(/turn them on above/)).toBeNull();
+    rerender(<ActivitySettings browserPush="needs-install" />);
+    expect(screen.getByText(/added to its Home Screen/)).toBeInTheDocument();
+  });
+
+  it('says Mentions rings for nothing while mentions and replies are turned off', () => {
+    fake.settings = { ...fake.settings, pushMode: 'mentions', mentionsAndReplies: false };
+    render(<ActivitySettings browserPush="on" />);
+    expect(screen.getByText(/turned off above, so nothing rings yet/)).toBeInTheDocument();
   });
 
   it('says so when the push choice cannot be saved', async () => {

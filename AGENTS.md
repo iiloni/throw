@@ -130,7 +130,8 @@ Activity Web Push (THR-268) follows the account's `pushMode` (`pushesActivity` i
 `@throw/shared`): `notifyTask` queues each push as a `NOTIFY` that only a commit delivers
 (`queueActivityPushes` in `notifications/push.ts`), and `startActivityPush` gathers bursts and sends
 them through `notifyUser`, outside any transaction. `sw.ts` shows them under a per-reader, per-task
-tag, and a tap opens the task in that account at the comment (`lib/commentFocus.ts`).
+tag, and a tap opens the task in that account at the comment (`lib/commentFocus.ts`). A burst over
+`BURST_LIMIT` tasks folds the rest into one push with no task, whose tap only opens the app.
 
 Personal time reminders (ADR 0021) sync as `reminders` behind the `reminders` capability.
 The key is user and task. A workspace-membership FK removes a departing member’s reminders.

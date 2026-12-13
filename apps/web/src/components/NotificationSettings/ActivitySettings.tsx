@@ -47,15 +47,23 @@ const PUSH_MODE_HINTS: Record<PushMode, string> = {
   all: 'Rings for all the activity chosen above.',
 };
 
-/** What the push choice means here, given this browser's notifications (`usePushState`). */
-function pushDescription(mode: PushMode, browser: PushState) {
-  const here =
-    mode === 'off'
-      ? ''
-      : browser === 'on'
-        ? ' It rings in every browser with notifications on, this one included.'
-        : ' Notifications are off in this browser: turn them on above to get it here.';
-  return `${PUSH_MODE_HINTS[mode]}${here}`;
+/** Where the chosen activity rings, given this browser's notifications (`usePushState`). */
+const BROWSER_HINTS: Partial<Record<PushState, string>> = {
+  on: 'It rings in every browser with notifications on, this one included.',
+  off: 'Notifications are off in this browser: turn them on above to get it here.',
+  blocked: 'Notifications are blocked in this browser, so it rings only in others.',
+  'needs-install': 'This device rings only once Throw is added to its Home Screen.',
+};
+
+/** What the push choice means here, given the activity chosen and this browser's notifications. */
+function pushDescription(settings: NotificationSettings, browser: PushState) {
+  const mode = settings.pushMode;
+  if (mode === 'off') return PUSH_MODE_HINTS.off;
+  // Pushes follow the kinds of activity above: Mentions rings for nothing without them.
+  if (mode === 'mentions' && !settings.mentionsAndReplies)
+    return 'Rings for mentions and replies, which are turned off above, so nothing rings yet.';
+  const here = BROWSER_HINTS[browser];
+  return here ? `${PUSH_MODE_HINTS[mode]} ${here}` : PUSH_MODE_HINTS[mode];
 }
 
 function saved(change: Promise<unknown>) {
@@ -157,7 +165,7 @@ export function ActivitySettings({ browserPush = null }: { browserPush?: PushSta
       {browserPush !== null && browserPush !== 'unsupported' && (
         <SettingsSection
           title="Push notifications"
-          description={pushDescription(settings.pushMode, browserPush)}
+          description={pushDescription(settings, browserPush)}
         >
           <SegmentedChoice
             legend="Push notifications for activity"

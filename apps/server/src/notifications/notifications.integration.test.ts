@@ -501,8 +501,12 @@ describe.skipIf(!base)('activity notifications against Postgres', () => {
       },
     });
     await pusher.ready;
-    // Every write below has committed when it returns; the push follows within the gather.
-    const pushed = async () => {
+    // Every write below has committed when it returns; its pushes follow within the gather.
+    // Waits for the pushes expected, then a while longer for any that should not come.
+    const pushed = async (expected = 0) => {
+      await vi.waitFor(() => expect(sent.length).toBeGreaterThanOrEqual(expected), {
+        timeout: 5000,
+      });
       await new Promise((resolve) => setTimeout(resolve, 200));
       return sent.splice(0);
     };
@@ -526,7 +530,7 @@ describe.skipIf(!base)('activity notifications against Postgres', () => {
       expect(await pushed()).toEqual([]);
       const question = await comment(id, owner);
       const answer = await comment(id, member, plain, question.id);
-      expect(await pushed()).toEqual([
+      expect(await pushed(1)).toEqual([
         {
           userId: owner.id,
           message: {
@@ -550,7 +554,7 @@ describe.skipIf(!base)('activity notifications against Postgres', () => {
         changeId: randomUUID(),
         changes: { statusId: { before: done, after: backlog } },
       });
-      expect(await pushed()).toEqual([
+      expect(await pushed(1)).toEqual([
         {
           userId: owner.id,
           message: expect.objectContaining({
@@ -571,6 +575,16 @@ describe.skipIf(!base)('activity notifications against Postgres', () => {
         200,
       );
 
+      // A name past Postgres's NOTIFY limit is cut short, and never fails the write.
+      await sql`UPDATE "user" SET name = ${'M'.repeat(10_000)} WHERE id = ${member.id}`;
+      try {
+        await comment(id, member, mention());
+        const [long] = await pushed(1);
+        expect(long?.message.body).toMatch(/^M{79}… mentioned you$/);
+      } finally {
+        await sql`UPDATE "user" SET name = 'Member' WHERE id = ${member.id}`;
+      }
+
       const status = { id: done, name: 'Done', category: 'done' as const };
       await expect(
         db.transaction(async (tx) => {
@@ -582,7 +596,7 @@ describe.skipIf(!base)('activity notifications against Postgres', () => {
       await db.transaction((tx) =>
         notifyTask(tx, { kind: 'github' }, id, { kind: 'status', status }),
       );
-      expect(await pushed()).toEqual([
+      expect(await pushed(1)).toEqual([
         {
           userId: owner.id,
           message: expect.objectContaining({ body: 'GitHub moved it to Done' }),
@@ -591,6 +605,22 @@ describe.skipIf(!base)('activity notifications against Postgres', () => {
     } finally {
       await pusher.stop();
     }
+
+    // Stopping sends what committed writes already handed over, rather than dropping it.
+    const held: string[] = [];
+    const stopping = startActivityPush({
+      gatherMs: 60_000,
+      send: async (_userId, message) => {
+        held.push(message.body);
+      },
+    });
+    await stopping.ready;
+    await settings({ pushMode: 'all' });
+    await comment(id);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(held).toEqual([]);
+    await stopping.stop();
+    expect(held).toEqual(['Member commented']);
   });
 
   it('prunes only rows read over 30 days ago, preserving never-read and reawakened rows', async () => {

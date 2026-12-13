@@ -6,8 +6,10 @@ import {
 } from '@throw/shared';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { withLiveDatabase } from '../backups/service';
 import { sql as client, type Transaction } from '../db/client';
 import { notifyUser } from '../push';
+import { MAX_PUSH_PAYLOAD } from '../push/webPush';
 
 /**
  * Activity pushes (ADR 0023) leave a write's transaction as `NOTIFY` payloads, which Postgres
@@ -19,11 +21,16 @@ export const ACTIVITY_PUSH_CHANNEL = 'throw_activity_push';
 const queuedSchema = z.object({ userId: z.string(), message: activityPushSchema });
 export type QueuedPush = z.infer<typeof queuedSchema>;
 
-/** Queues pushes to send once the transaction commits. */
+/**
+ * Queues pushes to send once the transaction commits. One a push service could not take is
+ * left out rather than sent to `NOTIFY`, whose 8000-byte limit would fail the write itself.
+ */
 export async function queueActivityPushes(tx: Transaction, pushes: readonly QueuedPush[]) {
-  if (!pushes.length) return;
-  // Postgres caps a payload at 8000 bytes; each is one reader's push, well short of it.
-  const payloads = pushes.map((push) => sql`${JSON.stringify(push)}`);
+  const payloads = pushes
+    .map((push) => JSON.stringify(push))
+    .filter((payload) => Buffer.byteLength(payload) <= MAX_PUSH_PAYLOAD)
+    .map((payload) => sql`${payload}`);
+  if (!payloads.length) return;
   await tx.execute(
     sql`SELECT pg_notify(${ACTIVITY_PUSH_CHANNEL}, payload)
       FROM unnest(ARRAY[${sql.join(payloads, sql`, `)}]::text[]) AS payload`,
@@ -107,7 +114,8 @@ export function startActivityPush({
     const batch = gatherPushes(waiting);
     waiting = [];
     for (const { userId, message } of batch) {
-      const sent = send(userId, message)
+      // A restore waits for these, and none starts while it replaces the database (ADR 0011).
+      const sent = withLiveDatabase(() => send(userId, message))
         .catch((error: unknown) => console.error('Could not deliver an activity push.', error))
         .finally(() => sending.delete(sent));
       sending.add(sent);
@@ -142,7 +150,8 @@ export function startActivityPush({
     async stop() {
       stopped = true;
       clearTimeout(timer);
-      waiting = [];
+      // What committed writes already handed over is still sent.
+      if (waiting.length) flush();
       await listening;
       await unlisten?.();
       await Promise.allSettled(sending);
