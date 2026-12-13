@@ -501,12 +501,31 @@ describe('project switcher', () => {
     }
   });
 
-  it('keeps New project in the All projects row, so the tiles are only projects', () => {
+  it('reads from where it stands to where it goes, the tiles only projects', () => {
+    quiet.mode = { quiet: false, since: null, saving: false, usable: true, toggle: vi.fn() };
     setup();
-    const all = button('All projects');
-    const add = button('New project');
-    expect(add.parentElement).toBe(all.parentElement);
-    expect(button('Kitchen').closest('nav')?.lastElementChild).toContainElement(button('Garden'));
+    const dialog = screen.getByRole('dialog', { name: 'Projects' });
+    // The account, the workspace and quiet mode share one group.
+    const context = dialog.querySelector('[data-switcher-context]')!;
+    expect(context).toContainElement(button('Account: Ada'));
+    expect(context).toContainElement(button('Workspace: Personal'));
+    expect(context).toContainElement(button('Quiet mode'));
+    // Activity and All projects are the workspace's places, a pair apart from its projects.
+    const places = screen.getByRole('navigation', { name: 'Workspace' });
+    expect([...places.querySelectorAll('button')].map((item) => item.ariaLabel)).toEqual([
+      'Activity',
+      'All projects',
+    ]);
+    expect(places.compareDocumentPosition(button('New project'))).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    const tiles = screen.getByRole('navigation', { name: 'Projects in this workspace' });
+    expect(tiles).not.toContainElement(button('New project'));
+    expect([...tiles.querySelectorAll('button')].map((item) => item.ariaLabel)).toEqual(
+      projects.map((item) => item.name),
+    );
+    // Counted over their tiles, beside the way to a new one.
+    expect(dialog).toHaveTextContent(`${projects.length} projects`);
   });
 
   it('opens the board’s settings in place on a board, where a toggle applies at once', () => {
@@ -543,7 +562,7 @@ describe('project switcher', () => {
     expect(screen.queryByRole('button', { name: 'Board settings' })).toBeNull();
   });
 
-  it('goes to Activity from beside Close, counting the workspace’s unread tasks', () => {
+  it('goes to Activity from its place beside All projects, counting the workspace’s unread tasks', () => {
     unread.byWorkspace = new Map([['w1', 3]]);
     const { goActivity, arrive, onClose } = setup();
     const activity = button('Activity');

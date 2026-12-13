@@ -26,7 +26,7 @@ export function AccountSwitcher({ expanded }: { expanded: boolean }) {
             // Centred where the rail's icons are.
             avatarClassName="mx-1"
             className={cn(
-              'flex h-12 w-full shrink-0 items-center gap-3 rounded-2xl px-2 text-left text-muted-foreground text-sm outline-none transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring',
+              'flex h-11 w-full shrink-0 items-center gap-3 rounded-2xl px-2 text-left text-muted-foreground text-sm outline-none transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring',
               open && 'bg-accent/60',
             )}
           >
