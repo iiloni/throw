@@ -171,6 +171,8 @@ test('webhooks are private to their owner, reveal the secret once and refuse uns
     id: project.id,
     name: 'Hooked',
     key: 'HOOK',
+    // For a status filter (THR-165), in board order.
+    statuses: expect.arrayContaining([expect.objectContaining({ name: 'Backlog' })]),
   });
   expect((await inventory(request, stranger)).webhooks).toEqual([]);
 

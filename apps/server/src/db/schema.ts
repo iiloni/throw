@@ -24,7 +24,9 @@ import type {
   TaskGithubLink,
   TaskRelationKind,
   WebhookAgentTrigger,
+  WebhookChangeType,
   WebhookPayload,
+  WebhookSource,
   WorkspaceRole,
 } from '@throw/shared';
 import { sql } from 'drizzle-orm';
@@ -796,6 +798,20 @@ export const webhooks = pgTable(
      * it follows the agent's pause and project scope, and never the agent's own writes.
      */
     agentTrigger: text().$type<WebhookAgentTrigger>().notNull().default('mentions'),
+    /**
+     * The kinds of change it follows (THR-165, `WEBHOOK_CHANGE_TYPES`); null follows all. Linked
+     * to an agent with `project_and_mentions`, these narrow the project's changes, never the
+     * agent's mentions and replies.
+     */
+    changeTypes: text().array().$type<WebhookChangeType[]>(),
+    /**
+     * Statuses of its project whose tasks it follows: a task change is sent while the task is in
+     * one before or after it. Not a foreign key: a deleted status leaves it, which narrows the
+     * webhook rather than widening it, and the list answers only statuses that still exist.
+     */
+    statusIds: uuid().array(),
+    /** Skips GitHub's own changes, such as its status rules' moves (ADR 0017). */
+    ignoreIntegrationWrites: boolean().notNull().default(false),
     lastDeliveryAt: timestamp({ withTimezone: true }),
     lastDeliveryStatus: text().$type<'ok' | 'error'>(),
     lastResponseStatus: smallint(),
@@ -820,6 +836,20 @@ export const webhooks = pgTable(
     check(
       'webhooks_agent_trigger_target',
       sql`${table.agentTrigger} = 'mentions' OR (${table.mentionAgentId} IS NOT NULL AND ${table.projectId} IS NOT NULL)`,
+    ),
+    // WEBHOOK_CHANGE_TYPES in @throw/shared.
+    check(
+      'webhooks_change_types_check',
+      sql`${table.changeTypes} IS NULL OR (cardinality(${table.changeTypes}) > 0 AND ${table.changeTypes} <@ ARRAY['created', 'moved', 'edited', 'github', 'deleted', 'comments', 'structure']::text[])`,
+    ),
+    check(
+      'webhooks_status_ids_project',
+      sql`${table.statusIds} IS NULL OR (${table.projectId} IS NOT NULL AND cardinality(${table.statusIds}) > 0)`,
+    ),
+    // An agent's mentions alone are never filtered.
+    check(
+      'webhooks_filters_target',
+      sql`${table.mentionAgentId} IS NULL OR ${table.agentTrigger} = 'project_and_mentions' OR (${table.changeTypes} IS NULL AND ${table.statusIds} IS NULL)`,
     ),
   ],
 );
@@ -877,6 +907,24 @@ export const webhookDeliveries = pgTable(
      * field values, such as titles, so it is cleared when the worker claims the delivery.
      */
     fold: jsonb().$type<WebhookFold>(),
+    /**
+     * What it announces, for a filter narrowed later (THR-165): the kinds of change folded into
+     * it, and the statuses its task was in where the change (or the window) began and ended.
+     * Null where unknown (deliveries from before) or, for statuses, not a task's.
+     */
+    changeTypes: text().array().$type<WebhookChangeType[]>(),
+    taskStatusIds: uuid().array(),
+    /**
+     * Who wrote what it announces (`user`, `token`, `github`), every source folded into it, so
+     * narrowing by source keeps a delivery while any of its writers still counts. Null for
+     * deliveries from before, which narrowing reads from the payload's actor.
+     */
+    sources: text().array().$type<WebhookSource[]>(),
+    /**
+     * For a comment notice, the agents it newly mentions or (a new reply) answers, which the
+     * payload's full `mentions` cannot tell apart from mentions an edit kept.
+     */
+    addressedAgentIds: uuid().array(),
   },
   (table) => [
     index().on(table.nextAttemptAt).where(sql`${table.status} = 'pending'`),

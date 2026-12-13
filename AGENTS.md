@@ -166,6 +166,19 @@ the inventory's `paused` and `projectIds`), and each card in Settings → Agents
 linked webhooks (`components/Webhooks/AgentWebhooks.tsx`, sharing `WebhookSurfaces`). MCP's `list_changes({ mentionedOnly: true })` reads only comments with
 `mentionsYou` and new replies others wrote to the agent's comments (`repliesToYou`, also on
 `get_task`), filtered in SQL so cursors still pass everything else.
+Webhooks filter by kind of change, status and source (THR-165, ADR 0015's Filters):
+`webhooks.change_types` (`WEBHOOK_CHANGE_TYPES`; a task update is each kind its activity items
+are, `github` for a link's item), `status_ids` (the project's, followed while the task is in one
+before or after the change) and `ignore_integration_writes` (GitHub's own writes). `followsChange`
+applies them to the project's changes only, never to a linked agent's mentions and replies, and an
+agent's mentions alone take none. A filtered webhook is told only of the kinds it follows and folds
+only those (`viewOf` in `webhooks/filters.ts`); with a status filter its fold keeps the task's
+status at the window's ends (`fold.status`) and holds a net change touching no chosen status. A
+filtered webhook of new tasks takes later changes and the purge whole into a waiting creation
+(`completingCreation`), and a write rereads its webhooks under the quiet-window lock. Each
+delivery stores its `change_types`, `task_status_ids`, `sources` and `addressed_agent_ids`, so
+`dropUnfollowed` drops what narrowed filters no longer follow. Settings shows the controls behind the list's `filters`
+(`components/Webhooks/WebhookFilters.tsx`, with each project's `statuses`).
 Quiet mode pauses a user's webhooks in a workspace until it is turned off (`webhook_quiet_modes`,
 `webhooks/quietMode.ts`, `/api/webhooks/quiet-mode`): changes fold as in a window, the worker
 claims none of their deliveries, and turning it off sends what has a net change at once and

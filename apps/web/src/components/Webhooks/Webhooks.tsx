@@ -27,6 +27,15 @@ import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { api } from '@/lib/api';
 import { WebhookSettingsContext, webhookErrorMessage } from '@/lib/webhookSettings';
+import {
+  changedFilters,
+  type FilterValue,
+  filterIssue,
+  filterSummary,
+  filtersOf,
+  noFilters,
+  WebhookFilters,
+} from './WebhookFilters';
 
 type Workspaces = WebhooksResponse['workspaces'];
 type WebhookAgent = Workspaces[number]['agents'][number];
@@ -132,9 +141,10 @@ export function scopeOf(webhook: Webhook, workspaces: Workspaces, { withWorkspac
       ? ` · Every change, and when ${who} is mentioned or replied to anywhere`
       : ` · When ${who} is mentioned or replied to`;
   const issue = reachIssue(agent, webhook.projectId, workspace.projects);
+  const filters = filterSummary(webhook, project?.statuses ?? []);
   return {
     workspace,
-    label: `${withWorkspace ? `${workspace.name} · ` : ''}${webhook.projectId ? (project?.name ?? 'Project in the trash') : 'All projects'}${mentions}${issue ? ` · ${issue.short}` : ''}`,
+    label: `${withWorkspace ? `${workspace.name} · ` : ''}${webhook.projectId ? (project?.name ?? 'Project in the trash') : 'All projects'}${mentions}${filters ? ` · ${filters}` : ''}${issue ? ` · ${issue.short}` : ''}`,
   };
 }
 
@@ -177,6 +187,7 @@ export function WebhookSurfaces({
           quietWindow={inventory.quietWindow}
           mentionTargets={inventory.mentionTargets}
           agentTriggers={inventory.agentTriggers}
+          filters={inventory.filters}
           preset={surface.preset}
           onCreate={settings.added}
           onClose={close}
@@ -189,6 +200,7 @@ export function WebhookSurfaces({
           quietWindow={inventory.quietWindow}
           mentionTargets={inventory.mentionTargets}
           agentTriggers={inventory.agentTriggers}
+          filters={inventory.filters}
           onChange={settings.replaced}
           onRotated={(webhook, secret) => {
             settings.replaced(webhook);
@@ -652,6 +664,7 @@ function CreateWebhook({
   quietWindow,
   mentionTargets,
   agentTriggers,
+  filters: filtersSupported,
   preset,
   onCreate,
   onClose,
@@ -660,6 +673,8 @@ function CreateWebhook({
   quietWindow: boolean;
   mentionTargets: boolean;
   agentTriggers: boolean;
+  /** The server takes filters (THR-165). */
+  filters: boolean;
   /** Starts linked to an agent, in its workspace, which then stays fixed. */
   preset?: WebhookPreset;
   onCreate: (webhook: Webhook) => void;
@@ -676,6 +691,7 @@ function CreateWebhook({
   const [agentTrigger, setAgentTrigger] = useState<WebhookAgentTrigger>('project_and_mentions');
   const [ignoreTokenWrites, setIgnoreTokenWrites] = useState(true);
   const [quietWindowSeconds, setQuietWindowSeconds] = useState(0);
+  const [filters, setFilters] = useState<FilterValue>(noFilters);
   const [secret, setSecret] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -688,13 +704,21 @@ function CreateWebhook({
   const project = projects.find(({ id }) => id === projectId);
   const trigger = mentionAgentId && agentName && project ? agentTrigger : 'mentions';
   const issue = agentTriggers ? reachIssue(agent, projectId, projects) : null;
+  // An agent's mentions alone are never filtered.
+  const filtering = filtersSupported && !(mentionAgentId && trigger === 'mentions');
+  const incomplete = filtering && filterIssue(filters) !== null;
   const close = () => {
     if (!busy) onClose();
+  };
+  const chooseProject = (next: string | null) => {
+    setProjectId(next);
+    // Statuses are the project's own.
+    setFilters((current) => ({ ...current, statusIds: null }));
   };
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || secret || issue?.blocks) return;
+    if (busy || secret || issue?.blocks || incomplete) return;
     const body = createWebhookSchema.safeParse({
       name,
       url,
@@ -705,6 +729,7 @@ function CreateWebhook({
       ...(quietWindow ? { quietWindowSeconds } : {}),
       ...(mentionTargets && mentionAgentId ? { mentionAgentId } : {}),
       ...(agentTriggers && mentionTargets && mentionAgentId ? { agentTrigger: trigger } : {}),
+      ...(filtering ? filters : {}),
     });
     if (!body.success) {
       setError(
@@ -778,7 +803,7 @@ function CreateWebhook({
                   value={workspaceId}
                   onChange={(event) => {
                     setWorkspaceId(event.target.value);
-                    setProjectId(null);
+                    chooseProject(null);
                     setMentionAgentId(null);
                   }}
                   className={selectClass}
@@ -814,7 +839,7 @@ function CreateWebhook({
                 id={id}
                 projects={projects}
                 value={projectId}
-                onChange={setProjectId}
+                onChange={chooseProject}
                 disabled={busy}
               />
             )}
@@ -830,6 +855,16 @@ function CreateWebhook({
             />
           )}
           <ReachNotice issue={issue} />
+          {filtering && (
+            <WebhookFilters
+              value={filters}
+              onChange={setFilters}
+              project={project?.name ?? null}
+              statuses={project?.statuses ?? []}
+              agent={mentionAgentId ? (agentName ?? null) : null}
+              disabled={busy}
+            />
+          )}
           <IgnoreTokenWrites
             checked={ignoreTokenWrites}
             onChange={setIgnoreTokenWrites}
@@ -853,7 +888,7 @@ function CreateWebhook({
             </Button>
             <Button
               type="submit"
-              disabled={busy || !name.trim() || !url.trim() || issue?.blocks === true}
+              disabled={busy || !name.trim() || !url.trim() || issue?.blocks === true || incomplete}
             >
               {busy ? 'Creating…' : 'Create webhook'}
             </Button>
@@ -870,6 +905,7 @@ function EditWebhook({
   quietWindow,
   mentionTargets,
   agentTriggers,
+  filters: filtersSupported,
   onChange,
   onRotated,
   onDelete,
@@ -880,6 +916,7 @@ function EditWebhook({
   quietWindow: boolean;
   mentionTargets: boolean;
   agentTriggers: boolean;
+  filters: boolean;
   onChange: (webhook: Webhook) => void;
   onRotated: (webhook: Webhook, secret: string) => void;
   onDelete: () => void;
@@ -892,6 +929,7 @@ function EditWebhook({
   const [agentTrigger, setAgentTrigger] = useState(webhook.agentTrigger);
   const [ignoreTokenWrites, setIgnoreTokenWrites] = useState(webhook.ignoreTokenWrites);
   const [quietWindowSeconds, setQuietWindowSeconds] = useState(webhook.quietWindowSeconds);
+  const [filters, setFilters] = useState(() => filtersOf(webhook));
   const [busy, setBusy] = useState<'save' | 'test' | 'secret' | null>(null);
   const [confirmRotate, setConfirmRotate] = useState(false);
   const [error, setError] = useState('');
@@ -902,8 +940,24 @@ function EditWebhook({
   const project = projects.find(({ id }) => id === projectId);
   // Without both an agent and a project there is nothing to combine; the server agrees.
   const trigger = mentionAgentId && projectId ? agentTrigger : 'mentions';
+  // An agent's mentions alone are never filtered, and the server clears what they had.
+  const filtering = filtersSupported && !(mentionAgentId && trigger === 'mentions');
+  const effective: FilterValue = filtering
+    ? { ...filters, statusIds: projectId ? filters.statusIds : null }
+    : { ...noFilters, ignoreIntegrationWrites: filters.ignoreIntegrationWrites };
+  const filterChanges = filtersSupported ? changedFilters(effective, webhook) : {};
+  const incomplete =
+    filtering && Object.keys(filterChanges).length > 0 && filterIssue(effective) !== null;
   const close = () => {
     if (!busy) onClose();
+  };
+  const chooseProject = (next: string | null) => {
+    setProjectId(next);
+    // Statuses are the project's own: the webhook's come back with its project.
+    setFilters((current) => ({
+      ...current,
+      statusIds: next === webhook.projectId ? webhook.statusIds : null,
+    }));
   };
 
   const changes: UpdateWebhook = {
@@ -914,6 +968,7 @@ function EditWebhook({
     ...(agentTriggers && trigger !== webhook.agentTrigger ? { agentTrigger: trigger } : {}),
     ...(ignoreTokenWrites !== webhook.ignoreTokenWrites ? { ignoreTokenWrites } : {}),
     ...(quietWindowSeconds !== webhook.quietWindowSeconds ? { quietWindowSeconds } : {}),
+    ...filterChanges,
   };
   const dirty = Object.keys(changes).length > 0;
   const issue = agentTriggers ? reachIssue(agent, projectId, projects) : null;
@@ -922,7 +977,7 @@ function EditWebhook({
     changes.projectId !== undefined ||
     changes.mentionAgentId !== undefined ||
     changes.agentTrigger !== undefined;
-  const refused = issue?.blocks === true && retargeted;
+  const refused = (issue?.blocks === true && retargeted) || incomplete;
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -1026,7 +1081,7 @@ function EditWebhook({
               id={id}
               projects={projects}
               value={projectId}
-              onChange={setProjectId}
+              onChange={chooseProject}
               disabled={busy !== null}
             />
           )}
@@ -1042,6 +1097,16 @@ function EditWebhook({
           />
         )}
         <ReachNotice issue={issue} />
+        {filtering && (
+          <WebhookFilters
+            value={filters}
+            onChange={setFilters}
+            project={projectId ? (project?.name ?? 'its project') : null}
+            statuses={project?.statuses ?? []}
+            agent={mentionAgentId ? (agent?.name ?? 'the agent') : null}
+            disabled={busy !== null}
+          />
+        )}
         <IgnoreTokenWrites
           checked={ignoreTokenWrites}
           onChange={setIgnoreTokenWrites}

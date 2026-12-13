@@ -443,6 +443,9 @@ const hook: Webhook = {
   quietWindowSeconds: 0,
   mentionAgentId: reviewer.id,
   agentTrigger: 'project_and_mentions',
+  changeTypes: null,
+  statusIds: null,
+  ignoreIntegrationWrites: false,
   createdAt: '2026-12-01T12:00:00.000Z',
   lastDeliveryAt: null,
   lastDeliveryStatus: null,
@@ -461,11 +464,12 @@ const inventory = (extra: Partial<WebhooksResponse> = {}): WebhooksResponse => (
   quietWindow: true,
   mentionTargets: true,
   agentTriggers: true,
+  filters: true,
   workspaces: [
     {
       id: workspace.id,
       name: workspace.name,
-      projects: projects.map(({ id, name, key }) => ({ id, name, key: key ?? '' })),
+      projects: projects.map(({ id, name, key }) => ({ id, name, key: key ?? '', statuses: [] })),
       agents: [
         { id: reviewer.id, name: 'Reviewer', paused: false, projectIds: [docs.id] },
         { id: spare.id, name: 'Spare', paused: false, projectIds: null },

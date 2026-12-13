@@ -7,6 +7,7 @@ const inventory: WebhooksResponse = {
   quietWindow: true,
   mentionTargets: true,
   agentTriggers: true,
+  filters: true,
   workspaces: [],
 };
 const webhooks = vi.hoisted(() => vi.fn());
@@ -30,6 +31,9 @@ const webhook: Webhook = {
   quietWindowSeconds: 0,
   mentionAgentId: null,
   agentTrigger: 'mentions',
+  changeTypes: null,
+  statusIds: null,
+  ignoreIntegrationWrites: false,
   createdAt: '2026-12-04T10:00:00.000Z',
   lastDeliveryAt: null,
   lastDeliveryStatus: null,

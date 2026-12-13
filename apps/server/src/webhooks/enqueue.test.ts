@@ -178,6 +178,97 @@ describe('followsChange for an agent-linked webhook of its project and mentions 
   });
 });
 
+describe('followsChange with filters (THR-165)', () => {
+  const next = '019a0000-0000-7000-8000-000000000101';
+  const implementation = '019a0000-0000-7000-8000-000000000102';
+  const review = '019a0000-0000-7000-8000-000000000103';
+  const orchestrator = '019a0000-0000-7000-8000-0000000000a2';
+  const hook = {
+    projectId,
+    ignoreTokenWrites: false,
+    projectTrashed: false,
+    changeTypes: ['moved', 'created', 'comments'] as ('moved' | 'created' | 'comments')[],
+    statusIds: [next],
+  };
+  const moved = (from: string, to: string) => ({
+    projectId,
+    entityType: 'task' as const,
+    kind: 'updated',
+    types: ['moved' as const],
+    statuses: { from, to },
+  });
+  const github = { integration: 'github' as const };
+
+  it('follows the kinds of change it lists', () => {
+    expect(followsChange(hook, moved(implementation, next), user)).toBe(true);
+    expect(followsChange(hook, { ...moved(next, next), types: ['edited'] }, user)).toBe(false);
+    // A change of several kinds is followed for any of them.
+    expect(followsChange(hook, { ...moved(next, next), types: ['github', 'moved'] }, user)).toBe(
+      true,
+    );
+    expect(followsChange({ ...hook, changeTypes: null }, moved(next, next), user)).toBe(true);
+  });
+
+  it('follows a task while it is in a chosen status before or after the change', () => {
+    expect(followsChange(hook, moved(implementation, next), user)).toBe(true);
+    expect(followsChange(hook, moved(next, implementation), user)).toBe(true);
+    expect(followsChange(hook, moved(implementation, review), user)).toBe(false);
+    const comment = {
+      projectId,
+      entityType: 'comment' as const,
+      kind: 'created',
+      types: ['comments' as const],
+    };
+    expect(followsChange(hook, { ...comment, statuses: { from: next, to: next } }, user)).toBe(
+      true,
+    );
+    expect(followsChange(hook, { ...comment, statuses: { from: review, to: review } }, user)).toBe(
+      false,
+    );
+    // Structure has no status to filter.
+    const structure = { projectId, entityType: 'status' as const, kind: 'updated' };
+    expect(
+      followsChange({ ...hook, changeTypes: null }, { ...structure, types: ['structure'] }, user),
+    ).toBe(true);
+  });
+
+  it('skips GitHub’s own writes when told to, not a person’s link', () => {
+    const rule = moved(implementation, next);
+    expect(followsChange(hook, rule, github)).toBe(true);
+    expect(followsChange({ ...hook, ignoreIntegrationWrites: true }, rule, github)).toBe(false);
+    expect(followsChange({ ...hook, ignoreIntegrationWrites: true }, rule, user)).toBe(true);
+  });
+
+  it('narrows an agent’s project changes, never its mentions', () => {
+    const linked = {
+      ...hook,
+      changeTypes: ['moved'] as 'moved'[],
+      mentionAgentId: orchestrator,
+      agentTrigger: 'project_and_mentions' as const,
+      agentReaches: true,
+    };
+    const mention = {
+      projectId,
+      entityType: 'comment' as const,
+      kind: 'created',
+      types: ['comments' as const],
+      statuses: { from: review, to: review },
+      mentionedAgentIds: [orchestrator],
+    };
+    expect(followsChange(linked, mention, user)).toBe(true);
+    expect(followsChange(linked, { ...mention, mentionedAgentIds: [] }, user)).toBe(false);
+    expect(
+      followsChange(
+        linked,
+        { ...mention, mentionedAgentIds: [], repliedAgentId: orchestrator },
+        user,
+      ),
+    ).toBe(true);
+    expect(followsChange(linked, moved(review, implementation), user)).toBe(false);
+    expect(followsChange(linked, moved(review, next), user)).toBe(true);
+  });
+});
+
 describe('buildPayload', () => {
   const deliveryId = '019a0000-0000-7000-8000-000000000001';
   const occurredAt = new Date('2026-11-22T10:00:00.000Z');

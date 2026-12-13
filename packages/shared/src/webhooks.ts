@@ -70,6 +70,62 @@ export const WEBHOOK_AGENT_TRIGGERS = ['mentions', 'project_and_mentions'] as co
 export const webhookAgentTriggerSchema = z.enum(WEBHOOK_AGENT_TRIGGERS);
 export type WebhookAgentTrigger = z.infer<typeof webhookAgentTriggerSchema>;
 
+/**
+ * The kinds of change a webhook can narrow itself to (THR-165). A task update counts as each
+ * kind it contains: `moved` (its status or position), `github` (a GitHub pull request or issue
+ * link added, removed or changing state), `edited` (anything else: fields, tags, task relations,
+ * its parent, the trash). `created` and `deleted` (a purge) are tasks' other events, `comments`
+ * every comment event and `structure` a project's, status's or tag's. Null follows them all.
+ */
+export const WEBHOOK_CHANGE_TYPES = [
+  'created',
+  'moved',
+  'edited',
+  'github',
+  'deleted',
+  'comments',
+  'structure',
+] as const;
+export const webhookChangeTypeSchema = z.enum(WEBHOOK_CHANGE_TYPES);
+export type WebhookChangeType = z.infer<typeof webhookChangeTypeSchema>;
+
+export const webhookChangeTypesSchema = z
+  .array(webhookChangeTypeSchema)
+  .min(1)
+  .max(WEBHOOK_CHANGE_TYPES.length)
+  .refine((types) => new Set(types).size === types.length, 'List each kind of change once');
+
+/** Who made a change, as a webhook's source filters tell them apart (THR-165). */
+export const WEBHOOK_SOURCES = ['user', 'token', 'github'] as const;
+export type WebhookSource = (typeof WEBHOOK_SOURCES)[number];
+
+/**
+ * The statuses of the webhook's project whose tasks it follows (THR-165): a task change is sent
+ * while the task is in one of them before or after it, so moving in, moving out and changes in
+ * between all count, and comments on such a task too. Structure changes are not filtered.
+ */
+export const MAX_WEBHOOK_STATUS_IDS = 100;
+export const webhookStatusIdsSchema = z
+  .array(z.uuid())
+  .min(1)
+  .max(MAX_WEBHOOK_STATUS_IDS)
+  .refine((ids) => new Set(ids).size === ids.length, 'List each status once');
+
+/** A webhook linked to an agent that wakes it only when it is mentioned or replied to. */
+export const mentionsOnly = (target: {
+  mentionAgentId?: string | null;
+  agentTrigger?: WebhookAgentTrigger;
+}) => Boolean(target.mentionAgentId) && target.agentTrigger !== 'project_and_mentions';
+
+const filtersNeed = {
+  message: 'Filters apply to every change in a project, not to an agent’s mentions alone',
+  path: ['changeTypes'],
+};
+const statusesNeed = {
+  message: 'Choose a project to filter by status',
+  path: ['statusIds'],
+};
+
 const triggerNeeds = {
   message: 'Every change in a project and an agent’s mentions needs both an agent and a project',
   path: ['agentTrigger'],
@@ -101,13 +157,24 @@ export const createWebhookSchema = z
      * lists `agentTriggers`, as older servers refuse the field.
      */
     agentTrigger: webhookAgentTriggerSchema.optional(),
+    /**
+     * The kinds of change it follows (THR-165); left out or null follows every kind. Sent, like
+     * `statusIds` and `ignoreIntegrationWrites`, only to a server that lists `filters`.
+     */
+    changeTypes: webhookChangeTypesSchema.nullable().optional(),
+    /** The project's statuses whose tasks it follows; left out or null follows every status. */
+    statusIds: webhookStatusIdsSchema.nullable().optional(),
+    /** Skips changes GitHub makes through the project's connection (ADR 0017). */
+    ignoreIntegrationWrites: z.boolean().optional(),
   })
   .refine(
     (body) =>
       body.agentTrigger !== 'project_and_mentions' ||
       (Boolean(body.mentionAgentId) && body.projectId !== null),
     triggerNeeds,
-  );
+  )
+  .refine((body) => !body.statusIds || body.projectId !== null, statusesNeed)
+  .refine((body) => !mentionsOnly(body) || (!body.changeTypes && !body.statusIds), filtersNeed);
 
 export const updateWebhookSchema = z
   .strictObject({
@@ -123,6 +190,14 @@ export const updateWebhookSchema = z
      * change that leaves it without an agent or a project goes back to `mentions`.
      */
     agentTrigger: webhookAgentTriggerSchema,
+    /**
+     * Checked against the webhook's target after the change. Left out, a change that leaves it
+     * following an agent's mentions alone clears both filters, and one that changes or clears
+     * its project clears `statusIds`, which belonged to the old project.
+     */
+    changeTypes: webhookChangeTypesSchema.nullable(),
+    statusIds: webhookStatusIdsSchema.nullable(),
+    ignoreIntegrationWrites: z.boolean(),
   })
   .partial()
   .refine((body) => Object.keys(body).length > 0, 'Change at least one field');
@@ -143,6 +218,15 @@ export const webhookSchema = z.object({
   mentionAgentId: z.uuid().nullable().default(null),
   /** What the linked agent is woken for. Absent from servers before THR-252: `mentions`. */
   agentTrigger: webhookAgentTriggerSchema.default('mentions'),
+  /** The kinds of change it follows, or null for all. Absent from servers before THR-165. */
+  changeTypes: z.array(webhookChangeTypeSchema).nullable().default(null),
+  /**
+   * The statuses of its project whose tasks it follows, or null for all. Lists only statuses
+   * that still exist: one deleted since leaves the filter, and an empty list follows no task.
+   */
+  statusIds: z.array(z.uuid()).nullable().default(null),
+  /** Skips GitHub's own changes. Absent from servers before THR-165, which send them. */
+  ignoreIntegrationWrites: z.boolean().default(false),
   createdAt: timestampSchema,
   lastDeliveryAt: timestampSchema.nullable(),
   lastDeliveryStatus: webhookDeliveryStatusSchema.nullable(),
@@ -162,11 +246,26 @@ export const webhooksResponseSchema = z.object({
    * agent's pause and projects (THR-252). Older servers leave it out and refuse the field.
    */
   agentTriggers: z.boolean().default(false),
+  /**
+   * The server accepts `changeTypes`, `statusIds` and `ignoreIntegrationWrites` and lists each
+   * project's statuses (THR-165). Older servers leave it out and refuse the fields.
+   */
+  filters: z.boolean().default(false),
   workspaces: z.array(
     z.object({
       id: z.uuid(),
       name: z.string(),
-      projects: z.array(z.object({ id: z.uuid(), name: z.string(), key: z.string() })),
+      projects: z.array(
+        z.object({
+          id: z.uuid(),
+          name: z.string(),
+          key: z.string(),
+          /** In board order. Absent from servers before THR-165. */
+          statuses: z
+            .array(z.object({ id: z.uuid(), name: z.string(), category: statusCategorySchema }))
+            .default([]),
+        }),
+      ),
       /**
        * The user's own agents there, which a webhook can link to. A webhook follows only what
        * its agent may read: nothing while it is `paused`, and only its `projectIds` (null for
