@@ -231,6 +231,20 @@ export function changeLine(change: ActivityChange, context: HistoryContext): His
   }
 }
 
+/**
+ * A field said to have changed without values to show, as quiet mode's preview tells one
+ * (THR-253): a description, whose text it never reads, or a field named without values.
+ */
+export function changedLine(field: string): HistoryLine {
+  if (field === 'description') return { kind: 'description', label: 'Description edited' };
+  if (field === 'relations') return { kind: 'relation', label: 'Links changed' };
+  if (field === 'github') return { kind: 'pull', label: 'GitHub link updated' };
+  const known = fields[field];
+  return known
+    ? { kind: known.kind, label: `${known.label} changed` }
+    : { kind: 'field', label: 'Task field changed' };
+}
+
 /** One line per field of a write, its tags together. Nothing refused is ever folded away. */
 export function entryLines(entry: ActivityEntry, context: HistoryContext): HistoryLine[] {
   if (entry.kind === 'created') {

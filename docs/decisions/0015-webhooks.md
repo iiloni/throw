@@ -3,7 +3,8 @@
 Status: accepted (2026-11-22); quiet windows added 2026-11-23, made webhook-wide 2026-11-25,
 typing heartbeat added 2026-12-04, quiet mode added 2026-12-04, mention webhooks added
 2026-12-09, woken by replies 2026-12-11, linked to agents with project changes 2026-12-12 and
-filtered by kind, status and source 2026-12-13
+filtered by kind, status and source 2026-12-13, quiet mode's preview of what it holds
+2026-12-13
 
 ## Context
 
@@ -208,6 +209,24 @@ off: the rail's toggle on a desktop, a switch in the phone's project switcher.
   on, the rail's row is amber and says On, and the phone's title carries a mark, so it is not
   left on by mistake. `webhook.test` is still sent
   at once.
+- **What it holds** (THR-253). On a desktop, a mouse resting on the rail's toggle while quiet
+  mode is on, or the keyboard reaching it, shows a card of what turning it off will send, in
+  place of its hint: `GET /api/webhooks/quiet-mode/queued` (`webhooks/queued.ts`) lists the
+  user's turned-on webhooks with their `pending` deliveries, grouped in the query by task or
+  project setup. Each task is told by its key and its net changes, as its History tab tells
+  them: the fold's values where they still differ from where the window began, as activity
+  log items with their statuses', tags' and tasks' names, after any creation, plus its comment
+  count. `held` deliveries (nothing to say) and `webhook.test` are left out, as ending quiet
+  mode sends neither. Retries still send but keep their own schedule, so they are counted
+  apart from what goes at once, and a task's changes come from its unattempted folds alone
+  (a claimed delivery's payload holds only where a change ended). A webhook lists its five most recently
+  changed subjects and counts the rest. The values are the owner's own workspace data, read
+  while the delivery waits; a description is only said to be edited, and like a delivery it
+  never carries a comment's text or a receiver's address. The app reads it each time the card
+  opens online, keeps the last answer to show offline, and against an older server (404)
+  shows the hint's words alone. While quiet mode is off the toggle keeps its plain hint: a
+  window sends within minutes by itself, and the question the card answers, what ending the
+  pause will send, only arises while it is paused.
 
 ### Mention webhooks
 

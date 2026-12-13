@@ -72,7 +72,13 @@ function GithubMark() {
 }
 
 /** A write's mark on the rail: what it changed, or that it was not all applied. */
-function Node({ line, context }: { line: HistoryLine | undefined; context: HistoryContext }) {
+export function HistoryNode({
+  line,
+  context,
+}: {
+  line: HistoryLine | undefined;
+  context: HistoryContext;
+}) {
   const kind = line?.kind ?? 'field';
   const status = line?.statusId && kind === 'status' ? context.status(line.statusId) : undefined;
   const Icon = line?.refused ? CircleAlert : icons[kind];
@@ -133,7 +139,8 @@ function Value({
   );
 }
 
-function Line({ line }: { line: HistoryLine }) {
+/** A line of a history entry: its label and values. Also tells what quiet mode holds. */
+export function HistoryLineText({ line }: { line: HistoryLine }) {
   const { label, subject, from, to, items, note, refused } = line;
   return (
     <p>
@@ -206,7 +213,7 @@ export const HistoryRow = memo(function HistoryRow({
     <div className="flex gap-3 px-2 text-muted-foreground text-sm leading-6">
       <span className="flex shrink-0 flex-col items-center">
         <span className="py-0.5">
-          <Node line={leadLine(lines)} context={context} />
+          <HistoryNode line={leadLine(lines)} context={context} />
         </span>
         <span aria-hidden data-history-rail="" className="w-px flex-1 bg-foreground/15" />
       </span>
@@ -214,7 +221,7 @@ export const HistoryRow = memo(function HistoryRow({
         {lines.map((line, index) => (
           // Lines are the entry's own changes, in the order it holds them, which never changes.
           // biome-ignore lint/suspicious/noArrayIndexKey: see above
-          <Line key={index} line={line} />
+          <HistoryLineText key={index} line={line} />
         ))}
         {who && <p className="text-xs leading-5">{who}</p>}
         <AnimatePresence initial={false}>

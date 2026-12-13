@@ -1,14 +1,19 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
-import type { WebhookQuietMode } from '@throw/shared';
+import type { WebhookQueued, WebhookQuietMode } from '@throw/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const server = vi.hoisted(() => ({
   read: vi.fn<(workspaceId: string) => Promise<WebhookQuietMode>>(),
   set: vi.fn<(body: { workspaceId: string; quiet: boolean }) => Promise<WebhookQuietMode>>(),
+  queued: vi.fn<(workspaceId: string) => Promise<WebhookQueued>>(),
 }));
 vi.mock('./api', async (actual) => ({
   ...(await actual<typeof import('./api')>()),
-  api: { webhookQuietMode: server.read, setWebhookQuietMode: server.set },
+  api: {
+    webhookQuietMode: server.read,
+    setWebhookQuietMode: server.set,
+    webhookQueued: server.queued,
+  },
 }));
 const toast = vi.hoisted(() => ({ error: vi.fn() }));
 vi.mock('sonner', () => ({ toast }));
@@ -18,6 +23,7 @@ import { updateSyncStatus } from './syncStatus';
 import {
   refreshWebhookQuietMode,
   resetWebhookQuietMode,
+  useQuietModeQueue,
   useWebhookQuietMode,
 } from './webhookQuietMode';
 
@@ -33,6 +39,7 @@ beforeEach(() => {
   resetWebhookQuietMode();
   server.read.mockReset();
   server.set.mockReset();
+  server.queued.mockReset();
   toast.error.mockReset();
 });
 afterEach(() => updateSyncStatus({ offline: false, signedOut: false }));
@@ -159,5 +166,100 @@ describe('useWebhookQuietMode', () => {
     server.read.mockResolvedValue(mode(false, 0));
     await act(async () => refreshWebhookQuietMode());
     expect(result.current).toBeNull();
+  });
+});
+
+const queued = (deliveries: number): WebhookQueued => ({
+  workspaceId,
+  quiet: true,
+  deliveries,
+  webhooks: [],
+});
+
+describe('useQuietModeQueue', () => {
+  it('reads what is queued each time it opens online, and only then', async () => {
+    server.queued.mockResolvedValue(queued(2));
+    const { result, rerender } = renderHook(({ open }) => useQuietModeQueue(workspaceId, open), {
+      initialProps: { open: false },
+    });
+    expect(server.queued).not.toHaveBeenCalled();
+    expect(result.current).toMatchObject({ queued: null, loading: false, offline: false });
+    rerender({ open: true });
+    expect(result.current.loading).toBe(true);
+    await waitFor(() =>
+      expect(result.current).toMatchObject({ queued: queued(2), loading: false }),
+    );
+    rerender({ open: false });
+    server.queued.mockResolvedValue(queued(3));
+    rerender({ open: true });
+    // The last answer stays shown while the next is on its way.
+    expect(result.current).toMatchObject({ queued: queued(2), loading: true });
+    await waitFor(() => expect(result.current.queued).toEqual(queued(3)));
+    expect(server.queued).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps what it last saw offline, and reads again on reconnecting while open', async () => {
+    server.queued.mockResolvedValue(queued(1));
+    const { result } = renderHook(() => useQuietModeQueue(workspaceId, true));
+    await waitFor(() => expect(result.current.queued).toEqual(queued(1)));
+    act(() => updateSyncStatus({ offline: true }));
+    expect(result.current).toMatchObject({ queued: queued(1), offline: true });
+    server.queued.mockResolvedValue(queued(0));
+    act(() => updateSyncStatus({ offline: false }));
+    await waitFor(() => expect(result.current.queued).toEqual(queued(0)));
+    expect(server.queued).toHaveBeenCalledTimes(2);
+  });
+
+  it('never lets an older read replace a newer one', async () => {
+    let slow: (value: WebhookQueued) => void = () => {};
+    server.queued.mockReturnValueOnce(new Promise((resolve) => (slow = resolve)));
+    const { result, rerender } = renderHook(({ open }) => useQuietModeQueue(workspaceId, open), {
+      initialProps: { open: true },
+    });
+    rerender({ open: false });
+    server.queued.mockResolvedValue(queued(5));
+    rerender({ open: true });
+    await waitFor(() => expect(result.current.queued).toEqual(queued(5)));
+    await act(async () => slow(queued(1)));
+    expect(result.current.queued).toEqual(queued(5));
+  });
+
+  it('says when the server has no preview, and keeps the last answer when a read fails', async () => {
+    server.queued.mockRejectedValue(new ApiError(404, 'Not found'));
+    const first = renderHook(() => useQuietModeQueue(workspaceId, true));
+    await waitFor(() => expect(first.result.current.unsupported).toBe(true));
+    // A server upgraded since answers the next look, which drops the fallback.
+    server.queued.mockResolvedValueOnce(queued(1));
+    first.rerender();
+    first.unmount();
+    const again = renderHook(() => useQuietModeQueue(workspaceId, true));
+    await waitFor(() =>
+      expect(again.result.current).toMatchObject({ unsupported: false, queued: queued(1) }),
+    );
+    again.unmount();
+    resetWebhookQuietMode();
+
+    server.queued.mockResolvedValueOnce(queued(2));
+    const { result, rerender } = renderHook(({ open }) => useQuietModeQueue(workspaceId, open), {
+      initialProps: { open: true },
+    });
+    await waitFor(() => expect(result.current.queued).toEqual(queued(2)));
+    server.queued.mockRejectedValue(new TypeError('Failed to fetch'));
+    rerender({ open: false });
+    rerender({ open: true });
+    await waitFor(() => expect(result.current).toMatchObject({ failed: true, loading: false }));
+    expect(result.current.queued).toEqual(queued(2));
+  });
+
+  it('forgets the queue once quiet mode is toggled', async () => {
+    const { result } = await shown(mode(true));
+    server.queued.mockResolvedValue(queued(4));
+    const queue = renderHook(() => useQuietModeQueue(workspaceId, true));
+    await waitFor(() => expect(queue.result.current.queued).toEqual(queued(4)));
+    queue.unmount();
+    server.set.mockResolvedValue(mode(false));
+    await act(async () => result.current!.toggle());
+    const after = renderHook(() => useQuietModeQueue(workspaceId, false));
+    expect(after.result.current.queued).toBeNull();
   });
 });
