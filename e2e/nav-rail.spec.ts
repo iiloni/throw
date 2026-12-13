@@ -122,4 +122,42 @@ test.describe('navigation rail', () => {
       '/favicon-mark.svg',
     );
   });
+
+  test('folds the graph row away on leaving a board, so the projects glide up', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1400, height: 800 });
+    await fixture(page);
+    const rail = page.getByRole('complementary', { name: 'Navigation rail', exact: true });
+    await expect(rail.getByRole('button', { name: 'Dependency graph' })).toBeVisible();
+    await page.evaluate(() => {
+      const scope = window as unknown as { __tops: number[]; __stop: () => void };
+      scope.__tops = [];
+      let running = true;
+      scope.__stop = () => {
+        running = false;
+      };
+      const tick = () => {
+        if (!running) return;
+        const row = document.querySelector('[data-rail] [data-rail-project]');
+        if (row) scope.__tops.push(Math.round(row.getBoundingClientRect().top));
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+    await rail.getByRole('link', { name: 'Settings', exact: true }).click();
+    await expect(rail.locator('[data-rail-graph]')).toHaveCount(0);
+    await page.waitForTimeout(300);
+    const tops = await page.evaluate(() => {
+      const scope = window as unknown as { __tops: number[]; __stop: () => void };
+      scope.__stop();
+      return scope.__tops;
+    });
+    const first = tops[0]!;
+    const last = tops.at(-1)!;
+    // The row the graph took (44 px and its gap) closes up.
+    expect(first - last).toBeGreaterThan(40);
+    // Through frames between the two, never in one jump.
+    expect(tops.filter((top) => top < first - 2 && top > last + 2).length).toBeGreaterThan(2);
+  });
 });

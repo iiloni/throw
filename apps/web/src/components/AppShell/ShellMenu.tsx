@@ -217,8 +217,8 @@ function PhoneTitle({
         : Layers;
   // A reminder that webhooks are paused, so quiet mode is not left on by mistake.
   const quiet = useWebhookQuietMode(shell.workspace?.id)?.quiet ?? false;
-  // Unread activity in the workspace, marked at the chip's other corner from quiet mode's, and
-  // left off on Activity itself, which shows it.
+  // Unread activity in the workspace, marked on the chevron rather than beside quiet mode's mark
+  // on the icon, so each reads alone; left off on Activity itself, which shows it.
   const workspaceUnread = useWorkspaceUnread(shell.workspace?.id);
   const unread = shell.activity ? 0 : workspaceUnread;
   const description = [
@@ -261,13 +261,6 @@ function PhoneTitle({
           ) : (
             <Icon aria-hidden className="size-[1.125rem]" />
           )}
-          {unread > 0 && (
-            <span
-              aria-hidden
-              data-unread-dot=""
-              className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-brand ring-2 ring-background"
-            />
-          )}
           {quiet && (
             <span
               aria-hidden
@@ -282,16 +275,26 @@ function PhoneTitle({
         <span className="truncate font-display font-extrabold text-[1.5rem] leading-tight tracking-[-0.03em]">
           {title}
         </span>
-        <motion.span
-          aria-hidden
-          className={cn(
-            'flex size-6 shrink-0 items-center justify-center rounded-full transition-colors duration-200',
-            armed ? 'bg-foreground text-background' : 'bg-foreground/[0.07] text-muted-foreground',
+        {/* Unread activity waits in the switcher, so the chevron that opens it carries the dot. */}
+        <span aria-hidden className="relative flex shrink-0">
+          <motion.span
+            className={cn(
+              'flex size-6 items-center justify-center rounded-full transition-colors duration-200',
+              armed
+                ? 'bg-foreground text-background'
+                : 'bg-foreground/[0.07] text-muted-foreground',
+            )}
+            style={{ rotate: reduced ? 0 : turn }}
+          >
+            <ChevronDown className="size-3.5" strokeWidth={2.5} />
+          </motion.span>
+          {unread > 0 && (
+            <span
+              data-unread-dot=""
+              className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-brand ring-2 ring-background"
+            />
           )}
-          style={{ rotate: reduced ? 0 : turn }}
-        >
-          <ChevronDown className="size-3.5" strokeWidth={2.5} />
-        </motion.span>
+        </span>
       </button>
       {/* What letting go does, under the chip it came from. On the glass, as it overlaps the board. */}
       {pulling && (
