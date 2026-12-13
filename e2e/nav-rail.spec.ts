@@ -130,6 +130,31 @@ test.describe('navigation rail', () => {
     await fixture(page);
     const rail = page.getByRole('complementary', { name: 'Navigation rail', exact: true });
     await expect(rail.getByRole('button', { name: 'Dependency graph' })).toBeVisible();
+    // The graph row springs open once the board's data arrives, and is visible from its first
+    // frames: sample only once it rests at its full height, with the projects still below it.
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            new Promise<boolean>((resolve) => {
+              const graph = document.querySelector<HTMLElement>('[data-rail] [data-rail-graph]');
+              const row = document.querySelector('[data-rail] [data-rail-project]');
+              if (!graph || !row) return resolve(false);
+              const top = row.getBoundingClientRect().top;
+              requestAnimationFrame(() =>
+                requestAnimationFrame(() =>
+                  resolve(
+                    graph.getBoundingClientRect().height >= 44 &&
+                      getComputedStyle(graph).marginTop === '0px' &&
+                      getComputedStyle(graph).opacity === '1' &&
+                      row.getBoundingClientRect().top === top,
+                  ),
+                ),
+              );
+            }),
+        ),
+      )
+      .toBe(true);
     await page.evaluate(() => {
       const scope = window as unknown as { __tops: number[]; __stop: () => void };
       scope.__tops = [];
@@ -153,6 +178,7 @@ test.describe('navigation rail', () => {
       scope.__stop();
       return scope.__tops;
     });
+    expect(tops.length).toBeGreaterThan(2);
     const first = tops[0]!;
     const last = tops.at(-1)!;
     // The row the graph took (44 px and its gap) closes up.
