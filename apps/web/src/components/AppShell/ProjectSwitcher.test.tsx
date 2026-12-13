@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { WebhookQueued } from '@throw/shared';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -71,11 +72,36 @@ vi.mock('@/lib/updateReady', async (actual) => ({
 }));
 
 const quiet = vi.hoisted(() => ({
-  mode: null as null | { quiet: boolean; saving: boolean; usable: boolean; toggle: () => void },
+  mode: null as null | {
+    quiet: boolean;
+    since: string | null;
+    saving: boolean;
+    usable: boolean;
+    toggle: () => void;
+  },
+  queue: {
+    queued: null as WebhookQueued | null,
+    loading: false,
+    failed: false,
+    unsupported: false,
+    offline: false,
+  },
+  reads: [] as [string | undefined, boolean][],
 }));
 vi.mock('@/lib/webhookQuietMode', async (actual) => ({
   ...(await actual<typeof import('@/lib/webhookQuietMode')>()),
   useWebhookQuietMode: () => quiet.mode,
+  useQuietModeQueue: (workspaceId: string | undefined, open: boolean) => {
+    quiet.reads.push([workspaceId, open]);
+    return quiet.queue;
+  },
+}));
+// The queue's tiles name values from what the device has synced; none is needed here.
+vi.mock('@/lib/collections', () => ({
+  signedInUserId: () => 'ada',
+  useProjects: () => ({ projects: [], isLoading: false }),
+  useStatuses: () => ({ statuses: [], isLoading: false }),
+  useTasks: () => ({ tasks: [], isLoading: false }),
 }));
 
 // A phone with a touch screen, where the switcher lives.
@@ -122,51 +148,82 @@ function setup(
     router.pathname = pathname;
     view.rerender(switcher());
   };
-  return { ...actions, onClose, arrive };
+  return { ...actions, onClose, arrive, rerender: () => view.rerender(switcher()) };
 }
 
 const button = (name: string) => screen.getByRole('button', { name });
+
+const queuedTask: WebhookQueued = {
+  workspaceId: 'w1',
+  quiet: true,
+  deliveries: 1,
+  webhooks: [
+    {
+      id: 'h1',
+      name: 'Agent',
+      deliveries: 1,
+      retrying: 0,
+      moreSubjects: 0,
+      subjects: [
+        {
+          kind: 'task',
+          taskId: 't1',
+          taskKey: 'KIT-4',
+          deliveries: 1,
+          comments: 0,
+          retrying: 0,
+          changeTypes: ['created'],
+          created: { statusName: null },
+          deleted: false,
+          changes: [],
+          moreChanges: 0,
+        },
+      ],
+    },
+  ],
+};
 
 beforeEach(() => {
   surface.dismiss = undefined;
   router.pathname = '/w/w1/p/p1';
   updates.ready = false;
   quiet.mode = null;
+  quiet.queue = { queued: null, loading: false, failed: false, unsupported: false, offline: false };
+  quiet.reads = [];
   setSubtasksAsCards(false);
 });
 
 describe('project switcher', () => {
   it('offers quiet mode only while the workspace has a webhook to pause', () => {
     setup();
-    expect(screen.queryByRole('switch', { name: 'Quiet mode' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Quiet mode' })).toBeNull();
   });
 
-  it('toggles quiet mode, and shows while webhooks are paused', () => {
+  it('toggles quiet mode from its button, pressed while webhooks are paused', () => {
     const toggle = vi.fn();
-    quiet.mode = { quiet: false, saving: false, usable: true, toggle };
+    quiet.mode = { quiet: false, since: null, saving: false, usable: true, toggle };
     const { onClose } = setup();
-    const control = screen.getByRole('switch', { name: 'Quiet mode' });
-    expect(control).toHaveAttribute('aria-checked', 'false');
-    // The whole row is the switch, label included.
+    const control = button('Quiet mode');
+    expect(control).toHaveAttribute('aria-pressed', 'false');
+    // Nothing waits while it is off, so there is nothing to open.
+    expect(screen.queryByRole('button', { name: 'Queued webhooks' })).toBeNull();
     fireEvent.click(screen.getByText('Webhooks sending'));
     expect(toggle).toHaveBeenCalledOnce();
     // It stays open, so the change shows where it was made.
     expect(onClose).not.toHaveBeenCalled();
     cleanup();
-    quiet.mode = { quiet: true, saving: false, usable: true, toggle };
+    quiet.mode = { quiet: true, since: null, saving: false, usable: true, toggle };
     setup();
-    expect(screen.getByRole('switch', { name: 'Quiet mode' })).toHaveAttribute(
-      'aria-checked',
-      'true',
-    );
+    expect(button('Quiet mode')).toHaveAttribute('aria-pressed', 'true');
+    expect(button('Quiet mode')).toHaveAttribute('data-color', 'amber');
     expect(screen.getByText('Webhooks paused')).toBeInTheDocument();
   });
 
   it('keeps quiet mode in view offline, without letting it change', () => {
     const toggle = vi.fn();
-    quiet.mode = { quiet: true, saving: false, usable: false, toggle };
+    quiet.mode = { quiet: true, since: null, saving: false, usable: false, toggle };
     setup();
-    const control = screen.getByRole('switch', { name: 'Quiet mode' });
+    const control = button('Quiet mode');
     expect(control).toBeDisabled();
     expect(control).toHaveAttribute(
       'aria-description',
@@ -174,6 +231,55 @@ describe('project switcher', () => {
     );
     fireEvent.click(control);
     expect(toggle).not.toHaveBeenCalled();
+    // What waited when last seen can still be looked at.
+    expect(button('Queued webhooks')).toBeEnabled();
+  });
+
+  it('opens what quiet mode holds in its own view, and steps back from it', () => {
+    quiet.mode = { quiet: true, since: null, saving: false, usable: true, toggle: vi.fn() };
+    quiet.queue = { ...quiet.queue, queued: queuedTask };
+    const { onClose } = setup();
+    // Nothing is read until the view opens, and then each time it does.
+    expect(quiet.reads).toEqual([]);
+    fireEvent.click(button('Queued webhooks'));
+    expect(quiet.reads).toContainEqual(['w1', true]);
+    const page = screen.getByRole('dialog', { name: 'Queued webhooks' });
+    expect(page).toHaveTextContent('Quiet mode on');
+    expect(page).toHaveTextContent('These send when you turn it off.');
+    expect(screen.getByRole('region', { name: 'Agent' })).toBeInTheDocument();
+    expect(screen.getByRole('listitem', { name: 'KIT-4' })).toHaveTextContent('Created');
+
+    // Back steps to the projects before it closes the switcher.
+    act(() => {
+      expect(surface.dismiss?.()).toBe(true);
+    });
+    expect(screen.getByRole('dialog', { name: 'Projects' })).toBeInTheDocument();
+    fireEvent.click(button('Queued webhooks'));
+    fireEvent.click(button('Projects'));
+    expect(screen.getByRole('dialog', { name: 'Projects' })).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('leaves what quiet mode held once it ends', () => {
+    const toggle = vi.fn();
+    quiet.mode = { quiet: true, since: null, saving: false, usable: true, toggle };
+    quiet.queue = { ...quiet.queue, queued: queuedTask };
+    const { rerender } = setup();
+    fireEvent.click(button('Queued webhooks'));
+    expect(screen.getByRole('dialog', { name: 'Queued webhooks' })).toBeInTheDocument();
+    quiet.mode = { ...quiet.mode, quiet: false };
+    rerender();
+    expect(screen.getByRole('dialog', { name: 'Projects' })).toBeInTheDocument();
+  });
+
+  it('falls back to the hint on a server that cannot tell what waits', () => {
+    quiet.mode = { quiet: true, since: null, saving: false, usable: true, toggle: vi.fn() };
+    quiet.queue = { ...quiet.queue, unsupported: true };
+    setup();
+    fireEvent.click(button('Queued webhooks'));
+    expect(screen.getByRole('dialog', { name: 'Queued webhooks' })).toHaveTextContent(
+      'Quiet mode on: webhooks are paused. Turn it off to send what changed.',
+    );
   });
 
   it('marks Settings while an update is waiting', () => {
