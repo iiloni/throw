@@ -1,9 +1,31 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { WebhookQueued } from '@throw/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const server = vi.hoisted(() => ({
   queued: vi.fn<(workspaceId: string) => Promise<WebhookQueued>>(),
+}));
+const synced = vi.hoisted(() => ({
+  projectId: '019a0000-0000-7000-8000-0000000000c1',
+  backlog: '019a0000-0000-7000-8000-0000000000d1',
+  doing: '019a0000-0000-7000-8000-0000000000d2',
+}));
+vi.mock('@/lib/collections', () => ({
+  useProjects: () => ({
+    projects: [{ id: synced.projectId, priorityNames: ['Now', '', '', '', ''] }],
+    isLoading: false,
+  }),
+  useStatuses: () => ({
+    statuses: [
+      { id: synced.backlog, category: 'backlog', color: null },
+      { id: synced.doing, category: 'active', color: null },
+    ],
+    isLoading: false,
+  }),
+  useTasks: () => ({
+    tasks: [{ id: '019a0000-0000-7000-8000-0000000000a1', projectId: synced.projectId }],
+    isLoading: false,
+  }),
 }));
 vi.mock('@/lib/api', async (actual) => ({
   ...(await actual<typeof import('@/lib/api')>()),
@@ -37,19 +59,36 @@ const queued: WebhookQueued = {
           kind: 'task',
           taskId,
           taskKey: 'THR-12',
-          title: 'Write the docs',
           deliveries: 3,
           comments: 2,
-          changeTypes: ['created', 'moved', 'comments'],
+          changeTypes: ['created', 'moved', 'edited', 'comments'],
+          created: { statusName: 'Backlog' },
+          deleted: false,
+          changes: [
+            {
+              field: 'statusId',
+              previous: synced.backlog,
+              requested: synced.doing,
+              previousName: 'Backlog',
+              requestedName: 'Doing',
+              valued: true,
+            },
+            { field: 'priority', previous: 3, requested: 1, valued: true },
+            { field: 'description', previous: null, requested: null, valued: false },
+          ],
+          moreChanges: 1,
         },
         {
           kind: 'task',
           taskId: '019a0000-0000-7000-8000-0000000000a2',
           taskKey: 'THR-9',
-          title: null,
           deliveries: 1,
           comments: 0,
           changeTypes: ['deleted'],
+          created: null,
+          deleted: true,
+          changes: [],
+          moreChanges: 0,
         },
         {
           kind: 'structure',
@@ -102,16 +141,28 @@ describe('QuietModeCard', () => {
     expect(screen.getByRole('region', { name: 'Coding agent' })).toBeInTheDocument();
     const tiles = screen.getAllByRole('listitem');
     expect(tiles.map((tile) => tile.getAttribute('aria-label'))).toEqual([
-      'THR-12 Write the docs',
-      'THR-9 Deleted task',
+      'THR-12',
+      'THR-9',
       'THR Throw',
     ]);
-    const [written, deleted, setup] = tiles.map((tile) => within(tile));
-    expect(written!.getByText('New')).toBeInTheDocument();
-    expect(written!.getByText('Moved')).toBeInTheDocument();
-    expect(tiles[0]).toHaveTextContent('2 comments');
-    expect(deleted!.getByText('Deleted')).toBeInTheDocument();
-    expect(setup!.getByText('Setup')).toBeInTheDocument();
+    // Each tile reads as its History tab would once it is sent: the key, then a line a change.
+    const lines = (tile: HTMLElement) =>
+      [...tile.querySelectorAll('p')].map((line) => line.textContent?.replace(/\s+/g, ' ').trim());
+    expect(lines(tiles[0]!)).toEqual([
+      'THR-12',
+      'Created in Backlog',
+      'Status Backlog to Doing',
+      expect.stringMatching(/^Priority .+ to Now$/),
+      'Description edited',
+      '2 comments',
+      'and 1 more change',
+    ]);
+    expect(lines(tiles[1]!)).toEqual(['THR-9', 'Deleted']);
+    expect(lines(tiles[2]!)).toEqual(['THR', 'Throw setup changed']);
+    expect(tiles[0]!.querySelector('[data-history-node]')).toHaveAttribute(
+      'data-history-node',
+      'created',
+    );
     expect(screen.getByRole('region', { name: 'Coding agent' })).toHaveTextContent('4 waiting');
     expect(tooltip).toHaveTextContent('and 2 more · 1 retrying on schedule');
   });
@@ -141,7 +192,7 @@ describe('QuietModeCard', () => {
     );
     cleanup();
     const tooltip = card({ queued, offline: true }, { ...on, usable: false });
-    expect(tooltip).toHaveTextContent('Write the docs');
+    expect(tooltip).toHaveTextContent('THR-12');
     expect(tooltip).toHaveTextContent('Offline: this is what was waiting when last checked.');
   });
 
@@ -174,7 +225,7 @@ describe('QuietModeHoverCard', () => {
     fireEvent.pointerEnter(button, { pointerType: 'mouse', buttons: 0 });
     const tooltip = await screen.findByRole('tooltip');
     expect(server.queued).toHaveBeenCalledWith(workspaceId, expect.any(AbortSignal));
-    await waitFor(() => expect(tooltip).toHaveTextContent('Write the docs'));
+    await waitFor(() => expect(tooltip).toHaveTextContent('Created in Backlog'));
     expect(button.getAttribute('aria-describedby')).toContain(tooltip.id);
 
     fireEvent.pointerDown(button, { pointerType: 'mouse' });
@@ -215,7 +266,9 @@ describe('QuietModeHoverCard', () => {
     toggle();
     const button = screen.getByRole('button', { name: 'Quiet mode' });
     fireEvent.pointerEnter(button, { pointerType: 'mouse', buttons: 0 });
-    await waitFor(() => expect(screen.getByRole('tooltip')).toHaveTextContent('Write the docs'));
+    await waitFor(() =>
+      expect(screen.getByRole('tooltip')).toHaveTextContent('Created in Backlog'),
+    );
     fireEvent.pointerDown(button, { pointerType: 'mouse' });
     act(() => updateSyncStatus({ offline: true }));
     fireEvent.pointerEnter(button, { pointerType: 'mouse', buttons: 0 });

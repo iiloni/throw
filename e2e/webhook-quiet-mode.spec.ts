@@ -203,10 +203,12 @@ test('quiet mode holds webhooks, folds the batch and sends its net effect when t
       await again.hover();
       const preview = page.getByRole('tooltip').filter({ hasText: 'Quiet mode on' });
       await expect(preview).toContainText('2 deliveries send when you turn it off.');
-      await expect(preview.getByRole('region', { name: 'Agent' })).toBeVisible();
-      await expect(preview).toContainText('Pack');
-      await expect(preview).toContainText('Label boxes');
-      await expect(preview).not.toContainText('New task');
+      const tiles = preview.getByRole('region', { name: 'Agent' }).getByRole('listitem');
+      // Keyed, and told as their History tabs tell it; the blank task is not among them.
+      await expect(tiles).toHaveCount(2);
+      await expect(tiles.filter({ hasText: 'Pack' })).toContainText('Created');
+      await expect(tiles.filter({ hasText: 'Pack' })).toContainText('Title');
+      await expect(tiles.filter({ hasNotText: 'Pack' })).toHaveText(/^\S+-\d+\s*Created/);
     }
     await toggleQuietMode(page, again);
     await expect(again).toHaveAttribute(isOn(isMobile), 'false');

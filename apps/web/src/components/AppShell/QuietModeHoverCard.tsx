@@ -1,19 +1,35 @@
 import { Capacitor } from '@capacitor/core';
 import { autoUpdate, flip, offset, shift, useFloating } from '@floating-ui/react';
-import type { WebhookChangeType, WebhookQueued, WebhookQueuedSubject } from '@throw/shared';
-import { MessageSquare, Webhook, WebhookOff } from 'lucide-react';
+import type {
+  ActivityChange,
+  WebhookQueued,
+  WebhookQueuedChange,
+  WebhookQueuedSubject,
+} from '@throw/shared';
+import { MessageSquare, Settings2, Webhook, WebhookOff } from 'lucide-react';
 import { Slot } from 'radix-ui';
 import {
   type FocusEvent,
   type PointerEvent,
   type ReactElement,
+  type ReactNode,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
+import {
+  changedLine,
+  changeLine,
+  type HistoryContext,
+  type HistoryLine,
+  leadLine,
+} from '@/components/TaskDetails/history';
+import { HistoryLineText, HistoryNode } from '@/components/TaskDetails/TaskHistory';
 import { formatTime } from '@/lib/clock';
+import { useProjects, useStatuses, useTasks } from '@/lib/collections';
 import { cn } from '@/lib/utils';
 import { type QuietModeQueue, quietModeHint, useQuietModeQueue } from '@/lib/webhookQuietMode';
 
@@ -24,7 +40,7 @@ const CLOSE_DELAY = 120;
  * Tiles drawn across all webhooks before the rest are only counted, so the card fits beside the
  * rail's foot. Each listed webhook shows at least one.
  */
-export const MAX_LISTED_SUBJECTS = 6;
+export const MAX_LISTED_SUBJECTS = 5;
 
 const finePointer = () =>
   typeof window !== 'undefined' && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
@@ -143,7 +159,7 @@ export function QuietModeCard({
         role="tooltip"
         data-side={side}
         className={cn(
-          'glass-thick flex w-[min(20rem,calc(100vw-2rem))] flex-col gap-2.5 rounded-xl px-3.5 py-3 text-foreground text-sm',
+          'glass-thick flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-2.5 rounded-xl px-3.5 py-3 text-foreground text-sm',
           'shadow-[inset_0_1px_0_var(--glass-highlight),0_10px_30px_-10px_var(--glass-shadow)]!',
           // As a hint grows out of its trigger; reduced motion keeps the fade.
           'fade-in-0 animate-in duration-200 ease-(--ease-emphasized)',
@@ -230,6 +246,7 @@ export function listedSubjects(queued: WebhookQueued) {
 
 function QueuedWebhooks({ queued }: { queued: WebhookQueued }) {
   const { listed, moreWebhooks } = listedSubjects(queued);
+  const contextOf = useHistoryContexts();
   return (
     <div className="flex flex-col gap-3">
       {listed.map(({ webhook, shown, more }) => (
@@ -244,7 +261,7 @@ function QueuedWebhooks({ queued }: { queued: WebhookQueued }) {
           </div>
           <ul className="flex flex-col gap-1">
             {shown.map((subject) => (
-              <SubjectTile key={subjectKey(subject)} subject={subject} />
+              <SubjectTile key={subjectKey(subject)} subject={subject} contextOf={contextOf} />
             ))}
           </ul>
           {(more > 0 || webhook.retrying > 0) && (
@@ -271,81 +288,150 @@ function QueuedWebhooks({ queued }: { queued: WebhookQueued }) {
 const subjectKey = (subject: WebhookQueuedSubject) =>
   subject.kind === 'task' ? subject.taskId : `structure:${subject.projectId ?? ''}`;
 
-type Chip = { label: string; color?: string };
-
-/** What kind of change waits, as chips: tinted for what reads at a glance, plain for edits. */
-const CHANGE_CHIPS: Record<Exclude<WebhookChangeType, 'comments' | 'structure'>, Chip> = {
-  created: { label: 'New', color: 'green' },
-  moved: { label: 'Moved', color: 'blue' },
-  edited: { label: 'Edited' },
-  github: { label: 'GitHub', color: 'violet' },
-  deleted: { label: 'Deleted', color: 'red' },
-};
-
-/** The kinds of change waiting for a task: "New", "Moved", then its comments. */
-export function changeChips(subject: Extract<WebhookQueuedSubject, { kind: 'task' }>) {
-  const chips = subject.changeTypes.flatMap((type) =>
-    type === 'comments' || type === 'structure' ? [] : [CHANGE_CHIPS[type]],
-  );
-  return { chips, comments: subject.comments };
+/**
+ * How the History rail names a task's values here: its project's priority names, and its
+ * statuses' glyphs, from what the device has synced. A parent is named as the server named it.
+ */
+function useHistoryContexts() {
+  const { projects } = useProjects();
+  const { statuses } = useStatuses();
+  const { tasks } = useTasks();
+  return useMemo(() => {
+    const statusById = new Map(statuses.map((status) => [status.id, status]));
+    const projectById = new Map(projects.map((project) => [project.id, project]));
+    const taskById = new Map(tasks.map((task) => [task.id, task]));
+    return (taskId: string, names: ReadonlyMap<string, string>): HistoryContext => {
+      const projectId = taskById.get(taskId)?.projectId;
+      return {
+        priorityNames: (projectId && projectById.get(projectId)?.priorityNames) || [],
+        parentName: (id) => names.get(id),
+        status: (id) => statusById.get(id),
+      };
+    };
+  }, [projects, statuses, tasks]);
 }
 
-function ChipPill({ chip }: { chip: Chip }) {
+type ContextOf = ReturnType<typeof useHistoryContexts>;
+
+/** A waiting change as the activity log item it will read as once sent. */
+export function queuedLine(change: WebhookQueuedChange, context: HistoryContext): HistoryLine {
+  if (!change.valued) return changedLine(change.relationId ? 'github' : change.field);
+  const { valued: _valued, ...item } = change;
+  return changeLine({ ...item, applied: true } satisfies ActivityChange, context);
+}
+
+/** What a task's waiting deliveries will say, as its History tab says what happened. */
+export function subjectLines(
+  subject: Extract<WebhookQueuedSubject, { kind: 'task' }>,
+  context: HistoryContext,
+): HistoryLine[] {
+  if (subject.deleted) return [{ kind: 'trash', label: 'Deleted' }];
+  const created: HistoryLine[] = subject.created
+    ? [
+        subject.created.statusName
+          ? { kind: 'created', label: 'Created in', to: subject.created.statusName }
+          : { kind: 'created', label: 'Created' },
+      ]
+    : [];
+  return [...created, ...subject.changes.map((change) => queuedLine(change, context))];
+}
+
+/** The names the server gave a subject's values, for a parent the History rail looks up. */
+function namesOf(subject: Extract<WebhookQueuedSubject, { kind: 'task' }>) {
+  const names = new Map<string, string>();
+  for (const change of subject.changes)
+    if (change.field === 'parentId') {
+      if (typeof change.previous === 'string' && change.previousName)
+        names.set(change.previous, change.previousName);
+      if (typeof change.requested === 'string' && change.requestedName)
+        names.set(change.requested, change.requestedName);
+    }
+  return names;
+}
+
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+
+/** The node a tile without a change of its own wears: its comments, or its project's setup. */
+function PlainNode({ icon: Icon }: { icon: typeof MessageSquare }) {
   return (
     <span
-      data-color={chip.color}
-      className={cn(
-        'rounded-md px-1.5 font-medium text-[0.6875rem] leading-[1.125rem]',
-        chip.color ? 'bg-tint text-tint-accent' : 'bg-foreground/[0.08] text-muted-foreground',
-      )}
+      aria-hidden
+      className="flex size-6 shrink-0 items-center justify-center rounded-full bg-foreground/[0.07] text-muted-foreground [&_svg]:size-3.5"
     >
-      {chip.label}
+      <Icon />
     </span>
   );
 }
 
-function SubjectTile({ subject }: { subject: WebhookQueuedSubject }) {
-  const key = subject.kind === 'task' ? subject.taskKey : subject.projectKey;
-  // A project's setup (its statuses, tags or settings) folds into one delivery per project.
-  const name =
-    subject.kind === 'task'
-      ? (subject.title ?? 'Deleted task')
-      : (subject.projectName ?? (subject.projectId ? 'Deleted project' : 'Workspace'));
-  const { chips, comments } =
-    subject.kind === 'task' ? changeChips(subject) : { chips: [{ label: 'Setup' }], comments: 0 };
+function SubjectTile({
+  subject,
+  contextOf,
+}: {
+  subject: WebhookQueuedSubject;
+  contextOf: ContextOf;
+}) {
+  if (subject.kind === 'structure') {
+    const name = subject.projectName ?? (subject.projectId ? 'Deleted project' : 'Workspace');
+    return (
+      <Tile
+        label={[subject.projectKey, name].filter(Boolean).join(' ')}
+        node={<PlainNode icon={Settings2} />}
+      >
+        <p className="font-medium text-foreground text-xs leading-5">
+          {subject.projectKey ?? name}
+        </p>
+        <p>{subject.projectKey ? `${name} setup changed` : 'Setup changed'}</p>
+      </Tile>
+    );
+  }
+  const context = contextOf(subject.taskId, namesOf(subject));
+  const lines = subjectLines(subject, context);
+  const key = subject.taskKey ?? 'Deleted task';
+  return (
+    <Tile
+      label={key}
+      node={
+        lines.length ? (
+          <HistoryNode line={leadLine(lines)} context={context} />
+        ) : (
+          <PlainNode icon={MessageSquare} />
+        )
+      }
+    >
+      <p className="font-medium text-foreground text-xs tabular-nums leading-5">{key}</p>
+      {lines.map((line, index) => (
+        // A subject's lines keep the order the server told them in.
+        // biome-ignore lint/suspicious/noArrayIndexKey: see above
+        <HistoryLineText key={index} line={line} />
+      ))}
+      {subject.comments > 0 && <p>{plural(subject.comments, 'comment', 'comments')}</p>}
+      {subject.moreChanges > 0 && (
+        <p className="text-xs leading-5">
+          and {plural(subject.moreChanges, 'more change', 'more changes')}
+        </p>
+      )}
+    </Tile>
+  );
+}
+
+/** One queued task or project setup, laid out as an entry of the History rail. */
+function Tile({
+  label,
+  node,
+  children,
+}: {
+  label: string;
+  node: ReactElement;
+  children: ReactNode;
+}) {
   return (
     <li
-      aria-label={[key, name].filter(Boolean).join(' ')}
-      className="flex min-w-0 flex-col gap-0.5 rounded-lg bg-foreground/[0.05] px-2.5 py-1.5"
+      aria-label={label}
       data-queued-subject=""
+      className="flex min-w-0 gap-2.5 rounded-lg bg-foreground/[0.05] px-2.5 py-2 text-[0.8125rem] text-muted-foreground leading-6"
     >
-      <div className="flex min-w-0 items-center gap-1">
-        {key && (
-          <span className="mr-auto shrink-0 font-medium text-[0.6875rem] text-muted-foreground tabular-nums">
-            {key}
-          </span>
-        )}
-        <span className={cn('flex min-w-0 flex-wrap justify-end gap-1', !key && 'ml-auto')}>
-          {chips.map((chip) => (
-            <ChipPill key={chip.label} chip={chip} />
-          ))}
-          {comments > 0 && (
-            <span className="inline-flex items-center gap-0.5 rounded-md bg-foreground/[0.08] px-1.5 font-medium text-[0.6875rem] text-muted-foreground leading-[1.125rem] tabular-nums">
-              <MessageSquare aria-hidden className="size-3" />
-              {comments}
-              <span className="sr-only">{comments === 1 ? ' comment' : ' comments'}</span>
-            </span>
-          )}
-        </span>
-      </div>
-      <span
-        className={cn(
-          'min-w-0 truncate font-medium text-[0.8125rem] leading-snug',
-          subject.kind === 'task' && !subject.title && 'text-muted-foreground italic',
-        )}
-      >
-        {name}
-      </span>
+      <span className="pt-0.5">{node}</span>
+      <div className="min-w-0 flex-1">{children}</div>
     </li>
   );
 }

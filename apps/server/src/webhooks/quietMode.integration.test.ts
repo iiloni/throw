@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  type ActivityChange,
   API_PROTOCOL_HEADER,
   MAX_QUEUED_SUBJECTS,
   webhookQueuedSchema,
@@ -99,7 +100,7 @@ describe.skipIf(!testPostgres)('webhook quiet mode against Postgres', { timeout:
   /** A task change as the shared write functions announce it, with the values it set. */
   function change(
     taskId: string,
-    values: { field: 'title' | 'priority' | 'statusId'; previous: unknown; requested: unknown }[],
+    values: ({ field: string; previous: unknown; requested: unknown } & Record<string, unknown>)[],
     event: 'task.created' | 'task.updated' = 'task.updated',
   ) {
     return modules.db.transaction((tx) =>
@@ -115,8 +116,8 @@ describe.skipIf(!testPostgres)('webhook quiet mode against Postgres', { timeout:
           kind: event === 'task.created' ? 'created' : 'updated',
           taskId,
           taskNumber: 1,
-          changedFields: values.map((value) => value.field),
-          values: values.map((value) => ({ ...value, applied: true })),
+          changedFields: [...new Set(values.map((value) => value.field))],
+          values: values.map((value) => ({ ...value, applied: true }) as ActivityChange),
         },
       ),
     );
@@ -449,15 +450,24 @@ describe.skipIf(!testPostgres)('webhook quiet mode against Postgres', { timeout:
       ),
     );
     expect(tasks.get(named)).toMatchObject({
-      title: 'Write the docs',
       taskKey: `${projectKey}-1`,
       deliveries: 2,
       comments: 1,
+      created: { statusName: null },
+      deleted: false,
+      moreChanges: 0,
     });
+    // Told as the activity log tells them: what each field went from and to since the batch began.
+    expect(tasks.get(named)!.changes).toEqual([
+      { field: 'title', previous: 'New task', requested: 'Write the docs', valued: true },
+      { field: 'priority', previous: 3, requested: 1, valued: true },
+    ]);
     expect(tasks.get(named)!.changeTypes).toEqual(expect.arrayContaining(['created', 'comments']));
-    // A purged task keeps the key its notice names, and no title.
+    // A purged task keeps the key its notice names.
     expect(tasks.get(retried)).toMatchObject({
-      title: null,
+      created: null,
+      deleted: true,
+      changes: [],
       taskKey: `${projectKey}-9`,
       deliveries: 1,
       comments: 0,
@@ -487,6 +497,63 @@ describe.skipIf(!testPostgres)('webhook quiet mode against Postgres', { timeout:
       deliveries: 0,
       webhooks: [],
     });
+  });
+
+  it('names the statuses, tags and tasks a change names, and never a description', async () => {
+    await webhook();
+    await toggle(true);
+    const subject = await task('Subject');
+    const blocker = await task('Blocker');
+    const [doing] = await sql`SELECT id FROM statuses WHERE project_id = ${projectId}`;
+    const done = uuidv7();
+    await sql`INSERT INTO statuses (id, workspace_id, project_id, name, category, position, is_default)
+      VALUES (${done}, ${owner.workspaceId}, ${projectId}, 'Done', 'done', 'a1', false)`;
+    const tag = uuidv7();
+    await sql`INSERT INTO tags (id, workspace_id, project_id, name)
+      VALUES (${tag}, ${owner.workspaceId}, ${projectId}, 'Docs')`;
+    await change(subject, [
+      { field: 'statusId', previous: doing!.id, requested: done },
+      { field: 'secondaryTags', tagId: tag, previous: null, requested: tag },
+      { field: 'relations', relation: 'blocked_by', previous: null, requested: blocker },
+      { field: 'description', previous: 'Old secret words', requested: 'New secret words' },
+      { field: 'priority', previous: 3, requested: 2 },
+    ]);
+    // Put back: nothing left to say about it.
+    await change(subject, [{ field: 'priority', previous: 2, requested: 3 }]);
+
+    const { body, text } = await queued();
+    const [told] = body.webhooks[0]!.subjects;
+    expect(told).toMatchObject({ kind: 'task', taskId: subject, created: null, deleted: false });
+    expect(told!.kind === 'task' && told!.changes).toEqual([
+      {
+        field: 'statusId',
+        previous: doing!.id,
+        requested: done,
+        previousName: 'Doing',
+        requestedName: 'Done',
+        valued: true,
+      },
+      {
+        field: 'secondaryTags',
+        tagId: tag,
+        previous: null,
+        requested: tag,
+        previousName: null,
+        requestedName: 'Docs',
+        valued: true,
+      },
+      {
+        field: 'relations',
+        relation: 'blocked_by',
+        previous: null,
+        requested: blocker,
+        previousName: null,
+        requestedName: `${projectKey}-2`,
+        valued: true,
+      },
+      { field: 'description', previous: null, requested: null, valued: false },
+    ]);
+    expect(text).not.toContain('secret words');
   });
 
   it("lists a filtered webhook's deliveries as it will send them", async () => {

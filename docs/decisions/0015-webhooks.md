@@ -211,17 +211,20 @@ off: the rail's toggle on a desktop, a switch in the phone's project switcher.
   at once.
 - **What it holds** (THR-253). On a desktop, a mouse resting on the rail's toggle while quiet
   mode is on, or the keyboard reaching it, shows a card of what turning it off will send, in
-  place of its hint: `GET /api/webhooks/quiet-mode/queued` (`queuedDeliveries` in
-  `quietMode.ts`) lists the user's turned-on webhooks with their `pending` deliveries, grouped
-  in the query by task or project setup, each with the kinds of change folded into it, its
-  comment count and the task's title now. `held` deliveries (nothing to say) and
-  `webhook.test` are left out, as ending quiet mode sends neither, while retries are counted
-  apart. A webhook lists its five most recently changed subjects and counts the rest. Like a
-  delivery, it names tasks and projects only: never a receiver's address or a comment's text.
-  The app reads it each time the card opens online, keeps the last answer to show offline,
-  and against an older server (404) shows the hint's words alone. While quiet mode is off the
-  toggle keeps its plain hint: a window sends within minutes by itself, and the question the
-  card answers, what ending the pause will send, only arises while it is paused.
+  place of its hint: `GET /api/webhooks/quiet-mode/queued` (`webhooks/queued.ts`) lists the
+  user's turned-on webhooks with their `pending` deliveries, grouped in the query by task or
+  project setup. Each task is told by its key and its net changes, as its History tab tells
+  them: the fold's values where they still differ from where the window began, as activity
+  log items with their statuses', tags' and tasks' names, after any creation, plus its comment
+  count. `held` deliveries (nothing to say) and `webhook.test` are left out, as ending quiet
+  mode sends neither, while retries are counted apart. A webhook lists its five most recently
+  changed subjects and counts the rest. The values are the owner's own workspace data, read
+  while the delivery waits; a description is only said to be edited, and like a delivery it
+  never carries a comment's text or a receiver's address. The app reads it each time the card
+  opens online, keeps the last answer to show offline, and against an older server (404)
+  shows the hint's words alone. While quiet mode is off the toggle keeps its plain hint: a
+  window sends within minutes by itself, and the question the card answers, what ending the
+  pause will send, only arises while it is paused.
 
 ### Mention webhooks
 
