@@ -12,7 +12,7 @@ import {
   Webhook,
   WebhookOff,
 } from 'lucide-react';
-import { type MotionStyle, motion, Reorder, useReducedMotion } from 'motion/react';
+import { AnimatePresence, type MotionStyle, motion, Reorder, useReducedMotion } from 'motion/react';
 import { DropdownMenu } from 'radix-ui';
 import {
   type HTMLAttributes,
@@ -76,6 +76,7 @@ import { WebUpdatePrompt } from '@/components/WebUpdatePrompt/WebUpdatePrompt';
 import { getSignedInUser, pagePath } from '@/lib/auth';
 import { useProjects, useWorkspaces } from '@/lib/collections';
 import { useDesktop, useMedia } from '@/lib/media';
+import { springs } from '@/lib/motion';
 import { useNavRail } from '@/lib/navRail';
 import { moveProject, projectsIn } from '@/lib/projects';
 import { useHeldOrder } from '@/lib/reorder';
@@ -564,18 +565,34 @@ export function AppShell() {
                     >
                       <Columns3 aria-hidden className="size-5" />
                     </RailButton>
-                    {/* Last, so the places above it keep their rows as boards come and go. */}
-                    {fullBoard && (
-                      <RailButton
-                        label="Dependency graph"
-                        expanded={expanded}
-                        pressed={view === 'graph'}
-                        active={view === 'graph'}
-                        onClick={() => showView(view === 'graph' ? 'board' : 'graph')}
-                      >
-                        <Network aria-hidden className="size-5" />
-                      </RailButton>
-                    )}
+                    {/*
+                      Last, so the places above it keep their rows as boards come and go. It
+                      folds in and out, so the projects below glide rather than jump; the rail's
+                      live copy carries the fold through a page's view transition.
+                    */}
+                    <AnimatePresence initial={false}>
+                      {fullBoard && (
+                        <motion.div
+                          key="graph"
+                          data-rail-graph=""
+                          className="overflow-hidden"
+                          initial={{ height: 0, marginTop: -2, opacity: 0 }}
+                          animate={{ height: 'auto', marginTop: 0, opacity: 1 }}
+                          exit={{ height: 0, marginTop: -2, opacity: 0 }}
+                          transition={reduced ? { duration: 0 } : springs.pane}
+                        >
+                          <RailButton
+                            label="Dependency graph"
+                            expanded={expanded}
+                            pressed={view === 'graph'}
+                            active={view === 'graph'}
+                            onClick={() => showView(view === 'graph' ? 'board' : 'graph')}
+                          >
+                            <Network aria-hidden className="size-5" />
+                          </RailButton>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                   </div>
                 </nav>
               )}
@@ -796,7 +813,7 @@ export function AppShell() {
  */
 function RailHeading({ label }: { label: string }) {
   return (
-    <div aria-hidden className="relative mt-4 h-7 shrink-0 overflow-hidden">
+    <div aria-hidden className="relative h-7 shrink-0 overflow-hidden">
       <span className="rail-label absolute inset-y-0 left-5 flex items-center whitespace-nowrap font-medium text-muted-foreground text-xs">
         {label}
       </span>

@@ -55,7 +55,7 @@ const STAGGERED = 8;
  * where it stands to where it goes: the account and the workspace share one quiet group, with
  * the workspace's quiet mode under them while it has webhooks; the workspace's own places,
  * Activity and All projects, are a pair of short tiles; then the projects under their count and
- * New project; and settings and the trash are a footer below. On a board the footer also opens
+ * a + for a new one; and settings and the trash are a footer below. On a board the footer also opens
  * the board's display settings in the switcher, so a toggle shows on the board behind without
  * leaving it. A swipe across the account's avatar changes to the next account on the device
  * (ADR 0016).
@@ -177,7 +177,10 @@ export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () 
                         )}
                       </div>
                       {workspace && quietMode && (
-                        <QuietModeRow {...quietMode} onShowQueued={() => setView('queued')} />
+                        <>
+                          <div aria-hidden className="mx-2 h-px bg-foreground/[0.07]" />
+                          <QuietModeRow {...quietMode} onShowQueued={() => setView('queued')} />
+                        </>
                       )}
                     </div>
                   )}
@@ -202,14 +205,11 @@ export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () 
                           </span>
                           <button
                             type="button"
+                            aria-label="New project"
                             onClick={then(() => shell.openForm({ kind: 'new-project', workspace }))}
-                            // A 44 px target around a pill no heavier than the label beside it.
-                            className="group -my-1 flex min-h-11 items-center rounded-full font-medium text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            className="-my-1 -mr-1.5 flex size-11 items-center justify-center rounded-full text-muted-foreground outline-none transition-colors active:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring"
                           >
-                            <span className="flex h-9 items-center gap-1.5 rounded-full bg-foreground/[0.06] pr-3.5 pl-2.5 transition-colors group-active:bg-foreground/[0.1]">
-                              <Plus aria-hidden className="size-4" />
-                              New project
-                            </span>
+                            <Plus aria-hidden className="size-5" />
                           </button>
                         </div>
                         <nav
@@ -627,18 +627,14 @@ function QuietModeRow({
           haptics.toggle();
           toggle();
         }}
-        className={cn(
-          'flex min-h-12 min-w-0 flex-1 items-center gap-2 rounded-2xl px-1.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
-          quiet
-            ? 'bg-tint shadow-[inset_0_1px_0_var(--glass-highlight)] active:bg-tint/80'
-            : 'active:bg-foreground/[0.06]',
-        )}
+        // The row sits in the switcher's group, so only its icon takes quiet mode's amber.
+        className="flex min-h-12 min-w-0 flex-1 items-center gap-2 rounded-2xl px-1.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring active:bg-foreground/[0.06]"
       >
         <span
           className={cn(
             'flex size-8 shrink-0 items-center justify-center rounded-xl transition-colors',
             quiet
-              ? 'bg-background/55 text-tint-accent shadow-[inset_0_1px_0_var(--glass-highlight)]'
+              ? 'bg-tint text-tint-accent shadow-[inset_0_1px_0_var(--glass-highlight)]'
               : 'bg-foreground/[0.07]',
           )}
         >
@@ -662,10 +658,10 @@ function QuietModeRow({
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: reduced ? 1 : 0.9 }}
             transition={reduced ? { duration: 0 } : springs.snappy}
-            className="flex min-h-12 shrink-0 items-center justify-center gap-0.5 rounded-2xl bg-foreground/[0.06] pr-2 pl-3 font-medium text-foreground text-xs outline-none transition-colors active:bg-foreground/[0.1] focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex min-h-12 shrink-0 items-center justify-center gap-0.5 rounded-2xl pr-2 pl-3 font-medium text-muted-foreground text-xs outline-none transition-colors active:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring"
           >
             Queued
-            <ChevronRight aria-hidden className="size-4 text-muted-foreground" />
+            <ChevronRight aria-hidden className="size-4" />
           </motion.button>
         )}
       </AnimatePresence>
