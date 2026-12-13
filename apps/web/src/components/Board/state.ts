@@ -192,13 +192,22 @@ export function foldingColumnOf(project: Project, task: Task, projectIds: readon
  * covers the board there, and a card's column was never the page on screen in any case.
  */
 function expandColumnOf(state: BoardState, taskId: string) {
-  if (!isDesktop()) return;
+  if (!isDesktop()) return true;
   const { project, tasks } = current(state);
   const task = tasks.find((item) => item.id === taskId);
-  if (!task || !isCard(current(state), task, state.subtasksAsCards)) return;
+  if (!task || !isCard(current(state), task, state.subtasksAsCards)) return true;
+  // Its status has yet to sync (tasks can land before statuses), so its column is not known.
+  if (!statusById(project, task.statusId)) return false;
   const column = foldingColumnOf(project, task, state.filter.projectIds);
   if (column) setCollapsed(project, column, false);
+  return true;
 }
+
+/**
+ * The open task, when it opened before the board knew its status: its column opens once the
+ * status syncs, and only then, so a column folded after that stays folded.
+ */
+let unfolding: string | null = null;
 
 /** A side zone is a strip, a single column, or a gallery across the whole board. */
 export type ZoneState = 'strip' | 'panel' | 'full';
@@ -410,7 +419,9 @@ export function update(
     ...(peekSettles ? { railPeek: null } : {}),
     ...next,
   });
-  if (moving && next.openTaskId) expandColumnOf(board.get(), next.openTaskId);
+  if (moving)
+    unfolding =
+      next.openTaskId && !expandColumnOf(board.get(), next.openTaskId) ? next.openTaskId : null;
   // A new subtask left as it was made was never wanted: it goes rather than stay untitled.
   if (moving && fresh !== null && fresh === state.openTaskId) {
     fresh = null;
@@ -510,6 +521,7 @@ export function receiveBoard(data: BoardData, actions: BoardActions, awaitingTas
   if (before.projectId !== data.project.id || before.actions === null) {
     added = null;
     fresh = null;
+    unfolding = null;
     const initial = initialBoard([data]);
     board.set({
       ...initial,
@@ -538,6 +550,12 @@ export function receiveBoard(data: BoardData, actions: BoardActions, awaitingTas
         ? { carrying: null, announcement: 'The carried task was removed on another device.' }
         : {}),
     });
+    if (
+      unfolding !== null &&
+      board.get().openTaskId === unfolding &&
+      expandColumnOf(board.get(), unfolding)
+    )
+      unfolding = null;
     openAddedSubtask();
   }
 }
