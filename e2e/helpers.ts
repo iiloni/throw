@@ -267,7 +267,7 @@ export async function shapeRows(
   for (let reads = 0; reads < 50; reads++) {
     const query = new URLSearchParams({ offset, ...(handle ? { handle } : {}) });
     const response = await request.get(`/api/shapes/${shape}?${query}`, { headers });
-    expect(response.ok()).toBeTruthy();
+    expect(response.ok(), `GET /api/shapes/${shape} answered ${response.status()}`).toBeTruthy();
     for (const { key, value, headers: message } of shapeMessages.parse(await response.json())) {
       if (message.event === 'move-out')
         for (const [row, held] of tags)
