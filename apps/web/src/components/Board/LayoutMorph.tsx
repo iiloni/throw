@@ -179,10 +179,37 @@ function lengthOf(style: CSSStyleDeclaration, property: string) {
   return Number.parseFloat(style.getPropertyValue(property)) || 0;
 }
 
+/** How wide the board's side fade is on one side of its scroller, while it shows there. */
+export function seamFade(area: HTMLElement, side: 'left' | 'right') {
+  if (!area.hasAttribute(`data-more-${side}`)) return 0;
+  const fade = area.querySelector(`:scope > [data-side-fade="${side}"]`);
+  return fade ? boxOf(fade).width : 0;
+}
+
+/** How far a sticky rail lying over the end of the columns' scroller covers `box` from each side. */
+export function railInsets(area: HTMLElement, box: Box) {
+  const insets = { left: 0, right: 0 };
+  const rails = area
+    .closest('[data-board-row]')
+    ?.querySelectorAll<HTMLElement>(':scope > .board-rail');
+  const end = box.x + box.width;
+  for (const rail of rails ?? []) {
+    const cover = boxOf(rail);
+    const coverEnd = cover.x + cover.width;
+    // Only a rail drawn over that end of the scroller: one laid out beside it covers nothing.
+    if (cover.width <= 0) continue;
+    if (rail.dataset.side === 'start' && cover.x <= box.x + 1 && coverEnd > box.x)
+      insets.left = Math.min(coverEnd - box.x, box.width);
+    if (rail.dataset.side === 'end' && coverEnd >= end - 1 && cover.x < end)
+      insets.right = Math.min(end - cover.x, box.width);
+  }
+  return insets;
+}
+
 /**
  * Where `element` cuts off what it holds, and how far in it fades it out first: a list's
- * scrolled ends (`[data-edges]` in styles.css) and the board's sides (`[data-seam]`), which end
- * at a sticky rail's edge where one lies over the scroller.
+ * scrolled ends (`[data-edges]` in styles.css) and the board's sides (`[data-seam]`'s side
+ * fades), which end at a sticky rail's edge where one lies over the scroller.
  */
 function clipperOf(element: HTMLElement): Clipper {
   const box = boxOf(element);
@@ -195,11 +222,9 @@ function clipperOf(element: HTMLElement): Clipper {
     fades.bottom = lengthOf(style, '--edge-bottom');
   }
   if (!area.hasAttribute('data-seam')) return { box, fades };
-  const style = getComputedStyle(element);
-  fades.left = lengthOf(style, '--edge-left');
-  fades.right = lengthOf(style, '--edge-right');
-  const left = lengthOf(style, '--inset-left');
-  const right = lengthOf(style, '--inset-right');
+  fades.left = seamFade(area, 'left');
+  fades.right = seamFade(area, 'right');
+  const { left, right } = railInsets(area, box);
   return { box: { ...box, x: box.x + left, width: box.width - left - right }, fades };
 }
 
