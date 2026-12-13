@@ -855,8 +855,9 @@ ids. Do not add a dependency on Catch's repository; the two release independentl
 - The drawer draws a screen's dock, pages and backlog in the shell (`DrawerHost`), outside
   the screen's React tree, so they read the shell's contexts. A board boundary's contexts
   reach them through `Board/drawerBridge.tsx`: a context the boundary adds for its cards or
-  task content joins `BoardDrawerBridge`, or drawer content reads its default. A board
-  covered by a drawer page marks what stops painting with `data-board-cover`.
+  task content joins `BoardDrawerBridge`, or drawer content reads its default. The board
+  stays painted under a drawer page; while search rests over all of it (`useCoverBoard`,
+  `isBoardCovered`) its cards change place at once rather than moving under the glass.
 - TanStack DB is pre-1.0. Keep its usage inside `src/lib/collections.ts`, `src/lib/localStore.ts`
   and route files so upgrades stay contained.
 - Bump a collection's `schemaVersion` in `collections.ts` whenever the columns its shape syncs

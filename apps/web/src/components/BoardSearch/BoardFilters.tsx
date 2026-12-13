@@ -53,6 +53,7 @@ import {
   setSort,
   toggleProjectFilter,
 } from '@/components/Board/state';
+import { useBoardCovered } from '@/components/CommandPalette/coverBoard';
 import { ProjectIcon } from '@/components/ProjectIcon/ProjectIcon';
 import { SegmentedTabs } from '@/components/SegmentedTabs/SegmentedTabs';
 import { TagBadge } from '@/components/TagBadge/TagBadge';
@@ -1479,7 +1480,10 @@ const FilterChip = forwardRef<HTMLSpanElement, { children: ReactNode }>(function
  */
 export function NarrowedBar() {
   const state = board.use();
-  const reduced = useReducedMotion();
+  // Under a drawer page resting over the board, the bar opens at once: its height moving
+  // would move every card of the board under the drawer's glass with it.
+  const covered = useBoardCovered();
+  const still = useReducedMotion() || covered;
   return (
     <AnimatePresence initial={false}>
       {(narrowed(state) || isFiltering(state.filter)) && (
@@ -1489,7 +1493,7 @@ export function NarrowedBar() {
           initial={{ height: 0, opacity: 0 }}
           animate={{ height: 'auto', opacity: 1 }}
           exit={{ height: 0, opacity: 0 }}
-          transition={reduced ? { duration: 0 } : springs.smooth}
+          transition={still ? { duration: 0 } : springs.smooth}
         >
           {/* The chips scroll; Clear all stays in reach at the end. */}
           <div className="flex items-center gap-1 pr-3 pb-2">

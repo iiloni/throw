@@ -220,6 +220,45 @@ describe('Drawer full pages', () => {
   });
 });
 
+describe('Drawer scrim', () => {
+  const shade = () =>
+    Number(
+      document.querySelector<HTMLElement>('[data-drawer-scrim] > div')?.style.opacity ?? Number.NaN,
+    );
+
+  it('leaves a full page clear, as the backlog at full height is, and shades it as it is dragged down', async () => {
+    setup(settings);
+    await settled();
+    expect(document.querySelector('[data-drawer-scrim]')).not.toBeNull();
+    expect(shade()).toBe(0);
+    const title = screen.getByRole('heading');
+    act(() => {
+      touch(title, 'start', 400);
+      for (let step = 1; step <= 4; step++) {
+        now += 16;
+        touch(title, 'move', 400 + step * 10);
+      }
+    });
+    await settled();
+    expect(offset()).toBeGreaterThan(0);
+    // Only as dark as how far the page leaves the screen: no step at the first pixel.
+    expect(shade()).toBeGreaterThan(0);
+    expect(shade()).toBeLessThan(0.5);
+    act(() => {
+      now += 200;
+      touch(title, 'end', 440);
+    });
+    await settled();
+    expect(shade()).toBe(0);
+  });
+
+  it('shades what a half page leaves uncovered', async () => {
+    setup();
+    await settled();
+    expect(shade()).toBe(1);
+  });
+});
+
 describe('Drawer motion', () => {
   it('measures its heights once per pull rather than on every move', async () => {
     setup(settings);

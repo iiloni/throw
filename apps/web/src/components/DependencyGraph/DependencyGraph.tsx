@@ -628,7 +628,7 @@ function PhoneGraph({
         <div className="px-4 pb-1">{summary}</div>
         <NarrowedBar />
       </header>
-      <div className="relative flex min-h-0 flex-1" data-board-cover="" inert={covered}>
+      <div className="relative flex min-h-0 flex-1" inert={covered}>
         {children}
       </div>
     </div>

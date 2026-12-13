@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { trackDrawerTravel } from '@/components/Drawer/travel';
-import { useCoverBoard } from './coverBoard';
+import { isBoardCovered, useBoardCovered, useCoverBoard } from './coverBoard';
 
 let frames: FrameRequestCallback[] = [];
 let travel = 0;
@@ -42,7 +42,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const covering = () => drawer.hasAttribute('data-covers');
+// The mark on the drawer and what the board reads always agree.
+const covering = () => {
+  const marked = drawer.hasAttribute('data-covers');
+  expect(isBoardCovered()).toBe(marked);
+  return marked;
+};
 
 describe('useCoverBoard', () => {
   it('covers the board once the drawer comes to rest, not while it rises', () => {
@@ -85,6 +90,17 @@ describe('useCoverBoard', () => {
     renderHook(() => useCoverBoard({ current: content }));
     frame();
     expect(covering()).toBe(false);
+  });
+
+  it('tells the board it is covered, so it can hold its motion while it is', () => {
+    travel = 0;
+    const board = renderHook(() => useBoardCovered());
+    expect(board.result.current).toBe(false);
+    const { unmount } = renderHook(() => useCoverBoard({ current: content }));
+    frame();
+    expect(board.result.current).toBe(true);
+    unmount();
+    expect(board.result.current).toBe(false);
   });
 
   it('takes its mark away when the page goes', () => {
