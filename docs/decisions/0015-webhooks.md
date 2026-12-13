@@ -217,7 +217,9 @@ off: the rail's toggle on a desktop, a switch in the phone's project switcher.
   them: the fold's values where they still differ from where the window began, as activity
   log items with their statuses', tags' and tasks' names, after any creation, plus its comment
   count. `held` deliveries (nothing to say) and `webhook.test` are left out, as ending quiet
-  mode sends neither, while retries are counted apart. A webhook lists its five most recently
+  mode sends neither. Retries still send but keep their own schedule, so they are counted
+  apart from what goes at once, and a task's changes come from its unattempted folds alone
+  (a claimed delivery's payload holds only where a change ended). A webhook lists its five most recently
   changed subjects and counts the rest. The values are the owner's own workspace data, read
   while the delivery waits; a description is only said to be edited, and like a delivery it
   never carries a comment's text or a receiver's address. The app reads it each time the card

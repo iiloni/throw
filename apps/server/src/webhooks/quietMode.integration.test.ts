@@ -453,6 +453,7 @@ describe.skipIf(!testPostgres)('webhook quiet mode against Postgres', { timeout:
       taskKey: `${projectKey}-1`,
       deliveries: 2,
       comments: 1,
+      retrying: 0,
       created: { statusName: null },
       deleted: false,
       moreChanges: 0,
@@ -471,6 +472,7 @@ describe.skipIf(!testPostgres)('webhook quiet mode against Postgres', { timeout:
       taskKey: `${projectKey}-9`,
       deliveries: 1,
       comments: 0,
+      retrying: 1,
       changeTypes: ['deleted'],
     });
     expect(listed!.subjects.find((subject) => subject.kind === 'structure')).toEqual({
@@ -554,6 +556,48 @@ describe.skipIf(!testPostgres)('webhook quiet mode against Postgres', { timeout:
       { field: 'description', previous: null, requested: null, valued: false },
     ]);
     expect(text).not.toContain('secret words');
+  });
+
+  it('tells a task by its folds alone while an earlier delivery of it retries', async () => {
+    const hook = await webhook();
+    await toggle(true);
+    const moved = await task('Moved twice');
+    const [doing] = await sql`SELECT id FROM statuses WHERE project_id = ${projectId}`;
+    const done = uuidv7();
+    await sql`INSERT INTO statuses (id, workspace_id, project_id, name, category, position, is_default)
+      VALUES (${done}, ${owner.workspaceId}, ${projectId}, 'Done', 'done', 'a1', false)`;
+    // A move already sent once, failing, to Done: its own schedule says when it goes again.
+    await queuedDelivery(
+      hook,
+      'task.updated',
+      {
+        entityType: 'task',
+        kind: 'updated',
+        taskId: moved,
+        taskKey: `${projectKey}-1`,
+        changedFields: ['statusId'],
+        statusTo: { id: done, name: 'Done', category: 'done' },
+      },
+      { attempts: 1, changeTypes: ['moved'] },
+    );
+    await change(moved, [{ field: 'statusId', previous: doing!.id, requested: done }]);
+
+    const { body } = await queued();
+    const [listed] = body.webhooks;
+    expect(listed).toMatchObject({ deliveries: 2, retrying: 1 });
+    const [told] = listed!.subjects;
+    expect(told).toMatchObject({ kind: 'task', taskId: moved, deliveries: 2, retrying: 1 });
+    // What ending quiet mode sends is the fold's move, from where it began.
+    expect(told!.kind === 'task' && told!.changes).toEqual([
+      {
+        field: 'statusId',
+        previous: doing!.id,
+        requested: done,
+        previousName: 'Doing',
+        requestedName: 'Done',
+        valued: true,
+      },
+    ]);
   });
 
   it("lists a filtered webhook's deliveries as it will send them", async () => {

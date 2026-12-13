@@ -364,6 +364,11 @@ export const webhookQueuedSubjectSchema = z.discriminatedUnion('kind', [
     deliveries: z.number().int().min(1),
     /** Comment notices among them, each its own delivery. */
     comments: z.number().int().min(0),
+    /**
+     * Deliveries among them that failed once and keep their own retry schedule. They are not
+     * told in `changes`, which are what ending quiet mode sends at once.
+     */
+    retrying: z.number().int().min(0),
     /** The kinds of change folded into them, in `WEBHOOK_CHANGE_TYPES` order. */
     changeTypes: z.array(webhookChangeTypeSchema),
     /** Created while it waited: the status it was created in, if known. */

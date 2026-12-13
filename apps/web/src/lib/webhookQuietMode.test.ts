@@ -228,7 +228,15 @@ describe('useQuietModeQueue', () => {
     server.queued.mockRejectedValue(new ApiError(404, 'Not found'));
     const first = renderHook(() => useQuietModeQueue(workspaceId, true));
     await waitFor(() => expect(first.result.current.unsupported).toBe(true));
+    // A server upgraded since answers the next look, which drops the fallback.
+    server.queued.mockResolvedValueOnce(queued(1));
+    first.rerender();
     first.unmount();
+    const again = renderHook(() => useQuietModeQueue(workspaceId, true));
+    await waitFor(() =>
+      expect(again.result.current).toMatchObject({ unsupported: false, queued: queued(1) }),
+    );
+    again.unmount();
     resetWebhookQuietMode();
 
     server.queued.mockResolvedValueOnce(queued(2));

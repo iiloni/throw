@@ -11,7 +11,7 @@ import {
   type WebhookQueuedChange,
   type WebhookQueuedSubject,
 } from '@throw/shared';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, or, sql } from 'drizzle-orm';
 import type { Db, Transaction } from '../db/client';
 import {
   projects,
@@ -22,6 +22,7 @@ import {
   webhookQuietModes,
   webhooks,
 } from '../db/schema';
+import { memberWorkspaces } from '../lib/workspaces';
 import { typeOfEvent } from './filters';
 import type { WebhookFold } from './fold';
 import { isOwners, type Owner } from './quietMode';
@@ -52,8 +53,11 @@ const toldRank = (field: string) => {
   return rank < 0 ? TOLD_ORDER.length : rank;
 };
 
-/** One value a subject's deliveries change, from where their window began to where it is. */
-type Net = { field: string; from: unknown; to: unknown; valued: boolean };
+/**
+ * One value a subject's deliveries change, from where their window began to where it is.
+ * `known` says `from` is where it began: a fold's, not a payload's bare `statusTo`.
+ */
+type Net = { field: string; from: unknown; to: unknown; valued: boolean; known: boolean };
 
 /** A task delivery's part in what its subject says. */
 type TaskDelivery = {
@@ -66,14 +70,16 @@ type TaskDelivery = {
 };
 
 /**
- * What a subject's waiting task deliveries say, by the key their folds keep values under:
- * where each value began in the window and where it is now, without those that went back.
- * A delivery that was never folded (or whose fold a claim cleared) names its fields only.
+ * What a subject's unattempted task deliveries say together, as ending quiet mode sends them
+ * at once, by the key their folds keep values under: where each value began in the window and
+ * where it is now, without those that went back. A delivery queued unfolded (one that raced
+ * quiet mode being turned on) names its fields, and its status only where it went.
  */
 function netValues(deliveries: readonly TaskDelivery[]) {
   const values = new Map<string, Net>();
   const named = (field: string) => {
-    if (!values.has(field)) values.set(field, { field, from: null, to: null, valued: false });
+    if (!values.has(field))
+      values.set(field, { field, from: null, to: null, valued: false, known: false });
   };
   for (const delivery of deliveries) {
     if (delivery.fold) {
@@ -81,9 +87,10 @@ function netValues(deliveries: readonly TaskDelivery[]) {
         const prior = values.get(key);
         values.set(key, {
           field: value.field,
-          from: prior?.valued ? prior.from : value.from,
+          from: prior?.known ? prior.from : value.from,
           to: value.to,
           valued: true,
+          known: true,
         });
       }
       for (const field of delivery.fold.sticky) named(field);
@@ -96,10 +103,11 @@ function netValues(deliveries: readonly TaskDelivery[]) {
         from: null,
         to: delivery.statusTo.id,
         valued: true,
+        known: false,
       });
   }
   for (const [key, value] of values)
-    if (value.valued && isDeepStrictEqual(value.from, value.to)) values.delete(key);
+    if (value.known && isDeepStrictEqual(value.from, value.to)) values.delete(key);
   return values;
 }
 
@@ -188,21 +196,33 @@ function logged(key: string, net: Net, names: Names): WebhookQueuedChange | null
   };
 }
 
-async function readNames(queryable: Queryable, workspaceId: string, wanted: Wanted) {
+async function readNames(queryable: Queryable, owner: Owner, wanted: Wanted) {
+  const { workspaceId } = owner;
+  const members = memberWorkspaces(queryable, owner.userId, workspaceId);
   const [statusRows, tagRows, taskRows] = await Promise.all([
     wanted.statuses.size
       ? queryable
           .select({ id: statuses.id, name: statuses.name })
           .from(statuses)
           .where(
-            and(eq(statuses.workspaceId, workspaceId), inArray(statuses.id, [...wanted.statuses])),
+            and(
+              eq(statuses.workspaceId, workspaceId),
+              inArray(statuses.workspaceId, members),
+              inArray(statuses.id, [...wanted.statuses]),
+            ),
           )
       : [],
     wanted.tags.size
       ? queryable
           .select({ id: tags.id, name: tags.name })
           .from(tags)
-          .where(and(eq(tags.workspaceId, workspaceId), inArray(tags.id, [...wanted.tags])))
+          .where(
+            and(
+              eq(tags.workspaceId, workspaceId),
+              inArray(tags.workspaceId, members),
+              inArray(tags.id, [...wanted.tags]),
+            ),
+          )
       : [],
     wanted.tasks.size
       ? queryable
@@ -212,7 +232,13 @@ async function readNames(queryable: Queryable, workspaceId: string, wanted: Want
           })
           .from(tasks)
           .innerJoin(projects, eq(projects.id, tasks.projectId))
-          .where(and(eq(tasks.workspaceId, workspaceId), inArray(tasks.id, [...wanted.tasks])))
+          .where(
+            and(
+              eq(tasks.workspaceId, workspaceId),
+              inArray(tasks.workspaceId, members),
+              inArray(tasks.id, [...wanted.tasks]),
+            ),
+          )
       : [],
   ]);
   const map = (rows: { id: string; name: string }[]) =>
@@ -241,6 +267,7 @@ export async function queuedDeliveries(queryable: Queryable, owner: Owner): Prom
   const waiting = and(
     eq(webhooks.userId, owner.userId),
     eq(webhooks.workspaceId, owner.workspaceId),
+    inArray(webhooks.workspaceId, memberWorkspaces(queryable, owner.userId, owner.workspaceId)),
     eq(webhooks.enabled, true),
     eq(webhookDeliveries.status, 'pending'),
     sql`${webhookDeliveries.event} <> 'webhook.test'`,
@@ -263,7 +290,7 @@ export async function queuedDeliveries(queryable: Queryable, owner: Owner): Prom
       untypedEvents: sql<
         string[] | null
       >`array_agg(DISTINCT ${webhookDeliveries.event}) FILTER (WHERE ${webhookDeliveries.changeTypes} IS NULL)`,
-      latest: sql<string>`max(coalesce((${webhookDeliveries.payload}->>'occurredAt')::timestamptz, ${webhookDeliveries.createdAt}))::text`,
+      latest: sql<number>`extract(epoch FROM max(coalesce((${webhookDeliveries.payload}->>'occurredAt')::timestamptz, ${webhookDeliveries.createdAt})))::float8`,
     })
     .from(webhookDeliveries)
     .innerJoin(webhooks, eq(webhooks.id, webhookDeliveries.webhookId))
@@ -271,15 +298,13 @@ export async function queuedDeliveries(queryable: Queryable, owner: Owner): Prom
     .groupBy(webhookDeliveries.webhookId, webhooks.name, taskId, projectId);
 
   type Row = (typeof rows)[number];
-  // Postgres' text form of timestamps in one zone sorts as time does.
-  const newestFirst = (a: { latest: string }, b: { latest: string }) =>
-    b.latest.localeCompare(a.latest);
-  const byWebhook = new Map<string, { id: string; name: string; latest: string; rows: Row[] }>();
+  const newestFirst = (a: { latest: number }, b: { latest: number }) => b.latest - a.latest;
+  const byWebhook = new Map<string, { id: string; name: string; latest: number; rows: Row[] }>();
   for (const row of rows) {
     const entry = byWebhook.get(row.webhookId) ?? {
       id: row.webhookId,
       name: row.name,
-      latest: '',
+      latest: Number.NEGATIVE_INFINITY,
       rows: [],
     };
     entry.rows.push(row);
@@ -292,11 +317,24 @@ export async function queuedDeliveries(queryable: Queryable, owner: Owner): Prom
   }));
 
   const shownRows = hooks.flatMap((hook) => hook.shown);
-  const taskIds = [...new Set(shownRows.flatMap((row) => row.taskId ?? []))];
   const projectIds = [...new Set(shownRows.flatMap((row) => row.projectId ?? []))];
 
-  // The listed tasks' own deliveries, oldest first, for what they change.
-  const taskDeliveries: TaskDelivery[] = taskIds.length
+  const listedTasks = hooks.flatMap((hook) =>
+    hook.shown.flatMap((row) =>
+      row.taskId
+        ? [
+            and(
+              eq(webhookDeliveries.webhookId, hook.id),
+              sql`${webhookDeliveries.payload}->>'taskId' = ${row.taskId}`,
+            ),
+          ]
+        : [],
+    ),
+  );
+  // The listed tasks' own unattempted deliveries, oldest first, for what they change. A retry
+  // keeps its own schedule and sends what it said when it was first claimed, so it is only
+  // counted: it never joins what ending quiet mode sends at once.
+  const taskDeliveries: TaskDelivery[] = listedTasks.length
     ? await queryable
         .select({
           webhookId: webhookDeliveries.webhookId,
@@ -311,8 +349,9 @@ export async function queuedDeliveries(queryable: Queryable, owner: Owner): Prom
         .where(
           and(
             waiting,
+            eq(webhookDeliveries.attempts, 0),
             sql`${webhookDeliveries.event} LIKE 'task.%'`,
-            inArray(sql`${webhookDeliveries.payload}->>'taskId'`, taskIds),
+            or(...listedTasks),
           ),
         )
         .orderBy(webhookDeliveries.createdAt, webhookDeliveries.id)
@@ -333,12 +372,21 @@ export async function queuedDeliveries(queryable: Queryable, owner: Owner): Prom
       told.set(row, { nets, createdIn });
     }
   const [names, projectRows] = await Promise.all([
-    readNames(queryable, owner.workspaceId, wanted),
+    readNames(queryable, owner, wanted),
     projectIds.length
       ? queryable
           .select({ id: projects.id, name: projects.name, key: projects.key })
           .from(projects)
-          .where(and(eq(projects.workspaceId, owner.workspaceId), inArray(projects.id, projectIds)))
+          .where(
+            and(
+              eq(projects.workspaceId, owner.workspaceId),
+              inArray(
+                projects.workspaceId,
+                memberWorkspaces(queryable, owner.userId, owner.workspaceId),
+              ),
+              inArray(projects.id, projectIds),
+            ),
+          )
       : [],
   ]);
   const projectsById = new Map(projectRows.map((project) => [project.id, project]));
@@ -375,6 +423,7 @@ export async function queuedDeliveries(queryable: Queryable, owner: Owner): Prom
       taskKey: row.taskKey,
       deliveries: row.deliveries,
       comments: row.comments,
+      retrying: row.retrying,
       changeTypes: WEBHOOK_CHANGE_TYPES.filter((type) => types.has(type)),
       created: created
         ? { statusName: createdIn ? (names.statuses.get(createdIn) ?? null) : null }

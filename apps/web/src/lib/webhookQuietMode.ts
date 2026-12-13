@@ -207,7 +207,9 @@ export async function loadQuietModeQueue(workspaceId: string) {
   const latest = () => queueReads.get(workspaceId) === read;
   try {
     const queued = await api.webhookQueued(workspaceId, AbortSignal.timeout(10_000));
-    if (latest()) putQueue(workspaceId, { queued, loading: false, failed: false });
+    // A server upgraded since an earlier 404 answers now.
+    if (latest())
+      putQueue(workspaceId, { queued, loading: false, failed: false, unsupported: false });
   } catch (error) {
     if (!latest()) return;
     if (error instanceof ApiError && error.status === 404)

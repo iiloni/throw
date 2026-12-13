@@ -1,12 +1,12 @@
 import { Capacitor } from '@capacitor/core';
-import { autoUpdate, flip, offset, shift, useFloating } from '@floating-ui/react';
+import { autoUpdate, flip, offset, shift, size, useFloating } from '@floating-ui/react';
 import type {
   ActivityChange,
   WebhookQueued,
   WebhookQueuedChange,
   WebhookQueuedSubject,
 } from '@throw/shared';
-import { MessageSquare, Settings2, Webhook, WebhookOff } from 'lucide-react';
+import { MessageSquare, RotateCw, Settings2, Webhook, WebhookOff } from 'lucide-react';
 import { Slot } from 'radix-ui';
 import {
   type FocusEvent,
@@ -41,6 +41,8 @@ const CLOSE_DELAY = 120;
  * rail's foot. Each listed webhook shows at least one.
  */
 export const MAX_LISTED_SUBJECTS = 5;
+/** Lines a tile tells before the rest of its changes are counted. */
+export const MAX_TILE_LINES = 3;
 
 const finePointer = () =>
   typeof window !== 'undefined' && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
@@ -84,7 +86,10 @@ export function QuietModeHoverCard({
   useEffect(() => {
     if (!shown) return;
     const dismiss = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
+      if (event.key !== 'Escape') return;
+      // The card takes this Escape, so a board behind it does not also close or deselect.
+      event.preventDefault();
+      setOpen(false);
     };
     window.addEventListener('keydown', dismiss, true);
     return () => window.removeEventListener('keydown', dismiss, true);
@@ -143,7 +148,18 @@ export function QuietModeCard({
   const { refs, floatingStyles, placement } = useFloating({
     elements: { reference: anchor },
     placement: 'right-end',
-    middleware: [offset(10), flip({ padding: 8 }), shift({ padding: 8 })],
+    middleware: [
+      offset(10),
+      flip({ padding: 8 }),
+      shift({ padding: 8 }),
+      // Never taller than the window: it takes no pointer, so what it cuts off is only counted.
+      size({
+        padding: 8,
+        apply({ availableHeight, elements }) {
+          elements.floating.style.maxHeight = `${Math.max(0, availableHeight)}px`;
+        },
+      }),
+    ],
     whileElementsMounted: autoUpdate,
   });
   const side = placement.split('-')[0];
@@ -159,7 +175,7 @@ export function QuietModeCard({
         role="tooltip"
         data-side={side}
         className={cn(
-          'glass-thick flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-2.5 rounded-xl px-3.5 py-3 text-foreground text-sm',
+          'glass-thick flex max-h-[inherit] w-[min(22rem,calc(100vw-2rem))] flex-col gap-2.5 overflow-hidden rounded-xl px-3.5 py-3 text-foreground text-sm',
           'shadow-[inset_0_1px_0_var(--glass-highlight),0_10px_30px_-10px_var(--glass-shadow)]!',
           // As a hint grows out of its trigger; reduced motion keeps the fade.
           'fade-in-0 animate-in duration-200 ease-(--ease-emphasized)',
@@ -217,10 +233,18 @@ function QueueBody({ mode, queue }: { mode: Mode; queue: QuietModeQueue & { offl
   );
 }
 
-/** The card's lead line, with what turning it off sends. */
+/**
+ * The card's lead line: what turning it off sends at once, and apart from it the retries,
+ * which keep their own schedule (`setQuietMode` makes only unattempted deliveries due).
+ */
 export function queuedSummary(queued: WebhookQueued) {
-  const count = queued.deliveries;
-  return `${count} ${count === 1 ? 'delivery sends' : 'deliveries send'} when you turn it off.`;
+  const retrying = queued.webhooks.reduce((sum, webhook) => sum + webhook.retrying, 0);
+  const now = queued.deliveries - retrying;
+  const sends = now
+    ? `${now} ${now === 1 ? 'delivery sends' : 'deliveries send'} when you turn it off.`
+    : 'Nothing sends at once when you turn it off.';
+  if (!retrying) return sends;
+  return `${sends} ${retrying === 1 ? '1 retry keeps its' : `${retrying} retries keep their`} schedule.`;
 }
 
 /** The webhooks and their tiles that fit the card, and what is only counted. */
@@ -385,16 +409,18 @@ function SubjectTile({
     );
   }
   const context = contextOf(subject.taskId, namesOf(subject));
-  const lines = subjectLines(subject, context);
+  const told = subjectLines(subject, context);
+  const lines = told.slice(0, MAX_TILE_LINES);
+  const more = told.length - lines.length + subject.moreChanges;
   const key = subject.taskKey ?? 'Deleted task';
   return (
     <Tile
       label={key}
       node={
         lines.length ? (
-          <HistoryNode line={leadLine(lines)} context={context} />
+          <HistoryNode line={leadLine(told)} context={context} />
         ) : (
-          <PlainNode icon={MessageSquare} />
+          <PlainNode icon={subject.comments ? MessageSquare : RotateCw} />
         )
       }
     >
@@ -405,10 +431,15 @@ function SubjectTile({
         <HistoryLineText key={index} line={line} />
       ))}
       {subject.comments > 0 && <p>{plural(subject.comments, 'comment', 'comments')}</p>}
-      {subject.moreChanges > 0 && (
-        <p className="text-xs leading-5">
-          and {plural(subject.moreChanges, 'more change', 'more changes')}
+      {subject.retrying > 0 && (
+        <p>
+          {subject.retrying === 1
+            ? '1 retry on its own schedule'
+            : `${subject.retrying} retries on their own schedule`}
         </p>
+      )}
+      {more > 0 && (
+        <p className="text-xs leading-5">and {plural(more, 'more change', 'more changes')}</p>
       )}
     </Tile>
   );

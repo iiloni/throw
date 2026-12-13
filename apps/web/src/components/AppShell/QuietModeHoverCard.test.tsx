@@ -35,7 +35,12 @@ vi.mock('@/lib/api', async (actual) => ({
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { updateSyncStatus } from '@/lib/syncStatus';
 import { type QuietModeQueue, resetWebhookQuietMode } from '@/lib/webhookQuietMode';
-import { MAX_LISTED_SUBJECTS, QuietModeCard, QuietModeHoverCard } from './QuietModeHoverCard';
+import {
+  MAX_LISTED_SUBJECTS,
+  QuietModeCard,
+  QuietModeHoverCard,
+  queuedSummary,
+} from './QuietModeHoverCard';
 
 const workspaceId = '019a0000-0000-7000-8000-00000000000a';
 const taskId = '019a0000-0000-7000-8000-0000000000a1';
@@ -61,6 +66,7 @@ const queued: WebhookQueued = {
           taskKey: 'THR-12',
           deliveries: 3,
           comments: 2,
+          retrying: 0,
           changeTypes: ['created', 'moved', 'edited', 'comments'],
           created: { statusName: 'Backlog' },
           deleted: false,
@@ -84,6 +90,7 @@ const queued: WebhookQueued = {
           taskKey: 'THR-9',
           deliveries: 1,
           comments: 0,
+          retrying: 1,
           changeTypes: ['deleted'],
           created: null,
           deleted: true,
@@ -133,11 +140,31 @@ function card(queue: Partial<typeof idle>, mode = on) {
   return screen.getByRole('tooltip');
 }
 
+describe('queuedSummary', () => {
+  const withRetries = (deliveries: number, retrying: number) => ({
+    ...queued,
+    deliveries,
+    webhooks: [{ ...queued.webhooks[0]!, deliveries, retrying }],
+  });
+  it('counts only what ending quiet mode sends at once, and the retries apart', () => {
+    expect(queuedSummary(withRetries(1, 0))).toBe('1 delivery sends when you turn it off.');
+    expect(queuedSummary(withRetries(5, 2))).toBe(
+      '3 deliveries send when you turn it off. 2 retries keep their schedule.',
+    );
+    expect(queuedSummary(withRetries(1, 1))).toBe(
+      'Nothing sends at once when you turn it off. 1 retry keeps its schedule.',
+    );
+  });
+});
+
 describe('QuietModeCard', () => {
   it('lists what each webhook will send, by task and project setup', () => {
     const tooltip = card({ queued });
     expect(tooltip).toHaveTextContent('Quiet mode on');
-    expect(tooltip).toHaveTextContent('4 deliveries send when you turn it off.');
+    // The retry keeps its schedule: ending quiet mode makes only the other three due.
+    expect(tooltip).toHaveTextContent(
+      '3 deliveries send when you turn it off. 1 retry keeps its schedule.',
+    );
     expect(screen.getByRole('region', { name: 'Coding agent' })).toBeInTheDocument();
     const tiles = screen.getAllByRole('listitem');
     expect(tiles.map((tile) => tile.getAttribute('aria-label'))).toEqual([
@@ -153,11 +180,11 @@ describe('QuietModeCard', () => {
       'Created in Backlog',
       'Status Backlog to Doing',
       expect.stringMatching(/^Priority .+ to Now$/),
-      'Description edited',
       '2 comments',
-      'and 1 more change',
+      // The description's line is past the tile's three, counted with the server's one more.
+      'and 2 more changes',
     ]);
-    expect(lines(tiles[1]!)).toEqual(['THR-9', 'Deleted']);
+    expect(lines(tiles[1]!)).toEqual(['THR-9', 'Deleted', '1 retry on its own schedule']);
     expect(lines(tiles[2]!)).toEqual(['THR', 'Throw setup changed']);
     expect(tiles[0]!.querySelector('[data-history-node]')).toHaveAttribute(
       'data-history-node',
@@ -237,7 +264,8 @@ describe('QuietModeHoverCard', () => {
     const button = screen.getByRole('button', { name: 'Quiet mode' });
     fireEvent.pointerEnter(button, { pointerType: 'mouse', buttons: 0 });
     await screen.findByRole('tooltip');
-    fireEvent.keyDown(window, { key: 'Escape' });
+    // The card takes the key, so the board behind it does not close its task as well.
+    expect(fireEvent.keyDown(window, { key: 'Escape' })).toBe(false);
     expect(screen.queryByRole('tooltip')).toBeNull();
     fireEvent.pointerLeave(button, { pointerType: 'mouse' });
     fireEvent.pointerEnter(button, { pointerType: 'mouse', buttons: 0 });
