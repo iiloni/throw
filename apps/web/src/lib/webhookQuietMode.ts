@@ -1,4 +1,4 @@
-import type { WebhookQuietMode } from '@throw/shared';
+import type { WebhookQueued, WebhookQuietMode } from '@throw/shared';
 import { useCallback, useEffect } from 'react';
 import { toast } from 'sonner';
 import { ApiError, api } from './api';
@@ -90,6 +90,8 @@ async function toggle(workspaceId: string) {
     generations.set(workspaceId, (generations.get(workspaceId) ?? 0) + 1);
     if (loading.has(workspaceId)) askAgain.add(workspaceId);
     put(workspaceId, { status: 'ready', mode, saving: false });
+    // Ending it sent what waited; starting it again begins a new queue.
+    forgetQueue(workspaceId);
     channel?.postMessage(workspaceId);
   } catch {
     put(workspaceId, { status: 'ready', mode: current.mode, saving: false });
@@ -140,7 +142,13 @@ export function useWebhookQuietMode(workspaceId: string | undefined) {
   if (!entry || entry.status !== 'ready') return null;
   // Quiet mode left on stays offered after its last webhook is turned off, so it can end.
   if (!entry.mode.quiet && (!usable || entry.mode.enabledWebhooks === 0)) return null;
-  return { quiet: entry.mode.quiet, saving: entry.saving, usable, toggle: onToggle };
+  return {
+    quiet: entry.mode.quiet,
+    since: entry.mode.since,
+    saving: entry.saving,
+    usable,
+    toggle: onToggle,
+  };
 }
 
 /** What the toggle says it does, beside its label. */
@@ -154,10 +162,81 @@ export const quietModeHint = (quiet: boolean, usable = true) =>
 /** Read with the phone's title while its mark shows. */
 export const QUIET_MODE_DESCRIPTION = 'Quiet mode is on: webhooks are paused.';
 
+/**
+ * What quiet mode holds (THR-253): the user's waiting deliveries, read from the server each
+ * time the preview opens while online, so it is never older than the look that asked for it.
+ * The last answer stays shown while the next is on its way, and offline, as what was last seen.
+ */
+export type QuietModeQueue = {
+  queued: WebhookQueued | null;
+  loading: boolean;
+  /** The last read failed; `queued`, if any, is from before. */
+  failed: boolean;
+  /** An older server has no preview. */
+  unsupported: boolean;
+};
+
+const EMPTY_QUEUE: QuietModeQueue = {
+  queued: null,
+  loading: false,
+  failed: false,
+  unsupported: false,
+};
+const queues = createStore<ReadonlyMap<string, QuietModeQueue>>(new Map());
+/** Bumped by every read, so only the latest one answers. */
+const queueReads = new Map<string, number>();
+
+function putQueue(workspaceId: string, change: Partial<QuietModeQueue>) {
+  const next = new Map(queues.get());
+  next.set(workspaceId, { ...(next.get(workspaceId) ?? EMPTY_QUEUE), ...change });
+  queues.set(next);
+}
+
+function forgetQueue(workspaceId: string) {
+  if (!queues.get().has(workspaceId)) return;
+  queueReads.set(workspaceId, (queueReads.get(workspaceId) ?? 0) + 1);
+  const next = new Map(queues.get());
+  next.delete(workspaceId);
+  queues.set(next);
+}
+
+export async function loadQuietModeQueue(workspaceId: string) {
+  const read = (queueReads.get(workspaceId) ?? 0) + 1;
+  queueReads.set(workspaceId, read);
+  putQueue(workspaceId, { loading: true });
+  const latest = () => queueReads.get(workspaceId) === read;
+  try {
+    const queued = await api.webhookQueued(workspaceId, AbortSignal.timeout(10_000));
+    if (latest()) putQueue(workspaceId, { queued, loading: false, failed: false });
+  } catch (error) {
+    if (!latest()) return;
+    if (error instanceof ApiError && error.status === 404)
+      putQueue(workspaceId, { queued: null, loading: false, unsupported: true });
+    else putQueue(workspaceId, { loading: false, failed: true });
+  }
+}
+
+/**
+ * The preview of what quiet mode holds, read again whenever `open` turns true while online
+ * (and on reconnecting while open). `offline` says the answer, if any, is what was last seen.
+ */
+export function useQuietModeQueue(workspaceId: string | undefined, open: boolean) {
+  const all = queues.use();
+  const { offline, signedOut } = useSyncStatus();
+  const online = !offline && !signedOut;
+  useEffect(() => {
+    if (workspaceId && open && online) void loadQuietModeQueue(workspaceId);
+  }, [workspaceId, open, online]);
+  const queue = (workspaceId && all.get(workspaceId)) || EMPTY_QUEUE;
+  return { ...queue, offline: !online };
+}
+
 /** For tests: forget every workspace's answer. */
 export function resetWebhookQuietMode() {
   entries.set(new Map());
   loading.clear();
   askAgain.clear();
   generations.clear();
+  queues.set(new Map());
+  queueReads.clear();
 }

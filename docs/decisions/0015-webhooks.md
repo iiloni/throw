@@ -3,7 +3,8 @@
 Status: accepted (2026-11-22); quiet windows added 2026-11-23, made webhook-wide 2026-11-25,
 typing heartbeat added 2026-12-04, quiet mode added 2026-12-04, mention webhooks added
 2026-12-09, woken by replies 2026-12-11, linked to agents with project changes 2026-12-12 and
-filtered by kind, status and source 2026-12-13
+filtered by kind, status and source 2026-12-13, quiet mode's preview of what it holds
+2026-12-13
 
 ## Context
 
@@ -208,6 +209,19 @@ off: the rail's toggle on a desktop, a switch in the phone's project switcher.
   on, the rail's row is amber and says On, and the phone's title carries a mark, so it is not
   left on by mistake. `webhook.test` is still sent
   at once.
+- **What it holds** (THR-253). On a desktop, a mouse resting on the rail's toggle while quiet
+  mode is on, or the keyboard reaching it, shows a card of what turning it off will send, in
+  place of its hint: `GET /api/webhooks/quiet-mode/queued` (`queuedDeliveries` in
+  `quietMode.ts`) lists the user's turned-on webhooks with their `pending` deliveries, grouped
+  in the query by task or project setup, each with the kinds of change folded into it, its
+  comment count and the task's title now. `held` deliveries (nothing to say) and
+  `webhook.test` are left out, as ending quiet mode sends neither, while retries are counted
+  apart. A webhook lists its five most recently changed subjects and counts the rest. Like a
+  delivery, it names tasks and projects only: never a receiver's address or a comment's text.
+  The app reads it each time the card opens online, keeps the last answer to show offline,
+  and against an older server (404) shows the hint's words alone. While quiet mode is off the
+  toggle keeps its plain hint: a window sends within minutes by itself, and the question the
+  card answers, what ending the pause will send, only arises while it is paused.
 
 ### Mention webhooks
 

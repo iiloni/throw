@@ -71,6 +71,7 @@ import {
   reminderSettingsSchema,
   testPushResponseSchema,
   txidResponseSchema,
+  webhookQueuedSchema,
   webhookQuietModeSchema,
   webhookResponseSchema,
   webhookSecretResponseSchema,
@@ -286,6 +287,12 @@ export const api = {
       cache: 'no-store',
       signal,
     }).then(webhookQuietModeSchema.parse),
+  /** What the user's webhooks there have waiting to send (THR-253). An older server answers 404. */
+  webhookQueued: (workspaceId: string, signal?: AbortSignal) =>
+    request<unknown>(`/webhooks/quiet-mode/queued?workspaceId=${encodeURIComponent(workspaceId)}`, {
+      cache: 'no-store',
+      signal,
+    }).then(webhookQueuedSchema.parse),
   setWebhookQuietMode: (body: SetWebhookQuietMode) =>
     request<unknown>('/webhooks/quiet-mode', {
       method: 'PUT',

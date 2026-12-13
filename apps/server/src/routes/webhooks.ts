@@ -6,6 +6,7 @@ import {
   setWebhookQuietModeSchema,
   updateWebhookSchema,
   type Webhook,
+  webhookQueuedSchema,
   webhookQuietModeQuerySchema,
   webhookQuietModeSchema,
   webhookResponseSchema,
@@ -25,7 +26,7 @@ import { isMember, memberWorkspaces } from '../lib/workspaces';
 import { webhookPolicy, webhookSecretKey } from '../webhooks/config';
 import { buildPayload, dropUnfollowed, shortenWaiting } from '../webhooks/enqueue';
 import { checkWebhookUrl } from '../webhooks/policy';
-import { quietModeState, setQuietMode } from '../webhooks/quietMode';
+import { queuedDeliveries, quietModeState, setQuietMode } from '../webhooks/quietMode';
 import { sendWebhook } from '../webhooks/send';
 import { decryptSecret, encryptSecret, newWebhookSecret } from '../webhooks/signing';
 import { recordOutcome } from '../webhooks/worker';
@@ -295,6 +296,17 @@ export const webhookRoutes = new Hono<AppEnv>()
     if (!(await isMember(db, userId, workspaceId)))
       return c.json({ error: 'Workspace not found' }, 404);
     return c.json(webhookQuietModeSchema.parse(await quietModeState(db, { userId, workspaceId })));
+  })
+  /**
+   * What the user's webhooks in a workspace have waiting to send (THR-253), for the quiet mode
+   * toggle's preview. Someone outside it gets 404, as does a server from before.
+   */
+  .get('/quiet-mode/queued', zValidator('query', webhookQuietModeQuerySchema), async (c) => {
+    const userId = c.get('user')!.id;
+    const { workspaceId } = c.req.valid('query');
+    if (!(await isMember(db, userId, workspaceId)))
+      return c.json({ error: 'Workspace not found' }, 404);
+    return c.json(webhookQueuedSchema.parse(await queuedDeliveries(db, { userId, workspaceId })));
   })
   /** Pauses the user's webhooks in a workspace, or ends the pause and sends what waited. */
   .put('/quiet-mode', zValidator('json', setWebhookQuietModeSchema), async (c) => {

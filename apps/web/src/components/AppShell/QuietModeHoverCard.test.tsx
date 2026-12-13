@@ -1,0 +1,217 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { WebhookQueued } from '@throw/shared';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const server = vi.hoisted(() => ({
+  queued: vi.fn<(workspaceId: string) => Promise<WebhookQueued>>(),
+}));
+vi.mock('@/lib/api', async (actual) => ({
+  ...(await actual<typeof import('@/lib/api')>()),
+  api: { webhookQueued: server.queued },
+}));
+
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { updateSyncStatus } from '@/lib/syncStatus';
+import { type QuietModeQueue, resetWebhookQuietMode } from '@/lib/webhookQuietMode';
+import { MAX_LISTED_WEBHOOKS, QuietModeCard, QuietModeHoverCard } from './QuietModeHoverCard';
+
+const workspaceId = '019a0000-0000-7000-8000-00000000000a';
+const taskId = '019a0000-0000-7000-8000-0000000000a1';
+const webhookId = '019a0000-0000-7000-8000-0000000000b1';
+type Mode = { quiet: boolean; since: string | null; usable: boolean };
+const on: Mode = { quiet: true, since: '2026-12-04T10:00:00.000Z', usable: true };
+
+const queued: WebhookQueued = {
+  workspaceId,
+  quiet: true,
+  deliveries: 4,
+  webhooks: [
+    {
+      id: webhookId,
+      name: 'Coding agent',
+      deliveries: 4,
+      retrying: 1,
+      moreSubjects: 2,
+      subjects: [
+        {
+          kind: 'task',
+          taskId,
+          taskKey: 'THR-12',
+          title: 'Write the docs',
+          deliveries: 3,
+          comments: 2,
+          changeTypes: ['created', 'moved', 'comments'],
+        },
+        {
+          kind: 'task',
+          taskId: '019a0000-0000-7000-8000-0000000000a2',
+          taskKey: 'THR-9',
+          title: null,
+          deliveries: 1,
+          comments: 0,
+          changeTypes: ['deleted'],
+        },
+        {
+          kind: 'structure',
+          projectId: '019a0000-0000-7000-8000-0000000000c1',
+          projectKey: 'THR',
+          projectName: 'Throw',
+          deliveries: 1,
+        },
+      ],
+    },
+  ],
+};
+const idle: QuietModeQueue & { offline: boolean } = {
+  queued: null,
+  loading: false,
+  failed: false,
+  unsupported: false,
+  offline: false,
+};
+
+beforeEach(() => {
+  resetWebhookQuietMode();
+  server.queued.mockReset().mockResolvedValue(queued);
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: true,
+    media: query,
+    addEventListener() {},
+    removeEventListener() {},
+    addListener() {},
+    removeListener() {},
+  }));
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  updateSyncStatus({ offline: false, signedOut: false });
+});
+
+function card(queue: Partial<typeof idle>, mode = on) {
+  const anchor = document.createElement('button');
+  document.body.append(anchor);
+  render(<QuietModeCard anchor={anchor} mode={mode} queue={{ ...idle, ...queue }} />);
+  return screen.getByRole('tooltip');
+}
+
+describe('QuietModeCard', () => {
+  it('lists what each webhook will send, by task and project setup', () => {
+    const tooltip = card({ queued });
+    expect(tooltip).toHaveTextContent('Quiet mode on');
+    expect(tooltip).toHaveTextContent('4 deliveries send when you turn it off.');
+    expect(screen.getByRole('region', { name: 'Coding agent' })).toBeInTheDocument();
+    const rows = screen.getAllByRole('listitem').map((row) => row.textContent);
+    expect(rows).toEqual([
+      'THR-12Write the docsNew · Moved · 2 comments',
+      'THR-9Deleted taskDeleted',
+      'THRThrowSetup',
+    ]);
+    expect(tooltip).toHaveTextContent('and 2 more · 1 retrying on schedule');
+  });
+
+  it('says when nothing is queued yet', () => {
+    const tooltip = card({ queued: { ...queued, deliveries: 0, webhooks: [] } });
+    expect(tooltip).toHaveTextContent('Nothing queued yet.');
+    expect(screen.queryByRole('listitem')).toBeNull();
+  });
+
+  it('counts the webhooks past those it lists', () => {
+    const webhooks = Array.from({ length: MAX_LISTED_WEBHOOKS + 2 }, (_, index) => ({
+      ...queued.webhooks[0]!,
+      id: `019a0000-0000-7000-8000-00000000010${index}`,
+      name: `Hook ${index}`,
+    }));
+    card({ queued: { ...queued, webhooks } });
+    expect(screen.getAllByRole('region')).toHaveLength(MAX_LISTED_WEBHOOKS);
+    expect(screen.getByRole('tooltip')).toHaveTextContent('and 2 more webhooks');
+  });
+
+  it('says offline what it last saw, or that it cannot look', () => {
+    expect(card({ offline: true }, { ...on, usable: false })).toHaveTextContent(
+      'Offline. Reconnect to see what is waiting and to turn it off.',
+    );
+    cleanup();
+    const tooltip = card({ queued, offline: true }, { ...on, usable: false });
+    expect(tooltip).toHaveTextContent('Write the docs');
+    expect(tooltip).toHaveTextContent('Offline: this is what was waiting when last checked.');
+  });
+
+  it('says it is checking before the first answer, and falls back to the hint on an older server', () => {
+    expect(card({ loading: true })).toHaveTextContent('Checking what is waiting…');
+    cleanup();
+    expect(card({ unsupported: true })).toHaveTextContent(
+      'Quiet mode on: webhooks are paused. Turn it off to send what changed.',
+    );
+  });
+});
+
+function toggle(mode = on) {
+  return render(
+    <TooltipProvider>
+      <QuietModeHoverCard workspaceId={workspaceId} mode={mode}>
+        <button type="button" aria-label="Quiet mode" aria-pressed={mode.quiet} />
+      </QuietModeHoverCard>
+    </TooltipProvider>,
+  );
+}
+
+describe('QuietModeHoverCard', () => {
+  it('opens on a resting mouse, reads what is queued and closes on a press', async () => {
+    toggle();
+    const button = screen.getByRole('button', { name: 'Quiet mode' });
+    expect(button).toHaveAccessibleDescription(
+      'Quiet mode on: webhooks are paused. Turn it off to send what changed.',
+    );
+    fireEvent.pointerEnter(button, { pointerType: 'mouse', buttons: 0 });
+    const tooltip = await screen.findByRole('tooltip');
+    expect(server.queued).toHaveBeenCalledWith(workspaceId, expect.any(AbortSignal));
+    await waitFor(() => expect(tooltip).toHaveTextContent('Write the docs'));
+    expect(button.getAttribute('aria-describedby')).toContain(tooltip.id);
+
+    fireEvent.pointerDown(button, { pointerType: 'mouse' });
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
+  it('reads again each time it opens, and closes on Escape', async () => {
+    toggle();
+    const button = screen.getByRole('button', { name: 'Quiet mode' });
+    fireEvent.pointerEnter(button, { pointerType: 'mouse', buttons: 0 });
+    await screen.findByRole('tooltip');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    fireEvent.pointerLeave(button, { pointerType: 'mouse' });
+    fireEvent.pointerEnter(button, { pointerType: 'mouse', buttons: 0 });
+    await screen.findByRole('tooltip');
+    await waitFor(() => expect(server.queued).toHaveBeenCalledTimes(2));
+  });
+
+  it('never opens for touch, and not at all while quiet mode is off', async () => {
+    const { unmount } = toggle();
+    const button = screen.getByRole('button', { name: 'Quiet mode' });
+    fireEvent.pointerEnter(button, { pointerType: 'touch', buttons: 0 });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 400)));
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    unmount();
+
+    toggle({ quiet: false, since: null, usable: true });
+    const off = screen.getByRole('button', { name: 'Quiet mode' });
+    fireEvent.pointerEnter(off, { pointerType: 'mouse', buttons: 0 });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 400)));
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    expect(off).not.toHaveAttribute('aria-describedby');
+    expect(server.queued).not.toHaveBeenCalled();
+  });
+
+  it('shows what it last saw offline without asking', async () => {
+    toggle();
+    const button = screen.getByRole('button', { name: 'Quiet mode' });
+    fireEvent.pointerEnter(button, { pointerType: 'mouse', buttons: 0 });
+    await waitFor(() => expect(screen.getByRole('tooltip')).toHaveTextContent('Write the docs'));
+    fireEvent.pointerDown(button, { pointerType: 'mouse' });
+    act(() => updateSyncStatus({ offline: true }));
+    fireEvent.pointerEnter(button, { pointerType: 'mouse', buttons: 0 });
+    const tooltip = await screen.findByRole('tooltip');
+    expect(tooltip).toHaveTextContent('Offline: this is what was waiting when last checked.');
+    expect(server.queued).toHaveBeenCalledOnce();
+  });
+});
