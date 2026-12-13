@@ -4,6 +4,10 @@ import { AtSign, CircleDot, MessageSquare, MessagesSquare, SquarePlus } from 'lu
 import { useMemo } from 'react';
 import { toast } from 'sonner';
 import { ProjectIcon } from '@/components/ProjectIcon/ProjectIcon';
+import {
+  SegmentedChoice,
+  type SegmentedOption,
+} from '@/components/SegmentedChoice/SegmentedChoice';
 import { SettingsRow, SettingsSection } from '@/components/SettingsSection/SettingsSection';
 import { Switch } from '@/components/ui/switch';
 import { useProjects, useWorkspaces } from '@/lib/collections';
@@ -14,6 +18,7 @@ import {
   useNotificationSettings,
 } from '@/lib/notificationSettings';
 import { projectsIn } from '@/lib/projects';
+import type { PushState } from '@/lib/push';
 import { workspacesInOrder } from '@/lib/workspaces';
 
 type Trigger = keyof Pick<
@@ -27,6 +32,31 @@ const TRIGGERS: { key: Trigger; label: string; icon: LucideIcon }[] = [
   { key: 'statusChanges', label: 'Status changes', icon: CircleDot },
   { key: 'newTasks', label: 'New tasks', icon: SquarePlus },
 ];
+
+type PushMode = NotificationSettings['pushMode'];
+
+const PUSH_MODES = [
+  { value: 'off', label: 'Off' },
+  { value: 'mentions', label: 'Mentions' },
+  { value: 'all', label: 'All' },
+] as const satisfies readonly SegmentedOption<PushMode>[];
+
+const PUSH_MODE_HINTS: Record<PushMode, string> = {
+  off: 'Activity stays in Throw and rings nowhere.',
+  mentions: 'Rings when someone mentions you or replies to your comment.',
+  all: 'Rings for all the activity chosen above.',
+};
+
+/** What the push choice means here, given this browser's notifications (`usePushState`). */
+function pushDescription(mode: PushMode, browser: PushState) {
+  const here =
+    mode === 'off'
+      ? ''
+      : browser === 'on'
+        ? ' It rings in every browser with notifications on, this one included.'
+        : ' Notifications are off in this browser: turn them on above to get it here.';
+  return `${PUSH_MODE_HINTS[mode]}${here}`;
+}
 
 function saved(change: Promise<unknown>) {
   change.catch(() =>
@@ -82,10 +112,12 @@ function ProjectMutes({
 
 /**
  * Settings > Notifications' activity (ADR 0023): which changes others make count for the
- * user, the projects they muted, and whether reading notifications reads comments too. Kept on
- * the server for the account, so they apply on every device.
+ * user, which of them ring as Web Push, the projects they muted, and whether reading
+ * notifications reads comments too. Kept on the server for the account, so they apply on every
+ * device. `browserPush` is this browser's notification state; the push choice shows only where
+ * a browser can take Web Push (not in the Android app, which rings reminders alone).
  */
-export function ActivitySettings() {
+export function ActivitySettings({ browserPush = null }: { browserPush?: PushState | null }) {
   const settings = useNotificationSettings();
   const { workspaces } = useWorkspaces();
   const { projects } = useProjects();
@@ -122,6 +154,19 @@ export function ActivitySettings() {
           </SettingsRow>
         ))}
       </SettingsSection>
+      {browserPush !== null && browserPush !== 'unsupported' && (
+        <SettingsSection
+          title="Push notifications"
+          description={pushDescription(settings.pushMode, browserPush)}
+        >
+          <SegmentedChoice
+            legend="Push notifications for activity"
+            options={PUSH_MODES}
+            value={settings.pushMode}
+            onChange={(pushMode) => saved(updateNotificationSettings({ pushMode }))}
+          />
+        </SettingsSection>
+      )}
       {groups.map(({ workspace, projects: shown }) => (
         <ProjectMutes
           key={workspace.id}

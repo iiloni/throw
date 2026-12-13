@@ -10,6 +10,7 @@ import { appContentSecurityPolicy, securityHeaders } from './lib/securityHeaders
 import { startLinkPreviewWorker } from './linkPreviews';
 import { pruneExpiredTickets } from './mcpOauth/tokens';
 import { startNotificationPruner } from './notifications/prune';
+import { startActivityPush } from './notifications/push';
 import { startReminderSchedule } from './reminders/scheduler';
 import { startWebhookWorker } from './webhooks/worker';
 
@@ -54,6 +55,8 @@ const ticketCleanup = setInterval(async () => {
 }, 60_000).unref();
 const reminderSchedule = startReminderSchedule();
 const notificationPruner = startNotificationPruner();
+// Sends the activity pushes each write queues as it commits (ADR 0023).
+const activityPush = startActivityPush();
 const webhookWorker = startWebhookWorker({ paused: isBusy });
 // Picks up previews a previous run left pending, then each one a write adds.
 const linkPreviewWorker = startLinkPreviewWorker({ paused: isBusy });
@@ -72,6 +75,7 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
       linkPreviewWorker.stop(),
       reminderSchedule.stop(),
       notificationPruner.stop(),
+      activityPush.stop(),
     ]).finally(() => process.exit(0));
   });
 }

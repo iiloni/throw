@@ -5,6 +5,7 @@ import { type Account, getAccounts, getSignedInUser } from './auth';
 import { checkCompatibility, remindersSupported } from './compatibility';
 import {
   NOTIFICATION_ACCOUNT_PARAM,
+  NOTIFICATION_COMMENT_PARAM,
   NOTIFICATION_TASK_PARAM,
   OPEN_TASK_MESSAGE,
   WHICH_ACCOUNT_MESSAGE,
@@ -12,9 +13,10 @@ import {
 import { createStore } from './store';
 
 /**
- * Reminder notifications in a browser or an installed web app come by Web Push (ADR 0021):
- * this browser subscribes with its push service and gives the server the subscription, for
- * every account signed in on it (ADR 0016). The Android app rings reminders itself, with offline alarms.
+ * Reminder notifications in a browser or an installed web app come by Web Push (ADR 0021), as do
+ * the activity pushes an account opts into (ADR 0023): this browser subscribes with its push
+ * service and gives the server the subscription, for every account signed in on it (ADR 0016).
+ * The Android app rings reminders itself, with offline alarms, and takes no activity pushes.
  *
  * - `needs-install`: iOS only allows push to a web app added to the Home Screen.
  * - `unsupported`: no push in this browser, no service worker (the dev server has none).
@@ -366,13 +368,16 @@ const openTaskSchema = z.object({
   type: z.literal(OPEN_TASK_MESSAGE),
   taskId: z.string(),
   userId: z.string().nullable().optional(),
+  commentId: z.uuid().nullable().optional(),
 });
 
+export type OpenNotification = (taskId: string, userId?: string, commentId?: string) => void;
+
 /**
- * A notification that was tapped asks the open app to show its task. It says whose task it is,
- * since the app may be showing another account's.
+ * A notification that was tapped asks the open app to show its task, and the comment an activity
+ * notification is about. It says whose task it is, since the app may be showing another account's.
  */
-export function onNotificationOpen(open: (taskId: string, userId?: string) => void) {
+export function onNotificationOpen(open: OpenNotification) {
   if (android()) {
     const listening = native().then((bridge) => bridge.onOpen(open));
     return () => void listening.then((stop) => stop());
@@ -386,7 +391,10 @@ export function onNotificationOpen(open: (taskId: string, userId?: string) => vo
       return;
     }
     const message = openTaskSchema.safeParse(data);
-    if (message.success) open(message.data.taskId, message.data.userId ?? undefined);
+    if (message.success) {
+      const { taskId, userId, commentId } = message.data;
+      open(taskId, userId ?? undefined, commentId ?? undefined);
+    }
   };
   navigator.serviceWorker.addEventListener('message', listener);
   return () => navigator.serviceWorker.removeEventListener('message', listener);
@@ -394,13 +402,19 @@ export function onNotificationOpen(open: (taskId: string, userId?: string) => vo
 
 /**
  * The task a notification opened this window for, read once from its address: a tap with no
- * window of the app open starts it with `?reminder=<task>&account=<user>`.
+ * window of the app open starts it with `?reminder=<task>&account=<user>`, and `&comment=<id>`
+ * for an activity notification about a comment.
  */
-function readLaunch(): { taskId: string; userId?: string } | null {
+function readLaunch(): { taskId: string; userId?: string; commentId?: string } | null {
   const params = new URLSearchParams(window.location.search);
   const taskId = params.get(NOTIFICATION_TASK_PARAM);
   if (!taskId || !z.uuid().safeParse(taskId).success) return null;
-  return { taskId, userId: params.get(NOTIFICATION_ACCOUNT_PARAM) ?? undefined };
+  const commentId = params.get(NOTIFICATION_COMMENT_PARAM);
+  return {
+    taskId,
+    userId: params.get(NOTIFICATION_ACCOUNT_PARAM) ?? undefined,
+    commentId: commentId && z.uuid().safeParse(commentId).success ? commentId : undefined,
+  };
 }
 
 // Read as the app loads: the home page sends `/` on to the remembered board, taking the

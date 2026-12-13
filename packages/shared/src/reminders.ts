@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isTimeZone } from './backups';
+import { activityPushSchema } from './notifications';
 
 /**
  * Reminders (ADR 0021). A user has at most one reminder per task. Its times are wall
@@ -503,8 +504,8 @@ export type PushKey = z.infer<typeof pushKeySchema>;
 export const testPushResponseSchema = z.object({ sent: z.number().int().nonnegative() });
 export type TestPushResponse = z.infer<typeof testPushResponseSchema>;
 
-/** What a push message carries to the service worker. */
-export const pushMessageSchema = z.object({
+/** A reminder ringing, or Settings' test notification. */
+export const reminderPushSchema = z.object({
   type: z.enum(['reminder', 'test']),
   taskId: z.uuid().nullable(),
   title: z.string(),
@@ -512,4 +513,13 @@ export const pushMessageSchema = z.object({
   /** Whose task it is, for a browser signed in to several accounts. The server adds it. */
   userId: z.string().optional(),
 });
+
+/**
+ * What a push message carries to the service worker. Every kind has `title`, `body`, `taskId`
+ * and `userId`, which is all a service worker from before activity pushes reads.
+ */
+export const pushMessageSchema = z.discriminatedUnion('type', [
+  reminderPushSchema,
+  activityPushSchema,
+]);
 export type PushMessage = z.infer<typeof pushMessageSchema>;

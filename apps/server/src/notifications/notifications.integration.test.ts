@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  type ActivityPush,
   API_PROTOCOL_HEADER,
   type CommentBody,
   DEFAULT_NOTIFICATION_SETTINGS,
@@ -486,6 +487,110 @@ describe.skipIf(!base)('activity notifications against Postgres', () => {
       await sql`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES (${workspaceId}, ${member.id}, 'member')`;
     }
     expect((await settings(undefined, member)).mutedProjectIds).toEqual([]);
+  });
+
+  it('pushes committed activity by each reader’s push mode and never a rolled-back write', async () => {
+    const { startActivityPush } = await import('./push');
+    const { notifyTask } = await import('./write');
+    const { updateTask } = await import('../lib/taskWrites');
+    const sent: { userId: string; message: ActivityPush }[] = [];
+    const pusher = startActivityPush({
+      gatherMs: 10,
+      send: async (userId, message) => {
+        sent.push({ userId, message });
+      },
+    });
+    await pusher.ready;
+    // Every write below has committed when it returns; the push follows within the gather.
+    const pushed = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      return sent.splice(0);
+    };
+    const move = (after: string, before: string, as = member) =>
+      request(
+        `tasks/${id}`,
+        'PATCH',
+        { changeId: randomUUID(), changes: { statusId: { before, after } } },
+        as,
+      );
+    const id = await task();
+    try {
+      // Off, the default: notifications still fold, but nothing rings.
+      await comment(id, member, mention());
+      expect(await notification(id)).toMatchObject({ latestKind: 'mention' });
+      expect(await pushed()).toEqual([]);
+
+      await settings({ pushMode: 'mentions' });
+      await comment(id);
+      expect((await move(done, backlog)).status).toBe(200);
+      expect(await pushed()).toEqual([]);
+      const question = await comment(id, owner);
+      const answer = await comment(id, member, plain, question.id);
+      expect(await pushed()).toEqual([
+        {
+          userId: owner.id,
+          message: {
+            type: 'activity',
+            taskId: id,
+            userId: owner.id,
+            workspaceId,
+            projectId,
+            taskKey: expect.stringMatching(/^ACT-\d+$/),
+            title: expect.stringMatching(/^ACT-\d+ · Discuss$/),
+            body: 'Member replied to you',
+            notificationKind: 'reply',
+            commentId: answer.id,
+            tag: `throw-activity:${owner.id}:${id}`,
+          },
+        },
+      ]);
+
+      await settings({ pushMode: 'all', statusChanges: true });
+      await updateTask(agent(), id, {
+        changeId: randomUUID(),
+        changes: { statusId: { before: done, after: backlog } },
+      });
+      expect(await pushed()).toEqual([
+        {
+          userId: owner.id,
+          message: expect.objectContaining({
+            notificationKind: 'status',
+            body: 'Reviewer moved it to Backlog',
+          }),
+        },
+      ]);
+      // The reader's own direct writes, a trigger turned off and a muted project stay silent.
+      await comment(id, owner);
+      await settings({ comments: false });
+      await comment(id);
+      await settings({ comments: true });
+      expect((await request(`notifications/muted-projects/${projectId}`, 'PUT')).status).toBe(200);
+      await comment(id, member, mention());
+      expect(await pushed()).toEqual([]);
+      expect((await request(`notifications/muted-projects/${projectId}`, 'DELETE')).status).toBe(
+        200,
+      );
+
+      const status = { id: done, name: 'Done', category: 'done' as const };
+      await expect(
+        db.transaction(async (tx) => {
+          await notifyTask(tx, { kind: 'github' }, id, { kind: 'status', status });
+          throw new Error('Rolled back');
+        }),
+      ).rejects.toThrow('Rolled back');
+      expect(await pushed()).toEqual([]);
+      await db.transaction((tx) =>
+        notifyTask(tx, { kind: 'github' }, id, { kind: 'status', status }),
+      );
+      expect(await pushed()).toEqual([
+        {
+          userId: owner.id,
+          message: expect.objectContaining({ body: 'GitHub moved it to Done' }),
+        },
+      ]);
+    } finally {
+      await pusher.stop();
+    }
   });
 
   it('prunes only rows read over 30 days ago, preserving never-read and reawakened rows', async () => {

@@ -126,7 +126,11 @@ so opening a task on either board reads it and a screen left under another reads
 `lib/notificationSettings.ts` caches the settings and project mutes per server and account
 (refreshed at launch and on return by `watchNotificationSettings`, cleared on sign-out) and
 sends changes online; Settings → Notifications shows them (`NotificationSettings/ActivitySettings.tsx`).
-Activity push follows separately.
+Activity Web Push (THR-268) follows the account's `pushMode` (`pushesActivity` in
+`@throw/shared`): `notifyTask` queues each push as a `NOTIFY` that only a commit delivers
+(`queueActivityPushes` in `notifications/push.ts`), and `startActivityPush` gathers bursts and sends
+them through `notifyUser`, outside any transaction. `sw.ts` shows them under a per-reader, per-task
+tag, and a tap opens the task in that account at the comment (`lib/commentFocus.ts`).
 
 Personal time reminders (ADR 0021) sync as `reminders` behind the `reminders` capability.
 The key is user and task. A workspace-membership FK removes a departing member’s reminders.

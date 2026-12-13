@@ -10,23 +10,24 @@ import { syncReminderSettings } from './reminderSettings';
 const TASK_WAIT_MS = 30_000;
 
 /**
- * Opens tasks from tapped reminder notifications (ADR 0021): from the service worker's message
- * to an open window, or from the address a new window was started with. A reminder for another
- * account signed in here switches to it first. Returns a cleanup.
+ * Opens tasks from tapped reminder (ADR 0021) and activity (ADR 0023) notifications: from the
+ * service worker's message to an open window, or from the address a new window was started with.
+ * One for another account signed in here switches to it first. An activity notification about a
+ * comment opens its task at that comment. Returns a cleanup.
  */
-export function watchReminderNotifications(openTask: (task: Task) => void) {
+export function watchReminderNotifications(openTask: (task: Task, commentId?: string) => void) {
   const current = getSignedInUser()?.id;
-  const show = (taskId: string, userId?: string) => {
+  const show = (taskId: string, userId?: string, commentId?: string) => {
     if (userId && userId !== current) {
       if (getAccounts().some(({ user }) => user.id === userId))
-        switchAccount(userId, notificationPath(taskId, userId));
+        switchAccount(userId, notificationPath(taskId, userId, commentId));
       return;
     }
-    whenTaskSynced(taskId, openTask, TASK_WAIT_MS);
+    whenTaskSynced(taskId, (task) => openTask(task, commentId), TASK_WAIT_MS);
   };
   const stop = onNotificationOpen(show);
   const launch = takeNotificationLaunch();
-  if (launch) show(launch.taskId, launch.userId);
+  if (launch) show(launch.taskId, launch.userId, launch.commentId);
   return stop;
 }
 

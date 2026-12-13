@@ -82,3 +82,60 @@ export const markNotificationsReadSchema = z.union([
 export type MarkNotificationsRead = z.infer<typeof markNotificationsReadSchema>;
 export const markNotificationsReadResponseSchema = txidResponseSchema;
 export type MarkNotificationsReadResponse = z.infer<typeof markNotificationsReadResponseSchema>;
+
+/** Whether an event's kinds for a reader ring on their browsers under their push mode. */
+export function pushesActivity(
+  mode: NotificationSettings['pushMode'],
+  kinds: readonly NotificationKind[],
+) {
+  if (mode === 'all') return kinds.length > 0;
+  if (mode === 'mentions') return kinds.includes('mention') || kinds.includes('reply');
+  return false;
+}
+
+/** The tag an activity push for one reader's task shows under, replacing the last one. */
+export const activityPushTag = (userId: string, taskId: string | null) =>
+  `throw-activity:${userId}:${taskId ?? 'more'}`;
+
+const TITLE_LIMIT = 200;
+
+/** What an activity push says: the task, then who did what to it. */
+export function activityPushText(
+  kind: NotificationKind,
+  actor: NotificationActor,
+  summary: NotificationSummary,
+) {
+  const name = actor.kind === 'github' ? 'GitHub' : actor.name.trim() || 'Someone';
+  const task =
+    summary.title.length > TITLE_LIMIT
+      ? `${summary.title.slice(0, TITLE_LIMIT - 1)}…`
+      : summary.title;
+  const body = {
+    mention: `${name} mentioned you`,
+    reply: `${name} replied to you`,
+    comment: `${name} commented`,
+    status: summary.status ? `${name} moved it to ${summary.status.name}` : `${name} moved it`,
+    created: `${name} created it`,
+  }[kind];
+  return { title: task ? `${summary.taskKey} · ${task}` : summary.taskKey, body };
+}
+
+/**
+ * An activity push (THR-268): one reader's notification for a task, or, when a burst of changes
+ * reaches more tasks than are worth a notification each, one that stands for the rest
+ * (`taskId` null). Shown under `tag`, so a newer one for the same task replaces it.
+ */
+export const activityPushSchema = z.object({
+  type: z.literal('activity'),
+  taskId: z.uuid().nullable(),
+  title: z.string(),
+  body: z.string(),
+  userId: z.string().optional(),
+  workspaceId: z.uuid(),
+  projectId: z.uuid().nullable(),
+  taskKey: z.string().nullable(),
+  notificationKind: notificationKindSchema.nullable(),
+  commentId: z.uuid().optional(),
+  tag: z.string(),
+});
+export type ActivityPush = z.infer<typeof activityPushSchema>;
