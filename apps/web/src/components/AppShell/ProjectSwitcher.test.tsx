@@ -9,16 +9,19 @@ vi.mock('@/components/ManagementSurface/ManagementSurface', () => ({
     title,
     children,
     dismiss,
+    actions,
   }: {
     open: boolean;
     title: string;
     children: ReactNode;
     dismiss?: () => boolean;
+    actions?: ReactNode;
   }) => {
     surface.dismiss = dismiss;
     return (
       open && (
         <section role="dialog" aria-label={title}>
+          {actions}
           {children}
         </section>
       )
@@ -429,12 +432,12 @@ describe('project switcher', () => {
     expect(screen.queryByRole('button', { name: 'Board settings' })).toBeNull();
   });
 
-  it('goes to Activity, counting the workspace’s unread tasks', () => {
+  it('goes to Activity from beside Close, counting the workspace’s unread tasks', () => {
     unread.byWorkspace = new Map([['w1', 3]]);
     const { goActivity, arrive, onClose } = setup();
     const activity = button('Activity');
     expect(activity).toHaveAttribute('aria-description', '3 tasks with unread activity');
-    expect(activity).toHaveTextContent('Activity3');
+    expect(activity).toHaveTextContent('3');
     fireEvent.click(activity);
     expect(goActivity).toHaveBeenCalled();
     arrive('/w/w1/activity');

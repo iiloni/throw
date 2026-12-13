@@ -171,10 +171,10 @@ export function AppShell() {
     (mode: PaletteMode = 'search', seed = '') => setPalette({ mode, seed }),
     [],
   );
-  // A pull from the top of a phone board opens the switcher, as the title does.
+  // A pull from the top of a phone board (or Activity) opens the switcher, as the title does.
   useSwitcherPull(
     mainRef,
-    !desktop && fullBoard && !navigating && !switcherOpen && !form && !palette,
+    !desktop && fullPage && !navigating && !switcherOpen && !form && !palette,
     openSwitcher,
   );
   // A desktop switches from the rail; a phone that grows into one puts its switcher away.

@@ -137,9 +137,9 @@ boundary without columns: it hands the store the workspace's tasks under `activi
 workspace board), so a row opens the board's own `OpenTaskPane` beside the list on a desktop and a
 `TaskScreen` on a phone, `?task=` keeps Back on Activity, and `TaskDetails`' auto-clear reads it.
 `TaskContent.host` names Back (`Back to Activity`) and adds Show on board. Its entries are the rail's
-Activity row (a jade dot shut, a count open), the phone switcher's Activity tile, a jade dot on the
+Activity row (a jade dot shut, a count open), a bell beside the phone switcher's Close (a drawer page's `actions`), a jade dot on the
 phone title (opposite quiet mode's mark), and the palette's Go to (`matchesPlace`); on a phone the
-dock holds Unread / All and a Filters page. Page transitions treat it as a board (`pageAt`).
+dock holds Unread / All and a Filters page. A pull down from its top opens the switcher, as on a board, and page transitions treat it as a board (`pageAt`).
 
 Personal time reminders (ADR 0021) sync as `reminders` behind the `reminders` capability.
 The key is user and task. A workspace-membership FK removes a departing member’s reminders.

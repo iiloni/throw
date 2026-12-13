@@ -28,6 +28,7 @@ import { unreadLabel } from '@/components/Activity/summary';
 import { AnimatedHeight } from '@/components/AnimatedHeight/AnimatedHeight';
 import { useShell } from '@/components/AppShell/shell';
 import { BoardSettingsControls } from '@/components/Board/BoardSettingsPanel';
+import { IconButton } from '@/components/IconButton/IconButton';
 import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurface';
 import { ProjectIcon } from '@/components/ProjectIcon/ProjectIcon';
 import { UpdateDot } from '@/components/UpdateDot/UpdateDot';
@@ -107,7 +108,23 @@ export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () 
   };
 
   return (
-    <ManagementSurface open={open} title={titles[view]} onClose={onClose} dismiss={dismiss} fit>
+    <ManagementSurface
+      open={open}
+      title={titles[view]}
+      onClose={onClose}
+      dismiss={dismiss}
+      fit
+      actions={
+        view === 'projects' &&
+        workspace && (
+          <ActivityButton
+            active={shell.activity}
+            unread={unread}
+            onSelect={switchTo(!shell.activity && shell.goActivity)}
+          />
+        )
+      }
+    >
       <AnimatedHeight anchor="top">
         {/* The view leaving lifts out of the flow, so the height springs to the arriving one. */}
         <div className="relative">
@@ -163,17 +180,11 @@ export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () 
                       aria-label="Projects in this workspace"
                       className="grid grid-cols-2 gap-2.5"
                     >
-                      {/* New project rides beside All projects and Activity, so it never takes a
-                          row of its own. */}
+                      {/* New project rides beside All projects, so it never takes a row of its own. */}
                       <div className="col-span-2 flex gap-2.5">
                         <AllProjectsTile
                           active={shell.crossBoard}
                           onSelect={switchTo(!shell.crossBoard && shell.goBoard)}
-                        />
-                        <ActivityTile
-                          active={shell.activity}
-                          unread={unread}
-                          onSelect={switchTo(!shell.activity && shell.goActivity)}
                         />
                         <Tile
                           label="New project"
@@ -343,7 +354,6 @@ const tileClass =
 
 function Tile({
   label,
-  description,
   active,
   tint,
   className,
@@ -351,8 +361,6 @@ function Tile({
   children,
 }: {
   label: string;
-  /** Status beyond the name, such as unread activity, for assistive technology. */
-  description?: string;
   active?: boolean;
   tint?: string;
   className?: string;
@@ -364,7 +372,6 @@ function Tile({
     <motion.button
       type="button"
       aria-label={label}
-      aria-description={description}
       aria-current={active ? 'page' : undefined}
       data-color={tint}
       whileTap={reduced ? undefined : { scale: 0.96 }}
@@ -404,8 +411,8 @@ function AllProjectsTile({ active, onSelect }: { active: boolean; onSelect: () =
   );
 }
 
-/** The workspace's Activity, with how many tasks have unread activity. */
-function ActivityTile({
+/** The workspace's Activity beside Close, marked with how many tasks have unread activity. */
+function ActivityButton({
   active,
   unread,
   onSelect,
@@ -415,30 +422,26 @@ function ActivityTile({
   onSelect: () => void;
 }) {
   return (
-    <Tile
+    <IconButton
       label="Activity"
-      description={unread > 0 ? unreadLabel(unread) : undefined}
-      active={active}
-      onSelect={onSelect}
-      className={cn(
-        'min-h-14 min-w-0 flex-1 flex-row items-center justify-start bg-foreground/[0.06] py-2.5',
-        active && 'bg-foreground/[0.1] shadow-[inset_0_1px_0_var(--glass-highlight)]',
-      )}
+      tooltip={false}
+      aria-description={unread > 0 ? unreadLabel(unread) : undefined}
+      aria-current={active ? 'page' : undefined}
+      data-switcher-activity=""
+      onClick={onSelect}
+      className={cn('relative size-11', active && 'bg-foreground/[0.1]')}
     >
-      <span className="relative flex size-9 shrink-0 items-center justify-center rounded-xl bg-background/70">
-        <Bell aria-hidden className="size-[1.125rem]" />
-      </span>
-      <span className="min-w-0 truncate font-semibold text-sm">Activity</span>
+      <Bell />
       {unread > 0 && !active && (
         <span
           aria-hidden
           data-unread-count=""
-          className="ml-auto flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-brand px-1.5 font-semibold text-[0.6875rem] text-brand-foreground tabular-nums"
+          className="absolute top-0.5 right-0.5 flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-brand px-1 font-semibold text-[0.625rem] text-brand-foreground tabular-nums"
         >
           {unread > 99 ? '99+' : unread}
         </span>
       )}
-    </Tile>
+    </IconButton>
   );
 }
 

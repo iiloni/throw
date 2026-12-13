@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, type Page, test } from '@playwright/test';
 import { createMcpTokenResponseSchema } from '../packages/shared/src/mcpTokens';
 import { STARTER_STATUSES } from '../packages/shared/src/statuses';
+import { finger } from './board-helpers';
 import { APP_LOAD_TIMEOUT, connectMcp, shapeRows, signUp } from './helpers';
 
 // The Activity page (THR-267): unread activity folded per task beside the open task, catching
@@ -151,6 +152,52 @@ test('folds unread activity per task and opens it in place, reading it', async (
   await expect(page).toHaveURL(new RegExp(`/w/${f.workspaceId}/activity`));
   await expect(page.getByRole('tab', { name: 'Unread' })).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('[data-activity-row] > button')).toHaveText([/INB-2.*Second thread/]);
+});
+
+test('a phone pulls Activity down for the switcher, whose bell goes to Activity', async ({
+  page,
+  isMobile,
+}, info) => {
+  test.skip(!isMobile, 'The switcher and its pull are the phone’s.');
+  const f = await fixture(page);
+  await agentComments(f.token, [['INB-1', 'Picked this up.']]);
+  await expect.poll(f.unread, { timeout: APP_LOAD_TIMEOUT }).toEqual([f.taskIds['INB-1']]);
+  await page.goto(`/w/${f.workspaceId}/activity`);
+  await deviceHolds(page, 1);
+  const switcher = page.getByRole('dialog', { name: 'Projects', exact: true });
+  const bell = switcher.getByRole('button', { name: 'Activity', exact: true });
+
+  // A pull down from the list's top opens the switcher, as from a board's.
+  const list = (await row(page, 'INB-1 Answer the agent').boundingBox())!;
+  const touch = await finger(page);
+  const from = { x: list.x + list.width / 2, y: list.y + list.height / 2 };
+  await touch.press(from, 30);
+  await touch.move({ x: from.x, y: from.y + 180 }, 240);
+  await touch.lift();
+  await expect(switcher).toBeVisible();
+  await expect(bell).toHaveAttribute('aria-current', 'page');
+  await expect(bell.locator('[data-unread-count]')).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath('switcher.png') });
+
+  // Away from Activity, the bell counts what is unread and goes back to it.
+  await switcher.getByRole('button', { name: 'All projects' }).click();
+  await expect(switcher).toHaveCount(0);
+  await page.getByRole('button', { name: 'Switch project or workspace', exact: true }).click();
+  await expect(bell).not.toHaveAttribute('aria-current');
+  await expect(bell.locator('[data-unread-count]')).toHaveText('1');
+  await bell.click();
+  await expect(page).toHaveURL(new RegExp(`/w/${f.workspaceId}/activity`));
+  await expect(switcher).toHaveCount(0);
+
+  // The filters page, padded as the drawer's other pages are.
+  await page.getByRole('button', { name: 'Filters', exact: true }).click();
+  const all = page.getByRole('button', { name: 'All projects', pressed: true });
+  await expect(all).toBeVisible();
+  const page_ = (await page.locator('section[data-drawer][data-page]').boundingBox())!;
+  expect((await all.boundingBox())!.x - page_.x).toBeGreaterThanOrEqual(16);
+  await page.screenshot({ path: info.outputPath('filters.png') });
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(all).toHaveCount(0);
 });
 
 test('shows a task on its board from Activity', async ({ page, isMobile }) => {

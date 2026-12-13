@@ -77,7 +77,11 @@ export function ActivityFeed({
     <div className="flex flex-col">
       {days.map((day) => (
         <section key={day.key} aria-label={day.label} data-activity-day={day.key}>
-          <h2 className="sticky top-0 z-10 bg-background/85 px-3 py-2 font-semibold text-muted-foreground text-xs uppercase tracking-[0.06em] backdrop-blur-sm">
+          <h2 className="sticky top-0 z-10 px-3 py-2 font-semibold text-muted-foreground text-xs uppercase tracking-[0.06em]">
+            <span
+              aria-hidden
+              className="page-top-blur day-heading-blur absolute -inset-x-3 top-0 -bottom-5 -z-10"
+            />
             {day.label}
           </h2>
           <ul className="flex flex-col gap-0.5 pb-3">

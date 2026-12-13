@@ -50,7 +50,7 @@ export function ActivityTabs({
     <div
       role="tablist"
       aria-label="Activity"
-      className={cn('flex rounded-2xl bg-foreground/[0.06] p-1', className)}
+      className={cn('flex h-10 rounded-lg bg-foreground/[0.06] p-1', className)}
     >
       {tabs.map((item) => {
         const selected = item.value === tab;
@@ -69,7 +69,7 @@ export function ActivityTabs({
               onTab(item.value);
             }}
             className={cn(
-              'relative flex min-h-9 flex-1 items-center justify-center gap-1.5 rounded-xl px-4 font-medium text-sm outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/60',
+              'relative flex flex-1 items-center justify-center gap-1.5 rounded-sm px-4 font-medium text-sm outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/60',
               selected ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
             )}
           >
@@ -78,7 +78,7 @@ export function ActivityTabs({
                 aria-hidden
                 layoutId={pill}
                 transition={reduced ? { duration: 0 } : springs.snappy}
-                className="segment-chosen absolute inset-0 rounded-xl"
+                className="segment-chosen absolute inset-0 rounded-sm"
               />
             )}
             <span className="relative">{item.label}</span>
@@ -122,7 +122,7 @@ export function FilterMenu<T extends string>({
           aria-label={`${label}: ${chosen.label}`}
           data-activity-filter={label.toLowerCase()}
           className={cn(
-            'flex h-9 max-w-56 items-center gap-1.5 rounded-full px-3 text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
+            'flex h-10 max-w-56 items-center gap-1.5 rounded-lg px-3.5 text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
             narrowing
               ? 'bg-accent font-medium text-brand-link hover:bg-accent/80'
               : 'bg-foreground/[0.06] text-muted-foreground hover:bg-foreground/[0.1] hover:text-foreground',
@@ -210,7 +210,7 @@ export function ChipGroup<T extends string>({
                 onChange(option.value);
               }}
               className={cn(
-                'flex min-h-10 items-center gap-2 rounded-full px-3.5 text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
+                'flex min-h-10 items-center gap-2 rounded-lg px-3.5 text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
                 selected
                   ? 'bg-foreground font-medium text-background'
                   : 'bg-foreground/[0.06] active:bg-foreground/[0.1]',

@@ -308,7 +308,7 @@ function UnreadActions({
           disabled={!online}
           data-mute-project=""
           onClick={() => muteProject(project, !muted)}
-          className="rounded-full text-muted-foreground"
+          className="h-10 rounded-lg px-3.5 has-[>svg]:px-3.5 text-muted-foreground"
         >
           <BellOff aria-hidden />
           {muted ? 'Unmute' : 'Mute'}
@@ -320,7 +320,7 @@ function UnreadActions({
           size="sm"
           data-mark-all-read=""
           onClick={onMarkAll}
-          className="rounded-full text-brand-link"
+          className="h-10 rounded-lg px-3.5 has-[>svg]:px-3.5 text-brand-link"
         >
           <CheckCheck aria-hidden />
           Mark all read
@@ -390,7 +390,8 @@ function DesktopActivity({
                 </div>
               </div>
             </header>
-            <ScrollArea edges className="min-h-0 flex-1 [--scrollbar-inset:0.5rem]">
+            {/* A mask on the scroller would stop the day headings' glass blurring what passes under it. */}
+            <ScrollArea edges={tab !== 'all'} className="min-h-0 flex-1 [--scrollbar-inset:0.5rem]">
               <ScrollAreaViewport>
                 <div className="mx-auto w-full max-w-3xl px-3 pb-10">{children}</div>
               </ScrollAreaViewport>
@@ -432,7 +433,7 @@ function PhoneActivity({
     title: 'Filters',
     fit: true,
     content: (
-      <div className="flex flex-col gap-5 pb-2">
+      <div className="flex flex-col gap-5 px-5 pb-[calc(var(--safe-bottom)+1.5rem)]">
         <ChipGroup
           label="Project"
           value={filter.projectId ?? ''}
@@ -524,7 +525,7 @@ function PhoneActivity({
         {actions && <div className="flex justify-end px-3 pt-1 empty:hidden">{actions}</div>}
       </header>
       <ScrollArea
-        edges
+        edges={tab !== 'all'}
         className="min-h-0 flex-1 [--scrollbar-inset:0.5rem]"
         data-board-cover=""
         inert={covered}
