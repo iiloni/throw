@@ -165,7 +165,9 @@ export function NotificationSettings() {
           unavailable ??
           (Capacitor.isNativePlatform()
             ? 'Task reminders ring on this phone, including while offline.'
-            : 'Reminders ring as notifications here. Turn them on in each browser you want them in.')
+            : activity
+              ? 'Reminders, and the activity you choose to push, ring as notifications here. Turn them on in each browser you want them in.'
+              : 'Reminders ring as notifications here. Turn them on in each browser you want them in.')
         }
       >
         {/* Where they cannot be turned on, the section only says why. */}
@@ -203,7 +205,7 @@ export function NotificationSettings() {
           />
         ))}
       </SettingsSection>
-      {activity && <ActivitySettings />}
+      {activity && <ActivitySettings browserPush={Capacitor.isNativePlatform() ? null : state} />}
     </div>
   );
 }

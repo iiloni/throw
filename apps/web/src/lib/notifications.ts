@@ -1,6 +1,6 @@
 /**
- * What the service worker and the app say to each other about reminder notifications
- * (ADR 0021). Shared with `sw.ts`, so it imports nothing the worker cannot load.
+ * What the service worker and the app say to each other about reminder (ADR 0021) and activity
+ * (ADR 0023) notifications. Shared with `sw.ts`, so it imports nothing the worker cannot load.
  */
 
 import { type AppIcon, appIconBase, appIconChoices, isAppIcon } from './appIconChannels';
@@ -12,13 +12,21 @@ export const WHICH_ACCOUNT_MESSAGE = 'THROW_WHICH_ACCOUNT';
 /** The search parameters a notification opens a new window with. */
 export const NOTIFICATION_TASK_PARAM = 'reminder';
 export const NOTIFICATION_ACCOUNT_PARAM = 'account';
+export const NOTIFICATION_COMMENT_PARAM = 'comment';
 
 export type ShownNotification = {
   title: string;
   body: string;
   taskId: string | null;
   userId: string | null;
+  /** The comment an activity notification is about, opened in its task. */
+  commentId: string | null;
+  /** What the notification replaces: the last one for its task, or for its reader's task. */
+  tag: string;
 };
+
+// Activity tags name their reader, so one account's notifications never replace another's.
+const ACTIVITY_TAG = /^throw-activity:[^:]+:[^:]+$/;
 
 /**
  * A push message as a notification. Anything unreadable still shows a notification: iOS
@@ -30,19 +38,26 @@ export function readPushMessage(data: unknown): ShownNotification {
       data && typeof data === 'object' ? (data as Record<string, unknown>)[name] : undefined;
     return typeof value === 'string' && value ? value : null;
   };
+  const taskId = field('taskId');
+  const activity = field('type') === 'activity';
+  const tag = field('tag');
   return {
     title: field('title') ?? 'Throw',
     body: field('body') ?? '',
-    taskId: field('taskId'),
+    taskId,
     userId: field('userId'),
+    commentId: activity ? field('commentId') : null,
+    // A reminder that rings again replaces its last notification; so does a task's activity.
+    tag: activity && tag && ACTIVITY_TAG.test(tag) ? tag : (taskId ?? 'throw'),
   };
 }
 
 /** The address a tapped notification opens when no window of the app can show it. */
-export function notificationPath(taskId: unknown, userId: unknown) {
+export function notificationPath(taskId: unknown, userId: unknown, commentId?: unknown) {
   if (typeof taskId !== 'string') return '/';
   const params = new URLSearchParams({ [NOTIFICATION_TASK_PARAM]: taskId });
   if (typeof userId === 'string') params.set(NOTIFICATION_ACCOUNT_PARAM, userId);
+  if (typeof commentId === 'string') params.set(NOTIFICATION_COMMENT_PARAM, commentId);
   return `/?${params}`;
 }
 

@@ -28,11 +28,13 @@ vi.mock('./api', () => ({
   },
 }));
 
-// A window the service worker opened for a tapped reminder, as push.ts loads in it.
-const LAUNCHED = vi.hoisted(() => {
+// A window the service worker opened for a tapped activity notification about a comment, as
+// push.ts loads in it.
+const { LAUNCHED, COMMENT } = vi.hoisted(() => {
   const taskId = '0190f2a0-0000-7000-8000-000000000001';
-  window.history.replaceState(null, '', `/?reminder=${taskId}&account=ada`);
-  return taskId;
+  const commentId = '0190f2a0-0000-7000-8000-000000000002';
+  window.history.replaceState(null, '', `/?reminder=${taskId}&account=ada&comment=${commentId}`);
+  return { LAUNCHED: taskId, COMMENT: commentId };
 });
 
 import { disablePush, leavePush, stopRinging, syncPush, takeNotificationLaunch } from './push';
@@ -242,7 +244,11 @@ describe('a window opened from a notification', () => {
   it('keeps the task it was opened for from the address it loaded with, once', () => {
     // The home page has since sent the window on to a board.
     window.history.replaceState(null, '', '/w/1/p/2?view=board');
-    expect(takeNotificationLaunch()).toEqual({ taskId: LAUNCHED, userId: 'ada' });
+    expect(takeNotificationLaunch()).toEqual({
+      taskId: LAUNCHED,
+      userId: 'ada',
+      commentId: COMMENT,
+    });
     expect(takeNotificationLaunch()).toBeNull();
   });
 });

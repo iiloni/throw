@@ -13,7 +13,7 @@ const fake = vi.hoisted(() => ({
 }));
 const toast = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn() }));
 vi.mock('sonner', () => ({ toast }));
-vi.mock('@/lib/haptics', () => ({ haptics: { toggle: vi.fn() } }));
+vi.mock('@/lib/haptics', () => ({ haptics: { toggle: vi.fn(), selection: vi.fn() } }));
 vi.mock('@/lib/collections', () => ({
   useWorkspaces: () => ({ workspaces: fake.workspaces, isLoading: false }),
   useProjects: () => ({ projects: fake.projects, isLoading: false }),
@@ -159,8 +159,50 @@ describe('ActivitySettings', () => {
     );
   });
 
-  it('offers no push mode yet', () => {
-    render(<ActivitySettings />);
-    expect(screen.queryByText(/push/i)).toBeNull();
+  it('offers no push choice where the browser cannot take Web Push, or in the Android app', () => {
+    const { rerender } = render(<ActivitySettings />);
+    expect(screen.queryByRole('group', { name: 'Push notifications for activity' })).toBeNull();
+    rerender(<ActivitySettings browserPush="unsupported" />);
+    expect(screen.queryByRole('group', { name: 'Push notifications for activity' })).toBeNull();
+  });
+
+  it('chooses which activity rings as Web Push, off by default', () => {
+    render(<ActivitySettings browserPush="on" />);
+    const modes = screen.getByRole('group', { name: 'Push notifications for activity' });
+    const mode = (name: string) => within(modes).getByRole('button', { name });
+    expect(mode('Off')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText('Activity stays in Throw and rings nowhere.')).toBeInTheDocument();
+    fireEvent.click(mode('Mentions'));
+    expect(fake.update).toHaveBeenLastCalledWith({ pushMode: 'mentions' });
+    expect(mode('Mentions')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText(/mentions you or replies to your comment/)).toBeInTheDocument();
+    expect(screen.getByText(/this one included/)).toBeInTheDocument();
+    fireEvent.click(mode('All'));
+    expect(fake.update).toHaveBeenLastCalledWith({ pushMode: 'all' });
+    expect(screen.getByText(/all the activity chosen above/)).toBeInTheDocument();
+  });
+
+  it('says when this browser would not ring for the chosen activity yet, and why', () => {
+    fake.settings = { ...fake.settings, pushMode: 'all' };
+    const { rerender } = render(<ActivitySettings browserPush="off" />);
+    expect(screen.getByText(/turn them on above to get it here/)).toBeInTheDocument();
+    rerender(<ActivitySettings browserPush="blocked" />);
+    expect(screen.getByText(/blocked in this browser, so it rings only in others/)).toBeVisible();
+    expect(screen.queryByText(/turn them on above/)).toBeNull();
+    rerender(<ActivitySettings browserPush="needs-install" />);
+    expect(screen.getByText(/added to its Home Screen/)).toBeInTheDocument();
+  });
+
+  it('says Mentions rings for nothing while mentions and replies are turned off', () => {
+    fake.settings = { ...fake.settings, pushMode: 'mentions', mentionsAndReplies: false };
+    render(<ActivitySettings browserPush="on" />);
+    expect(screen.getByText(/turned off above, so nothing rings yet/)).toBeInTheDocument();
+  });
+
+  it('says so when the push choice cannot be saved', async () => {
+    fake.update.mockReturnValueOnce(Promise.reject(new Error('Server unreachable')));
+    render(<ActivitySettings browserPush="blocked" />);
+    fireEvent.click(screen.getByRole('button', { name: 'All' }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledOnce());
   });
 });

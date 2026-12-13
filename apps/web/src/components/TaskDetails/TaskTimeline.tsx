@@ -30,6 +30,7 @@ import {
   useCommentReply,
   useHasCommentDraft,
 } from '@/lib/commentDrafts';
+import { FOCUS_COMMENT_EVENT, takePendingComment } from '@/lib/commentFocus';
 import { useMarkCommentsRead } from '@/lib/commentReads';
 import { addComment } from '@/lib/comments';
 import { useCommentReactionsSupport, useCommentRepliesSupport } from '@/lib/compatibility';
@@ -496,6 +497,40 @@ export function TaskTimeline({
     setFocusing(null);
   }, [focusing, shown, laidOut]);
   const comments = timeline.filter((item) => item.type === 'comment');
+  // A comment a notification opened the task for: Comments turns to show it, and it is brought
+  // into view once the panel is laid out and the comment has arrived.
+  const [focusingComment, setFocusingComment] = useState<{ taskId: string; id: string } | null>(
+    null,
+  );
+  useEffect(() => {
+    if (!active) return;
+    const take = () => {
+      const id = takePendingComment(task.id);
+      if (!id) return;
+      setTab('comments');
+      setFocusingComment({ taskId: task.id, id });
+    };
+    take();
+    window.addEventListener(FOCUS_COMMENT_EVENT, take);
+    return () => window.removeEventListener(FOCUS_COMMENT_EVENT, take);
+  }, [active, task.id, setTab]);
+  const commentCount = comments.length;
+  useEffect(() => {
+    if (!focusingComment || shown !== 'comments' || !laidOut) return;
+    if (focusingComment.taskId !== task.id) {
+      setFocusingComment(null);
+      return;
+    }
+    const item = section.current?.querySelector<HTMLElement>(
+      `[id="history-${focusingComment.id}"]`,
+    );
+    // Not synced yet: tried again as comments arrive.
+    if (!item || commentCount === 0) return;
+    item.scrollIntoView({ block: 'center', behavior: reducedMotion ? 'instant' : 'smooth' });
+    item.focus({ preventScroll: true });
+    lightComment(item);
+    setFocusingComment(null);
+  }, [focusingComment, shown, laidOut, task.id, commentCount, reducedMotion]);
   // A reply whose comment was deleted meanwhile is posted as a plain comment.
   const replyTarget = replyToId
     ? (comments.find((item) => item.id === replyToId)?.comment ?? null)
