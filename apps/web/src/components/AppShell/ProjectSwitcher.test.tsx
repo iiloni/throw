@@ -78,6 +78,15 @@ vi.mock('@/lib/webhookQuietMode', async (actual) => ({
   useWebhookQuietMode: () => quiet.mode,
 }));
 
+const unread = vi.hoisted(() => ({ byWorkspace: new Map<string, number>() }));
+vi.mock('@/lib/notificationsState', () => ({
+  useUnreadNotificationCounts: () => ({
+    total: 0,
+    byWorkspace: unread.byWorkspace,
+    byProject: new Map(),
+  }),
+}));
+
 // A phone with a touch screen, where the switcher lives.
 vi.mock('@/lib/media', () => ({ useDesktop: () => false, useMedia: () => true }));
 vi.mock('@/lib/theme', () => ({ useThemePreference: () => ['system', vi.fn()] as const }));
@@ -95,6 +104,7 @@ function setup(
     selectWorkspace: vi.fn(),
     openForm: vi.fn(),
     goBoard: vi.fn(),
+    goActivity: vi.fn(),
     showView: vi.fn(),
     goSettings: vi.fn(),
     goProjectSettings: vi.fn(),
@@ -128,6 +138,7 @@ function setup(
 const button = (name: string) => screen.getByRole('button', { name });
 
 beforeEach(() => {
+  unread.byWorkspace = new Map();
   surface.dismiss = undefined;
   router.pathname = '/w/w1/p/p1';
   updates.ready = false;
@@ -416,5 +427,28 @@ describe('project switcher', () => {
   it('offers board settings only on a board', () => {
     setup({ board: false });
     expect(screen.queryByRole('button', { name: 'Board settings' })).toBeNull();
+  });
+
+  it('goes to Activity, counting the workspace’s unread tasks', () => {
+    unread.byWorkspace = new Map([['w1', 3]]);
+    const { goActivity, arrive, onClose } = setup();
+    const activity = button('Activity');
+    expect(activity).toHaveAttribute('aria-description', '3 tasks with unread activity');
+    expect(activity).toHaveTextContent('Activity3');
+    fireEvent.click(activity);
+    expect(goActivity).toHaveBeenCalled();
+    arrive('/w/w1/activity');
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('marks Activity while it is open, and no project with it', () => {
+    unread.byWorkspace = new Map([['w1', 2]]);
+    const { goActivity } = setup({ activity: true });
+    const activity = button('Activity');
+    expect(activity).toHaveAttribute('aria-current', 'page');
+    expect(activity.querySelector('[data-unread-count]')).toBeNull();
+    expect(button('Kitchen')).not.toHaveAttribute('aria-current');
+    fireEvent.click(activity);
+    expect(goActivity).not.toHaveBeenCalled();
   });
 });

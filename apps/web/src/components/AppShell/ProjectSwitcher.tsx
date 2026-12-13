@@ -1,6 +1,7 @@
 import { useRouterState } from '@tanstack/react-router';
 import type { Project } from '@throw/shared';
 import {
+  Bell,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -23,6 +24,7 @@ import { accountLabel } from '@/components/AccountAvatar/AccountAvatar';
 import { AccountList } from '@/components/AccountSwitcher/AccountList';
 import { AccountSwipeButton } from '@/components/AccountSwitcher/AccountSwipeButton';
 import { useDeviceAccounts } from '@/components/AccountSwitcher/deviceAccounts';
+import { unreadLabel } from '@/components/Activity/summary';
 import { AnimatedHeight } from '@/components/AnimatedHeight/AnimatedHeight';
 import { useShell } from '@/components/AppShell/shell';
 import { BoardSettingsControls } from '@/components/Board/BoardSettingsPanel';
@@ -31,6 +33,7 @@ import { ProjectIcon } from '@/components/ProjectIcon/ProjectIcon';
 import { UpdateDot } from '@/components/UpdateDot/UpdateDot';
 import { haptics } from '@/lib/haptics';
 import { springs } from '@/lib/motion';
+import { useUnreadNotificationCounts } from '@/lib/notificationsState';
 import { UPDATE_READY_DESCRIPTION, useUpdateReady } from '@/lib/updateReady';
 import { cn } from '@/lib/utils';
 import { quietModeHint, useWebhookQuietMode } from '@/lib/webhookQuietMode';
@@ -94,6 +97,8 @@ export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () 
   const { workspace, project } = shell;
   const { accounts, current: account } = useDeviceAccounts();
   const quietMode = useWebhookQuietMode(workspace?.id);
+  const unreadCounts = useUnreadNotificationCounts();
+  const unread = workspace ? (unreadCounts.byWorkspace.get(workspace.id) ?? 0) : 0;
   const titles: Record<View, string> = {
     projects: 'Projects',
     workspaces: 'Workspaces',
@@ -158,11 +163,17 @@ export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () 
                       aria-label="Projects in this workspace"
                       className="grid grid-cols-2 gap-2.5"
                     >
-                      {/* New project rides beside All projects, so it never takes a row of its own. */}
+                      {/* New project rides beside All projects and Activity, so it never takes a
+                          row of its own. */}
                       <div className="col-span-2 flex gap-2.5">
                         <AllProjectsTile
                           active={shell.crossBoard}
                           onSelect={switchTo(!shell.crossBoard && shell.goBoard)}
+                        />
+                        <ActivityTile
+                          active={shell.activity}
+                          unread={unread}
+                          onSelect={switchTo(!shell.activity && shell.goActivity)}
                         />
                         <Tile
                           label="New project"
@@ -178,9 +189,17 @@ export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () 
                           project={item}
                           index={index}
                           reduced={reduced}
-                          active={!shell.crossBoard && !shell.settings && project?.id === item.id}
+                          active={
+                            !shell.crossBoard &&
+                            !shell.activity &&
+                            !shell.settings &&
+                            project?.id === item.id
+                          }
                           onSelect={switchTo(
-                            (shell.crossBoard || shell.settings || project?.id !== item.id) &&
+                            (shell.crossBoard ||
+                              shell.activity ||
+                              shell.settings ||
+                              project?.id !== item.id) &&
                               (() => shell.selectProject(item.workspaceId, item.id)),
                           )}
                         />
@@ -324,6 +343,7 @@ const tileClass =
 
 function Tile({
   label,
+  description,
   active,
   tint,
   className,
@@ -331,6 +351,8 @@ function Tile({
   children,
 }: {
   label: string;
+  /** Status beyond the name, such as unread activity, for assistive technology. */
+  description?: string;
   active?: boolean;
   tint?: string;
   className?: string;
@@ -342,6 +364,7 @@ function Tile({
     <motion.button
       type="button"
       aria-label={label}
+      aria-description={description}
       aria-current={active ? 'page' : undefined}
       data-color={tint}
       whileTap={reduced ? undefined : { scale: 0.96 }}
@@ -377,6 +400,44 @@ function AllProjectsTile({ active, onSelect }: { active: boolean; onSelect: () =
         <Columns3 aria-hidden className="size-[1.125rem]" />
       </span>
       <span className="font-semibold text-sm">All projects</span>
+    </Tile>
+  );
+}
+
+/** The workspace's Activity, with how many tasks have unread activity. */
+function ActivityTile({
+  active,
+  unread,
+  onSelect,
+}: {
+  active: boolean;
+  unread: number;
+  onSelect: () => void;
+}) {
+  return (
+    <Tile
+      label="Activity"
+      description={unread > 0 ? unreadLabel(unread) : undefined}
+      active={active}
+      onSelect={onSelect}
+      className={cn(
+        'min-h-14 min-w-0 flex-1 flex-row items-center justify-start bg-foreground/[0.06] py-2.5',
+        active && 'bg-foreground/[0.1] shadow-[inset_0_1px_0_var(--glass-highlight)]',
+      )}
+    >
+      <span className="relative flex size-9 shrink-0 items-center justify-center rounded-xl bg-background/70">
+        <Bell aria-hidden className="size-[1.125rem]" />
+      </span>
+      <span className="min-w-0 truncate font-semibold text-sm">Activity</span>
+      {unread > 0 && !active && (
+        <span
+          aria-hidden
+          data-unread-count=""
+          className="ml-auto flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-brand px-1.5 font-semibold text-[0.6875rem] text-brand-foreground tabular-nums"
+        >
+          {unread > 99 ? '99+' : unread}
+        </span>
+      )}
     </Tile>
   );
 }

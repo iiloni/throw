@@ -1,0 +1,253 @@
+import { randomUUID } from 'node:crypto';
+import { expect, type Page, test } from '@playwright/test';
+import { createMcpTokenResponseSchema } from '../packages/shared/src/mcpTokens';
+import { STARTER_STATUSES } from '../packages/shared/src/statuses';
+import { APP_LOAD_TIMEOUT, connectMcp, shapeRows, signUp } from './helpers';
+
+// The Activity page (THR-267): unread activity folded per task beside the open task, catching
+// up and muting from the list, and the workspace's whole log with its filters. An agent writing
+// through the person's own token is someone else's activity (ADR 0023).
+
+async function fixture(page: Page) {
+  const account = await signUp(page);
+  const [workspace] = await shapeRows(page.request, 'workspaces', account.headers);
+  const workspaceId = String(workspace!.id);
+  const post = async (path: string, data: unknown) =>
+    expect((await page.request.post(path, { headers: account.headers, data })).status()).toBe(201);
+  const projects: Record<string, string> = {};
+  const taskIds: Record<string, string> = {};
+  for (const [index, [name, key, titles]] of (
+    [
+      ['Inbox', 'INB', ['Answer the agent', 'Second thread']],
+      ['Ops', 'OPS', ['Deploy the release']],
+    ] as const
+  ).entries()) {
+    const projectId = randomUUID();
+    projects[key] = projectId;
+    const statuses = STARTER_STATUSES.map((status) => ({
+      ...status,
+      id: randomUUID(),
+      position: 'a0',
+      isDefault: true,
+    }));
+    await post('/api/projects', {
+      id: projectId,
+      workspaceId,
+      name,
+      key,
+      color: index === 0 ? 'teal' : 'amber',
+      icon: null,
+      position: `a${index}`,
+      statuses,
+    });
+    for (const [n, title] of titles.entries()) {
+      const id = randomUUID();
+      taskIds[`${key}-${n + 1}`] = id;
+      await post('/api/tasks', {
+        id,
+        projectId,
+        title,
+        statusId: statuses.find((status) => status.category === 'active')!.id,
+        parentId: null,
+        position: `a${n}`,
+        description: null,
+        descriptionVersion: null,
+      });
+    }
+  }
+  const tokenResponse = await page.request.post('/api/mcp-tokens', {
+    headers: account.headers,
+    data: { name: 'Throw Orchestrator', workspaceId },
+  });
+  expect(tokenResponse.status()).toBe(201);
+  const { token } = createMcpTokenResponseSchema.parse(await tokenResponse.json());
+  const unread = async () =>
+    (await shapeRows(page.request, 'notifications', account.headers))
+      .filter(
+        (row) =>
+          row.read_at === null ||
+          Date.parse(String(row.last_event_at)) > Date.parse(String(row.read_at)),
+      )
+      .map((row) => String(row.task_id))
+      .sort();
+  const settings = async () =>
+    (await page.request.get('/api/notifications/settings', { headers: account.headers })).json();
+  return { account, workspaceId, projects, taskIds, token, unread, settings };
+}
+
+async function agentComments(token: string, comments: [task: string, text: string][]) {
+  const agent = await connectMcp(token, 'Throw activity page test');
+  for (const [task, body] of comments) {
+    const result = await agent.callTool({ name: 'add_comment', arguments: { task, body } });
+    expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
+  }
+  await agent.close();
+}
+
+/** Waits for the device to hold every notification the server has made. */
+async function deviceHolds(page: Page, count: number) {
+  await expect
+    .poll(
+      () =>
+        page.evaluate(async () => {
+          const { notificationsCollection } = await import(
+            /* @vite-ignore */ '/src/lib/collections.ts'
+          );
+          return notificationsCollection.size;
+        }),
+      { timeout: APP_LOAD_TIMEOUT },
+    )
+    .toBe(count);
+}
+
+const row = (page: Page, label: string) =>
+  page.locator('[data-activity-row]').filter({ has: page.getByRole('button', { name: label }) });
+
+test('folds unread activity per task and opens it in place, reading it', async ({
+  page,
+  isMobile,
+}) => {
+  const f = await fixture(page);
+  await agentComments(f.token, [
+    ['INB-1', 'Picked this up.'],
+    ['INB-1', 'Halfway there.'],
+    ['INB-2', 'And this one.'],
+  ]);
+  await expect
+    .poll(f.unread, { timeout: APP_LOAD_TIMEOUT })
+    .toEqual([f.taskIds['INB-1'], f.taskIds['INB-2']].sort());
+
+  await page.goto(`/w/${f.workspaceId}/activity`);
+  await expect(page.getByRole('tab', { name: 'Unread' })).toHaveAttribute('aria-selected', 'true', {
+    timeout: APP_LOAD_TIMEOUT,
+  });
+  await deviceHolds(page, 2);
+  // One row per task, the latest first, its comments folded into one line.
+  const first = row(page, 'INB-1 Answer the agent');
+  await expect(page.locator('[data-activity-row] > button')).toHaveText([
+    /INB-2.*Second thread/,
+    /INB-1.*Answer the agent/,
+  ]);
+  await expect(first.locator('[data-activity-summary]')).toHaveText('Commented · 2 updates');
+  await expect(first).toContainText('Throw Orchestrator');
+  if (!isMobile)
+    await expect(page.locator('[data-rail-activity] [data-unread-count]')).toHaveText('2');
+
+  await first.getByRole('button', { name: 'INB-1 Answer the agent' }).click();
+  await expect(page.getByText('Halfway there.')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  await expect(page).toHaveURL(new RegExp(`task=${f.taskIds['INB-1']}`));
+  // Opening the task read it, here and on the server; the other stays unread.
+  await expect.poll(f.unread, { timeout: APP_LOAD_TIMEOUT }).toEqual([f.taskIds['INB-2']]);
+  if (!isMobile) {
+    // Beside the list, which keeps the opened row, read, while it is open.
+    await expect(first).toBeVisible();
+    await expect(first).not.toHaveAttribute('data-unread');
+    await expect(page.locator('[data-rail-activity] [data-unread-count]')).toHaveText('1');
+    await expect(page.getByRole('button', { name: 'Show on the Inbox board' })).toBeVisible();
+  }
+  // Back returns to Activity, on the tab it was on.
+  await page.getByRole('button', { name: 'Back to Activity' }).click();
+  await expect(page).not.toHaveURL(/task=/);
+  await expect(page).toHaveURL(new RegExp(`/w/${f.workspaceId}/activity`));
+  await expect(page.getByRole('tab', { name: 'Unread' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('[data-activity-row] > button')).toHaveText([/INB-2.*Second thread/]);
+});
+
+test('shows a task on its board from Activity', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'The pane’s board button is the same control on a phone’s task screen');
+  const f = await fixture(page);
+  await agentComments(f.token, [['OPS-1', 'Rolled out.']]);
+  await expect.poll(f.unread, { timeout: APP_LOAD_TIMEOUT }).toHaveLength(1);
+  await page.goto(`/w/${f.workspaceId}/activity`);
+  await deviceHolds(page, 1);
+  await page.getByRole('button', { name: 'OPS-1 Deploy the release' }).click();
+  await page.getByRole('button', { name: 'Show on the Ops board' }).click();
+  await expect(page).toHaveURL(new RegExp(`/p/${f.projects.OPS}.*task=${f.taskIds['OPS-1']}`), {
+    timeout: APP_LOAD_TIMEOUT,
+  });
+  await expect(page.getByText('Rolled out.')).toBeVisible();
+});
+
+test('catches up from the list, and mutes a project from a row', async ({ page }) => {
+  const f = await fixture(page);
+  await agentComments(f.token, [
+    ['INB-1', 'First.'],
+    ['OPS-1', 'Second.'],
+  ]);
+  await expect.poll(f.unread, { timeout: APP_LOAD_TIMEOUT }).toHaveLength(2);
+  await page.goto(`/w/${f.workspaceId}/activity`);
+  await deviceHolds(page, 2);
+
+  await row(page, 'OPS-1 Deploy the release')
+    .getByRole('button', { name: 'More for OPS-1' })
+    .click();
+  await page.getByRole('menuitem', { name: 'Mute Ops' }).click();
+  await expect(page.getByText('Ops muted')).toBeVisible();
+  await expect
+    .poll(f.settings, { timeout: APP_LOAD_TIMEOUT })
+    .toMatchObject({ mutedProjectIds: [f.projects.OPS] });
+
+  await page.getByRole('button', { name: 'Mark all read' }).click();
+  await expect(page.getByRole('heading', { name: 'You’re all caught up' })).toBeVisible();
+  await expect.poll(f.unread, { timeout: APP_LOAD_TIMEOUT }).toEqual([]);
+  // The Mark all read leaves comment reads alone, as the reader has not asked for them.
+  expect(await shapeRows(page.request, 'comment-reads', f.account.headers)).toEqual([]);
+});
+
+test('All shows the workspace’s log, filtered by kind and actor', async ({ page, isMobile }) => {
+  const f = await fixture(page);
+  await agentComments(f.token, [['INB-1', 'An agent’s note.']]);
+  await page.goto(`/w/${f.workspaceId}/activity?tab=all`);
+  const items = page.locator('[data-activity-item]');
+  await expect(items.filter({ hasText: 'An agent’s note.' })).toBeVisible({
+    timeout: APP_LOAD_TIMEOUT,
+  });
+  await expect(page.locator('[data-activity-day]').first()).toHaveAttribute('aria-label', 'Today');
+  // The tasks created by the reader are their own activity, which All keeps.
+  await expect(items.filter({ hasText: 'Deploy the release' })).toBeVisible();
+
+  const choose = async (filter: 'Kind' | 'Actor', option: string) => {
+    if (isMobile) {
+      await page.getByRole('button', { name: /^Filters/ }).click();
+      await page.getByRole('group', { name: filter }).getByRole('button', { name: option }).click();
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('group', { name: filter })).toBeHidden();
+    } else {
+      await page.locator(`[data-activity-filter="${filter.toLowerCase()}"]`).click();
+      await page.getByRole('menuitemradio', { name: option }).click();
+      await expect(page.getByRole('menu')).toBeHidden();
+    }
+  };
+  await choose('Kind', 'Comments');
+  await expect(page).toHaveURL(/kind=comments/);
+  await expect(items).toHaveCount(1);
+  await expect(items.first()).toHaveAttribute('data-activity-kind', 'comments');
+
+  await choose('Kind', 'All changes');
+  await choose('Actor', 'You');
+  await expect(items.first()).toBeVisible();
+  for (const actor of await items.evaluateAll((rows) =>
+    rows.map((item) => item.getAttribute('data-actor')),
+  ))
+    expect(actor).toBe('you');
+  await choose('Actor', 'Agents');
+  await expect(items).toHaveCount(1);
+  await expect(items.first()).toContainText('An agent’s note.');
+});
+
+test('the command palette goes to Activity', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'The palette’s results are the same list on a phone');
+  const f = await fixture(page);
+  // Away from a board, where Ctrl+K searches the board instead.
+  await page.goto(`/w/${f.workspaceId}/trash`);
+  await expect(page.getByRole('heading', { name: 'Personal', level: 1 })).toBeVisible({
+    timeout: APP_LOAD_TIMEOUT,
+  });
+  await page.keyboard.press('ControlOrMeta+k');
+  const input = page.getByRole('combobox', { name: /^Search tasks/ });
+  await expect(input).toBeFocused();
+  await input.fill('activ');
+  await page.getByRole('option', { name: /Activity/ }).click();
+  await expect(page).toHaveURL(new RegExp(`/w/${f.workspaceId}/activity`));
+  await expect(page.getByRole('heading', { name: 'Activity', level: 1 })).toBeVisible();
+});

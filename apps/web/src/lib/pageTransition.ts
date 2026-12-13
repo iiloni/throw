@@ -30,6 +30,7 @@ type Page =
   | { kind: 'other'; key: string };
 
 const BOARD = /^\/w\/([^/]+)\/(?:p\/([^/]+)|board)$/;
+const ACTIVITY = /^\/w\/([^/]+)\/activity$/;
 const PROJECT_PAGE = /^\/w\/[^/]+\/p\/([^/]+)\/(settings|trash)$/;
 const WORKSPACE_SETTINGS = /^\/w\/([^/]+)\/(settings|agents|github)$/;
 const WORKSPACE_TRASH = /^\/w\/([^/]+)\/trash$/;
@@ -54,6 +55,10 @@ export function pageAt({ pathname, search }: Location): Page | null {
     const key = board[2] ? `p:${board[2]}` : `w:${board[1]}`;
     return { kind: 'board', key: graph ? `${key}:graph` : key, order: 0 };
   }
+  // Activity sits among the boards: it fills the window with a dock on a phone, and the two
+  // cross-fade. Its tabs and filters change only the search params.
+  const activity = ACTIVITY.exec(path);
+  if (activity) return { kind: 'board', key: `activity:${activity[1]}`, order: 0 };
   const project = PROJECT_PAGE.exec(path);
   if (project) {
     const index =

@@ -29,6 +29,8 @@ export type CreateOptions = {
 export type PaletteActions = {
   openTask: (projectId: string, taskId: string, created?: boolean) => void;
   jump: (project: Project) => void;
+  /** Goes to the workspace's Activity (THR-267). */
+  goActivity: () => void;
   /**
    * Creates the task (opening it by default, or staying on the board when `open: false`), or
    * returns why it could not. Without a status it lands in the backlog's default.
@@ -87,6 +89,14 @@ export function usePaletteActions({
       onAction('project');
       onClose();
       shell.selectProject(project.workspaceId, project.id);
+      document.querySelector<HTMLElement>('#main-content')?.focus({ preventScroll: true });
+    },
+    goActivity() {
+      if (taken.current) return;
+      taken.current = true;
+      onAction('project');
+      onClose();
+      shell.goActivity();
       document.querySelector<HTMLElement>('#main-content')?.focus({ preventScroll: true });
     },
     create(projectId, title, fields = {}, options = {}) {

@@ -127,6 +127,19 @@ so opening a task on either board reads it and a screen left under another reads
 (refreshed at launch and on return by `watchNotificationSettings`, cleared on sign-out) and
 sends changes online; Settings → Notifications shows them (`NotificationSettings/ActivitySettings.tsx`).
 Activity push follows separately.
+The workspace's Activity page (`/w/:workspaceId/activity`, `components/Activity`, THR-267) has
+two tabs in its search params with its filters (`tab`, `project`, `actor`, `kind`): Unread, one row
+per task from `unreadIn` worded by `Activity/summary.ts`, with Mark read, Mark all read (scoped to
+the project filter) and Mute project (`muteProject`, with Undo); and All, `useActivityFeed` by day.
+Unread shows only behind the `notifications` capability; All works offline. The page is a board
+boundary without columns: it hands the store the workspace's tasks under `activity:<workspaceId>`
+(`useWorkspaceTaskContent` and `BoardTaskProviders` in `Board/workspaceTasks.tsx`, shared with the
+workspace board), so a row opens the board's own `OpenTaskPane` beside the list on a desktop and a
+`TaskScreen` on a phone, `?task=` keeps Back on Activity, and `TaskDetails`' auto-clear reads it.
+`TaskContent.host` names Back (`Back to Activity`) and adds Show on board. Its entries are the rail's
+Activity row (a jade dot shut, a count open), the phone switcher's Activity tile, a jade dot on the
+phone title (opposite quiet mode's mark), and the palette's Go to (`matchesPlace`); on a phone the
+dock holds Unread / All and a Filters page. Page transitions treat it as a board (`pageAt`).
 
 Personal time reminders (ADR 0021) sync as `reminders` behind the `reminders` capability.
 The key is user and task. A workspace-membership FK removes a departing member’s reminders.
