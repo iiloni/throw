@@ -15,6 +15,7 @@ import {
   Minimize2,
   Plus,
   RotateCcw,
+  SquareKanban,
   Trash2,
 } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
@@ -36,6 +37,7 @@ import {
 } from '@/components/Board/state';
 import { CARD_STATUS_CONTROL, TaskCard } from '@/components/Board/TaskCard';
 import { cardSurface, TaskTitle } from '@/components/Board/TaskView';
+import { TaskContentContext } from '@/components/Board/taskContent';
 import {
   TaskPaneExpandContext,
   TaskPaneWidthContext,
@@ -213,6 +215,9 @@ export function TaskDetails({
     (id) => id !== null && tags.some((tag) => tag.id === id),
   );
   const shell = useContext(ShellContext);
+  // Opened over a page that is not its board (Activity): Back returns there, and the task
+  // can be shown on its own board.
+  const host = useContext(TaskContentContext)?.host;
   const { groups: relationGroups, isLoading: relationsLoading } = useRelationGroups(task);
   const { links: githubRows, isLoading: githubLoading } = useTaskGithubLinksOf(task.id);
   const shownGithub = useShownGithubLinks(githubRows);
@@ -570,7 +575,7 @@ export function TaskDetails({
               label={
                 below
                   ? `Back to ${taskIdentifier(project, below) ?? 'the parent task'}`
-                  : 'Back to the board'
+                  : `Back to ${host?.name ?? 'the board'}`
               }
               onClick={leaveTask}
               shortcut="closeTask"
@@ -632,6 +637,22 @@ export function TaskDetails({
               </span>
             </nav>
           </div>
+          {host && (
+            <div
+              role="toolbar"
+              aria-label="Task board"
+              className="glass pointer-events-auto flex shrink-0 rounded-full p-1"
+            >
+              <IconButton
+                label={`Show on the ${project.name} board`}
+                data-show-on-board=""
+                onClick={() => host.showOnBoard(task.projectId, task.id)}
+                className="size-10 shrink-0 [&_svg]:size-5"
+              >
+                <SquareKanban />
+              </IconButton>
+            </div>
+          )}
           {/* Beside Back, as Catch's split view holds a note's history. A phone has no width to
             spare here; there it floats above the dock. */}
           {!phone && <HistoryToolbar controls={descriptionControls} />}

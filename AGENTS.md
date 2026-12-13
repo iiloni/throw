@@ -132,6 +132,19 @@ Activity Web Push (THR-268) follows the account's `pushMode` (`pushesActivity` i
 them through `notifyUser`, outside any transaction. `sw.ts` shows them under a per-reader, per-task
 tag, and a tap opens the task in that account at the comment (`lib/commentFocus.ts`). A burst over
 `BURST_LIMIT` tasks folds the rest into one push with no task, whose tap only opens the app.
+The workspace's Activity page (`/w/:workspaceId/activity`, `components/Activity`, THR-267) has
+two tabs in its search params with its filters (`tab`, `project`, `actor`, `kind`): Unread, one row
+per task from `unreadIn` worded by `Activity/summary.ts`, with Mark read, Mark all read (scoped to
+the project filter) and Mute project (`muteProject`, with Undo); and All, `useActivityFeed` by day.
+Unread shows only behind the `notifications` capability; All works offline. The page is a board
+boundary without columns: it hands the store the workspace's tasks under `activity:<workspaceId>`
+(`useWorkspaceTaskContent` and `BoardTaskProviders` in `Board/workspaceTasks.tsx`, shared with the
+workspace board), so a row opens the board's own `OpenTaskPane` beside the list on a desktop and a
+`TaskScreen` on a phone, `?task=` keeps Back on Activity, and `TaskDetails`' auto-clear reads it.
+`TaskContent.host` names Back (`Back to Activity`) and adds Show on board. Its entries are the rail's
+Activity row (a jade dot shut, a count open), a bell beside the phone switcher's Close (a drawer page's `actions`), a jade dot on the
+phone title (opposite quiet mode's mark), and the palette's Go to (`matchesPlace`); on a phone the
+dock holds Unread / All and a Filters page. A pull down from its top opens the switcher, as on a board, and page transitions treat it as a board (`pageAt`).
 
 Personal time reminders (ADR 0021) sync as `reminders` behind the `reminders` capability.
 The key is user and task. A workspace-membership FK removes a departing member’s reminders.

@@ -1,0 +1,368 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { ActivityEntry, Comment, Project, Task, TaskNotification } from '@throw/shared';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// The lists read the synced collections only through these modules, which open the device's
+// database on import; the folding, reads and feed rules are tested where they live.
+vi.mock('@/lib/collections', () => ({ signedInUserId: 'me' }));
+vi.mock('@/lib/mentionables', () => ({ useAgent: () => null, useMentionables: () => [] }));
+const calls = vi.hoisted(() => ({
+  markRead: vi.fn(),
+  mute: vi.fn(async () => {}),
+  toast: Object.assign(vi.fn(), { error: vi.fn() }),
+}));
+vi.mock('@/lib/notificationsState', () => {
+  const time = (value: string) => Date.parse(value);
+  const isUnread = (row: TaskNotification) =>
+    row.readAt === null || time(row.lastEventAt) > time(row.readAt);
+  return {
+    isUnread,
+    unreadIn: (rows: TaskNotification[], scope: { workspaceId: string; projectId?: string }) =>
+      rows
+        .filter(
+          (row) =>
+            row.workspaceId === scope.workspaceId &&
+            (scope.projectId === undefined || row.projectId === scope.projectId) &&
+            isUnread(row),
+        )
+        .sort((a, b) => time(b.lastEventAt) - time(a.lastEventAt)),
+    markNotificationRead: calls.markRead,
+  };
+});
+vi.mock('@/lib/notificationSettings', () => ({ setProjectMuted: calls.mute }));
+vi.mock('sonner', () => ({ toast: calls.toast }));
+vi.mock('@/lib/media', () => ({ useDesktop: () => true, useMedia: () => true }));
+vi.mock('@/lib/haptics', () => ({ haptics: { selection: vi.fn(), toggle: vi.fn() } }));
+
+const { UnreadList, muteProject } = await import('./UnreadList');
+const { ActivityFeed } = await import('./ActivityFeed');
+const { ActivityTabs } = await import('./ActivityControls');
+const { buildActivityFeed } = await import('@/lib/activityFeed');
+
+const id = (n: number) => `00000000-0000-7000-8000-${String(n).padStart(12, '0')}`;
+const WS = id(900);
+
+const project = (n: number, name: string): Project => ({
+  id: id(100 + n),
+  workspaceId: WS,
+  name,
+  color: n === 1 ? 'teal' : 'amber',
+  icon: null,
+  position: `a${n}`,
+  key: n === 1 ? 'INB' : 'OPS',
+  priorityNames: ['', '', '', '', ''],
+  deletedAt: null,
+});
+const projects = [project(1, 'Inbox'), project(2, 'Ops')];
+
+const task = (n: number, projectN: number, title: string): Task => ({
+  id: id(200 + n),
+  workspaceId: WS,
+  projectId: id(100 + projectN),
+  number: n,
+  title,
+  description: null,
+  descriptionVersion: null,
+  statusId: id(300),
+  priority: 3,
+  size: null,
+  position: 'a0',
+  primaryTagId: null,
+  parentId: null,
+  closedAt: null,
+  deletedAt: null,
+  createdAt: '2026-12-01T00:00:00.000Z',
+});
+const tasks = [task(1, 1, 'Answer the agent'), task(2, 1, 'Second thread'), task(3, 2, 'Deploy')];
+
+const notification = (
+  n: number,
+  projectN: number,
+  at: string,
+  changes: Partial<TaskNotification> = {},
+): TaskNotification => ({
+  userId: 'me',
+  taskId: id(200 + n),
+  workspaceId: WS,
+  projectId: id(100 + projectN),
+  lastEventAt: at,
+  readAt: null,
+  eventCount: 1,
+  kinds: ['comment'],
+  hasMention: false,
+  latestKind: 'comment',
+  latestActor: { kind: 'agent', agentId: id(800), name: 'Orchestrator' },
+  latestSummary: { taskKey: `${projectN === 1 ? 'INB' : 'OPS'}-${n}`, title: `Stored ${n}` },
+  ...changes,
+});
+
+const rows = [
+  notification(1, 1, '2026-12-13T10:00:00.000Z', {
+    kinds: ['mention', 'status'],
+    hasMention: true,
+    eventCount: 3,
+    latestKind: 'status',
+    latestSummary: {
+      taskKey: 'INB-1',
+      title: 'Stored 1',
+      status: { id: id(301), name: 'In Review', category: 'active' },
+    },
+  }),
+  notification(2, 1, '2026-12-13T11:00:00.000Z'),
+  notification(3, 2, '2026-12-13T09:00:00.000Z'),
+  // Read through its latest event: not unread.
+  notification(4, 2, '2026-12-12T09:00:00.000Z', { readAt: '2026-12-12T09:00:00.000Z' }),
+];
+
+function unreadList(overrides: Partial<Parameters<typeof UnreadList>[0]> = {}) {
+  const props: Parameters<typeof UnreadList>[0] = {
+    rows,
+    workspaceId: WS,
+    projectId: null,
+    projects,
+    tasks: new Map(tasks.map((row) => [row.id, row])),
+    mutedProjectIds: [],
+    openTaskId: null,
+    loading: false,
+    online: true,
+    onOpen: vi.fn(),
+    onShowOnBoard: vi.fn(),
+    ...overrides,
+  };
+  return { props, ...render(<UnreadList {...props} />) };
+}
+
+const rowLabels = () =>
+  [...document.querySelectorAll('[data-activity-row] > button')].map((row) =>
+    row.getAttribute('aria-label'),
+  );
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-13T12:00:00.000Z'));
+  calls.markRead.mockClear();
+  calls.mute.mockClear();
+  calls.toast.mockClear();
+  calls.toast.error.mockClear();
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+describe('UnreadList', () => {
+  it('shows one row per unread task, the latest first, with the live title', () => {
+    unreadList();
+    expect(rowLabels()).toEqual(['INB-2 Second thread', 'INB-1 Answer the agent', 'OPS-3 Deploy']);
+  });
+
+  it('folds a task’s activity into one line and marks a mention', () => {
+    unreadList();
+    const row = document.querySelector(`[data-activity-row="${id(201)}"]`) as HTMLElement;
+    expect(row).toHaveAttribute('data-addressed', 'mention');
+    expect(within(row).getByText('Mention')).toBeInTheDocument();
+    expect(row.querySelector('[data-activity-summary]')).toHaveTextContent(
+      'Mentioned you · Moved to In Review · 3 updates',
+    );
+    expect(within(row).getByText('Orchestrator')).toBeInTheDocument();
+    expect(within(row).getByText('Inbox')).toBeInTheDocument();
+    // What happened, who and when describe the row's button, not only its title.
+    expect(
+      screen.getByRole('button', { name: 'INB-1 Answer the agent' }),
+    ).toHaveAccessibleDescription(
+      /Mention\s*Mentioned you · Moved to In Review · 3 updates.*Orchestrator.*Inbox/,
+    );
+  });
+
+  it('narrows to one project', () => {
+    unreadList({ projectId: id(102) });
+    expect(rowLabels()).toEqual(['OPS-3 Deploy']);
+  });
+
+  it('marks one task read through what it showed, and opens a row with the element it came from', () => {
+    const { props } = unreadList();
+    fireEvent.click(screen.getByRole('button', { name: 'Mark INB-2 read' }));
+    // Through the event on screen, so one synced in since stays unread.
+    const shown = rows.find((row) => row.taskId === id(202))!;
+    expect(calls.markRead).toHaveBeenCalledWith(id(202), shown.lastEventAt);
+    const row = screen.getByRole('button', { name: 'INB-1 Answer the agent' });
+    fireEvent.click(row);
+    expect(props.onOpen).toHaveBeenCalledWith(rows[0], row);
+  });
+
+  it('keeps the opened row while it is open, though reading it took it out of unread', async () => {
+    const { props, rerender } = unreadList();
+    fireEvent.click(screen.getByRole('button', { name: 'INB-2 Second thread' }));
+    const read = rows.map((row) =>
+      row.taskId === id(202) ? { ...row, readAt: row.lastEventAt } : row,
+    );
+    rerender(<UnreadList {...props} rows={read} openTaskId={id(202)} />);
+    expect(rowLabels()).toEqual(['INB-2 Second thread', 'INB-1 Answer the agent', 'OPS-3 Deploy']);
+    const kept = document.querySelector(`[data-activity-row="${id(202)}"]`);
+    expect(kept).not.toHaveAttribute('data-unread');
+    expect(screen.getByRole('button', { name: 'INB-2 Second thread' })).toHaveAttribute(
+      'aria-current',
+      'true',
+    );
+    expect(screen.queryByRole('button', { name: 'Mark INB-2 read' })).toBeNull();
+    // Closed, it goes the way read rows go.
+    rerender(<UnreadList {...props} rows={read} openTaskId={null} />);
+    await waitFor(() =>
+      expect(document.querySelector(`[data-activity-row="${id(202)}"]`)).toBeNull(),
+    );
+  });
+
+  it('is calm once caught up, and says it is loading before it knows', () => {
+    const caughtUp = rows.map((row) => ({ ...row, readAt: row.lastEventAt }));
+    const { rerender, props } = unreadList({ rows: caughtUp });
+    expect(screen.getByRole('heading', { name: 'You’re all caught up' })).toBeInTheDocument();
+    rerender(<UnreadList {...props} loading />);
+    expect(screen.getByRole('status')).toHaveTextContent('Loading activity…');
+  });
+});
+
+describe('muteProject', () => {
+  it('mutes a project with a way to undo it', async () => {
+    muteProject(projects[0]!, true);
+    expect(calls.mute).toHaveBeenCalledWith(id(101), true);
+    await act(async () => {});
+    expect(calls.toast).toHaveBeenCalledWith(
+      'Inbox muted',
+      expect.objectContaining({ action: expect.objectContaining({ label: 'Undo' }) }),
+    );
+    const options = calls.toast.mock.calls[0]![1] as { action: { onClick: () => void } };
+    options.action.onClick();
+    expect(calls.mute).toHaveBeenLastCalledWith(id(101), false);
+  });
+
+  it('says so when the server cannot be reached', async () => {
+    calls.mute.mockRejectedValueOnce(new Error('offline'));
+    muteProject(projects[1]!, true);
+    await act(async () => {});
+    expect(calls.toast.error).toHaveBeenCalledWith('Could not mute Ops. Try again.');
+  });
+});
+
+describe('ActivityTabs', () => {
+  it('counts unread tasks on Unread and switches tabs', () => {
+    const onTab = vi.fn();
+    render(<ActivityTabs tab="unread" unread={4} onTab={onTab} />);
+    const unread = screen.getByRole('tab', { name: 'Unread' });
+    expect(unread).toHaveAttribute('aria-selected', 'true');
+    expect(unread).toHaveAttribute('aria-description', '4 tasks with unread activity');
+    expect(unread).toHaveTextContent('Unread4');
+    fireEvent.click(unread);
+    expect(onTab).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('tab', { name: 'All' }));
+    expect(onTab).toHaveBeenCalledWith('all');
+  });
+
+  it('is one tab stop, the arrows choosing, naming the list as its panel', () => {
+    const onTab = vi.fn();
+    render(<ActivityTabs tab="unread" unread={0} onTab={onTab} />);
+    const unread = screen.getByRole('tab', { name: 'Unread' });
+    const all = screen.getByRole('tab', { name: 'All' });
+    expect(unread).toHaveAttribute('tabindex', '0');
+    expect(all).toHaveAttribute('tabindex', '-1');
+    expect(all).toHaveAttribute('aria-controls', 'activity-panel');
+    unread.focus();
+    fireEvent.keyDown(unread, { key: 'ArrowRight' });
+    expect(onTab).toHaveBeenCalledWith('all');
+    expect(all).toHaveFocus();
+    onTab.mockClear();
+    fireEvent.keyDown(all, { key: 'Home' });
+    expect(onTab).not.toHaveBeenCalled();
+    expect(unread).toHaveFocus();
+  });
+});
+
+const entry = (n: number, taskN: number, at: string, userId = 'me'): ActivityEntry => ({
+  id: id(400 + n),
+  workspaceId: WS,
+  projectId: tasks[taskN - 1]!.projectId,
+  taskId: id(200 + taskN),
+  userId,
+  viaTokenName: null,
+  viaAgentId: null,
+  kind: 'updated',
+  changes: [{ field: 'title', previous: 'Old', requested: 'New', applied: true }],
+  createdAt: at,
+});
+const comment = (n: number, taskN: number, at: string): Comment => ({
+  id: id(500 + n),
+  workspaceId: WS,
+  projectId: tasks[taskN - 1]!.projectId,
+  taskId: id(200 + taskN),
+  userId: 'other',
+  viaTokenName: null,
+  viaAgentId: null,
+  replyToId: null,
+  body: [{ type: 'paragraph', content: [{ type: 'text', text: 'Looks good', styles: {} }] }],
+  createdAt: at,
+  editedAt: null,
+});
+
+describe('ActivityFeed', () => {
+  const page = (limit?: number) =>
+    buildActivityFeed(
+      {
+        entries: [entry(1, 1, '2026-12-13T10:00:00.000Z'), entry(2, 3, '2026-12-12T08:00:00.000Z')],
+        comments: [comment(1, 2, '2026-12-13T11:00:00.000Z')],
+        tasks,
+        projects,
+        mentionables: [],
+        currentUserId: 'me',
+      },
+      WS,
+      undefined,
+      { limit },
+    );
+
+  function feed(overrides: Partial<Parameters<typeof ActivityFeed>[0]> = {}) {
+    const props: Parameters<typeof ActivityFeed>[0] = {
+      page: page(),
+      statuses: [],
+      filtered: false,
+      loading: false,
+      openTaskId: null,
+      onLoadMore: vi.fn(),
+      onClearFilters: vi.fn(),
+      onOpen: vi.fn(),
+      ...overrides,
+    };
+    return { props, ...render(<ActivityFeed {...props} />) };
+  }
+
+  it('groups the workspace’s activity under the day it happened, newest first', () => {
+    feed();
+    const days = [...document.querySelectorAll('[data-activity-day]')];
+    expect(days.map((day) => day.getAttribute('aria-label'))).toEqual(['Today', 'Yesterday']);
+    expect(
+      [...days[0]!.querySelectorAll('[data-activity-item]')].map((item) =>
+        item.getAttribute('data-activity-kind'),
+      ),
+    ).toEqual(['comments', 'other']);
+    expect(within(days[0] as HTMLElement).getByText('Looks good')).toBeInTheDocument();
+    expect(within(days[1] as HTMLElement).getByText('Deploy')).toBeInTheDocument();
+  });
+
+  it('opens a row’s task, and loads more on request', () => {
+    const { props } = feed({ page: page(1) });
+    fireEvent.click(screen.getByText('Second thread'));
+    expect(props.onOpen).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'comment', task: expect.objectContaining({ id: id(202) }) }),
+      expect.any(HTMLElement),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    expect(props.onLoadMore).toHaveBeenCalled();
+  });
+
+  it('offers to clear filters that leave nothing', () => {
+    const empty = { items: [], total: 0, hasMore: false };
+    const { props } = feed({ page: empty, filtered: true });
+    expect(screen.getByRole('heading', { name: 'Nothing matches' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(props.onClearFilters).toHaveBeenCalled();
+  });
+});

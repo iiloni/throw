@@ -1,4 +1,5 @@
 import {
+  Bell,
   Check,
   ChevronDown,
   Columns3,
@@ -19,6 +20,8 @@ import {
 } from 'motion/react';
 import { DropdownMenu } from 'radix-ui';
 import { type HTMLAttributes, type ReactNode, type Ref, useRef, useState } from 'react';
+import { unreadLabel } from '@/components/Activity/summary';
+import { useWorkspaceUnread } from '@/components/Activity/useWorkspaceUnread';
 import { RailReorderItem } from '@/components/AppShell/RailReorder';
 import { MAX_PULL, switcherPull } from '@/components/AppShell/SwitcherPull';
 import { useShell } from '@/components/AppShell/shell';
@@ -52,7 +55,9 @@ export function ShellMenu({
       ? 'Settings'
       : shell.crossBoard
         ? 'All projects'
-        : (shell.project?.name ?? shell.workspace?.name ?? 'Throw')
+        : shell.activity
+          ? 'Activity'
+          : (shell.project?.name ?? shell.workspace?.name ?? 'Throw')
     : (shell.workspace?.name ?? 'Throw');
   // A phone switches in its drawer (the shell's ProjectSwitcher), low where a thumb reaches.
   if (phone)
@@ -201,10 +206,27 @@ function PhoneTitle({
   // Mounted only while drawn, so the heading's text stays the title alone.
   const [pulling, setPulling] = useState(() => travel.get() > 0);
   useMotionValueEvent(travel, 'change', (at) => setPulling(at > 0));
-  const project = !shell.settings && !shell.crossBoard ? shell.project : undefined;
-  const Icon = shell.settings ? Settings : shell.crossBoard ? Columns3 : Layers;
+  const project =
+    !shell.settings && !shell.crossBoard && !shell.activity ? shell.project : undefined;
+  const Icon = shell.settings
+    ? Settings
+    : shell.crossBoard
+      ? Columns3
+      : shell.activity
+        ? Bell
+        : Layers;
   // A reminder that webhooks are paused, so quiet mode is not left on by mistake.
   const quiet = useWebhookQuietMode(shell.workspace?.id)?.quiet ?? false;
+  // Unread activity in the workspace, marked at the chip's other corner from quiet mode's, and
+  // left off on Activity itself, which shows it.
+  const workspaceUnread = useWorkspaceUnread(shell.workspace?.id);
+  const unread = shell.activity ? 0 : workspaceUnread;
+  const description = [
+    quiet ? QUIET_MODE_DESCRIPTION : null,
+    unread > 0 ? unreadLabel(unread) : null,
+  ]
+    .filter(Boolean)
+    .join('. ');
   return (
     <motion.span className="relative z-20 flex min-w-0 max-w-full" style={{ y }}>
       <button
@@ -217,7 +239,7 @@ function PhoneTitle({
         aria-label="Switch project or workspace"
         aria-haspopup="dialog"
         aria-expanded={shell.switcher?.open ?? false}
-        aria-description={quiet ? QUIET_MODE_DESCRIPTION : undefined}
+        aria-description={description || undefined}
         onClick={() => shell.switcher?.show()}
         className={cn(
           'relative -left-1 flex min-h-11 min-w-0 max-w-full items-center gap-2.5 rounded-2xl py-1 pr-1.5 pl-1 text-left outline-none transition-[background-color,box-shadow] duration-200 active:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring',
@@ -238,6 +260,13 @@ function PhoneTitle({
             <ProjectIcon name={project.icon} className="size-[1.125rem]" customClassName="size-9" />
           ) : (
             <Icon aria-hidden className="size-[1.125rem]" />
+          )}
+          {unread > 0 && (
+            <span
+              aria-hidden
+              data-unread-dot=""
+              className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-brand ring-2 ring-background"
+            />
           )}
           {quiet && (
             <span

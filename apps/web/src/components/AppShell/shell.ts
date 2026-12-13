@@ -21,6 +21,8 @@ export type ShellState = {
   remembered: z.infer<typeof navigationSchema>;
   view: ProjectView;
   crossBoard: boolean;
+  /** The workspace's Activity page (THR-267). */
+  activity: boolean;
   /** A project board or the cross-project board fills the page. */
   board: boolean;
   settings: boolean;
@@ -45,6 +47,8 @@ export type ShellState = {
   /** Opens a task in its project's board, moving to that project first if needed. */
   openTask: (projectId: string, taskId: string, created?: boolean) => void;
   goBoard: () => void;
+  /** The workspace's Activity: what is unread, and everything that happened. */
+  goActivity: () => void;
   /**
    * Shows the board on screen as its columns or as the dependency graph, in place: the view
    * is in the address, so a reload or a link keeps it, and changing it adds no history.

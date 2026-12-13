@@ -10,16 +10,19 @@ vi.mock('@/components/ManagementSurface/ManagementSurface', () => ({
     title,
     children,
     dismiss,
+    actions,
   }: {
     open: boolean;
     title: string;
     children: ReactNode;
     dismiss?: () => boolean;
+    actions?: ReactNode;
   }) => {
     surface.dismiss = dismiss;
     return (
       open && (
         <section role="dialog" aria-label={title}>
+          {actions}
           {children}
         </section>
       )
@@ -104,6 +107,19 @@ vi.mock('@/lib/collections', () => ({
   useTasks: () => ({ tasks: [], isLoading: false }),
 }));
 
+const unread = vi.hoisted(() => ({ byWorkspace: new Map<string, number>(), supported: true }));
+vi.mock('@/lib/compatibility', async (actual) => ({
+  ...(await actual<typeof import('@/lib/compatibility')>()),
+  useNotificationsSupport: () => unread.supported,
+}));
+vi.mock('@/lib/notificationsState', () => ({
+  useUnreadNotificationCounts: () => ({
+    total: 0,
+    byWorkspace: unread.byWorkspace,
+    byProject: new Map(),
+  }),
+}));
+
 // A phone with a touch screen, where the switcher lives.
 vi.mock('@/lib/media', () => ({ useDesktop: () => false, useMedia: () => true }));
 vi.mock('@/lib/theme', () => ({ useThemePreference: () => ['system', vi.fn()] as const }));
@@ -121,6 +137,7 @@ function setup(
     selectWorkspace: vi.fn(),
     openForm: vi.fn(),
     goBoard: vi.fn(),
+    goActivity: vi.fn(),
     showView: vi.fn(),
     goSettings: vi.fn(),
     goProjectSettings: vi.fn(),
@@ -184,6 +201,8 @@ const queuedTask: WebhookQueued = {
 };
 
 beforeEach(() => {
+  unread.byWorkspace = new Map();
+  unread.supported = true;
   surface.dismiss = undefined;
   router.pathname = '/w/w1/p/p1';
   updates.ready = false;
@@ -522,5 +541,37 @@ describe('project switcher', () => {
   it('offers board settings only on a board', () => {
     setup({ board: false });
     expect(screen.queryByRole('button', { name: 'Board settings' })).toBeNull();
+  });
+
+  it('goes to Activity from beside Close, counting the workspace’s unread tasks', () => {
+    unread.byWorkspace = new Map([['w1', 3]]);
+    const { goActivity, arrive, onClose } = setup();
+    const activity = button('Activity');
+    expect(activity).toHaveAttribute('aria-description', '3 tasks with unread activity');
+    expect(activity).toHaveTextContent('3');
+    fireEvent.click(activity);
+    expect(goActivity).toHaveBeenCalled();
+    arrive('/w/w1/activity');
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('counts nothing while the server has no notifications, though rows are kept', () => {
+    unread.byWorkspace = new Map([['w1', 3]]);
+    unread.supported = false;
+    setup();
+    const activity = button('Activity');
+    expect(activity).not.toHaveAttribute('aria-description');
+    expect(activity.querySelector('[data-unread-count]')).toBeNull();
+  });
+
+  it('marks Activity while it is open, and no project with it', () => {
+    unread.byWorkspace = new Map([['w1', 2]]);
+    const { goActivity } = setup({ activity: true });
+    const activity = button('Activity');
+    expect(activity).toHaveAttribute('aria-current', 'page');
+    expect(activity.querySelector('[data-unread-count]')).toBeNull();
+    expect(button('Kitchen')).not.toHaveAttribute('aria-current');
+    fireEvent.click(activity);
+    expect(goActivity).not.toHaveBeenCalled();
   });
 });

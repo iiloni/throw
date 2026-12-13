@@ -873,6 +873,15 @@
   mask-image: linear-gradient(to top, black 0%, black 35%, transparent 100%);
 }
 
+/* A sticky day heading's glass: solid behind its label, feathered into the list below and at its sides. */
+.day-heading-blur {
+  background-color: color-mix(in oklab, var(--background) 80%, transparent);
+  mask-image:
+    linear-gradient(to bottom, black calc(100% - 1.5rem), transparent),
+    linear-gradient(to right, transparent, black 0.75rem, black calc(100% - 0.75rem), transparent);
+  mask-composite: intersect;
+}
+
 /*
  * Sonner gives every toast its column's full width (the whole screen on phones). Size each
  * to its text and center it; the extra attribute outranks Sonner's own injected rules.

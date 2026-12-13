@@ -140,10 +140,10 @@ function Value({
 }
 
 /** A line of a history entry: its label and values. Also tells what quiet mode holds. */
-export function HistoryLineText({ line }: { line: HistoryLine }) {
+export function HistoryLineText({ line, as: Tag = 'p' }: { line: HistoryLine; as?: 'p' | 'span' }) {
   const { label, subject, from, to, items, note, refused } = line;
   return (
-    <p>
+    <Tag>
       {label && <span>{label} </span>}
       {subject && <span className="font-medium text-foreground/85">{subject} </span>}
       {refused && (
@@ -182,7 +182,7 @@ export function HistoryLineText({ line }: { line: HistoryLine }) {
           {refused.reason}
         </span>
       )}
-    </p>
+    </Tag>
   );
 }
 

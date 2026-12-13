@@ -81,6 +81,8 @@ export type DrawerPage = {
    * Without one, focus goes to the drawer itself.
    */
   focus?: RefObject<HTMLElement | null>;
+  /** Buttons in the page's header, before Close. */
+  actions?: ReactNode;
 };
 
 /**
@@ -722,6 +724,7 @@ export function Drawer({
               <h2 className="flex-1 truncate font-bold font-display text-xl tracking-[-0.01em]">
                 {page.title}
               </h2>
+              {page.actions}
               <IconButton label="Close" className="size-11" onClick={onClosePage}>
                 <X />
               </IconButton>

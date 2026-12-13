@@ -11,6 +11,15 @@ const NOTHING = Symbol('nothing written');
 const taskInUrl = () => new URLSearchParams(window.location.search).get('task') ?? undefined;
 
 /**
+ * The page's own search changed while a task is open (Activity's filters beside its pane): the
+ * entry before the task holds the old search, so closing replaces the task away instead of
+ * going back to it.
+ */
+export function keepSearchOnClose() {
+  if (taskInUrl()) pushedTaskId = null;
+}
+
+/**
  * Keeps the open task in the `task` search parameter, so a reload reopens it, browser Back
  * closes it and a link opens it. Opening pushes one history entry; switching tasks (a
  * subtask, its parent) replaces it, so Back closes the task in one step, and closing goes

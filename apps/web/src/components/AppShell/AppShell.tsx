@@ -1,5 +1,6 @@
 import { Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
 import {
+  Bell,
   Columns3,
   MoreHorizontal,
   Network,
@@ -26,6 +27,8 @@ import {
 import { z } from 'zod';
 import { AccountSwitcher } from '@/components/AccountSwitcher/AccountSwitcher';
 import { SignOutAccountHost } from '@/components/AccountSwitcher/SignOutAccountHost';
+import { unreadLabel } from '@/components/Activity/summary';
+import { useWorkspaceUnread } from '@/components/Activity/useWorkspaceUnread';
 import {
   ProjectContextMenu,
   ProjectDropdownItems,
@@ -157,17 +160,21 @@ export function AppShell() {
     .catch('board')
     .parse((routeSearch as { view?: unknown } | undefined)?.view);
   const crossBoard = routeId === '/_app/w/$workspaceId/board';
+  const activity = routeId === '/_app/w/$workspaceId/activity';
   const projectBoard = !!project && routeId === '/_app/w/$workspaceId/p/$projectId';
   // Both boards fill the window under their own header and dock.
   const fullBoard = projectBoard || (crossBoard && !!workspace && projects.length > 0);
+  // So does Activity, whose list keeps its open task beside it as a board does.
+  const fullPage = fullBoard || (activity && !!workspace);
+  const unread = useWorkspaceUnread(workspace?.id);
   const openPalette = useCallback(
     (mode: PaletteMode = 'search', seed = '') => setPalette({ mode, seed }),
     [],
   );
-  // A pull from the top of a phone board opens the switcher, as the title does.
+  // A pull from the top of a phone board (or Activity) opens the switcher, as the title does.
   useSwitcherPull(
     mainRef,
-    !desktop && fullBoard && !navigating && !switcherOpen && !form && !palette,
+    !desktop && fullPage && !navigating && !switcherOpen && !form && !palette,
     openSwitcher,
   );
   // A desktop switches from the rail; a phone that grows into one puts its switcher away.
@@ -266,6 +273,10 @@ export function AppShell() {
         search: { view: boardView },
       });
   }
+  function goActivity() {
+    if (workspace)
+      void navigate({ to: '/w/$workspaceId/activity', params: { workspaceId: workspace.id } });
+  }
   function showView(next: 'board' | 'graph') {
     if (!workspace || next === boardView) return;
     if (crossBoard)
@@ -355,6 +366,7 @@ export function AppShell() {
     remembered,
     view,
     crossBoard,
+    activity,
     board: fullBoard,
     settings,
     selectProject,
@@ -362,6 +374,7 @@ export function AppShell() {
     openForm: setForm,
     switcher: desktop ? null : { open: switcherOpen, show: openSwitcher },
     goBoard,
+    goActivity,
     showView,
     openPalette,
     search,
@@ -603,7 +616,7 @@ export function AppShell() {
                     </RailButton>
                   )}
                   {workspace && (
-                    <div className="mt-3 border-t pt-3">
+                    <div className="mt-3 flex flex-col gap-1 border-t pt-3">
                       <RailButton
                         label="All projects"
                         href={`/w/${workspace.id}/board`}
@@ -612,6 +625,36 @@ export function AppShell() {
                         onClick={goBoard}
                       >
                         <Columns3 aria-hidden className="size-5" />
+                      </RailButton>
+                      <RailButton
+                        label="Activity"
+                        href={`/w/${workspace.id}/activity`}
+                        expanded={expanded}
+                        active={activity}
+                        aria-description={unread > 0 ? unreadLabel(unread) : undefined}
+                        data-rail-activity=""
+                        badge={
+                          unread > 0 ? (
+                            <span
+                              data-unread-count=""
+                              className="mr-1.5 ml-auto flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-brand px-1.5 font-semibold text-[0.6875rem] text-brand-foreground tabular-nums"
+                            >
+                              {unread > 99 ? '99+' : unread}
+                            </span>
+                          ) : undefined
+                        }
+                        onClick={goActivity}
+                      >
+                        <span className="relative flex items-center justify-center">
+                          <Bell aria-hidden className="size-5" />
+                          {unread > 0 && (
+                            <span
+                              aria-hidden
+                              data-unread-dot=""
+                              className="rail-shut absolute -top-0.5 -right-0.5 size-2 rounded-full bg-brand"
+                            />
+                          )}
+                        </span>
                       </RailButton>
                     </div>
                   )}
@@ -693,16 +736,16 @@ export function AppShell() {
           <motion.div
             data-page-column=""
             className="flex min-w-0 flex-1 flex-col pr-[var(--safe-right)]"
-            style={fullBoard ? undefined : { position: 'relative', top: pageBounceY }}
+            style={fullPage ? undefined : { position: 'relative', top: pageBounceY }}
           >
-            {!fullBoard && <PageHeader desktop={desktop} />}
+            {!fullPage && <PageHeader desktop={desktop} />}
             <main
               ref={mainRef}
               id="main-content"
               tabIndex={-1}
               className={cn(
                 'min-h-0 flex-1 outline-none',
-                fullBoard ? 'h-dvh flex-none' : 'pb-[var(--dock-space)] md:pb-8',
+                fullPage ? 'h-dvh flex-none' : 'pb-[var(--dock-space)] md:pb-8',
               )}
             >
               {inSettingsHub ? (

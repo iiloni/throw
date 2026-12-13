@@ -12,7 +12,9 @@ export function PageHeader({ desktop }: { desktop: boolean }) {
     ? 'Settings'
     : shell.crossBoard
       ? 'All projects'
-      : (shell.project?.name ?? shell.workspace?.name ?? 'Throw');
+      : shell.activity
+        ? 'Activity'
+        : (shell.project?.name ?? shell.workspace?.name ?? 'Throw');
   const swipeY = useSettingsSwipeY();
   return (
     <motion.header

@@ -1,6 +1,7 @@
 import { useRouterState } from '@tanstack/react-router';
 import type { Project } from '@throw/shared';
 import {
+  Bell,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -23,6 +24,8 @@ import { accountLabel } from '@/components/AccountAvatar/AccountAvatar';
 import { AccountList } from '@/components/AccountSwitcher/AccountList';
 import { AccountSwipeButton } from '@/components/AccountSwitcher/AccountSwipeButton';
 import { useDeviceAccounts } from '@/components/AccountSwitcher/deviceAccounts';
+import { unreadLabel } from '@/components/Activity/summary';
+import { useWorkspaceUnread } from '@/components/Activity/useWorkspaceUnread';
 import { AnimatedHeight } from '@/components/AnimatedHeight/AnimatedHeight';
 import {
   QuietModeHeading,
@@ -32,6 +35,7 @@ import {
 } from '@/components/AppShell/QuietModeQueue';
 import { useShell } from '@/components/AppShell/shell';
 import { BoardSettingsControls } from '@/components/Board/BoardSettingsPanel';
+import { IconButton } from '@/components/IconButton/IconButton';
 import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurface';
 import { ProjectIcon } from '@/components/ProjectIcon/ProjectIcon';
 import { UpdateDot } from '@/components/UpdateDot/UpdateDot';
@@ -100,6 +104,7 @@ export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () 
   const { workspace, project } = shell;
   const { accounts, current: account } = useDeviceAccounts();
   const quietMode = useWebhookQuietMode(workspace?.id);
+  const unread = useWorkspaceUnread(workspace?.id);
   const quiet = !!workspace && !!quietMode?.quiet;
   // What waits is told only while quiet mode holds it: ending it here, or elsewhere, sent it.
   useEffect(() => {
@@ -114,7 +119,23 @@ export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () 
   };
 
   return (
-    <ManagementSurface open={open} title={titles[view]} onClose={onClose} dismiss={dismiss} fit>
+    <ManagementSurface
+      open={open}
+      title={titles[view]}
+      onClose={onClose}
+      dismiss={dismiss}
+      fit
+      actions={
+        view === 'projects' &&
+        workspace && (
+          <ActivityButton
+            active={shell.activity}
+            unread={unread}
+            onSelect={switchTo(!shell.activity && shell.goActivity)}
+          />
+        )
+      }
+    >
       <AnimatedHeight anchor="top">
         {/* The view leaving lifts out of the flow, so the height springs to the arriving one. */}
         <div className="relative">
@@ -192,9 +213,17 @@ export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () 
                           project={item}
                           index={index}
                           reduced={reduced}
-                          active={!shell.crossBoard && !shell.settings && project?.id === item.id}
+                          active={
+                            !shell.crossBoard &&
+                            !shell.activity &&
+                            !shell.settings &&
+                            project?.id === item.id
+                          }
                           onSelect={switchTo(
-                            (shell.crossBoard || shell.settings || project?.id !== item.id) &&
+                            (shell.crossBoard ||
+                              shell.activity ||
+                              shell.settings ||
+                              project?.id !== item.id) &&
                               (() => shell.selectProject(item.workspaceId, item.id)),
                           )}
                         />
@@ -397,6 +426,40 @@ function AllProjectsTile({ active, onSelect }: { active: boolean; onSelect: () =
       </span>
       <span className="font-semibold text-sm">All projects</span>
     </Tile>
+  );
+}
+
+/** The workspace's Activity beside Close, marked with how many tasks have unread activity. */
+function ActivityButton({
+  active,
+  unread,
+  onSelect,
+}: {
+  active: boolean;
+  unread: number;
+  onSelect: () => void;
+}) {
+  return (
+    <IconButton
+      label="Activity"
+      tooltip={false}
+      aria-description={unread > 0 ? unreadLabel(unread) : undefined}
+      aria-current={active ? 'page' : undefined}
+      data-switcher-activity=""
+      onClick={onSelect}
+      className={cn('relative size-11', active && 'bg-foreground/[0.1]')}
+    >
+      <Bell />
+      {unread > 0 && !active && (
+        <span
+          aria-hidden
+          data-unread-count=""
+          className="absolute top-0.5 right-0.5 flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-brand px-1 font-semibold text-[0.625rem] text-brand-foreground tabular-nums"
+        >
+          {unread > 99 ? '99+' : unread}
+        </span>
+      )}
+    </IconButton>
   );
 }
 
