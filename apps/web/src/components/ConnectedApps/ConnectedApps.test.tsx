@@ -9,6 +9,8 @@ const api = vi.hoisted(() => ({
   updateOauthGrant: vi.fn(),
 }));
 const support = vi.hoisted(() => ({ multi: false, ensure: vi.fn() }));
+const refreshMentionables = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/mentionables', () => ({ refreshMentionables }));
 vi.mock('@/lib/media', () => ({ useDesktop: () => true }));
 vi.mock('@/lib/haptics', () => ({ haptics: { selection: vi.fn() } }));
 vi.mock('@/lib/compatibility', () => ({
@@ -74,6 +76,7 @@ beforeEach(() => {
   support.multi = false;
   support.ensure.mockReset().mockResolvedValue(undefined);
   refresh.mockReset();
+  refreshMentionables.mockReset();
 });
 
 it('names the app, its domain and its workspace', async () => {
@@ -120,6 +123,8 @@ it('keeps an app whose revocation failed', async () => {
   fireEvent.click(within(confirm).getByRole('button', { name: 'Revoke access' }));
   expect(await screen.findByText('No connected apps')).toBeInTheDocument();
   expect(api.revokeOauthGrant).toHaveBeenCalledTimes(2);
+  // Its agents may no longer be reachable for @mentions (THR-250).
+  expect(refreshMentionables).toHaveBeenCalledExactlyOnceWith(workspaceId, true);
 });
 
 const option = (id: string, name: string): AgentOption => ({
@@ -179,6 +184,8 @@ it('badges the agents an app acts as, and changes them without reinstalling it',
   await waitFor(() => expect(api.oauthGrants).toHaveBeenCalledTimes(2));
   expect(await screen.findByText('Builder')).toBeInTheDocument();
   expect(refresh).toHaveBeenCalled();
+  // Which agents the @ picker offers follows the app's agents (THR-250).
+  expect(refreshMentionables).toHaveBeenCalledWith(workspaceId, true);
 });
 
 it('keeps a revocation that lands before the list read after a change', async () => {

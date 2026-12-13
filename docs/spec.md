@@ -512,9 +512,10 @@ A card with comments shows a quiet count beside its identifier: a speech bubble 
 at the identifier's weight, left out while there are none (THR-197). Comments from someone
 else, or from an agent through one of the person's tokens, written since the task's comments
 were last on screen fill the bubble and count in jade, at the same width, and the count says
-how many are new (“3 comments, 1 new”). What has been read is kept per account on the device,
-with no server record; a device starts its record when it first shows a board, so earlier
-comments do not all read as new. The parent pill is what gives way on a crowded footer.
+how many are new (“3 comments, 1 new”). What has been read is kept per account and synced to
+all of the account's devices (THR-240), so reading a task's comments on one quiets its card on
+the others. Each device also starts its own record when it first shows a board, so comments
+from before then do not all read as new there. The parent pill is what gives way on a crowded footer.
 
 Subtask progress is an expandable underlay, like link and media previews on a Catch card.
 Folded, it shows one pip per subtask and a count. Unfolded, it lists the subtasks:
@@ -714,6 +715,11 @@ own way in and out, so the board is not a row of identical pages.
   were closed (today,
   yesterday, this week, earlier) and filtered by closed status. A card held there reopens
   through the move drawer.
+- Pulling left on the last column, where the done pocket waits for a held card, also opens
+  the closed tasks: a pill with the closed count peeks in at the edge with the finger, arms
+  with a haptic past the release distance and opens them on release, or springs back if let
+  go short. From an earlier column the swipe turns the page; a swipe in from the screen's
+  right edge stays Android's back gesture.
 - A long press without movement selects a card. Moving after the press drags it. A touch
   that moves before the press completes scrolls. On Android the press, a page turn and the
   drop are felt as light haptic ticks.

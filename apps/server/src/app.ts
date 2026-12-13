@@ -25,6 +25,7 @@ import { adminRoutes } from './routes/admin';
 import { agentRoutes } from './routes/agents';
 import { backupDownloadRoutes } from './routes/backups';
 import { commentReactionRoutes } from './routes/commentReactions';
+import { commentReadRoutes } from './routes/commentReads';
 import { commentRoutes } from './routes/comments';
 import { githubRoutes } from './routes/github';
 import { linkPreviewAssetRoutes, linkPreviewRoutes } from './routes/linkPreviews';
@@ -130,6 +131,7 @@ export function createApp() {
       multiAgentTokens: true,
       linkPreviews: true,
       reminders: true,
+      commentReads: true,
     });
   });
 
@@ -158,6 +160,7 @@ export function createApp() {
     .route('/tasks', taskRoutes)
     .route('/comments', commentRoutes)
     .route('/comment-reactions', commentReactionRoutes)
+    .route('/comment-reads', commentReadRoutes)
     .route('/reminders', reminderRoutes)
     .route('/push', pushRoutes)
     .route('/tags', tagRoutes)

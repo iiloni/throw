@@ -8,7 +8,13 @@ import { SettingsRow, SettingsSection } from '@/components/SettingsSection/Setti
 import { Button } from '@/components/ui/button';
 import { ApiError, api } from '@/lib/api';
 import { useMultiAgentTokensSupport } from '@/lib/compatibility';
-import { agentOf, grantOf, McpSettingsContext, withGrant } from '@/lib/mcpSettings';
+import {
+  agentOf,
+  grantOf,
+  McpSettingsContext,
+  refreshConnected,
+  withGrant,
+} from '@/lib/mcpSettings';
 
 type State =
   | { status: 'loading' | 'unavailable' | 'error' }
@@ -34,13 +40,14 @@ export function ConnectedApps() {
   const agentGrants = state.status === 'ready' ? state.agentGrants : [];
   // Each local change counts, so a re-read that a later change overtook is dropped.
   const edits = useRef(0);
-  const drop = (id: string) => {
+  const drop = ({ id, workspaceId }: OauthGrant) => {
     edits.current += 1;
     setState((current) =>
       current.status === 'ready'
         ? { ...current, grants: current.grants.filter((grant) => grant.id !== id) }
         : current,
     );
+    refreshConnected(workspaceId);
   };
   /** The badge for an app's agents, where the server shares apps among them. */
   const badge = (grant: OauthGrant) => {
@@ -172,15 +179,16 @@ export function ConnectedApps() {
             );
             // The agents' own lists of what acts as them, and any agent the change started.
             mcp?.refresh();
+            refreshConnected(regranting.workspaceId);
           }}
-          onGone={() => drop(regranting.id)}
+          onGone={() => drop(regranting)}
           onClose={() => setRegranting(null)}
         />
       )}
       {revoking && (
         <RevokeApp
           grant={revoking}
-          onRevoked={() => drop(revoking.id)}
+          onRevoked={() => drop(revoking)}
           onClose={() => setRevoking(null)}
         />
       )}

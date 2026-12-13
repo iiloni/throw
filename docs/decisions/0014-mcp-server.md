@@ -413,11 +413,17 @@ For refused task fields, `after` is the value that stood and `requested` is the 
 value. Description changes carry versions. Set `includeOwn: true` to see the calling
 token's writes. Comment reactions are acknowledgements rather than changes and are not in
 the feed; `get_task` lists them, with `byYou` marking the calling token's own. A comment
-created or edited carries `comment: { replyToId, mentions, mentionsYou }`: the comment it
-replies to while that still exists, and whom it @mentions, with their names now.
-`mentionedOnly: true` (THR-216) reads only the comments created or edited so that they
-@mention the calling token's agent, those with `mentionsYou`, within its projects: what an
-agent woken by a mention webhook ([ADR 0015](0015-webhooks.md#mention-webhooks)) needs.
+created or edited carries `comment: { replyToId, mentions, mentionsYou, repliesToYou }`: the
+comment it replies to while that still exists, whom it @mentions, with their names now, and
+whether someone other than the calling agent wrote it in reply to that agent's comment
+(THR-251; `get_task` marks comments the same way). `mentionedOnly: true` (THR-216) reads only
+the comments created or edited so that they @mention the calling token's agent, those with
+`mentionsYou`, and the comments others created in reply to its comments, within its
+projects: what an agent woken by a mention webhook
+([ADR 0015](0015-webhooks.md#mention-webhooks)) needs. A reply is read as it stands: once the
+agent's comment, or the reply, is deleted, it no longer counts as a reply to the agent, as the
+app then shows it as a plain comment. The agent's own replies to itself never count, even
+with `includeOwn`.
 It filters in the query, so each page is full of matches and every cursor, including the
 final checkpoint, still moves past the changes it skipped; a later read with the same cursor
 neither loops nor repeats them. An unfiltered read from the final checkpoint does not see the

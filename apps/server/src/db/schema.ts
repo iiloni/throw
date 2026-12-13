@@ -1024,6 +1024,10 @@ export const taskGithubLinks = pgTable(
     >(),
     reviews:
       jsonb().$type<Record<string, { state: TaskGithubLink['reviewDecision']; id: number }>>(),
+    // The state the last state-changing delivery (`opened`, `closed`…) put the item in, which
+    // its status rules have answered. Null until one arrives: a delivery such as `labeled` can
+    // link an item before its `opened` does (ADR 0017).
+    ruleState: text().$type<TaskGithubLink['state']>(),
   },
   (t) => [
     index().on(t.workspaceId),
@@ -1171,6 +1175,31 @@ export const reminders = pgTable(
     index().on(table.taskId),
     index().on(table.workspaceId, table.userId),
     index().on(table.fireAt).where(sql`${table.fireAt} IS NOT NULL`),
+  ],
+);
+
+/**
+ * How far each person has read each task's comments, across their devices (THR-240). Private
+ * to the reader, as reminders are: leaving the workspace or purging the task removes it.
+ */
+export const taskCommentReads = pgTable(
+  'task_comment_reads',
+  {
+    userId: text().notNull(),
+    taskId: uuid()
+      .notNull()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
+    workspaceId: uuid().notNull(),
+    readAt: timestamp({ withTimezone: true }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.taskId] }),
+    foreignKey({
+      columns: [table.workspaceId, table.userId],
+      foreignColumns: [workspaceMembers.workspaceId, workspaceMembers.userId],
+    }).onDelete('cascade'),
+    index().on(table.taskId),
+    index().on(table.workspaceId, table.userId),
   ],
 );
 

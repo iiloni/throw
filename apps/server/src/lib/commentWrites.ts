@@ -36,11 +36,11 @@ export function createComment(
       .for('key share', { of: tasks });
     if (!task) return 'not-found';
     const { number, ...scope } = task;
-    let reply: string | null = null;
+    let reply: { id: string; agentId: string | null } | null = null;
     if (replyToId) {
       // Held until the insert, so its deletion waits for the reply or clears it after.
       const [target] = await tx
-        .select({ taskId: comments.taskId })
+        .select({ taskId: comments.taskId, viaAgentId: comments.viaAgentId })
         .from(comments)
         .where(
           and(
@@ -58,7 +58,7 @@ export function createComment(
           .where(eq(comments.id, body.id));
         return written?.taskId === body.taskId ? 'replayed' : 'reply-not-found';
       }
-      reply = target ? replyToId : null;
+      reply = target ? { id: replyToId, agentId: target.viaAgentId } : null;
     }
     // Concurrent retries can both hold key-share on the task. The comment's id
     // arbitrates the insert, and a replay never changes its timestamp or author.
@@ -67,7 +67,7 @@ export function createComment(
       .values({
         ...body,
         ...scope,
-        replyToId: reply,
+        replyToId: reply?.id ?? null,
         userId,
         viaTokenName,
         viaTokenId: tokenId,
@@ -92,7 +92,14 @@ export function createComment(
         txid: inserted.txid,
         createdAt: inserted.createdAt,
       });
-      await announceComment(tx, actor, 'created', { ...inserted, number }, null, inserted.body);
+      await announceComment(
+        tx,
+        actor,
+        'created',
+        { ...inserted, number, replyToAgentId: reply?.agentId ?? null },
+        null,
+        inserted.body,
+      );
       await trackLinks(tx, inserted.workspaceId, [inserted.body]);
       return currentTxid(tx);
     }
@@ -137,6 +144,8 @@ function announceComment(
     taskId: string;
     number: number;
     replyToId: string | null;
+    /** Who wrote the comment a new one replies to, read with it; read later for an edit. */
+    replyToAgentId?: string | null;
   },
   /** The body before the change; none for a new comment. */
   before: CommentBody | null,
@@ -152,6 +161,8 @@ function announceComment(
     taskId: comment.taskId,
     taskNumber: comment.number,
     mentionedAgentIds: newlyMentionedAgents(before, body),
+    // Only a new reply wakes the agent it answers (THR-251): editing it later does not again.
+    repliedAgentId: kind === 'created' ? comment.replyToAgentId : null,
     // Names only, never text (ADR 0015): enough for an agent to tell it is being asked.
     comment: async () =>
       body === null
@@ -159,9 +170,26 @@ function announceComment(
         : {
             id: comment.id,
             replyToId: comment.replyToId,
+            replyToAgentId:
+              comment.replyToAgentId === undefined
+                ? await replyAgent(tx, comment)
+                : comment.replyToAgentId,
             mentions: (await mentionsIn(tx, comment.workspaceId, [body])).mentions[0]!,
           },
   });
+}
+
+/** The agent who wrote the comment this one replies to, while it exists. */
+async function replyAgent(
+  tx: Transaction,
+  comment: { workspaceId: string; replyToId: string | null },
+) {
+  if (!comment.replyToId) return null;
+  const [target] = await tx
+    .select({ viaAgentId: comments.viaAgentId })
+    .from(comments)
+    .where(and(eq(comments.id, comment.replyToId), eq(comments.workspaceId, comment.workspaceId)));
+  return target?.viaAgentId ?? null;
 }
 
 /** The comment, locked, if the user can reach it. */

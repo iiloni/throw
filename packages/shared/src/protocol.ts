@@ -30,6 +30,8 @@ export const compatibilitySchema = protocolRangeSchema.safeExtend({
    * nullable `agent` on creation, approval and `PATCH`, and `agentGrants` beside the lists.
    */
   multiAgentTokens: z.boolean().default(false),
+  /** The `comment-reads` shape and `/api/comment-reads`, read state across devices (THR-240). */
+  commentReads: z.boolean().default(false),
 });
 
 export const SUPPORTED_API_PROTOCOLS: ProtocolRange = { min: 1, max: API_PROTOCOL_VERSION };

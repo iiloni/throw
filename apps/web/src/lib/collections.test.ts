@@ -14,6 +14,7 @@ vi.mock('./shapeFetch', () => {
   return {
     shapeFetch: pending,
     commentReactionsShapeFetch: pending,
+    commentReadsShapeFetch: pending,
     githubLinksShapeFetch: pending,
     githubReleasesShapeFetch: pending,
     linkPreviewsShapeFetch: pending,

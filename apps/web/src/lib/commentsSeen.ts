@@ -5,8 +5,10 @@ import { getServerUrl } from './serverUrl';
 import { preferenceSnapshot, watchPreferences, writePreference } from './storage';
 
 /**
- * How far this account has read each task's comments, on this device: no schema of its own, so
- * a card can say there is something new without the server knowing who read what.
+ * How far this account has read each task's comments, on this device. A server with the
+ * `commentReads` capability also keeps each task's read time for all the account's devices
+ * (`commentReads.ts`, THR-240); this record still says where the device's reading started, and
+ * is all there is against an older server.
  *
  * `since` is when the device first kept the record: every comment dated before it counts as
  * read, so a first visit does not light up the whole board. `tasks` holds, per task, the newest
@@ -43,9 +45,12 @@ export function readCommentsSeen(key: string): CommentsSeen | null {
   return parse(preferenceSnapshot(key));
 }
 
-/** When a task's comments were last read up to, by `seen`. */
-export function seenAt(seen: CommentsSeen, taskId: string) {
-  return Math.max(seen.since, seen.tasks[taskId] ?? 0);
+/**
+ * When a task's comments were last read up to, by `seen` and the read times synced from the
+ * account's devices (epoch milliseconds by task), whichever is later.
+ */
+export function seenAt(seen: CommentsSeen, taskId: string, reads?: ReadonlyMap<string, number>) {
+  return Math.max(seen.since, seen.tasks[taskId] ?? 0, reads?.get(taskId) ?? 0);
 }
 
 /**

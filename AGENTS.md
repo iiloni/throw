@@ -13,13 +13,23 @@ The repository has the stack end to end (auth, sync, the outbox, local persisten
 task model (workspaces, projects, statuses, tasks and subtasks, with keys, numbers, the trash
 and ADR 0005's conflict rule; see `docs/data-model.md`), and the responsive app shell. The
 shell owns workspace and project management, a desktop navigation rail and remembered
-navigation. On a phone the shell also owns the one drawer (`Drawer/DrawerHost.tsx`, ADR 0009),
+navigation. The rail springs its width by painted frames (`useNavRail` in `lib/navRail.ts`):
+its labels, badges, project menus and lockup are laid out for the open rail, clipped, and
+faded by how open it is (`--rail-open`, `rail-label` / `rail-shut` in `styles.css`), never
+swapped mid-spring, and while it moves `railSlide` hands boards their resting width once
+(`useWidth`). On a phone the shell also owns the one drawer (`Drawer/DrawerHost.tsx`, ADR 0009),
 which stays mounted as screens change: each board, the dependency graph and settings hand it
 their dock, pages and move target with `useDrawerSlot`, and management forms lend it pages
 through `ManagementSurface`. On a phone the title, or a pull down from
 the top of a board, opens the shell's project switcher as a drawer page
 (`AppShell/ProjectSwitcher.tsx`, `AppShell/SwitcherPull.tsx`); on a board its footer opens
-`BoardSettingsControls` as one of its own views. Page changes animate through the router's
+`BoardSettingsControls` as one of its own views. A swipe up from a project board's columns,
+begun where they already rest at their end, raises the backlog drawer through the drawer's
+`lift` (`Board/backlogPull.ts`, `Drawer/lift.ts`), following the finger as its dock does. A
+pull left on the last column, from rest and clear of the right edge's back gesture, opens the
+Closed page (`Board/closedPull.ts`), with the closed count peeking in as its cue (`ClosedPeek`).
+All three pulls claim touches by the rules in `Board/boardPull.ts` (`useBoardPull`, `claims`),
+and the two that open something share its damped, arming cue (`createPullCue`, `followPull`). Page changes animate through the router's
 view transitions (`lib/pageTransition.ts`, ADR 0013): boards cross-fade, ordered pages
 slide, and content enters once per document with `useEntryMotion` (`lib/entryMotion.ts`),
 except that a board switched to settles its content in on every visit.
@@ -78,7 +88,10 @@ its face. `useBoardHandoff`
 carries the column in view and list scrolls between the two layouts, and `LayoutMorph` morphs
 from one to the other: copies of the cards on screen fly to their new places, rails and the dock
 slide off or in at their edges, and only the surfaces behind the cards fade; the new headers wait
-for the old ones to go, and each landed card fades from its copy into itself. Each layout takes its
+for the old ones to go, and each landed card fades from its copy into itself. Each copy keeps a
+`clip-path` turning from what cut its card off where it stood (its list's scroll, a sticky rail)
+to what cuts it off where it lands, so a part-scrolled card never draws over a header or `FlowTrack`,
+and a mask carrying its list's edge fade (`[data-edges]`, `[data-seam]`) across with it. Each layout takes its
 resting width at once, clipped by the half while the pane slides (`useWidening` for the full one),
 and the board stops following the row's width meanwhile (`useWidth`'s `hold`). The pane's slide
 steps by painted frames, so mounting a layout costs no motion, and the pane holds BlockNote back
@@ -104,7 +117,11 @@ and `lib/reminders.ts` sets, snoozes and clears them through the outbox. The tas
 per browser (`lib/push.ts`, which also unsubscribes on sign-out) and syncs the snooze length and
 quick times (`lib/snooze.ts`, `lib/reminderSettings.ts`, which reports the device's zone). Settings →
 General picks the clock (`lib/clock.ts`). `sw.ts` shows pushes and opens the task on a click
-(`lib/notifications.ts`, `lib/reminderNotifications.ts`). On Android (THR-223), `lib/nativeReminders.ts` hands
+(`lib/notifications.ts`, `lib/reminderNotifications.ts`); a push wears the app icon chosen in
+Settings → General, which `useApplyAppIcon` keeps in the Cache API for the worker
+(`rememberNotificationIcon`). Native reminders tint Throw's mark with the chosen icon's accent
+(`AppIcons.selectedIndex`); a shade that shows app icons draws the APK's manifest icon, which is
+Stable's on stable and preview builds (as in Catch) and Dev's on dev. On Android (THR-223), `lib/nativeReminders.ts` hands
 `ReminderAlarms` sixteen wall times per reminder after local hydration. `ReminderReceiver` rings
 offline, reschedules after boot and handles Snooze and Done (dismiss this occurrence).
 `ReminderRefreshService` refreshes the active account hourly. The outbox or the job's
@@ -123,10 +140,12 @@ and leaves held deliveries and retries alone.
 A webhook can follow one of its owner's agents' `@mentions` alone (`webhooks.mention_agent_id`,
 THR-216; Settings' Sends field behind the list's `mentionTargets`): `followsChange` sends it
 only comments that newly mention the agent (`mentionedAgentIds`, from `newlyMentionedAgents` in
-`lib/commentWrites.ts`), in projects the unpaused agent reaches, never the agent's own. A merge
-repoints it (`mergeAgents`) and deleting the agent deletes it. MCP's
-`list_changes({ mentionedOnly: true })` reads only comments with `mentionsYou`, filtered in SQL
-so cursors still pass everything else.
+`lib/commentWrites.ts`) or are new replies to the agent's comments (`repliedAgentId`, THR-251;
+the payload's `comment.replyToAgentId`, which narrowing keeps), in its own project if it has one
+and only where the unpaused agent reaches, never the agent's own. A merge repoints it (`mergeAgents`) and deleting the agent
+deletes it. MCP's `list_changes({ mentionedOnly: true })` reads only comments with
+`mentionsYou` and new replies others wrote to the agent's comments (`repliesToYou`, also on
+`get_task`), filtered in SQL so cursors still pass everything else.
 Quiet mode pauses a user's webhooks in a workspace until it is turned off (`webhook_quiet_modes`,
 `webhooks/quietMode.ts`, `/api/webhooks/quiet-mode`): changes fold as in a window, the worker
 claims none of their deliveries, and turning it off sends what has a net change at once and
@@ -157,6 +176,9 @@ that follows the repository, in project id order (`dispatchGithubEvent`).
 Its opt-in status rules (`github/statusRules.ts`) move linked tasks when a pull request or issue
 changes state, in the delivery's transaction and as a board move would; the link and status
 change share one history entry and one webhook (`recordGithubChange` in `github/linkData.ts`).
+GitHub does not order deliveries, so a rule answers the first state-changing action a link
+gets, not a change in its shown state: the link's server-only `ruleState` (`changesState`)
+lets an `opened` that follows `labeled` fire and keeps a late `opened` from moving anything.
 The app reads them from the project's view and saves them with `PATCH …/status-rules`
 (`saveRules` in `lib/githubSettings.ts`), from the GitHub page's Status rules, shown once for all
 its repositories (`GithubConnection/StatusRules.tsx`): a status menu on
@@ -210,8 +232,13 @@ fetching; sharp is the image's one native dependency (see the Dockerfile's deplo
 Board cards show a pull request mark from `TaskPullRequestsContext` (`Board/githubLinks.ts`),
 previewed on hover with a mouse.
 Board cards count their comments from `TaskCommentsContext` (`Board/comments.ts`), filled in
-jade while some are unread. Read is device-local per account (`lib/commentsSeen.ts`): the
-timeline marks a task's comments read while its Comments tab shows them.
+jade while some are unread. The timeline marks a task's comments read while its Comments tab
+shows them (`useMarkCommentsRead` in `lib/commentReads.ts`), in the device's own record
+(`lib/commentsSeen.ts`, whose `since` is where that device began reading) and, behind the
+`commentReads` capability, in the synced per-user `comment-reads` shape (`task_comment_reads`,
+ADR 0022), written through the outbox to the monotonic `POST /api/comment-reads`. A task is read
+up to the later of the two (`seenAt`), and a device shares its earlier record once
+(`shareCommentsSeen`).
 The activity log syncs to devices and comments are built (`lib/comments.ts`), with a
 timeline query in `collections.ts` and the task's tabs in `TaskDetails/TaskTimeline.tsx`. The
 History tab's newest-first rail is `TaskDetails/TaskHistory.tsx`, worded by `history.ts`; comment
@@ -344,6 +371,8 @@ beside the open one on wide screens, and a dock page picker on phones
 (`useDrawerSlot`). Workspace trash is `/w/:workspaceId/trash`. Settings and trash
 forms use `ManagementSurface`, a page lent to the shell's drawer on phones and centred
 dialogs on desktop; project appearance is edited in place on project settings' General page.
+A segmented control's chosen pill (`SegmentedChoice`, `ThemePicker`, `AppIconPicker`, board
+settings) is the `segment-chosen` utility: white in light mode, lighter than its track in dark.
 
 The workspace's page in that hub is `/w/:workspaceId/settings`
 (`components/WorkspaceSettings`). It and project settings' General page edit the layered AI
@@ -641,8 +670,8 @@ Catch's, so stacks of both run side by side on one machine.
 2. Clients never talk to Electric directly. `GET /api/shapes/*` is an auth proxy that pins
    each shape to rows in the signed-in user's workspaces and an explicit column list.
 3. Rows belong to a workspace, and a user reaches them through the
-   `workspace_members` filter (ADR 0004). Personal reminders additionally belong to one user
-   (ADR 0021). The first version has one member per workspace.
+   `workspace_members` filter (ADR 0004). Personal reminders and comment read state additionally
+   belong to one user (ADR 0021, ADR 0022). The first version has one member per workspace.
 4. Writes are optimistic and queued: `write()` applies them to the collection immediately and
    stores them in an outbox, which sends them to the REST API in order, retrying until the
    server has them. The API returns the Postgres `txid` so the optimistic state is dropped

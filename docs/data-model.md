@@ -479,8 +479,10 @@ A mention names a workspace participant in a comment by who they are, not by spe
 - **Participants** are the workspace's members, by user id (`person`), and its members'
   agents, by agent id (`agent`; see [Agent](#agent)). `GET /api/workspaces/:id/mentionables`
   lists them for members, each with its current name and, for an agent, its subtitle, look,
-  whether it is paused and whether it has a connected token; a device keeps the last answer
-  for offline use.
+  whether it is paused and whether it is connected: whether some token or app of its owner in
+  the workspace can act as it, pinned to it or shared with it (`selected` or `all`, THR-237).
+  A device keeps the last answer for offline use, and Settings asks again when a token's or
+  app's agents change.
 - **Stored** in the comment's body as a BlockNote link to `throw-mention:<kind>:<id>` whose
   text is `@` and the name at the time (`mentionLink` in `packages/shared`'s `mentions.ts`,
   used by both apps). A new inline node type would stop older apps opening the comment
@@ -504,7 +506,9 @@ A mention names a workspace participant in a comment by who they are, not by spe
   There are no notifications or inboxes yet; a mention is something an agent filtering the
   feed or a webhook can act on. A webhook can follow one agent's mentions alone
   (`webhooks.mention_agent_id`, THR-216), and `list_changes({ mentionedOnly: true })` reads
-  only the comments that mention the calling agent.
+  only the comments that mention the calling agent. Both count a new reply to the agent's
+  comment as a mention (THR-251), which `get_task` and `list_changes` mark with
+  `repliesToYou`.
 
 ## Agent
 
@@ -608,6 +612,36 @@ One emoji one reactor put on a comment, added and removed by clients through the
 - Servers without reactions (ADR 0003) say so through the `commentReactions` capability; the
   app then hides them and holds the shape back.
 
+## Comment read
+
+How far each person has read each task's comments, across their devices (THR-240,
+[ADR 0022](decisions/0022-comment-read-state.md)): `task_comment_reads`, synced as
+`comment-reads`. The primary key is `(user_id, task_id)`. As with a reminder, the server copies
+the task's `workspace_id` and binds the row to that workspace membership, so leaving the
+workspace, deleting the account or purging the task deletes it, and the shape holds only the
+signed-in user's rows (`user_id = $1`).
+
+| Field | Who sets it | Notes |
+| --- | --- | --- |
+| `taskId` | Client | Fixed. |
+| `readAt` | Client, kept monotonic by the server | The newest comment time (the server's clock) the person has had on screen in the task's Comments tab. |
+| `userId`, `workspaceId` | Server | The reader, and the task's workspace. |
+
+- **Only forward.** `POST /api/comment-reads` takes a batch of `{ taskId, readAt }` (up to
+  2000) and keeps, per task, the later of the stored and sent times, so a replay, a late outbox
+  write or another device's older read never makes comments new again. A time ahead of the
+  server's clock is cut to it. A write that moves nothing answers `{ txid: null }`, and a task
+  out of reach (purged meanwhile, another workspace) is skipped rather than refused.
+- **Private and quiet.** No activity entry, change feed or webhook; MCP does not read it.
+- **The device still says where reading began.** Each device keeps its own record
+  (`lib/commentsSeen.ts`), whose `since` counts every older comment as read there. A card's
+  comments are new after the later of that record and the synced row, so a new device or an
+  upgraded one lights up nothing it did not before. The first time a device reaches a server
+  with read state it sends the task reads its record holds and records completion when the
+  server acknowledges them.
+- Servers without it (ADR 0003) say so through the `commentReads` capability; the app then
+  holds the shape back, writes nothing and reads only the device's record.
+
 ## Project icon
 
 An image uploaded as a project's icon (THR-189, ADR 0019): one row per project
@@ -700,6 +734,11 @@ a restore. Members manage them through `/api/integrations/github`.
 - **Links and releases stay per project.** `task_github_links`, `github_releases` and
   `task_github_releases` keep their `project_id`; a repository two projects follow gets its own
   rows in each.
+- **A link remembers the state its rules answered.** `task_github_links.rule_state`, kept off
+  the synced shape, is the state the last state-changing delivery (`opened`, `closed`…) left the
+  item in, null until one arrives. A status rule fires when a delivery changes it, so an
+  `opened` that GitHub sends after the `labeled` that linked the item still fires, and a late
+  `opened` after another change fires nothing (THR-257, ADR 0017).
 
 ## What other tables keep doing
 

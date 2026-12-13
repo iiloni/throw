@@ -28,10 +28,13 @@ import { isTaskCardHidden } from './taskTransition';
  * Positions are read in `getSnapshotBeforeUpdate`, which React calls for every updating class
  * component before it changes the DOM, and again once the commit is done, so a column changing
  * by itself between renders (an unfolding subtask list, an entry, a scroll) is never mistaken
- * for a move. A drag owns the board's motion while a card is held: picking one up settles
- * everything at once, and nothing animates until the board has settled after the drop, except
- * that the cards around a held selection's landing make room for it or close up behind it as
- * its cards fly home on copies of their own (`landing.ts`), which this leaves alone. Reduced
+ * for a move. An unfolding subtask list is read at the height it had before the commit both
+ * times: its spring can step between the two readings (a layout animation elsewhere on the page
+ * makes Motion flush a frame in a microtask queued ahead of the second one), and the cards below
+ * it would read as moved. A drag owns the board's motion while a card is held: picking one up
+ * settles everything at once, and nothing animates until the board has settled after the drop,
+ * except that the cards around a held selection's landing make room for it or close up behind it
+ * as its cards fly home on copies of their own (`landing.ts`), which this leaves alone. Reduced
  * motion, a page transition and a board switch skip it all, and a card a task screen opens from
  * or lands in is left where it rests.
  *
@@ -147,7 +150,12 @@ type Found = Seen & {
   frame: Element | null;
 };
 
-type Snapshot = { found: Map<string, Found>; lists: Set<Element> };
+type Snapshot = {
+  found: Map<string, Found>;
+  lists: Set<Element>;
+  /** Each subtask list's height as its spring has drawn it. */
+  unfolding: Map<HTMLElement, string>;
+};
 
 let snapshot: Snapshot | null = null;
 /** The commit that lets go of a held card ends the drag's motion, and is not animated either. */
@@ -240,7 +248,32 @@ function collect(): Snapshot {
         face: boxOf(flight.copy),
       });
   }
-  return { found, lists: new Set(document.querySelectorAll('[data-drop-list]')) };
+  return {
+    found,
+    lists: new Set(document.querySelectorAll('[data-drop-list]')),
+    unfolding: new Map(
+      [...document.querySelectorAll<HTMLElement>('[data-subtask-list]')].map((list) => [
+        list,
+        list.style.height,
+      ]),
+    ),
+  };
+}
+
+/**
+ * Draws each subtask list at the height it had in `unfolding` until the returned call gives it
+ * back the one its spring has reached since.
+ */
+function holdUnfolding(unfolding: ReadonlyMap<HTMLElement, string>) {
+  const moved: [HTMLElement, string][] = [];
+  for (const [list, height] of unfolding) {
+    if (!list.isConnected || list.style.height === height) continue;
+    moved.push([list, list.style.height]);
+    list.style.height = height;
+  }
+  return () => {
+    for (const [list, height] of moved) list.style.height = height;
+  };
 }
 
 /**
@@ -276,7 +309,9 @@ function rearrange() {
   const was = snapshot;
   snapshot = null;
   if (!was || heldBack()) return;
+  const release = holdUnfolding(was.unfolding);
   const now = collect();
+  release();
   const landing = landingCards();
   // A flight still headed for the same card carries on; any other gives way to what replaces it.
   const stale: (() => void)[] = [];

@@ -29,6 +29,12 @@ export const SHAPES: Record<string, { table: string; columns: string[]; where: s
     // The membership FK deletes these private rows when their owner leaves the workspace.
     where: 'user_id = $1',
   },
+  // How far the user has read each task's comments (THR-240): private, as reminders are.
+  'comment-reads': {
+    table: 'task_comment_reads',
+    columns: ['user_id', 'task_id', 'workspace_id', 'read_at'],
+    where: 'user_id = $1',
+  },
   workspaces: {
     table: 'workspaces',
     columns: ['id', 'name', 'position', 'instructions'],

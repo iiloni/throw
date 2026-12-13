@@ -50,6 +50,11 @@ export type WebhookChange = {
    * Webhooks that follow an agent's mentions (THR-216) are sent only these.
    */
   mentionedAgentIds?: readonly string[];
+  /**
+   * The agent who wrote the comment a new comment replies to (THR-251), which its webhooks
+   * that follow mentions are sent as though it were mentioned. Never set for edits.
+   */
+  repliedAgentId?: string | null;
 };
 
 export function buildPayload(
@@ -64,6 +69,7 @@ export function buildPayload(
     projectKey: _key,
     comment: _comment,
     mentionedAgentIds: _mentioned,
+    repliedAgentId: _replied,
     ...rest
   } = change;
   return {
@@ -95,8 +101,9 @@ export function buildPayload(
 
 /**
  * Whether an enabled webhook whose owner can reach the workspace announces a change. One that
- * follows an agent's mentions (THR-216) announces only comments that newly mention it, in a
- * project the agent reaches while it is not paused (`mentionReaches`), and not the agent's own.
+ * follows an agent's mentions (THR-216) announces only comments that newly mention it or that
+ * are written in reply to its comments (THR-251), in a project the agent reaches while it is
+ * not paused (`mentionReaches`), and not the agent's own.
  */
 export function followsChange(
   webhook: {
@@ -106,13 +113,19 @@ export function followsChange(
     mentionAgentId?: string | null;
     mentionReaches?: boolean;
   },
-  change: Pick<WebhookChange, 'projectId' | 'entityType' | 'kind' | 'mentionedAgentIds'>,
+  change: Pick<
+    WebhookChange,
+    'projectId' | 'entityType' | 'kind' | 'mentionedAgentIds' | 'repliedAgentId'
+  >,
   actor: EventActor,
 ) {
   if (actor.tokenId && webhook.ignoreTokenWrites) return false;
   if (webhook.mentionAgentId) {
     if (change.entityType !== 'comment') return false;
-    if (!change.mentionedAgentIds?.includes(webhook.mentionAgentId)) return false;
+    const addressed =
+      change.mentionedAgentIds?.includes(webhook.mentionAgentId) ||
+      change.repliedAgentId === webhook.mentionAgentId;
+    if (!addressed) return false;
     if (!webhook.mentionReaches || actor.viaAgentId === webhook.mentionAgentId) return false;
   }
   if (webhook.projectId === null) return true;
@@ -483,8 +496,8 @@ export async function shortenWaiting(
 
 /**
  * A webhook narrowed to one agent's mentions or to one project drops what it has waiting that
- * it would no longer have queued: anything but a comment notice mentioning the agent, or a
- * notice from another project. Retries and claimed deliveries are left alone, as is everything
+ * it would no longer have queued: anything but a comment notice mentioning the agent or a new
+ * comment replying to one of its comments, or a notice from another project. Retries and claimed deliveries are left alone, as is everything
  * when it widens. Under the workspace's webhook lock, which folding writes take before they
  * lock a waiting row. Answers how many deliveries it dropped.
  */
@@ -499,8 +512,10 @@ export async function dropUnfollowed(
   const mentions = JSON.stringify([{ kind: 'agent', id: mentionAgentId }]);
   const unfollowed = [
     mentionAgentId
-      ? sql`NOT (${webhookDeliveries.event} IN ('comment.created', 'comment.updated')
-          AND coalesce(${webhookDeliveries.payload} -> 'comment' -> 'mentions' @> ${mentions}::jsonb, false))`
+      ? sql`NOT ((${webhookDeliveries.event} IN ('comment.created', 'comment.updated')
+            AND coalesce(${webhookDeliveries.payload} -> 'comment' -> 'mentions' @> ${mentions}::jsonb, false))
+          OR (${webhookDeliveries.event} = 'comment.created'
+            AND coalesce(${webhookDeliveries.payload} -> 'comment' ->> 'replyToAgentId' = ${mentionAgentId}, false)))`
       : undefined,
     projectId
       ? sql`${webhookDeliveries.payload} ->> 'projectId' IS DISTINCT FROM ${projectId}`

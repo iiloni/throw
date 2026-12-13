@@ -637,12 +637,15 @@ test('a sideways swipe turns between comments and history on a phone', async ({
   const pill = f.history.locator('[data-tab-indicator]');
   await comments.scrollIntoViewIfNeeded();
   const session = await page.context().newCDPSession(page);
-  const touch = (type: string, x = 0, y = 0) =>
+  const touch = (type: string, x = 0, y = 0, timestamp?: number) =>
     session.send('Input.dispatchTouchEvent', {
       type,
       touchPoints: type === 'touchEnd' || type === 'touchCancel' ? [] : [{ x, y }],
+      timestamp,
     });
-  // Drags from one share of the timeline's width to another, a frame at a time.
+  // Drags from one share of the timeline's width to another, a frame at a time. Each touch
+  // carries the time it is meant for: a flick is judged by its speed, and the time a round trip
+  // to the browser takes on a busy machine would otherwise slow it below a flick's.
   const swipe = async (
     from: number,
     to: number,
@@ -651,16 +654,19 @@ test('a sideways swipe turns between comments and history on a phone', async ({
     const area = (await f.history.boundingBox())!;
     const box = (await on.boundingBox())!;
     const y = box.y + Math.min(box.height / 2, 40);
-    await touch('touchStart', area.x + area.width * from, y);
+    const start = Date.now() / 1000;
+    const at = (frame: number) => start + (frame * gap) / 1000;
+    await touch('touchStart', area.x + area.width * from, y, at(0));
     for (let frame = 1; frame <= frames; frame++) {
       await touch(
         'touchMove',
         area.x + area.width * (from + ((to - from) * frame) / frames),
         y + (dy * frame) / frames,
+        at(frame),
       );
       await page.waitForTimeout(gap);
     }
-    if (lift) await touch('touchEnd');
+    if (lift) await touch('touchEnd', 0, 0, at(frames + 1));
   };
   const shift = (locator: Locator) =>
     locator.evaluate((element) => new DOMMatrix(getComputedStyle(element).transform).m41);

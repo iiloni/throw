@@ -90,6 +90,14 @@ describe('followsChange for a mention webhook (THR-216)', () => {
     );
   });
 
+  it('follows new replies to its agent’s comments as mentions (THR-251)', () => {
+    const reply = { ...comment, mentionedAgentIds: [], repliedAgentId: reviewer };
+    expect(followsChange(hook, reply, user)).toBe(true);
+    expect(followsChange(hook, { ...reply, repliedAgentId: otherProject }, user)).toBe(false);
+    expect(followsChange(hook, reply, { ...token, viaAgentId: reviewer })).toBe(false);
+    expect(followsChange({ ...hook, mentionReaches: false }, reply, user)).toBe(false);
+  });
+
   it('stays quiet where its agent cannot act, or for the agent’s own comments', () => {
     expect(followsChange({ ...hook, mentionReaches: false }, comment, user)).toBe(false);
     expect(followsChange(hook, comment, { ...token, viaAgentId: reviewer })).toBe(false);

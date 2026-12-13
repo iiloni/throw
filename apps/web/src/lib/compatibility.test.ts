@@ -22,6 +22,48 @@ afterEach(() => {
 });
 
 describe('client compatibility transport', () => {
+  it('keeps comment read writes queued when a downgraded server loses the route', async () => {
+    fetcher
+      .mockResolvedValueOnce(json({ ...compatible, commentReads: true }))
+      .mockResolvedValueOnce(json({ error: 'Not found' }, 404))
+      .mockResolvedValueOnce(json(compatible));
+    const { api } = await import('./api');
+    const { commentReadsSupported } = await import('./compatibility');
+    const body = {
+      reads: [
+        { taskId: '0199a0a0-0000-7000-8000-000000000001', readAt: '2026-01-01T00:00:00.000Z' },
+      ],
+    };
+    await expect(api.markCommentReads(body)).rejects.toThrow('Waiting for a server update');
+    expect(commentReadsSupported()).toBe(false);
+    await expect(api.markCommentReads(body)).rejects.toThrow('Waiting for a server update');
+    expect(fetcher.mock.calls.map(([input]) => input)).toEqual([
+      'https://throw.example/api/compatibility',
+      'https://throw.example/api/comment-reads',
+      'https://throw.example/api/compatibility',
+    ]);
+  });
+
+  it('keeps the comment read shape alive when a downgraded server loses it', async () => {
+    const url = 'https://throw.example/api/shapes/comment-reads';
+    fetcher
+      .mockResolvedValueOnce(json({ ...compatible, commentReads: true }))
+      .mockResolvedValueOnce(json({ error: 'Shape not found' }, 404))
+      .mockResolvedValueOnce(json(compatible));
+    const { commentReadsShapeFetch } = await import('./shapeFetch');
+    (await import('./startupPhases')).startupPhases.releaseRemoteSync();
+    const { checkCompatibility, commentReadsSupported } = await import('./compatibility');
+    const pending = commentReadsShapeFetch(url);
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(3));
+    expect(commentReadsSupported()).toBe(false);
+    fetcher
+      .mockResolvedValueOnce(json({ ...compatible, commentReads: true }))
+      .mockResolvedValueOnce(json([]));
+    await checkCompatibility(true);
+    await expect(pending.then((response) => response.status)).resolves.toBe(200);
+    expect(fetcher.mock.lastCall?.[0]).toBe(url);
+  });
+
   it('keeps release management requests off older servers', async () => {
     fetcher.mockResolvedValueOnce(json(compatible));
     const { api } = await import('./api');

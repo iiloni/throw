@@ -41,6 +41,18 @@ describe('comments seen', () => {
     expect(seenAt(seen, 'c')).toBe(100);
   });
 
+  it('counts read times synced from other devices when they are later', () => {
+    const seen: CommentsSeen = { since: 100, tasks: { a: 300 } };
+    const reads = new Map([
+      ['a', 200],
+      ['b', 500],
+      ['c', 50],
+    ]);
+    expect(seenAt(seen, 'a', reads)).toBe(300);
+    expect(seenAt(seen, 'b', reads)).toBe(500);
+    expect(seenAt(seen, 'c', reads)).toBe(100);
+  });
+
   it('only ever moves a task forward', () => {
     const seen: CommentsSeen = { since: 100, tasks: { a: 300 } };
     expect(withTaskSeen(seen, 'a', 200)).toBe(seen);

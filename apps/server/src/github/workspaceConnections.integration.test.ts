@@ -279,12 +279,10 @@ describe.skipIf(!testPostgres)('workspace GitHub connections', { timeout: 30_000
   }
   async function project(key: string) {
     const id = uuidv7();
-    const statuses = STARTER_STATUSES.map((status) => ({
-      ...status,
-      id: uuidv7(),
-      position: 'a0',
-      isDefault: true,
-    }));
+    const statuses = [
+      ...STARTER_STATUSES.map((status) => ({ ...status, isDefault: true })),
+      { name: 'Review', category: 'active' as const, isDefault: false },
+    ].map((status) => ({ ...status, id: uuidv7(), position: 'a0' }));
     await ok(
       await request('projects', 'POST', {
         id,
@@ -299,7 +297,13 @@ describe.skipIf(!testPostgres)('workspace GitHub connections', { timeout: 30_000
       201,
     );
     const status = (name: string) => statuses.find((s) => s.name === name)!.id;
-    return { id, key, progress: status('In progress'), done: status('Done') };
+    return {
+      id,
+      key,
+      progress: status('In progress'),
+      review: status('Review'),
+      done: status('Done'),
+    };
   }
   async function task(projectId: string, title: string) {
     const id = uuidv7();
@@ -351,10 +355,15 @@ describe.skipIf(!testPostgres)('workspace GitHub connections', { timeout: 30_000
     repository: string,
     number: number,
     title: string,
-    { action = 'opened', merged = false }: { action?: string; merged?: boolean } = {},
+    {
+      action = 'opened',
+      merged = false,
+      draft = false,
+      updatedAt,
+    }: { action?: string; merged?: boolean; draft?: boolean; updatedAt?: number } = {},
   ) {
     clock += 60_000;
-    const at = new Date(clock).toISOString();
+    const at = new Date(updatedAt ?? clock).toISOString();
     return {
       action,
       repository: { full_name: repository },
@@ -362,7 +371,7 @@ describe.skipIf(!testPostgres)('workspace GitHub connections', { timeout: 30_000
         number,
         title,
         state: action === 'closed' ? 'closed' : 'open',
-        draft: false,
+        draft,
         merged,
         merged_at: merged ? at : null,
         merge_commit_sha: merged ? sha(number) : null,
@@ -644,6 +653,131 @@ describe.skipIf(!testPostgres)('workspace GitHub connections', { timeout: 30_000
       { repo: 'acme/api', number: 7, state: 'merged' },
       { repo: 'acme/web', number: 1, state: 'merged' },
     ]);
+  });
+
+  describe('a pull request whose deliveries arrive out of order', () => {
+    const moves = async (taskId: string) =>
+      (
+        await sql`SELECT change->>'requested' AS status_id
+          FROM task_activity, jsonb_array_elements(changes) AS change
+          WHERE task_id = ${taskId} AND kind = 'updated' AND change->>'field' = 'statusId'
+          ORDER BY created_at`
+      ).map((row) => row.status_id as string);
+    async function setup(key: string, title = `${key}-1 race`) {
+      const made = await project(key);
+      const work = await task(made.id, 'Race');
+      const other = await task(made.id, 'Other');
+      const repository = `acme/${key.toLowerCase()}`;
+      const connection = await connectWorkspace(repository, [made.id]);
+      await ok(
+        await request(`integrations/github/projects/${made.id}/status-rules`, 'PATCH', {
+          prDraftOpened: made.progress,
+          prReadyForReview: made.review,
+          prMerged: made.done,
+          issueClosed: made.done,
+        }),
+      );
+      const send = (
+        action: string,
+        options: { draft?: boolean; merged?: boolean; updatedAt?: number } = {},
+      ) =>
+        deliver(
+          connection,
+          'pull_request',
+          pullRequest(repository, 5, title, { action, ...options }),
+        );
+      const sendIssue = (action: string, state: 'open' | 'closed', updatedAt: number) =>
+        deliver(connection, 'issues', {
+          action,
+          repository: { full_name: repository },
+          issue: { number: 9, title, state, updated_at: new Date(updatedAt).toISOString() },
+        });
+      return { ...made, work, other, send, sendIssue };
+    }
+
+    it('fires the draft rule for an opened that follows a labeled or assigned', async () => {
+      const race = await setup('RAC');
+      const before = await statusOf(race.work);
+      // GitHub reported the labels a moment after the pull request was opened.
+      const opened = clock + 1;
+      await ok(await race.send('labeled', { draft: true, updatedAt: opened + 1_000 }));
+      await ok(await race.send('assigned', { draft: true, updatedAt: opened + 2_000 }));
+      expect(await statusOf(race.work)).toBe(before);
+      expect(await linksOf(race.work)).toMatchObject([{ number: 5, state: 'draft' }]);
+      await ok(await race.send('opened', { draft: true, updatedAt: opened }));
+      expect(await moves(race.work)).toEqual([race.progress]);
+      // Nothing answers the same opening twice.
+      await ok(await race.send('opened', { draft: true }));
+      expect(await moves(race.work)).toEqual([race.progress]);
+      await ok(await race.send('ready_for_review'));
+      expect(await moves(race.work)).toEqual([race.progress, race.review]);
+    });
+
+    it('leaves a task where ready_for_review put it when a late opened arrives', async () => {
+      const race = await setup('LAT');
+      const at = clock + 1;
+      await ok(await race.send('opened', { draft: true, updatedAt: at }));
+      await ok(await race.send('ready_for_review', { updatedAt: at + 1_000 }));
+      expect(await moves(race.work)).toEqual([race.progress, race.review]);
+      // GitHub sent the draft's opened again late, as old as the ready report or older.
+      await ok(await race.send('opened', { draft: true, updatedAt: at + 1_000 }));
+      await ok(await race.send('opened', { draft: true, updatedAt: at }));
+      expect(await statusOf(race.work)).toBe(race.review);
+      expect(await moves(race.work)).toEqual([race.progress, race.review]);
+      expect(await linksOf(race.work)).toMatchObject([{ number: 5, state: 'open' }]);
+    });
+
+    it('keeps a merge a late opened of the same second reports as open', async () => {
+      const race = await setup('MRG');
+      const at = clock + 1;
+      await ok(await race.send('closed', { merged: true, updatedAt: at }));
+      await ok(await race.send('opened', { updatedAt: at }));
+      expect(await moves(race.work)).toEqual([race.done]);
+      const [link] = await sql`SELECT state, merged_at FROM task_github_links
+        WHERE task_id = ${race.work}`;
+      expect(link).toMatchObject({ state: 'merged', merged_at: expect.any(String) });
+    });
+
+    it('ignores a stale opened that a task restored from the trash still shows', async () => {
+      const race = await setup('TRS', 'TRS-1 TRS-2 race');
+      const at = clock + 1;
+      await ok(await race.send('labeled', { draft: true, updatedAt: at + 1_000 }));
+      await sql`UPDATE tasks SET deleted_at = now() WHERE id = ${race.other}`;
+      await ok(await race.send('ready_for_review', { updatedAt: at + 2_000 }));
+      await sql`UPDATE tasks SET deleted_at = NULL WHERE id = ${race.other}`;
+      // The restored task's link still shows the draft, but GitHub has since reported it ready.
+      await ok(await race.send('opened', { draft: true, updatedAt: at }));
+      expect(await moves(race.work)).toEqual([race.review]);
+      expect(await moves(race.other)).toEqual([]);
+    });
+
+    it('fires an issue’s next close when its reopening arrives after it', async () => {
+      const race = await setup('ISS');
+      const at = clock + 1;
+      await ok(await race.sendIssue('opened', 'open', at));
+      await ok(await race.sendIssue('closed', 'closed', at + 1_000));
+      expect(await moves(race.work)).toEqual([race.done]);
+      // Someone reopened the issue and put the task back to work.
+      await sql`UPDATE tasks SET status_id = ${race.progress}, closed_at = NULL
+        WHERE id = ${race.work}`;
+      await ok(await race.sendIssue('labeled', 'open', at + 3_000));
+      await ok(await race.sendIssue('closed', 'closed', at + 4_000));
+      await ok(await race.sendIssue('reopened', 'open', at + 2_000));
+      expect(await moves(race.work)).toEqual([race.done, race.done]);
+      expect(await statusOf(race.work)).toBe(race.done);
+    });
+
+    it('links an old pull request whose title gains a key without moving its task', async () => {
+      const race = await setup('OLD');
+      const before = await statusOf(race.work);
+      await ok(await race.send('edited'));
+      expect(await linksOf(race.work)).toMatchObject([{ number: 5, state: 'open' }]);
+      expect(await statusOf(race.work)).toBe(before);
+      expect(await moves(race.work)).toEqual([]);
+      // Its later changes of state are answered as ever.
+      await ok(await race.send('closed', { merged: true }));
+      expect(await moves(race.work)).toEqual([race.done]);
+    });
   });
 
   it('links by hand from any repository the project follows, while it is on', async () => {

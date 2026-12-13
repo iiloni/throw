@@ -776,6 +776,9 @@ export async function getTask(
       { ...comment, agent: agentOf(viaAgentId), excerpt: commentExcerpt(body, 140, names) },
     ]),
   );
+  const repliedToYou = new Set(
+    replied.filter(({ viaAgentId }) => viaAgentId === actor.viaAgentId).map(({ id }) => id),
+  );
   const you = mentionsYou(actor);
   const { description, ...row } = task;
   return {
@@ -801,6 +804,10 @@ export async function getTask(
         replyTo: (item.replyToId && repliedTo.get(item.replyToId)) || null,
         mentions: mentions[index]!,
         mentionsYou: you(mentions[index]!),
+        repliesToYou:
+          item.replyToId !== null &&
+          repliedToYou.has(item.replyToId) &&
+          viaAgentId !== actor.viaAgentId,
       })),
     },
     history: {

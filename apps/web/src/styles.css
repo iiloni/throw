@@ -458,6 +458,13 @@
    * mode leaves it to the shadow.
    */
   --raise: light-dark(transparent, oklch(1 0 0 / 0.05));
+  /*
+   * The chosen segment of a segmented control (`segment-chosen`). Light mode keeps a white pill
+   * lifted by its shadow; in dark mode the card colour would sit darker than the track and the
+   * shadow vanishes, so the pill is lighter than any surface it rests on and lit along its top.
+   */
+  --segment: light-dark(oklch(1 0 0), oklch(0.375 0.012 70));
+  --segment-highlight: light-dark(transparent, oklch(1 0 0 / 0.07));
   --ring: light-dark(#0b7765, #70ddc6);
 
   /* Explicit UI palette, independent of icon/channel tokens and their transforms. */
@@ -742,6 +749,7 @@
   --color-link-accent: var(--link-accent);
   --color-brand: var(--brand);
   --color-brand-foreground: var(--brand-foreground);
+  --color-segment: var(--segment);
 }
 
 @utility glass {
@@ -817,6 +825,14 @@
     background-color: var(--chosen-bg, var(--card));
     backdrop-filter: none;
   }
+}
+
+/*
+ * The chosen segment's pill. Tailwind's shadows compose with its focus rings, so a focused
+ * segment keeps its lift; the inset top highlight only draws in dark mode.
+ */
+@utility segment-chosen {
+  @apply bg-segment shadow-sm inset-shadow-[0_1px_0_var(--segment-highlight)];
 }
 
 /* Catch's filter chips and tag badges. A tag's color sets `--badge-glass`/`--badge-solid`. */
@@ -1201,6 +1217,26 @@ body:has(section.board-column[data-column-color]) .column-strip {
  */
 .board-rail {
   background-color: var(--background);
+}
+
+/*
+ * The desktop navigation rail's contents, as it springs open or shut (`useNavRail`). A row's
+ * label and badge are laid out at the open rail's width (`rail-span`, overhanging the row by
+ * `--rail-slack`) and clipped by the row, so their text never re-truncates on the way, and
+ * they fade by how open the rail is (`--rail-open`, 0 to 1) rather than by its state, which
+ * flips at the click: gone before the rail is too narrow for them, back once there is room.
+ * What only the shut rail shows (`rail-shut`) fades the other way. Outside the rail, nothing
+ * sets either property, and labels simply show.
+ */
+.rail-span {
+  flex-shrink: 0;
+  width: calc(100% + var(--rail-slack, 0px));
+}
+.rail-label {
+  opacity: clamp(0, calc((var(--rail-open, 1) - 0.4) * 2), 1);
+}
+.rail-shut {
+  opacity: clamp(0, calc((0.6 - var(--rail-open, 1)) * 2), 1);
 }
 
 /*
