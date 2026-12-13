@@ -482,12 +482,22 @@ test('comment composition stays clear of the phone keyboard and dock in both the
 });
 
 type Sample = { height: number; opacity: number; tabs: number; scrollTop: number };
-/** Records the timeline's layout every frame until `stop` resolves. */
+type Sampling = { samples: Sample[]; stopSampling: () => void };
+/**
+ * Records the timeline's layout as each frame paints it, while `act` runs. A sample taken in
+ * the sampler's own animation frame callback could run before motion's in that frame and
+ * catch a value it is about to replace: a reveal's scroll that the browser's scroll anchoring
+ * moved partway on the click, before the reveal's first step takes it on (THR-274). Resize
+ * observers are told after every animation frame callback and layout, just before the paint,
+ * so a probe resized each frame samples what that frame shows.
+ */
 async function sampleFrames(page: Page, act: () => Promise<void>) {
   await page.evaluate(() => {
     const samples: Sample[] = [];
-    (window as unknown as { samples: Sample[] }).samples = samples;
-    const tick = () => {
+    const probe = document.createElement('div');
+    probe.style.cssText = 'position: fixed; height: 0; visibility: hidden; pointer-events: none';
+    document.body.append(probe);
+    const observer = new ResizeObserver(() => {
       const box = document.querySelector<HTMLElement>('[data-task-timeline] [data-collapse]');
       const tabs = document.querySelector('[data-task-timeline] [role="tablist"]');
       const scroller = tabs?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
@@ -498,14 +508,30 @@ async function sampleFrames(page: Page, act: () => Promise<void>) {
           tabs: tabs.getBoundingClientRect().top,
           scrollTop: scroller?.scrollTop ?? 0,
         });
-      (window as unknown as { sampling: number }).sampling = requestAnimationFrame(tick);
+    });
+    let wide = false;
+    let request = 0;
+    const tick = () => {
+      wide = !wide;
+      probe.style.width = wide ? '1px' : '0px';
+      request = requestAnimationFrame(tick);
     };
+    observer.observe(probe);
     tick();
+    (window as unknown as { sampling: Sampling }).sampling = {
+      samples,
+      stopSampling: () => {
+        cancelAnimationFrame(request);
+        observer.disconnect();
+        probe.remove();
+      },
+    };
   });
   await act();
   return page.evaluate(() => {
-    cancelAnimationFrame((window as unknown as { sampling: number }).sampling);
-    return (window as unknown as { samples: Sample[] }).samples;
+    const { samples, stopSampling } = (window as unknown as { sampling: Sampling }).sampling;
+    stopSampling();
+    return samples;
   });
 }
 
