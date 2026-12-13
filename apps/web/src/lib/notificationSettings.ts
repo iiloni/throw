@@ -71,8 +71,12 @@ function save(settings: NotificationSettingsResponse) {
 
 /** Counts changes made here, so an answer the server gave before one is not applied over it. */
 let localChanges = 0;
-/** Changes sent and not yet answered. Only the answer to the last applies. */
-let unanswered = 0;
+/** What the server last confirmed, while changes made since are unanswered. */
+let confirmed: NotificationSettingsResponse | null = null;
+/** Changes sent and not yet answered, oldest first. */
+const pending: {
+  apply: (settings: NotificationSettingsResponse) => NotificationSettingsResponse;
+}[] = [];
 let sending: Promise<unknown> = Promise.resolve();
 
 /** Brings the cache in line with the server's settings. */
@@ -82,41 +86,45 @@ export async function refreshNotificationSettings() {
     if (!notificationsSupported()) return;
     const changes = localChanges;
     const settings = await api.notificationSettings();
-    if (localChanges === changes && unanswered === 0) save(settings);
+    if (localChanges === changes && pending.length === 0) save(settings);
   } catch {
     // Offline, or a server that is restarting: the cached copy stands until the next visit.
   }
 }
 
+/** The confirmed settings with every change still waiting on top, in the order they were made. */
+function showPending() {
+  if (!confirmed) return;
+  save(pending.reduce((settings, change) => change.apply(settings), confirmed));
+  if (pending.length === 0) confirmed = null;
+}
+
 /**
- * Shows `next` at once and sends `request`. The server answers with every setting, which
- * replaces the cache once nothing sent later is waiting. A refused change goes back to what it
- * was, unless a later change has replaced it meanwhile.
+ * Shows `apply`'s change at once and sends `request`, after any change sent before it. The
+ * server answers with every setting, which becomes what it confirmed; a refused change is
+ * dropped. Either way the cache shows what the server confirmed with the changes still waiting.
  */
 function change(
-  next: (settings: NotificationSettingsResponse) => NotificationSettingsResponse,
+  apply: (settings: NotificationSettingsResponse) => NotificationSettingsResponse,
   request: () => Promise<NotificationSettingsResponse>,
-  undo: (
-    settings: NotificationSettingsResponse,
-    before: NotificationSettingsResponse,
-    shown: NotificationSettingsResponse,
-  ) => NotificationSettingsResponse,
 ) {
-  const before = currentNotificationSettings();
-  const shown = next(before);
+  if (pending.length === 0) confirmed = currentNotificationSettings();
+  const entry = { apply };
+  pending.push(entry);
   localChanges += 1;
-  unanswered += 1;
-  save(shown);
+  save(apply(currentNotificationSettings()));
+  const settle = () => {
+    pending.splice(pending.indexOf(entry), 1);
+    showPending();
+  };
   const sent = sending.then(async () => {
     try {
-      const settings = await request();
-      unanswered -= 1;
-      if (unanswered === 0) save(settings);
+      confirmed = await request();
     } catch (error) {
-      unanswered -= 1;
-      save(undo(currentNotificationSettings(), before, shown));
+      settle();
       throw error;
     }
+    settle();
   });
   sending = sent.catch(() => {});
   return sent;
@@ -127,13 +135,6 @@ export function updateNotificationSettings(patch: UpdateNotificationSettings) {
   return change(
     (settings) => ({ ...settings, ...patch }),
     () => api.updateNotificationSettings(patch),
-    (settings, before, shown) => {
-      const undone = { ...settings };
-      for (const field of Object.keys(patch) as (keyof UpdateNotificationSettings)[]) {
-        if (settings[field] === shown[field]) Object.assign(undone, { [field]: before[field] });
-      }
-      return undone;
-    },
   );
 }
 
@@ -152,14 +153,20 @@ export function setProjectMuted(projectId: string, muted: boolean) {
       mutedProjectIds: withProject(settings.mutedProjectIds, projectId, muted),
     }),
     () => api.muteProjectNotifications(projectId, muted),
-    (settings) =>
-      settings.mutedProjectIds.includes(projectId) === muted
-        ? {
-            ...settings,
-            mutedProjectIds: withProject(settings.mutedProjectIds, projectId, !muted),
-          }
-        : settings,
   );
+}
+
+/**
+ * Keeps the cache current while the app runs: at launch and whenever it comes back into view,
+ * so reads that follow `markCommentsReadOnNotificationRead` use what the user chose on any device.
+ */
+export function watchNotificationSettings() {
+  const refresh = () => {
+    if (document.visibilityState === 'visible') void refreshNotificationSettings();
+  };
+  refresh();
+  document.addEventListener('visibilitychange', refresh);
+  return () => document.removeEventListener('visibilitychange', refresh);
 }
 
 /**

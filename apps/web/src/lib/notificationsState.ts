@@ -1,5 +1,6 @@
 import { isTaskTrashed, type Project, type Task, type TaskNotification } from '@throw/shared';
 import { useEffect, useMemo } from 'react';
+import { api } from './api';
 import {
   commentReadsCollection,
   notificationsCollection,
@@ -18,7 +19,8 @@ import {
 } from './compatibility';
 import { currentNotificationSettings } from './notificationSettings';
 import { writePreference } from './storage';
-import { useSyncStatus } from './syncStatus';
+import { getSyncStatus, useSyncStatus } from './syncStatus';
+import type { NotificationCatchUp } from './writeRequests';
 
 /**
  * The signed-in user's activity notifications on this device (ADR 0023): which are unread,
@@ -176,9 +178,14 @@ export function markNotificationRead(
 
 /**
  * Catches up a workspace, or one of its projects: every task with an unread notification from
- * before `before` (now by default) is read through its own latest event, here at once and on the
- * server through the cutoff, which also covers tasks this device has not received yet. A later
- * event keeps a task unread.
+ * before `before` is read through its own latest event, here at once and on the server through
+ * the cutoff, which also covers tasks this device has not received yet. A later event keeps a
+ * task unread.
+ *
+ * Without `before`, the cutoff is the newest event this device has received, a server time: the
+ * device's own clock may run fast, and a write replayed later would then read activity that
+ * arrived after the user caught up. With nothing to mark here, the cutoff is sent straight away
+ * for rows still on their way, or not at all offline.
  */
 export function markAllNotificationsRead(
   workspaceId: string,
@@ -187,17 +194,28 @@ export function markAllNotificationsRead(
   { quiet = false }: MarkOptions = {},
 ) {
   if (!notificationsSupported()) return;
-  const cutoff = before === undefined ? undefined : time(iso(before));
-  const rows = [...notificationsCollection.values()].filter(
+  const all = [...notificationsCollection.values()];
+  const through =
+    before === undefined
+      ? Math.max(Number.NEGATIVE_INFINITY, ...all.map((row) => time(row.lastEventAt)))
+      : time(iso(before));
+  if (!Number.isFinite(through)) return;
+  const catchUp: NotificationCatchUp = {
+    workspaceId,
+    ...(projectId === undefined ? {} : { projectId }),
+    before: new Date(through).toISOString(),
+  };
+  const rows = all.filter(
     (row) =>
-      inScope(row, { workspaceId, projectId }) &&
-      isUnread(row) &&
-      (cutoff === undefined || time(row.lastEventAt) <= cutoff),
+      inScope(row, { workspaceId, projectId }) && isUnread(row) && time(row.lastEventAt) <= through,
   );
-  if (rows.length === 0) return;
-  // The server caps the cutoff at its own clock, so a device clock running behind must not
-  // leave what is on screen unread.
-  const through = cutoff ?? Math.max(Date.now(), ...rows.map((row) => time(row.lastEventAt)));
+  if (rows.length === 0) {
+    if (!getSyncStatus().offline)
+      api.markNotificationsRead(catchUp).catch(() => {
+        // Nothing here was unread; rows on their way stay unread until the next catch-up.
+      });
+    return;
+  }
   const withComments = currentNotificationSettings().markCommentsReadOnNotificationRead;
   return write(
     () => {
@@ -215,22 +233,16 @@ export function markAllNotificationsRead(
           })),
         );
     },
-    {
-      quiet,
-      notificationCatchUp: {
-        workspaceId,
-        ...(projectId === undefined ? {} : { projectId }),
-        before: new Date(through).toISOString(),
-      },
-    },
+    { quiet, notificationCatchUp: catchUp },
   );
 }
 
 /**
- * Reads a task's notification while it is open, anywhere: the desktop pane, a phone's task
- * screen or either board. Activity that arrives while it stays open is read as it comes.
+ * Reads a task's notification while it is the open task, anywhere: the desktop pane, a phone's
+ * task screen or either board. Activity that arrives while it stays open is read as it comes;
+ * a screen still mounted under another task's, or leaving, reads nothing.
  */
-export function useAutoClearNotification(taskId: string) {
+export function useAutoClearNotification(taskId: string, open: boolean) {
   const row = useTaskNotification(taskId);
   const supported = useNotificationsSupport();
   const { offline, sharedTab, signedOut } = useSyncStatus();
@@ -238,11 +250,11 @@ export function useAutoClearNotification(taskId: string) {
   const canWrite = !signedOut && (!offline || !sharedTab);
   const through = row && isUnread(row) ? row.lastEventAt : null;
   useEffect(() => {
-    if (!supported || !canWrite || through === null) return;
+    if (!open || !supported || !canWrite || through === null) return;
     try {
       markNotificationRead(taskId, through, { quiet: true });
     } catch {
       // A read mark is passive; the next visit tries again.
     }
-  }, [supported, canWrite, taskId, through]);
+  }, [open, supported, canWrite, taskId, through]);
 }

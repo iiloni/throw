@@ -11,6 +11,7 @@ import { arrivedBySwitching, followAccountChanges } from '@/lib/accounts';
 import { getAuthToken, getSignedInUser } from '@/lib/auth';
 import { useRemindersSupport } from '@/lib/compatibility';
 import { watchNativeReminders } from '@/lib/nativeReminders';
+import { watchNotificationSettings } from '@/lib/notificationSettings';
 import { watchReminderNotifications, watchReminderSettings } from '@/lib/reminderNotifications';
 import { watchScrollBounce } from '@/lib/scrollBounce';
 import { needsServerUrl } from '@/lib/serverUrl';
@@ -40,6 +41,8 @@ function App() {
   // Reminders (ADR 0021): this browser's push subscription, the device's zone and the user's
   // quick times stay current, and a tapped notification opens its task.
   useEffect(watchReminderSettings, []);
+  // Activity settings (ADR 0023) stay current, so notification reads follow the user's choice.
+  useEffect(watchNotificationSettings, []);
   const reminders = useRemindersSupport();
   useEffect(() => watchNativeReminders(reminders), [reminders]);
   const navigate = useNavigate();

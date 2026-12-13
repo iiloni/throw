@@ -140,6 +140,51 @@ describe('notification settings', () => {
     expect(currentNotificationSettings()).toMatchObject({ newTasks: false, comments: false });
   });
 
+  it('keep what the server has when two changes to one switch are both refused', async () => {
+    const first = deferred<NotificationSettingsResponse>();
+    const second = deferred<NotificationSettingsResponse>();
+    fake.updateNotificationSettings
+      .mockImplementationOnce(() => first.promise)
+      .mockImplementationOnce(() => second.promise);
+    const { currentNotificationSettings, updateNotificationSettings } = await load();
+    const on = updateNotificationSettings({ markCommentsReadOnNotificationRead: true });
+    const off = updateNotificationSettings({ markCommentsReadOnNotificationRead: false });
+    first.reject(new Error('Server unreachable'));
+    await expect(on).rejects.toThrow();
+    expect(currentNotificationSettings().markCommentsReadOnNotificationRead).toBe(false);
+    await vi.waitFor(() => expect(fake.updateNotificationSettings).toHaveBeenCalledTimes(2));
+    second.reject(new Error('Server unreachable'));
+    await expect(off).rejects.toThrow();
+    expect(currentNotificationSettings().markCommentsReadOnNotificationRead).toBe(false);
+  });
+
+  it('keep the server’s answer under a change still waiting, and drop a refused one', async () => {
+    const second = deferred<NotificationSettingsResponse>();
+    fake.updateNotificationSettings
+      .mockImplementationOnce(async () => server({ newTasks: true }))
+      .mockImplementationOnce(() => second.promise);
+    const { currentNotificationSettings, updateNotificationSettings } = await load();
+    const one = updateNotificationSettings({ newTasks: true });
+    const two = updateNotificationSettings({ comments: false });
+    await one;
+    expect(currentNotificationSettings()).toMatchObject({ newTasks: true, comments: false });
+    second.reject(new Error('Server unreachable'));
+    await expect(two).rejects.toThrow();
+    expect(currentNotificationSettings()).toMatchObject({ newTasks: true, comments: true });
+  });
+
+  it('refresh at launch and whenever the app comes back into view', async () => {
+    const { watchNotificationSettings } = await load();
+    const stop = watchNotificationSettings();
+    await vi.waitFor(() => expect(fake.notificationSettings).toHaveBeenCalledTimes(1));
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.waitFor(() => expect(fake.notificationSettings).toHaveBeenCalledTimes(2));
+    stop();
+    document.dispatchEvent(new Event('visibilitychange'));
+    await Promise.resolve();
+    expect(fake.notificationSettings).toHaveBeenCalledTimes(2);
+  });
+
   it('send changes one after another and apply only the last answer', async () => {
     const first = deferred<NotificationSettingsResponse>();
     fake.updateNotificationSettings.mockImplementationOnce(() => first.promise);

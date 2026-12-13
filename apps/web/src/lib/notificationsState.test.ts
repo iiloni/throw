@@ -9,7 +9,9 @@ const fake = vi.hoisted(() => ({
   supported: true,
   commentReads: true,
   coupled: false,
+  markRead: vi.fn(async () => ({ txid: null })),
 }));
+vi.mock('./api', () => ({ api: { markNotificationsRead: fake.markRead } }));
 vi.mock('./collections', async () => {
   const { createCollection, createTransaction, localOnlyCollectionOptions } = await import(
     '@tanstack/react-db'
@@ -108,6 +110,7 @@ beforeEach(() => {
   fake.supported = true;
   fake.commentReads = true;
   fake.coupled = false;
+  fake.markRead.mockClear();
   localStorage.clear();
   updateSyncStatus({ offline: false, sharedTab: false, signedOut: false });
 });
@@ -266,21 +269,20 @@ describe('catching up', () => {
       notification(A, { lastEventAt: at(9) }),
       notification(B, { lastEventAt: at(11), projectId: P2 }),
       notification(C, { lastEventAt: at(8), readAt: at(8) }),
-      notification(D, { workspaceId: W2, projectId: id(203) }),
+      notification(D, { workspaceId: W2, projectId: id(203), lastEventAt: at(12) }),
     );
   });
 
   it('reads a workspace’s unread tasks through their own events, sent as one cutoff', () => {
-    vi.useFakeTimers({ now: Date.parse(at(13)), toFake: ['Date'] });
     state.markAllNotificationsRead(W1);
-    vi.useRealTimers();
     expect(notificationsCollection.get(A)?.readAt).toBe(at(9));
     expect(notificationsCollection.get(B)?.readAt).toBe(at(11));
     expect(notificationsCollection.get(D)?.readAt).toBeNull();
     expect(mutations().map((mutation) => mutation.key)).toEqual([A, B]);
     expect(fake.written[0]?.options).toEqual({
       quiet: false,
-      notificationCatchUp: { workspaceId: W1, before: at(13) },
+      // The newest event the device has received anywhere, a time on the server's clock.
+      notificationCatchUp: { workspaceId: W1, before: at(12) },
     });
   });
 
@@ -300,20 +302,39 @@ describe('catching up', () => {
     });
   });
 
-  it('reaches past a device clock that runs behind what is on screen', () => {
-    vi.useFakeTimers({ now: Date.parse(at(5)), toFake: ['Date'] });
+  it.each([
+    ['behind', at(5)],
+    ['ahead', '2026-12-02T10:00:00.000Z'],
+  ])('never takes the cutoff from a device clock running %s', (_, now) => {
+    vi.useFakeTimers({ now: Date.parse(now), toFake: ['Date'] });
     state.markAllNotificationsRead(W1);
     vi.useRealTimers();
     expect(fake.written[0]?.options).toMatchObject({
-      notificationCatchUp: { workspaceId: W1, before: at(11) },
+      notificationCatchUp: { workspaceId: W1, before: at(12) },
     });
   });
 
-  it('writes nothing when nothing is unread, or for an older server', () => {
+  it('sends the cutoff straight away when nothing here is unread, for rows on their way', () => {
+    state.markAllNotificationsRead(W1, P1, at(8));
+    expect(fake.written).toHaveLength(0);
+    expect(fake.markRead).toHaveBeenCalledWith({
+      workspaceId: W1,
+      projectId: P1,
+      before: at(8),
+    });
+  });
+
+  it('sends nothing offline, for an older server or before any activity arrived', () => {
+    updateSyncStatus({ offline: true });
     state.markAllNotificationsRead(id(999));
+    updateSyncStatus({ offline: false });
     fake.supported = false;
     state.markAllNotificationsRead(W1);
+    fake.supported = true;
+    for (const key of [...notificationsCollection.keys()]) notificationsCollection.delete(key);
+    state.markAllNotificationsRead(W1);
     expect(fake.written).toHaveLength(0);
+    expect(fake.markRead).not.toHaveBeenCalled();
   });
 
   it('reads the caught-up tasks’ comments only when the user chose that', () => {
@@ -333,7 +354,7 @@ describe('catching up', () => {
 describe('opening a task', () => {
   it('reads its notification, and again when more activity arrives while it is open', () => {
     seed(notification(A, { lastEventAt: at(10) }));
-    const { rerender } = renderHook(() => state.useAutoClearNotification(A));
+    const { rerender } = renderHook(() => state.useAutoClearNotification(A, true));
     expect(notificationsCollection.get(A)?.readAt).toBe(at(10));
     expect(fake.written[0]?.options).toEqual({ quiet: true });
     rerender();
@@ -350,16 +371,27 @@ describe('opening a task', () => {
     expect(fake.written).toHaveLength(2);
   });
 
+  it('reads nothing for a task mounted under or leaving the open one', () => {
+    seed(notification(A));
+    const { rerender } = renderHook(({ open }) => state.useAutoClearNotification(A, open), {
+      initialProps: { open: false },
+    });
+    expect(fake.written).toHaveLength(0);
+    expect(state.isUnread(notificationsCollection.get(A)!)).toBe(true);
+    rerender({ open: true });
+    expect(fake.written).toHaveLength(1);
+  });
+
   it('leaves comment reads alone by default', () => {
     seed(notification(A));
-    renderHook(() => state.useAutoClearNotification(A));
+    renderHook(() => state.useAutoClearNotification(A, true));
     expect(commentReadsCollection.size).toBe(0);
   });
 
   it('waits while signed out, or offline in a tab without the outbox, or for a newer server', () => {
     seed(notification(A));
     updateSyncStatus({ signedOut: true });
-    const { rerender } = renderHook(() => state.useAutoClearNotification(A));
+    const { rerender } = renderHook(() => state.useAutoClearNotification(A, true));
     act(() => updateSyncStatus({ signedOut: false, offline: true, sharedTab: true }));
     rerender();
     fake.supported = false;
@@ -372,7 +404,7 @@ describe('opening a task', () => {
   });
 
   it('does nothing for a task without activity', () => {
-    renderHook(() => state.useAutoClearNotification(B));
+    renderHook(() => state.useAutoClearNotification(B, true));
     expect(fake.written).toHaveLength(0);
   });
 });

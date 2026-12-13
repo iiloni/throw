@@ -132,8 +132,6 @@ export function TaskDetails({
   /** On a phone, whether the board's drawer shows a page of the task's over its foot. */
   drawerPage?: boolean;
 }) {
-  // Opening a task, from either board and in a pane or a phone's screen, reads its activity.
-  useAutoClearNotification(task.id);
   const shareScroll = useContext(TaskScrollContext);
   const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null);
   const attachScroll = useCallback(
@@ -157,6 +155,10 @@ export function TaskDetails({
   const secondaryTagIds = useMemo(() => taskTags.map((row) => row.tagId), [taskTags]);
   const parent = tasks.find((row) => row.id === task.parentId);
   const state = board.use();
+  // The open task, on either board and in a pane or a phone's screen, reads its activity. A
+  // phone keeps a parent's screen under its subtask's, and a pane keeps the one it leaves while
+  // it slides away; neither is open, so neither reads what arrives meanwhile.
+  useAutoClearNotification(task.id, state.openTaskId === task.id);
   // The task this one was opened from, if any: Back returns there rather than to the board.
   const stack = [...state.taskTrail, state.openTaskId];
   const below = tasks.find((row) => row.id === stack[stack.indexOf(task.id) - 1]);

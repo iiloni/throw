@@ -120,8 +120,11 @@ reads (optionally advancing comment reads). The hourly pruner drops only rows st
 through the outbox to `POST /api/notifications/read` (a catch-up travels as the write's
 `notificationCatchUp` cutoff), and with `markCommentsReadOnNotificationRead` on also read the
 task's comments here (`commentsSeen`, `comment-reads`), which the server then writes itself.
-`TaskDetails` calls `useAutoClearNotification`, so opening a task on either board reads it.
-`lib/notificationSettings.ts` caches the settings and project mutes per server and account and
+A catch-up's default cutoff is the newest event the device has received (a server time, never
+the device clock). `TaskDetails` calls `useAutoClearNotification` for the board's open task only,
+so opening a task on either board reads it and a screen left under another reads nothing.
+`lib/notificationSettings.ts` caches the settings and project mutes per server and account
+(refreshed at launch and on return by `watchNotificationSettings`, cleared on sign-out) and
 sends changes online; Settings → Notifications shows them (`NotificationSettings/ActivitySettings.tsx`).
 Activity push follows separately.
 

@@ -70,6 +70,7 @@ const keysOf = (userId: string) => [
   `throw-description:http://server:${userId}:task-1`,
   `throw-refusals:http://server:${userId}:task-1`,
   `throw-navigation-${userId}`,
+  `throw-notification-settings:http://server:${userId}`,
 ];
 
 beforeEach(() => {

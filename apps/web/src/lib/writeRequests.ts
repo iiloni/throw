@@ -278,7 +278,7 @@ export function taskRelationCreateRequest(relation: TaskRelation): CreateTaskRel
 }
 
 /** A workspace or project caught up through a cutoff (ADR 0023), kept with its write. */
-export type NotificationCatchUp = { workspaceId: string; projectId?: string; before: string };
+export type NotificationCatchUp = Exclude<MarkNotificationsRead, readonly unknown[]>;
 
 /**
  * The request for a write's notification reads: its catch-up, when it is one, or each task
