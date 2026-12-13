@@ -61,6 +61,9 @@ export const curves = {
 
 const steady = new WeakMap<MotionValue<number>, () => void>();
 
+/** The most a held-up frame moves a steady animation on, as Motion's frame loop limits it. */
+const MAX_FRAME_MS = 40;
+
 export function stopSteady(value: MotionValue<number>) {
   steady.get(value)?.();
 }
@@ -113,14 +116,19 @@ function steadily(
   value.stop();
   const from = value.get();
   let elapsed = -delayMs;
+  let last: number | undefined;
   return new Promise<void>((resolve) => {
     const stop = () => {
       cancelFrame(step);
       steady.delete(value);
     };
-    // Motion's frame loop is what limits `delta` (to 40 ms).
-    const step = ({ delta }: { delta: number }) => {
-      elapsed += delta;
+    // Steps in `setup`, which only the animation frame runs. Layout projection also runs
+    // `update` after a React commit, between frames, and a step there moved the value on by
+    // time no frame drew: a morph could jump a third of its way in one painted frame. The
+    // frames' own timestamps keep the time, since that run resets the loop's `delta` clock.
+    const step = ({ delta, timestamp }: { delta: number; timestamp: number }) => {
+      elapsed += last === undefined ? delta : Math.min(Math.max(timestamp - last, 1), MAX_FRAME_MS);
+      last = timestamp;
       if (elapsed <= 0) return;
       const { value: time, done } = progress(elapsed);
       value.set(from + (to - from) * (done ? 1 : time));
@@ -129,7 +137,7 @@ function steadily(
       resolve();
     };
     steady.set(value, stop);
-    frame.update(step, true);
+    frame.setup(step, true);
   });
 }
 
