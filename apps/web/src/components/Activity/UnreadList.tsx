@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { DropdownMenu } from 'radix-ui';
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { AgentAvatar } from '@/components/AgentAvatar/AgentAvatar';
 import { EmptyState } from '@/components/EmptyState/EmptyState';
@@ -151,6 +151,7 @@ function UnreadRow({
 }) {
   const unread = isUnread(row);
   const to = addressed(row);
+  const described = useId();
   const title = task?.title || row.latestSummary.title || 'Untitled task';
   const key = row.latestSummary.taskKey;
   const actor = row.latestActor;
@@ -172,6 +173,7 @@ function UnreadRow({
         type="button"
         aria-current={open ? 'true' : undefined}
         aria-label={`${key} ${title}`}
+        aria-describedby={`${described}-what ${described}-who ${described}-when`}
         onClick={(event) => onOpen(event.currentTarget)}
         className="flex min-w-0 flex-1 items-start gap-3 rounded-2xl py-3 pr-2 pl-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
@@ -198,13 +200,14 @@ function UnreadRow({
               {title}
             </span>
             <time
+              id={`${described}-when`}
               dateTime={row.lastEventAt}
               className="shrink-0 text-muted-foreground text-xs tabular-nums"
             >
               {relativeTime(row.lastEventAt, now)}
             </time>
           </span>
-          <span className="flex min-w-0 items-center gap-1.5 text-sm">
+          <span id={`${described}-what`} className="flex min-w-0 items-center gap-1.5 text-sm">
             {to && (
               <span
                 data-color="mint"
@@ -222,7 +225,10 @@ function UnreadRow({
               {notificationSummary(row)}
             </span>
           </span>
-          <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-xs">
+          <span
+            id={`${described}-who`}
+            className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-xs"
+          >
             {actor.kind === 'agent' && (
               <AgentAvatar agent={agent} className="size-4 [&_svg]:size-2.5" />
             )}
@@ -244,7 +250,7 @@ function UnreadRow({
             data-mark-read=""
             onClick={() => {
               try {
-                markNotificationRead(row.taskId);
+                markNotificationRead(row.taskId, row.lastEventAt);
               } catch {
                 toast.error('Could not mark it read. Try again.');
               }

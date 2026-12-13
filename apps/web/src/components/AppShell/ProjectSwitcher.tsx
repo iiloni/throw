@@ -25,6 +25,7 @@ import { AccountList } from '@/components/AccountSwitcher/AccountList';
 import { AccountSwipeButton } from '@/components/AccountSwitcher/AccountSwipeButton';
 import { useDeviceAccounts } from '@/components/AccountSwitcher/deviceAccounts';
 import { unreadLabel } from '@/components/Activity/summary';
+import { useWorkspaceUnread } from '@/components/Activity/useWorkspaceUnread';
 import { AnimatedHeight } from '@/components/AnimatedHeight/AnimatedHeight';
 import { useShell } from '@/components/AppShell/shell';
 import { BoardSettingsControls } from '@/components/Board/BoardSettingsPanel';
@@ -34,7 +35,6 @@ import { ProjectIcon } from '@/components/ProjectIcon/ProjectIcon';
 import { UpdateDot } from '@/components/UpdateDot/UpdateDot';
 import { haptics } from '@/lib/haptics';
 import { springs } from '@/lib/motion';
-import { useUnreadNotificationCounts } from '@/lib/notificationsState';
 import { UPDATE_READY_DESCRIPTION, useUpdateReady } from '@/lib/updateReady';
 import { cn } from '@/lib/utils';
 import { quietModeHint, useWebhookQuietMode } from '@/lib/webhookQuietMode';
@@ -98,8 +98,7 @@ export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () 
   const { workspace, project } = shell;
   const { accounts, current: account } = useDeviceAccounts();
   const quietMode = useWebhookQuietMode(workspace?.id);
-  const unreadCounts = useUnreadNotificationCounts();
-  const unread = workspace ? (unreadCounts.byWorkspace.get(workspace.id) ?? 0) : 0;
+  const unread = useWorkspaceUnread(workspace?.id);
   const titles: Record<View, string> = {
     projects: 'Projects',
     workspaces: 'Workspaces',

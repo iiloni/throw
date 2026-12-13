@@ -167,6 +167,12 @@ describe('UnreadList', () => {
     );
     expect(within(row).getByText('Orchestrator')).toBeInTheDocument();
     expect(within(row).getByText('Inbox')).toBeInTheDocument();
+    // What happened, who and when describe the row's button, not only its title.
+    expect(
+      screen.getByRole('button', { name: 'INB-1 Answer the agent' }),
+    ).toHaveAccessibleDescription(
+      /Mention\s*Mentioned you · Moved to In Review · 3 updates.*Orchestrator.*Inbox/,
+    );
   });
 
   it('narrows to one project', () => {
@@ -174,10 +180,12 @@ describe('UnreadList', () => {
     expect(rowLabels()).toEqual(['OPS-3 Deploy']);
   });
 
-  it('marks one task read, and opens a row with the element it came from', () => {
+  it('marks one task read through what it showed, and opens a row with the element it came from', () => {
     const { props } = unreadList();
     fireEvent.click(screen.getByRole('button', { name: 'Mark INB-2 read' }));
-    expect(calls.markRead).toHaveBeenCalledWith(id(202));
+    // Through the event on screen, so one synced in since stays unread.
+    const shown = rows.find((row) => row.taskId === id(202))!;
+    expect(calls.markRead).toHaveBeenCalledWith(id(202), shown.lastEventAt);
     const row = screen.getByRole('button', { name: 'INB-1 Answer the agent' });
     fireEvent.click(row);
     expect(props.onOpen).toHaveBeenCalledWith(rows[0], row);
@@ -248,6 +256,24 @@ describe('ActivityTabs', () => {
     expect(onTab).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('tab', { name: 'All' }));
     expect(onTab).toHaveBeenCalledWith('all');
+  });
+
+  it('is one tab stop, the arrows choosing, naming the list as its panel', () => {
+    const onTab = vi.fn();
+    render(<ActivityTabs tab="unread" unread={0} onTab={onTab} />);
+    const unread = screen.getByRole('tab', { name: 'Unread' });
+    const all = screen.getByRole('tab', { name: 'All' });
+    expect(unread).toHaveAttribute('tabindex', '0');
+    expect(all).toHaveAttribute('tabindex', '-1');
+    expect(all).toHaveAttribute('aria-controls', 'activity-panel');
+    unread.focus();
+    fireEvent.keyDown(unread, { key: 'ArrowRight' });
+    expect(onTab).toHaveBeenCalledWith('all');
+    expect(all).toHaveFocus();
+    onTab.mockClear();
+    fireEvent.keyDown(all, { key: 'Home' });
+    expect(onTab).not.toHaveBeenCalled();
+    expect(unread).toHaveFocus();
   });
 });
 

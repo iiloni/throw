@@ -21,6 +21,7 @@ import {
 import { DropdownMenu } from 'radix-ui';
 import { type HTMLAttributes, type ReactNode, type Ref, useRef, useState } from 'react';
 import { unreadLabel } from '@/components/Activity/summary';
+import { useWorkspaceUnread } from '@/components/Activity/useWorkspaceUnread';
 import { RailReorderItem } from '@/components/AppShell/RailReorder';
 import { MAX_PULL, switcherPull } from '@/components/AppShell/SwitcherPull';
 import { useShell } from '@/components/AppShell/shell';
@@ -28,7 +29,6 @@ import { Hint } from '@/components/Hint/Hint';
 import { ProjectIcon } from '@/components/ProjectIcon/ProjectIcon';
 import { ScrollBox } from '@/components/ui/scroll-area';
 import { springs } from '@/lib/motion';
-import { useUnreadNotificationCounts } from '@/lib/notificationsState';
 import { useHeldOrder } from '@/lib/reorder';
 import { cn } from '@/lib/utils';
 import { QUIET_MODE_DESCRIPTION, useWebhookQuietMode } from '@/lib/webhookQuietMode';
@@ -219,8 +219,8 @@ function PhoneTitle({
   const quiet = useWebhookQuietMode(shell.workspace?.id)?.quiet ?? false;
   // Unread activity in the workspace, marked at the chip's other corner from quiet mode's, and
   // left off on Activity itself, which shows it.
-  const counts = useUnreadNotificationCounts();
-  const unread = shell.activity ? 0 : (counts.byWorkspace.get(shell.workspace?.id ?? '') ?? 0);
+  const workspaceUnread = useWorkspaceUnread(shell.workspace?.id);
+  const unread = shell.activity ? 0 : workspaceUnread;
   const description = [
     quiet ? QUIET_MODE_DESCRIPTION : null,
     unread > 0 ? unreadLabel(unread) : null,

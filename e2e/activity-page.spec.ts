@@ -198,6 +198,30 @@ test('a phone pulls Activity down for the switcher, whose bell goes to Activity'
   await page.screenshot({ path: info.outputPath('filters.png') });
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(all).toHaveCount(0);
+
+  // On a short screen the page scrolls to its last filter.
+  await page.getByRole('tab', { name: 'All' }).click();
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 480 });
+  await page.getByRole('button', { name: 'Filters', exact: true }).click();
+  await page.getByRole('group', { name: 'Kind' }).getByRole('button', { name: 'Other' }).click();
+  await expect(page).toHaveURL(/kind=other/);
+});
+
+test('closing a task keeps the filters changed beside it', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'The filters sit beside the task only on a desktop');
+  const f = await fixture(page);
+  await agentComments(f.token, [['OPS-1', 'Rolled out.']]);
+  await expect.poll(f.unread, { timeout: APP_LOAD_TIMEOUT }).toHaveLength(1);
+  await page.goto(`/w/${f.workspaceId}/activity`);
+  await deviceHolds(page, 1);
+  await page.getByRole('button', { name: 'OPS-1 Deploy the release' }).click();
+  await expect(page.getByText('Rolled out.')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  await page.getByRole('tab', { name: 'All' }).click();
+  await expect(page).toHaveURL(/tab=all.*task=|task=.*tab=all/);
+  await page.getByRole('button', { name: 'Back to Activity' }).click();
+  await expect(page).not.toHaveURL(/task=/);
+  await expect(page).toHaveURL(/tab=all/);
+  await expect(page.getByRole('tab', { name: 'All' })).toHaveAttribute('aria-selected', 'true');
 });
 
 test('shows a task on its board from Activity', async ({ page, isMobile }) => {
@@ -222,8 +246,17 @@ test('catches up from the list, and mutes a project from a row', async ({ page }
     ['OPS-1', 'Second.'],
   ]);
   await expect.poll(f.unread, { timeout: APP_LOAD_TIMEOUT }).toHaveLength(2);
-  await page.goto(`/w/${f.workspaceId}/activity`);
+  // Caught up in one project, the other's activity stays unread.
+  await page.goto(`/w/${f.workspaceId}/activity?project=${f.projects.INB}`);
   await deviceHolds(page, 2);
+  await expect(page.locator('[data-activity-row] > button')).toHaveText([/INB-1/]);
+  await page.getByRole('button', { name: 'Mark all read' }).click();
+  await expect(page.getByRole('heading', { name: 'You’re all caught up' })).toBeVisible();
+  await expect.poll(f.unread, { timeout: APP_LOAD_TIMEOUT }).toEqual([f.taskIds['OPS-1']]);
+  await page.goto(`/w/${f.workspaceId}/activity`);
+  await expect(page.locator('[data-activity-row] > button')).toHaveText([/OPS-1/], {
+    timeout: APP_LOAD_TIMEOUT,
+  });
 
   await row(page, 'OPS-1 Deploy the release')
     .getByRole('button', { name: 'More for OPS-1' })

@@ -4,6 +4,7 @@ import { useCallback } from 'react';
 import { z } from 'zod';
 import { Activity, type ActivitySearch } from '@/components/Activity/Activity';
 import { useShell } from '@/components/AppShell/shell';
+import { keepSearchOnClose } from '@/components/Board/taskUrl';
 import { EmptyState } from '@/components/EmptyState/EmptyState';
 import { useLocalRowsReady } from '@/lib/collections';
 import { useLaunchScreenReady } from '@/lib/launchScreen';
@@ -34,14 +35,16 @@ function ActivityRoute() {
   const navigate = useNavigate();
   const shell = useShell();
   const onSearch = useCallback(
-    (change: Partial<ActivitySearch>) =>
+    (change: Partial<ActivitySearch>) => {
+      keepSearchOnClose();
       void navigate({
         to: '.',
         search: (prev: ActivitySearch) => ({ ...prev, ...change }),
         replace: true,
         resetScroll: false,
         viewTransition: false,
-      } as unknown as Parameters<typeof navigate>[0]),
+      } as unknown as Parameters<typeof navigate>[0]);
+    },
     [navigate],
   );
   const localReady = useLocalRowsReady('workspaces', 'projects');

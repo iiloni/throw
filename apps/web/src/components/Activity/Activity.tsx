@@ -56,6 +56,7 @@ import {
 import { useAwaitingSync, useSyncStatus } from '@/lib/syncStatus';
 import { cn } from '@/lib/utils';
 import {
+  ACTIVITY_PANEL,
   ACTORS,
   type ActivityTab,
   ActivityTabs,
@@ -270,18 +271,33 @@ function AllTab({
   onOpen: (item: ActivityItem, from: HTMLElement) => void;
 }) {
   const { isLoading, loadMore, ...page } = useActivityFeed(workspaceId, filter);
+  // Offline the collections never finish loading, though the device's rows are in: once they
+  // are, an empty list is empty unless the server is still on its way.
+  const localReady = useLocalRowsReady('projects', 'tasks', 'task_activity', 'comments');
+  const awaiting = useAwaitingSync(isLoading, page.items.length);
   return (
     <ActivityFeed
       page={page}
       statuses={statuses}
       filtered={filter.projectId !== null || filter.actor !== 'all' || filter.kind !== 'all'}
-      loading={isLoading}
+      loading={page.items.length === 0 && (!localReady || awaiting)}
       openTaskId={openTaskId}
       onLoadMore={loadMore}
       onClearFilters={onClearFilters}
       onOpen={onOpen}
     />
   );
+}
+
+/** The list as the tabs' panel, named for the tab shown; without tabs it is just the list. */
+function panelProps({ supported, tab }: Controls) {
+  return supported
+    ? {
+        id: ACTIVITY_PANEL,
+        role: 'tabpanel',
+        'aria-label': tab === 'unread' ? 'Unread' : 'All',
+      }
+    : {};
 }
 
 /** Catching up the list's scope at once, and muting the project it is narrowed to. */
@@ -393,7 +409,9 @@ function DesktopActivity({
             {/* A mask on the scroller would stop the day headings' glass blurring what passes under it. */}
             <ScrollArea edges={tab !== 'all'} className="min-h-0 flex-1 [--scrollbar-inset:0.5rem]">
               <ScrollAreaViewport>
-                <div className="mx-auto w-full max-w-3xl px-3 pb-10">{children}</div>
+                <div className="mx-auto w-full max-w-3xl px-3 pb-10" {...panelProps(controls)}>
+                  {children}
+                </div>
               </ScrollAreaViewport>
               <ScrollBar />
             </ScrollArea>
@@ -433,7 +451,8 @@ function PhoneActivity({
     title: 'Filters',
     fit: true,
     content: (
-      <div className="flex flex-col gap-5 px-5 pb-[calc(var(--safe-bottom)+1.5rem)]">
+      // Many projects wrap their chips past a short screen: the page scrolls, as a form's does.
+      <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain px-5 pb-[calc(var(--safe-bottom)+1.5rem)]">
         <ChipGroup
           label="Project"
           value={filter.projectId ?? ''}
@@ -531,7 +550,9 @@ function PhoneActivity({
         inert={covered}
       >
         <ScrollAreaViewport>
-          <div className="px-2 pt-1 pb-[var(--dock-space)]">{children}</div>
+          <div className="px-2 pt-1 pb-[var(--dock-space)]" {...panelProps(controls)}>
+            {children}
+          </div>
         </ScrollAreaViewport>
         <ScrollBar />
       </ScrollArea>

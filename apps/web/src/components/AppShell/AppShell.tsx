@@ -28,6 +28,7 @@ import { z } from 'zod';
 import { AccountSwitcher } from '@/components/AccountSwitcher/AccountSwitcher';
 import { SignOutAccountHost } from '@/components/AccountSwitcher/SignOutAccountHost';
 import { unreadLabel } from '@/components/Activity/summary';
+import { useWorkspaceUnread } from '@/components/Activity/useWorkspaceUnread';
 import {
   ProjectContextMenu,
   ProjectDropdownItems,
@@ -75,7 +76,6 @@ import { getSignedInUser, pagePath } from '@/lib/auth';
 import { useProjects, useWorkspaces } from '@/lib/collections';
 import { useDesktop, useMedia } from '@/lib/media';
 import { useNavRail } from '@/lib/navRail';
-import { useUnreadNotificationCounts } from '@/lib/notificationsState';
 import { moveProject, projectsIn } from '@/lib/projects';
 import { useHeldOrder } from '@/lib/reorder';
 import { pageBounceY } from '@/lib/scrollBounce';
@@ -165,8 +165,7 @@ export function AppShell() {
   const fullBoard = projectBoard || (crossBoard && !!workspace && projects.length > 0);
   // So does Activity, whose list keeps its open task beside it as a board does.
   const fullPage = fullBoard || (activity && !!workspace);
-  const unreadCounts = useUnreadNotificationCounts();
-  const unread = workspace ? (unreadCounts.byWorkspace.get(workspace.id) ?? 0) : 0;
+  const unread = useWorkspaceUnread(workspace?.id);
   const openPalette = useCallback(
     (mode: PaletteMode = 'search', seed = '') => setPalette({ mode, seed }),
     [],

@@ -13,6 +13,9 @@ import { menuItem } from './UnreadList';
 
 export type ActivityTab = 'unread' | 'all';
 
+/** The list the tabs show, which they name as theirs. */
+export const ACTIVITY_PANEL = 'activity-panel';
+
 export const ACTORS: readonly { value: ActivityFilter['actor']; label: string }[] = [
   { value: 'all', label: 'Anyone' },
   { value: 'agents', label: 'Agents' },
@@ -51,6 +54,32 @@ export function ActivityTabs({
       role="tablist"
       aria-label="Activity"
       className={cn('flex h-10 rounded-lg bg-foreground/[0.06] p-1', className)}
+      onKeyDown={(event) => {
+        // One tab stop, with the arrows choosing between them, as `SegmentedTabs` does.
+        const from = Math.max(
+          0,
+          tabs.findIndex((item) => item.value === tab),
+        );
+        const next =
+          event.key === 'Home'
+            ? tabs[0]
+            : event.key === 'End'
+              ? tabs[tabs.length - 1]
+              : event.key === 'ArrowRight'
+                ? tabs[(from + 1) % tabs.length]
+                : event.key === 'ArrowLeft'
+                  ? tabs[(from - 1 + tabs.length) % tabs.length]
+                  : null;
+        if (!next) return;
+        event.preventDefault();
+        if (next.value !== tab) {
+          haptics.selection();
+          onTab(next.value);
+        }
+        event.currentTarget
+          .querySelector<HTMLElement>(`[data-activity-tab="${next.value}"]`)
+          ?.focus();
+      }}
     >
       {tabs.map((item) => {
         const selected = item.value === tab;
@@ -60,6 +89,8 @@ export function ActivityTabs({
             type="button"
             role="tab"
             aria-selected={selected}
+            aria-controls={ACTIVITY_PANEL}
+            tabIndex={selected ? 0 : -1}
             aria-label={item.label}
             aria-description={item.count ? unreadLabel(item.count) : undefined}
             data-activity-tab={item.value}

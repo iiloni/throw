@@ -81,7 +81,11 @@ vi.mock('@/lib/webhookQuietMode', async (actual) => ({
   useWebhookQuietMode: () => quiet.mode,
 }));
 
-const unread = vi.hoisted(() => ({ byWorkspace: new Map<string, number>() }));
+const unread = vi.hoisted(() => ({ byWorkspace: new Map<string, number>(), supported: true }));
+vi.mock('@/lib/compatibility', async (actual) => ({
+  ...(await actual<typeof import('@/lib/compatibility')>()),
+  useNotificationsSupport: () => unread.supported,
+}));
 vi.mock('@/lib/notificationsState', () => ({
   useUnreadNotificationCounts: () => ({
     total: 0,
@@ -142,6 +146,7 @@ const button = (name: string) => screen.getByRole('button', { name });
 
 beforeEach(() => {
   unread.byWorkspace = new Map();
+  unread.supported = true;
   surface.dismiss = undefined;
   router.pathname = '/w/w1/p/p1';
   updates.ready = false;
@@ -442,6 +447,15 @@ describe('project switcher', () => {
     expect(goActivity).toHaveBeenCalled();
     arrive('/w/w1/activity');
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('counts nothing while the server has no notifications, though rows are kept', () => {
+    unread.byWorkspace = new Map([['w1', 3]]);
+    unread.supported = false;
+    setup();
+    const activity = button('Activity');
+    expect(activity).not.toHaveAttribute('aria-description');
+    expect(activity.querySelector('[data-unread-count]')).toBeNull();
   });
 
   it('marks Activity while it is open, and no project with it', () => {
