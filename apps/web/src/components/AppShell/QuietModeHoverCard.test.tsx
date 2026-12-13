@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { WebhookQueued } from '@throw/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -13,7 +13,7 @@ vi.mock('@/lib/api', async (actual) => ({
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { updateSyncStatus } from '@/lib/syncStatus';
 import { type QuietModeQueue, resetWebhookQuietMode } from '@/lib/webhookQuietMode';
-import { MAX_LISTED_WEBHOOKS, QuietModeCard, QuietModeHoverCard } from './QuietModeHoverCard';
+import { MAX_LISTED_SUBJECTS, QuietModeCard, QuietModeHoverCard } from './QuietModeHoverCard';
 
 const workspaceId = '019a0000-0000-7000-8000-00000000000a';
 const taskId = '019a0000-0000-7000-8000-0000000000a1';
@@ -100,12 +100,19 @@ describe('QuietModeCard', () => {
     expect(tooltip).toHaveTextContent('Quiet mode on');
     expect(tooltip).toHaveTextContent('4 deliveries send when you turn it off.');
     expect(screen.getByRole('region', { name: 'Coding agent' })).toBeInTheDocument();
-    const rows = screen.getAllByRole('listitem').map((row) => row.textContent);
-    expect(rows).toEqual([
-      'THR-12Write the docsNew · Moved · 2 comments',
-      'THR-9Deleted taskDeleted',
-      'THRThrowSetup',
+    const tiles = screen.getAllByRole('listitem');
+    expect(tiles.map((tile) => tile.getAttribute('aria-label'))).toEqual([
+      'THR-12 Write the docs',
+      'THR-9 Deleted task',
+      'THR Throw',
     ]);
+    const [written, deleted, setup] = tiles.map((tile) => within(tile));
+    expect(written!.getByText('New')).toBeInTheDocument();
+    expect(written!.getByText('Moved')).toBeInTheDocument();
+    expect(tiles[0]).toHaveTextContent('2 comments');
+    expect(deleted!.getByText('Deleted')).toBeInTheDocument();
+    expect(setup!.getByText('Setup')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Coding agent' })).toHaveTextContent('4 waiting');
     expect(tooltip).toHaveTextContent('and 2 more · 1 retrying on schedule');
   });
 
@@ -115,14 +122,16 @@ describe('QuietModeCard', () => {
     expect(screen.queryByRole('listitem')).toBeNull();
   });
 
-  it('counts the webhooks past those it lists', () => {
-    const webhooks = Array.from({ length: MAX_LISTED_WEBHOOKS + 2 }, (_, index) => ({
+  it('fits a set number of tiles across webhooks and counts the rest', () => {
+    const webhooks = Array.from({ length: 4 }, (_, index) => ({
       ...queued.webhooks[0]!,
       id: `019a0000-0000-7000-8000-00000000010${index}`,
       name: `Hook ${index}`,
     }));
     card({ queued: { ...queued, webhooks } });
-    expect(screen.getAllByRole('region')).toHaveLength(MAX_LISTED_WEBHOOKS);
+    // Three tiles each: the first two webhooks fill the card.
+    expect(screen.getAllByRole('listitem')).toHaveLength(MAX_LISTED_SUBJECTS);
+    expect(screen.getAllByRole('region')).toHaveLength(2);
     expect(screen.getByRole('tooltip')).toHaveTextContent('and 2 more webhooks');
   });
 

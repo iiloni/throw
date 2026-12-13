@@ -1,7 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { autoUpdate, flip, offset, shift, useFloating } from '@floating-ui/react';
 import type { WebhookChangeType, WebhookQueued, WebhookQueuedSubject } from '@throw/shared';
-import { WebhookOff } from 'lucide-react';
+import { MessageSquare, Webhook, WebhookOff } from 'lucide-react';
 import { Slot } from 'radix-ui';
 import {
   type FocusEvent,
@@ -20,8 +20,11 @@ import { type QuietModeQueue, quietModeHint, useQuietModeQueue } from '@/lib/web
 /** As long as a hint waits (TooltipProvider), so passing down the rail does not flash it. */
 const OPEN_DELAY = 300;
 const CLOSE_DELAY = 120;
-/** Webhooks listed before the rest are only counted, so the card fits beside the rail's foot. */
-export const MAX_LISTED_WEBHOOKS = 4;
+/**
+ * Tiles drawn across all webhooks before the rest are only counted, so the card fits beside the
+ * rail's foot. Each listed webhook shows at least one.
+ */
+export const MAX_LISTED_SUBJECTS = 6;
 
 const finePointer = () =>
   typeof window !== 'undefined' && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
@@ -204,28 +207,50 @@ export function queuedSummary(queued: WebhookQueued) {
   return `${count} ${count === 1 ? 'delivery sends' : 'deliveries send'} when you turn it off.`;
 }
 
+/** The webhooks and their tiles that fit the card, and what is only counted. */
+export function listedSubjects(queued: WebhookQueued) {
+  let room = MAX_LISTED_SUBJECTS;
+  const listed: {
+    webhook: WebhookQueued['webhooks'][number];
+    shown: WebhookQueuedSubject[];
+    more: number;
+  }[] = [];
+  for (const webhook of queued.webhooks) {
+    if (room <= 0) break;
+    const shown = webhook.subjects.slice(0, room);
+    room -= shown.length;
+    listed.push({
+      webhook,
+      shown,
+      more: webhook.moreSubjects + webhook.subjects.length - shown.length,
+    });
+  }
+  return { listed, moreWebhooks: queued.webhooks.length - listed.length };
+}
+
 function QueuedWebhooks({ queued }: { queued: WebhookQueued }) {
-  const listed = queued.webhooks.slice(0, MAX_LISTED_WEBHOOKS);
-  const more = queued.webhooks.length - listed.length;
+  const { listed, moreWebhooks } = listedSubjects(queued);
   return (
-    <div className="flex flex-col gap-2.5">
-      {listed.map((webhook) => (
-        <section key={webhook.id} aria-label={webhook.name} className="flex flex-col gap-1">
-          <div className="flex min-w-0 items-baseline gap-2 text-xs">
+    <div className="flex flex-col gap-3">
+      {listed.map(({ webhook, shown, more }) => (
+        <section key={webhook.id} aria-label={webhook.name} className="flex flex-col gap-1.5">
+          <div className="flex min-w-0 items-center gap-1.5 text-xs">
+            <Webhook aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
             <span className="min-w-0 truncate font-medium">{webhook.name}</span>
-            <span className="ml-auto shrink-0 text-muted-foreground tabular-nums">
+            <span className="ml-auto shrink-0 rounded-full bg-foreground/[0.08] px-1.5 font-medium text-[0.6875rem] text-muted-foreground tabular-nums">
               {webhook.deliveries}
+              <span className="sr-only"> waiting</span>
             </span>
           </div>
-          <ul className="flex flex-col gap-0.5">
-            {webhook.subjects.map((subject) => (
-              <SubjectRow key={subjectKey(subject)} subject={subject} />
+          <ul className="flex flex-col gap-1">
+            {shown.map((subject) => (
+              <SubjectTile key={subjectKey(subject)} subject={subject} />
             ))}
           </ul>
-          {(webhook.moreSubjects > 0 || webhook.retrying > 0) && (
-            <p className="text-muted-foreground text-xs">
+          {(more > 0 || webhook.retrying > 0) && (
+            <p className="px-1 text-muted-foreground text-xs">
               {[
-                webhook.moreSubjects > 0 && `and ${webhook.moreSubjects} more`,
+                more > 0 && `and ${more} more`,
                 webhook.retrying > 0 && `${webhook.retrying} retrying on schedule`,
               ]
                 .filter(Boolean)
@@ -234,9 +259,9 @@ function QueuedWebhooks({ queued }: { queued: WebhookQueued }) {
           )}
         </section>
       ))}
-      {more > 0 && (
+      {moreWebhooks > 0 && (
         <p className="text-muted-foreground text-xs">
-          and {more} more {more === 1 ? 'webhook' : 'webhooks'}
+          and {moreWebhooks} more {moreWebhooks === 1 ? 'webhook' : 'webhooks'}
         </p>
       )}
     </div>
@@ -246,44 +271,81 @@ function QueuedWebhooks({ queued }: { queued: WebhookQueued }) {
 const subjectKey = (subject: WebhookQueuedSubject) =>
   subject.kind === 'task' ? subject.taskId : `structure:${subject.projectId ?? ''}`;
 
-const CHANGE_WORDS: Record<Exclude<WebhookChangeType, 'comments' | 'structure'>, string> = {
-  created: 'New',
-  moved: 'Moved',
-  edited: 'Edited',
-  github: 'GitHub',
-  deleted: 'Deleted',
+type Chip = { label: string; color?: string };
+
+/** What kind of change waits, as chips: tinted for what reads at a glance, plain for edits. */
+const CHANGE_CHIPS: Record<Exclude<WebhookChangeType, 'comments' | 'structure'>, Chip> = {
+  created: { label: 'New', color: 'green' },
+  moved: { label: 'Moved', color: 'blue' },
+  edited: { label: 'Edited' },
+  github: { label: 'GitHub', color: 'violet' },
+  deleted: { label: 'Deleted', color: 'red' },
 };
 
-/** The kinds of change waiting for a task, in a few words: "New · 2 comments". */
-export function changeWords(subject: Extract<WebhookQueuedSubject, { kind: 'task' }>) {
-  const words = subject.changeTypes.flatMap((type) =>
-    type === 'comments' || type === 'structure' ? [] : [CHANGE_WORDS[type]],
+/** The kinds of change waiting for a task: "New", "Moved", then its comments. */
+export function changeChips(subject: Extract<WebhookQueuedSubject, { kind: 'task' }>) {
+  const chips = subject.changeTypes.flatMap((type) =>
+    type === 'comments' || type === 'structure' ? [] : [CHANGE_CHIPS[type]],
   );
-  if (subject.comments)
-    words.push(`${subject.comments} ${subject.comments === 1 ? 'comment' : 'comments'}`);
-  return words.join(' · ');
+  return { chips, comments: subject.comments };
 }
 
-function SubjectRow({ subject }: { subject: WebhookQueuedSubject }) {
+function ChipPill({ chip }: { chip: Chip }) {
+  return (
+    <span
+      data-color={chip.color}
+      className={cn(
+        'rounded-md px-1.5 font-medium text-[0.6875rem] leading-[1.125rem]',
+        chip.color ? 'bg-tint text-tint-accent' : 'bg-foreground/[0.08] text-muted-foreground',
+      )}
+    >
+      {chip.label}
+    </span>
+  );
+}
+
+function SubjectTile({ subject }: { subject: WebhookQueuedSubject }) {
   const key = subject.kind === 'task' ? subject.taskKey : subject.projectKey;
   // A project's setup (its statuses, tags or settings) folds into one delivery per project.
   const name =
     subject.kind === 'task'
       ? (subject.title ?? 'Deleted task')
       : (subject.projectName ?? (subject.projectId ? 'Deleted project' : 'Workspace'));
-  const words = subject.kind === 'task' ? changeWords(subject) : 'Setup';
+  const { chips, comments } =
+    subject.kind === 'task' ? changeChips(subject) : { chips: [{ label: 'Setup' }], comments: 0 };
   return (
-    <li className="flex min-w-0 items-baseline gap-2 text-xs">
-      {key && <span className="shrink-0 font-medium tabular-nums">{key}</span>}
+    <li
+      aria-label={[key, name].filter(Boolean).join(' ')}
+      className="flex min-w-0 flex-col gap-0.5 rounded-lg bg-foreground/[0.05] px-2.5 py-1.5"
+      data-queued-subject=""
+    >
+      <div className="flex min-w-0 items-center gap-1">
+        {key && (
+          <span className="mr-auto shrink-0 font-medium text-[0.6875rem] text-muted-foreground tabular-nums">
+            {key}
+          </span>
+        )}
+        <span className={cn('flex min-w-0 flex-wrap justify-end gap-1', !key && 'ml-auto')}>
+          {chips.map((chip) => (
+            <ChipPill key={chip.label} chip={chip} />
+          ))}
+          {comments > 0 && (
+            <span className="inline-flex items-center gap-0.5 rounded-md bg-foreground/[0.08] px-1.5 font-medium text-[0.6875rem] text-muted-foreground leading-[1.125rem] tabular-nums">
+              <MessageSquare aria-hidden className="size-3" />
+              {comments}
+              <span className="sr-only">{comments === 1 ? ' comment' : ' comments'}</span>
+            </span>
+          )}
+        </span>
+      </div>
       <span
         className={cn(
-          'min-w-0 flex-1 truncate',
+          'min-w-0 truncate font-medium text-[0.8125rem] leading-snug',
           subject.kind === 'task' && !subject.title && 'text-muted-foreground italic',
         )}
       >
         {name}
       </span>
-      {words && <span className="shrink-0 text-muted-foreground">{words}</span>}
     </li>
   );
 }
