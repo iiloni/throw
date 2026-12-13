@@ -26,6 +26,7 @@ import {
   signedInUserId,
   useActivity,
   useComments,
+  useLocalRowsReady,
   useProjects,
   useStatuses,
   useTasks,
@@ -154,10 +155,15 @@ export function actorClass(
 
 /**
  * What a log entry is about: a status move (in a write that also changed other fields, the
- * move is what matters most), or anything else, creation included.
+ * move is what matters most), or anything else, creation and refused moves included.
  */
 export function entryKind(entry: Pick<ActivityEntry, 'kind' | 'changes'>): ActivityFeedKind {
-  return entry.kind === 'updated' && entry.changes.some((change) => change.field === 'statusId')
+  // As in the task history: a refused move, or one to the status it had, moved nothing.
+  return entry.kind === 'updated' &&
+    entry.changes.some(
+      (change) =>
+        change.field === 'statusId' && change.applied && change.previous !== change.requested,
+    )
     ? 'status'
     : 'other';
 }
@@ -282,7 +288,8 @@ export type ActivityFormatter = (ref: ActivityRef) => ActivityItem;
 
 /**
  * A formatter over one set of sources. Make a new one when any of them changes: its cache
- * holds rows worded with the names and statuses they had.
+ * holds rows worded with the names and statuses they had. A row's own task and project come
+ * with its ref, and a row is worded again when either is a new version.
  */
 export function createActivityFormatter(
   sources: Pick<ActivitySources, 'tasks' | 'statuses' | 'mentionables' | 'currentUserId'>,
@@ -293,9 +300,9 @@ export function createActivityFormatter(
     sources.mentionables.map((person) => [`${person.kind}:${person.id}`, person]),
   );
   const names: MentionNames = mentionNames(sources.mentionables);
-  const contexts = new Map<string, HistoryContext>();
+  const contexts = new WeakMap<Project, HistoryContext>();
   const contextOf = (project: Project) => {
-    let context = contexts.get(project.id);
+    let context = contexts.get(project);
     if (!context) {
       context = {
         priorityNames: project.priorityNames,
@@ -305,16 +312,19 @@ export function createActivityFormatter(
         },
         status: (id) => statuses.get(id),
       };
-      contexts.set(project.id, context);
+      contexts.set(project, context);
     }
     return context;
   };
-  const cache = new WeakMap<ActivityEntry | Comment, ActivityItem>();
+  const cache = new WeakMap<
+    ActivityEntry | Comment,
+    { item: ActivityItem; task: Task; project: Project }
+  >();
   return (ref) => {
     const row = ref.type === 'entry' ? ref.entry : ref.comment;
-    const cached = cache.get(row);
-    if (cached) return cached;
     const { task, project } = ref;
+    const cached = cache.get(row);
+    if (cached?.task === task && cached.project === project) return cached.item;
     const shared: Shared = {
       id: ref.id,
       at: ref.at,
@@ -357,7 +367,7 @@ export function createActivityFormatter(
         edited: comment.editedAt !== null,
       };
     }
-    cache.set(row, item);
+    cache.set(row, { item, task, project });
     return item;
   };
 }
@@ -474,5 +484,8 @@ export function useActivityFeed(
       })),
     [list, pageSize],
   );
-  return { ...page, loadMore, isLoading: tasksLoading || projectsLoading };
+  // The log and comments load after the board's collections (`syncedLater`): until their
+  // stored rows are in, an empty feed is not yet known to be empty.
+  const localReady = useLocalRowsReady('projects', 'tasks', 'task_activity', 'comments');
+  return { ...page, loadMore, isLoading: tasksLoading || projectsLoading || !localReady };
 }

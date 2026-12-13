@@ -17,10 +17,12 @@ const synced = vi.hoisted(() => ({
   tasks: [] as unknown[],
   projects: [] as unknown[],
   mentionables: [] as unknown[],
+  localReady: true,
 }));
 vi.mock('./collections', () => ({
   signedInUserId: 'me',
   useActivity: () => synced.entries,
+  useLocalRowsReady: () => synced.localReady,
   useComments: () => synced.comments,
   useProjects: () => ({ projects: synced.projects, isLoading: false }),
   useStatuses: () => ({ statuses: [], isLoading: false }),
@@ -317,6 +319,13 @@ describe('entryKind', () => {
       'other',
     );
   });
+
+  it('leaves out a refused move and one to the status the task already had', () => {
+    const refused = { ...statusChange, applied: false, reason: 'stale' as const };
+    const same = { ...statusChange, requested: statusChange.previous };
+    expect(entryKind({ kind: 'updated', changes: [refused] })).toBe('other');
+    expect(entryKind({ kind: 'updated', changes: [same, titleChange] })).toBe('other');
+  });
 });
 
 describe('filterActivity', () => {
@@ -445,6 +454,21 @@ describe('formatting', () => {
   it('marks a comment not yet synced as pending', () => {
     const [item] = buildActivityFeed(sources([], [comment(1, 1, null)]), WS).items;
     expect(item).toMatchObject({ type: 'comment', pending: true, at: null, edited: false });
+  });
+
+  it('words a row again when its project changes', () => {
+    const rows = [entry(1, 1, '2026-12-10T09:00:00.000Z')];
+    const format = createActivityFormatter(sources(rows));
+    const [before] = indexActivity(sources(rows), WS);
+    expect(format(before!)).toMatchObject({
+      project: { name: 'Project 1' },
+      task: { key: 'P1-1' },
+    });
+    const renamed = projects.map((row) =>
+      row.id === id(101) ? { ...row, name: 'Renamed', key: 'RN' } : row,
+    );
+    const [after] = indexActivity({ ...sources(rows), projects: renamed }, WS);
+    expect(format(after!)).toMatchObject({ project: { name: 'Renamed' }, task: { key: 'RN-1' } });
   });
 
   it('words each row once per formatter', () => {
@@ -581,5 +605,12 @@ describe('useActivityFeed', () => {
     rerender({ filter: { ...ALL_ACTIVITY, projectId: id(101) } });
     expect(result.current.items.map((item) => item.id)).toEqual([id(501), id(406), id(404)]);
     expect(result.current).toMatchObject({ total: 5, hasMore: true });
+  });
+
+  it('is loading until the log and comments have read the device', () => {
+    synced.localReady = false;
+    const { result } = renderHook(() => useActivityFeed(WS));
+    expect(result.current.isLoading).toBe(true);
+    synced.localReady = true;
   });
 });
