@@ -290,12 +290,28 @@ export async function settled(target: Locator) {
   }
 }
 
-/** A finger on the screen, through Chromium's touch input, so long presses are real touches. */
+/**
+ * A finger on the screen, through Chromium's touch input, so long presses are real touches.
+ *
+ * Each touch is stamped with when the finger did it. Dispatching one waits until the page has
+ * handled it, and on a loaded runner that wait can run past a long press (`HOLD_MS`): an
+ * unstamped touch would then say the finger held still for it, and a pull would never start. The
+ * time spent waiting on the page is left out of the stamps; every other wait still counts.
+ */
 export async function finger(page: Page) {
   const session = await page.context().newCDPSession(page);
   let at: Point = { x: 0, y: 0 };
-  const send = (type: string, point?: Point) =>
-    session.send('Input.dispatchTouchEvent', { type, touchPoints: point ? [point] : [] });
+  const epoch = Date.now() - performance.now();
+  let waited = 0;
+  const send = async (type: string, point?: Point) => {
+    const sent = performance.now();
+    await session.send('Input.dispatchTouchEvent', {
+      type,
+      touchPoints: point ? [point] : [],
+      timestamp: (epoch + sent - waited) / 1000,
+    });
+    waited += performance.now() - sent;
+  };
   return {
     async press(target: Locator | Point, ms = 500) {
       at = await centre('boundingBox' in target ? await settled(target) : target);
