@@ -135,6 +135,7 @@ function forgetAccountPreferences(userId: string) {
     `throw-snooze:${userId}:unsent`,
     `throw-time-zone:${userId}`,
     `throw-reminder-zone:${userId}`,
+    `throw-notification-settings:${getServerUrl()}:${userId}`,
   ])
     localStorage.removeItem(key);
   const refusals = `throw-refusals:${getServerUrl()}:${userId}:`;

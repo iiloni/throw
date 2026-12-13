@@ -8,7 +8,7 @@ import {
   type SettingsPage,
   type SettingsPageGroup,
 } from '@/components/SettingsLayout/SettingsLayout';
-import { useRemindersSupport } from '@/lib/compatibility';
+import { useNotificationsSupport, useRemindersSupport } from '@/lib/compatibility';
 import {
   GithubConnectionContext,
   useGithubConnection,
@@ -62,8 +62,10 @@ export function SettingsHub({
   const appPage = settingsPageFor(pathname);
   const showMcp = listed(mcp.state.status, appPage?.path === '/settings/mcp');
   const showWebhooks = listed(webhooks.state.status, appPage?.path === '/settings/webhooks');
-  // Reminders come with a server that keeps them (ADR 0021).
-  const showNotifications = useRemindersSupport();
+  // Reminders and activity come with a server that keeps them (ADR 0021, ADR 0023).
+  const reminders = useRemindersSupport();
+  const activity = useNotificationsSupport();
+  const showNotifications = reminders || activity;
   // Agents come with a server whose token list offers them (THR-201).
   const agentsOpen = routeId === '/_app/w/$workspaceId/agents';
   const showAgents =

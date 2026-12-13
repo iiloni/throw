@@ -11,6 +11,7 @@ import { TimePicker } from '@/components/TimePicker/TimePicker';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { useHour12 } from '@/lib/clock';
+import { useNotificationsSupport } from '@/lib/compatibility';
 import { haptics } from '@/lib/haptics';
 import { springs } from '@/lib/motion';
 import {
@@ -24,6 +25,7 @@ import {
 import { formatTimeOfDay } from '@/lib/reminderFormat';
 import { useReminderTimes } from '@/lib/reminderSettings';
 import { useSnoozeMinutes } from '@/lib/snooze';
+import { ActivitySettings } from './ActivitySettings';
 
 /** Why notifications cannot be turned on here, for the states where they cannot. */
 const UNAVAILABLE: Partial<Record<PushState, string>> = {
@@ -112,13 +114,15 @@ function QuickTime({
 
 /**
  * Settings > Notifications (ADR 0021): whether this browser shows reminders, how long Snooze
- * lasts and what the quick times stand for. The last two follow the user to every device.
+ * lasts and what the quick times stand for. The last two follow the user to every device, as
+ * the activity settings below them do, where the server keeps notifications (ADR 0023).
  */
 export function NotificationSettings() {
   const state = usePushState();
   const [busy, setBusy] = useState(false);
   const [times, setTimes] = useReminderTimes();
   const [snooze, setSnooze] = useSnoozeMinutes();
+  const activity = useNotificationsSupport();
   useEffect(() => {
     void refreshPushState();
   }, []);
@@ -199,6 +203,7 @@ export function NotificationSettings() {
           />
         ))}
       </SettingsSection>
+      {activity && <ActivitySettings />}
     </div>
   );
 }

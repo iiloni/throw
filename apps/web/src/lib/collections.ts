@@ -52,11 +52,13 @@ import {
   type Task,
   type TaskGithubLink,
   type TaskGithubRelease,
+  type TaskNotification,
   type TaskRelation,
   type TaskTag,
   tagSchema,
   taskGithubLinkSchema,
   taskGithubReleaseSchema,
+  taskNotificationSchema,
   taskRelationSchema,
   taskSchema,
   taskTagKey,
@@ -89,6 +91,7 @@ import {
   githubLinksShapeFetch,
   githubReleasesShapeFetch,
   linkPreviewsShapeFetch,
+  notificationsShapeFetch,
   projectIconsShapeFetch,
   remindersShapeFetch,
   shapeFetch,
@@ -115,6 +118,8 @@ import {
   commentCreateRequest,
   commentReactionCreateRequest,
   commentUpdateRequest,
+  type NotificationCatchUp,
+  notificationReadsRequest,
   projectCreateRequest,
   projectUpdateRequest,
   statusUpdateRequest,
@@ -544,6 +549,24 @@ export const commentReadsCollection = createCollection(
   ),
 );
 
+/**
+ * The signed-in user's activity notifications (ADR 0023), one row per task, keyed by task: the
+ * shape holds only their rows. Devices only move a row's `readAt` forward (`notificationsState.ts`).
+ * Only from a server that keeps them, and started with the other background collections.
+ */
+export const notificationsCollection = createCollection(
+  persisted(
+    electricCollectionOptions({
+      ...syncedLater,
+      id: 'notifications',
+      schema: taskNotificationSchema,
+      getKey: (notification) => notification.taskId,
+      shapeOptions: { ...shapeOptions('notifications'), fetchClient: notificationsShapeFetch },
+    }),
+    1,
+  ),
+);
+
 const backgroundCollections = [
   projectIconsCollection,
   taskGithubLinksCollection,
@@ -555,6 +578,7 @@ const backgroundCollections = [
   linkPreviewsCollection,
   remindersCollection,
   commentReadsCollection,
+  notificationsCollection,
 ];
 
 /** Starts the collections a board's first paint does not need, and lets Electric catch up. */
@@ -578,6 +602,7 @@ const writableCollections = {
   taskRelations: taskRelationsCollection,
   reminders: remindersCollection,
   commentReads: commentReadsCollection,
+  notifications: notificationsCollection,
 };
 
 type WritableCollection = (typeof writableCollections)[keyof typeof writableCollections];
@@ -599,7 +624,7 @@ async function pushWrites({
     // A workspace must exist before its projects. Preserve mutation order, also during a
     // retry after only the first requests reached the server.
     for (const mutation of transaction.mutations) {
-      const sent = send(mutation, transaction.mutations, idempotencyKey);
+      const sent = send(mutation, transaction.mutations, idempotencyKey, transaction.metadata);
       if (!sent) continue;
       const response = await sent.request;
       if (response.txid !== null) waits.push({ collections: sent.waitOn, txid: response.txid });
@@ -650,6 +675,7 @@ function send(
   mutation: PendingMutation,
   mutations: readonly PendingMutation[],
   idempotencyKey: string,
+  metadata: Record<string, unknown> = {},
 ): Sent | null {
   const key = String(mutation.key);
   const deletedTags = new Set(
@@ -930,6 +956,8 @@ function send(
         );
   }
   if (mutation.collection.id === commentReadsCollection.id) {
+    // Read with notifications, the server advances comment reads itself (ADR 0023).
+    if (mutations.some((other) => other.collection.id === notificationsCollection.id)) return null;
     // Every task a write marks goes in one request, sent with the first; rows are never deleted.
     const reads = mutations.filter(
       (other) => other.collection.id === commentReadsCollection.id && other.type !== 'delete',
@@ -943,6 +971,26 @@ function send(
         })),
       }),
       commentReadsCollection,
+    );
+  }
+  if (mutation.collection.id === notificationsCollection.id) {
+    // A device only marks rows read. One request carries the write: a catch-up's cutoff, or
+    // every task it marks, through the time each was read up to (ADR 0023).
+    const reads = mutations.filter(
+      (other) => other.collection.id === notificationsCollection.id && other.type === 'update',
+    );
+    if (reads[0] !== mutation) return null;
+    return sending(
+      api.markNotificationsRead(
+        notificationReadsRequest(
+          reads.map((read) => ({
+            taskId: String(read.key),
+            readAt: (read.modified as TaskNotification).readAt,
+          })),
+          metadata.notificationCatchUp,
+        ),
+      ),
+      notificationsCollection,
     );
   }
   throw new NonRetriableError(`Writes to ${mutation.collection.id} are not supported`);
@@ -1028,8 +1076,15 @@ for (const queued of await executor.peekOutbox()) {
  */
 export function write(
   mutate: () => void,
-  /** For a write the user did not ask for, such as a read mark: failures stay silent. */
-  { quiet = false } = {},
+  {
+    quiet = false,
+    notificationCatchUp,
+  }: {
+    /** For a write the user did not ask for, such as a read mark: failures stay silent. */
+    quiet?: boolean;
+    /** Sends the write's notification reads as one catch-up (`notificationsState.ts`). */
+    notificationCatchUp?: NotificationCatchUp;
+  } = {},
 ): Transaction {
   if (user && localStorage.getItem(removedKey(user.id)) === 'true') {
     const reason = 'This account is signing out. Changes cannot be saved.';
@@ -1039,7 +1094,7 @@ export function write(
   const offline = executor.createOfflineTransaction({
     mutationFnName: 'push',
     autoCommit: false,
-    metadata: { quiet },
+    metadata: notificationCatchUp ? { quiet, notificationCatchUp } : { quiet },
     // Ordered within a millisecond, unlike the outbox's own times (see `orderQueuedWrites`).
     idempotencyKey: uuidv7(),
   });
@@ -1312,6 +1367,31 @@ export function useCommentReads(): ReadonlyMap<string, number> {
         : new Map(rows.map((row) => [row.taskId, Date.parse(row.readAt)])),
     [rows],
   );
+}
+
+const emptyNotifications: TaskNotification[] = [];
+
+/**
+ * The signed-in user's activity notifications (ADR 0023), one per task, read or not. Empty from
+ * a server without them, and steady through a shape's reload as `useReminders` is.
+ */
+export function useNotifications(): readonly TaskNotification[] {
+  const { data = emptyNotifications } = useLiveQuery((q) =>
+    q.from({ notification: notificationsCollection }),
+  );
+  return useSteadyRows(data);
+}
+
+/** One task's notification for the signed-in user, if it has one. */
+export function useTaskNotification(taskId: string): TaskNotification | undefined {
+  const { data } = useLiveQuery(
+    (q) =>
+      q
+        .from({ notification: notificationsCollection })
+        .where(({ notification }) => eq(notification.taskId, taskId)),
+    [taskId],
+  );
+  return data?.[0];
 }
 
 /** One task's reminder for the signed-in user, if they set one. */

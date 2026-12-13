@@ -13,6 +13,8 @@ import {
   createTaskRelationSchema,
   createTaskSchema,
   deriveProjectKey,
+  type MarkNotificationsRead,
+  markNotificationsReadSchema,
   type Project,
   positionBetween,
   STARTER_STATUSES,
@@ -273,4 +275,19 @@ export function taskRelationCreateRequest(relation: TaskRelation): CreateTaskRel
     targetTaskId: relation.targetTaskId,
     kind: relation.kind,
   });
+}
+
+/** A workspace or project caught up through a cutoff (ADR 0023), kept with its write. */
+export type NotificationCatchUp = Exclude<MarkNotificationsRead, readonly unknown[]>;
+
+/**
+ * The request for a write's notification reads: its catch-up, when it is one, or each task
+ * through the time the device marked it read. Checked here, so a bad row is refused, not retried.
+ */
+export function notificationReadsRequest(
+  reads: readonly { taskId: string; readAt: string | null }[],
+  catchUp: unknown,
+): MarkNotificationsRead {
+  if (catchUp !== undefined) return markNotificationsReadSchema.parse(catchUp);
+  return markNotificationsReadSchema.parse(reads);
 }

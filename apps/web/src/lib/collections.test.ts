@@ -18,6 +18,7 @@ vi.mock('./shapeFetch', () => {
     githubLinksShapeFetch: pending,
     githubReleasesShapeFetch: pending,
     linkPreviewsShapeFetch: pending,
+    notificationsShapeFetch: pending,
     projectIconsShapeFetch: pending,
     remindersShapeFetch: pending,
   };

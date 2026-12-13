@@ -20,6 +20,7 @@ const fake = vi.hoisted(() => ({
   hapticsWarning: vi.fn(),
   hapticsSuccess: vi.fn(),
   toast: vi.fn(),
+  autoClear: vi.fn(),
 }));
 const synced = vi.hoisted(() => ({
   githubLinks: [] as unknown[],
@@ -47,6 +48,7 @@ vi.mock('@/lib/collections', () => ({
   useTaskGithubReleasesOf: () => ({ bindings: [], isLoading: false }),
   useTaskReminder: () => undefined,
 }));
+vi.mock('@/lib/notificationsState', () => ({ useAutoClearNotification: fake.autoClear }));
 vi.mock('@/lib/githubLinks', async (original) => ({
   ...(await original<typeof import('@/lib/githubLinks')>()),
   useGithubRepositories: () => [],
@@ -153,6 +155,17 @@ it('trashes the task, closes the view, and offers an Undo toast', () => {
   options.action.onClick();
   expect(fake.restoreTask).toHaveBeenCalledWith('task-1');
   expect(fake.hapticsSuccess).toHaveBeenCalledTimes(1);
+});
+
+it('reads the task’s activity notification while it is open', () => {
+  render(<TaskDetails task={baseTask} project={project} statuses={statuses} tasks={[baseTask]} />);
+  expect(fake.autoClear).toHaveBeenCalledWith('task-1', true);
+});
+
+it('leaves a task’s activity unread while another task is the open one', () => {
+  const parent = { ...baseTask, id: 'task-0' };
+  render(<TaskDetails task={parent} project={project} statuses={statuses} tasks={[parent]} />);
+  expect(fake.autoClear).toHaveBeenCalledWith('task-0', false);
 });
 
 it('uses a generic toast label when the task has no identifier yet', () => {
