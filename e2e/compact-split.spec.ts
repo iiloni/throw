@@ -326,8 +326,10 @@ test.describe('the board beside a task on a narrow desktop', () => {
       const end = path[path.length - 1]!;
       const distance = Math.hypot(end.x - start.x, end.y - start.y);
       expect(distance).toBeGreaterThan(100);
-      // A frame held up by laying the new board out still leaves most of the way to travel.
-      expect(Math.max(...steps)).toBeLessThan(distance * 0.4);
+      // A frame held up by laying the new board out still leaves most of the way to travel:
+      // a painted frame moves the spring on by 40 ms at most, which is at most 0.21 of the way
+      // for `springs.smooth`, however many commits came between frames.
+      expect(Math.max(...steps)).toBeLessThan(distance * 0.25);
       expect(steps.filter((step) => step > 2).length).toBeGreaterThanOrEqual(4);
       // Only its copy is drawn while it flies.
       expect(Math.max(...frames.map((frame) => frame.ghost))).toBeLessThan(0.01);
