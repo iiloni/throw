@@ -44,4 +44,5 @@ CREATE INDEX "notification_muted_projects_project_id_index" ON "notification_mut
 CREATE INDEX "notification_muted_projects_workspace_id_user_id_index" ON "notification_muted_projects" USING btree ("workspace_id","user_id");--> statement-breakpoint
 CREATE INDEX "task_notifications_workspace_id_user_id_last_event_at_index" ON "task_notifications" USING btree ("workspace_id","user_id","last_event_at" DESC NULLS LAST);--> statement-breakpoint
 CREATE INDEX "task_notifications_task_id_index" ON "task_notifications" USING btree ("task_id");--> statement-breakpoint
+CREATE INDEX "task_notifications_project_id_index" ON "task_notifications" USING btree ("project_id");--> statement-breakpoint
 CREATE INDEX "task_notifications_read_at_index" ON "task_notifications" USING btree ("read_at") WHERE "task_notifications"."read_at" IS NOT NULL AND "task_notifications"."last_event_at" <= "task_notifications"."read_at";

@@ -436,8 +436,8 @@ describe.skipIf(!base)('activity notifications against Postgres', () => {
     for (const id of [first, second, third]) await comment(id);
     await comment(first, owner);
     await settings({ markCommentsReadOnNotificationRead: true });
-    await sql`UPDATE task_notifications SET last_event_at = '2025-01-01' WHERE task_id IN (${first}, ${second})`;
     const through = { workspaceId, projectId, before: '2025-01-01T00:00:00.000Z' };
+    await sql`UPDATE task_notifications SET last_event_at = ${through.before} WHERE task_id IN (${first}, ${second})`;
     expect(await mark(through)).toEqual(expect.any(Number));
     expect(await mark(through)).toBeNull();
     expect((await notification(first))?.readAt).toBe(through.before);

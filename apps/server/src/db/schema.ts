@@ -1253,6 +1253,7 @@ export const taskNotifications = pgTable(
     }).onDelete('cascade'),
     index().on(table.workspaceId, table.userId, table.lastEventAt.desc()),
     index().on(table.taskId),
+    index().on(table.projectId),
     index()
       .on(table.readAt)
       .where(sql`${table.readAt} IS NOT NULL AND ${table.lastEventAt} <= ${table.readAt}`),
