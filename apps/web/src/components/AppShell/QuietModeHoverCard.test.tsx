@@ -35,12 +35,8 @@ vi.mock('@/lib/api', async (actual) => ({
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { updateSyncStatus } from '@/lib/syncStatus';
 import { type QuietModeQueue, resetWebhookQuietMode } from '@/lib/webhookQuietMode';
-import {
-  MAX_LISTED_SUBJECTS,
-  QuietModeCard,
-  QuietModeHoverCard,
-  queuedSummary,
-} from './QuietModeHoverCard';
+import { QuietModeCard, QuietModeHoverCard } from './QuietModeHoverCard';
+import { listedSubjects, MAX_LISTED_SUBJECTS, queuedSummary } from './QuietModeQueue';
 
 const workspaceId = '019a0000-0000-7000-8000-00000000000a';
 const taskId = '019a0000-0000-7000-8000-0000000000a1';
@@ -146,14 +142,28 @@ describe('queuedSummary', () => {
     deliveries,
     webhooks: [{ ...queued.webhooks[0]!, deliveries, retrying }],
   });
-  it('counts only what ending quiet mode sends at once, and the retries apart', () => {
-    expect(queuedSummary(withRetries(1, 0))).toBe('1 delivery sends when you turn it off.');
+  it('says what turning it off sends and that retries keep their schedule, never how many', () => {
+    expect(queuedSummary(withRetries(1, 0))).toBe('These send when you turn it off.');
     expect(queuedSummary(withRetries(5, 2))).toBe(
-      '3 deliveries send when you turn it off. 2 retries keep their schedule.',
+      'These send when you turn it off. Retries keep their own schedule.',
     );
     expect(queuedSummary(withRetries(1, 1))).toBe(
-      'Nothing sends at once when you turn it off. 1 retry keeps its schedule.',
+      'Only retries wait here, and they keep their own schedule.',
     );
+  });
+});
+
+describe('listedSubjects', () => {
+  it('lists every tile the server sent when nothing caps them', () => {
+    const webhooks = Array.from({ length: 4 }, (_, index) => ({
+      ...queued.webhooks[0]!,
+      id: `019a0000-0000-7000-8000-00000000010${index}`,
+    }));
+    const all = listedSubjects({ ...queued, webhooks }, Number.POSITIVE_INFINITY);
+    expect(all.moreWebhooks).toBe(0);
+    expect(all.listed.flatMap(({ shown }) => shown)).toHaveLength(12);
+    // Only what the server itself left out is counted.
+    expect(all.listed.map(({ more }) => more)).toEqual([2, 2, 2, 2]);
   });
 });
 
@@ -161,10 +171,12 @@ describe('QuietModeCard', () => {
   it('lists what each webhook will send, by task and project setup', () => {
     const tooltip = card({ queued });
     expect(tooltip).toHaveTextContent('Quiet mode on');
-    // The retry keeps its schedule: ending quiet mode makes only the other three due.
+    // The retry keeps its schedule: ending quiet mode makes only the others due.
     expect(tooltip).toHaveTextContent(
-      '3 deliveries send when you turn it off. 1 retry keeps its schedule.',
+      'These send when you turn it off. Retries keep their own schedule.',
     );
+    // How many deliveries that takes is never told.
+    expect(tooltip).not.toHaveTextContent(/deliver|waiting/);
     expect(screen.getByRole('region', { name: 'Coding agent' })).toBeInTheDocument();
     const tiles = screen.getAllByRole('listitem');
     expect(tiles.map((tile) => tile.getAttribute('aria-label'))).toEqual([
@@ -184,14 +196,13 @@ describe('QuietModeCard', () => {
       // The description's line is past the tile's three, counted with the server's one more.
       'and 2 more changes',
     ]);
-    expect(lines(tiles[1]!)).toEqual(['THR-9', 'Deleted', '1 retry on its own schedule']);
+    expect(lines(tiles[1]!)).toEqual(['THR-9', 'Deleted', 'Retrying on its own schedule']);
     expect(lines(tiles[2]!)).toEqual(['THR', 'Throw setup changed']);
     expect(tiles[0]!.querySelector('[data-history-node]')).toHaveAttribute(
       'data-history-node',
       'created',
     );
-    expect(screen.getByRole('region', { name: 'Coding agent' })).toHaveTextContent('4 waiting');
-    expect(tooltip).toHaveTextContent('and 2 more · 1 retrying on schedule');
+    expect(screen.getByRole('region', { name: 'Coding agent' })).toHaveTextContent('and 2 more');
   });
 
   it('says when nothing is queued yet', () => {
