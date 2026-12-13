@@ -10,6 +10,7 @@ import {
   foldingColumnOf,
   initialBoard,
   openSubtask,
+  receiveBoard,
   setSubtasksAsCards,
   setTaskPaneWidth,
   setZoneView,
@@ -87,6 +88,55 @@ describe('folded columns', () => {
     expect(screen.getByText('folded')).toBeInTheDocument();
     act(() => update({ openTaskId: task.id }));
     expect(screen.getByText('open')).toBeInTheDocument();
+  });
+
+  const actions = { rename() {}, place: () => true, send: () => true };
+
+  /** The board shown, given to it as sync would, with its tasks landing before its statuses. */
+  function tasksBeforeStatuses() {
+    const data = current();
+    board.set(initialBoard());
+    const early = { ...data, project: { ...data.project, statuses: [] } };
+    act(() => receiveBoard(early, actions));
+    return data;
+  }
+
+  it('opens the folded column of a task opened before its status synced, once it syncs', () => {
+    const { task, column } = activeCard();
+    const { result } = renderHook(() => useCollapsedColumns(current().project));
+    act(() => result.current.setCollapsed(column, true));
+    const data = tasksBeforeStatuses();
+    render(<Folded columnId={column} />);
+    act(() => update({ openTaskId: task.id }));
+    expect(screen.getByText('folded')).toBeInTheDocument();
+    act(() => receiveBoard(data, actions));
+    expect(board.get().openTaskId).toBe(task.id);
+    expect(screen.getByText('open')).toBeInTheDocument();
+  });
+
+  it('keeps a column folded after its task opened, as sync goes on', () => {
+    const { task, column } = activeCard();
+    const data = tasksBeforeStatuses();
+    act(() => update({ openTaskId: task.id }));
+    act(() => receiveBoard(data, actions));
+    render(<Folded columnId={column} />);
+    const { result } = renderHook(() => useCollapsedColumns(current().project));
+    act(() => result.current.setCollapsed(column, true));
+    act(() => receiveBoard({ ...data, tasks: [...data.tasks] }, actions));
+    expect(board.get().openTaskId).toBe(task.id);
+    expect(screen.getByText('folded')).toBeInTheDocument();
+  });
+
+  it('forgets a column waiting to open when its task is left first', () => {
+    const { task, column } = activeCard();
+    const { result } = renderHook(() => useCollapsedColumns(current().project));
+    act(() => result.current.setCollapsed(column, true));
+    const data = tasksBeforeStatuses();
+    render(<Folded columnId={column} />);
+    act(() => update({ openTaskId: task.id }));
+    act(() => update({ openTaskId: null }));
+    act(() => receiveBoard(data, actions));
+    expect(screen.getByText('folded')).toBeInTheDocument();
   });
 
   it('leaves the desktop’s folded columns alone on a phone', () => {

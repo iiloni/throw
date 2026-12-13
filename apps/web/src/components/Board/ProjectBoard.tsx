@@ -124,8 +124,10 @@ export function ProjectBoard({
     [project.id],
   );
   useBoardBoundary(data, actions, awaitingTasks);
-  // Whether the board holds this page's data, and whether its tasks have caught up.
-  const ready = state.projectId === project.id && state.actions !== null && !awaitingTasks;
+  // Whether the board holds this page's data, and whether its tasks have caught up. A linked
+  // task waits for the statuses too, so opening it finds the folded column its card is in.
+  const ready =
+    state.projectId === project.id && state.actions !== null && !awaiting && !awaitingTasks;
   useTaskUrl(task, ready, !loadingTasks);
   const localReady = useLocalRowsReady(
     'workspaces',
