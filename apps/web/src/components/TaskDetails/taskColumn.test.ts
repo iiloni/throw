@@ -1,5 +1,5 @@
 import { motionValue } from 'motion/react';
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { animateSteadySpring, springs, stopSteady } from '@/lib/motion';
 import {
   ACTIVITY_GAP,
@@ -17,7 +17,10 @@ import {
   columnProgress,
   columnSpace,
   foldHeight,
+  REPLY_CARD_MIN,
+  sideReplyLayout,
   WORKSPACE_MIN,
+  workspaceContentWidth,
   workspaceFits,
   workspaceMaxWidth,
 } from './taskColumn';
@@ -136,4 +139,63 @@ it('springs a change only a loaded source made', () => {
   expect(columnChangeLoaded([loaded(false), loading(false)], [loaded(true), loaded(false)])).toBe(
     true,
   );
+});
+
+describe('a comment written beside the thread (THR-254)', () => {
+  const rest = (paneWidth: number, column: boolean) => {
+    const activity = activityWidth(paneWidth);
+    return { paneWidth, activity, column };
+  };
+  /** The card's width beside the thread and the pane, with the column stepped aside. */
+  const cardBeside = (input: ReturnType<typeof rest>) => {
+    const { width, grow } = sideReplyLayout(input);
+    return workspaceContentWidth(input) + grow - input.activity - width - 2 * ACTIVITY_GAP;
+  };
+
+  it('rests at the card’s measure with what stands beside it, within the pane', () => {
+    expect(workspaceContentWidth({ paneWidth: 3000, activity: 560, column: true })).toBe(
+      CARD_MAX + COLUMN_WIDTH + COLUMN_GAP + 560 + ACTIVITY_GAP,
+    );
+    expect(workspaceContentWidth({ paneWidth: 3000, activity: 560, column: false })).toBe(
+      CARD_MAX + 560 + ACTIVITY_GAP,
+    );
+    expect(workspaceContentWidth({ paneWidth: 1300, activity: 390, column: true })).toBe(1300);
+  });
+
+  it('is as wide as the thread where the workspace has margin to grow into', () => {
+    for (const column of [true, false]) {
+      const input = rest(1850, column);
+      const { width, grow } = sideReplyLayout(input);
+      expect(width).toBe(input.activity);
+      expect(grow).toBeGreaterThan(0);
+      // Never wider than the pane the task stands in.
+      expect(workspaceContentWidth(input) + grow).toBeLessThanOrEqual(1850);
+      expect(cardBeside(input)).toBeGreaterThanOrEqual(REPLY_CARD_MIN);
+    }
+  });
+
+  it('takes the column’s room before growing the task', () => {
+    const withColumn = sideReplyLayout(rest(3000, true));
+    const without = sideReplyLayout(rest(3000, false));
+    expect(without.grow - withColumn.grow).toBe(COLUMN_WIDTH + COLUMN_GAP);
+  });
+
+  it('keeps the card a reading measure at the narrowest workspace', () => {
+    for (const column of [true, false]) {
+      const input = rest(WORKSPACE_MIN, column);
+      const { width, grow } = sideReplyLayout(input);
+      expect(grow).toBe(0);
+      expect(width).toBeGreaterThanOrEqual(ACTIVITY_MIN);
+      expect(cardBeside(input)).toBeGreaterThanOrEqual(REPLY_CARD_MIN);
+    }
+  });
+
+  it('narrows the pane, not the card, where the pane is all there is', () => {
+    // A workspace that already fills the pane: the card gives up all it can and no more.
+    const input = { paneWidth: 1400, activity: 560, column: false };
+    const { width, grow } = sideReplyLayout(input);
+    expect(grow).toBe(0);
+    expect(width).toBe(1400 - 560 - 2 * ACTIVITY_GAP - REPLY_CARD_MIN);
+    expect(cardBeside(input)).toBe(REPLY_CARD_MIN);
+  });
 });

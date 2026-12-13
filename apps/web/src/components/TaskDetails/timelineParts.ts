@@ -17,3 +17,7 @@ export { fullTime } from './history';
 /** The surface a comment sits on: a quiet step off the task's own color, in either theme. */
 export const commentSurface =
   'rounded-2xl bg-foreground/[0.04] ring-1 ring-foreground/[0.07] ring-inset';
+
+/** The workspace's activity pane (ADR 0012), and a comment written beside it: a card of its own. */
+export const activitySurface =
+  'flex min-h-0 flex-col overflow-hidden rounded-3xl bg-card shadow-[0_1px_2px_oklch(0_0_0/0.06),0_12px_32px_-16px_oklch(0_0_0/0.18)]';

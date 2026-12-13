@@ -120,6 +120,13 @@ export const SHORTCUTS = [
     defaults: ['F'],
   },
   {
+    id: 'commentBeside',
+    group: 'task',
+    label: 'Write a comment beside the comments, or below them',
+    defaults: ['Mod+Shift+F'],
+    inFields: true,
+  },
+  {
     id: 'postComment',
     group: 'task',
     label: 'Post or save a comment',

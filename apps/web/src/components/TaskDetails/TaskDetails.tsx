@@ -20,6 +20,7 @@ import {
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
+import { z } from 'zod';
 import { ShellContext } from '@/components/AppShell/shell';
 import { StatusGlyph } from '@/components/Board/glyphs';
 import { type Task as BoardTask, projectOf } from '@/components/Board/model';
@@ -73,13 +74,15 @@ import { useShownReleaseBindings } from '@/lib/releaseBindings';
 import { removeReminder, snoozeReminder } from '@/lib/reminders';
 import { useShortcut } from '@/lib/shortcuts';
 import { snoozeUntil } from '@/lib/snooze';
+import { usePersistentState } from '@/lib/storage';
 import { createTask, restoreTask, sendTask, trashTask } from '@/lib/tasks';
 import { cn } from '@/lib/utils';
-import { Fold, TaskColumnFrame, useTaskColumn, useTaskWorkspace } from './TaskColumn';
+import { Fold, TaskColumnFrame, useSideReply, useTaskColumn, useTaskWorkspace } from './TaskColumn';
 import { openTaskPanel } from './TaskControls';
 import { TaskDescription } from './TaskDescription';
 import { TaskDrawer } from './TaskDrawer';
-import { TaskRefusalNotice, TaskTimeline } from './TaskTimeline';
+import { type BesideComposer, TaskRefusalNotice, TaskTimeline } from './TaskTimeline';
+import { workspaceFits } from './taskColumn';
 
 /**
  * The signed-in user's reminder on the task (ADR 0021), under its title: its time opens it in
@@ -219,7 +222,20 @@ export function TaskDetails({
   // Web links in the description and comments, past those its GitHub links already show.
   const { links: webLinks, isLoading: webLinksLoading } = useTaskLinkPreviews(task, githubLinks);
   const githubPending = githubLoading || releasesLoading || bindingsLoading;
+  // Shared by the timeline's two copies while it moves between the card and its own pane.
+  const [composingFor, setComposingFor] = useState<string | null>(null);
+  // In a workspace a comment can be written beside the thread (THR-254): the column steps
+  // aside and the card narrows for it. Remembered on the device, as expanding the task is.
+  const [besidePreferred, setBesidePreferred] = usePersistentState(
+    'throw-comment-beside',
+    z.boolean(),
+    false,
+  );
+  const replyBeside = useSideReply(
+    besidePreferred && composingFor === task.id && workspaceFits(phone ? null : paneWidth),
+  );
   const column = useTaskColumn({
+    reply: replyBeside,
     paneWidth: phone ? null : paneWidth,
     sources: [
       { has: hasTags, loading: tagsLoading || taskTagsLoading },
@@ -231,7 +247,11 @@ export function TaskDetails({
       { has: webLinks.length > 0, loading: webLinksLoading || githubLoading },
     ],
   });
-  const workspace = useTaskWorkspace({ paneWidth: phone ? null : paneWidth, column });
+  const workspace = useTaskWorkspace({
+    paneWidth: phone ? null : paneWidth,
+    column,
+    reply: replyBeside,
+  });
   const expand = useContext(TaskPaneExpandContext);
   const reduced = useReducedMotion();
   useShortcut(
@@ -243,8 +263,16 @@ export function TaskDetails({
     },
     !phone && expand !== null,
   );
-  // Shared by the timeline's two copies while it moves between the card and its own pane.
-  const [composingFor, setComposingFor] = useState<string | null>(null);
+  const beside: BesideComposer = {
+    on: workspace.reply.on,
+    preferred: besidePreferred,
+    toggle: (on = !besidePreferred) => setBesidePreferred(on),
+    threadWidth: workspace.width,
+    width: workspace.reply.width,
+    opacity: workspace.reply.opacity,
+    visibility: workspace.reply.visibility,
+    mounted: workspace.reply.mounted,
+  };
   const tagRow = (
     <TaskTags tags={tags} primaryTagId={task.primaryTagId} secondaryTagIds={secondaryTagIds} />
   );
@@ -330,6 +358,7 @@ export function TaskDetails({
       variant={variant}
       active={active}
       composer={{ taskId: composingFor, set: setComposingFor }}
+      beside={variant === 'pane' ? beside : undefined}
     />
   );
   /** The subtasks with their slot to add one, inline below the description or in the column. */
