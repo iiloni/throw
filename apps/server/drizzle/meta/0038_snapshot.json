@@ -1,5 +1,5 @@
 {
-  "id": "334889de-bc8b-4fb2-9263-88847c9442b5",
+  "id": "687cc733-8c08-4c6e-8d6a-f9e965085089",
   "prevId": "10986860-7f2e-46f4-9b8f-460da857f7cc",
   "version": "7",
   "dialect": "postgresql",
@@ -2172,6 +2172,205 @@
         "mcp_tokens_pinned_agent_check": {
           "name": "mcp_tokens_pinned_agent_check",
           "value": "\"mcp_tokens\".\"agent_scope\" <> 'pinned' OR \"mcp_tokens\".\"agent_id\" IS NOT NULL"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.notification_muted_projects": {
+      "name": "notification_muted_projects",
+      "schema": "",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "project_id": {
+          "name": "project_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "notification_muted_projects_project_id_index": {
+          "name": "notification_muted_projects_project_id_index",
+          "columns": [
+            {
+              "expression": "project_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "notification_muted_projects_workspace_id_user_id_index": {
+          "name": "notification_muted_projects_workspace_id_user_id_index",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "notification_muted_projects_project_id_projects_id_fk": {
+          "name": "notification_muted_projects_project_id_projects_id_fk",
+          "tableFrom": "notification_muted_projects",
+          "tableTo": "projects",
+          "columnsFrom": [
+            "project_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "notification_muted_projects_membership_fk": {
+          "name": "notification_muted_projects_membership_fk",
+          "tableFrom": "notification_muted_projects",
+          "tableTo": "workspace_members",
+          "columnsFrom": [
+            "workspace_id",
+            "user_id"
+          ],
+          "columnsTo": [
+            "workspace_id",
+            "user_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "notification_muted_projects_user_id_project_id_pk": {
+          "name": "notification_muted_projects_user_id_project_id_pk",
+          "columns": [
+            "user_id",
+            "project_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.notification_settings": {
+      "name": "notification_settings",
+      "schema": "",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "mentions_and_replies": {
+          "name": "mentions_and_replies",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "comments": {
+          "name": "comments",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "status_changes": {
+          "name": "status_changes",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "new_tasks": {
+          "name": "new_tasks",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "push_mode": {
+          "name": "push_mode",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'off'"
+        },
+        "mark_comments_read_on_notification_read": {
+          "name": "mark_comments_read_on_notification_read",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "notification_settings_user_id_user_id_fk": {
+          "name": "notification_settings_user_id_user_id_fk",
+          "tableFrom": "notification_settings",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "notification_push_mode": {
+          "name": "notification_push_mode",
+          "value": "\"notification_settings\".\"push_mode\" IN ('off', 'mentions', 'all')"
         }
       },
       "isRLSEnabled": false
@@ -4624,6 +4823,217 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.task_notifications": {
+      "name": "task_notifications",
+      "schema": "",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "task_id": {
+          "name": "task_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "project_id": {
+          "name": "project_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last_event_at": {
+          "name": "last_event_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "read_at": {
+          "name": "read_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "event_count": {
+          "name": "event_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "kinds": {
+          "name": "kinds",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "has_mention": {
+          "name": "has_mention",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "latest_kind": {
+          "name": "latest_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "latest_actor": {
+          "name": "latest_actor",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "latest_summary": {
+          "name": "latest_summary",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "task_notifications_workspace_id_user_id_last_event_at_index": {
+          "name": "task_notifications_workspace_id_user_id_last_event_at_index",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "last_event_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "task_notifications_task_id_index": {
+          "name": "task_notifications_task_id_index",
+          "columns": [
+            {
+              "expression": "task_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "task_notifications_project_id_index": {
+          "name": "task_notifications_project_id_index",
+          "columns": [
+            {
+              "expression": "project_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "task_notifications_read_at_index": {
+          "name": "task_notifications_read_at_index",
+          "columns": [
+            {
+              "expression": "read_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"task_notifications\".\"read_at\" IS NOT NULL AND \"task_notifications\".\"last_event_at\" <= \"task_notifications\".\"read_at\"",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "task_notifications_task_id_tasks_id_fk": {
+          "name": "task_notifications_task_id_tasks_id_fk",
+          "tableFrom": "task_notifications",
+          "tableTo": "tasks",
+          "columnsFrom": [
+            "task_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "task_notifications_project_id_projects_id_fk": {
+          "name": "task_notifications_project_id_projects_id_fk",
+          "tableFrom": "task_notifications",
+          "tableTo": "projects",
+          "columnsFrom": [
+            "project_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "task_notifications_membership_fk": {
+          "name": "task_notifications_membership_fk",
+          "tableFrom": "task_notifications",
+          "tableTo": "workspace_members",
+          "columnsFrom": [
+            "workspace_id",
+            "user_id"
+          ],
+          "columnsTo": [
+            "workspace_id",
+            "user_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "task_notifications_user_id_task_id_pk": {
+          "name": "task_notifications_user_id_task_id_pk",
+          "columns": [
+            "user_id",
+            "task_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.task_relations": {
       "name": "task_relations",
       "schema": "",
@@ -5439,18 +5849,6 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false
-        },
-        "change_types": {
-          "name": "change_types",
-          "type": "text[]",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "task_status_ids": {
-          "name": "task_status_ids",
-          "type": "uuid[]",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
@@ -5707,25 +6105,6 @@
           "notNull": true,
           "default": "'mentions'"
         },
-        "change_types": {
-          "name": "change_types",
-          "type": "text[]",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "status_ids": {
-          "name": "status_ids",
-          "type": "uuid[]",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "ignore_integration_writes": {
-          "name": "ignore_integration_writes",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
         "last_delivery_at": {
           "name": "last_delivery_at",
           "type": "timestamp with time zone",
@@ -5889,18 +6268,6 @@
         "webhooks_agent_trigger_target": {
           "name": "webhooks_agent_trigger_target",
           "value": "\"webhooks\".\"agent_trigger\" = 'mentions' OR (\"webhooks\".\"mention_agent_id\" IS NOT NULL AND \"webhooks\".\"project_id\" IS NOT NULL)"
-        },
-        "webhooks_change_types_check": {
-          "name": "webhooks_change_types_check",
-          "value": "\"webhooks\".\"change_types\" IS NULL OR (cardinality(\"webhooks\".\"change_types\") > 0 AND \"webhooks\".\"change_types\" <@ ARRAY['created', 'moved', 'edited', 'github', 'deleted', 'comments', 'structure']::text[])"
-        },
-        "webhooks_status_ids_project": {
-          "name": "webhooks_status_ids_project",
-          "value": "\"webhooks\".\"status_ids\" IS NULL OR (\"webhooks\".\"project_id\" IS NOT NULL AND cardinality(\"webhooks\".\"status_ids\") > 0)"
-        },
-        "webhooks_filters_target": {
-          "name": "webhooks_filters_target",
-          "value": "\"webhooks\".\"mention_agent_id\" IS NULL OR \"webhooks\".\"agent_trigger\" = 'project_and_mentions' OR (\"webhooks\".\"change_types\" IS NULL AND \"webhooks\".\"status_ids\" IS NULL)"
         }
       },
       "isRLSEnabled": false

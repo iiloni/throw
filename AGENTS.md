@@ -109,6 +109,13 @@ the window's edge (`SeamFades`). A sticky rail carries its own at its inner edge
 moves with it as laid out and nothing restyles the scroller per frame (THR-244). The boards'
 sideways viewports take no touch layer (`ScrollAreaViewport`'s `sideways`).
 
+Activity notifications (ADR 0023, THR-264) sync as `notifications` behind the same-named
+protocol 1 capability. The server's `notifications/write.ts` folds external task and comment
+events into one `task_notifications` row per member and task, including an owner's own agents
+and GitHub status moves. `routes/notifications.ts` handles settings, project mutes and monotonic
+reads (optionally advancing comment reads). The hourly pruner drops only rows still read after
+30 days. Activity push and the client follow separately.
+
 Personal time reminders (ADR 0021) sync as `reminders` behind the `reminders` capability.
 The key is user and task. A workspace-membership FK removes a departing member’s reminders.
 The shared recurrence and Android alarm schedule are in `packages/shared/src/reminders.ts`.
@@ -144,7 +151,7 @@ pushes back the pending, unattempted deliveries of the quiet webhooks that follo
 and leaves held deliveries and retries alone.
 A webhook can follow one of its owner's agents' `@mentions` alone (`webhooks.mention_agent_id`,
 THR-216; Settings' Agent field behind the list's `mentionTargets`): `followsChange` sends it
-only comments that newly mention the agent (`mentionedAgentIds`, from `newlyMentionedAgents` in
+only comments that newly mention the agent (`mentionedAgentIds`, from `newlyMentioned` in
 `lib/commentWrites.ts`) or are new replies to the agent's comments (`repliedAgentId`, THR-251;
 the payload's `comment.replyToAgentId`, which narrowing keeps), in its own project if it has one
 and only where the unpaused agent reaches, never the agent's own. A merge repoints it (`mergeAgents`) and deleting the agent
@@ -694,8 +701,8 @@ Catch's, so stacks of both run side by side on one machine.
 2. Clients never talk to Electric directly. `GET /api/shapes/*` is an auth proxy that pins
    each shape to rows in the signed-in user's workspaces and an explicit column list.
 3. Rows belong to a workspace, and a user reaches them through the
-   `workspace_members` filter (ADR 0004). Personal reminders and comment read state additionally
-   belong to one user (ADR 0021, ADR 0022). The first version has one member per workspace.
+   `workspace_members` filter (ADR 0004). Personal reminders, comment reads and notifications also
+   belong to one user (ADRs 0021–0023). The first version has one member per workspace.
 4. Writes are optimistic and queued: `write()` applies them to the collection immediately and
    stores them in an outbox, which sends them to the REST API in order, retrying until the
    server has them. The API returns the Postgres `txid` so the optimistic state is dropped

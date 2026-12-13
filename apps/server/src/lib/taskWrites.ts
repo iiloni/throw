@@ -13,6 +13,7 @@ import type { z } from 'zod';
 import { db, type Transaction } from '../db/client';
 import { projects, statuses, taskActivity, tasks, taskTags } from '../db/schema';
 import { trackLinks } from '../linkPreviews';
+import { notifyTask } from '../notifications/write';
 import { enqueueWebhooks } from '../webhooks/enqueue';
 import {
   completeParent,
@@ -252,6 +253,7 @@ export function createTask(actor: WriteActor, input: z.output<typeof createTaskS
       statusTo: { id: status.id, name: status.name, category: status.category },
       values: changes,
     });
+    await notifyTask(tx, actor, body.id, { kind: 'created' });
     await trackLinks(tx, project.workspaceId, [body.description]);
     const txid = await currentTxid(tx);
     return { txid, changes, ...(validSecondary.length ? { secondaryTagsTxid: txid } : {}) };
@@ -530,6 +532,7 @@ export function updateTask(actor: WriteActor, id: string, input: UpdateTask, mov
               ]),
         ],
       });
+      if (nextStatus) await notifyTask(tx, actor, id, { kind: 'status', status: nextStatus });
     }
     if (completion) await recordParentCompletion(tx, actor, completion);
     if (plan.set.description) await trackLinks(tx, task.workspaceId, [plan.set.description]);

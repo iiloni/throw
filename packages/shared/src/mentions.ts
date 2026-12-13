@@ -59,7 +59,7 @@ export const mentionHref = (target: MentionTarget) =>
 export function parseMentionHref(href: unknown): MentionTarget | null {
   if (typeof href !== 'string' || !href.startsWith(SCHEME)) return null;
   const [kind, id, ...rest] = href.slice(SCHEME.length).split(':');
-  const parsed = mentionKindSchema.safeParse(kind);
+  const parsed = mentionKindSchema.safeParse(kind === 'user' ? 'person' : kind);
   if (!parsed.success || !id || rest.length) return null;
   try {
     const decoded = decodeURIComponent(id);

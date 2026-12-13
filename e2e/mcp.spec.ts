@@ -15,6 +15,7 @@ import {
   mcpTokensResponseSchema,
 } from '../packages/shared/src/mcpTokens';
 import { STARTER_STATUSES } from '../packages/shared/src/statuses';
+import { parseTimestamptz } from '../packages/shared/src/sync';
 import {
   APP_LOAD_TIMEOUT,
   connectMcp,
@@ -302,6 +303,46 @@ test('MCP checks membership again when a credential still exists @api', async ({
     await expect(client.listTools()).rejects.toMatchObject({ code: 401 });
     const inventory = await request.get('/api/mcp-tokens', { headers: account.headers });
     expect(mcpTokensResponseSchema.parse(await inventory.json()).tokens).toContainEqual(metadata);
+  } finally {
+    await client.close();
+  }
+});
+
+test('MCP activity syncs privately and an Electric timestamp marks it read @api', async ({
+  request,
+}) => {
+  const owner = await createAccount(request);
+  const stranger = await createAccount(request);
+  const credential = await makeToken(request, owner);
+  const project = await makeProject(request, owner, credential.metadata.workspaceId);
+  const { headers } = owner;
+  const saved = await request.patch('/api/notifications/settings', {
+    headers,
+    data: { newTasks: true },
+  });
+  expect(saved.status()).toBe(200);
+  const client = await connect(credential.token);
+  try {
+    const { task } = await call(client, 'create_task', {
+      projectId: project.id,
+      title: 'Check the release',
+    });
+    await call(client, 'add_comment', { task: task.id, body: 'Ready to review' });
+    const rows = () => shapeRows(request, 'notifications', headers);
+    await expect
+      .poll(rows)
+      .toMatchObject([
+        { user_id: owner.user.id, task_id: task.id, event_count: '2', latest_kind: 'comment' },
+      ]);
+    expect(await shapeRows(request, 'notifications', stranger.headers)).toEqual([]);
+    const [row] = await rows();
+    const readAt = parseTimestamptz(String(row!.last_event_at));
+    const marked = await request.post('/api/notifications/read', {
+      headers,
+      data: [{ taskId: task.id, readAt }],
+    });
+    expect(marked.status()).toBe(200);
+    await expect.poll(async () => (await rows())[0]?.read_at).toBe(row!.last_event_at);
   } finally {
     await client.close();
   }

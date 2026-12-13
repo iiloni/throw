@@ -13,6 +13,7 @@ export * from './mcp';
 export * from './mcpOauth';
 export * from './mcpTokens';
 export * from './mentions';
+export * from './notifications';
 export * from './position';
 export * from './priorities';
 export * from './projectIcons';

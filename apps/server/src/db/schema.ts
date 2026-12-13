@@ -9,6 +9,10 @@ import type {
   GithubAuthMode,
   GithubDeliveryStatus,
   LinkPreviewStatus,
+  NotificationActor,
+  NotificationKind,
+  NotificationSettings,
+  NotificationSummary,
   Priority,
   PriorityNames,
   ProjectIconContentType,
@@ -1252,6 +1256,83 @@ export const taskCommentReads = pgTable(
       foreignColumns: [workspaceMembers.workspaceId, workspaceMembers.userId],
     }).onDelete('cascade'),
     index().on(table.taskId),
+    index().on(table.workspaceId, table.userId),
+  ],
+);
+
+export const taskNotifications = pgTable(
+  'task_notifications',
+  {
+    userId: text().notNull(),
+    taskId: uuid()
+      .notNull()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
+    workspaceId: uuid().notNull(),
+    projectId: uuid()
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    lastEventAt: timestamp({ withTimezone: true }).notNull(),
+    readAt: timestamp({ withTimezone: true }),
+    eventCount: integer().notNull().default(1),
+    kinds: jsonb().$type<NotificationKind[]>().notNull(),
+    hasMention: boolean().notNull().default(false),
+    latestKind: text().$type<NotificationKind>().notNull(),
+    latestActor: jsonb().$type<NotificationActor>().notNull(),
+    latestSummary: jsonb().$type<NotificationSummary>().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.taskId] }),
+    foreignKey({
+      name: 'task_notifications_membership_fk',
+      columns: [table.workspaceId, table.userId],
+      foreignColumns: [workspaceMembers.workspaceId, workspaceMembers.userId],
+    }).onDelete('cascade'),
+    index().on(table.workspaceId, table.userId, table.lastEventAt.desc()),
+    index().on(table.taskId),
+    index().on(table.projectId),
+    index()
+      .on(table.readAt)
+      .where(sql`${table.readAt} IS NOT NULL AND ${table.lastEventAt} <= ${table.readAt}`),
+  ],
+);
+
+export const notificationSettings = pgTable(
+  'notification_settings',
+  {
+    userId: text()
+      .primaryKey()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    mentionsAndReplies: boolean().notNull().default(true),
+    comments: boolean().notNull().default(true),
+    statusChanges: boolean().notNull().default(true),
+    newTasks: boolean().notNull().default(false),
+    pushMode: text().$type<NotificationSettings['pushMode']>().notNull().default('off'),
+    markCommentsReadOnNotificationRead: boolean().notNull().default(false),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    check('notification_push_mode', sql`${table.pushMode} IN ('off', 'mentions', 'all')`),
+  ],
+);
+
+export const notificationMutedProjects = pgTable(
+  'notification_muted_projects',
+  {
+    userId: text().notNull(),
+    projectId: uuid()
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    workspaceId: uuid().notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.projectId] }),
+    foreignKey({
+      name: 'notification_muted_projects_membership_fk',
+      columns: [table.workspaceId, table.userId],
+      foreignColumns: [workspaceMembers.workspaceId, workspaceMembers.userId],
+    }).onDelete('cascade'),
+    index().on(table.projectId),
     index().on(table.workspaceId, table.userId),
   ],
 );
