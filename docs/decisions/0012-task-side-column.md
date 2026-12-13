@@ -109,7 +109,7 @@ narrows instead, to the thread's narrowest. It is laid out as the workspace is, 
 value (`useSideReply`) springing on `springs.pane` by painted frames, which the column's space, the
 activity pane's width and the workspace's cap all read: the pane fades in over the room being
 made (0 → 0.3 → 1), and reduced motion switches at once. The thread's prompt leaves a note that
-goes to the comment beside it. Each place mounts its own editor from the draft
+collapses the pane and brings the comment back below the thread. Each place mounts its own editor from the draft
 (`lib/commentDrafts.ts`), so the text and the comment replied to carry over, the caret lands at
 the end of the text, and an editor fading out (a comment just sent) is never written to. The
 choice is a device preference, as expanding is: the next comment opens beside the thread while

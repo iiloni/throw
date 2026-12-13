@@ -652,7 +652,7 @@ export function TaskTimeline({
           hasDraft={hasDraft}
           onCompose={() => setComposingFor(task.id)}
           beside={besideOn}
-          onShowBeside={() => moveCaretTo(() => besidePane.current)}
+          onWriteHere={() => toggleBeside(false)}
           composer={commentComposer(false)}
         />
       </div>

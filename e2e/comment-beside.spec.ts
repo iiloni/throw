@@ -203,6 +203,14 @@ test.describe('writing a comment beside the thread', () => {
       .poll(async () => Math.abs((await box(activity(page))).width - restingActivity))
       .toBeLessThan(1.5);
 
+    // The thread's note collapses the pane too, bringing the comment back below.
+    await toggle(page, 'Write beside the comments').click();
+    await expect(editorIn(besidePane(page))).toBeFocused();
+    await thread(page).locator('[data-comment-beside-note]').click();
+    await expect(below).toBeFocused();
+    await expect(below).toContainText('First thoughts and more');
+    await expect(besidePane(page)).toHaveCount(0);
+
     // Back beside; a narrower window ends the workspace and the comment returns to the card.
     await toggle(page, 'Write beside the comments').click();
     await expect(editorIn(besidePane(page))).toBeFocused();

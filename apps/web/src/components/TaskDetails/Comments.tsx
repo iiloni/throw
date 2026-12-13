@@ -6,7 +6,7 @@ import {
 } from '@throw/shared';
 import {
   CloudUpload,
-  PanelRightOpen,
+  PanelRightClose,
   Pencil,
   PenLine,
   Reply,
@@ -710,7 +710,7 @@ export function CommentList({
 /**
  * The prompt to write a comment, which opens into the composer in its place; posting or
  * cancelling folds it back. A comment written beside the thread (THR-254) leaves a note here
- * that goes to it.
+ * that brings it back below the thread.
  */
 export function CommentPrompt({
   composing,
@@ -718,7 +718,7 @@ export function CommentPrompt({
   onCompose,
   composer,
   beside = false,
-  onShowBeside,
+  onWriteHere,
 }: {
   composing: boolean;
   hasDraft: boolean;
@@ -727,7 +727,8 @@ export function CommentPrompt({
   composer: ReactNode;
   /** The comment is being written in the pane beside the thread rather than here. */
   beside?: boolean;
-  onShowBeside?: () => void;
+  /** Collapses the pane beside the thread and writes the comment here again. */
+  onWriteHere?: () => void;
 }) {
   const away = composing && beside;
   return (
@@ -744,16 +745,23 @@ export function CommentPrompt({
         <button
           type="button"
           data-comment-beside-note=""
+          aria-keyshortcuts={ariaShortcut('commentBeside')}
           className="flex min-h-12 w-full items-center gap-2.5 rounded-2xl px-3.5 text-left text-muted-foreground text-sm outline-none transition-colors hover:bg-foreground/[0.035] hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/60 focus-visible:ring-inset sm:px-4"
-          onClick={onShowBeside}
+          onClick={onWriteHere}
         >
           <span
             aria-hidden
             className="flex size-6 shrink-0 items-center justify-center rounded-full bg-brand/15 text-brand-link [&_svg]:size-3.5"
           >
-            <PanelRightOpen />
+            <PanelRightClose />
           </span>
           Writing beside the comments
+          <span className="sr-only">. Write it here instead</span>
+          <ShortcutKeys
+            id="commentBeside"
+            spoken={false}
+            className="ml-auto hidden pointer-fine:inline-flex"
+          />
         </button>
       ) : composing ? (
         <div className="px-3.5 pt-3 pb-2 sm:px-4">{composer}</div>

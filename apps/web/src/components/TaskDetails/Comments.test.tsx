@@ -254,17 +254,19 @@ describe('writing beside the thread (THR-254)', () => {
     expect(onShowReply).toHaveBeenCalled();
   });
 
-  it('leaves a note in the prompt that goes to the comment beside', () => {
-    const onShowBeside = vi.fn();
+  it('leaves a note in the prompt that brings the comment beside back here', () => {
+    const onWriteHere = vi.fn();
     const props = { hasDraft: true, onCompose: vi.fn(), composer: <p>Composer</p> };
     const { rerender } = render(
-      <CommentPrompt {...props} composing beside onShowBeside={onShowBeside} />,
+      <CommentPrompt {...props} composing beside onWriteHere={onWriteHere} />,
     );
     expect(screen.queryByText('Composer')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Writing beside the comments' }));
-    expect(onShowBeside).toHaveBeenCalled();
+    fireEvent.click(
+      screen.getByRole('button', { name: /^Writing beside the comments.*Write it here instead$/ }),
+    );
+    expect(onWriteHere).toHaveBeenCalled();
     // Brought back below the thread, the composer takes its place again.
-    rerender(<CommentPrompt {...props} composing onShowBeside={onShowBeside} />);
+    rerender(<CommentPrompt {...props} composing onWriteHere={onWriteHere} />);
     expect(screen.getByText('Composer')).toBeInTheDocument();
     // Not writing at all, the prompt is the prompt, whichever way the device writes.
     rerender(<CommentPrompt {...props} composing={false} beside />);
