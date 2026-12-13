@@ -84,15 +84,28 @@ async function changeTask(
   expect(response.status(), await response.text()).toBe(200);
 }
 
-/** The rail's button on a desktop; the switcher's switch on a phone, opened from the title. */
+/** The rail's toggle on a desktop; the switcher's on a phone, opened from the title. */
 async function quietModeControl(page: Page, isMobile: boolean) {
   if (!isMobile) return page.getByRole('button', { name: 'Quiet mode', exact: true });
   const dialog = page.getByRole('dialog', { name: 'Projects' });
   if (!(await dialog.isVisible()))
     await page.getByRole('button', { name: 'Switch project or workspace' }).click();
-  return dialog.getByRole('switch', { name: 'Quiet mode' });
+  return dialog.getByRole('button', { name: 'Quiet mode', exact: true });
 }
-const isOn = (isMobile: boolean) => (isMobile ? 'aria-checked' : 'aria-pressed');
+
+/**
+ * What ending quiet mode sends, as the rail's hover card and the switcher's Queued webhooks view
+ * tell it: the batch's net changes, not the blank task it holds back.
+ */
+async function expectQueuedBatch(preview: Locator) {
+  await expect(preview).toContainText('2 deliveries send when you turn it off.');
+  const tiles = preview.getByRole('region', { name: 'Agent' }).getByRole('listitem');
+  // Keyed, and told as their History tabs tell it; the blank task is not among them.
+  await expect(tiles).toHaveCount(2);
+  await expect(tiles.filter({ hasText: 'Pack' })).toContainText('Created');
+  await expect(tiles.filter({ hasText: 'Pack' })).toContainText('Title');
+  await expect(tiles.filter({ hasNotText: 'Pack' })).toHaveText(/^\S+-\d+\s*Created/);
+}
 
 /** Presses the toggle and waits for the server to take it: the control flips before it does. */
 async function toggleQuietMode(page: Page, control: Locator) {
@@ -149,7 +162,7 @@ test('quiet mode holds webhooks, folds the batch and sends its net effect when t
         .getByRole('button', { name: 'Switch project or workspace' })
         .click({ timeout: APP_LOAD_TIMEOUT });
       await expect(page.getByRole('dialog', { name: 'Projects' })).toBeVisible();
-      await expect(page.getByRole('switch', { name: 'Quiet mode' })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Quiet mode', exact: true })).toHaveCount(0);
       await page.keyboard.press('Escape');
     } else {
       await expect(page.locator('[data-rail]')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
@@ -167,9 +180,9 @@ test('quiet mode holds webhooks, folds the batch and sends its net effect when t
 
     const control = await quietModeControl(page, isMobile);
     await expect(control).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
-    await expect(control).toHaveAttribute(isOn(isMobile), 'false');
+    await expect(control).toHaveAttribute('aria-pressed', 'false');
     await toggleQuietMode(page, control);
-    await expect(control).toHaveAttribute(isOn(isMobile), 'true');
+    await expect(control).toHaveAttribute('aria-pressed', 'true');
     const state = await request.get(`/api/webhooks/quiet-mode?workspaceId=${workspaceId}`, {
       headers: account.headers,
     });
@@ -195,23 +208,30 @@ test('quiet mode holds webhooks, folds the batch and sends its net effect when t
       await expect(page.locator('[data-quiet-mode-mark]')).toBeVisible();
     }
     const again = await quietModeControl(page, isMobile);
-    if (!isMobile) {
-      // Resting on the toggle previews what ending it sends: the batch's net changes, not the
-      // blank task it holds back (THR-253).
-      // As a hint, the card waits for the pointer to come back after the press that turned it on.
+    if (isMobile) {
+      // The button beside the toggle opens what waits in the switcher (THR-271), and Back
+      // returns to the projects.
+      const switcher = page.getByRole('dialog', { name: 'Projects' });
+      await switcher.getByRole('button', { name: 'Queued webhooks' }).click();
+      const queued = page.getByRole('dialog', { name: 'Queued webhooks' });
+      await expect(queued).toContainText('Quiet mode on');
+      await expectQueuedBatch(queued);
+      await queued.getByRole('button', { name: 'Projects', exact: true }).click();
+      await expect(switcher).toBeVisible();
+      // Escape steps back too, before it closes the switcher.
+      await switcher.getByRole('button', { name: 'Queued webhooks' }).click();
+      await expect(queued).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(switcher).toBeVisible();
+    } else {
+      // Resting on the toggle previews what ending it sends (THR-253). As a hint, the card waits
+      // for the pointer to come back after the press that turned it on.
       await page.mouse.move(700, 300);
       await again.hover();
-      const preview = page.getByRole('tooltip').filter({ hasText: 'Quiet mode on' });
-      await expect(preview).toContainText('2 deliveries send when you turn it off.');
-      const tiles = preview.getByRole('region', { name: 'Agent' }).getByRole('listitem');
-      // Keyed, and told as their History tabs tell it; the blank task is not among them.
-      await expect(tiles).toHaveCount(2);
-      await expect(tiles.filter({ hasText: 'Pack' })).toContainText('Created');
-      await expect(tiles.filter({ hasText: 'Pack' })).toContainText('Title');
-      await expect(tiles.filter({ hasNotText: 'Pack' })).toHaveText(/^\S+-\d+\s*Created/);
+      await expectQueuedBatch(page.getByRole('tooltip').filter({ hasText: 'Quiet mode on' }));
     }
     await toggleQuietMode(page, again);
-    await expect(again).toHaveAttribute(isOn(isMobile), 'false');
+    await expect(again).toHaveAttribute('aria-pressed', 'false');
 
     const sent = await receiver.next(({ payload }) => payload.taskId === named);
     expect(sent.payload.event).toBe('task.created');

@@ -35,12 +35,8 @@ vi.mock('@/lib/api', async (actual) => ({
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { updateSyncStatus } from '@/lib/syncStatus';
 import { type QuietModeQueue, resetWebhookQuietMode } from '@/lib/webhookQuietMode';
-import {
-  MAX_LISTED_SUBJECTS,
-  QuietModeCard,
-  QuietModeHoverCard,
-  queuedSummary,
-} from './QuietModeHoverCard';
+import { QuietModeCard, QuietModeHoverCard } from './QuietModeHoverCard';
+import { listedSubjects, MAX_LISTED_SUBJECTS, queuedSummary } from './QuietModeQueue';
 
 const workspaceId = '019a0000-0000-7000-8000-00000000000a';
 const taskId = '019a0000-0000-7000-8000-0000000000a1';
@@ -154,6 +150,20 @@ describe('queuedSummary', () => {
     expect(queuedSummary(withRetries(1, 1))).toBe(
       'Nothing sends at once when you turn it off. 1 retry keeps its schedule.',
     );
+  });
+});
+
+describe('listedSubjects', () => {
+  it('lists every tile the server sent when nothing caps them', () => {
+    const webhooks = Array.from({ length: 4 }, (_, index) => ({
+      ...queued.webhooks[0]!,
+      id: `019a0000-0000-7000-8000-00000000010${index}`,
+    }));
+    const all = listedSubjects({ ...queued, webhooks }, Number.POSITIVE_INFINITY);
+    expect(all.moreWebhooks).toBe(0);
+    expect(all.listed.flatMap(({ shown }) => shown)).toHaveLength(12);
+    // Only what the server itself left out is counted.
+    expect(all.listed.map(({ more }) => more)).toEqual([2, 2, 2, 2]);
   });
 });
 

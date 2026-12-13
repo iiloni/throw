@@ -199,13 +199,16 @@ delivery stores its `change_types`, `task_status_ids`, `sources` and `addressed_
 Quiet mode pauses a user's webhooks in a workspace until it is turned off (`webhook_quiet_modes`,
 `webhooks/quietMode.ts`, `/api/webhooks/quiet-mode`): changes fold as in a window, the worker
 claims none of their deliveries, and turning it off sends what has a net change at once and
-leaves `held` ones held. The rail's Quiet mode button and the phone switcher's switch show it
-while a webhook is on or it is on (`lib/webhookQuietMode.ts`; offline only while on, unchangeable);
-the phone title carries a mark. While it is on, the desktop rail's toggle previews what ending it
+leaves `held` ones held. The rail's Quiet mode button and the phone switcher's Quiet mode toggle
+(`QuietModeRow`) show it while a webhook is on or it is on (`lib/webhookQuietMode.ts`; offline
+only while on, unchangeable); the phone title carries a mark. While it is on, the desktop rail's toggle previews what ending it
 sends in place of its hint (`AppShell/QuietModeHoverCard.tsx`, THR-253): `useQuietModeQueue` reads
 `GET /api/webhooks/quiet-mode/queued` (`webhooks/queued.ts`) each time it opens online, pending
 deliveries only, grouped by webhook and task or project setup, each task told by its key and
-its folds' net changes as History lines (`changeLine`, `HistoryLineText`).
+its folds' net changes as History lines (`changeLine`, `HistoryLineText`). On a phone (THR-271)
+the button at the end of the switcher's toggle, while it is on, opens the same summary as the
+switcher's `queued` view, listing all the server sent; both draw it from
+`AppShell/QuietModeQueue.tsx`.
 GitHub repositories connect to a workspace, one connection per repository (ADR 0017, THR-233:
 `github_connections`), and any number of its projects follow each one
 (`project_github_connections`); a project's status rules are its own

@@ -24,6 +24,12 @@ import { AccountList } from '@/components/AccountSwitcher/AccountList';
 import { AccountSwipeButton } from '@/components/AccountSwitcher/AccountSwipeButton';
 import { useDeviceAccounts } from '@/components/AccountSwitcher/deviceAccounts';
 import { AnimatedHeight } from '@/components/AnimatedHeight/AnimatedHeight';
+import {
+  QuietModeHeading,
+  QuietModeQueueBody,
+  type QuietModeQueueView,
+  type QuietModeState,
+} from '@/components/AppShell/QuietModeQueue';
 import { useShell } from '@/components/AppShell/shell';
 import { BoardSettingsControls } from '@/components/Board/BoardSettingsPanel';
 import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurface';
@@ -33,9 +39,9 @@ import { haptics } from '@/lib/haptics';
 import { springs } from '@/lib/motion';
 import { UPDATE_READY_DESCRIPTION, useUpdateReady } from '@/lib/updateReady';
 import { cn } from '@/lib/utils';
-import { quietModeHint, useWebhookQuietMode } from '@/lib/webhookQuietMode';
+import { quietModeHint, useQuietModeQueue, useWebhookQuietMode } from '@/lib/webhookQuietMode';
 
-type View = 'projects' | 'workspaces' | 'accounts' | 'board';
+type View = 'projects' | 'workspaces' | 'accounts' | 'board' | 'queued';
 
 /** Tiles past this many arrive together, so a long list is never kept waiting. */
 const STAGGERED = 8;
@@ -94,11 +100,19 @@ export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () 
   const { workspace, project } = shell;
   const { accounts, current: account } = useDeviceAccounts();
   const quietMode = useWebhookQuietMode(workspace?.id);
+  const quiet = !!workspace && !!quietMode?.quiet;
+  // Read as the switcher opens while quiet mode is on, so the way to what waits can count it.
+  const queue = useQuietModeQueue(workspace?.id, open && quiet);
+  // What waits is told only while quiet mode holds it: ending it here, or elsewhere, sent it.
+  useEffect(() => {
+    if (view === 'queued' && !quiet) setView('projects');
+  }, [view, quiet]);
   const titles: Record<View, string> = {
     projects: 'Projects',
     workspaces: 'Workspaces',
     accounts: 'Accounts',
     board: 'Board settings',
+    queued: 'Queued webhooks',
   };
 
   return (
@@ -152,7 +166,14 @@ export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () 
                       )}
                     </div>
                   )}
-                  {workspace && quietMode && <QuietModeRow {...quietMode} />}
+                  {workspace && quietMode && (
+                    <QuietModeRow
+                      {...quietMode}
+                      // An older server cannot tell what waits, so there is no view to open.
+                      waiting={queue.unsupported ? null : (queue.queued?.deliveries ?? 0)}
+                      onShowQueued={() => setView('queued')}
+                    />
+                  )}
                   {workspace && (
                     <nav
                       aria-label="Projects in this workspace"
@@ -238,6 +259,11 @@ export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () 
                   <section aria-label="Board settings" className="flex flex-col">
                     <BoardSettingsControls includeTheme={false} crossBoard={shell.crossBoard} />
                   </section>
+                </>
+              ) : view === 'queued' && quietMode ? (
+                <>
+                  <BackToProjects onSelect={() => setView('projects')} />
+                  <QueuedView workspaceId={workspace?.id} mode={quietMode} />
                 </>
               ) : view === 'accounts' ? (
                 <>
@@ -472,67 +498,114 @@ function FooterAction({
 
 /**
  * Quiet mode for the workspace's webhooks (ADR 0015), shown while there is a webhook to pause
- * or quiet mode to end. The whole row is the switch, as large as the rows around it; its icon
- * turns amber while webhooks wait. Offline it stays as a reminder but cannot be changed.
+ * or quiet mode to end. The row's main button is the toggle, pressed and amber while webhooks
+ * wait, as the rail's is; while it is on, the button at its end opens what waits (THR-271), as
+ * the rail's hover card shows it. Offline the toggle stays as a reminder but cannot be changed,
+ * and what waits shows as last seen.
  */
 function QuietModeRow({
   quiet,
   usable,
   toggle,
+  waiting,
+  onShowQueued,
 }: {
   quiet: boolean;
   usable: boolean;
   toggle: () => void;
+  /** Deliveries waiting, as last read, or null when the server cannot tell. */
+  waiting: number | null;
+  onShowQueued: () => void;
 }) {
   const Icon = quiet ? WebhookOff : Webhook;
   const reduced = useReducedMotion() ?? false;
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={quiet}
-      aria-label="Quiet mode"
-      aria-description={quietModeHint(quiet, usable)}
-      disabled={!usable}
-      data-quiet-mode={quiet ? 'on' : 'off'}
-      onClick={() => {
-        haptics.toggle();
-        toggle();
-      }}
-      className="-mx-1 flex min-h-12 items-center gap-3 rounded-2xl px-1 text-left outline-none transition-colors active:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring"
-    >
-      <span
+    <div className="flex gap-1.5">
+      <button
+        type="button"
+        aria-pressed={quiet}
+        aria-label="Quiet mode"
+        aria-description={quietModeHint(quiet, usable)}
+        disabled={!usable}
+        data-quiet-mode={quiet ? 'on' : 'off'}
         data-color={quiet ? 'amber' : undefined}
+        onClick={() => {
+          haptics.toggle();
+          toggle();
+        }}
         className={cn(
-          'flex size-9 shrink-0 items-center justify-center rounded-xl transition-colors',
+          'flex min-h-12 min-w-0 flex-1 items-center gap-3 rounded-2xl px-1.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
           quiet
-            ? 'bg-tint text-tint-accent shadow-[inset_0_1px_0_var(--glass-highlight)]'
-            : 'bg-foreground/[0.07]',
+            ? 'bg-tint shadow-[inset_0_1px_0_var(--glass-highlight)] active:bg-tint/80'
+            : 'active:bg-foreground/[0.06]',
         )}
       >
-        <Icon aria-hidden className="size-[1.125rem]" />
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="block text-muted-foreground text-xs">Quiet mode</span>
-        <span className="block truncate font-semibold text-sm">
-          {quiet ? 'Webhooks paused' : 'Webhooks sending'}
+        <span
+          className={cn(
+            'flex size-9 shrink-0 items-center justify-center rounded-xl transition-colors',
+            quiet
+              ? 'bg-background/55 text-tint-accent shadow-[inset_0_1px_0_var(--glass-highlight)]'
+              : 'bg-foreground/[0.07]',
+          )}
+        >
+          <Icon aria-hidden className="size-[1.125rem]" />
         </span>
-      </span>
-      <span
-        aria-hidden
-        className={cn(
-          'flex h-7 w-12 shrink-0 items-center rounded-full p-0.5 transition-colors',
-          quiet ? 'justify-end bg-brand' : 'justify-start bg-foreground/15',
-          !usable && 'opacity-50',
+        <span className="min-w-0 flex-1">
+          <span className="block text-muted-foreground text-xs">Quiet mode</span>
+          <span className="block truncate font-semibold text-sm">
+            {quiet ? 'Webhooks paused' : 'Webhooks sending'}
+          </span>
+        </span>
+        {quiet && (
+          <span aria-hidden className="mr-2 shrink-0 font-medium text-tint-accent text-xs">
+            On
+          </span>
         )}
-      >
-        <motion.span
-          layout
-          transition={reduced ? { duration: 0 } : springs.snappy}
-          className="size-6 rounded-full bg-card shadow-sm"
-        />
-      </span>
-    </button>
+      </button>
+      <AnimatePresence initial={false}>
+        {quiet && waiting !== null && (
+          <motion.button
+            key="queued"
+            type="button"
+            aria-label="Queued webhooks"
+            aria-description={waiting ? `${waiting} waiting` : undefined}
+            onClick={onShowQueued}
+            initial={{ opacity: 0, scale: reduced ? 1 : 0.9 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: reduced ? 1 : 0.9 }}
+            transition={reduced ? { duration: 0 } : springs.snappy}
+            className="flex min-h-12 min-w-12 shrink-0 items-center justify-center gap-1 rounded-2xl bg-foreground/[0.06] px-2.5 text-muted-foreground text-xs tabular-nums outline-none transition-colors active:bg-foreground/[0.1] focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {waiting > 0 && <span className="font-medium text-foreground">{waiting}</span>}
+            <ChevronRight aria-hidden className="size-4" />
+          </motion.button>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+/**
+ * What quiet mode holds, as the rail's hover card tells it, read again each time it opens. The
+ * drawer's page scrolls, so every webhook and task the server sent is listed.
+ */
+function QueuedView({
+  workspaceId,
+  mode,
+}: {
+  workspaceId: string | undefined;
+  mode: QuietModeState;
+}) {
+  const queue: QuietModeQueueView = useQuietModeQueue(workspaceId, true);
+  return (
+    <section
+      aria-label="Queued webhooks"
+      data-quiet-mode-queue=""
+      className="flex flex-col gap-2.5 text-sm"
+    >
+      <QuietModeHeading mode={mode} />
+      <QuietModeQueueBody mode={mode} queue={queue} limit={Number.POSITIVE_INFINITY} />
+    </section>
   );
 }
 
