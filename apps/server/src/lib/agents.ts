@@ -197,8 +197,10 @@ const mentionAddress = (agentId: string) => `throw-mention:agent:${agentId}`;
  * Folds agent `fromId` into `intoId`, both the owner's in one workspace, in the caller's
  * transaction: its tokens join the target, what it wrote is attributed to the target,
  * mentions of it in comments (and in the change feed's copies of them) name the target, and
- * webhooks that followed its mentions follow the target's (THR-216). Then it is deleted. Returns false when either is not the owner's or they are in different
- * workspaces.
+ * webhooks linked to it are linked to the target (THR-216), keeping their trigger and following
+ * the target's pause and projects from then on (THR-252; the caller drops what they have
+ * waiting that the target cannot reach, with `dropUnreached`). Then it is deleted. Returns
+ * false when either is not the owner's or they are in different workspaces.
  */
 export async function mergeAgents(
   tx: Transaction,

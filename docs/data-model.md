@@ -504,8 +504,9 @@ A mention names a workspace participant in a comment by who they are, not by spe
   current `name`) and `mentionsYou` for the agent behind the calling token; `list_changes`
   and comment webhooks list them for a created or edited comment (ADR 0014, ADR 0015).
   There are no notifications or inboxes yet; a mention is something an agent filtering the
-  feed or a webhook can act on. A webhook can follow one agent's mentions alone
-  (`webhooks.mention_agent_id`, THR-216), and `list_changes({ mentionedOnly: true })` reads
+  feed or a webhook can act on. A webhook can link to one agent (`webhooks.mention_agent_id`,
+  THR-216) and follow its mentions alone or, with `webhooks.agent_trigger`
+  `project_and_mentions` (THR-252), every change in its project as well, and `list_changes({ mentionedOnly: true })` reads
   only the comments that mention the calling agent. Both count a new reply to the agent's
   comment as a mention (THR-251), which `get_task` and `list_changes` mark with
   `repliesToYou`.
@@ -537,10 +538,16 @@ or OAuth, acts as one (`mcp_tokens.agent_id`), or, shared (THR-237), as one of s
 - **Managed** in Settings → Agents (`/w/:workspaceId/agents`, `/api/agents`): edit, pause,
   move one connection to another agent (what it wrote stays with the agent it was), merge
   (one transaction that moves its tokens, repoints `viaAgentId` and rewrites
-  `throw-mention:agent:<id>` in comments and their history, points webhooks that follow its
-  mentions at the target, then deletes it) and delete one with nothing connected, which
-  deletes the webhooks that follow its mentions. Each connection shows when it was last used (`mcp_tokens.last_used_at`,
+  `throw-mention:agent:<id>` in comments and their history, links its webhooks to the target,
+  which then follow the target's pause and projects, then deletes it) and delete one with
+  nothing connected, which deletes the webhooks linked to it. Each card lists and edits its
+  linked webhooks and adds one already linked (THR-252). Each connection shows when it was last used (`mcp_tokens.last_used_at`,
   written at most once a minute).
+- **Linked webhooks** (THR-252, ADR 0015) follow only what the agent may read: nothing while
+  it is paused, nothing in a project outside its scope, and never its own writes. A webhook's
+  project must be one the agent reaches when they are linked; narrowing the agent's projects
+  later, or merging it into an agent that reaches fewer, drops what its webhooks have waiting
+  from the projects it left, and Settings flags the mismatch.
 - **Access** (THR-215) is the agent's, not its tokens': every token of an agent shares its
   tier and projects, read with the credential on each request, so a change applies from the
   next one. A moved connection or a merged agent's tokens take the target's. Tiers widen:

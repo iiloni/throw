@@ -55,6 +55,7 @@ const agent: Webhook = {
   enabled: true,
   quietWindowSeconds: 0,
   mentionAgentId: null,
+  agentTrigger: 'mentions',
   createdAt: '2026-11-22T10:00:00.000Z',
   lastDeliveryAt: null,
   lastDeliveryStatus: null,
@@ -72,6 +73,7 @@ function renderReady(inventory: Partial<WebhooksResponse>) {
             webhooks: [],
             quietWindow: true,
             mentionTargets: true,
+            agentTriggers: true,
             workspaces: [{ id: agent.workspaceId, name: 'Personal', projects: [], agents: [] }],
             ...inventory,
           },
@@ -104,6 +106,7 @@ test('lists each webhook with its scope and last delivery, never its secret', ()
     enabled: true,
     quietWindowSeconds: 0,
     mentionAgentId: null,
+    agentTrigger: 'mentions' as const,
     createdAt: '2026-11-22T10:00:00.000Z',
     lastResponseStatus: 500,
     lastDeliveryStatus: 'error' as const,
@@ -128,6 +131,7 @@ test('lists each webhook with its scope and last delivery, never its secret', ()
             ],
             quietWindow: true,
             mentionTargets: true,
+            agentTriggers: true,
             workspaces: [
               {
                 id: workspaceId,
@@ -239,6 +243,7 @@ test('saves only a changed quiet window, and offers one set elsewhere', async ()
 });
 
 const reviewerId = '019a0000-0000-7000-8000-0000000000a1';
+const orchestratorId = '019a0000-0000-7000-8000-0000000000a2';
 const withAgents = {
   workspaces: [
     {
@@ -246,8 +251,8 @@ const withAgents = {
       name: 'Personal',
       projects: [],
       agents: [
-        { id: reviewerId, name: 'Reviewer' },
-        { id: '019a0000-0000-7000-8000-0000000000a2', name: 'Orchestrator' },
+        { id: reviewerId, name: 'Reviewer', paused: false, projectIds: null },
+        { id: orchestratorId, name: 'Orchestrator', paused: false, projectIds: null },
       ],
     },
   ],
@@ -258,17 +263,23 @@ test("creates a webhook that wakes on one of the user's agents' mentions", async
   api.createWebhook.mockResolvedValue({ secret: 'throw_whsec_x', webhook: created });
   renderReady(withAgents);
   fireEvent.click(screen.getByRole('button', { name: 'Create webhook' }));
-  const sends = screen.getByLabelText('Sends');
-  expect(sends).toHaveValue('');
-  expect([...sends.querySelectorAll('option')].map((option) => option.textContent)).toEqual([
-    'Every change',
-    'When @Reviewer is mentioned or replied to',
-    'When @Orchestrator is mentioned or replied to',
-  ]);
-  fireEvent.change(sends, { target: { value: reviewerId } });
+  const linked = screen.getByLabelText('Agent');
+  expect(linked).toHaveValue('');
   expect(
-    screen.getByText(/newly mentions @Reviewer or replies to one of its comments/),
+    screen.getByText('Sends every task, comment and project change in every project.'),
   ).toBeInTheDocument();
+  expect([...linked.querySelectorAll('option')].map((option) => option.textContent)).toEqual([
+    'None',
+    '@Reviewer',
+    '@Orchestrator',
+  ]);
+  fireEvent.change(linked, { target: { value: reviewerId } });
+  expect(screen.getByText(/Wakes @Reviewer, within its access/)).toBeInTheDocument();
+  // Without a project it can only send the agent's mentions, and says how to get more.
+  expect(screen.getByRole('group', { name: 'Sends' })).toHaveTextContent(
+    'Mentions and replies anywhere it can reach',
+  );
+  expect(screen.getByText(/Choose a project to also send every change in it/)).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Agent' } });
   fireEvent.change(screen.getByLabelText('Receiver URL'), {
     target: { value: 'https://hooks.example.com/throw' },
@@ -288,9 +299,10 @@ test('names the agent a webhook wakes on its row, and can follow every change ag
     ),
   ).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Edit Agent' }));
-  const sends = screen.getByLabelText('Sends');
-  expect(sends).toHaveValue(reviewerId);
-  fireEvent.change(sends, { target: { value: '' } });
+  const linked = screen.getByLabelText('Agent');
+  expect(linked).toHaveValue(reviewerId);
+  fireEvent.change(linked, { target: { value: '' } });
+  expect(screen.queryByRole('group', { name: 'Sends' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(api.updateWebhook).toHaveBeenCalled());
   expect(api.updateWebhook).toHaveBeenCalledWith(hookId, { mentionAgentId: null });
@@ -300,12 +312,12 @@ test('offers no mention target without agents or on an older server', async () =
   api.createWebhook.mockResolvedValue({ secret: 'throw_whsec_x', webhook: agent });
   const { unmount } = renderReady({});
   fireEvent.click(screen.getByRole('button', { name: 'Create webhook' }));
-  expect(screen.queryByLabelText('Sends')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('Agent')).not.toBeInTheDocument();
   unmount();
 
   renderReady({ ...withAgents, mentionTargets: false });
   fireEvent.click(screen.getByRole('button', { name: 'Create webhook' }));
-  expect(screen.queryByLabelText('Sends')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('Agent')).not.toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Agent' } });
   fireEvent.change(screen.getByLabelText('Receiver URL'), {
     target: { value: 'https://hooks.example.com/throw' },
@@ -319,4 +331,132 @@ test('reads the list again on arriving, for agents made on other Settings pages'
   handlers.refresh.mockClear();
   renderReady({});
   expect(handlers.refresh).toHaveBeenCalledTimes(1);
+});
+
+const docsId = '019a0000-0000-7000-8000-00000000000d';
+/** An orchestrator that reaches only Docs, a reviewer that is paused. */
+const scoped = {
+  workspaces: [
+    {
+      id: workspaceId,
+      name: 'Personal',
+      projects: [
+        { id: projectId, name: 'Throw', key: 'THR' },
+        { id: docsId, name: 'Docs', key: 'DOC' },
+      ],
+      agents: [
+        { id: reviewerId, name: 'Reviewer', paused: true, projectIds: null },
+        { id: orchestratorId, name: 'Orchestrator', paused: false, projectIds: [docsId] },
+      ],
+    },
+  ],
+};
+
+async function fillAndCreate() {
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Agent' } });
+  fireEvent.change(screen.getByLabelText('Receiver URL'), {
+    target: { value: 'https://hooks.example.com/throw' },
+  });
+  fireEvent.click(screen.getAllByRole('button', { name: 'Create webhook' }).at(-1)!);
+  await waitFor(() => expect(api.createWebhook).toHaveBeenCalled());
+  return api.createWebhook.mock.calls[0]![0];
+}
+
+test("creates one webhook for every change in a project and an agent's mentions anywhere (THR-252)", async () => {
+  api.createWebhook.mockResolvedValue({ secret: 'throw_whsec_x', webhook: agent });
+  renderReady(scoped);
+  fireEvent.click(screen.getByRole('button', { name: 'Create webhook' }));
+  // A choice only once an agent and a project are both chosen, starting with both.
+  fireEvent.change(screen.getByLabelText('Agent'), { target: { value: orchestratorId } });
+  expect(screen.queryByRole('combobox', { name: 'Sends' })).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Project'), { target: { value: docsId } });
+  const sends = screen.getByRole('combobox', { name: 'Sends' });
+  expect(sends).toHaveValue('project_and_mentions');
+  expect([...sends.querySelectorAll('option')].map((option) => option.textContent)).toEqual([
+    'Every change in Docs, and mentions and replies anywhere',
+    'Only mentions and replies in Docs',
+  ]);
+  expect(screen.getByText(/A mention in Docs is sent once/)).toBeInTheDocument();
+  fireEvent.change(sends, { target: { value: 'mentions' } });
+  expect(screen.getByText(/Only comments in Docs that mention @Orchestrator/)).toBeInTheDocument();
+  fireEvent.change(sends, { target: { value: 'project_and_mentions' } });
+  expect(await fillAndCreate()).toMatchObject({
+    projectId: docsId,
+    mentionAgentId: orchestratorId,
+    agentTrigger: 'project_and_mentions',
+  });
+});
+
+test("refuses a project out of the agent's reach, and flags a paused agent (THR-252)", () => {
+  renderReady(scoped);
+  fireEvent.click(screen.getByRole('button', { name: 'Create webhook' }));
+  expect(screen.getByRole('option', { name: '@Reviewer (paused)' })).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Project'), { target: { value: projectId } });
+  fireEvent.change(screen.getByLabelText('Agent'), { target: { value: orchestratorId } });
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Agent' } });
+  fireEvent.change(screen.getByLabelText('Receiver URL'), {
+    target: { value: 'https://hooks.example.com/throw' },
+  });
+  expect(screen.getByRole('alert')).toHaveTextContent('@Orchestrator can’t reach Throw');
+  expect(screen.getAllByRole('button', { name: 'Create webhook' }).at(-1)).toBeDisabled();
+
+  fireEvent.change(screen.getByLabelText('Agent'), { target: { value: reviewerId } });
+  expect(screen.getByRole('status')).toHaveTextContent('@Reviewer is paused');
+  expect(screen.getAllByRole('button', { name: 'Create webhook' }).at(-1)).toBeEnabled();
+});
+
+test('names the trigger and any reach problem on the row, and lets an out-of-reach one be renamed (THR-252)', async () => {
+  const linked = {
+    ...agent,
+    projectId,
+    mentionAgentId: orchestratorId,
+    agentTrigger: 'project_and_mentions' as const,
+  };
+  api.updateWebhook.mockResolvedValue({ webhook: { ...linked, name: 'Renamed' } });
+  renderReady({ ...scoped, webhooks: [linked] });
+  expect(
+    screen.getByText(
+      'Personal · Throw · Every change, and when @Orchestrator is mentioned or replied to anywhere · @Orchestrator can’t reach Throw · No deliveries yet',
+    ),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Edit Agent' }));
+  expect(screen.getByRole('combobox', { name: 'Sends' })).toHaveValue('project_and_mentions');
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Renamed' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(api.updateWebhook).toHaveBeenCalledWith(hookId, { name: 'Renamed' }));
+});
+
+test('moves a project change back to mentions alone when the project is cleared (THR-252)', async () => {
+  const linked = {
+    ...agent,
+    projectId: docsId,
+    mentionAgentId: orchestratorId,
+    agentTrigger: 'project_and_mentions' as const,
+  };
+  api.updateWebhook.mockResolvedValue({ webhook: linked });
+  renderReady({ ...scoped, webhooks: [linked] });
+  fireEvent.click(screen.getByRole('button', { name: 'Edit Agent' }));
+  fireEvent.change(screen.getByLabelText('Project in Personal'), { target: { value: '' } });
+  expect(screen.queryByRole('combobox', { name: 'Sends' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() =>
+    expect(api.updateWebhook).toHaveBeenCalledWith(hookId, {
+      projectId: null,
+      agentTrigger: 'mentions',
+    }),
+  );
+});
+
+test('offers no trigger and sends none to a server before THR-252', async () => {
+  api.createWebhook.mockResolvedValue({ secret: 'throw_whsec_x', webhook: agent });
+  renderReady({ ...scoped, agentTriggers: false });
+  fireEvent.click(screen.getByRole('button', { name: 'Create webhook' }));
+  fireEvent.change(screen.getByLabelText('Project'), { target: { value: projectId } });
+  fireEvent.change(screen.getByLabelText('Agent'), { target: { value: orchestratorId } });
+  expect(screen.queryByRole('combobox', { name: 'Sends' })).not.toBeInTheDocument();
+  expect(screen.getByRole('group', { name: 'Sends' })).toHaveTextContent(
+    'Mentions and replies in Throw',
+  );
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(await fillAndCreate()).not.toHaveProperty('agentTrigger');
 });

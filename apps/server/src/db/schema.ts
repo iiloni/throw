@@ -19,6 +19,7 @@ import type {
   TagIconName,
   TaskGithubLink,
   TaskRelationKind,
+  WebhookAgentTrigger,
   WebhookPayload,
   WorkspaceRole,
 } from '@throw/shared';
@@ -784,6 +785,13 @@ export const webhooks = pgTable(
      * rather than widening it to every change.
      */
     mentionAgentId: uuid().references(() => agents.id, { onDelete: 'cascade' }),
+    /**
+     * What a webhook linked to an agent wakes it for (THR-252): `mentions` alone, in its project
+     * or every project the agent reaches, or `project_and_mentions`, every change in its project
+     * and the agent's mentions and replies in any project it reaches, as one webhook. Either way
+     * it follows the agent's pause and project scope, and never the agent's own writes.
+     */
+    agentTrigger: text().$type<WebhookAgentTrigger>().notNull().default('mentions'),
     lastDeliveryAt: timestamp({ withTimezone: true }),
     lastDeliveryStatus: text().$type<'ok' | 'error'>(),
     lastResponseStatus: smallint(),
@@ -799,6 +807,15 @@ export const webhooks = pgTable(
       'webhooks_quiet_window_range',
       // MAX_WEBHOOK_QUIET_WINDOW_SECONDS in @throw/shared.
       sql`${table.quietWindowSeconds} BETWEEN 0 AND 600`,
+    ),
+    check(
+      'webhooks_agent_trigger_check',
+      sql`${table.agentTrigger} IN ('mentions', 'project_and_mentions')`,
+    ),
+    // Every change in a project, and the agent's mentions: both an agent and a project.
+    check(
+      'webhooks_agent_trigger_target',
+      sql`${table.agentTrigger} = 'mentions' OR (${table.mentionAgentId} IS NOT NULL AND ${table.projectId} IS NOT NULL)`,
     ),
   ],
 );

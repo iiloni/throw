@@ -18,6 +18,7 @@ import { deleteAgent, mergeAgents } from '../lib/agents';
 import { isPgError, PG_UNIQUE_VIOLATION } from '../lib/pgError';
 import { requireUser } from '../lib/requireUser';
 import { memberWorkspaces } from '../lib/workspaces';
+import { dropUnreached } from '../webhooks/enqueue';
 
 const idParam = zValidator('param', z.object({ id: z.uuid() }));
 const nameTaken = { error: 'You already have an agent of that name in this workspace' };
@@ -248,6 +249,9 @@ export const agentRoutes = new Hono<AppEnv>()
         return (await loadAgents(tx, userId, { ids: [id] }))[0]!;
       });
       if (updated === 'other-projects') return c.json(otherProjects, 400);
+      // Its linked webhooks drop what waits from projects it no longer reaches (THR-252).
+      if (updated && projectIds !== undefined)
+        await db.transaction((tx) => dropUnreached(tx, updated.id));
       return updated
         ? c.json(agentSchema.parse(updated))
         : c.json({ error: 'Agent not found' }, 404);
@@ -291,6 +295,8 @@ export const agentRoutes = new Hono<AppEnv>()
       if (!into || !(await mergeAgents(tx, userId, { fromId: id, intoId }))) return null;
       return (await loadAgents(tx, userId, { ids: [intoId] }))[0] ?? null;
     });
+    // The webhooks it took over drop what waits from projects the target does not reach.
+    if (merged) await db.transaction((tx) => dropUnreached(tx, merged.id));
     return merged
       ? c.json(agentSchema.parse(merged))
       : c.json({ error: 'Both agents must be yours, in the same workspace' }, 404);

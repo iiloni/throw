@@ -2,7 +2,7 @@
 
 Status: accepted (2026-11-22); quiet windows added 2026-11-23, made webhook-wide 2026-11-25,
 typing heartbeat added 2026-12-04, quiet mode added 2026-12-04, mention webhooks added
-2026-12-09 and woken by replies 2026-12-11
+2026-12-09, woken by replies 2026-12-11 and linked to agents with project changes 2026-12-12
 
 ## Context
 
@@ -213,8 +213,7 @@ off: the rail's toggle on a desktop, a switch in the phone's project switcher.
 A webhook that wakes an agent for every change wakes it for every keystroke someone else
 saves. An agent that is asked things in comments only needs waking when it is asked. A
 webhook can therefore **follow one agent's mentions** (THR-216): `mentionAgentId`, one of the
-owner's own agents in the webhook's workspace (Settings' **Sends** field: "When @Name is
-mentioned or replied to").
+owner's own agents in the webhook's workspace (Settings' **Agent** field).
 
 - **Replies count as mentions** (THR-251). Someone answering the agent's comment with Reply
   is talking to it, whether or not they repeat `@Name`. A new comment that replies to one the
@@ -251,6 +250,47 @@ mentioned or replied to").
 - **Reading what woke it.** The agent calls `list_changes({ since, mentionedOnly: true })`
   ([ADR 0014](0014-mcp-server.md#change-feed)) for only the comments mentioning it and the
   replies to its comments.
+
+### Agent-linked webhooks
+
+An agent that looks after one project, such as an orchestrator, needs waking for every change
+there and for anything addressed to it elsewhere. Two webhooks did this badly: one per
+project and one for its mentions, each with its own quiet window, both sending when it was
+mentioned inside its project, and the project's one ignoring the agent's pause and projects.
+`mentionAgentId` is therefore a **link** to the agent (THR-252), with a trigger
+(`agentTrigger`, `webhooks.agent_trigger`):
+
+- **`mentions`** (the default, and every linked webhook's before THR-252): the mention
+  webhook above, in its project if it has one or every project the agent reaches.
+- **`project_and_mentions`**: every change in its project (which it must have), or a
+  comment anywhere that newly mentions the agent or replies to its comments. The two are one
+  test (`followsChange`), so a change matching both is one delivery, and they share one quiet
+  window, folding, quiet mode and typing heartbeat (which it follows in its project).
+- **It inherits the agent's access.** Either trigger follows only what the agent may read:
+  nothing while it is paused and nothing in a project outside its scope (`agentReaches`, read
+  as each change is queued), and never the agent's own writes (`viaAgentId`), project changes
+  included. The server refuses a project the agent does not reach when either changes
+  (create, or an update of the agent, project or trigger); a rename leaves an existing
+  mismatch alone, and Settings flags it on the row and in the form.
+- **The agent changes.** Narrowing its projects drops what its linked webhooks have waiting
+  (unattempted, pending or held) from projects it left (`dropUnreached`), as does merging it
+  into an agent that reaches fewer, in a transaction of their own after the change commits,
+  under the workspace's webhook lock. A pause drops nothing: what waits is sent, so resuming
+  soon loses no mention, and nothing new queues meanwhile. Deleting the agent deletes them.
+- **Retargeting drops what no longer fits.** A change of a webhook's agent, project or
+  trigger drops what it has waiting that the new target would not have queued, read from each
+  delivery's payload (`dropUnfollowed`); widening drops nothing.
+- **Compatibility.** The inventory lists `agentTriggers` and, per agent, `paused` and
+  `projectIds`; the app sends `agentTrigger` only to a server that lists it. An app from before
+  sends none: an update that clears a combined webhook's agent or project leaves it with
+  `mentions`, a plain project webhook or the agent's mentions anywhere, which is what that app
+  shows. The database keeps `project_and_mentions` to webhooks with both.
+- **Settings.** The webhook form names the linked **Agent** and says it wakes that agent within
+  its access. Its **Sends** field offers, once a project is chosen too, every change there with
+  the agent's mentions and replies anywhere (the default) or only its mentions and replies in the
+  project; without a project it states that it sends the agent's mentions and replies anywhere
+  it reaches. Settings → Agents lists each agent's linked webhooks on its card, editable in
+  place, and adds one already linked to it, with the agent fixed.
 
 ### Delivery
 
@@ -317,7 +357,7 @@ behave as before unless quiet mode was turned on elsewhere.
 
 Mention webhooks are an addition too. The list answers `mentionTargets: true`, each webhook's
 `mentionAgentId` (null for every change) and each workspace's `agents` (the user's own, for
-the picker). A new app offers **Sends** and sends `mentionAgentId` only when the list says
+the picker). A new app offers **Agent** and sends `mentionAgentId` only when the list says
 `mentionTargets`, since an older server's strict bodies refuse it; a webhook from an older
 server reads as following every change. An older app never sends the field, and leaves a
 webhook's target alone when it edits other fields.

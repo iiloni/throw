@@ -35,6 +35,7 @@ import { SettingsRow, SettingsSection } from '@/components/SettingsSection/Setti
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
+import { AgentWebhooks } from '@/components/Webhooks/AgentWebhooks';
 import { InstructionsField } from '@/components/WorkflowInstructions/WorkflowInstructions';
 import { ApiError, api } from '@/lib/api';
 import {
@@ -44,6 +45,7 @@ import {
 } from '@/lib/compatibility';
 import { McpSettingsContext } from '@/lib/mcpSettings';
 import { refreshMentionables } from '@/lib/mentionables';
+import { WebhookSettingsContext } from '@/lib/webhookSettings';
 
 type State = { status: 'loading' | 'unavailable' | 'error' } | { status: 'ready'; agents: Agent[] };
 
@@ -101,6 +103,10 @@ export function AgentSettings({
   }, [state.status, workspace.id]);
 
   const mcp = useContext(McpSettingsContext);
+  const webhooks = useContext(WebhookSettingsContext);
+  const refreshWebhooks = webhooks?.refresh;
+  // Each card lists the webhooks linked to its agent, which may have changed on their own page.
+  useEffect(() => refreshWebhooks?.(), [refreshWebhooks]);
   // Saves can land in any order, so each applies to the list as it is by then.
   const edit = (change: (agents: Agent[]) => Agent[]) => {
     setState((latest) =>
@@ -111,6 +117,8 @@ export function AgentSettings({
     refreshLooks(workspace.id);
     // Tokens and connected apps name the agent each acts as.
     mcp?.refresh();
+    // Linked webhooks follow its pause and projects, and a merge or deletion moves or ends them.
+    refreshWebhooks?.();
   };
   const without = (agents: Agent[], ...ids: string[]) =>
     agents.filter(({ id }) => !ids.includes(id));
@@ -387,6 +395,7 @@ function AgentCard({
             description={connectionLine(connection)}
           />
         ))}
+        <AgentWebhooks agent={agent} />
         <InstructionsField
           key={agent.instructions ?? ''}
           value={agent.instructions}
@@ -461,7 +470,7 @@ function AgentCard({
       {merging && (
         <ChooseAgent
           title={`Merge ${agent.name}`}
-          explanation={`Its tokens and apps move to the agent you choose, taking that agent’s access and projects, and its comments, history and mentions will name that agent, and webhooks that wake on its mentions wake on that agent’s. ${agent.name} is then deleted. This cannot be undone.`}
+          explanation={`Its tokens and apps move to the agent you choose, taking that agent’s access and projects, and its comments, history and mentions will name that agent. Its webhooks wake that agent instead, within that agent’s projects. ${agent.name} is then deleted. This cannot be undone.`}
           action="Merge"
           busyAction="Merging…"
           destructive
@@ -920,8 +929,8 @@ function DeleteAgent({
       <div className="flex flex-col gap-4 px-4 pb-4">
         <p className="break-words text-muted-foreground text-sm">
           Comments that mention it keep the name they were written with, and what it wrote names the
-          token it came through. Webhooks that wake on its mentions are deleted with it. To keep its
-          comments, history and webhooks under another agent, merge it instead.
+          token it came through. Its webhooks are deleted with it. To keep its comments, history and
+          webhooks under another agent, merge it instead.
         </p>
         {notice && <p className="break-words text-muted-foreground text-sm">{notice}</p>}
         {error && (

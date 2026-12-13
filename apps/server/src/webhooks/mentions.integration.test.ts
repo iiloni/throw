@@ -259,6 +259,257 @@ describe.skipIf(!testPostgres)(
       vi.unstubAllEnvs();
     });
 
+    /** Changes a task's priority, as a device does. */
+    async function touch(taskId: string) {
+      const [task] = await sql`SELECT priority FROM tasks WHERE id = ${taskId}`;
+      await ok(
+        await request(`tasks/${taskId}`, 'PATCH', {
+          changeId: uuidv7(),
+          changes: { priority: { before: task!.priority, after: task!.priority === 1 ? 2 : 1 } },
+        }),
+      );
+    }
+    /** Renames a task, as a device does. */
+    async function rename(taskId: string, title: string) {
+      const [task] = await sql`SELECT title FROM tasks WHERE id = ${taskId}`;
+      await ok(
+        await request(`tasks/${taskId}`, 'PATCH', {
+          changeId: uuidv7(),
+          changes: { title: { before: task!.title, after: title } },
+        }),
+      );
+    }
+    const orchestratorHook = (agentId: string, fields: object = {}) =>
+      createHook({
+        mentionAgentId: agentId,
+        projectId: site.projectId,
+        agentTrigger: 'project_and_mentions',
+        ...fields,
+      });
+
+    it('wakes an orchestrator once for each change in its project and each mention or reply anywhere (THR-252)', async () => {
+      const agent = await agentWithToken('Orchestrator');
+      const helper = await agentWithToken('Helper');
+      const inventory = webhooksResponseSchema.parse(await ok(await request('webhooks')));
+      expect(inventory.agentTriggers).toBe(true);
+      expect(
+        inventory.workspaces
+          .find(({ id }) => id === workspaceId)
+          ?.agents.find(({ id }) => id === agent.agentId),
+      ).toEqual({ id: agent.agentId, name: 'Orchestrator', paused: false, projectIds: null });
+      const hook = (await orchestratorHook(agent.agentId))!;
+      expect(hook).toMatchObject({
+        mentionAgentId: agent.agentId,
+        projectId: site.projectId,
+        agentTrigger: 'project_and_mentions',
+      });
+      const ask = paragraph(text('Over to '), mention(agent.agentId, 'Orchestrator'));
+      const events = async () =>
+        (await deliveries(hook.id)).map(({ event, payload }) => [event, payload.projectKey]);
+      const siteKey = 'MA';
+      const docsKey = 'MB';
+
+      // A change in its project: one delivery. One in another project: none.
+      await touch(site.taskId);
+      await touch(docs.taskId);
+      expect(await events()).toEqual([['task.updated', siteKey]]);
+
+      // A mention in another project: one delivery. One in its own project: one, not two.
+      await comment(docs.taskId, ask);
+      const inside = await comment(site.taskId, ask);
+      expect(await events()).toEqual([
+        ['task.updated', siteKey],
+        ['comment.created', docsKey],
+        ['comment.created', siteKey],
+      ]);
+      expect(
+        (await deliveries(hook.id)).filter(({ payload }) => payload.comment?.id === inside),
+      ).toHaveLength(1);
+
+      // A reply to its comment in another project wakes it; its own comments never do, in its
+      // project or out of it. Another agent's comment in its project does.
+      const note = await agentNote(agent.secret, docs.taskId);
+      await agentNote(agent.secret, site.taskId, 'Working on it');
+      expect(await deliveries(hook.id)).toHaveLength(3);
+      await reply(docs.taskId, note);
+      await agentNote(helper.secret, site.taskId, 'Helping');
+      expect((await events()).slice(3)).toEqual([
+        ['comment.created', docsKey],
+        ['comment.created', siteKey],
+      ]);
+      // Its own task change in its project is no reason to wake it either.
+      const [current] = await sql`SELECT title FROM tasks WHERE id = ${site.taskId}`;
+      const own = await call(agent.secret, 'update_task', {
+        operationId: uuidv7(),
+        task: site.taskId,
+        changes: { title: { before: current!.title, after: 'Orchestrated' } },
+      });
+      expect(own.error).toBeNull();
+      expect(await deliveries(hook.id)).toHaveLength(5);
+    });
+
+    it("follows its agent's pause and projects, and refuses a project the agent cannot reach (THR-252)", async () => {
+      const agent = await agentWithToken('Bounded');
+      const hook = (await orchestratorHook(agent.agentId))!;
+      const ask = paragraph(text('Ping '), mention(agent.agentId, 'Bounded'));
+
+      // Paused, nothing wakes it: neither its project's changes nor mentions elsewhere.
+      await ok(await request(`agents/${agent.agentId}`, 'PATCH', { paused: true }));
+      await touch(site.taskId);
+      await comment(docs.taskId, ask);
+      expect(await deliveries(hook.id)).toEqual([]);
+      await ok(await request(`agents/${agent.agentId}`, 'PATCH', { paused: false }));
+      await touch(site.taskId);
+      await comment(docs.taskId, ask);
+      expect(await deliveries(hook.id)).toHaveLength(2);
+
+      // Limited to Docs, its project is out of reach: what waits from there goes, its changes
+      // send nothing, and mentions in Docs still wake it.
+      await ok(await request(`agents/${agent.agentId}`, 'PATCH', { projectIds: [docs.projectId] }));
+      expect((await deliveries(hook.id)).map(({ payload }) => payload.projectId)).toEqual([
+        docs.projectId,
+      ]);
+      await touch(site.taskId);
+      await comment(site.taskId, ask);
+      expect(await deliveries(hook.id)).toHaveLength(1);
+      await comment(docs.taskId, ask);
+      expect(await deliveries(hook.id)).toHaveLength(2);
+
+      // The inventory says so, and the server refuses linking it to a project it cannot reach.
+      const inventory = webhooksResponseSchema.parse(await ok(await request('webhooks')));
+      expect(
+        inventory.workspaces
+          .find(({ id }) => id === workspaceId)
+          ?.agents.find(({ id }) => id === agent.agentId),
+      ).toMatchObject({ paused: false, projectIds: [docs.projectId] });
+      await ok(
+        await request('webhooks', 'POST', {
+          workspaceId,
+          name: 'Out of reach',
+          url: 'https://example.com/hook',
+          mentionAgentId: agent.agentId,
+          projectId: site.projectId,
+        }),
+        400,
+      );
+      const mentionsOnly = (await createHook({ mentionAgentId: agent.agentId }))!;
+      await ok(
+        await request(`webhooks/${mentionsOnly.id}`, 'PATCH', { projectId: site.projectId }),
+        400,
+      );
+      // A rename leaves the out-of-reach webhook be.
+      await ok(await request(`webhooks/${hook.id}`, 'PATCH', { name: 'Renamed' }));
+    });
+
+    it('keeps its trigger coherent with its agent and project (THR-252)', async () => {
+      const agent = await agentWithToken('Coherent');
+      // Without a project, or an agent, there is nothing to combine.
+      await createHook(
+        { mentionAgentId: agent.agentId, agentTrigger: 'project_and_mentions' },
+        400,
+      );
+      await createHook({ projectId: site.projectId, agentTrigger: 'project_and_mentions' }, 400);
+      const hook = (await orchestratorHook(agent.agentId))!;
+      await ok(
+        await request(`webhooks/${hook.id}`, 'PATCH', {
+          projectId: null,
+          agentTrigger: 'project_and_mentions',
+        }),
+        400,
+      );
+      // An app from before THR-252 sends no trigger: clearing the project leaves the agent's
+      // mentions everywhere, and clearing the agent a plain project webhook.
+      expect(
+        await ok(await request(`webhooks/${hook.id}`, 'PATCH', { projectId: null })),
+      ).toMatchObject({ webhook: { projectId: null, agentTrigger: 'mentions' } });
+      await ok(
+        await request(`webhooks/${hook.id}`, 'PATCH', {
+          projectId: site.projectId,
+          agentTrigger: 'project_and_mentions',
+        }),
+      );
+      expect(
+        await ok(await request(`webhooks/${hook.id}`, 'PATCH', { mentionAgentId: null })),
+      ).toMatchObject({
+        webhook: { projectId: site.projectId, mentionAgentId: null, agentTrigger: 'mentions' },
+      });
+    });
+
+    it('folds its project in a quiet window, keeps mentions beside it, and narrows cleanly (THR-252)', async () => {
+      const agent = await agentWithToken('Folding');
+      const hook = (await orchestratorHook(agent.agentId, { quietWindowSeconds: 60 }))!;
+      const ask = paragraph(text('Look, '), mention(agent.agentId, 'Folding'));
+      await rename(site.taskId, 'Folded once');
+      await touch(site.taskId);
+      await comment(docs.taskId, ask);
+      const waiting = await deliveries(hook.id);
+      // The task's two changes fold into one delivery; the mention waits beside it.
+      expect(waiting.map(({ event, coalesce_key, due }) => [event, coalesce_key, due])).toEqual([
+        ['task.updated', `task:${site.taskId}`, 60],
+        ['comment.created', null, 60],
+      ]);
+      expect(waiting[0]!.payload.changedFields).toEqual(
+        expect.arrayContaining(['title', 'priority']),
+      );
+
+      // Typing in its project pushes back what waits, as a change there would.
+      await sql`UPDATE webhook_deliveries SET next_attempt_at = clock_timestamp() + interval '5 seconds'
+        WHERE webhook_id = ${hook.id}`;
+      await ok(await request(`tasks/${site.taskId}/typing`, 'POST'), 204);
+      expect((await deliveries(hook.id)).map(({ due }) => due)).toEqual([60, 60]);
+
+      // As mentions in Site alone, neither the task change nor the mention in Docs fits: both go.
+      await ok(await request(`webhooks/${hook.id}`, 'PATCH', { agentTrigger: 'mentions' }));
+      expect(await deliveries(hook.id)).toEqual([]);
+      await ok(
+        await request(`webhooks/${hook.id}`, 'PATCH', { agentTrigger: 'project_and_mentions' }),
+      );
+
+      // Quiet mode holds everything it follows until it ends, then sends it at once.
+      await ok(await request(`webhooks/${hook.id}`, 'PATCH', { quietWindowSeconds: 0 }));
+      await ok(await request('webhooks/quiet-mode', 'PUT', { workspaceId, quiet: true }));
+      await touch(site.taskId);
+      await comment(docs.taskId, ask);
+      expect((await deliveries(hook.id)).map(({ event }) => event)).toEqual([
+        'task.updated',
+        'comment.created',
+      ]);
+      expect((await claim()).map(({ webhookId }) => webhookId)).not.toContain(hook.id);
+      await ok(await request('webhooks/quiet-mode', 'PUT', { workspaceId, quiet: false }));
+      expect((await claim()).filter(({ webhookId }) => webhookId === hook.id)).toHaveLength(2);
+    });
+
+    it('follows a merge into another agent within its reach, and goes with a deleted one (THR-252)', async () => {
+      const from = await agentWithToken('Before merge');
+      const into = await agentWithToken('After merge');
+      const hook = (await orchestratorHook(from.agentId, { quietWindowSeconds: 60 }))!;
+      await touch(site.taskId);
+      await comment(docs.taskId, paragraph(text('Hi '), mention(from.agentId, 'Before merge')));
+      expect(await deliveries(hook.id)).toHaveLength(2);
+
+      // The target reaches only Docs: the webhook follows it, keeping its trigger, and drops
+      // what waits from Site, which the target cannot read.
+      await ok(await request(`agents/${into.agentId}`, 'PATCH', { projectIds: [docs.projectId] }));
+      await ok(await request(`agents/${from.agentId}/merge`, 'POST', { intoId: into.agentId }));
+      const [row] =
+        await sql`SELECT mention_agent_id, agent_trigger FROM webhooks WHERE id = ${hook.id}`;
+      expect(row).toEqual({
+        mention_agent_id: into.agentId,
+        agent_trigger: 'project_and_mentions',
+      });
+      expect((await deliveries(hook.id)).map(({ payload }) => payload.projectId)).toEqual([
+        docs.projectId,
+      ]);
+      await comment(docs.taskId, paragraph(mention(into.agentId, 'After merge')));
+      expect(await deliveries(hook.id)).toHaveLength(2);
+
+      const [spare] = await sql`INSERT INTO agents (id, user_id, workspace_id, name)
+        VALUES (${uuidv7()}, ${owner.id}, ${workspaceId}, 'Spare orchestrator') RETURNING id`;
+      const doomed = (await orchestratorHook(spare!.id))!;
+      await ok(await request(`agents/${spare!.id}`, 'DELETE'), 204);
+      expect(await sql`SELECT id FROM webhooks WHERE id = ${doomed.id}`).toHaveLength(0);
+    });
+
     it("binds a webhook to one of the owner's own agents, listed for the picker", async () => {
       const { agentId } = await agentWithToken('Reviewer');
       const theirs = await agentWithToken('Theirs', stranger);
@@ -267,6 +518,8 @@ describe.skipIf(!testPostgres)(
       expect(inventory.workspaces.find(({ id }) => id === workspaceId)?.agents).toContainEqual({
         id: agentId,
         name: 'Reviewer',
+        paused: false,
+        projectIds: null,
       });
       const hook = await createHook({ mentionAgentId: agentId });
       expect(hook?.mentionAgentId).toBe(agentId);
@@ -350,12 +603,14 @@ describe.skipIf(!testPostgres)(
       expect(await deliveries(scoped.id)).toHaveLength(1);
       expect(await deliveries(siteOnly.id)).toEqual([]);
 
-      // Limited to Site, the agent could not read Docs, so a mention there wakes nothing.
+      // Limited to Site, the agent could not read Docs, so a mention there wakes nothing, and
+      // the one still waiting from there is dropped (THR-252).
       await ok(await request(`agents/${agent.agentId}`, 'PATCH', { projectIds: [site.projectId] }));
+      expect(await deliveries(scoped.id)).toEqual([]);
       await comment(docs.taskId, ask);
-      expect(await deliveries(scoped.id)).toHaveLength(1);
+      expect(await deliveries(scoped.id)).toEqual([]);
       await comment(site.taskId, ask);
-      expect(await deliveries(scoped.id)).toHaveLength(2);
+      expect(await deliveries(scoped.id)).toHaveLength(1);
       expect(await deliveries(siteOnly.id)).toHaveLength(1);
 
       // Its own comment mentioning itself is no reason to wake it.
@@ -369,12 +624,12 @@ describe.skipIf(!testPostgres)(
         await sql`SELECT body::text LIKE ${`%throw-mention:agent:${agent.agentId}%`} AS linked
         FROM comments WHERE via_agent_id = ${agent.agentId}`;
       expect(linked!.linked).toBe(true);
-      expect(await deliveries(scoped.id)).toHaveLength(2);
+      expect(await deliveries(scoped.id)).toHaveLength(1);
 
-      // Paused, its tokens are refused, so it is not woken.
+      // Paused, its tokens are refused, so it is not woken; what waits stays for its resuming.
       await ok(await request(`agents/${agent.agentId}`, 'PATCH', { paused: true }));
       await comment(site.taskId, ask);
-      expect(await deliveries(scoped.id)).toHaveLength(2);
+      expect(await deliveries(scoped.id)).toHaveLength(1);
     });
 
     it('waits out a quiet window, pushed back by each mention, and holds in quiet mode', async () => {
@@ -486,17 +741,19 @@ describe.skipIf(!testPostgres)(
       await ok(await request(`comments/${answer}`, 'DELETE'));
       expect(await deliveries(hook.id)).toHaveLength(1);
 
-      // Out of the agent's projects, or paused, a reply wakes nothing.
+      // Out of the agent's projects, or paused, a reply wakes nothing. Narrowing also drops the
+      // reply still waiting from the project it left (THR-252).
       await ok(await request(`agents/${agent.agentId}`, 'PATCH', { projectIds: [docs.projectId] }));
+      expect(await deliveries(hook.id)).toEqual([]);
       await reply(site.taskId, note);
-      expect(await deliveries(hook.id)).toHaveLength(1);
+      expect(await deliveries(hook.id)).toEqual([]);
       await ok(await request(`agents/${agent.agentId}`, 'PATCH', { projectIds: null }));
       await ok(await request(`agents/${agent.agentId}`, 'PATCH', { paused: true }));
       await reply(site.taskId, note);
-      expect(await deliveries(hook.id)).toHaveLength(1);
+      expect(await deliveries(hook.id)).toEqual([]);
       await ok(await request(`agents/${agent.agentId}`, 'PATCH', { paused: false }));
       await reply(site.taskId, note);
-      expect(await deliveries(hook.id)).toHaveLength(2);
+      expect(await deliveries(hook.id)).toHaveLength(1);
     });
 
     it('waits out a quiet window with replies, and keeps a waiting reply when narrowed', async () => {

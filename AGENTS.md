@@ -143,12 +143,20 @@ pushes back the pending, unattempted deliveries of the quiet webhooks that follo
 (`lib/typingHeartbeat.ts` → `POST /api/tasks/:id/typing`, `extendWaiting`); it queues nothing
 and leaves held deliveries and retries alone.
 A webhook can follow one of its owner's agents' `@mentions` alone (`webhooks.mention_agent_id`,
-THR-216; Settings' Sends field behind the list's `mentionTargets`): `followsChange` sends it
+THR-216; Settings' Agent field behind the list's `mentionTargets`): `followsChange` sends it
 only comments that newly mention the agent (`mentionedAgentIds`, from `newlyMentionedAgents` in
 `lib/commentWrites.ts`) or are new replies to the agent's comments (`repliedAgentId`, THR-251;
 the payload's `comment.replyToAgentId`, which narrowing keeps), in its own project if it has one
 and only where the unpaused agent reaches, never the agent's own. A merge repoints it (`mergeAgents`) and deleting the agent
-deletes it. MCP's `list_changes({ mentionedOnly: true })` reads only comments with
+deletes it. That link (THR-252, ADR 0015's agent-linked webhooks) can also follow every change
+in its project with `webhooks.agent_trigger` `project_and_mentions`, OR'd in one `followsChange`
+so a mention there sends once; either trigger follows only what the agent reaches unpaused
+(`agentReaches`) and never its own writes, the server refuses a project outside the agent's
+scope, `dropUnfollowed` drops what a retargeted webhook no longer follows and `dropUnreached`
+what an agent whose projects narrowed (or that took a merge) cannot read. Settings → Webhooks
+offers it in the form's Sends field once a project is chosen, as the default (behind `agentTriggers`, flagging a paused or out-of-reach agent from
+the inventory's `paused` and `projectIds`), and each card in Settings → Agents lists and adds its
+linked webhooks (`components/Webhooks/AgentWebhooks.tsx`, sharing `WebhookSurfaces`). MCP's `list_changes({ mentionedOnly: true })` reads only comments with
 `mentionsYou` and new replies others wrote to the agent's comments (`repliesToYou`, also on
 `get_task`), filtered in SQL so cursors still pass everything else.
 Quiet mode pauses a user's webhooks in a workspace until it is turned off (`webhook_quiet_modes`,
