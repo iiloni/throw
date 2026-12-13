@@ -672,7 +672,10 @@ test.describe('desktop', () => {
 
     // Navigating away from the board and returning clears the board's search and filter state.
     await page.getByRole('link', { name: 'Settings', exact: true }).click();
-    await expect(page).toHaveURL(/\/settings/);
+    // The address changes as soon as navigation starts; the board's search clears only once
+    // Settings has committed, so wait for its page before going back.
+    await expect(page).toHaveURL(/\/settings\/general$/);
+    await expect(page.getByRole('heading', { name: 'General', exact: true })).toBeVisible();
     await page.getByRole('link', { name: 'Real board', exact: true }).click();
     await expect(
       page.getByRole('region', { name: 'Build', exact: true }).getByRole('article'),
