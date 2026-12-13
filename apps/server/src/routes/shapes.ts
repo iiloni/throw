@@ -280,6 +280,34 @@ export async function openInTurn<T>(key: string, open: () => Promise<T>) {
   }
 }
 
+/** What a pooled keep-alive socket that Electric already closed fails with. */
+const STALE_SOCKET_CODES = new Set(['ECONNRESET', 'EPIPE', 'UND_ERR_SOCKET']);
+
+function isStaleSocket(error: unknown) {
+  // undici's `fetch failed` keeps the socket's error in its cause, sometimes one level down.
+  for (let cause = error, depth = 0; cause instanceof Error && depth < 4; depth++) {
+    if ('code' in cause && STALE_SOCKET_CODES.has(String(cause.code))) return true;
+    cause = cause.cause;
+  }
+  return false;
+}
+
+/**
+ * Reads a shape from Electric, once more if the pooled connection it went out on had been
+ * closed. Electric closes idle keep-alive sockets on its own schedule, and a read sent as it
+ * does fails at once (THR-262). A shape read is an idempotent GET, so it is safe to send again.
+ * The broken socket leaves undici's pool, and one whose close is still in flight is all that
+ * could fail the second read the same way.
+ */
+export async function fetchShape(url: URL, fetcher: typeof fetch = fetch) {
+  try {
+    return await fetcher(url);
+  } catch (error) {
+    if (!isStaleSocket(error)) throw error;
+    return fetcher(url);
+  }
+}
+
 /**
  * Auth proxy in front of Electric. Clients never talk to Electric directly;
  * the server decides which table and rows each user can sync.
@@ -316,8 +344,8 @@ export const shapeRoutes = new Hono<AppEnv>()
     // Only a read from the start can build a shape, for the first of the user's devices and
     // tabs to open it.
     const response = await (upstream.searchParams.get('offset') === '-1'
-      ? openInTurn(`${user.id}/${name}`, () => fetch(upstream))
-      : fetch(upstream));
+      ? openInTurn(`${user.id}/${name}`, () => fetchShape(upstream))
+      : fetchShape(upstream));
     const headers = new Headers(response.headers);
     // fetch already decoded the body, so these no longer describe it.
     headers.delete('content-encoding');
