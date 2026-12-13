@@ -1,10 +1,11 @@
 import { isDeepStrictEqual } from 'node:util';
-import { type CommentBody, type CreateComment, commentMentions } from '@throw/shared';
+import { type CommentBody, type CreateComment, commentMentions, mentionKey } from '@throw/shared';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import { db, type Transaction } from '../db/client';
 import { commentActivity, comments, tasks } from '../db/schema';
 import { trackLinks } from '../linkPreviews';
+import { notifyTask } from '../notifications/write';
 import { enqueueWebhooks } from '../webhooks/enqueue';
 import { mentionsIn } from './mentionables';
 import { currentTxid } from './txid';
@@ -36,11 +37,16 @@ export function createComment(
       .for('key share', { of: tasks });
     if (!task) return 'not-found';
     const { number, ...scope } = task;
-    let reply: { id: string; agentId: string | null } | null = null;
+    let reply: { id: string; agentId: string | null; userId: string | null } | null = null;
     if (replyToId) {
       // Held until the insert, so its deletion waits for the reply or clears it after.
       const [target] = await tx
-        .select({ taskId: comments.taskId, viaAgentId: comments.viaAgentId })
+        .select({
+          taskId: comments.taskId,
+          viaAgentId: comments.viaAgentId,
+          userId: comments.userId,
+          viaTokenId: comments.viaTokenId,
+        })
         .from(comments)
         .where(
           and(
@@ -58,7 +64,13 @@ export function createComment(
           .where(eq(comments.id, body.id));
         return written?.taskId === body.taskId ? 'replayed' : 'reply-not-found';
       }
-      reply = target ? { id: replyToId, agentId: target.viaAgentId } : null;
+      reply = target
+        ? {
+            id: replyToId,
+            agentId: target.viaAgentId,
+            userId: target.viaTokenId || target.viaAgentId ? null : target.userId,
+          }
+        : null;
     }
     // Concurrent retries can both hold key-share on the task. The comment's id
     // arbitrates the insert, and a replay never changes its timestamp or author.
@@ -96,7 +108,12 @@ export function createComment(
         tx,
         actor,
         'created',
-        { ...inserted, number, replyToAgentId: reply?.agentId ?? null },
+        {
+          ...inserted,
+          number,
+          replyToAgentId: reply?.agentId ?? null,
+          replyToUserId: reply?.userId,
+        },
         null,
         inserted.body,
       );
@@ -117,23 +134,18 @@ export function createComment(
  */
 const appliedAt = sql`clock_timestamp()`;
 
-const mentionedAgents = (body: CommentBody | null) =>
-  body
-    ? commentMentions(body)
-        .filter((mention) => mention.kind === 'agent')
-        .map(({ id }) => id)
-    : [];
-
-/**
- * The agents a change newly mentions, which a mention webhook wakes (THR-216): an edit that
- * keeps a mention, such as a typo fix, does not wake its agent again, and a deletion wakes none.
- */
-export function newlyMentionedAgents(before: CommentBody | null, after: CommentBody | null) {
-  const earlier = new Set(mentionedAgents(before));
-  return mentionedAgents(after).filter((id) => !earlier.has(id));
+/** An edit only wakes people and agents newly named in the comment. */
+function newlyMentioned(before: CommentBody | null, after: CommentBody | null) {
+  const added: { person: string[]; agent: string[] } = { person: [], agent: [] };
+  if (!after) return added;
+  const earlier = new Set(before ? commentMentions(before).map(mentionKey) : []);
+  for (const mention of commentMentions(after)) {
+    if (!earlier.has(mentionKey(mention))) added[mention.kind].push(mention.id);
+  }
+  return added;
 }
 
-function announceComment(
+async function announceComment(
   tx: Transaction,
   actor: WriteActor,
   kind: 'created' | 'updated' | 'deleted',
@@ -146,13 +158,15 @@ function announceComment(
     replyToId: string | null;
     /** Who wrote the comment a new one replies to, read with it; read later for an edit. */
     replyToAgentId?: string | null;
+    replyToUserId?: string | null;
   },
   /** The body before the change; none for a new comment. */
   before: CommentBody | null,
   /** The body after the change; none for a deletion. */
   body: CommentBody | null,
 ) {
-  return enqueueWebhooks(tx, actor, {
+  const added = newlyMentioned(before, body);
+  await enqueueWebhooks(tx, actor, {
     event: `comment.${kind}`,
     workspaceId: comment.workspaceId,
     projectId: comment.projectId,
@@ -160,7 +174,7 @@ function announceComment(
     kind,
     taskId: comment.taskId,
     taskNumber: comment.number,
-    mentionedAgentIds: newlyMentionedAgents(before, body),
+    mentionedAgentIds: added.agent,
     // Only a new reply wakes the agent it answers (THR-251): editing it later does not again.
     repliedAgentId: kind === 'created' ? comment.replyToAgentId : null,
     // Names only, never text (ADR 0015): enough for an agent to tell it is being asked.
@@ -177,6 +191,15 @@ function announceComment(
             mentions: (await mentionsIn(tx, comment.workspaceId, [body])).mentions[0]!,
           },
   });
+  if (kind === 'created' || added.person.length) {
+    await notifyTask(tx, actor, comment.taskId, {
+      kind: 'comment',
+      commentId: comment.id,
+      created: kind === 'created',
+      mentioned: added.person,
+      repliedTo: comment.replyToUserId,
+    });
+  }
 }
 
 /** The agent who wrote the comment this one replies to, while it exists. */

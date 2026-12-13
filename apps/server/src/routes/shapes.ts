@@ -12,6 +12,24 @@ const MEMBER_WORKSPACES = 'SELECT workspace_id FROM workspace_members WHERE user
  * shape to rows in the user's workspaces. Server-only columns stay out.
  */
 export const SHAPES: Record<string, { table: string; columns: string[]; where: string }> = {
+  notifications: {
+    table: 'task_notifications',
+    columns: [
+      'user_id',
+      'task_id',
+      'workspace_id',
+      'project_id',
+      'last_event_at',
+      'read_at',
+      'event_count',
+      'kinds',
+      'has_mention',
+      'latest_kind',
+      'latest_actor',
+      'latest_summary',
+    ],
+    where: 'user_id = $1',
+  },
   reminders: {
     table: 'reminders',
     columns: [

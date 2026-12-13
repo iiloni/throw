@@ -485,7 +485,8 @@ A mention names a workspace participant in a comment by who they are, not by spe
   app's agents change.
 - **Stored** in the comment's body as a BlockNote link to `throw-mention:<kind>:<id>` whose
   text is `@` and the name at the time (`mentionLink` in `packages/shared`'s `mentions.ts`,
-  used by both apps). A new inline node type would stop older apps opening the comment
+  used by both apps). Readers accept `user` as an alias for `person`. A new inline node type
+  would stop older apps opening the comment
   (BlockNote refuses a document with an unknown node); a link loads anywhere. Older apps
   show it as a link with that text, drawn without its address, so clicking it there opens
   the current page in a new tab. The app accepts the address (`isValidLink` in
@@ -500,11 +501,11 @@ A mention names a workspace participant in a comment by who they are, not by spe
   before drawing or editing a comment (`withMentionNames`), and draws it as a quiet pill,
   stronger where it names the person reading. MCP reads it as `@` and the current name.
   Someone no longer in the workspace keeps the name they were mentioned by.
-- **Reported, not delivered.** `get_task` lists each comment's `mentions` (`kind`, `id`,
+- **Reported to agents.** `get_task` lists each comment's `mentions` (`kind`, `id`,
   current `name`) and `mentionsYou` for the agent behind the calling token; `list_changes`
   and comment webhooks list them for a created or edited comment (ADR 0014, ADR 0015).
-  There are no notifications or inboxes yet; a mention is something an agent filtering the
-  feed or a webhook can act on. A webhook can link to one agent (`webhooks.mention_agent_id`,
+  Newly mentioned people can receive [activity notifications](#activity-notification).
+  A webhook can link to one agent (`webhooks.mention_agent_id`,
   THR-216) and follow its mentions alone or, with `webhooks.agent_trigger`
   `project_and_mentions` (THR-252), every change in its project as well, and `list_changes({ mentionedOnly: true })` reads
   only the comments that mention the calling agent. Both count a new reply to the agent's
@@ -648,6 +649,37 @@ signed-in user's rows (`user_id = $1`).
   server acknowledges them.
 - Servers without it (ADR 0003) say so through the `commentReads` capability; the app then
   holds the shape back, writes nothing and reads only the device's record.
+
+## Activity notification
+
+The server folds external events into `task_notifications`, keyed by `(user_id, task_id)`
+([ADR 0023](decisions/0023-notifications.md)). The `notifications` shape carries only the
+signed-in user's rows. The server copies the task's workspace and project. The membership,
+project and task foreign keys all cascade on deletion.
+
+| Fields | Meaning |
+| --- | --- |
+| `lastEventAt`, `readAt` | Server event time and the reader's furthest acknowledgement. Unread when `readAt` is null or earlier than `lastEventAt`. |
+| `eventCount`, `kinds`, `hasMention` | Count of writes, distinct enabled reasons and whether any was a mention. The next event after a read resets all three. |
+| `latestKind` | Leading reason for the latest event, one of `mention`, `reply`, `comment`, `status`, `created`. |
+| `latestActor` | User with ID and name, agent with agent ID and name, or GitHub. |
+| `latestSummary` | Task key and title, plus the comment ID or the new status's ID, name and category. |
+
+- `POST /api/notifications/read` accepts an array of 1–2000 `{ taskId, readAt }` pairs or
+  `{ workspaceId, projectId?, before }`. Catch-up includes the cutoff. Reads only advance,
+  capped at server time. A change returns its transaction ID, a replay `{ txid: null }`.
+  With `markCommentsReadOnNotificationRead` enabled, the same transaction advances
+  `task_comment_reads` through each changed mark.
+- `GET` and `PATCH /api/notifications/settings` return the account's choices and
+  `mutedProjectIds`. In `notification_settings` (keyed by user), `mentionsAndReplies`,
+  `comments` and `statusChanges` default on. `newTasks` and coupled comment reads default
+  off. `pushMode` accepts `off` (default), `mentions` and `all` for later delivery.
+- `PUT` and `DELETE /api/notifications/muted-projects/:projectId` set and clear a mute
+  and return the updated settings. Each `notification_muted_projects` row belongs to one
+  user and project and cascades with the membership or project. Both preferences tables
+  stay on the server.
+- Read rows expire after 30 days. A subsequent event makes the row unread and protects
+  it from pruning even though it keeps the earlier read time.
 
 ## Project icon
 
