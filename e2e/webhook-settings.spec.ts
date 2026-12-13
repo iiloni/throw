@@ -375,3 +375,126 @@ test('one webhook wakes an orchestrator for its project and its mentions anywher
     await receiver.close();
   }
 });
+
+test('a webhook narrowed to some kinds of change and statuses sends only those (THR-165)', async ({
+  page,
+  isMobile,
+}) => {
+  const account = await signUp(page);
+  const request = page.request;
+  const { workspaces } = webhooksResponseSchema.parse(
+    await (await request.get('/api/webhooks', { headers: account.headers })).json(),
+  );
+  const workspaceId = workspaces[0]!.id;
+  const lanes = [
+    ['Ideas', 'backlog'],
+    ['Next', 'active'],
+    ['Implementation', 'active'],
+    ['Review', 'active'],
+    ['Done', 'done'],
+    ['Cancelled', 'cancelled'],
+  ] as const;
+  const seen = new Set<string>();
+  const statuses = lanes.map(([name, category], index) => {
+    const isDefault = !seen.has(category);
+    seen.add(category);
+    return { id: randomUUID(), name, category, position: `a${index}`, isDefault };
+  });
+  const lane = (name: string) => statuses.find((status) => status.name === name)!.id;
+  const projectId = randomUUID();
+  const made = await request.post('/api/projects', {
+    headers: account.headers,
+    data: {
+      id: projectId,
+      workspaceId,
+      name: 'Lanes',
+      key: 'LANE',
+      color: 'teal',
+      icon: null,
+      position: 'a0',
+      statuses,
+    },
+  });
+  expect(made.status(), await made.text()).toBe(201);
+  const taskId = randomUUID();
+  const created = await request.post('/api/tasks', {
+    headers: account.headers,
+    data: {
+      id: taskId,
+      projectId,
+      title: 'Wire it up',
+      description: null,
+      descriptionVersion: null,
+      position: 'a0',
+      parentId: null,
+      statusId: lane('Implementation'),
+    },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  async function update(changes: Record<string, { before: unknown; after: unknown }>) {
+    const response = await request.patch(`/api/tasks/${taskId}`, {
+      headers: account.headers,
+      data: { changeId: randomUUID(), changes },
+    });
+    expect(response.status(), await response.text()).toBe(200);
+  }
+
+  const receiver = await startReceiver();
+  try {
+    await page.goto('/settings/general');
+    if (isMobile) await page.getByRole('button', { name: 'Settings page: General' }).click();
+    await page.getByRole('link', { name: 'Webhooks' }).click({ timeout: APP_LOAD_TIMEOUT });
+    await page.getByRole('button', { name: 'Create webhook', exact: true }).click();
+    const form = page.getByRole('dialog', { name: 'Create webhook' });
+    await form.getByLabel('Name').fill('Orchestrator lanes');
+    await form.getByLabel('Receiver URL').fill(receiver.url());
+    await expect(form.getByRole('combobox', { name: 'Statuses' })).toHaveCount(0);
+    await form.getByLabel('Project').selectOption({ label: 'Lanes (LANE)' });
+
+    // Every kind but edits, and only tasks in Next.
+    await form.getByRole('combobox', { name: 'Changes' }).selectOption('some');
+    const kinds = form.getByRole('group', { name: 'Changes' });
+    await kinds.locator('label', { hasText: 'Edits' }).click();
+    await expect(kinds.getByRole('checkbox', { name: 'Edits' })).not.toBeChecked();
+    await form.getByRole('combobox', { name: 'Statuses' }).selectOption('some');
+    await expect(form.getByText('Choose at least one status.')).toBeVisible();
+    await expect(form.getByRole('button', { name: 'Create webhook' })).toBeDisabled();
+    await form
+      .getByRole('group', { name: 'Statuses' })
+      .locator('label', { hasText: 'Next' })
+      .click();
+    await form.getByRole('button', { name: 'Create webhook' }).click();
+    await page
+      .getByRole('dialog', { name: 'Copy your signing secret' })
+      .getByRole('button', { name: 'Done' })
+      .click();
+    await expect(
+      page.getByText(
+        'Personal · Lanes · New tasks, moves, GitHub links, deleted tasks, comments, project setup · In Next · No deliveries yet',
+      ),
+    ).toBeVisible();
+
+    // Between lanes it does not follow, and an edit: nothing. Into Next: one notice.
+    await update({ statusId: { before: lane('Implementation'), after: lane('Review') } });
+    await update({ title: { before: 'Wire it up', after: 'Wire it all up' } });
+    await update({ statusId: { before: lane('Review'), after: lane('Next') } });
+    const moved = await receiver.next(({ payload }) => payload.event === 'task.updated');
+    expect(moved.payload).toMatchObject({
+      taskKey: 'LANE-1',
+      statusTo: { name: 'Next' },
+      changedFields: expect.not.arrayContaining(['title']),
+    });
+    expect(receiver.received).toHaveLength(1);
+
+    // The form reads the filters back.
+    await page.getByRole('button', { name: 'Edit Orchestrator lanes' }).click();
+    const edit = page.getByRole('dialog', { name: 'Edit webhook' });
+    await expect(edit.getByRole('combobox', { name: 'Statuses' })).toHaveValue('some');
+    await expect(
+      edit.getByRole('group', { name: 'Statuses' }).getByRole('checkbox', { name: 'Next' }),
+    ).toBeChecked();
+    await edit.getByRole('button', { name: 'Done' }).click();
+  } finally {
+    await receiver.close();
+  }
+});

@@ -1,5 +1,11 @@
 import { isDeepStrictEqual } from 'node:util';
-import type { ActivityChange, WebhookEvent, WebhookPayload } from '@throw/shared';
+import type {
+  ActivityChange,
+  WebhookChangeType,
+  WebhookEvent,
+  WebhookPayload,
+} from '@throw/shared';
+import { foldTypes, inStatuses, statusIdsOf, type TaskStatuses } from './filters';
 
 /**
  * Quiet windows (ADR 0015): how a webhook that waits for changes to pause folds them into one
@@ -18,6 +24,11 @@ export type WebhookFold = {
   sticky: string[];
   /** A task created in the window: the fields it was created with, and whether it was blank. */
   created?: { fields: string[]; blank: boolean };
+  /**
+   * The task's status where the window began (none for a task created in it) and after the
+   * latest change, for a status filter (THR-165). Absent from deliveries folded before.
+   */
+  status?: TaskStatuses;
 };
 
 /**
@@ -27,7 +38,20 @@ export type WebhookFold = {
  */
 export type FoldOutcome = 'wait' | 'hold' | 'drop';
 
-export type Folded = { payload: WebhookPayload; fold: WebhookFold | null; outcome: FoldOutcome };
+export type Folded = {
+  payload: WebhookPayload;
+  fold: WebhookFold | null;
+  outcome: FoldOutcome;
+  /** What it announces, stored for a filter narrowed later (`dropUnfollowed`). */
+  changeTypes: WebhookChangeType[] | null;
+  taskStatusIds: string[] | null;
+};
+
+/** How a filtered webhook sees a task change: its statuses, and those it follows. */
+export type FoldScope = {
+  status?: TaskStatuses | null;
+  statusIds?: readonly string[] | null;
+};
 
 /** The title a board's `+` gives a task before anyone names it. */
 export const BLANK_TASK_TITLE = 'New task';
@@ -125,12 +149,16 @@ function foldValues(
   fold: WebhookFold | null,
   next: WebhookPayload,
   values: readonly FieldValue[] | undefined,
+  status: TaskStatuses | null | undefined,
 ): WebhookFold {
   const creating = next.event === 'task.created';
+  // A delivery folded before statuses were kept does not know where its window began.
+  const from = fold ? (fold.status ? fold.status.from : undefined) : status?.from;
   const result: WebhookFold = {
     values: { ...fold?.values },
     sticky: [...(fold?.sticky ?? [])],
     ...(fold?.created ? { created: fold.created } : {}),
+    ...(status && from !== undefined ? { status: { from, to: status.to } } : {}),
   };
   if (creating && !result.created)
     result.created = { fields: next.changedFields ?? [], blank: isBlank(values ?? []) };
@@ -172,11 +200,21 @@ export function foldTask(
   waiting: { payload: WebhookPayload; fold: WebhookFold | null } | undefined,
   next: WebhookPayload,
   values: readonly FieldValue[] | undefined,
+  scope: FoldScope = {},
 ): Folded {
   const base = waiting ? mergePayload(waiting.payload, next) : next;
-  const fold = foldValues(waiting?.fold ?? null, next, values);
+  const fold = foldValues(waiting?.fold ?? null, next, values, scope.status);
+  const stored = (payload: WebhookPayload) => ({
+    changeTypes: foldTypes(payload.event, fold),
+    taskStatusIds: statusIdsOf(fold.status),
+  });
   if (base.event === 'task.deleted')
-    return { payload: base, fold, outcome: fold.created ? 'drop' : 'wait' };
+    return { payload: base, fold, outcome: fold.created ? 'drop' : 'wait', ...stored(base) };
+  // With a status filter, the net change counts only while the task was in a chosen status
+  // where the window began or is in one now: moving into one and back out within the window
+  // leaves nothing to say. Each change was followed only if it touched a chosen status, so the
+  // ends it folded are the window's as far as the filter can tell.
+  const seen = !fold.status || inStatuses(scope.statusIds, fold.status);
 
   const changed = netFields(fold);
   // A device's reorders are not announced on their own, so neither is a position left over
@@ -186,12 +224,14 @@ export function foldTask(
   const { changedFields: _, statusTo, ...rest } = base;
   if (fold.created) {
     const fields = union(fold.created.fields, changed);
-    const quiet = fold.values.trashed?.to === true || (fold.created.blank && !counted.length);
-    return {
-      payload: { ...rest, changedFields: fields, ...(statusTo === undefined ? {} : { statusTo }) },
-      fold,
-      outcome: quiet ? 'hold' : 'wait',
+    const quiet =
+      fold.values.trashed?.to === true || (fold.created.blank && !counted.length) || !seen;
+    const payload = {
+      ...rest,
+      changedFields: fields,
+      ...(statusTo === undefined ? {} : { statusTo }),
     };
+    return { payload, fold, outcome: quiet ? 'hold' : 'wait', ...stored(payload) };
   }
   const trashed = fold.values.trashed;
   const kind = changed.includes('trashed')
@@ -203,16 +243,13 @@ export function foldTask(
     : changed.length && changed.every((field) => field === 'position')
       ? 'reordered'
       : 'updated';
-  return {
-    payload: {
-      ...rest,
-      kind,
-      ...(changed.length ? { changedFields: changed } : {}),
-      ...(changed.includes('statusId') && statusTo !== undefined ? { statusTo } : {}),
-    },
-    fold,
-    outcome: counted.length ? 'wait' : 'hold',
+  const payload = {
+    ...rest,
+    kind,
+    ...(changed.length ? { changedFields: changed } : {}),
+    ...(changed.includes('statusId') && statusTo !== undefined ? { statusTo } : {}),
   };
+  return { payload, fold, outcome: counted.length && seen ? 'wait' : 'hold', ...stored(payload) };
 }
 
 /** Structure notices fold by project: every field listed, nothing cancelled. */
@@ -224,5 +261,7 @@ export function foldStructure(
     payload: waiting ? mergePayload(waiting.payload, next) : next,
     fold: null,
     outcome: 'wait',
+    changeTypes: ['structure'],
+    taskStatusIds: null,
   };
 }

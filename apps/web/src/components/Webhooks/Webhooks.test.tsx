@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { Webhook, WebhooksResponse } from '@throw/shared';
 import type { ReactNode } from 'react';
 import { beforeEach, expect, test, vi } from 'vitest';
@@ -56,6 +56,9 @@ const agent: Webhook = {
   quietWindowSeconds: 0,
   mentionAgentId: null,
   agentTrigger: 'mentions',
+  changeTypes: null,
+  statusIds: null,
+  ignoreIntegrationWrites: false,
   createdAt: '2026-11-22T10:00:00.000Z',
   lastDeliveryAt: null,
   lastDeliveryStatus: null,
@@ -74,6 +77,7 @@ function renderReady(inventory: Partial<WebhooksResponse>) {
             quietWindow: true,
             mentionTargets: true,
             agentTriggers: true,
+            filters: true,
             workspaces: [{ id: agent.workspaceId, name: 'Personal', projects: [], agents: [] }],
             ...inventory,
           },
@@ -107,6 +111,9 @@ test('lists each webhook with its scope and last delivery, never its secret', ()
     quietWindowSeconds: 0,
     mentionAgentId: null,
     agentTrigger: 'mentions' as const,
+    changeTypes: null,
+    statusIds: null,
+    ignoreIntegrationWrites: false,
     createdAt: '2026-11-22T10:00:00.000Z',
     lastResponseStatus: 500,
     lastDeliveryStatus: 'error' as const,
@@ -132,11 +139,12 @@ test('lists each webhook with its scope and last delivery, never its secret', ()
             quietWindow: true,
             mentionTargets: true,
             agentTriggers: true,
+            filters: true,
             workspaces: [
               {
                 id: workspaceId,
                 name: 'Personal',
-                projects: [{ id: projectId, name: 'Throw', key: 'THR' }],
+                projects: [{ id: projectId, name: 'Throw', key: 'THR', statuses: [] }],
                 agents: [],
               },
             ],
@@ -341,8 +349,8 @@ const scoped = {
       id: workspaceId,
       name: 'Personal',
       projects: [
-        { id: projectId, name: 'Throw', key: 'THR' },
-        { id: docsId, name: 'Docs', key: 'DOC' },
+        { id: projectId, name: 'Throw', key: 'THR', statuses: [] },
+        { id: docsId, name: 'Docs', key: 'DOC', statuses: [] },
       ],
       agents: [
         { id: reviewerId, name: 'Reviewer', paused: true, projectIds: null },
@@ -459,4 +467,152 @@ test('offers no trigger and sends none to a server before THR-252', async () => 
   );
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   expect(await fillAndCreate()).not.toHaveProperty('agentTrigger');
+});
+
+const nextId = '019a0000-0000-7000-8000-000000000101';
+const reviewId = '019a0000-0000-7000-8000-000000000102';
+const doneId = '019a0000-0000-7000-8000-000000000103';
+/** A project with lanes to filter by (THR-165). */
+const lanes = {
+  workspaces: [
+    {
+      ...scoped.workspaces[0]!,
+      projects: [
+        {
+          id: projectId,
+          name: 'Throw',
+          key: 'THR',
+          statuses: [
+            { id: nextId, name: 'Next', category: 'active' as const },
+            { id: reviewId, name: 'Review', category: 'active' as const },
+            { id: doneId, name: 'Done', category: 'done' as const },
+          ],
+        },
+        scoped.workspaces[0]!.projects[1]!,
+      ],
+    },
+  ],
+};
+
+test('creates a webhook with every change until it is narrowed (THR-165)', async () => {
+  api.createWebhook.mockResolvedValue({ secret: 'throw_whsec_x', webhook: agent });
+  renderReady(lanes);
+  fireEvent.click(screen.getByRole('button', { name: 'Create webhook' }));
+  expect(screen.getByRole('combobox', { name: 'Changes' })).toHaveValue('every');
+  // Statuses are a project's: none to choose from without one.
+  expect(screen.queryByRole('combobox', { name: 'Statuses' })).not.toBeInTheDocument();
+  expect(await fillAndCreate()).toMatchObject({
+    changeTypes: null,
+    statusIds: null,
+    ignoreIntegrationWrites: false,
+  });
+});
+
+test('narrows a webhook to some kinds of change, some statuses and no GitHub (THR-165)', async () => {
+  api.createWebhook.mockResolvedValue({ secret: 'throw_whsec_x', webhook: agent });
+  renderReady(lanes);
+  fireEvent.click(screen.getByRole('button', { name: 'Create webhook' }));
+  fireEvent.change(screen.getByLabelText('Project'), { target: { value: projectId } });
+
+  fireEvent.change(screen.getByRole('combobox', { name: 'Changes' }), {
+    target: { value: 'some' },
+  });
+  const kinds = screen.getByRole('group', { name: 'Changes' });
+  // Narrowing starts from every kind, to take away what is not wanted.
+  expect(within(kinds).getAllByRole('checkbox', { checked: true })).toHaveLength(7);
+  fireEvent.click(within(kinds).getByRole('checkbox', { name: 'Edits' }));
+  fireEvent.click(within(kinds).getByRole('checkbox', { name: 'GitHub links' }));
+
+  fireEvent.change(screen.getByRole('combobox', { name: 'Statuses' }), {
+    target: { value: 'some' },
+  });
+  expect(screen.getByText('Choose at least one status.')).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Agent' } });
+  fireEvent.change(screen.getByLabelText('Receiver URL'), {
+    target: { value: 'https://hooks.example.com/throw' },
+  });
+  expect(screen.getAllByRole('button', { name: 'Create webhook' }).at(-1)).toBeDisabled();
+  const statuses = screen.getByRole('group', { name: 'Statuses' });
+  fireEvent.click(within(statuses).getByRole('checkbox', { name: 'Done' }));
+  fireEvent.click(within(statuses).getByRole('checkbox', { name: 'Next' }));
+  fireEvent.click(screen.getByRole('switch', { name: 'Ignore GitHub writes' }));
+
+  expect(await fillAndCreate()).toMatchObject({
+    projectId,
+    changeTypes: ['created', 'moved', 'deleted', 'comments', 'structure'],
+    // In board order, whatever order they were chosen in.
+    statusIds: [nextId, doneId],
+    ignoreIntegrationWrites: true,
+  });
+});
+
+test('leaves filters off an agent’s mentions alone, and says they never narrow its mentions (THR-165)', () => {
+  renderReady(lanes);
+  fireEvent.click(screen.getByRole('button', { name: 'Create webhook' }));
+  fireEvent.change(screen.getByLabelText('Agent'), { target: { value: reviewerId } });
+  expect(screen.queryByRole('combobox', { name: 'Changes' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('switch', { name: 'Ignore GitHub writes' })).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Project'), { target: { value: projectId } });
+  fireEvent.change(screen.getByRole('combobox', { name: 'Changes' }), {
+    target: { value: 'some' },
+  });
+  expect(screen.getByText(/Mentions of @Reviewer and replies to it are sent/)).toBeInTheDocument();
+  fireEvent.change(screen.getByRole('combobox', { name: 'Sends' }), {
+    target: { value: 'mentions' },
+  });
+  expect(screen.queryByRole('combobox', { name: 'Changes' })).not.toBeInTheDocument();
+});
+
+test('names a webhook’s filters on its row and sends only what changed (THR-165)', async () => {
+  const filtered = {
+    ...agent,
+    projectId,
+    changeTypes: ['moved' as const, 'comments' as const],
+    statusIds: [nextId, doneId],
+    ignoreIntegrationWrites: true,
+  };
+  api.updateWebhook.mockResolvedValue({ webhook: filtered });
+  renderReady({ ...lanes, webhooks: [filtered] });
+  expect(
+    screen.getByText(
+      'Personal · Throw · Moves, comments · In Next, Done · Skips GitHub · No deliveries yet',
+    ),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Edit Agent' }));
+  const statuses = screen.getByRole('group', { name: 'Statuses' });
+  fireEvent.click(within(statuses).getByRole('checkbox', { name: 'Review' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() =>
+    expect(api.updateWebhook).toHaveBeenCalledWith(hookId, {
+      statusIds: [nextId, reviewId, doneId],
+    }),
+  );
+});
+
+test('clears a status filter with its project, and brings it back with it (THR-165)', async () => {
+  const filtered = { ...agent, projectId, statusIds: [nextId] };
+  api.updateWebhook.mockResolvedValue({ webhook: filtered });
+  renderReady({ ...lanes, webhooks: [filtered] });
+  fireEvent.click(screen.getByRole('button', { name: 'Edit Agent' }));
+  const project = screen.getByLabelText('Project in Personal');
+  fireEvent.change(project, { target: { value: docsId } });
+  fireEvent.change(project, { target: { value: projectId } });
+  expect(screen.getByRole('combobox', { name: 'Statuses' })).toHaveValue('some');
+  fireEvent.change(project, { target: { value: '' } });
+  expect(screen.queryByRole('combobox', { name: 'Statuses' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() =>
+    expect(api.updateWebhook).toHaveBeenCalledWith(hookId, { projectId: null, statusIds: null }),
+  );
+});
+
+test('offers and sends no filters to a server before THR-165', async () => {
+  api.createWebhook.mockResolvedValue({ secret: 'throw_whsec_x', webhook: agent });
+  renderReady({ ...lanes, filters: false });
+  fireEvent.click(screen.getByRole('button', { name: 'Create webhook' }));
+  fireEvent.change(screen.getByLabelText('Project'), { target: { value: projectId } });
+  expect(screen.queryByRole('combobox', { name: 'Changes' })).not.toBeInTheDocument();
+  const body = await fillAndCreate();
+  expect(body).not.toHaveProperty('changeTypes');
+  expect(body).not.toHaveProperty('ignoreIntegrationWrites');
 });
