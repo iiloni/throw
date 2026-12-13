@@ -173,9 +173,11 @@ before or after the change) and `ignore_integration_writes` (GitHub's own writes
 applies them to the project's changes only, never to a linked agent's mentions and replies, and an
 agent's mentions alone take none. A filtered webhook is told only of the kinds it follows and folds
 only those (`viewOf` in `webhooks/filters.ts`); with a status filter its fold keeps the task's
-status at the window's ends (`fold.status`) and holds a net change touching no chosen status. Each
-delivery stores its `change_types` and `task_status_ids`, so `dropUnfollowed` drops what narrowed
-filters no longer follow. Settings shows the controls behind the list's `filters`
+status at the window's ends (`fold.status`) and holds a net change touching no chosen status. A
+filtered webhook of new tasks takes later changes and the purge whole into a waiting creation
+(`completingCreation`), and a write rereads its webhooks under the quiet-window lock. Each
+delivery stores its `change_types`, `task_status_ids`, `sources` and `addressed_agent_ids`, so
+`dropUnfollowed` drops what narrowed filters no longer follow. Settings shows the controls behind the list's `filters`
 (`components/Webhooks/WebhookFilters.tsx`, with each project's `statuses`).
 Quiet mode pauses a user's webhooks in a workspace until it is turned off (`webhook_quiet_modes`,
 `webhooks/quietMode.ts`, `/api/webhooks/quiet-mode`): changes fold as in a window, the worker

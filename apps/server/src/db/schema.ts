@@ -26,6 +26,7 @@ import type {
   WebhookAgentTrigger,
   WebhookChangeType,
   WebhookPayload,
+  WebhookSource,
   WorkspaceRole,
 } from '@throw/shared';
 import { sql } from 'drizzle-orm';
@@ -913,6 +914,17 @@ export const webhookDeliveries = pgTable(
      */
     changeTypes: text().array().$type<WebhookChangeType[]>(),
     taskStatusIds: uuid().array(),
+    /**
+     * Who wrote what it announces (`user`, `token`, `github`), every source folded into it, so
+     * narrowing by source keeps a delivery while any of its writers still counts. Null for
+     * deliveries from before, which narrowing reads from the payload's actor.
+     */
+    sources: text().array().$type<WebhookSource[]>(),
+    /**
+     * For a comment notice, the agents it newly mentions or (a new reply) answers, which the
+     * payload's full `mentions` cannot tell apart from mentions an edit kept.
+     */
+    addressedAgentIds: uuid().array(),
   },
   (table) => [
     index().on(table.nextAttemptAt).where(sql`${table.status} = 'pending'`),

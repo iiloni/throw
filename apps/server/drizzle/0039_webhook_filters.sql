@@ -1,5 +1,7 @@
 ALTER TABLE "webhook_deliveries" ADD COLUMN "change_types" text[];--> statement-breakpoint
 ALTER TABLE "webhook_deliveries" ADD COLUMN "task_status_ids" uuid[];--> statement-breakpoint
+ALTER TABLE "webhook_deliveries" ADD COLUMN "sources" text[];--> statement-breakpoint
+ALTER TABLE "webhook_deliveries" ADD COLUMN "addressed_agent_ids" uuid[];--> statement-breakpoint
 ALTER TABLE "webhooks" ADD COLUMN "change_types" text[];--> statement-breakpoint
 ALTER TABLE "webhooks" ADD COLUMN "status_ids" uuid[];--> statement-breakpoint
 ALTER TABLE "webhooks" ADD COLUMN "ignore_integration_writes" boolean DEFAULT false NOT NULL;--> statement-breakpoint

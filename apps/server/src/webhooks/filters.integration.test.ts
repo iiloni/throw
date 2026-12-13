@@ -110,7 +110,7 @@ describe.skipIf(!testPostgres)('webhook filters (THR-165)', { timeout: 30_000 },
       lanes: Object.fromEntries(LANES.map(([lane], i) => [lane, ids[i]!])) as Record<Lane, string>,
     };
   }
-  async function task(on: Board, lane: Lane, title = 'Ship it') {
+  async function task(on: Board, lane: Lane, title = 'Ship it', parentId: string | null = null) {
     const id = uuidv7();
     await ok(
       await request('tasks', 'POST', {
@@ -121,18 +121,20 @@ describe.skipIf(!testPostgres)('webhook filters (THR-165)', { timeout: 30_000 },
         description: null,
         descriptionVersion: null,
         position: 'a0',
-        parentId: null,
+        parentId,
       }),
       201,
     );
     return id;
   }
   async function change(taskId: string, changes: Record<string, unknown>) {
-    const [row] = await sql`SELECT title, status_id, priority FROM tasks WHERE id = ${taskId}`;
+    const [row] =
+      await sql`SELECT title, status_id, priority, deleted_at FROM tasks WHERE id = ${taskId}`;
     const before: Record<string, unknown> = {
       title: row!.title,
       statusId: row!.status_id,
       priority: row!.priority,
+      trashed: row!.deleted_at !== null,
     };
     await ok(
       await request(`tasks/${taskId}`, 'PATCH', {
@@ -197,6 +199,43 @@ describe.skipIf(!testPostgres)('webhook filters (THR-165)', { timeout: 30_000 },
   const dueSoon = (webhookId: string) =>
     sql`UPDATE webhook_deliveries SET next_attempt_at = clock_timestamp() + interval '5 seconds'
       WHERE webhook_id = ${webhookId} AND status = 'pending'`;
+  /**
+   * Runs `write` while another transaction holds the workspace's webhook lock, as a change to a
+   * webhook does, and commits `change` before letting it go: the write reads its webhooks
+   * before the change, and queues after it.
+   */
+  async function underLock(
+    change: (tx: postgres.TransactionSql) => Promise<unknown>,
+    write: () => Promise<unknown>,
+  ) {
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let locked!: () => void;
+    const holding = new Promise<void>((resolve) => {
+      locked = resolve;
+    });
+    const held = sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`webhooks/${workspaceId.toLowerCase()}`}, 0))`;
+      locked();
+      await released;
+      await change(tx);
+    });
+    await holding;
+    const writing = write();
+    // Long enough for the write to read its webhooks and wait on the lock.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    release();
+    await held;
+    await writing;
+  }
+  async function agent(name: string) {
+    const made = createMcpTokenResponseSchema.parse(
+      await ok(await request('mcp-tokens', 'POST', { workspaceId, name, agent: { name } }), 201),
+    );
+    return made.agents!.find(({ tokenIds }) => tokenIds.includes(made.metadata.id))!.id;
+  }
   /** A pull request linked to a task, changed by GitHub with an optional status rule move. */
   async function github(taskId: string, on: Board, moveTo?: Lane) {
     const [row] = await sql`SELECT number, status_id FROM tasks WHERE id = ${taskId}`;
@@ -309,6 +348,9 @@ describe.skipIf(!testPostgres)('webhook filters (THR-165)', { timeout: 30_000 },
       .parse(await ok(await request('webhooks')))
       .webhooks.find(({ id }) => id === hook.id);
     expect(after?.statusIds).toEqual([spare.lanes.Next]);
+    expect(await editHook(hook.id, { name: 'Renamed' })).toMatchObject({
+      statusIds: [spare.lanes.Next],
+    });
 
     // Moving to another project takes the status filter with the old one; the kinds stay.
     expect(await editHook(hook.id, { projectId: docs.projectId })).toMatchObject({
@@ -559,5 +601,131 @@ describe.skipIf(!testPostgres)('webhook filters (THR-165)', { timeout: 30_000 },
       'comment.created',
       'comment.created',
     ]);
+  });
+
+  it('completes a waiting creation whole, however its filters narrow the change', async () => {
+    const hook = (await createHook({
+      projectId: site.projectId,
+      changeTypes: ['created', 'moved'],
+      quietWindowSeconds: 60,
+    })) as { id: string };
+    const id = await task(site, 'Next', 'New task');
+    // Named and moved at once, then moved back: the name still counts.
+    await change(id, { title: 'Write the docs', statusId: site.lanes.Implementation });
+    await move(id, site, 'Next');
+    expect(await deliveries(hook.id)).toMatchObject([
+      {
+        status: 'pending',
+        event: 'task.created',
+        payload: { changedFields: expect.arrayContaining(['title']) },
+      },
+    ]);
+  });
+
+  it('drops a waiting creation when the task is purged, with its parent or alone', async () => {
+    const hook = (await createHook({
+      projectId: site.projectId,
+      changeTypes: ['created'],
+      quietWindowSeconds: 60,
+    })) as { id: string };
+    const parent = await task(site, 'Next', 'Parent');
+    await task(site, 'Next', 'Subtask', parent);
+    expect(await deliveries(hook.id)).toHaveLength(2);
+    await change(parent, { trashed: true });
+    await ok(await request(`tasks/${parent}`, 'DELETE'));
+    expect(await deliveries(hook.id)).toEqual([]);
+  });
+
+  it('queues by the webhook’s window and filters as they are once the lock is held', async () => {
+    const created = (await createHook({
+      projectId: site.projectId,
+      changeTypes: ['created'],
+      quietWindowSeconds: 60,
+    })) as { id: string };
+    const narrowed = (await createHook({
+      projectId: site.projectId,
+      quietWindowSeconds: 60,
+    })) as { id: string };
+    const id = await task(site, 'Next', 'New task');
+    await sql`DELETE FROM webhook_deliveries WHERE webhook_id = ${narrowed.id}`;
+    // Its window ends as the task is named: the name is no creation it waits to complete.
+    // The other webhook now follows comments alone.
+    await underLock(
+      (tx) =>
+        tx`UPDATE webhooks SET quiet_window_seconds = CASE WHEN id = ${created.id} THEN 0 ELSE 60 END,
+          change_types = CASE WHEN id = ${narrowed.id} THEN ARRAY['comments'] ELSE change_types END
+          WHERE id IN (${created.id}, ${narrowed.id})`,
+      () => rename(id, 'Write the docs'),
+    );
+    expect((await deliveries(created.id)).map(({ event }) => event)).toEqual(['task.created']);
+    expect(await deliveries(narrowed.id)).toEqual([]);
+  });
+
+  it('keeps a folded delivery while any writer it holds still counts', async () => {
+    const hook = (await createHook({ projectId: site.projectId, quietWindowSeconds: 120 })) as {
+      id: string;
+    };
+    const id = await task(site, 'Implementation');
+    await sql`DELETE FROM webhook_deliveries WHERE webhook_id = ${hook.id}`;
+    await rename(id, 'Renamed by hand');
+    await github(id, site);
+    const [folded] = await sql<{ sources: string[] }[]>`
+      SELECT sources FROM webhook_deliveries WHERE webhook_id = ${hook.id}`;
+    expect(folded?.sources).toEqual(['user', 'github']);
+    await editHook(hook.id, { ignoreIntegrationWrites: true });
+    expect(await fields(hook.id)).toEqual([['title', 'relations']]);
+    // A delivery of GitHub's alone goes.
+    const other = await task(site, 'Implementation');
+    await sql`DELETE FROM webhook_deliveries WHERE webhook_id = ${hook.id} AND payload ->> 'taskId' = ${other}`;
+    await editHook(hook.id, { ignoreIntegrationWrites: false });
+    await github(other, site);
+    await editHook(hook.id, { ignoreIntegrationWrites: true });
+    expect((await deliveries(hook.id)).map(({ payload }) => payload.taskId)).toEqual([id]);
+  });
+
+  it('narrows to an agent’s mentions by who a comment newly addresses', async () => {
+    const agentId = await agent('Reviewer');
+    const hook = (await createHook({ projectId: site.projectId, quietWindowSeconds: 60 })) as {
+      id: string;
+    };
+    const id = await task(site, 'Review');
+    await sql`DELETE FROM webhook_deliveries WHERE webhook_id = ${hook.id}`;
+    const ask = [
+      text('Can you look, '),
+      mentionLink({ kind: 'agent', id: agentId, name: 'Reviewer' }),
+    ];
+    const commentId = await comment(id, paragraph(...ask));
+    await ok(
+      await request(`comments/${commentId}`, 'PATCH', {
+        body: paragraph(...ask, text(' when you can')),
+      }),
+    );
+    expect((await deliveries(hook.id)).map(({ event }) => event)).toEqual([
+      'comment.created',
+      'comment.updated',
+    ]);
+    // The edit kept the mention, so it is not one the agent is woken for.
+    await editHook(hook.id, { mentionAgentId: agentId });
+    expect((await deliveries(hook.id)).map(({ event }) => event)).toEqual(['comment.created']);
+  });
+
+  it('works out a webhook’s change from its row as it is once locked', async () => {
+    const hook = (await createHook({
+      projectId: site.projectId,
+      statusIds: [site.lanes.Next],
+    })) as { id: string };
+    // Another edit moves it to Docs and clears its statuses while this one renames it.
+    await sql
+      .begin(async (tx) => {
+        await tx`SELECT FROM webhooks WHERE id = ${hook.id} FOR NO KEY UPDATE`;
+        const renaming = editHook(hook.id, { name: 'Renamed' });
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        await tx`UPDATE webhooks SET project_id = ${docs.projectId}, status_ids = NULL WHERE id = ${hook.id}`;
+        return { renaming };
+      })
+      .then(({ renaming }) => renaming);
+    const [row] =
+      await sql`SELECT project_id, status_ids, name FROM webhooks WHERE id = ${hook.id}`;
+    expect(row).toMatchObject({ project_id: docs.projectId, status_ids: null, name: 'Renamed' });
   });
 });

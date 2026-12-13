@@ -95,6 +95,10 @@ export const webhookChangeTypesSchema = z
   .max(WEBHOOK_CHANGE_TYPES.length)
   .refine((types) => new Set(types).size === types.length, 'List each kind of change once');
 
+/** Who made a change, as a webhook's source filters tell them apart (THR-165). */
+export const WEBHOOK_SOURCES = ['user', 'token', 'github'] as const;
+export type WebhookSource = (typeof WEBHOOK_SOURCES)[number];
+
 /**
  * The statuses of the webhook's project whose tasks it follows (THR-165): a task change is sent
  * while the task is in one of them before or after it, so moving in, moving out and changes in

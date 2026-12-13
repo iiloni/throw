@@ -1,10 +1,12 @@
-import type {
-  ActivityChange,
-  StatusCategory,
-  WebhookAgentTrigger,
-  WebhookChangeType,
-  WebhookEvent,
-  WebhookPayload,
+import {
+  type ActivityChange,
+  type StatusCategory,
+  WEBHOOK_SOURCES,
+  type WebhookAgentTrigger,
+  type WebhookChangeType,
+  type WebhookEvent,
+  type WebhookPayload,
+  type WebhookSource,
 } from '@throw/shared';
 import { and, eq, inArray, isNull, or, type SQL, sql } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
@@ -118,6 +120,18 @@ export function buildPayload(
     ...(rest.statusTo === undefined ? {} : { statusTo: rest.statusTo }),
     occurredAt: occurredAt.toISOString(),
   };
+}
+
+/** Who wrote a change, as source filters (THR-165) tell writers apart. */
+export function sourceOf(actor: EventActor): WebhookSource {
+  if ('integration' in actor) return 'github';
+  return actor.tokenId ? 'token' : 'user';
+}
+
+/** The writer a delivery queued before `sources` names in its payload. */
+function payloadSource(payload: WebhookPayload): WebhookSource {
+  if (payload.actor.integration === 'github') return 'github';
+  return payload.actor.kind === 'token' ? 'token' : 'user';
 }
 
 type FollowedChange = Pick<
@@ -290,7 +304,8 @@ export function lockQuietWindows(tx: Transaction, workspaceId: string) {
 /**
  * The webhooks' windows and quiet mode as they are once the lock is held. A change to either
  * commits under the lock, so one read before it may be stale: pushing deliveries back by a
- * window that was just shortened would undo `shortenWaiting`.
+ * window that was just shortened would undo `shortenWaiting`. A write that queues rereads its
+ * targets whole instead (`enqueueWebhooks`), as their filters commit under the lock too.
  */
 async function currentWindows<T extends Target>(tx: Transaction, targets: T[]): Promise<T[]> {
   const rows = await tx
@@ -346,7 +361,13 @@ export async function pushBackWaiting(tx: Transaction, targets: readonly Target[
  * this one folds into it on the next round. A delivery the worker has claimed has left the
  * index and is not changed, so the change starts a new one.
  */
-async function queueWaiting(tx: Transaction, targets: Target[], key: string, foldInto: Fold) {
+async function queueWaiting(
+  tx: Transaction,
+  targets: Target[],
+  key: string,
+  source: WebhookSource,
+  foldInto: Fold,
+) {
   let pending = targets;
   for (let round = 0; pending.length && round < 3; round++) {
     const waiting = await tx
@@ -355,6 +376,7 @@ async function queueWaiting(tx: Transaction, targets: Target[], key: string, fol
         webhookId: webhookDeliveries.webhookId,
         payload: webhookDeliveries.payload,
         fold: webhookDeliveries.fold,
+        sources: webhookDeliveries.sources,
       })
       .from(webhookDeliveries)
       .where(
@@ -379,6 +401,8 @@ async function queueWaiting(tx: Transaction, targets: Target[], key: string, fol
               fold,
               changeTypes,
               taskStatusIds,
+              // Every writer folded in, so narrowing by source keeps it while any still counts.
+              sources: [...new Set([...(row.sources ?? [payloadSource(row.payload)]), source])],
               ...scheduled(target, outcome),
             })
             .where(eq(webhookDeliveries.id, row.id)));
@@ -401,6 +425,7 @@ async function queueWaiting(tx: Transaction, targets: Target[], key: string, fol
           fold,
           changeTypes,
           taskStatusIds,
+          sources: [source],
           coalesceKey: key,
           ...scheduled(target, outcome),
         },
@@ -422,7 +447,17 @@ async function queueWaiting(tx: Transaction, targets: Target[], key: string, fol
     const { payload, outcome, changeTypes, taskStatusIds } = foldInto(undefined, id, target);
     return outcome === 'drop'
       ? []
-      : [{ id, webhookId: target.id, event: payload.event, payload, changeTypes, taskStatusIds }];
+      : [
+          {
+            id,
+            webhookId: target.id,
+            event: payload.event,
+            payload,
+            changeTypes,
+            taskStatusIds,
+            sources: [source],
+          },
+        ];
   });
   if (rows.length) await tx.insert(webhookDeliveries).values(rows);
 }
@@ -448,10 +483,19 @@ async function taskStatuses(tx: Transaction, change: WebhookChange): Promise<Tas
 }
 
 /**
- * Of webhooks that follow new tasks but not this kind of change, those with the task's
- * creation still waiting (pending or held). A new task is announced as created with the fields
- * it has once the window ends, and is held while it is blank, so the change that names it
- * belongs to its creation, whatever kinds the webhook follows.
+ * Whether a webhook's filters may tell it less than a whole change that completes a task's
+ * waiting creation: it follows new tasks, and filters by kind or status.
+ */
+function mayComplete(target: Pick<Target, 'changeTypes' | 'statusIds'>) {
+  const { changeTypes, statusIds } = target;
+  return Boolean(changeTypes || statusIds) && (!changeTypes || changeTypes.includes('created'));
+}
+
+/**
+ * Of filtered webhooks that follow new tasks (`mayComplete`), those with the task's creation
+ * still waiting (pending or held). A new task is announced as created with the fields it has
+ * once the window ends, and is held while it is blank, so a later change to it, or its purge,
+ * belongs to its creation, whatever kinds and statuses the webhook follows.
  */
 async function completingCreation<T extends Target>(tx: Transaction, candidates: T[], key: string) {
   if (!candidates.length) return [];
@@ -502,64 +546,81 @@ export async function enqueueWebhooks(tx: Transaction, actor: EventActor, change
           .where(inArray(webhookDeliveries.id, merged.ids));
       // The transaction's first entry already took the lock and pushed the window back.
       if (merged.waiting.length && key !== null)
-        await queueWaiting(tx, merged.waiting, key, (waiting, id) =>
+        await queueWaiting(tx, merged.waiting, key, sourceOf(actor), (waiting, id) =>
           foldStructure(waiting, buildPayload(id, change, actor, merged.projectKey, occurredAt)),
         );
     }
     return;
   }
 
-  const targets = await tx
-    .select({
-      id: webhooks.id,
-      projectId: webhooks.projectId,
-      ignoreTokenWrites: webhooks.ignoreTokenWrites,
-      quietWindowSeconds: webhooks.quietWindowSeconds,
-      paused: ownerPaused,
-      projectTrashed: sql<boolean>`${projects.deletedAt} IS NOT NULL`,
-      mentionAgentId: webhooks.mentionAgentId,
-      agentTrigger: webhooks.agentTrigger,
-      agentReaches: agentReaches(change.projectId),
-      changeTypes: webhooks.changeTypes,
-      statusIds: webhooks.statusIds,
-      ignoreIntegrationWrites: webhooks.ignoreIntegrationWrites,
-    })
-    .from(webhooks)
-    // The owner must still belong to the workspace.
-    .innerJoin(
-      workspaceMembers,
-      and(
-        eq(workspaceMembers.workspaceId, webhooks.workspaceId),
-        eq(workspaceMembers.userId, webhooks.userId),
-      ),
-    )
-    .leftJoin(projects, eq(projects.id, webhooks.projectId))
-    .where(and(eq(webhooks.workspaceId, change.workspaceId), eq(webhooks.enabled, true)))
-    .orderBy(webhooks.id)
-    // A webhook deleted before this write commits would break the deliveries' foreign key.
-    // Holding its key makes the delete wait for this transaction instead.
-    .for('key share', { of: webhooks });
+  const selectTargets = () =>
+    tx
+      .select({
+        id: webhooks.id,
+        projectId: webhooks.projectId,
+        ignoreTokenWrites: webhooks.ignoreTokenWrites,
+        quietWindowSeconds: webhooks.quietWindowSeconds,
+        paused: ownerPaused,
+        projectTrashed: sql<boolean>`${projects.deletedAt} IS NOT NULL`,
+        mentionAgentId: webhooks.mentionAgentId,
+        agentTrigger: webhooks.agentTrigger,
+        agentReaches: agentReaches(change.projectId),
+        changeTypes: webhooks.changeTypes,
+        statusIds: webhooks.statusIds,
+        ignoreIntegrationWrites: webhooks.ignoreIntegrationWrites,
+      })
+      .from(webhooks)
+      // The owner must still belong to the workspace.
+      .innerJoin(
+        workspaceMembers,
+        and(
+          eq(workspaceMembers.workspaceId, webhooks.workspaceId),
+          eq(workspaceMembers.userId, webhooks.userId),
+        ),
+      )
+      .leftJoin(projects, eq(projects.id, webhooks.projectId))
+      .where(and(eq(webhooks.workspaceId, change.workspaceId), eq(webhooks.enabled, true)))
+      .orderBy(webhooks.id)
+      // A webhook deleted before this write commits would break the deliveries' foreign key.
+      // Holding its key makes the delete wait for this transaction instead.
+      .for('key share', { of: webhooks });
+  const targets = await selectTargets();
   const values = change.values && fieldValues(change.values);
   const statuses = targets.length ? await taskStatuses(tx, change) : null;
   const followed = { ...change, types: changeTypesOf(change, values), statuses };
-  let matching: Target[] = targets.filter((target) => followsChange(target, followed, actor));
-  if (key !== null && change.event === 'task.updated') {
-    const completing = await completingCreation(
-      tx,
-      targets.filter(
-        (target) =>
-          !matching.includes(target) &&
-          waits(target) &&
-          target.changeTypes?.includes('created') === true &&
-          followsChange({ ...target, changeTypes: null }, followed, actor),
-      ),
-      key,
+  const completes =
+    key !== null && (change.event === 'task.updated' || change.event === 'task.deleted');
+  // The webhooks that follow the change, and those whose filters leave it out but have the
+  // task's creation waiting, which it completes whole.
+  const matchingOf = async (selected: typeof targets): Promise<Target[]> => {
+    const candidates = completes
+      ? selected.filter(
+          (target) =>
+            waits(target) &&
+            mayComplete(target) &&
+            followsChange({ ...target, changeTypes: null, statusIds: null }, followed, actor),
+        )
+      : [];
+    const completing = new Set(
+      key === null
+        ? []
+        : (await completingCreation(tx, candidates, key)).map((target) => target.id),
     );
-    matching = [...matching, ...completing.map((target) => ({ ...target, completing: true }))];
-  }
+    return selected.flatMap((target) =>
+      completing.has(target.id)
+        ? [{ ...target, completing: true }]
+        : followsChange(target, followed, actor)
+          ? [target]
+          : [],
+    );
+  };
+  let matching = await matchingOf(targets);
   if (matching.some(waits)) {
     await lockQuietWindows(tx, change.workspaceId);
-    matching = await currentWindows(tx, matching);
+    // A webhook's window, quiet mode and filters change under the lock, so what was read before
+    // it may be stale: folding by a window just shortened would undo `shortenWaiting`, and a
+    // filter just narrowed would queue what `dropUnfollowed` has just dropped.
+    matching = await matchingOf(await selectTargets());
   }
 
   let projectKey = change.projectKey ?? null;
@@ -603,6 +664,17 @@ export async function enqueueWebhooks(tx: Transaction, actor: EventActor, change
   };
   const { quiet, folding: waiting, direct } = queuePlan(matching, key);
   const taskStatusIds = statusIdsOf(statuses);
+  const source = sourceOf(actor);
+  // Who a comment is addressed to: the payload's `mentions` also lists those an edit kept.
+  const addressedAgentIds =
+    change.entityType === 'comment'
+      ? [
+          ...new Set([
+            ...(change.mentionedAgentIds ?? []),
+            ...(change.repliedAgentId ? [change.repliedAgentId] : []),
+          ]),
+        ]
+      : null;
   const rows = direct.map(({ target, waitSeconds }) => {
     const id = uuidv7();
     const view = viewFor(target);
@@ -613,6 +685,8 @@ export async function enqueueWebhooks(tx: Transaction, actor: EventActor, change
       payload: payloadFor(id, view),
       changeTypes: view.types.length ? view.types : null,
       taskStatusIds,
+      sources: [source],
+      addressedAgentIds,
       ...(waitSeconds === null ? {} : { nextAttemptAt: afterWindow(waitSeconds) }),
     };
   });
@@ -630,7 +704,7 @@ export async function enqueueWebhooks(tx: Transaction, actor: EventActor, change
   if (quiet.length) await pushBackWaiting(tx, quiet);
   if (rows.length) await tx.insert(webhookDeliveries).values(rows);
   if (key !== null && waiting.length)
-    await queueWaiting(tx, waiting, key, (prior, id, target) => {
+    await queueWaiting(tx, waiting, key, source, (prior, id, target) => {
       const view = viewFor(target);
       const payload = payloadFor(id, view);
       if (change.event === 'structure.updated') return foldStructure(prior, payload);
@@ -697,9 +771,9 @@ const uuidArray = (items: readonly string[]) =>
 
 /**
  * Whether a waiting delivery passes a webhook's filters (THR-165), read from what it announces:
- * a kind of change it follows, a status it follows (or no task's), and a source it does not
+ * a kind of change it follows, a status it follows (or no task's), and a writer it does not
  * skip. A folded delivery is kept whole while any of it still passes. Deliveries queued before
- * filters, which stored neither, pass.
+ * filters, which stored neither kinds nor statuses, pass those.
  */
 function passesFilters({
   changeTypes,
@@ -708,6 +782,21 @@ function passesFilters({
   ignoreIntegrationWrites,
 }: WebhookTarget) {
   const actor = sql`${webhookDeliveries.payload} -> 'actor'`;
+  const allowed = WEBHOOK_SOURCES.filter(
+    (source) =>
+      !(source === 'token' && ignoreTokenWrites) &&
+      !(source === 'github' && ignoreIntegrationWrites),
+  );
+  // Deliveries queued before `sources` name only their last writer, in the payload's actor.
+  const legacy = and(
+    sql`true`,
+    ignoreTokenWrites
+      ? sql`NOT (${actor} ->> 'kind' = 'token' AND ${actor} ->> 'integration' IS NULL)`
+      : undefined,
+    ignoreIntegrationWrites
+      ? sql`(${actor} ->> 'integration') IS DISTINCT FROM 'github'`
+      : undefined,
+  )!;
   return and(
     sql`true`,
     changeTypes
@@ -716,11 +805,9 @@ function passesFilters({
     statusIds
       ? sql`(${webhookDeliveries.taskStatusIds} IS NULL OR ${webhookDeliveries.taskStatusIds} && ${uuidArray(statusIds)})`
       : undefined,
-    ignoreTokenWrites
-      ? sql`NOT (${actor} ->> 'kind' = 'token' AND ${actor} ->> 'integration' IS NULL)`
-      : undefined,
-    ignoreIntegrationWrites
-      ? sql`(${actor} ->> 'integration') IS DISTINCT FROM 'github'`
+    ignoreTokenWrites || ignoreIntegrationWrites
+      ? sql`(CASE WHEN ${webhookDeliveries.sources} IS NULL THEN ${legacy}
+          ELSE ${webhookDeliveries.sources} && ${textArray(allowed)} END)`
       : undefined,
   )!;
 }
@@ -735,10 +822,15 @@ const narrows = (target: WebhookTarget) =>
       target.ignoreIntegrationWrites,
   );
 
-/** A waiting notice of a comment that newly mentions the agent, or a new reply to one of its. */
+/**
+ * A waiting notice of a comment that newly mentions the agent, or a new reply to one of its,
+ * as stored in `addressed_agent_ids`. Deliveries queued before it are read from the payload,
+ * whose `mentions` also holds those an edit kept.
+ */
 function addressedTo(agentId: string) {
   const mentions = JSON.stringify([{ kind: 'agent', id: agentId }]);
-  return sql`((${webhookDeliveries.event} IN ('comment.created', 'comment.updated')
+  return sql`coalesce(${webhookDeliveries.addressedAgentIds} @> ${uuidArray([agentId])},
+    (${webhookDeliveries.event} IN ('comment.created', 'comment.updated')
       AND coalesce(${webhookDeliveries.payload} -> 'comment' -> 'mentions' @> ${mentions}::jsonb, false))
     OR (${webhookDeliveries.event} = 'comment.created'
       AND coalesce(${webhookDeliveries.payload} -> 'comment' ->> 'replyToAgentId' = ${agentId}, false)))`;
@@ -897,8 +989,8 @@ export async function extendWaiting(
     followed.filter(
       (target) =>
         !edits.includes(target) &&
-        target.changeTypes?.includes('created') === true &&
-        followsChange({ ...target, changeTypes: null }, change, actor),
+        mayComplete(target) &&
+        followsChange({ ...target, changeTypes: null, statusIds: null }, change, actor),
     ),
     `task:${scope.taskId}`,
   );

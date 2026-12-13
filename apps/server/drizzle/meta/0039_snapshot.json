@@ -1,5 +1,5 @@
 {
-  "id": "55141b52-bd1e-4498-a116-2880e102629e",
+  "id": "366431e1-f76b-42fa-8a74-5626a496dba4",
   "prevId": "687cc733-8c08-4c6e-8d6a-f9e965085089",
   "version": "7",
   "dialect": "postgresql",
@@ -5858,6 +5858,18 @@
         },
         "task_status_ids": {
           "name": "task_status_ids",
+          "type": "uuid[]",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "sources": {
+          "name": "sources",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "addressed_agent_ids": {
+          "name": "addressed_agent_ids",
           "type": "uuid[]",
           "primaryKey": false,
           "notNull": false

@@ -340,17 +340,27 @@ webhooks behaved before.
   while one of those is a chosen status: a task moved into `Next` and out again before the window
   ends sends nothing, and one that left `Next` is announced. A change between two statuses it
   does not list is not followed, so `statusTo` names the status the last followed change set; the
-  feed has the rest. Because a new task is announced as created once named, a webhook of new
-  tasks that does not follow edits still folds a change into the task's waiting `task.created`
-  delivery (`completingCreation`), and the typing heartbeat pushes it back; once its creation is
-  sent, later edits are not its to send.
+  feed has the rest. Because a new task is announced as created once named, a filtered webhook of
+  new tasks folds any later change to the task, or its purge, whole into the task's waiting
+  `task.created` delivery (`completingCreation`), whatever its kinds and statuses leave out, and
+  the typing heartbeat pushes it back: naming a task in the same write as a move still names it
+  for a webhook of new tasks and moves. Once its creation is sent, what its filters leave out is
+  not its to send. A write reads each webhook's window, quiet mode and filters again once it
+  holds the workspace's webhook lock, under which a change to them commits, so it never folds by
+  a window just shortened or queues what a narrowing has just dropped.
 - **Narrowing drops what no longer fits.** Each delivery stores, server-side, the kinds of change
-  it announces and its task's statuses at its ends (`change_types`, `task_status_ids`). An update
-  that changes the filters, or turns on either source toggle, drops what waits (unattempted,
-  pending or held) that the new filters would not have queued, under the workspace's webhook lock
-  as `dropUnfollowed` does for a retarget: a folded delivery stays while any of its kinds still
-  passes, deliveries from before filters (which stored neither) stay, and an agent's mentions are
-  never dropped by kind or status. Changing the project clears its status filter, as the statuses
+  it announces, its task's statuses at its ends, every writer folded into it (`user`, `token`,
+  `github`) and, for a comment, the agents it newly mentions or replies to (`change_types`,
+  `task_status_ids`, `sources`, `addressed_agent_ids`). An update that changes the filters, or
+  turns on either source toggle, drops what waits (unattempted, pending or held) that the new
+  filters would not have queued, under the workspace's webhook lock as `dropUnfollowed` does for
+  a retarget: a folded delivery stays while any of its kinds, and any of its writers, still
+  passes (a person's rename folded with GitHub's link survives ignoring GitHub), deliveries from
+  before filters stay (their writer read from the payload's last actor), and an agent's mentions
+  are never dropped by kind or status. A retarget to an agent's mentions keeps a comment edit only
+  if the edit itself added the mention, not one that kept it. The update reads the webhook under
+  its row lock, so a concurrent edit of its project cannot leave it a status filter of the
+  project it left. Changing the project clears its status filter, as the statuses
   were the old project's.
 - **Settings.** The form's **Changes** and, with a project, **Statuses** are selects of
   "Every kind of change" / "Only some kinds" and "Any status" / "Only some statuses"; narrowing
