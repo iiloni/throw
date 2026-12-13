@@ -98,17 +98,17 @@ export function QuietModeQueueBody({
 }
 
 /**
- * The card's lead line: what turning it off sends at once, and apart from it the retries,
- * which keep their own schedule (`setQuietMode` makes only unattempted deliveries due).
+ * The lead line: that turning it off sends what waits, and that retries keep their own schedule
+ * (`setQuietMode` makes only unattempted deliveries due). How many deliveries that takes is the
+ * server's business, not the reader's, so it is never counted.
  */
 export function queuedSummary(queued: WebhookQueued) {
-  const retrying = queued.webhooks.reduce((sum, webhook) => sum + webhook.retrying, 0);
-  const now = queued.deliveries - retrying;
-  const sends = now
-    ? `${now} ${now === 1 ? 'delivery sends' : 'deliveries send'} when you turn it off.`
-    : 'Nothing sends at once when you turn it off.';
-  if (!retrying) return sends;
-  return `${sends} ${retrying === 1 ? '1 retry keeps its' : `${retrying} retries keep their`} schedule.`;
+  const retrying = queued.webhooks.some((webhook) => webhook.retrying > 0);
+  const sendsNow = queued.webhooks.some((webhook) => webhook.deliveries > webhook.retrying);
+  if (!retrying) return 'These send when you turn it off.';
+  return sendsNow
+    ? 'These send when you turn it off. Retries keep their own schedule.'
+    : 'Only retries wait here, and they keep their own schedule.';
 }
 
 /** The webhooks and their tiles that fit `limit`, and what is only counted. */
@@ -142,26 +142,13 @@ function QueuedWebhooks({ queued, limit }: { queued: WebhookQueued; limit: numbe
           <div className="flex min-w-0 items-center gap-1.5 text-xs">
             <Webhook aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
             <span className="min-w-0 truncate font-medium">{webhook.name}</span>
-            <span className="ml-auto shrink-0 rounded-full bg-foreground/[0.08] px-1.5 font-medium text-[0.6875rem] text-muted-foreground tabular-nums">
-              {webhook.deliveries}
-              <span className="sr-only"> waiting</span>
-            </span>
           </div>
           <ul className="flex flex-col gap-1">
             {shown.map((subject) => (
               <SubjectTile key={subjectKey(subject)} subject={subject} contextOf={contextOf} />
             ))}
           </ul>
-          {(more > 0 || webhook.retrying > 0) && (
-            <p className="px-1 text-muted-foreground text-xs">
-              {[
-                more > 0 && `and ${more} more`,
-                webhook.retrying > 0 && `${webhook.retrying} retrying on schedule`,
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-            </p>
-          )}
+          {more > 0 && <p className="px-1 text-muted-foreground text-xs">and {more} more</p>}
         </section>
       ))}
       {moreWebhooks > 0 && (
@@ -295,13 +282,7 @@ function SubjectTile({
         <HistoryLineText key={index} line={line} />
       ))}
       {subject.comments > 0 && <p>{plural(subject.comments, 'comment', 'comments')}</p>}
-      {subject.retrying > 0 && (
-        <p>
-          {subject.retrying === 1
-            ? '1 retry on its own schedule'
-            : `${subject.retrying} retries on their own schedule`}
-        </p>
-      )}
+      {subject.retrying > 0 && <p>Retrying on its own schedule</p>}
       {more > 0 && (
         <p className="text-xs leading-5">and {plural(more, 'more change', 'more changes')}</p>
       )}

@@ -98,7 +98,7 @@ async function quietModeControl(page: Page, isMobile: boolean) {
  * tell it: the batch's net changes, not the blank task it holds back.
  */
 async function expectQueuedBatch(preview: Locator) {
-  await expect(preview).toContainText('2 deliveries send when you turn it off.');
+  await expect(preview).toContainText('These send when you turn it off.');
   const tiles = preview.getByRole('region', { name: 'Agent' }).getByRole('listitem');
   // Keyed, and told as their History tabs tell it; the blank task is not among them.
   await expect(tiles).toHaveCount(2);

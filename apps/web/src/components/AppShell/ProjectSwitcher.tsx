@@ -101,8 +101,6 @@ export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () 
   const { accounts, current: account } = useDeviceAccounts();
   const quietMode = useWebhookQuietMode(workspace?.id);
   const quiet = !!workspace && !!quietMode?.quiet;
-  // Read as the switcher opens while quiet mode is on, so the way to what waits can count it.
-  const queue = useQuietModeQueue(workspace?.id, open && quiet);
   // What waits is told only while quiet mode holds it: ending it here, or elsewhere, sent it.
   useEffect(() => {
     if (view === 'queued' && !quiet) setView('projects');
@@ -167,12 +165,7 @@ export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () 
                     </div>
                   )}
                   {workspace && quietMode && (
-                    <QuietModeRow
-                      {...quietMode}
-                      // An older server cannot tell what waits, so there is no view to open.
-                      waiting={queue.unsupported ? null : (queue.queued?.deliveries ?? 0)}
-                      onShowQueued={() => setView('queued')}
-                    />
+                    <QuietModeRow {...quietMode} onShowQueued={() => setView('queued')} />
                   )}
                   {workspace && (
                     <nav
@@ -507,14 +500,11 @@ function QuietModeRow({
   quiet,
   usable,
   toggle,
-  waiting,
   onShowQueued,
 }: {
   quiet: boolean;
   usable: boolean;
   toggle: () => void;
-  /** Deliveries waiting, as last read, or null when the server cannot tell. */
-  waiting: number | null;
   onShowQueued: () => void;
 }) {
   const Icon = quiet ? WebhookOff : Webhook;
@@ -556,28 +546,22 @@ function QuietModeRow({
             {quiet ? 'Webhooks paused' : 'Webhooks sending'}
           </span>
         </span>
-        {quiet && (
-          <span aria-hidden className="mr-2 shrink-0 font-medium text-tint-accent text-xs">
-            On
-          </span>
-        )}
       </button>
       <AnimatePresence initial={false}>
-        {quiet && waiting !== null && (
+        {quiet && (
           <motion.button
             key="queued"
             type="button"
             aria-label="Queued webhooks"
-            aria-description={waiting ? `${waiting} waiting` : undefined}
             onClick={onShowQueued}
             initial={{ opacity: 0, scale: reduced ? 1 : 0.9 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: reduced ? 1 : 0.9 }}
             transition={reduced ? { duration: 0 } : springs.snappy}
-            className="flex min-h-12 min-w-12 shrink-0 items-center justify-center gap-1 rounded-2xl bg-foreground/[0.06] px-2.5 text-muted-foreground text-xs tabular-nums outline-none transition-colors active:bg-foreground/[0.1] focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex min-h-12 shrink-0 items-center justify-center gap-0.5 rounded-2xl bg-foreground/[0.06] pr-2 pl-3 font-medium text-foreground text-xs outline-none transition-colors active:bg-foreground/[0.1] focus-visible:ring-2 focus-visible:ring-ring"
           >
-            {waiting > 0 && <span className="font-medium text-foreground">{waiting}</span>}
-            <ChevronRight aria-hidden className="size-4" />
+            Queued
+            <ChevronRight aria-hidden className="size-4 text-muted-foreground" />
           </motion.button>
         )}
       </AnimatePresence>

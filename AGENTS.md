@@ -208,7 +208,8 @@ deliveries only, grouped by webhook and task or project setup, each task told by
 its folds' net changes as History lines (`changeLine`, `HistoryLineText`). On a phone (THR-271)
 the button at the end of the switcher's toggle, while it is on, opens the same summary as the
 switcher's `queued` view, listing all the server sent; both draw it from
-`AppShell/QuietModeQueue.tsx`.
+`AppShell/QuietModeQueue.tsx`, which never counts deliveries (a task's folded changes and each
+comment are separate deliveries, which says nothing useful to a reader).
 GitHub repositories connect to a workspace, one connection per repository (ADR 0017, THR-233:
 `github_connections`), and any number of its projects follow each one
 (`project_github_connections`); a project's status rules are its own

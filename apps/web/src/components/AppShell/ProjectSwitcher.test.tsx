@@ -239,15 +239,13 @@ describe('project switcher', () => {
     quiet.mode = { quiet: true, since: null, saving: false, usable: true, toggle: vi.fn() };
     quiet.queue = { ...quiet.queue, queued: queuedTask };
     const { onClose } = setup();
-    // Read as the switcher opens, so the way in can count it.
+    // Nothing is read until the view opens, and then each time it does.
+    expect(quiet.reads).toEqual([]);
+    fireEvent.click(button('Queued webhooks'));
     expect(quiet.reads).toContainEqual(['w1', true]);
-    const open = button('Queued webhooks');
-    expect(open).toHaveTextContent('1');
-    expect(open).toHaveAttribute('aria-description', '1 waiting');
-    fireEvent.click(open);
     const page = screen.getByRole('dialog', { name: 'Queued webhooks' });
     expect(page).toHaveTextContent('Quiet mode on');
-    expect(page).toHaveTextContent('1 delivery sends when you turn it off.');
+    expect(page).toHaveTextContent('These send when you turn it off.');
     expect(screen.getByRole('region', { name: 'Agent' })).toBeInTheDocument();
     expect(screen.getByRole('listitem', { name: 'KIT-4' })).toHaveTextContent('Created');
 
@@ -274,12 +272,14 @@ describe('project switcher', () => {
     expect(screen.getByRole('dialog', { name: 'Projects' })).toBeInTheDocument();
   });
 
-  it('offers no queue on a server that cannot tell it', () => {
+  it('falls back to the hint on a server that cannot tell what waits', () => {
     quiet.mode = { quiet: true, since: null, saving: false, usable: true, toggle: vi.fn() };
     quiet.queue = { ...quiet.queue, unsupported: true };
     setup();
-    expect(button('Quiet mode')).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.queryByRole('button', { name: 'Queued webhooks' })).toBeNull();
+    fireEvent.click(button('Queued webhooks'));
+    expect(screen.getByRole('dialog', { name: 'Queued webhooks' })).toHaveTextContent(
+      'Quiet mode on: webhooks are paused. Turn it off to send what changed.',
+    );
   });
 
   it('marks Settings while an update is waiting', () => {
