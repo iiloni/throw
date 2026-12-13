@@ -293,10 +293,11 @@ function isStaleSocket(error: unknown) {
 }
 
 /**
- * Reads a shape from Electric, once more on a fresh connection if the pooled one it went out
- * on had been closed. Electric closes idle keep-alive sockets on its own schedule, and a read
- * sent as it does fails at once (THR-262). A shape read is an idempotent GET, so it is safe to
- * send again; undici drops the broken socket, and anything else that fails is Electric's answer.
+ * Reads a shape from Electric, once more if the pooled connection it went out on had been
+ * closed. Electric closes idle keep-alive sockets on its own schedule, and a read sent as it
+ * does fails at once (THR-262). A shape read is an idempotent GET, so it is safe to send again.
+ * The broken socket leaves undici's pool, and one whose close is still in flight is all that
+ * could fail the second read the same way.
  */
 export async function fetchShape(url: URL, fetcher: typeof fetch = fetch) {
   try {
