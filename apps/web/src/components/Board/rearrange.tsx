@@ -5,6 +5,7 @@ import {
   motionValue,
 } from 'motion/react';
 import { Component } from 'react';
+import { isBoardCovered } from '@/components/CommandPalette/coverBoard';
 import { curves, springs } from '@/lib/motion';
 import { boardArriving, pageMoving } from '@/lib/pageTransition';
 import { type DragState, drag, landingSelection } from './drag';
@@ -35,8 +36,9 @@ import { isTaskCardHidden } from './taskTransition';
  * settles everything at once, and nothing animates until the board has settled after the drop,
  * except that the cards around a held selection's landing make room for it or close up behind it
  * as its cards fly home on copies of their own (`landing.ts`), which this leaves alone. Reduced
- * motion, a page transition and a board switch skip it all, and a card a task screen opens from
- * or lands in is left where it rests.
+ * motion, a page transition, a board switch and a drawer page resting over the whole board
+ * (`isBoardCovered`: its cards moving under the glass took the GPU memory the drawer needed)
+ * skip it all, and a card a task screen opens from or lands in is left where it rests.
  *
  * Elements opt in with `data-rearrange` (a key unique on the page). `data-rearrange-card` marks
  * a task's card, whose key is the task's id. A gallery's cards (`[data-layout] [data-slot]`)
@@ -296,7 +298,14 @@ export class RearrangeBoundary extends Component {
 function takeSnapshot() {
   // Every list updating in this commit shares the first one's reading.
   if (snapshot) return;
-  if (settling || heldBack() || reducedMotion() || pageMoving() || boardArriving()) {
+  if (
+    settling ||
+    heldBack() ||
+    reducedMotion() ||
+    pageMoving() ||
+    boardArriving() ||
+    isBoardCovered()
+  ) {
     settling = false;
     return;
   }

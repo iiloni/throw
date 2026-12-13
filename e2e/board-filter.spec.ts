@@ -918,6 +918,71 @@ test.describe('phone', () => {
       ]);
   });
 
+  test('the board stays painted under the resting search drawer, and changes in place as the search narrows it', async ({
+    page,
+  }) => {
+    const board = await sizedBoard(page);
+    await page.getByRole('button', { name: 'Search', exact: true }).click();
+    const drawer = page.locator('[data-drawer][data-page]');
+    await expect(drawer).toHaveAttribute('data-covers', '');
+    // Seen through the glass as under the backlog at full height: painted, and not shaded.
+    const painted = () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll('[data-drop-list] [data-card-id]')].some(
+          (card) => getComputedStyle(card).visibility === 'visible',
+        ),
+      );
+    expect(await painted()).toBe(true);
+    await expect(page.locator('[data-drawer-scrim] > div')).toHaveCSS('opacity', '0');
+    // Anything the board moves under the drawer from here on: a card shifted or flown.
+    await page.evaluate(() => {
+      const moved: string[] = [];
+      (window as unknown as { boardMoved: string[] }).boardMoved = moved;
+      new MutationObserver((records) => {
+        for (const record of records) {
+          const target = record.target as HTMLElement;
+          if (target.dataset.rearrange !== undefined && target.style.translate)
+            moved.push(target.dataset.rearrange);
+          for (const node of record.addedNodes)
+            if (node instanceof HTMLElement && node.dataset.rearrangeCopy !== undefined)
+              moved.push('copy');
+        }
+      }).observe(document.body, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ['style'],
+      });
+    });
+    await page.getByRole('button', { name: 'Filter and sort', exact: true }).click();
+    await section(page, 'Sort');
+    await page.getByRole('button', { name: 'Size', exact: true }).click();
+    await page.getByRole('button', { name: 'Largest', exact: true }).click();
+    await section(page, 'Size');
+    await page.getByRole('button', { name: /^Size XL,/ }).click();
+    const order = () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll('[data-card-id]')]
+          .filter((card) => card.closest('[data-drop-list]'))
+          .map((card) => card.getAttribute('data-card-id')),
+      );
+    await expect.poll(order).toEqual([board.ids['Low priority']]);
+    expect(
+      await page.evaluate(() => (window as unknown as { boardMoved: string[] }).boardMoved),
+    ).toEqual([]);
+    expect(await painted()).toBe(true);
+    // Dragged a little, the drawer stops covering, and the board under it is as it was.
+    const title = drawer.getByRole('heading').first();
+    const box = (await title.boundingBox())!;
+    const touch = await finger(page);
+    await touch.press({ x: box.x + box.width / 2, y: box.y + box.height / 2 }, 0);
+    await touch.move({ x: box.x + box.width / 2, y: box.y + box.height / 2 + 30 }, 150);
+    await expect(drawer).not.toHaveAttribute('data-covers');
+    expect(await painted()).toBe(true);
+    await touch.lift();
+    await expect(drawer).toHaveAttribute('data-covers', '');
+  });
+
   test('the search drawer feathers overflowing results and still dismisses on pull from the top', async ({
     page,
   }) => {

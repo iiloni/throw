@@ -1,6 +1,19 @@
-import { describe, expect, it } from 'vitest';
+import { act, render } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const cover = vi.hoisted(() => vi.fn(() => false));
+vi.mock('@/components/CommandPalette/coverBoard', () => ({ isBoardCovered: cover }));
+
 import type { DragState } from './drag';
-import { heldBack, landingCards, MAX_CHANGES, planRearrangement, type Seen } from './rearrange';
+import {
+  heldBack,
+  landingCards,
+  MAX_CHANGES,
+  planRearrangement,
+  RearrangeBoundary,
+  type Seen,
+  settleRearrangements,
+} from './rearrange';
 
 const build = document.createElement('section');
 const review = document.createElement('section');
@@ -174,5 +187,61 @@ describe('a held selection landing', () => {
       ['shift', 'a'],
       ['shift', 'b'],
     ]);
+  });
+});
+
+describe('RearrangeBoundary', () => {
+  const ROW = 92;
+
+  /** A column whose places are laid out from the top, in the order given. */
+  function Column({ order }: { order: string[] }) {
+    return (
+      <section data-drop-list="">
+        {order.map((key) => (
+          <div key={key} data-rearrange={key}>
+            {key}
+          </div>
+        ))}
+        <RearrangeBoundary />
+      </section>
+    );
+  }
+
+  beforeEach(() => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false }));
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const key = this.dataset.rearrange;
+      const index = key ? [...(this.parentElement?.children ?? [])].indexOf(this) : 0;
+      return { x: 0, y: index * ROW, left: 0, top: index * ROW, width: 280, height: 80 } as DOMRect;
+    });
+  });
+
+  afterEach(() => {
+    settleRearrangements();
+    cover.mockReturnValue(false);
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  async function reorder() {
+    const view = render(<Column order={['a', 'b', 'c']} />);
+    view.rerender(<Column order={['c', 'a', 'b']} />);
+    await act(() => Promise.resolve());
+    return [...view.container.querySelectorAll<HTMLElement>('[data-rearrange]')].map(
+      (place) => place.style.translate,
+    );
+  }
+
+  it('springs places to their new order from where they were drawn', async () => {
+    const shifted = await reorder();
+    expect(shifted.filter(Boolean)).toHaveLength(3);
+  });
+
+  it('changes places at once while a drawer page rests over the whole board', async () => {
+    cover.mockReturnValue(true);
+    const shifted = await reorder();
+    expect(shifted.filter(Boolean)).toHaveLength(0);
   });
 });
