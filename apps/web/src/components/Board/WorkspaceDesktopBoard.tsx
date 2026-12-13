@@ -21,6 +21,7 @@ import {
   BoardUnderPane,
   boardRestWidth,
   OpenTaskPane,
+  SeamFades,
   SelectionBar,
   usePaneCover,
   usePaneSpace,
@@ -116,6 +117,7 @@ export function WorkspaceDesktopBoard() {
               >
                 <ScrollAreaViewport
                   data-autoscroll-x=""
+                  sideways
                   className="[&>div]:!flex-row [&>div]:h-full [&>div]:gap-3 [&>div]:px-6"
                 >
                   {lanes.map((lane, index) => (
@@ -138,6 +140,7 @@ export function WorkspaceDesktopBoard() {
                     </BoardColumn>
                   ))}
                 </ScrollAreaViewport>
+                <SeamFades />
                 <ScrollBar orientation="horizontal" />
               </ScrollArea>
             )}

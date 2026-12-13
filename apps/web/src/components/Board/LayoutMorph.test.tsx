@@ -1,7 +1,16 @@
 import { render } from '@testing-library/react';
 import { type CSSProperties, useRef } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { blendInsets, clipPathOf, insetsOf, LayoutMorph, maskOf, REACH } from './LayoutMorph';
+import {
+  blendInsets,
+  clipPathOf,
+  insetsOf,
+  LayoutMorph,
+  maskOf,
+  REACH,
+  railInsets,
+  seamFade,
+} from './LayoutMorph';
 
 /** Each element's box in a layout jsdom does not draw, by its id. */
 function lay(boxes: Record<string, DOMRect>) {
@@ -200,5 +209,58 @@ describe('LayoutMorph', () => {
     rerender(<Half compact reduced />);
     expect(container.querySelector('[data-layout-morph]')).toBeNull();
     expect(container.querySelector('#compact')).not.toBeNull();
+  });
+});
+
+describe("the board's sides", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  /** A board row: a backlog rail, the columns' scroller with its side fades, a closed rail. */
+  function row(more: { left?: boolean; right?: boolean }) {
+    const { container } = render(
+      <div data-board-row="">
+        <aside id="start" className="board-rail" data-side="start" />
+        <div data-board-layout="">
+          <div
+            id="seam"
+            data-slot="scroll-area"
+            data-seam=""
+            data-more-left={more.left ? '' : undefined}
+            data-more-right={more.right ? '' : undefined}
+          >
+            <div data-slot="scroll-area-viewport" />
+            <span id="fade-left" data-side-fade="left" />
+            <span id="fade-right" data-side-fade="right" />
+          </div>
+        </div>
+        <aside id="end" className="board-rail" data-side="end" />
+      </div>,
+    );
+    return container.querySelector<HTMLElement>('#seam')!;
+  }
+
+  const viewport = { x: 100, y: 0, width: 600, height: 600 };
+
+  it('fades only the sides with more past them, as wide as their scrims', () => {
+    lay({
+      'fade-left': new DOMRect(100, 0, 16, 600),
+      'fade-right': new DOMRect(684, 0, 16, 600),
+    });
+    const area = row({ left: true });
+    expect(seamFade(area, 'left')).toBe(16);
+    expect(seamFade(area, 'right')).toBe(0);
+  });
+
+  it('ends at a sticky rail lying over the scroller, and not at one laid out beside it', () => {
+    lay({
+      start: new DOMRect(40, 0, 120, 600),
+      end: new DOMRect(700, 0, 56, 600),
+    });
+    expect(railInsets(row({}), viewport)).toEqual({ left: 60, right: 0 });
+  });
+
+  it('takes nothing from a rail drawn nowhere', () => {
+    lay({ start: new DOMRect(0, 0, 0, 0), end: new DOMRect(0, 0, 0, 0) });
+    expect(railInsets(row({}), viewport)).toEqual({ left: 0, right: 0 });
   });
 });
