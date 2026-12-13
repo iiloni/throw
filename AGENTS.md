@@ -17,7 +17,14 @@ navigation. The rail springs its width by painted frames (`useNavRail` in `lib/n
 its labels, badges, project menus and lockup are laid out for the open rail, clipped, and
 faded by how open it is (`--rail-open`, `rail-label` / `rail-shut` in `styles.css`), never
 swapped mid-spring, and while it moves `railSlide` hands boards their resting width once
-(`useWidth`). On a phone the shell also owns the one drawer (`Drawer/DrawerHost.tsx`, ADR 0009),
+(`useWidth`). The rail reads in three groups (THR-269): the workspace's places (Search,
+Activity, All projects and, on a board, Dependency graph) in a `Workspace` nav that never
+scrolls; the `Projects` nav under its `RailHeading` (a label open, a short rule shut), the only
+part that scrolls; and a foot under a hairline (sync, Quiet mode, Settings, the account, the
+toggle). Project rows are `tall` (48 px, for their app icons); the rest are 44 px. The phone
+switcher reads the same way: account, workspace and quiet mode in one group
+(`data-switcher-context`), Activity and All projects as a pair of tiles, then the projects under
+their count and New project, and the footer. On a phone the shell also owns the one drawer (`Drawer/DrawerHost.tsx`, ADR 0009),
 which stays mounted as screens change: each board, the dependency graph and settings hand it
 their dock, pages and move target with `useDrawerSlot`, and management forms lend it pages
 through `ManagementSurface`. On a phone the title, or a pull down from
@@ -142,8 +149,9 @@ boundary without columns: it hands the store the workspace's tasks under `activi
 workspace board), so a row opens the board's own `OpenTaskPane` beside the list on a desktop and a
 `TaskScreen` on a phone, `?task=` keeps Back on Activity, and `TaskDetails`' auto-clear reads it.
 `TaskContent.host` names Back (`Back to Activity`) and adds Show on board. Its entries are the rail's
-Activity row (a jade dot shut, a count open), a bell beside the phone switcher's Close (a drawer page's `actions`), a jade dot on the
-phone title (opposite quiet mode's mark), and the palette's Go to (`matchesPlace`); on a phone the
+Activity row (a jade dot shut, a count open), the phone switcher's Activity tile beside All
+projects (with the count), a jade dot on the phone title's chevron (quiet mode's mark keeps the
+icon's corner), and the palette's Go to (`matchesPlace`); on a phone the
 dock holds Unread / All and a Filters page. A pull down from its top opens the switcher, as on a board, and page transitions treat it as a board (`pageAt`).
 
 Personal time reminders (ADR 0021) sync as `reminders` behind the `reminders` capability.

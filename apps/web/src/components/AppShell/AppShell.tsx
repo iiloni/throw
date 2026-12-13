@@ -479,62 +479,109 @@ export function AppShell() {
               <div className="overflow-hidden px-3">
                 <ShellMenu expanded={expanded} />
               </div>
+              {/*
+                The workspace's own places stand above its projects and never scroll with them,
+                so Activity and All projects stay in reach however many projects there are.
+              */}
               {workspace && (
-                <div className={cn('mt-3 pl-3', sidebarConnected ? 'relative z-20 pr-0' : 'pr-3')}>
-                  <RailButton
-                    label="Search"
-                    hintLabel={searchHint}
-                    shortcut="search"
-                    expanded={expanded}
-                    expandedControl={boardSearch ? searchActive : undefined}
-                    connected={sidebarConnected}
-                    active={searchActive && !sidebarConnected}
-                    className={cn(
-                      !searchActive &&
-                        searchFiltered &&
-                        'bg-accent/60 font-medium text-brand-link hover:bg-accent',
-                    )}
-                    badge={
-                      searchFiltered ? (
-                        <span
-                          aria-hidden
-                          data-search-filter-badge=""
-                          className="ml-auto flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-brand px-1.5 font-semibold text-[0.6875rem] text-brand-foreground tabular-nums"
-                        >
-                          {searchFilterCount}
-                        </span>
-                      ) : undefined
-                    }
-                    onClick={toggleRailSearch}
-                  >
-                    <span className="relative flex items-center justify-center">
-                      <Search className="size-5" aria-hidden />
-                      {searchFiltered && (
-                        <span
-                          aria-hidden
-                          data-search-filter-dot=""
-                          className="rail-shut absolute -top-0.5 -right-0.5 size-2 rounded-full bg-brand"
-                        />
+                <nav aria-label="Workspace" className="mt-3 flex flex-col gap-0.5">
+                  <div className={cn('pl-3', sidebarConnected ? 'relative z-20 pr-0' : 'pr-3')}>
+                    <RailButton
+                      label="Search"
+                      hintLabel={searchHint}
+                      shortcut="search"
+                      expanded={expanded}
+                      expandedControl={boardSearch ? searchActive : undefined}
+                      connected={sidebarConnected}
+                      active={searchActive && !sidebarConnected}
+                      className={cn(
+                        !searchActive &&
+                          searchFiltered &&
+                          'bg-accent/60 font-medium text-brand-link hover:bg-accent',
                       )}
-                    </span>
-                  </RailButton>
-                </div>
+                      badge={
+                        searchFiltered ? (
+                          <span
+                            aria-hidden
+                            data-search-filter-badge=""
+                            className="ml-auto flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-brand px-1.5 font-semibold text-[0.6875rem] text-brand-foreground tabular-nums"
+                          >
+                            {searchFilterCount}
+                          </span>
+                        ) : undefined
+                      }
+                      onClick={toggleRailSearch}
+                    >
+                      <span className="relative flex items-center justify-center">
+                        <Search className="size-5" aria-hidden />
+                        {searchFiltered && (
+                          <span
+                            aria-hidden
+                            data-search-filter-dot=""
+                            className="rail-shut absolute -top-0.5 -right-0.5 size-2 rounded-full bg-brand"
+                          />
+                        )}
+                      </span>
+                    </RailButton>
+                  </div>
+                  <div className="flex flex-col gap-0.5 px-3">
+                    <RailButton
+                      label="Activity"
+                      href={`/w/${workspace.id}/activity`}
+                      expanded={expanded}
+                      active={activity}
+                      aria-description={unread > 0 ? unreadLabel(unread) : undefined}
+                      data-rail-activity=""
+                      badge={
+                        unread > 0 ? (
+                          <span
+                            data-unread-count=""
+                            className="mr-1.5 ml-auto flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-brand px-1.5 font-semibold text-[0.6875rem] text-brand-foreground tabular-nums"
+                          >
+                            {unread > 99 ? '99+' : unread}
+                          </span>
+                        ) : undefined
+                      }
+                      onClick={goActivity}
+                    >
+                      <span className="relative flex items-center justify-center">
+                        <Bell aria-hidden className="size-5" />
+                        {unread > 0 && (
+                          <span
+                            aria-hidden
+                            data-unread-dot=""
+                            className="rail-shut absolute -top-0.5 -right-0.5 size-2 rounded-full bg-brand"
+                          />
+                        )}
+                      </span>
+                    </RailButton>
+                    <RailButton
+                      label="All projects"
+                      href={`/w/${workspace.id}/board`}
+                      expanded={expanded}
+                      active={crossBoard}
+                      onClick={goBoard}
+                    >
+                      <Columns3 aria-hidden className="size-5" />
+                    </RailButton>
+                    {/* Last, so the places above it keep their rows as boards come and go. */}
+                    {fullBoard && (
+                      <RailButton
+                        label="Dependency graph"
+                        expanded={expanded}
+                        pressed={view === 'graph'}
+                        active={view === 'graph'}
+                        onClick={() => showView(view === 'graph' ? 'board' : 'graph')}
+                      >
+                        <Network aria-hidden className="size-5" />
+                      </RailButton>
+                    )}
+                  </div>
+                </nav>
               )}
-              {fullBoard && (
-                <div className="mt-1 px-3">
-                  <RailButton
-                    label="Dependency graph"
-                    expanded={expanded}
-                    pressed={view === 'graph'}
-                    active={view === 'graph'}
-                    onClick={() => showView(view === 'graph' ? 'board' : 'graph')}
-                  >
-                    <Network aria-hidden className="size-5" />
-                  </RailButton>
-                </div>
-              )}
-              <ScrollBox edges className="mt-5 flex-1 [--scrollbar-inset:0.5rem]">
-                <nav aria-label="Projects" className="flex flex-col gap-1 px-3">
+              {workspace && <RailHeading label="Projects" />}
+              <ScrollBox edges className="flex-1 [--scrollbar-inset:0.5rem]">
+                <nav aria-label="Projects" className="flex flex-col gap-1 px-3 pb-1">
                   <Reorder.Group
                     ref={railList}
                     as="div"
@@ -562,6 +609,7 @@ export function AppShell() {
                             active={projectBoard && project?.id === item.id}
                             tint={item.color}
                             menuRoom
+                            tall
                             onClick={() => selectProject(item.workspaceId, item.id)}
                           >
                             {/* An app icon fills more of the row than a line icon: at 28 px
@@ -610,63 +658,24 @@ export function AppShell() {
                     <RailButton
                       label="New project"
                       expanded={expanded}
+                      tall
                       onClick={() => setForm({ kind: 'new-project', workspace })}
                     >
                       <Plus aria-hidden className="size-5" />
                     </RailButton>
                   )}
-                  {workspace && (
-                    <div className="mt-3 flex flex-col gap-1 border-t pt-3">
-                      <RailButton
-                        label="All projects"
-                        href={`/w/${workspace.id}/board`}
-                        expanded={expanded}
-                        active={crossBoard}
-                        onClick={goBoard}
-                      >
-                        <Columns3 aria-hidden className="size-5" />
-                      </RailButton>
-                      <RailButton
-                        label="Activity"
-                        href={`/w/${workspace.id}/activity`}
-                        expanded={expanded}
-                        active={activity}
-                        aria-description={unread > 0 ? unreadLabel(unread) : undefined}
-                        data-rail-activity=""
-                        badge={
-                          unread > 0 ? (
-                            <span
-                              data-unread-count=""
-                              className="mr-1.5 ml-auto flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-brand px-1.5 font-semibold text-[0.6875rem] text-brand-foreground tabular-nums"
-                            >
-                              {unread > 99 ? '99+' : unread}
-                            </span>
-                          ) : undefined
-                        }
-                        onClick={goActivity}
-                      >
-                        <span className="relative flex items-center justify-center">
-                          <Bell aria-hidden className="size-5" />
-                          {unread > 0 && (
-                            <span
-                              aria-hidden
-                              data-unread-dot=""
-                              className="rail-shut absolute -top-0.5 -right-0.5 size-2 rounded-full bg-brand"
-                            />
-                          )}
-                        </span>
-                      </RailButton>
-                    </div>
-                  )}
                 </nav>
               </ScrollBox>
-              <div className="mt-3 flex flex-col gap-2 overflow-hidden px-3">
+              {/*
+                The rail's foot: what the device and its account are doing, then the way to
+                settings, the account and the rail's own width, under a hairline of their own.
+              */}
+              <div className="mx-3 mt-2 flex flex-col gap-0.5 overflow-hidden border-t pt-2">
                 {fullBoard && (
-                  <div className="px-2">
+                  <div className="px-2 py-1.5 empty:hidden">
                     <SyncIndicator />
                   </div>
                 )}
-
                 {quietMode && (
                   <QuietModeHoverCard workspaceId={workspace?.id} mode={quietMode}>
                     <RailButton
@@ -696,7 +705,6 @@ export function AppShell() {
                     </RailButton>
                   </QuietModeHoverCard>
                 )}
-                <AccountSwitcher expanded={expanded} />
                 <SettingsContextMenu>
                   <RailButton
                     label="Settings"
@@ -713,6 +721,7 @@ export function AppShell() {
                     </span>
                   </RailButton>
                 </SettingsContextMenu>
+                <AccountSwitcher expanded={expanded} />
                 <RailButton
                   label={expanded ? 'Collapse navigation' : 'Expand navigation'}
                   shortcut="toggleRail"
@@ -781,6 +790,22 @@ export function AppShell() {
   );
 }
 
+/**
+ * A section's name in the open rail, and a short rule on the icon column in the shut one: both
+ * laid out at once and faded by how open the rail is, never swapped.
+ */
+function RailHeading({ label }: { label: string }) {
+  return (
+    <div aria-hidden className="relative mt-4 h-7 shrink-0 overflow-hidden">
+      <span className="rail-label absolute inset-y-0 left-5 flex items-center whitespace-nowrap font-medium text-muted-foreground text-xs">
+        {label}
+      </span>
+      {/* Centred on the icon column: the rail's 12 px inset, the row's 8 px and half its 40 px box. */}
+      <span className="rail-shut absolute top-1/2 left-7 h-px w-6 bg-border" />
+    </div>
+  );
+}
+
 function RailButton({
   label,
   hintLabel,
@@ -794,6 +819,7 @@ function RailButton({
   connected,
   badge,
   menuRoom = false,
+  tall = false,
   children,
   onClick,
   href,
@@ -824,6 +850,11 @@ function RailButton({
   badge?: ReactNode;
   /** Leaves room at the end of the open row for a menu button laid over it. */
   menuRoom?: boolean;
+  /**
+   * A project's height: its app icon needs the taller row to sit concentric in it. The rail's
+   * other rows are a little shorter, so the places, projects and foot read as their own groups.
+   */
+  tall?: boolean;
   /** A project's color: its icon takes it, and so does the row while it is the open one. */
   tint?: string | null;
   children: ReactNode;
@@ -843,7 +874,8 @@ function RailButton({
     'data-connected': connected ? '' : undefined,
     'data-color': tint ?? undefined,
     className: cn(
-      'relative flex h-12 shrink-0 items-center px-2 text-left text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
+      'relative flex shrink-0 items-center px-2 text-left text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
+      tall ? 'h-12' : 'h-11',
       connected
         ? 'search-rail-connected -mr-px w-[calc(100%+1px)] pr-5 font-semibold text-foreground'
         : cn(
