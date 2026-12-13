@@ -503,7 +503,7 @@ test('lists the webhooks linked to each agent, with what they follow and why the
 
   fireEvent.click(within(card).getByRole('button', { name: 'Edit webhook Orchestrator wake' }));
   const form = await screen.findByRole('dialog', { name: 'Edit webhook' });
-  expect(within(form).getByLabelText('Wakes it for')).toHaveValue('project_and_mentions');
+  expect(within(form).getByRole('combobox', { name: 'Sends' })).toHaveValue('project_and_mentions');
   expect(within(form).getByRole('alert')).toHaveTextContent('@Reviewer can’t reach Site');
 });
 
@@ -516,14 +516,12 @@ test('adds a webhook already linked to the agent, in its workspace (THR-252)', a
   const form = await screen.findByRole('dialog', { name: 'Create webhook' });
   expect(within(form).queryByLabelText('Workspace')).toBeNull();
   // The agent is fixed, not a choice, so nothing in the form can drop the link.
-  expect(within(form).getByRole('group', { name: 'Sends' })).toHaveTextContent(
-    'When @Spare is mentioned or replied to',
-  );
-  expect(within(form).queryByRole('combobox', { name: 'Sends' })).toBeNull();
+  expect(within(form).getByRole('group', { name: 'Agent' })).toHaveTextContent('@Spare');
+  expect(within(form).getByText(/Wakes @Spare, within its access/)).toBeInTheDocument();
+  expect(within(form).queryByRole('combobox', { name: 'Agent' })).toBeNull();
   fireEvent.change(within(form).getByLabelText('Project'), { target: { value: site.id } });
-  fireEvent.change(within(form).getByLabelText('Wakes it for'), {
-    target: { value: 'project_and_mentions' },
-  });
+  // A project's changes and the agent's mentions anywhere, unless told otherwise.
+  expect(within(form).getByRole('combobox', { name: 'Sends' })).toHaveValue('project_and_mentions');
   fireEvent.change(within(form).getByLabelText('Name'), { target: { value: 'Spare wake' } });
   fireEvent.change(within(form).getByLabelText('Receiver URL'), {
     target: { value: 'https://hooks.example.com/throw' },
@@ -551,11 +549,11 @@ test('links a webhook to an agent the list has not caught up with yet (THR-252)'
   const card = screen.getByRole('region', { name: 'Spare' });
   fireEvent.click(within(card).getByRole('button', { name: 'Add a webhook for Spare' }));
   const form = await screen.findByRole('dialog', { name: 'Create webhook' });
-  expect(within(form).getByRole('group', { name: 'Sends' })).toHaveTextContent(
-    'When @Spare is mentioned or replied to',
-  );
+  expect(within(form).getByRole('group', { name: 'Agent' })).toHaveTextContent('@Spare');
   fireEvent.change(within(form).getByLabelText('Project'), { target: { value: site.id } });
-  expect(within(form).getByLabelText('Wakes it for')).toHaveValue('mentions');
+  fireEvent.change(within(form).getByRole('combobox', { name: 'Sends' }), {
+    target: { value: 'mentions' },
+  });
   fireEvent.change(within(form).getByLabelText('Name'), { target: { value: 'Spare wake' } });
   fireEvent.change(within(form).getByLabelText('Receiver URL'), {
     target: { value: 'https://hooks.example.com/throw' },

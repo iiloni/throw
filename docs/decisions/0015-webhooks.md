@@ -213,8 +213,7 @@ off: the rail's toggle on a desktop, a switch in the phone's project switcher.
 A webhook that wakes an agent for every change wakes it for every keystroke someone else
 saves. An agent that is asked things in comments only needs waking when it is asked. A
 webhook can therefore **follow one agent's mentions** (THR-216): `mentionAgentId`, one of the
-owner's own agents in the webhook's workspace (Settings' **Sends** field: "When @Name is
-mentioned or replied to").
+owner's own agents in the webhook's workspace (Settings' **Agent** field).
 
 - **Replies count as mentions** (THR-251). Someone answering the agent's comment with Reply
   is talking to it, whether or not they repeat `@Name`. A new comment that replies to one the
@@ -286,9 +285,12 @@ mentioned inside its project, and the project's one ignoring the agent's pause a
   sends none: an update that clears a combined webhook's agent or project leaves it with
   `mentions`, a plain project webhook or the agent's mentions anywhere, which is what that app
   shows. The database keeps `project_and_mentions` to webhooks with both.
-- **Settings.** Settings → Webhooks offers **Wakes it for** once an agent and a project are
-  chosen, and Settings → Agents lists each agent's linked webhooks on its card, editable in
-  place, with one already linked a tap away.
+- **Settings.** The webhook form names the linked **Agent** and says it wakes that agent within
+  its access. Its **Sends** field offers, once a project is chosen too, every change there with
+  the agent's mentions and replies anywhere (the default) or only its mentions and replies in the
+  project; without a project it states that it sends the agent's mentions and replies anywhere
+  it reaches. Settings → Agents lists each agent's linked webhooks on its card, editable in
+  place, and adds one already linked to it, with the agent fixed.
 
 ### Delivery
 
@@ -355,7 +357,7 @@ behave as before unless quiet mode was turned on elsewhere.
 
 Mention webhooks are an addition too. The list answers `mentionTargets: true`, each webhook's
 `mentionAgentId` (null for every change) and each workspace's `agents` (the user's own, for
-the picker). A new app offers **Sends** and sends `mentionAgentId` only when the list says
+the picker). A new app offers **Agent** and sends `mentionAgentId` only when the list says
 `mentionTargets`, since an older server's strict bodies refuse it; a webhook from an older
 server reads as following every change. An older app never sends the field, and leaves a
 webhook's target alone when it edits other fields.

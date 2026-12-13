@@ -181,10 +181,10 @@ test('a webhook that wakes an agent only when it is @mentioned, read back with m
     const form = page.getByRole('dialog', { name: 'Create webhook' });
     await form.getByLabel('Name').fill('Wake the reviewer');
     await form.getByLabel('Receiver URL').fill(receiver.url());
-    await form
-      .getByLabel('Sends')
-      .selectOption({ label: 'When @Reviewer is mentioned or replied to' });
-    await expect(form.getByText(/newly mentions @Reviewer/)).toBeVisible();
+    await form.getByLabel('Agent', { exact: true }).selectOption({ label: '@Reviewer' });
+    await expect(form.getByRole('group', { name: 'Sends' })).toContainText(
+      'Mentions and replies anywhere it can reach',
+    );
     await form.getByRole('button', { name: 'Create webhook' }).click();
     const reveal = page.getByRole('dialog', { name: 'Copy your signing secret' });
     const secret = await reveal.getByRole('textbox', { name: 'Signing secret' }).inputValue();
@@ -324,13 +324,9 @@ test('one webhook wakes an orchestrator for its project and its mentions anywher
     const form = page.getByRole('dialog', { name: 'Create webhook' });
     await form.getByLabel('Name').fill('Wake the orchestrator');
     await form.getByLabel('Receiver URL').fill(receiver.url());
-    await expect(form.getByRole('group', { name: 'Sends' })).toContainText(
-      'When @Orchestrator is mentioned or replied to',
-    );
+    await expect(form.getByRole('group', { name: 'Agent' })).toContainText('@Orchestrator');
     await form.getByLabel('Project').selectOption({ label: 'Site (SITE)' });
-    await form
-      .getByLabel('Wakes it for')
-      .selectOption({ label: 'Every change in Site, and mentions and replies anywhere' });
+    await expect(form.getByRole('combobox', { name: 'Sends' })).toHaveValue('project_and_mentions');
     await form.getByRole('button', { name: 'Create webhook' }).click();
     const reveal = page.getByRole('dialog', { name: 'Copy your signing secret' });
     const secret = await reveal.getByRole('textbox', { name: 'Signing secret' }).inputValue();

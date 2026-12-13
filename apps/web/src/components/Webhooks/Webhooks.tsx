@@ -412,15 +412,16 @@ function ProjectSelect({
   );
 }
 
+const linkHelp = (agent: string) =>
+  `Wakes @${agent}, within its access: nothing while it is paused, nothing from a project it can’t reach, and never its own writes.`;
+
 /**
- * What the webhook follows: every change in its scope, or only comments that newly mention one
- * of the user's agents (THR-216) or reply to its comments (THR-251), to wake that agent when it
- * is asked something.
+ * Which of the user's agents a webhook is linked to (THR-216, THR-252), or none: one linked to an
+ * agent wakes it, so it follows only what the agent may act on.
  */
-function MentionTarget({
+function AgentSelect({
   agents,
   project,
-  agentTriggers,
   value,
   onChange,
   disabled,
@@ -428,8 +429,6 @@ function MentionTarget({
   agents: Workspaces[number]['agents'];
   /** Whether the webhook is limited to one project. */
   project: boolean;
-  /** The server checks the agent's reach and offers what it wakes for (THR-252). */
-  agentTriggers: boolean;
   value: string | null;
   onChange: (agentId: string | null) => void;
   disabled: boolean;
@@ -440,7 +439,7 @@ function MentionTarget({
   return (
     <div className="flex flex-col gap-2">
       <label htmlFor={id} className="font-medium text-sm">
-        Sends
+        Agent
       </label>
       <select
         id={id}
@@ -450,84 +449,106 @@ function MentionTarget({
         aria-describedby={help}
         disabled={disabled}
       >
-        <option value="">Every change</option>
+        <option value="">None</option>
         {agents.map((item) => (
           <option key={item.id} value={item.id}>
-            When @{item.name} is mentioned or replied to{item.paused ? ' (paused)' : ''}
+            @{item.name}
+            {item.paused ? ' (paused)' : ''}
           </option>
         ))}
-        {value && !agent && (
-          <option value={value}>When its agent is mentioned or replied to</option>
-        )}
+        {value && !agent && <option value={value}>Its agent</option>}
       </select>
       <p id={help} className="text-muted-foreground text-sm">
         {value
-          ? mentionHelp(agent?.name ?? 'the agent', project, agentTriggers)
-          : 'Sends a notice for every task, comment and project change.'}
+          ? linkHelp(agent?.name ?? 'the agent')
+          : `Sends every task, comment and project change in ${project ? 'the chosen project' : 'every project'}.`}
       </p>
     </div>
   );
 }
 
-function mentionHelp(agent: string, project: boolean, agentTriggers: boolean) {
-  return project && agentTriggers
-    ? `Follows @${agent}: only the projects it can reach, nothing while it is paused, and never its own writes.`
-    : `Sends a comment notice when a comment newly mentions @${agent} or replies to one of its comments, on any task in ${project ? (agentTriggers ? 'the chosen project' : 'the chosen project, if the agent can reach it') : 'a project the agent can reach'}, while it is not paused. Its own comments never wake it.`;
-}
-
-/**
- * The agent a webhook added from its card follows, shown as fixed text rather than a choice: a
- * webhook made there is that agent's, and unlinking it is an edit away.
- */
-function LinkedAgent({
-  name,
-  paused,
-  project,
-  agentTriggers,
+/** A field shown as fixed text, for what the form does not let the user change. */
+function FixedField({
+  label,
+  help,
+  children,
 }: {
-  name: string;
-  paused: boolean;
-  project: boolean;
-  agentTriggers: boolean;
+  label: string;
+  help: string;
+  children: ReactNode;
 }) {
-  const help = useId();
+  const helpId = useId();
   return (
-    <fieldset aria-describedby={help} className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
-      <legend className="mb-2 p-0 font-medium text-sm">Sends</legend>
-      <p className="rounded-md border border-input px-3 py-2 text-sm">
-        When @{name} is mentioned or replied to{paused ? ' (paused)' : ''}
-      </p>
-      <p id={help} className="text-muted-foreground text-sm">
-        {mentionHelp(name, project, agentTriggers)}
+    <fieldset aria-describedby={helpId} className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
+      <legend className="mb-2 p-0 font-medium text-sm">{label}</legend>
+      <p className="rounded-md border border-input px-3 py-2 text-sm">{children}</p>
+      <p id={helpId} className="text-muted-foreground text-sm">
+        {help}
       </p>
     </fieldset>
   );
 }
 
 /**
- * What a webhook linked to an agent and a project wakes it for (THR-252): mentions in the project
- * alone, or every change there with its mentions anywhere, so one webhook wakes an agent that
- * looks after a project without a second one for its mentions elsewhere.
+ * The agent a webhook added from its card is linked to, fixed: a webhook made there is that
+ * agent's, and unlinking it is an edit away.
  */
-function AgentTrigger({
+function LinkedAgent({ name, paused }: { name: string; paused: boolean }) {
+  return (
+    <FixedField label="Agent" help={linkHelp(name)}>
+      @{name}
+      {paused ? ' (paused)' : ''}
+    </FixedField>
+  );
+}
+
+/**
+ * What a webhook linked to an agent sends (THR-252). With a project: every change there with the
+ * agent's mentions and replies anywhere, so one webhook wakes an agent that looks after a
+ * project, or those mentions in the project alone. Without one, or from a server that cannot
+ * combine them, only its mentions and replies.
+ */
+function AgentSends({
   agent,
   project,
+  agentTriggers,
   value,
   onChange,
   disabled,
 }: {
   agent: string;
-  project: string;
+  /** The webhook's project's name, if it has one. */
+  project: string | null;
+  /** The server combines a project's changes with the agent's mentions. */
+  agentTriggers: boolean;
   value: WebhookAgentTrigger;
   onChange: (trigger: WebhookAgentTrigger) => void;
   disabled: boolean;
 }) {
   const id = useId();
   const help = useId();
+  if (!project)
+    return (
+      <FixedField
+        label="Sends"
+        help={`Comments in any project @${agent} can reach that mention it or reply to one of its comments.${agentTriggers ? ' Choose a project to also send every change in it.' : ''}`}
+      >
+        Mentions and replies anywhere it can reach
+      </FixedField>
+    );
+  if (!agentTriggers)
+    return (
+      <FixedField
+        label="Sends"
+        help={`Comments in ${project} that mention @${agent} or reply to one of its comments, if it can reach ${project}.`}
+      >
+        Mentions and replies in {project}
+      </FixedField>
+    );
   return (
     <div className="flex flex-col gap-2">
       <label htmlFor={id} className="font-medium text-sm">
-        Wakes it for
+        Sends
       </label>
       <select
         id={id}
@@ -537,15 +558,15 @@ function AgentTrigger({
         aria-describedby={help}
         disabled={disabled}
       >
-        <option value="mentions">Mentions and replies in {project}</option>
         <option value="project_and_mentions">
           Every change in {project}, and mentions and replies anywhere
         </option>
+        <option value="mentions">Only mentions and replies in {project}</option>
       </select>
       <p id={help} className="text-muted-foreground text-sm">
         {value === 'project_and_mentions'
-          ? `Sends every task, comment and project change in ${project}, and comments in any other project @${agent} can reach that mention it or reply to it. A mention in ${project} is sent once.`
-          : `Sends only comments in ${project} that mention @${agent} or reply to one of its comments.`}
+          ? `Every task, comment and project change in ${project}, and any comment elsewhere that mentions @${agent} or replies to one of its comments. A mention in ${project} is sent once.`
+          : `Only comments in ${project} that mention @${agent} or reply to one of its comments.`}
       </p>
     </div>
   );
@@ -651,7 +672,8 @@ function CreateWebhook({
   const [mentionAgentId, setMentionAgentId] = useState<string | null>(
     preset?.mentionAgentId ?? null,
   );
-  const [agentTrigger, setAgentTrigger] = useState<WebhookAgentTrigger>('mentions');
+  // A webhook linked to an agent and a project wakes it for both unless told otherwise.
+  const [agentTrigger, setAgentTrigger] = useState<WebhookAgentTrigger>('project_and_mentions');
   const [ignoreTokenWrites, setIgnoreTokenWrites] = useState(true);
   const [quietWindowSeconds, setQuietWindowSeconds] = useState(0);
   const [secret, setSecret] = useState<string | null>(null);
@@ -772,6 +794,20 @@ function CreateWebhook({
               )}
             </Field>
           )}
+          {preset ? (
+            <LinkedAgent name={preset.agentName} paused={agent?.paused ?? false} />
+          ) : (
+            mentionTargets &&
+            agents.length > 0 && (
+              <AgentSelect
+                agents={agents}
+                project={projectId !== null}
+                value={mentionAgentId}
+                onChange={setMentionAgentId}
+                disabled={busy}
+              />
+            )
+          )}
           <Field label="Project">
             {(id) => (
               <ProjectSelect
@@ -783,30 +819,11 @@ function CreateWebhook({
               />
             )}
           </Field>
-          {preset ? (
-            <LinkedAgent
-              name={preset.agentName}
-              paused={agent?.paused ?? false}
-              project={projectId !== null}
-              agentTriggers={agentTriggers}
-            />
-          ) : (
-            mentionTargets &&
-            agents.length > 0 && (
-              <MentionTarget
-                agents={agents}
-                project={projectId !== null}
-                agentTriggers={agentTriggers}
-                value={mentionAgentId}
-                onChange={setMentionAgentId}
-                disabled={busy}
-              />
-            )
-          )}
-          {agentTriggers && mentionAgentId && agentName && project && (
-            <AgentTrigger
+          {mentionAgentId && agentName && (
+            <AgentSends
               agent={agentName}
-              project={project.name}
+              project={project?.name ?? null}
+              agentTriggers={agentTriggers}
               value={trigger}
               onChange={setAgentTrigger}
               disabled={busy}
@@ -994,6 +1011,15 @@ function EditWebhook({
             />
           )}
         </Field>
+        {mentionTargets && (workspace?.agents.length || webhook.mentionAgentId) ? (
+          <AgentSelect
+            agents={workspace?.agents ?? []}
+            project={projectId !== null}
+            value={mentionAgentId}
+            onChange={setMentionAgentId}
+            disabled={busy !== null}
+          />
+        ) : null}
         <Field label={`Project in ${workspace?.name ?? 'the workspace'}`}>
           {(id) => (
             <ProjectSelect
@@ -1005,20 +1031,11 @@ function EditWebhook({
             />
           )}
         </Field>
-        {mentionTargets && (workspace?.agents.length || webhook.mentionAgentId) ? (
-          <MentionTarget
-            agents={workspace?.agents ?? []}
-            project={projectId !== null}
+        {mentionTargets && mentionAgentId && (
+          <AgentSends
+            agent={agent?.name ?? 'the agent'}
+            project={project?.name ?? (projectId ? 'its project' : null)}
             agentTriggers={agentTriggers}
-            value={mentionAgentId}
-            onChange={setMentionAgentId}
-            disabled={busy !== null}
-          />
-        ) : null}
-        {agentTriggers && agent && project && (
-          <AgentTrigger
-            agent={agent.name}
-            project={project.name}
             value={trigger}
             onChange={setAgentTrigger}
             disabled={busy !== null}
