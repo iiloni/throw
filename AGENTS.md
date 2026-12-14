@@ -83,7 +83,7 @@ Beside Back, Catch's expand button (and `F`) grows the desktop pane over the who
 stays mounted, inert and laid out for the split beneath (`BoardUnderPane`, `OpenTaskPaneFrame`),
 so collapsing never re-lays it out or starts a `LayoutMorph`. A pane 1200 px wide or more (an
 expanded one on most monitors) is a workspace: comments and history move to their own scrolling
-activity pane beyond the column, the card keeps an 840 px measure and the whole task stands
+activity pane beyond the column (opening Comments at their latest, THR-282), the card keeps an 840 px measure and the whole task stands
 centred past that (`useTaskWorkspace`, ADR 0012). There the composer's toggle (or `Mod+Shift+F`,
 `commentBeside`) writes the comment in a pane of its own beyond the thread (THR-254): the column
 steps aside, the card narrows (to `REPLY_CARD_MIN`) once the workspace has grown into its margin

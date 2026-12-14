@@ -14,6 +14,7 @@ import {
   useDeferredValue,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
@@ -30,7 +31,7 @@ import {
   useCommentReply,
   useHasCommentDraft,
 } from '@/lib/commentDrafts';
-import { FOCUS_COMMENT_EVENT, takePendingComment } from '@/lib/commentFocus';
+import { FOCUS_COMMENT_EVENT, hasPendingComment, takePendingComment } from '@/lib/commentFocus';
 import { useMarkCommentsRead } from '@/lib/commentReads';
 import { addComment } from '@/lib/comments';
 import { useCommentReactionsSupport, useCommentRepliesSupport } from '@/lib/compatibility';
@@ -258,6 +259,46 @@ function showInThread(section: HTMLElement, id: string, reducedMotion: boolean, 
 const threadScrolls = new WeakMap<HTMLElement, { stop: () => void }>();
 
 /**
+ * Keeps the activity pane's thread at its end, where the latest comments and the prompt are,
+ * while it rests there: comments syncing, their text rendering, the composer opening and the
+ * pane springing to its width all change its height. Growing moves no scroll of its own, so it
+ * lets go when something scrolls the thread away from the end, and holds again when the reader
+ * brings it back there. A jump to a comment lets go with `leave`; only the reader's own scroll
+ * holds it again, not the thread settling at its end under the jump.
+ */
+function holdAtEnd(scroller: HTMLElement, from: 'end' | 'here') {
+  let held = from === 'end';
+  let left = false;
+  const toEnd = () => {
+    if (held) scroller.scrollTop = scroller.scrollHeight;
+  };
+  const onScroll = () => {
+    held = !left && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 1;
+  };
+  const byReader = () => {
+    left = false;
+  };
+  const reader = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
+  const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(toEnd);
+  toEnd();
+  observer?.observe(scroller);
+  if (scroller.firstElementChild) observer?.observe(scroller.firstElementChild);
+  scroller.addEventListener('scroll', onScroll, { passive: true });
+  for (const type of reader) scroller.addEventListener(type, byReader, { passive: true });
+  return {
+    leave: () => {
+      held = false;
+      left = true;
+    },
+    stop: () => {
+      observer?.disconnect();
+      scroller.removeEventListener('scroll', onScroll);
+      for (const type of reader) scroller.removeEventListener(type, byReader);
+    },
+  };
+}
+
+/**
  * A comment written beside the thread in a workspace (THR-254): whether it is, the toggle, and
  * the geometry of the pane it is written in (`TaskWorkspaceLayout`).
  */
@@ -472,6 +513,12 @@ export function TaskTimeline({
     },
     active,
   );
+  // The prompt opens the composer where its own editor takes the caret, or beside the thread,
+  // whose editor mounts in a pane still fading in: the caret is put there (THR-282).
+  const compose = () => {
+    setComposingFor(task.id);
+    if (beside?.preferred) moveCaretTo(() => besidePane.current);
+  };
   const [focusing, setFocusing] = useState<string | null>(null);
   useEffect(() => {
     if (!active) return;
@@ -515,8 +562,27 @@ export function TaskTimeline({
     return () => window.removeEventListener(FOCUS_COMMENT_EVENT, take);
   }, [active, task.id, setTab]);
   const commentCount = comments.length;
+  // The pane's thread, kept at its end on Comments (THR-282).
+  const thread = useRef<HTMLDivElement | null>(null);
+  const hold = useRef<ReturnType<typeof holdAtEnd> | null>(null);
+  // A jump to a comment takes the thread away from its end.
+  const release = useCallback(() => hold.current?.leave(), []);
+  // Comments open at their end, where the latest are; History, newest first, at its top. A
+  // comment asked for (a notification) or a history entry is shown instead.
+  useLayoutEffect(() => {
+    const scroller = thread.current;
+    if (!pane || !scroller) return;
+    if (shown !== 'comments') scroller.scrollTop = 0;
+    else hold.current = holdAtEnd(scroller, hasPendingComment(task.id) ? 'here' : 'end');
+    return () => {
+      hold.current?.stop();
+      hold.current = null;
+    };
+  }, [pane, shown, task.id]);
   useEffect(() => {
-    if (!focusingComment || shown !== 'comments' || !laidOut) return;
+    if (!focusingComment) return;
+    release();
+    if (shown !== 'comments' || !laidOut) return;
     if (focusingComment.taskId !== task.id) {
       setFocusingComment(null);
       return;
@@ -530,7 +596,7 @@ export function TaskTimeline({
     item.focus({ preventScroll: true });
     lightComment(item);
     setFocusingComment(null);
-  }, [focusingComment, shown, laidOut, task.id, commentCount, reducedMotion]);
+  }, [focusingComment, shown, laidOut, task.id, commentCount, reducedMotion, release]);
   // A reply whose comment was deleted meanwhile is posted as a plain comment.
   const replyTarget = replyToId
     ? (comments.find((item) => item.id === replyToId)?.comment ?? null)
@@ -548,8 +614,9 @@ export function TaskTimeline({
   // Moving beside the thread brings the comment being answered into view there, to read.
   useEffect(() => {
     if (!besideOn || !replyTargetId || !section.current) return;
+    release();
     showInThread(section.current, replyTargetId, reducedMotion === true, false);
-  }, [besideOn, replyTargetId, reducedMotion]);
+  }, [besideOn, replyTargetId, reducedMotion, release]);
   const toggleBeside = useCallback(
     (on?: boolean) => {
       if (!beside) return;
@@ -646,9 +713,11 @@ export function TaskTimeline({
       onClearReply={() => storeCommentReply(task.id, null)}
       onShowReply={
         filling && replyTargetId
-          ? () =>
-              section.current &&
-              showInThread(section.current, replyTargetId, reducedMotion === true, true)
+          ? () => {
+              release();
+              if (section.current)
+                showInThread(section.current, replyTargetId, reducedMotion === true, true);
+            }
           : undefined
       }
       beside={beside && { on: filling, toggle: () => toggleBeside(!filling) }}
@@ -685,7 +754,7 @@ export function TaskTimeline({
         <CommentPrompt
           composing={composing}
           hasDraft={hasDraft}
-          onCompose={() => setComposingFor(task.id)}
+          onCompose={compose}
           beside={besideOn}
           onWriteHere={() => toggleBeside(false)}
           composer={commentComposer(false)}
@@ -744,8 +813,8 @@ export function TaskTimeline({
           {...swipe.handlers}
         >
           <div className="shrink-0 px-4 pt-4 pb-1">{tabs}</div>
-          <ScrollArea className="min-h-0 flex-1 [--scrollbar-inset:0.75rem]">
-            <ScrollAreaViewport>
+          <ScrollArea edges className="min-h-0 flex-1 [--scrollbar-inset:0.75rem]">
+            <ScrollAreaViewport ref={thread}>
               <div className="px-4 pb-6">{panels}</div>
             </ScrollAreaViewport>
             <ScrollBar />

@@ -244,6 +244,113 @@ test.describe('writing a comment beside the thread', () => {
     await expect(thread(page).getByRole('button', { name: /Write a comment/ })).toBeVisible();
   });
 
+  test('opens the thread at its latest comment, fading its ends, and writes beside it from the prompt', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    const f = await fixture(page);
+    const taskId = f.ids['Board parent']!;
+    const ids = await postComments(page, f.headers, taskId, [LONG, LONG, LONG, 'The latest word.']);
+    await openExpanded(page, 'Board parent');
+    const scroller = thread(page).locator('[data-slot="scroll-area-viewport"]');
+    const area = thread(page).locator('[data-slot="scroll-area"]');
+    const fromEnd = () =>
+      scroller.evaluate(
+        (element) => element.scrollHeight - element.clientHeight - element.scrollTop,
+      );
+    const prompt = thread(page).getByRole('button', { name: /Write a comment/ });
+
+    // Comments sync in after the pane opens; it stays at their end, with the latest and the prompt.
+    const latest = thread(page).locator(`[id="history-${ids[3]}"]`);
+    await expect(latest).toBeInViewport({ timeout: APP_LOAD_TIMEOUT });
+    await expect.poll(fromEnd).toBeLessThan(2);
+    await expect(prompt).toBeInViewport();
+    // Only the end with more beyond it fades.
+    await expect(area).toHaveAttribute('data-edges', '');
+    await expect(area).toHaveAttribute('data-more-top', '');
+    await expect(area).not.toHaveAttribute('data-more-bottom');
+    expect(await scroller.evaluate((element) => getComputedStyle(element).maskImage)).toContain(
+      'gradient',
+    );
+
+    // Scrolled up by the reader, both ends fade and a comment arriving leaves the place alone.
+    await scroller.hover();
+    await page.mouse.wheel(0, -500);
+    await expect(area).toHaveAttribute('data-more-bottom', '');
+    await expect(area).toHaveAttribute('data-more-top', '');
+    await expect.poll(fromEnd).toBeGreaterThan(300);
+    const reading = await scroller.evaluate((element) => element.scrollTop);
+    await postComments(page, f.headers, taskId, ['Another, while reading.']);
+    await expect(thread(page).getByText('Another, while reading.')).toHaveCount(1);
+    expect(
+      Math.abs((await scroller.evaluate((element) => element.scrollTop)) - reading),
+    ).toBeLessThan(2);
+
+    // History, newest first, opens at its top; Comments again at their end.
+    await thread(page).getByRole('tab', { name: 'History' }).click();
+    await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBe(0);
+    await thread(page)
+      .getByRole('tab', { name: /Comments/ })
+      .click();
+    await expect.poll(fromEnd).toBeLessThan(2);
+    await expect(prompt).toBeInViewport();
+
+    // Back at the end by hand, the thread keeps to it as the composer opens below.
+    await scroller.hover();
+    await page.mouse.wheel(0, -400);
+    await expect.poll(fromEnd).toBeGreaterThan(100);
+    await page.mouse.wheel(0, 3000);
+    await expect.poll(fromEnd).toBeLessThan(2);
+    await prompt.click();
+    await expect(editorIn(thread(page))).toBeFocused({ timeout: APP_LOAD_TIMEOUT });
+    await expect(thread(page).getByRole('button', { name: 'Send', exact: true })).toBeInViewport({
+      ratio: 1,
+    });
+
+    // With writing beside chosen, the prompt opens the pane beside with the caret in it.
+    await toggle(page, 'Write beside the comments').click();
+    await expect(editorIn(besidePane(page))).toBeFocused();
+    await besidePane(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(besidePane(page)).toHaveCount(0);
+    await prompt.click();
+    await expect(editorIn(besidePane(page))).toBeFocused({ timeout: APP_LOAD_TIMEOUT });
+    await page.keyboard.type('Written beside');
+    await expect(editorIn(besidePane(page))).toContainText('Written beside');
+  });
+
+  test("a notification's comment is shown rather than the thread's end", async ({ page }) => {
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    const f = await fixture(page);
+    const taskId = f.ids['Board parent']!;
+    const [first] = await postComments(page, f.headers, taskId, [LONG, LONG, LONG, LONG, 'Last.']);
+    // The device opens tasks expanded from here on.
+    await openExpanded(page, 'Earlier position', false);
+    await pane(page).getByRole('button', { name: 'Back to the board', exact: true }).click();
+    await expect(pane(page)).toHaveCount(0);
+
+    await page.evaluate(
+      async ([taskId, commentId]) => {
+        const { focusComment } = await import('/src/lib/commentFocus.ts');
+        focusComment(taskId!, commentId!);
+      },
+      [taskId, first],
+    );
+    await card(page, 'Board parent').click();
+    await expect(activity(page)).toBeVisible();
+    const asked = thread(page).locator(`[id="history-${first}"]`);
+    await expect(asked).toBeFocused({ timeout: APP_LOAD_TIMEOUT });
+    await expect(asked).toBeInViewport();
+    const scroller = thread(page).locator('[data-slot="scroll-area-viewport"]');
+    // Held there as the rest of the thread lays out.
+    await page.waitForTimeout(500);
+    await expect(asked).toBeInViewport();
+    expect(
+      await scroller.evaluate(
+        (element) => element.scrollHeight - element.clientHeight - element.scrollTop,
+      ),
+    ).toBeGreaterThan(100);
+  });
+
   test('switches in place with reduced motion', async ({ page }) => {
     await page.setViewportSize({ width: 1920, height: 1080 });
     await page.emulateMedia({ reducedMotion: 'reduce' });

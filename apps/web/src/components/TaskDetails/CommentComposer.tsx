@@ -100,7 +100,7 @@ export function CommentComposer({
     <ReplyBanner target={replyTo} onClear={onClearReply} onShow={onShowReply} />
   );
   const fillText = (children: ReactNode) => (
-    <ScrollArea className="min-h-0 flex-1 [--scrollbar-inset:0.75rem]">
+    <ScrollArea edges className="min-h-0 flex-1 [--scrollbar-inset:0.75rem]">
       <ScrollAreaViewport>
         {/* The whole pane below the text is the editor's, so a click there writes. */}
         <div className="flex min-h-full flex-col px-4 pt-4 pb-6 [&_.bn-container]:flex-1">
