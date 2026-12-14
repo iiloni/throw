@@ -426,6 +426,14 @@ test.describe('writing a comment beside the thread', () => {
     expect(widths.every((width) => width > resting + 300)).toBe(true);
     await page.keyboard.press('ControlOrMeta+Shift+F');
     await expect(besidePane(page)).toHaveCount(0);
-    expect(Math.abs((await box(activity(page))).width - resting)).toBeLessThan(1.5);
+    // React unmounts the pane as soon as the layout jumps back, and Motion draws the width on
+    // its next frames: read it on painted frames, which go straight from one width to the other.
+    const narrowing = await sampleActivity(page, resting);
+    expect(Math.abs(narrowing.at(-1)! - resting)).toBeLessThan(1.5);
+    expect(
+      narrowing.every(
+        (width) => Math.abs(width - resting) < 1.5 || Math.abs(width - widths[0]!) < 1.5,
+      ),
+    ).toBe(true);
   });
 });
