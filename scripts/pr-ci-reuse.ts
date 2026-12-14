@@ -7,6 +7,7 @@ import { e2eJobs, requiredJobs } from './wait-for-ci.ts';
 
 const sha = z.string().regex(/^[a-f0-9]{40}$/);
 const id = z.coerce.number().int().positive();
+const plan = z.enum(['full', 'web', 'server', 'native', 'specs']);
 
 const runsSchema = z.object({
   workflow_runs: z.array(
@@ -91,6 +92,7 @@ export async function reusableMainRun(
   commit: string,
   parent: string,
   tree: string,
+  expected: z.infer<typeof plan>,
   read: (endpoint: string) => Promise<unknown>,
 ) {
   const [pr] = z
@@ -107,9 +109,9 @@ export async function reusableMainRun(
     .parse(await read(`commits/${sha.parse(commit)}/pulls`));
   if (pr.merge_commit_sha !== commit) return null;
   const input = await read(
-    `actions/workflows/ci.yml/runs?event=pull_request&head_sha=${pr.head.sha}&per_page=1`,
+    `actions/workflows/ci.yml/runs?event=pull_request&head_sha=${pr.head.sha}&per_page=20`,
   );
-  const [run] = runsSchema.parse(input).workflow_runs;
+  const [run] = runsSchema.parse(input).workflow_runs.sort((a, b) => b.id - a.id);
   if (
     run?.path !== '.github/workflows/ci.yml' ||
     run.event !== 'pull_request' ||
@@ -117,12 +119,42 @@ export async function reusableMainRun(
     !passed(run)
   )
     return null;
-  const { jobs } = jobsSchema.parse(
-    await read(`actions/runs/${run.id}/jobs?filter=latest&per_page=100`),
-  );
+  const readJobs = (id: number) => read(`actions/runs/${id}/jobs?filter=latest&per_page=100`);
+  const { jobs } = jobsSchema.parse(await readJobs(run.id));
   const gate = jobs.find((job) => job.name === 'validation');
-  const marker = `Validated PR ${pr.number} on ${sha.parse(parent)} with tree ${sha.parse(tree)}`;
-  return passed(gate) && passed(gate?.steps.find((step) => step.name === marker)) ? run.id : null;
+  const marker = `Validated PR ${pr.number} on ${sha.parse(parent)} with tree ${sha.parse(tree)} using `;
+  const step = gate?.steps.find((step) => step.name.startsWith(marker));
+  if (!passed(gate) || !step || !passed(step)) return null;
+  const evidence = z.tuple([plan, sha]).safeParse(step.name.slice(marker.length).split(' at '));
+  if (!evidence.success) return null;
+  const [scope, mergeSha] = evidence.data;
+  if (scope !== 'full' && scope !== expected) return null;
+
+  const check = jobs.find((job) => job.name === 'check');
+  if (scope === 'full') {
+    // An approval may have reused a draft's full pass. Verify the actual test
+    // jobs on that merge commit again, even if this approval skipped them.
+    if (check?.conclusion === 'skipped') {
+      const source = await reusablePrRun(
+        { runId: run.id, prNumber: pr.number, mergeSha },
+        input,
+        readJobs,
+      );
+      return source ? run.id : null;
+    }
+    const full = check?.steps.find((s) => s.name === `Full CI for PR ${pr.number} at ${mergeSha}`);
+    if (!passed(full)) return null;
+  }
+  const required = {
+    full: requiredJobs,
+    web: requiredJobs,
+    server: ['check', ...e2eJobs],
+    native: ['check', 'android build'],
+    specs: ['check', 'changed E2E specs'],
+  };
+  return required[scope].every((name) => passed(jobs.find((job) => job.name === name)))
+    ? run.id
+    : null;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -145,6 +177,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         sha.parse(GITHUB_SHA),
         sha.parse(process.env.BEFORE),
         sha.parse(process.env.TREE),
+        plan.parse(process.env.EXPECTED_SCOPE),
         read,
       );
     } else {

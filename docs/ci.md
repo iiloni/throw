@@ -26,8 +26,9 @@ the three desktop and three mobile shards gets its own stack and one Playwright 
 Mobile E2E emulates Android in Chromium.
 
 Approving a PR can reuse an earlier full suite on the same PR and exact merge commit.
-CI checks current approval for the tested head before passing the gate. A scoped suite can never stand
-in for a full run. See [What gets merged](#what-gets-merged) for post-merge reuse and
+CI checks current approval for the tested head before passing the gate. Only a verified
+full suite can satisfy a full test request. See [What gets merged](#what-gets-merged)
+for post-merge reuse and
 [release setup](releases.md) for exact-commit validation.
 
 Optional [AI code review](ai-reviews.md) is requested separately with the `ai review`
@@ -270,12 +271,14 @@ still break `main` together. The agent's look at what landed since (step 4 above
 there for the changes that overlap.
 
 A squash changes the commit id even when its files are identical. After approval,
-`validation` checks the PR checkout and records the PR number, first parent and Git tree
-id in its successful step name. For a single code push to `main`, [the reuse
-helper](../scripts/pr-ci-reuse.ts) looks up the merged PR for the squash and the latest
-CI run on its head. Only a successful run and gate with that exact evidence can skip
-duplicate work. If the parent changed, the tree differs or evidence is missing, CI runs
-the full suite. An explicit rerun bypasses PR tree reuse.
+`validation` records the PR number, tested merge commit, first parent, Git tree and test
+scope. On a single squash, `main` independently determines which PR tests the diff
+requires. [The reuse helper](../scripts/pr-ci-reuse.ts) verifies the merged PR and its
+latest successful gate against that parent and tree. It checks the jobs for exactly
+that scope or a full suite, following an approval back to the draft's full test run
+when needed. For example, a spec-only pass can cover the same spec-only squash.
+A changed base, tree mismatch, failed latest run or missing evidence triggers full CI.
+An explicit rerun bypasses PR tree reuse.
 
 A push that reused PR validation has skipped jobs. Release still requires all four
 full jobs on the exact tagged commit and dispatches CI on the tag if needed. Manual

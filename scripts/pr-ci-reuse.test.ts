@@ -169,16 +169,25 @@ const pr = {
   base: { ref: 'main' },
 };
 const approved = run(23, { head_sha: head, conclusion: 'success' });
-const evidence = result(`Validated PR 17 on ${parent} with tree ${tree}`);
+const prefix = `Validated PR 17 on ${parent} with tree ${tree}`;
+const evidence = result(`${prefix} using full at ${mergeSha}`);
 const gate = { ...result('validation'), steps: [evidence] };
 
-async function mainRun(pulls: unknown = [pr], runs: unknown = [approved], jobs: unknown = [gate]) {
-  return reusableMainRun(mergeSha, parent, tree, async (endpoint) => {
+async function mainRun(
+  pulls: unknown = [pr],
+  runs: unknown = [approved],
+  jobs: unknown = [gate, ...fullJobs()],
+  expected: Parameters<typeof reusableMainRun>[3] = 'full',
+  draftJobs = fullJobs(),
+) {
+  return reusableMainRun(mergeSha, parent, tree, expected, async (endpoint) => {
     switch (endpoint) {
       case `commits/${mergeSha}/pulls`:
         return pulls;
-      case `actions/workflows/ci.yml/runs?event=pull_request&head_sha=${head}&per_page=1`:
+      case `actions/workflows/ci.yml/runs?event=pull_request&head_sha=${head}&per_page=20`:
         return { workflow_runs: runs };
+      case 'actions/runs/20/jobs?filter=latest&per_page=100':
+        return { jobs: draftJobs };
       case 'actions/runs/23/jobs?filter=latest&per_page=100':
         return { jobs };
       default:
@@ -213,14 +222,14 @@ test('a missing, incomplete or failed latest PR run never falls back to an older
     { conclusion: 'failure' },
     { conclusion: 'skipped' },
   ]) {
-    assert.equal(await mainRun([pr], [{ ...approved, ...changes }, approved]), null);
+    assert.equal(await mainRun([pr], [approved, { ...approved, id: 24, ...changes }]), null);
   }
 });
 
 test('main requires the successful validation step for the exact tree, PR and parent', async () => {
   for (const jobs of [
     [],
-    fullJobs(),
+    [{ ...gate, steps: [result(prefix)] }],
     [{ ...gate, conclusion: 'failure' }],
     [{ ...gate, steps: [] }],
     ...['failure', 'cancelled', 'skipped'].map((conclusion) => [
@@ -232,5 +241,41 @@ test('main requires the successful validation step for the exact tree, PR and pa
       evidence.name.replace('17', '18'),
     ].map((name) => [{ ...gate, steps: [result(name)] }]),
   ])
-    assert.equal(await mainRun([pr], [approved], jobs), null);
+    assert.equal(await mainRun([pr], [approved], [...jobs, ...fullJobs()]), null);
+});
+
+test('a matching tree needs the independently selected scope and every promised job', async () => {
+  for (const [scope, names] of [
+    ['web', requiredJobs],
+    ['server', ['check', ...e2eJobs]],
+    ['native', ['check', 'android build']],
+    ['specs', ['check', 'changed E2E specs']],
+  ] as const) {
+    const marker = { ...gate, steps: [result(`${prefix} using ${scope} at ${mergeSha}`)] };
+    const jobs = [marker, ...names.map((name) => result(name))];
+    assert.equal(await mainRun([pr], [approved], jobs, scope), 23);
+    assert.equal(await mainRun([pr], [approved], jobs, 'full'), null);
+    assert.equal(await mainRun([pr], [approved], jobs.slice(0, -1), scope), null);
+    assert.equal(await mainRun([pr], [approved], [gate, ...fullJobs()], scope), 23);
+  }
+});
+
+test('even a successful full gate must prove a complete test run on the merge commit', async () => {
+  for (const jobs of [
+    [],
+    fullJobs().slice(1),
+    fullJobs('different commit'),
+    fullJobs().map((job) =>
+      job.name === 'android build' ? { ...job, conclusion: 'skipped' } : job,
+    ),
+    fullJobs().map((job) =>
+      job.name === 'check' ? { ...job, steps: [result(marker, 'skipped')] } : job,
+    ),
+  ])
+    assert.equal(await mainRun([pr], [approved], [gate, ...jobs]), null);
+  const reused = [gate, result('check', 'skipped')];
+  const runs = [approved, run(20, { head_sha: head })];
+  assert.equal(await mainRun([pr], runs, reused), 23);
+  assert.equal(await mainRun([pr], runs, reused, 'full', fullJobs().slice(0, -1)), null);
+  assert.equal(await mainRun([pr], [approved], reused), null);
 });

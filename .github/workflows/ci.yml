@@ -67,6 +67,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BEFORE: ${{ github.event.before }}
           TREE: ${{ steps.scope.outputs.tree }}
+          EXPECTED_SCOPE: ${{ steps.scope.outputs.expected }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           NEEDS_CHECKS: ${{ steps.exact.outputs.run_checks }}
@@ -306,7 +307,7 @@ jobs:
           ANDROID_RESULT: ${{ needs.e2e-android-passed.result }}
         run: bash scripts/ci-validation.sh
       # This marker is evidence for a main push only. Releases require real jobs on the tag SHA.
-      - name: Validated PR ${{ github.event.pull_request.number }} on ${{ github.event.pull_request.base.sha }} with tree ${{ needs.reuse.outputs.tree }}
+      - name: Validated PR ${{ github.event.pull_request.number }} on ${{ github.event.pull_request.base.sha }} with tree ${{ needs.reuse.outputs.tree }} using ${{ needs.reuse.outputs.pr_ci_source && 'full' || needs.reuse.outputs.scope }} at ${{ github.sha }}
         if: github.event_name == 'pull_request'
         env:
           TREE: ${{ needs.reuse.outputs.tree }}

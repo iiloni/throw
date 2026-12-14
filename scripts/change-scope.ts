@@ -73,11 +73,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log('Could not determine the change. Running full CI.');
   }
   const { scope, specs } = changeScope(diff, event, FORCE_FULL === 'true');
+  // A single squash can reuse the same plan its diff required on the PR.
+  // The fallback for a fresh run on main remains full.
+  const expected = singlePush ? changeScope(diff, 'pull_request', false).scope : scope;
   console.log('CI scope:', scope, ...specs);
   appendFileSync(
     GITHUB_OUTPUT!,
     [
       `scope=${scope}`,
+      `expected=${expected}`,
       `specs=${specs.join(' ')}`,
       `tree=${tree}`,
       `single_push=${singlePush && !!diff}`,

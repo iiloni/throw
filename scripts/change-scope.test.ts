@@ -156,11 +156,18 @@ test('the checkout reports its tree and only a single squash is eligible for PR 
   }
   assert.deepEqual(plan('pull_request'), {
     scope: 'specs',
+    expected: 'specs',
     specs: spec,
     tree,
     single_push: 'false',
   });
-  assert.deepEqual(plan('push'), { scope: 'full', specs: '', tree, single_push: 'true' });
+  assert.deepEqual(plan('push'), {
+    scope: 'full',
+    expected: 'specs',
+    specs: '',
+    tree,
+    single_push: 'true',
+  });
   assert.equal(plan('push', 'a'.repeat(40)).single_push, 'false');
   assert.equal(plan('workflow_dispatch').single_push, 'false');
 });
