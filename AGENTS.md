@@ -68,9 +68,12 @@ fields and text-only BlockNote descriptions (a touch screen formats from Catch's
 recoverable description drafts, and
 opens subtasks through the board's existing `openTaskId`. Catch's floating undo/redo
 (`components/HistoryToolbar`, from the description's `editorControls`) sits beside Back in the
-desktop header and above the dock on a phone; on a phone only, `components/ScrollToBottom`
-offers a jump to a long task's end above the dock. On a phone both step aside while a drawer
-page covers the screen's foot. A phone task scrolls the full screen height under its floating Back and
+desktop header and above the dock on a phone. `components/ScrollToBottom` offers a jump to a
+long task's end while it is `END_FAR` out of view: above the dock on a phone, and in the corner
+of the desktop card and of the workspace's activity pane (THR-283), whose jump holds the thread
+at its end again. It steps frame by frame toward the end as it stands, so content growing under
+it never leaves it short. On a phone both step aside while a drawer page covers the screen's
+foot. A phone task scrolls the full screen height under its floating Back and
 trash toolbars, and Catch's `page-top-blur` / `page-bottom-blur` scrims blur its edges while
 there is more that way (`useScrollEdges`). Its real content is supplied by
 `TaskContentContext` at the project-board boundary; the prototype keeps its mock content.

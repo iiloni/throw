@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { Project, Status, Task } from '@throw/shared';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { TaskPaneExpandContext, TaskPaneWidthContext } from '@/components/Board/taskMotionContext';
@@ -36,7 +36,12 @@ vi.mock('@/lib/tasks', () => ({
   trashTask: fake.trashTask,
 }));
 vi.mock('@/lib/haptics', () => ({
-  haptics: { warning: fake.hapticsWarning, success: fake.hapticsSuccess, toggle: vi.fn() },
+  haptics: {
+    warning: fake.hapticsWarning,
+    success: fake.hapticsSuccess,
+    toggle: vi.fn(),
+    selection: vi.fn(),
+  },
 }));
 vi.mock('@/lib/collections', () => ({
   useTags: () => ({ tags: [], isLoading: false }),
@@ -237,6 +242,39 @@ it('keeps the desktop pane’s toolbars above its card, with no edge blurs', () 
   expect(container.querySelector('[data-task-header]')).not.toHaveClass('absolute');
   expect(container.querySelector('[data-task-top-blur]')).toBeNull();
   expect(container.querySelector('[data-task-bottom-blur]')).toBeNull();
+});
+
+it('offers a long desktop task the jump to its end, in its card, until it is there', async () => {
+  const { container } = render(
+    <TaskDetails task={baseTask} project={project} statuses={statuses} tasks={[baseTask]} />,
+  );
+  const card = container.querySelector<HTMLElement>('[data-task-card]')!;
+  const viewport = card.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+  const scrollAt = (scrollTop: number) =>
+    act(() => {
+      Object.defineProperty(viewport, 'scrollHeight', { configurable: true, value: 2000 });
+      Object.defineProperty(viewport, 'clientHeight', { configurable: true, value: 500 });
+      viewport.scrollTop = scrollTop;
+      viewport.dispatchEvent(new Event('scroll'));
+    });
+  // A short task, or one read to its end, offers nothing.
+  expect(screen.queryByRole('button', { name: 'Scroll to bottom' })).toBeNull();
+  scrollAt(1500);
+  expect(screen.queryByRole('button', { name: 'Scroll to bottom' })).toBeNull();
+
+  scrollAt(200);
+  const jump = screen.getByRole('button', { name: 'Scroll to bottom' });
+  expect(card).toContainElement(jump);
+  // The caret stays clear of it.
+  expect(viewport).toHaveClass('scroll-pb-20');
+  fireEvent.click(jump);
+  await waitFor(() => expect(viewport.scrollTop).toBe(1500));
+
+  scrollAt(1500);
+  await waitFor(() =>
+    expect(screen.queryByRole('button', { name: 'Scroll to bottom' })).toBeNull(),
+  );
+  expect(viewport).not.toHaveClass('scroll-pb-20');
 });
 
 it('expands the desktop task from beside Back, and from its shortcut', () => {
