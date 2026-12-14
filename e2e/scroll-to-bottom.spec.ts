@@ -14,12 +14,23 @@ const thread = (page: Page) => page.locator('[data-task-timeline="pane"]');
 const scroller = (page: Page) => thread(page).locator('[data-slot="scroll-area-viewport"]');
 const jump = (page: Page) => thread(page).getByRole('button', { name: 'Scroll to bottom' });
 const box = async (locator: Locator) => (await locator.boundingBox())!;
-/** Reads back up through the thread with the wheel, as a reader does. */
-async function readBack(page: Page) {
+/**
+ * Reads back up through the thread with the wheel, as a reader does, once each of its `count`
+ * comments has taken its editor (THR-284): until then the thread is held at its end as they
+ * reshape it, and a wheel the browser scrolls a frame late can be taken back there.
+ */
+async function readBack(page: Page, count: number) {
+  await expect(thread(page).locator('[id^="history-"] .bn-editor')).toHaveCount(count, {
+    timeout: APP_LOAD_TIMEOUT,
+  });
   const at = await box(scroller(page));
   await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
-  await page.mouse.wheel(0, -4000);
-  await expect.poll(() => below(page)).toBeGreaterThan(400);
+  await expect
+    .poll(async () => {
+      await page.mouse.wheel(0, -4000);
+      return below(page);
+    })
+    .toBeGreaterThan(400);
 }
 
 const below = (page: Page) =>
@@ -102,7 +113,7 @@ test.describe('the activity pane’s jump to the end', () => {
 
     // Read back up through the comments: offered, in the thread's corner, clear of its
     // scrollbar.
-    await readBack(page);
+    await readBack(page, ids.length);
     await expect(jump(page)).toBeVisible();
     const surface = await box(thread(page));
     await expect
@@ -142,7 +153,7 @@ test.describe('the activity pane’s jump to the end', () => {
       timeout: APP_LOAD_TIMEOUT,
     });
     await expect(jump(page)).toHaveCount(0);
-    await readBack(page);
+    await readBack(page, ids.length);
     await jump(page).click();
     // No smooth scroll to wait for: the very next frame is at the end.
     expect(
