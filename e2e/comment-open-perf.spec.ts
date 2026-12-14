@@ -71,6 +71,10 @@ type Probe = {
   firstInView: boolean | null;
   /** How far the thread rested from its end on each frame once it was laid out. */
   fromEnd: number[];
+  /** The pane's width on each frame in which any of its editors (the description's too) mounted. */
+  mountedAtWidth: number[];
+  /** The pane's width on the last frame, where it rests. */
+  restingWidth: number;
   mounted: number;
 };
 
@@ -82,15 +86,34 @@ function probeFrames(page: Page, comments: number) {
   return page.evaluate(
     (comments) =>
       new Promise<Probe>((resolve) => {
-        const probe: Probe = { gaps: [], mounts: [], firstInView: null, fromEnd: [], mounted: 0 };
+        const probe: Probe = {
+          gaps: [],
+          mounts: [],
+          firstInView: null,
+          fromEnd: [],
+          mountedAtWidth: [],
+          restingWidth: 0,
+          mounted: 0,
+        };
         const started = performance.now();
         const seen = new Set<Element>();
+        const editors = new Set<Element>();
         let last = started;
         let doneAt = 0;
         const step = (now: number) => {
           probe.gaps.push(Math.round(now - last));
           last = now;
           const thread = document.querySelector<HTMLElement>('[data-task-timeline="pane"]');
+          const frame = document.querySelector('[data-task-pane-frame]');
+          const width = frame?.getBoundingClientRect().width ?? 0;
+          let anyMounted = false;
+          for (const editor of frame?.querySelectorAll('.bn-editor') ?? []) {
+            if (editors.has(editor)) continue;
+            editors.add(editor);
+            anyMounted = true;
+          }
+          if (anyMounted) probe.mountedAtWidth.push(width);
+          probe.restingWidth = width;
           let mounted = 0;
           for (const editor of thread?.querySelectorAll('.comment-body .bn-editor') ?? []) {
             if (seen.has(editor)) continue;
@@ -154,7 +177,8 @@ test.describe('opening a commented task expanded', () => {
 
     const probe = probeFrames(page, COMMENTS);
     await card(page, 'Earlier position').click();
-    const { gaps, mounts, firstInView, fromEnd, mounted } = await probe;
+    const { gaps, mounts, firstInView, fromEnd, mountedAtWidth, restingWidth, mounted } =
+      await probe;
     const stalls = gaps.filter((gap) => gap > 50);
     testInfo.annotations.push({
       type: 'frames',
@@ -165,6 +189,9 @@ test.describe('opening a commented task expanded', () => {
     // its own, the latest (in view) first.
     expect(Math.max(...mounts)).toBe(1);
     expect(firstInView).toBe(true);
+    // No editor, the description's included, mounts while the pane is still sliding open: an
+    // expanded pane's last hundredth is tens of pixels, and mounting there stuttered its tail.
+    for (const width of mountedAtWidth) expect(width).toBeCloseTo(restingWidth, 0);
     // The thread stays at its end through every swap: no frame shows it pulled away.
     expect(Math.max(...fromEnd)).toBeLessThanOrEqual(1);
 
