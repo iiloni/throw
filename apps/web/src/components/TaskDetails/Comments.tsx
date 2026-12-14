@@ -38,10 +38,18 @@ import { Hint } from '@/components/Hint/Hint';
 import { IconButton } from '@/components/IconButton/IconButton';
 import { ariaShortcut, ShortcutKeys } from '@/components/KeyboardShortcuts/Keys';
 import { Button } from '@/components/ui/button';
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuGroup,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from '@/components/ui/context-menu';
 import { signedInUserId } from '@/lib/collections';
 import { deleteComment, editComment } from '@/lib/comments';
 import { haptics } from '@/lib/haptics';
-import { useDesktop } from '@/lib/media';
+import { useDesktop, useMedia } from '@/lib/media';
 import { useAgent, useAgentLooksKey, useMentionNames } from '@/lib/mentionables';
 import { animateSteadySpring, curves, springs, stopSteady } from '@/lib/motion';
 import type { TimelineItem } from '@/lib/timeline';
@@ -366,6 +374,21 @@ function AgentPill({ agent, tokenName }: { agent: Mentionable | null; tokenName:
  * One comment. Its author edits it in place: the text gives way to the editor on the same
  * card, and the card springs between their heights.
  */
+/**
+ * Whether a right click on a comment is for the browser's own menu: on a link, or on text
+ * selected in it, where copying or opening the link is what is wanted.
+ */
+function wantsNativeMenu(event: React.MouseEvent<HTMLElement>) {
+  if (event.target instanceof Element && event.target.closest('a[href]')) return true;
+  const selection = window.getSelection();
+  return (
+    selection !== null &&
+    !selection.isCollapsed &&
+    selection.toString().trim() !== '' &&
+    selection.containsNode(event.currentTarget, true)
+  );
+}
+
 const CommentCard = memo(function CommentCard({
   comment,
   pending,
@@ -400,7 +423,13 @@ const CommentCard = memo(function CommentCard({
   const agent = useAgent(comment.workspaceId, comment.viaAgentId);
   const body = useMemo(() => withMentionNames(comment.body, names), [comment.body, names]);
   const looks = useAgentLooksKey(comment.workspaceId);
-  return (
+  // A mouse finds the header's actions on hover, at the comment's top: a right click anywhere
+  // on a long one offers them where it is read (THR-282). A finger always sees them, and holds
+  // to select text.
+  const pointerFine = useMedia('(pointer: fine)');
+  const ownActions = own && !editing && !deleting;
+  const menu = pointerFine && (canReply || canReact || ownActions);
+  const article = (
     <article
       aria-label={`${speaker(comment, agent?.name)} commented`}
       className={cn(
@@ -408,6 +437,9 @@ const CommentCard = memo(function CommentCard({
         'group/comment px-3.5 pt-2.5 pb-3 transition-shadow duration-200 sm:px-4',
         editing && 'focus-within:ring-ring/45',
       )}
+      onContextMenuCapture={(event) => {
+        if (wantsNativeMenu(event)) event.stopPropagation();
+      }}
     >
       <div className="flex min-h-7 items-center gap-2.5">
         <Avatar comment={comment} agent={agent} />
@@ -580,6 +612,72 @@ const CommentCard = memo(function CommentCard({
         </p>
       )}
     </article>
+  );
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger
+        asChild
+        disabled={!menu}
+        // The text stays selectable, and a finger's hold keeps the browser's own callout.
+        className="select-auto [-webkit-touch-callout:default]"
+      >
+        {article}
+      </ContextMenuTrigger>
+      <ContextMenuContent
+        aria-label="Comment actions"
+        data-comment-menu={comment.id}
+        // Focus stays where it was rather than going back to the comment, which would scroll a
+        // long one to its top.
+        onCloseAutoFocus={(event) => event.preventDefault()}
+      >
+        {(canReply || canReact) && (
+          <ContextMenuGroup>
+            {canReply && (
+              <ContextMenuItem onSelect={() => onReply(comment.id)}>
+                <Reply />
+                Reply
+              </ContextMenuItem>
+            )}
+            {canReact && (
+              <ContextMenuItem
+                onSelect={() => {
+                  // The picker opens at the comment's foot; closing it leaves focus alone.
+                  pickerOpener.current = null;
+                  setPicking(true);
+                }}
+              >
+                <SmilePlus />
+                Add reaction
+              </ContextMenuItem>
+            )}
+          </ContextMenuGroup>
+        )}
+        {ownActions && (
+          <ContextMenuGroup>
+            {(canReply || canReact) && <ContextMenuSeparator />}
+            <ContextMenuItem
+              onSelect={() => {
+                setPicking(false);
+                setEditing(true);
+              }}
+            >
+              <Pencil />
+              Edit comment
+            </ContextMenuItem>
+            <ContextMenuItem
+              variant="destructive"
+              onSelect={() => {
+                setPicking(false);
+                setDeleting(true);
+              }}
+            >
+              <Trash2 />
+              Delete comment
+            </ContextMenuItem>
+          </ContextMenuGroup>
+        )}
+      </ContextMenuContent>
+    </ContextMenu>
   );
 });
 

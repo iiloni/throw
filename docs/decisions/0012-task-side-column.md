@@ -96,6 +96,15 @@ interactive and answering the task's keys (`active`); a comment being written is
 both copies, and its draft is kept as ever. The activity pane is a complementary landmark
 labeled “Task activity”, after the column in the DOM.
 
+**The activity pane reads from its latest comment (2026-12-15, THR-282).** Comments open
+scrolled to their end, where the latest comment and the prompt are, on opening a task, switching
+tasks and turning back from History; History, newest first, opens at its top. The thread keeps
+to its end while it rests there, as comments sync in, the composer opens and the pane springs to
+its width, and lets go once the reader scrolls away. A comment a notification asked for, the
+comment being answered and a history entry are shown instead. The pane, a comment written beside
+it and the desktop card fade out at an end with more beyond it (`ScrollArea`'s `edges`), a fade
+rather than the phone's blurs, which would draw lines across the comment cards.
+
 **A comment can be written beside the thread (2026-12-12, THR-254).** Answering a long comment
 in the activity pane meant scrolling between it and the composer below it. In a workspace the
 composer has a toggle beside Cancel (and `Mod+Shift+F`, the `commentBeside` shortcut, which also

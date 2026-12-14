@@ -15,6 +15,11 @@ export function focusComment(taskId: string, commentId: string) {
   window.dispatchEvent(new CustomEvent(FOCUS_COMMENT_EVENT));
 }
 
+/** Whether a comment is waiting to be shown in this task, without taking it. */
+export function hasPendingComment(taskId: string, now = Date.now()) {
+  return pending !== null && pending.taskId === taskId && now - pending.at < FOCUS_COMMENT_FOR;
+}
+
 /** The comment asked for in this task, taken once; null when none is, or it waited too long. */
 export function takePendingComment(taskId: string, now = Date.now()) {
   const asked = pending;

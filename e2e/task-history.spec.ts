@@ -305,6 +305,67 @@ test('comments add, edit and delete; another workspace member has no editing con
   await expect(own).toHaveCount(0);
 });
 
+test('a right click on a long comment offers its actions where it is read', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'A finger always sees the actions, and holds to select text');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const f = await fixture(page);
+  const id = randomUUID();
+  const lines = Array.from({ length: 30 }, (_, index) => `Line ${index + 1} of a long comment.`);
+  expect(
+    (
+      await page.request.post('/api/comments', {
+        headers: f.headers,
+        data: {
+          id,
+          taskId: f.taskId,
+          body: lines.map((text) => ({ type: 'paragraph', content: [{ type: 'text', text }] })),
+        },
+      })
+    ).status(),
+  ).toBe(201);
+  const card = f.history.locator(`[id="history-${id}"]`).getByRole('article');
+  const line = card.getByText('Line 28 of a long comment.', { exact: true });
+  await expect(line).toBeAttached({ timeout: APP_LOAD_TIMEOUT });
+  // Read down to near its end, its header's actions scrolled away above.
+  await line.scrollIntoViewIfNeeded();
+  await expect(card.getByRole('button', { name: 'Reply', exact: true })).not.toBeInViewport();
+
+  const menu = page.getByRole('menu', { name: 'Comment actions' });
+  await line.click({ button: 'right' });
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('menuitem')).toHaveText([
+    'Reply',
+    'Add reaction',
+    'Edit comment',
+    'Delete comment',
+  ]);
+  await menu.getByRole('menuitem', { name: 'Add reaction' }).click();
+  await expect(page.getByRole('dialog', { name: 'Add reaction' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'Add reaction' })).toHaveCount(0);
+
+  await line.click({ button: 'right' });
+  await menu.getByRole('menuitem', { name: 'Reply' }).click();
+  await expect(editor(page)).toBeFocused({ timeout: APP_LOAD_TIMEOUT });
+  await expect(f.history.locator('[data-reply-banner]')).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+
+  // Text selected in it keeps the browser's own menu, to copy it.
+  await line.scrollIntoViewIfNeeded();
+  await line.click({ clickCount: 3 });
+  await line.click({ button: 'right' });
+  await expect(menu).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => window.getSelection()?.removeAllRanges());
+
+  await line.click({ button: 'right' });
+  await menu.getByRole('menuitem', { name: 'Edit comment' }).click();
+  await expect(card.getByRole('region', { name: 'Comment editor' })).toBeVisible();
+});
+
 test('offline comments survive reload, sync in server order, and refused changes have a quiet exact-entry notice on both devices', async ({
   page,
   browser,

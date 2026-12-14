@@ -18,6 +18,7 @@ const fake = vi.hoisted(() => ({
   editComment: vi.fn(),
   toggleReaction: vi.fn(() => true),
   desktop: true,
+  pointerFine: true,
   mentionables: [] as Parameters<typeof mentionNames>[0],
 }));
 
@@ -27,7 +28,10 @@ vi.mock('@/lib/comments', () => ({
   editComment: fake.editComment,
   toggleReaction: fake.toggleReaction,
 }));
-vi.mock('@/lib/media', () => ({ useDesktop: () => fake.desktop }));
+vi.mock('@/lib/media', () => ({
+  useDesktop: () => fake.desktop,
+  useMedia: (query: string) => (query === '(pointer: fine)' ? fake.pointerFine : false),
+}));
 vi.mock('@/lib/mentionables', async () => {
   const { mentionNames } = await import('@throw/shared');
   const { useMemo } = await import('react');
@@ -40,7 +44,7 @@ vi.mock('@/lib/mentionables', async () => {
   };
 });
 vi.mock('@/lib/haptics', () => ({
-  haptics: { warning: vi.fn(), success: vi.fn(), toggle: vi.fn() },
+  haptics: { warning: vi.fn(), success: vi.fn(), toggle: vi.fn(), longPress: vi.fn() },
 }));
 vi.mock('@/lib/commentDrafts', () => ({
   readCommentDraft: () => null,
@@ -80,6 +84,7 @@ const list = (comments: Comment[], pending = false) =>
 beforeEach(() => {
   vi.clearAllMocks();
   fake.desktop = true;
+  fake.pointerFine = true;
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: false,
     media: query,
@@ -517,5 +522,90 @@ describe('reactions', () => {
       />,
     );
     expect(screen.queryByRole('button', { name: 'Add reaction' })).toBeNull();
+  });
+});
+
+describe('the comment menu (THR-282)', () => {
+  const other = comment({ id: '018f0000-0000-7000-8000-000000000009', userId: 'someone' });
+  const menu = () => screen.getByRole('menu', { name: 'Comment actions' });
+  const items = () =>
+    within(menu())
+      .getAllByRole('menuitem')
+      .map((item) => item.textContent);
+
+  it('offers the header’s actions from a right click anywhere on the comment', () => {
+    const onReply = vi.fn();
+    render(
+      <CommentList loading={false} comments={list([comment()])} reactions={[]} onReply={onReply} />,
+    );
+    const own = screen.getByRole('article', { name: 'You commented' });
+    fireEvent.contextMenu(within(own).getByText('Ready for review'));
+    expect(items()).toEqual(['Reply', 'Add reaction', 'Edit comment', 'Delete comment']);
+    fireEvent.click(within(menu()).getByRole('menuitem', { name: 'Reply' }));
+    expect(onReply).toHaveBeenCalledWith(comment().id);
+  });
+
+  it('edits and asks before deleting on the comment’s own card', () => {
+    render(<CommentList loading={false} comments={list([comment()])} />);
+    const own = screen.getByRole('article', { name: 'You commented' });
+    fireEvent.contextMenu(own);
+    fireEvent.click(within(menu()).getByRole('menuitem', { name: 'Edit comment' }));
+    expect(within(own).getByRole('region', { name: 'Comment editor' })).toBeInTheDocument();
+    // While it is edited, the editor's own right click is the browser's.
+    fireEvent.contextMenu(own);
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('asks before deleting', () => {
+    render(<CommentList loading={false} comments={list([comment()])} />);
+    const own = screen.getByRole('article', { name: 'You commented' });
+    fireEvent.contextMenu(own);
+    fireEvent.click(within(menu()).getByRole('menuitem', { name: 'Delete comment' }));
+    expect(within(own).getByRole('button', { name: 'Keep comment' })).toBeInTheDocument();
+    expect(fake.deleteComment).not.toHaveBeenCalled();
+  });
+
+  it('offers only what the reader can do on another member’s comment', () => {
+    render(
+      <CommentList loading={false} comments={list([other])} reactions={[]} onReply={vi.fn()} />,
+    );
+    fireEvent.contextMenu(screen.getByRole('article', { name: 'Another member commented' }));
+    expect(items()).toEqual(['Reply', 'Add reaction']);
+  });
+
+  it('has none where there is nothing to do, nor on a touch screen', () => {
+    render(<CommentList loading={false} comments={list([other])} />);
+    fireEvent.contextMenu(screen.getByRole('article', { name: 'Another member commented' }));
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('leaves a finger’s hold to select text', () => {
+    fake.pointerFine = false;
+    render(<CommentList loading={false} comments={list([comment()])} onReply={vi.fn()} />);
+    const own = screen.getByRole('article', { name: 'You commented' });
+    expect(own).not.toHaveClass('select-none');
+    fireEvent.contextMenu(own);
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('leaves a link’s right click to the browser', () => {
+    const linked = comment({
+      body: [
+        {
+          type: 'paragraph',
+          content: [{ type: 'text', text: 'Ready for review' }],
+        },
+      ],
+    });
+    render(<CommentList loading={false} comments={list([linked])} onReply={vi.fn()} />);
+    const own = screen.getByRole('article', { name: 'You commented' });
+    const link = document.createElement('a');
+    link.href = 'https://example.com';
+    link.textContent = 'example';
+    within(own).getByText('Ready for review').append(link);
+    fireEvent.contextMenu(link);
+    expect(screen.queryByRole('menu')).toBeNull();
+    fireEvent.contextMenu(own);
+    expect(menu()).toBeInTheDocument();
   });
 });

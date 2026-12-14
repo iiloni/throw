@@ -83,7 +83,7 @@ Beside Back, Catch's expand button (and `F`) grows the desktop pane over the who
 stays mounted, inert and laid out for the split beneath (`BoardUnderPane`, `OpenTaskPaneFrame`),
 so collapsing never re-lays it out or starts a `LayoutMorph`. A pane 1200 px wide or more (an
 expanded one on most monitors) is a workspace: comments and history move to their own scrolling
-activity pane beyond the column, the card keeps an 840 px measure and the whole task stands
+activity pane beyond the column (opening Comments at their latest, THR-282), the card keeps an 840 px measure and the whole task stands
 centred past that (`useTaskWorkspace`, ADR 0012). There the composer's toggle (or `Mod+Shift+F`,
 `commentBeside`) writes the comment in a pane of its own beyond the thread (THR-254): the column
 steps aside, the card narrows (to `REPLY_CARD_MIN`) once the workspace has grown into its margin
@@ -341,7 +341,8 @@ up to the later of the two (`seenAt`), and a device shares its earlier record on
 The activity log syncs to devices and comments are built (`lib/comments.ts`), with a
 timeline query in `collections.ts` and the task's tabs in `TaskDetails/TaskTimeline.tsx`. The
 History tab's newest-first rail is `TaskDetails/TaskHistory.tsx`, worded by `history.ts`; comment
-cards, their list motion and the composer prompt are `TaskDetails/Comments.tsx`. Emoji
+cards, their list motion, the composer prompt and a mouse's right-click menu of a card's
+actions (THR-282) are `TaskDetails/Comments.tsx`. Emoji
 reactions on comments (`comment_reactions`) sync as their own collection and are toggled
 with `toggleReaction`; their pills and quick-set picker are `TaskDetails/CommentReactions.tsx`
 (a popover on desktop, in place on a phone), shown behind the `commentReactions` capability.

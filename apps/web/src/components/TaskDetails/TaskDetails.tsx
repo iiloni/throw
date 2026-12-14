@@ -453,6 +453,8 @@ export function TaskDetails({
   const card = (
     <ScrollArea
       data-task-card=""
+      // On a phone the task blurs away under its toolbars and dock instead.
+      edges={!phone}
       className={cn('min-h-0 min-w-0 flex-1 [--scrollbar-inset:1rem]', !phone && cardSurface)}
     >
       <ScrollAreaViewport
