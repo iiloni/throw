@@ -328,6 +328,10 @@ test('a right click on a long comment offers its actions where it is read', asyn
   ).toBe(201);
   const card = f.history.locator(`[id="history-${id}"]`).getByRole('article');
   const line = card.getByText('Line 28 of a long comment.', { exact: true });
+  // The comment's preview gives way to its editor in its turn (THR-284); act on the editor.
+  await expect(card.locator('.comment-body .bn-editor')).toBeAttached({
+    timeout: APP_LOAD_TIMEOUT,
+  });
   await expect(line).toBeAttached({ timeout: APP_LOAD_TIMEOUT });
   // Read down to near its end, its header's actions scrolled away above.
   await line.scrollIntoViewIfNeeded();

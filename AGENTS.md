@@ -110,7 +110,10 @@ and a mask carrying its list's edge fade (`[data-edges]`, `[data-seam]`) across 
 resting width at once, clipped by the half while the pane slides (`useWidening` for the full one),
 and the board stops following the row's width meanwhile (`useWidth`'s `hold`). The pane's slide
 steps by painted frames, so mounting a layout costs no motion, and the pane holds BlockNote back
-until it has opened, as the phone's task screen does. The compact layout opens on the open task's
+until it has opened, as the phone's task screen does. Read-only text (a thread's comments) then
+takes its editor one painted frame at a time, text in view first and the rest when the page is
+idle, showing its `DescriptionPreview` until then (`useEditorTurn` in
+`DescriptionEditor/editorTurns.ts`, THR-284). The compact layout opens on the open task's
 own view and column, and draws each other view the first time it is shown.
 Columns that run on past either end of a desktop board fade out there (`[data-side-fade]` in
 `styles.css`, shown by `ScrollArea`'s `sides` marks on the `[data-seam]` scroller): page-coloured
