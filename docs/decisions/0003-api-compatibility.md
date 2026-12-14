@@ -38,6 +38,8 @@ the color picker while the capability is absent and keeps any queued color write
 Workflow instructions use `workflowInstructions: true` the same way: rows from an older server
 have no `instructions`, the new client hides the field and keeps queued instruction writes, and
 an older client ignores the column and leaves it alone when it edits other fields.
+Servers that also let Full agents edit instructions over MCP advertise `mcpInstructionWrites`.
+OAuth consent and Settings describe that permission only when the server advertises it.
 
 ## Consequences
 

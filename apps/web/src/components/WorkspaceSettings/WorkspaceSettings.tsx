@@ -8,6 +8,7 @@ import { SettingsSection } from '@/components/SettingsSection/SettingsSection';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { WorkflowInstructions } from '@/components/WorkflowInstructions/WorkflowInstructions';
+import { useMcpInstructionWritesSupport } from '@/lib/compatibility';
 import { haptics } from '@/lib/haptics';
 import { moveProject } from '@/lib/projects';
 import { holdUpdateReload } from '@/lib/useUpdateReloadBlocked';
@@ -30,6 +31,7 @@ export function WorkspaceSettings({
   /** Deletes the workspace and leaves it. */
   onDelete: () => void;
 }) {
+  const instructionWrites = useMcpInstructionWritesSupport();
   return (
     <div className="flex flex-col gap-6">
       <WorkspaceName workspace={workspace} />
@@ -80,7 +82,12 @@ export function WorkspaceSettings({
       <WorkflowInstructions
         value={workspace.instructions}
         placeholder="How you run your boards: when to move a task, how to write one, what to leave alone."
-        description="Agents read these when they connect. Agents with Full access to every project can edit them. Each project can add its own instructions."
+        description={
+          <>
+            Agents read these when they connect. Each project can add its own instructions.
+            {instructionWrites && ' Agents with Full access to every project can edit them.'}
+          </>
+        }
         onSave={(text) => setWorkspaceInstructions(workspace.id, text)}
       />
       <DeleteWorkspace

@@ -293,6 +293,8 @@ gets a roster in place of the agent's layers and reads their role instructions w
 
 **Editing instructions (THR-281).** People can edit each layer in Settings. Over MCP, edits
 require `full` access. Existing Full agents gain these tools when the server is upgraded.
+The app shows this permission in Settings and OAuth consent behind `mcpInstructionWrites`.
+Older servers can support editing instructions in Settings (`workflowInstructions`) alone.
 
 - `create_project` accepts optional `instructions`. On an active project the agent reaches,
   `update_project` accepts `changes.instructions: { before, after }` alongside other fields.

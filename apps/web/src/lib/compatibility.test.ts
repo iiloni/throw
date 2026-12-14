@@ -213,6 +213,19 @@ describe('client compatibility transport', () => {
     expect(JSON.parse(fetcher.mock.lastCall?.[1].body)).toEqual(colored);
   });
 
+  it('distinguishes MCP instruction writes from editing instructions in Settings', async () => {
+    const { checkCompatibility, useMcpInstructionWritesSupport } = await import('./compatibility');
+    const { result } = renderHook(useMcpInstructionWritesSupport);
+    const settingsOnly = { ...compatible, workflowInstructions: true };
+    fetcher
+      .mockResolvedValueOnce(json({ ...settingsOnly, mcpInstructionWrites: true }))
+      .mockResolvedValueOnce(json(settingsOnly));
+    await act(() => checkCompatibility(true));
+    expect(result.current).toBe(true);
+    await act(() => checkCompatibility(true));
+    expect(result.current).toBe(false);
+  });
+
   it('keeps instruction writes queued on a server without them, and sends other edits', async () => {
     const { api } = await import('./api');
     const { CompatibilityError, useInstructionsSupport } = await import('./compatibility');

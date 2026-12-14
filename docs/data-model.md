@@ -554,12 +554,16 @@ or OAuth, acts as one (`mcp_tokens.agent_id`), or, shared (THR-237), as one of s
   next one. A moved connection or a merged agent's tokens take the target's. Tiers widen:
   `read_comment` reads its projects (projects, statuses, tags, tasks, comments, history,
   relations, releases and the change feed), comments and reacts; `contributor` also creates,
-  edits, moves, trashes, tags, relates, links and releases tasks; `full` also creates and
-  changes projects, statuses, tag definitions and instructions within its scope. An agent with `selected` projects sees no
-  other project's rows in any tool or in `list_changes`, and is refused writes to them as not
-  found; a relation needs both ends in reach to be listed, added or removed, though `blocked`
-  still counts a blocker it cannot see. It cannot `create_project` or `move_project`, which act
-  on the whole rail. `agent_project_scopes` (agent, project) rows cascade from both: an agent's
+  edits, moves, trashes, tags, relates, links and releases tasks. The `full` tier also manages
+  projects, statuses and tag definitions. A Full agent can edit instructions for projects it
+  reaches and its own role instructions even if it reaches no projects. Editing workspace
+  instructions or another agent's role instructions requires access to every project.
+  The other agent must also be on the same shared connection.
+  An agent with `selected` projects sees no other project's rows in any tool or in
+  `list_changes`. Writes to other projects return a “not found” error. A relation needs
+  both ends in reach to be listed, added or removed, though `blocked` still counts a
+  blocker it cannot see. A scoped agent cannot `create_project` or `move_project`, which
+  act on the whole rail. `agent_project_scopes` (agent, project) rows cascade from both: an agent's
   go with it (or with a merge), and a project purged for good leaves every allowlist; one in
   the trash stays listed for when it is restored. Only Settings → Agents changes access
   (`PATCH /api/agents/:id` with `access` and `projectIds`, projects of the agent's workspace

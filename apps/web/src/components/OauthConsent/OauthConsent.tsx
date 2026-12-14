@@ -20,6 +20,7 @@ import {
   grantPickReady,
   initialGrantPick,
 } from '@/components/AgentPicker/AgentScopePicker';
+import { InstructionPermission } from '@/components/AgentPicker/InstructionPermission';
 import { BrandLockup } from '@/components/BrandLockup/BrandLockup';
 import { Collapse } from '@/components/Collapse/Collapse';
 import { Button } from '@/components/ui/button';
@@ -440,8 +441,7 @@ function ConsentForm({
             <div className="flex flex-col gap-2 rounded-2xl bg-foreground/[0.05] px-4 py-3 text-sm">
               <p>
                 Read that workspace, and change its tasks, comments, projects, statuses, tags and
-                GitHub links and releases. Agents with Full access can also edit workflow and role
-                instructions within their scope.
+                GitHub links and releases. <InstructionPermission />
               </p>
               <p className="text-muted-foreground">
                 It cannot reach your other workspaces or account. You can revoke it in Settings.

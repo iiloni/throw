@@ -11,7 +11,10 @@ const actions = vi.hoisted(() => ({
 const projectActions = vi.hoisted(() => ({ moveProject: vi.fn() }));
 vi.mock('@/lib/workspaces', () => actions);
 vi.mock('@/lib/projects', () => projectActions);
-vi.mock('@/lib/compatibility', () => ({ useInstructionsSupport: () => true }));
+vi.mock('@/lib/compatibility', () => ({
+  useMcpInstructionWritesSupport: () => true,
+  useInstructionsSupport: () => true,
+}));
 vi.mock('@/components/ManagementSurface/ManagementSurface', () => ({
   ManagementSurface: ({
     open,

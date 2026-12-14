@@ -81,6 +81,7 @@ describe('protocol gate', () => {
       adminUsers: true,
       mcpOauth: true,
       workflowInstructions: true,
+      mcpInstructionWrites: true,
       commentReactions: true,
       customProjectIcons: true,
       commentReplies: true,

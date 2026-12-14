@@ -3,6 +3,7 @@ import { AppWindow } from 'lucide-react';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { AgentGrantBadge } from '@/components/AgentPicker/AgentScopePicker';
 import { ChangeAgents } from '@/components/AgentPicker/ChangeAgents';
+import { InstructionPermission } from '@/components/AgentPicker/InstructionPermission';
 import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurface';
 import { SettingsRow, SettingsSection } from '@/components/SettingsSection/SettingsSection';
 import { Button } from '@/components/ui/button';
@@ -97,7 +98,13 @@ export function ConnectedApps() {
     <>
       <SettingsSection
         title="Connected apps"
-        description="Apps you approved when they asked to sign in. Each can read its workspace and change tasks, comments, projects, statuses, tags and GitHub links and releases there. Agents with Full access can also edit workflow and role instructions within their scope."
+        description={
+          <>
+            Apps you approved when they asked to sign in. Each can read its workspace and change
+            tasks, comments, projects, statuses, tags and GitHub links and releases there.{' '}
+            <InstructionPermission />
+          </>
+        }
       >
         {state.status === 'ready' ? (
           state.grants.length === 0 ? (

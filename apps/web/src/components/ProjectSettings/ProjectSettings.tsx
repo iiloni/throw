@@ -14,7 +14,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { WorkflowInstructions } from '@/components/WorkflowInstructions/WorkflowInstructions';
 import { useLocalRowsReady, useProjects, useStatuses, useTasks } from '@/lib/collections';
-import { useCustomProjectIconsSupport } from '@/lib/compatibility';
+import { useCustomProjectIconsSupport, useMcpInstructionWritesSupport } from '@/lib/compatibility';
 import { haptics } from '@/lib/haptics';
 import { useLaunchScreenReady } from '@/lib/launchScreen';
 import { uploadProjectIcon } from '@/lib/projectIcons';
@@ -40,6 +40,7 @@ export function ProjectSettings({
   project: Project;
   section: ProjectSection;
 }) {
+  const instructionWrites = useMcpInstructionWritesSupport();
   const { statuses, isLoading } = useStatuses();
   const { tasks, isLoading: loadingTasks } = useTasks();
   const { projects } = useProjects();
@@ -78,8 +79,9 @@ export function ProjectSettings({
                 >
                   workspace’s instructions
                 </Link>
-                , so write only what is particular to this project. Agents with Full access to this
-                project can edit these instructions.
+                , so write only what is particular to this project.
+                {instructionWrites &&
+                  ' Agents with Full access to this project can edit these instructions.'}
               </>
             }
             onSave={(text) => setProjectInstructions(project.id, text)}

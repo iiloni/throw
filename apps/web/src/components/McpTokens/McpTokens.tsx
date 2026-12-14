@@ -15,6 +15,7 @@ import {
   initialGrantPick,
 } from '@/components/AgentPicker/AgentScopePicker';
 import { ChangeAgents } from '@/components/AgentPicker/ChangeAgents';
+import { InstructionPermission } from '@/components/AgentPicker/InstructionPermission';
 import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurface';
 import { SettingsRow, SettingsSection } from '@/components/SettingsSection/SettingsSection';
 import { Button } from '@/components/ui/button';
@@ -116,7 +117,12 @@ function TokenList({
     <div className="flex flex-col gap-6">
       <SettingsSection
         title="MCP tokens"
-        description="A token lets a client manage tasks, projects, statuses and tags in one workspace. Agents with Full access can also edit workflow and role instructions within their scope."
+        description={
+          <>
+            A token lets a client manage tasks, projects, statuses and tags in one workspace.{' '}
+            <InstructionPermission />
+          </>
+        }
       >
         {inventory.tokens.map((token) => (
           <SettingsRow
