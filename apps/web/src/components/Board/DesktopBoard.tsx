@@ -758,11 +758,11 @@ function OpenTaskPaneFrame({
       remove.current?.();
     };
     // Gone once it is shut, rather than once the spring's tail has come to rest: each step is
-    // a painted frame, and a busy page paints few.
+    // a painted frame, and a busy page paints few. Opening settles only once it has landed:
+    // an expanded pane's last hundredth is still tens of pixels, and the editors mounting
+    // there made that tail stutter (THR-284).
     const unsubscribe = open.on('change', (value) => {
-      if (!present) {
-        if (value < 0.002) leave();
-      } else if (value > 0.99) setSettled(true);
+      if (!present && value < 0.002) leave();
     });
     void animateSteadySpring(open, present ? 1 : 0, springs.pane).then(() => {
       if (present) setSettled(true);
