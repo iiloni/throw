@@ -30,16 +30,18 @@ import { flushSync } from 'react-dom';
 import {
   BoardSearch,
   BoardSearchSidebar,
+  dockedFrameWidth,
   SEARCH_SIDEBAR_MIN,
   SEARCH_SPACE,
   SIDEBAR_WIDTH,
+  searchDocks,
 } from '@/components/BoardSearch/BoardSearch';
 import { IconButton } from '@/components/IconButton/IconButton';
 import { ProjectIcon } from '@/components/ProjectIcon/ProjectIcon';
 import { ScrollArea, ScrollAreaViewport, ScrollBar } from '@/components/ui/scroll-area';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { afterPaint, animateSteadySpring, springs, stopSteady } from '@/lib/motion';
-import { railSlide } from '@/lib/navRail';
+import { pageSlide, subscribePageSlide } from '@/lib/navRail';
 import { useMotionCheck } from '@/lib/useMotionCheck';
 import { cn } from '@/lib/utils';
 import { BoardColumn, ColumnHeader } from './BoardColumn';
@@ -106,9 +108,9 @@ const PANE_MARGIN = 24;
  * An element's width, followed as it changes. `hold` stops following it while nothing drawn
  * reads it, and takes it up again where it has got to: each change renders the board.
  *
- * While the navigation rail springs open or shut (`railSlide`), it is the width the element
- * will rest at, taken once: the board is laid out for it at once, clipped or uncovered as the
- * rail moves, rather than rendered on every frame of the spring.
+ * While the navigation rail or the docked Activity sidebar springs open or shut (`pageSlide`),
+ * it is the width the element will rest at, taken once: the board is laid out for it at once,
+ * clipped or uncovered as the rail moves, rather than rendered on every frame of the spring.
  */
 export function useWidth() {
   const ref = useRef<HTMLDivElement>(null);
@@ -120,11 +122,11 @@ export function useWidth() {
     // Rendered before the frame is painted, so what is laid out from the width (a gallery
     // beside the task pane sliding open) keeps up with it instead of trailing a frame behind.
     const observer = new ResizeObserver(([entry]) => {
-      if (!held.current && railSlide.get() === null)
+      if (!held.current && pageSlide() === null)
         flushSync(() => setWidth(entry!.contentRect.width));
     });
     observer.observe(element);
-    const unsubscribe = railSlide.subscribe(() => {
+    const unsubscribe = subscribePageSlide(() => {
       if (!held.current) setWidth(restingWidth(element));
     });
     return () => {
@@ -142,7 +144,7 @@ export function useWidth() {
 
 /** An element beside the navigation rail as wide as it will be once the rail rests. */
 const restingWidth = (element: Element) =>
-  element.getBoundingClientRect().width + (railSlide.get() ?? 0);
+  element.getBoundingClientRect().width + (pageSlide() ?? 0);
 
 /** The columns' own gap, which follows each of the scroller's end spacers. */
 const COLUMN_GAP = 12;
@@ -222,7 +224,8 @@ export function DesktopBoard({ onReset }: { onReset?: () => void }) {
   const closedBound = settings.closedRail === 'bound';
   const [frame, frameWidth] = useWidth();
   const [row, rowWidth, holdRow] = useWidth();
-  const docked = frameWidth >= SEARCH_SIDEBAR_MIN;
+  const searchFrame = dockedFrameWidth(frameWidth, state.searching);
+  const docked = searchDocks(frameWidth);
   const paneSpace = usePaneSpace(state, frameWidth);
   const [railWidths] = useRailWidths();
   const resizing = railResize.use();
@@ -231,7 +234,12 @@ export function DesktopBoard({ onReset }: { onReset?: () => void }) {
   // A gallery covers the columns. A held card still needs somewhere to go, so their statuses
   // join the dropzones of the rail beside it (`SideZone`), which leaves the gallery its width.
   const covered = state.backlog === 'full' || state.closed === 'full';
-  const restWidth = boardRestWidth({ frameWidth, rowWidth, searching: state.searching, paneSpace });
+  const restWidth = boardRestWidth({
+    frameWidth: searchFrame,
+    rowWidth,
+    searching: state.searching,
+    paneSpace,
+  });
   // Beside a task on a narrow window or an unfolded foldable, the board takes a phone's layout.
   const compact = useCompactBoard(restWidth, state.openTaskId !== null && paneSpace === 0);
   const handoff = useBoardHandoff(row, compact, project.id);

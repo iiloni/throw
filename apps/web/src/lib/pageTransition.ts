@@ -9,12 +9,14 @@ import { SETTINGS_TABS } from './settings';
  * - `enter` lets a page with no place in an order rise softly into view;
  * - `inner` changes only the open page beside a settings list that stays put;
  * - `layout` cross-fades one board between its layouts, as `fade` does between boards, without
- *   its cards settling in again (`crossFadeLayout`).
+ *   its cards settling in again (`crossFadeLayout`);
+ * - `expand` grows the desktop Activity sidebar into the Activity page it opens in full, its
+ *   content cross-fading into the page's as it widens (`expandIntoActivityPage`, THR-280).
  *
  * On a phone, `docked` joins one of them when both pages show the dock, which stays live
  * through the transition and blurs the pages moving under it.
  */
-export type PageTransition = 'forward' | 'back' | 'fade' | 'enter' | 'inner' | 'layout';
+export type PageTransition = 'forward' | 'back' | 'fade' | 'enter' | 'inner' | 'layout' | 'expand';
 type Transition = [PageTransition] | [PageTransition, 'docked'];
 
 type Location = { pathname: string; search: unknown };
@@ -88,6 +90,16 @@ export function pageAt({ pathname, search }: Location): Page | null {
   return null;
 }
 
+let expanding = false;
+
+/**
+ * Has the next navigation, if it goes to the Activity page on a desktop, grow the Activity
+ * sidebar into it (`expand`) rather than cross-fade from the board beside it.
+ */
+export function expandIntoActivityPage() {
+  expanding = true;
+}
+
 /**
  * The view transition for a navigation, or false for none. Opening a task or the backlog
  * changes only the search params of the same page and has its own motion; the dependency
@@ -104,7 +116,10 @@ export function pageTransition(
 ): Transition | false {
   const before = from && pageAt(from);
   const after = pageAt(to);
+  const expand = expanding;
+  expanding = false;
   if (!before || !after || before.key === after.key) return false;
+  if (expand && wide && ACTIVITY.test(to.pathname.replace(/\/$/, ''))) return ['expand'];
   // Boards and settings pages have a dock on a phone; the workspace trash has none.
   if (before.kind === 'other' || after.kind === 'other') return ['enter'];
   const type = pageBetween(before, after, wide);
@@ -140,7 +155,7 @@ function transitionIs(types: string) {
  * enters as it would on a cold start.
  */
 export function pageMoving() {
-  return transitionIs('forward, back, enter, inner');
+  return transitionIs('forward, back, enter, inner, expand');
 }
 
 /**
@@ -153,13 +168,15 @@ export function boardArriving() {
 
 /**
  * Notes where the page column starts, so the moving page is clipped beside the desktop rail
- * instead of sliding under its glass. Call just before a transition captures the old page.
+ * (and the Activity sidebar beside it, THR-280) instead of sliding under them. Call just
+ * before a transition captures the old page.
  */
 export function measurePageInset() {
-  const rail = document.querySelector('[data-rail]');
+  const edge =
+    document.querySelector('[data-activity-sidebar]') ?? document.querySelector('[data-rail]');
   document.documentElement.style.setProperty(
     '--page-inset',
-    `${rail ? Math.round(rail.getBoundingClientRect().right) : 0}px`,
+    `${edge ? Math.round(edge.getBoundingClientRect().right) : 0}px`,
   );
 }
 

@@ -35,11 +35,7 @@ import { board, current, update } from '@/components/Board/state';
 import { TaskContentContext } from '@/components/Board/taskContent';
 import { useTaskSurfaceShown } from '@/components/Board/taskTransition';
 import { NarrowedBar } from '@/components/BoardSearch/BoardFilters';
-import {
-  BoardSearch,
-  BoardSearchSidebar,
-  SEARCH_SIDEBAR_MIN,
-} from '@/components/BoardSearch/BoardSearch';
+import { BoardSearch, BoardSearchSidebar, searchDocks } from '@/components/BoardSearch/BoardSearch';
 import { DockFace } from '@/components/Drawer/DockFace';
 import type { DrawerPage } from '@/components/Drawer/Drawer';
 import { useDrawerSlot } from '@/components/Drawer/DrawerHost';
@@ -254,7 +250,7 @@ export function DependencyGraph({
  */
 function DesktopGraph({ children }: { children: ReactNode }) {
   const [frame, frameWidth] = useWidth();
-  const docked = frameWidth >= SEARCH_SIDEBAR_MIN;
+  const docked = searchDocks(frameWidth);
   const paneCover = usePaneCover(board.use());
   return (
     <div className="flex h-full overflow-hidden">

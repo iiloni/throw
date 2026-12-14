@@ -36,11 +36,17 @@ export function ActivityTabs({
   tab,
   unread,
   onTab,
+  panel = ACTIVITY_PANEL,
+  compact = false,
   className,
 }: {
   tab: ActivityTab;
   unread: number;
   onTab: (tab: ActivityTab) => void;
+  /** The id of the list the tabs show. */
+  panel?: string;
+  /** The sidebar's smaller pair, beside its filters. */
+  compact?: boolean;
   className?: string;
 }) {
   const reduced = useReducedMotion();
@@ -53,7 +59,11 @@ export function ActivityTabs({
     <div
       role="tablist"
       aria-label="Activity"
-      className={cn('flex h-10 rounded-lg bg-foreground/[0.06] p-1', className)}
+      className={cn(
+        'flex rounded-lg bg-foreground/[0.06]',
+        compact ? 'h-8 p-0.5' : 'h-10 p-1',
+        className,
+      )}
       onKeyDown={(event) => {
         // One tab stop, with the arrows choosing between them, as `SegmentedTabs` does.
         const from = Math.max(
@@ -89,7 +99,7 @@ export function ActivityTabs({
             type="button"
             role="tab"
             aria-selected={selected}
-            aria-controls={ACTIVITY_PANEL}
+            aria-controls={panel}
             tabIndex={selected ? 0 : -1}
             aria-label={item.label}
             aria-description={item.count ? unreadLabel(item.count) : undefined}
@@ -100,7 +110,8 @@ export function ActivityTabs({
               onTab(item.value);
             }}
             className={cn(
-              'relative flex flex-1 items-center justify-center gap-1.5 rounded-sm px-4 font-medium text-sm outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/60',
+              'relative flex flex-1 items-center justify-center gap-1.5 rounded-sm font-medium outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/60',
+              compact ? 'px-3 text-[0.8125rem]' : 'px-4 text-sm',
               selected ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
             )}
           >
@@ -117,7 +128,12 @@ export function ActivityTabs({
               <span
                 aria-hidden
                 data-unread-count=""
-                className="relative flex h-5 min-w-5 items-center justify-center rounded-full bg-brand px-1.5 font-semibold text-[0.6875rem] text-brand-foreground tabular-nums"
+                className={cn(
+                  'relative flex items-center justify-center rounded-full bg-brand font-semibold text-brand-foreground tabular-nums',
+                  compact
+                    ? 'h-4 min-w-4 px-1 text-[0.625rem]'
+                    : 'h-5 min-w-5 px-1.5 text-[0.6875rem]',
+                )}
               >
                 {item.count > 99 ? '99+' : item.count}
               </span>
@@ -137,11 +153,14 @@ export function FilterMenu<T extends string>({
   value,
   options,
   onChange,
+  compact = false,
 }: {
   label: string;
   value: T;
   options: readonly Option<T>[];
   onChange: (value: T) => void;
+  /** The sidebar's smaller chip. */
+  compact?: boolean;
 }) {
   const chosen = options.find((option) => option.value === value) ?? options[0]!;
   const narrowing = value !== options[0]?.value;
@@ -153,7 +172,8 @@ export function FilterMenu<T extends string>({
           aria-label={`${label}: ${chosen.label}`}
           data-activity-filter={label.toLowerCase()}
           className={cn(
-            'flex h-10 max-w-56 items-center gap-1.5 rounded-lg px-3.5 text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
+            'flex items-center gap-1.5 rounded-lg outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
+            compact ? 'h-8 max-w-40 px-2.5 text-[0.8125rem]' : 'h-10 max-w-56 px-3.5 text-sm',
             narrowing
               ? 'bg-accent font-medium text-brand-link hover:bg-accent/80'
               : 'bg-foreground/[0.06] text-muted-foreground hover:bg-foreground/[0.1] hover:text-foreground',

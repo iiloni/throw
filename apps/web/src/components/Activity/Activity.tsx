@@ -1,4 +1,4 @@
-import type { Project, Status, TaskNotification } from '@throw/shared';
+import type { Project, TaskNotification } from '@throw/shared';
 import { BellOff, CheckCheck, SlidersHorizontal } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { type ReactNode, useContext, useMemo, useState } from 'react';
@@ -32,7 +32,7 @@ import { SyncIndicator } from '@/components/SyncIndicator/SyncIndicator';
 import { useBlockersByTask } from '@/components/TaskRelations/TaskRelations';
 import { Button } from '@/components/ui/button';
 import { ScrollArea, ScrollAreaViewport, ScrollBar } from '@/components/ui/scroll-area';
-import { type ActivityFilter, type ActivityItem, useActivityFeed } from '@/lib/activityFeed';
+import type { ActivityFilter } from '@/lib/activityFeed';
 import {
   useAllTags,
   useAllTaskTags,
@@ -65,7 +65,7 @@ import {
   KINDS,
   projectOptions,
 } from './ActivityControls';
-import { ActivityFeed } from './ActivityFeed';
+import { ActivityAllTab } from './AllTab';
 import { muteProject, UnreadList } from './UnreadList';
 
 export type ActivitySearch = {
@@ -184,7 +184,7 @@ export function Activity({
         onShowOnBoard={(row) => shell.openTask(row.projectId, row.taskId)}
       />
     ) : (
-      <AllTab
+      <ActivityAllTab
         workspaceId={workspaceId}
         filter={filter}
         statuses={statuses}
@@ -253,41 +253,6 @@ type Controls = {
   onTab: (tab: ActivityTab) => void;
   onFilter: (change: Partial<ActivityFilter>) => void;
 };
-
-/** The All tab's feed, built only while it is shown. */
-function AllTab({
-  workspaceId,
-  filter,
-  statuses,
-  openTaskId,
-  onClearFilters,
-  onOpen,
-}: {
-  workspaceId: string;
-  filter: ActivityFilter;
-  statuses: readonly Status[];
-  openTaskId: string | null;
-  onClearFilters: () => void;
-  onOpen: (item: ActivityItem, from: HTMLElement) => void;
-}) {
-  const { isLoading, loadMore, ...page } = useActivityFeed(workspaceId, filter);
-  // Offline the collections never finish loading, though the device's rows are in: once they
-  // are, an empty list is empty unless the server is still on its way.
-  const localReady = useLocalRowsReady('projects', 'tasks', 'task_activity', 'comments');
-  const awaiting = useAwaitingSync(isLoading, page.items.length);
-  return (
-    <ActivityFeed
-      page={page}
-      statuses={statuses}
-      filtered={filter.projectId !== null || filter.actor !== 'all' || filter.kind !== 'all'}
-      loading={page.items.length === 0 && (!localReady || awaiting)}
-      openTaskId={openTaskId}
-      onLoadMore={loadMore}
-      onClearFilters={onClearFilters}
-      onOpen={onOpen}
-    />
-  );
-}
 
 /** The list as the tabs' panel, named for the tab shown; without tabs it is just the list. */
 function panelProps({ supported, tab }: Controls) {

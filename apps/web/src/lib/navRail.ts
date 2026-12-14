@@ -16,6 +16,32 @@ export const RAIL_SHUT = 80;
 export const railSlide = createStore<number | null>(null);
 
 /**
+ * The same for the docked Activity sidebar (THR-280), which springs open beside the rail and
+ * narrows the page as the rail does: how far the page will have widened once it rests.
+ */
+export const sidebarSlide = createStore<number | null>(null);
+
+/**
+ * How far the page beside the rail and the Activity sidebar will have widened once both rest,
+ * or null while neither moves.
+ */
+export function pageSlide() {
+  const rail = railSlide.get();
+  const sidebar = sidebarSlide.get();
+  return rail === null && sidebar === null ? null : (rail ?? 0) + (sidebar ?? 0);
+}
+
+/** Follows either slide starting, changing or ending. */
+export function subscribePageSlide(listener: () => void) {
+  const rail = railSlide.subscribe(listener);
+  const sidebar = sidebarSlide.subscribe(listener);
+  return () => {
+    rail();
+    sidebar();
+  };
+}
+
+/**
  * The rail's width as a motion value, springing when `expanded` changes, and how open it is
  * (0 shut, 1 open). The rail's labels, badges and menus fade by how open it is rather than by
  * `expanded`, which flips the moment it is clicked: drawn from the width, they stay in step

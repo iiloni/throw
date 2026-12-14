@@ -21,12 +21,20 @@ import {
   type Ref,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
 import { z } from 'zod';
 import { AccountSwitcher } from '@/components/AccountSwitcher/AccountSwitcher';
 import { SignOutAccountHost } from '@/components/AccountSwitcher/SignOutAccountHost';
+import { ActivitySidebar } from '@/components/Activity/ActivitySidebar';
+import {
+  ACTIVITY_SIDEBAR_MIN,
+  activitySidebarOpen,
+  closeActivitySidebar,
+  toggleActivitySidebar,
+} from '@/components/Activity/sidebarState';
 import { unreadLabel } from '@/components/Activity/summary';
 import { useWorkspaceUnread } from '@/components/Activity/useWorkspaceUnread';
 import {
@@ -77,7 +85,7 @@ import { getSignedInUser, pagePath } from '@/lib/auth';
 import { useProjects, useWorkspaces } from '@/lib/collections';
 import { useDesktop, useMedia } from '@/lib/media';
 import { springs } from '@/lib/motion';
-import { useNavRail } from '@/lib/navRail';
+import { RAIL_OPEN, RAIL_SHUT, useNavRail } from '@/lib/navRail';
 import { moveProject, projectsIn } from '@/lib/projects';
 import { useHeldOrder } from '@/lib/reorder';
 import { pageBounceY } from '@/lib/scrollBounce';
@@ -168,6 +176,17 @@ export function AppShell() {
   // So does Activity, whose list keeps its open task beside it as a board does.
   const fullPage = fullBoard || (activity && !!workspace);
   const unread = useWorkspaceUnread(workspace?.id);
+  // Where the page beside the rail has room for it and a board, the rail's Activity opens as a
+  // sidebar out of the rail (THR-280); narrower, on a phone and on Activity itself, the page.
+  const activityFits = useMedia(
+    `(min-width: ${ACTIVITY_SIDEBAR_MIN + (expanded ? RAIL_OPEN : RAIL_SHUT)}px)`,
+  );
+  const activityDocks = desktop && !!workspace && activityFits && !activity;
+  const activityWanted = activitySidebarOpen.use();
+  const activityOpen = activityDocks && activityWanted;
+  useEffect(() => {
+    if (activityWanted && !activityDocks) closeActivitySidebar();
+  }, [activityWanted, activityDocks]);
   const openPalette = useCallback(
     (mode: PaletteMode = 'search', seed = '') => setPalette({ mode, seed }),
     [],
@@ -197,6 +216,14 @@ export function AppShell() {
     else openSearch();
   }, [boardSearch]);
   const boardState = board.use();
+  // Search and the Activity sidebar take turns beside the rail: opening search shuts Activity,
+  // as opening Activity folds search away (`openActivitySidebar`).
+  const searching = boardState.searching;
+  // Before paint, so the two never stand side by side for a frame: search takes the column as
+  // Activity leaves it, and only the content changes.
+  useLayoutEffect(() => {
+    if (searching) closeActivitySidebar('search');
+  }, [searching]);
   const dockedSearch = searchSidebarOpen.use();
   const sidebarConnected = boardSearch && boardState.searching && dockedSearch;
   const searchActive = boardSearch && boardState.searching;
@@ -525,12 +552,16 @@ export function AppShell() {
                       </span>
                     </RailButton>
                   </div>
-                  <div className="flex flex-col gap-0.5 px-3">
+                  <div className={cn('pl-3', activityOpen ? 'relative z-20 pr-0' : 'pr-3')}>
                     <RailButton
                       label="Activity"
-                      href={`/w/${workspace.id}/activity`}
+                      // A toggle where it opens the sidebar; a link to the page where it cannot.
+                      href={activityDocks ? undefined : `/w/${workspace.id}/activity`}
                       expanded={expanded}
                       active={activity}
+                      expandedControl={activityDocks ? activityOpen : undefined}
+                      connected={activityOpen}
+                      aria-controls={activityOpen ? 'activity-sidebar' : undefined}
                       aria-description={unread > 0 ? unreadLabel(unread) : undefined}
                       data-rail-activity=""
                       badge={
@@ -543,7 +574,7 @@ export function AppShell() {
                           </span>
                         ) : undefined
                       }
-                      onClick={goActivity}
+                      onClick={activityDocks ? toggleActivitySidebar : goActivity}
                     >
                       <span className="relative flex items-center justify-center">
                         <Bell aria-hidden className="size-5" />
@@ -556,6 +587,8 @@ export function AppShell() {
                         )}
                       </span>
                     </RailButton>
+                  </div>
+                  <div className="flex flex-col gap-0.5 px-3">
                     <RailButton
                       label="All projects"
                       href={`/w/${workspace.id}/board`}
@@ -754,6 +787,7 @@ export function AppShell() {
               </div>
             </motion.aside>
           )}
+          {desktop && workspace && <ActivitySidebar open={activityOpen} />}
           {/*
             A scrolled page bounces off its ends by `top`, which leaves its fixed docks and glass
             on the viewport where a transform would carry them. Boards scroll inside their own
@@ -862,7 +896,10 @@ function RailButton({
   pressed?: boolean;
   /** Shown for its state but not usable now, such as quiet mode while offline. */
   disabled?: boolean;
-  /** Extends flush into the docked search sidebar at the same elevation with concave fillets. */
+  /**
+   * Extends flush into the docked sidebar it opened (search, or Activity's) at the same
+   * elevation, with concave fillets.
+   */
   connected?: boolean;
   badge?: ReactNode;
   /** Leaves room at the end of the open row for a menu button laid over it. */
@@ -894,7 +931,7 @@ function RailButton({
       'relative flex shrink-0 items-center px-2 text-left text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
       tall ? 'h-12' : 'h-11',
       connected
-        ? 'search-rail-connected -mr-px w-[calc(100%+1px)] pr-5 font-semibold text-foreground'
+        ? 'sidebar-rail-connected -mr-px w-[calc(100%+1px)] pr-5 font-semibold text-foreground'
         : cn(
             'w-full rounded-2xl',
             active

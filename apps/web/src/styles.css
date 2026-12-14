@@ -489,7 +489,7 @@
 
   /* Frosted material for the dock, the navigation rail and sheets. */
   --glass: light-dark(oklch(0.99 0.005 85 / 0.66), oklch(0.29 0.012 70 / 0.6));
-  /* Opaque surface shared by the docked search sidebar and its connected nav-rail button. */
+  /* Opaque surface shared by the docked search and Activity sidebars and their rail buttons. */
   --search-surface: light-dark(oklch(0.935 0.009 85), oklch(0.3 0.012 70));
   /* Menus, dialogs and sheets hold text over content, so they need to be thicker. */
   --glass-thick: light-dark(oklch(0.99 0.005 85 / 0.9), oklch(0.27 0.012 70 / 0.92));
@@ -873,9 +873,18 @@
   mask-image: linear-gradient(to top, black 0%, black 35%, transparent 100%);
 }
 
-/* A sticky day heading's glass: solid behind its label, feathered into the list below and at its sides. */
+/*
+ * A sticky day heading's glass: solid behind its label, feathered into the list below and at its
+ * sides. Its top turns into the page colour itself, so it joins the header above the scroller
+ * without a seam where the list is cut off.
+ */
 .day-heading-blur {
-  background-color: color-mix(in oklab, var(--background) 80%, transparent);
+  background-color: transparent;
+  background-image: linear-gradient(
+    to bottom,
+    var(--background),
+    color-mix(in oklab, var(--background) 80%, transparent) 1rem
+  );
   mask-image:
     linear-gradient(to bottom, black calc(100% - 1.5rem), transparent),
     linear-gradient(to right, transparent, black 0.75rem, black calc(100% - 0.75rem), transparent);
@@ -1249,15 +1258,16 @@ body:has(section.board-column[data-column-color]) .column-strip {
 }
 
 /*
- * Joins the active Search button in the navigation rail seamlessly into the docked search
- * sidebar at the same opaque elevation, with concave fillets curving into the seam.
+ * Joins the rail's Search or Activity button seamlessly into the docked sidebar it opened (the
+ * board's search, or Activity's, THR-280) at the same opaque elevation, with concave fillets
+ * curving into the seam.
  */
-.search-rail-connected {
+.sidebar-rail-connected {
   background-color: var(--search-surface);
   border-radius: 1rem 0 0 1rem;
 }
-.search-rail-connected::before,
-.search-rail-connected::after {
+.sidebar-rail-connected::before,
+.sidebar-rail-connected::after {
   position: absolute;
   right: 0;
   width: 0.75rem;
@@ -1265,7 +1275,7 @@ body:has(section.board-column[data-column-color]) .column-strip {
   pointer-events: none;
   content: "";
 }
-.search-rail-connected::before {
+.sidebar-rail-connected::before {
   bottom: 100%;
   background: radial-gradient(
     circle at 0 0,
@@ -1273,7 +1283,7 @@ body:has(section.board-column[data-column-color]) .column-strip {
     var(--search-surface) 0.75rem
   );
 }
-.search-rail-connected::after {
+.sidebar-rail-connected::after {
   top: 100%;
   background: radial-gradient(
     circle at 0 100%,
@@ -1591,15 +1601,27 @@ html:active-view-transition-type(inner)::view-transition-new(root) {
 html:active-view-transition [data-rail] {
   view-transition-name: rail;
 }
+/*
+ * The Activity sidebar beside the rail stays live with it while the page beside them moves.
+ * Only while open: one shutting as it grows into the Activity page (`expand`) hands its name
+ * to the page.
+ */
+html:active-view-transition [data-activity-sidebar][data-open] {
+  view-transition-name: activity-sidebar;
+}
 html:active-view-transition [data-drawer]:not([data-sunk]) {
   view-transition-name: dock;
 }
 /* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
 ::view-transition-group(rail),
 /* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+::view-transition-group(activity-sidebar),
+/* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
 ::view-transition-group(dock),
 /* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
 ::view-transition-new(rail),
+/* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+::view-transition-new(activity-sidebar),
 /* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
 ::view-transition-new(dock) {
   animation: none;
@@ -1607,6 +1629,8 @@ html:active-view-transition [data-drawer]:not([data-sunk]) {
 /* Hide the outgoing copy once the incoming live one is available. */
 /* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
 ::view-transition-old(rail),
+/* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+::view-transition-old(activity-sidebar),
 /* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
 ::view-transition-old(dock) {
   display: none;
@@ -1640,7 +1664,72 @@ html:active-view-transition-type(docked)::view-transition-group(dock) {
   animation: 260ms ease-out 60ms both page-fade-in;
 }
 
+/*
+ * Open full page (THR-280): the Activity sidebar's surface widens over the board into the page,
+ * while its content fades out where it stands and the page's fades in, each at its own size, so
+ * nothing stretches. The board stays still under it, and the rest of the new page (nothing but
+ * the background beside the rail) waits for the live page.
+ */
+html:active-view-transition-type(expand) [data-activity-page] {
+  view-transition-name: activity-sidebar;
+  background: var(--background);
+}
+html:active-view-transition-type(expand)::view-transition-old(root) {
+  animation: none;
+}
+html:active-view-transition-type(expand)::view-transition-new(root) {
+  animation: none;
+  opacity: 0;
+}
+/* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+html:active-view-transition-type(expand)::view-transition-group(activity-sidebar) {
+  overflow: clip;
+  animation: 550ms var(--ease-emphasized) both activity-expand;
+}
+/* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+html:active-view-transition-type(expand)::view-transition-image-pair(activity-sidebar) {
+  isolation: isolate;
+}
+/* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+html:active-view-transition-type(expand)::view-transition-old(activity-sidebar),
+/* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+html:active-view-transition-type(expand)::view-transition-new(activity-sidebar) {
+  display: block;
+  inset: 0 auto auto 0;
+  width: auto;
+  height: auto;
+}
+/* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+html:active-view-transition-type(expand)::view-transition-old(activity-sidebar) {
+  animation: 180ms ease-out both page-fade-out;
+}
+/* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+html:active-view-transition-type(expand)::view-transition-new(activity-sidebar) {
+  animation: 420ms cubic-bezier(0.25, 0.1, 0.25, 1) 80ms both page-fade-in;
+}
+@keyframes activity-expand {
+  from {
+    width: 376px;
+    background-color: var(--search-surface);
+  }
+  to {
+    background-color: var(--background);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  /* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+  html:active-view-transition-type(expand)::view-transition-group(activity-sidebar) {
+    animation: none;
+  }
+  /* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+  html:active-view-transition-type(expand)::view-transition-old(activity-sidebar) {
+    animation: 150ms ease-out both page-fade-out;
+  }
+  /* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+  html:active-view-transition-type(expand)::view-transition-new(activity-sidebar) {
+    animation: 150ms ease-out both page-fade-in;
+  }
   html:active-view-transition-type(forward, back, fade, enter, layout)::view-transition-old(root) {
     animation: 150ms ease-out both page-fade-out;
   }
