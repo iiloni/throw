@@ -873,9 +873,18 @@
   mask-image: linear-gradient(to top, black 0%, black 35%, transparent 100%);
 }
 
-/* A sticky day heading's glass: solid behind its label, feathered into the list below and at its sides. */
+/*
+ * A sticky day heading's glass: solid behind its label, feathered into the list below and at its
+ * sides. Its top turns into the page colour itself, so it joins the header above the scroller
+ * without a seam where the list is cut off.
+ */
 .day-heading-blur {
-  background-color: color-mix(in oklab, var(--background) 80%, transparent);
+  background-color: transparent;
+  background-image: linear-gradient(
+    to bottom,
+    var(--background),
+    color-mix(in oklab, var(--background) 80%, transparent) 1rem
+  );
   mask-image:
     linear-gradient(to bottom, black calc(100% - 1.5rem), transparent),
     linear-gradient(to right, transparent, black 0.75rem, black calc(100% - 0.75rem), transparent);
@@ -1592,8 +1601,12 @@ html:active-view-transition-type(inner)::view-transition-new(root) {
 html:active-view-transition [data-rail] {
   view-transition-name: rail;
 }
-/* The Activity sidebar beside the rail stays live with it while the page beside them moves. */
-html:active-view-transition [data-activity-sidebar] {
+/*
+ * The Activity sidebar beside the rail stays live with it while the page beside them moves.
+ * Only while open: one shutting as it grows into the Activity page (`expand`) hands its name
+ * to the page.
+ */
+html:active-view-transition [data-activity-sidebar][data-open] {
   view-transition-name: activity-sidebar;
 }
 html:active-view-transition [data-drawer]:not([data-sunk]) {
@@ -1651,7 +1664,72 @@ html:active-view-transition-type(docked)::view-transition-group(dock) {
   animation: 260ms ease-out 60ms both page-fade-in;
 }
 
+/*
+ * Open full page (THR-280): the Activity sidebar's surface widens over the board into the page,
+ * while its content fades out where it stands and the page's fades in, each at its own size, so
+ * nothing stretches. The board stays still under it, and the rest of the new page (nothing but
+ * the background beside the rail) waits for the live page.
+ */
+html:active-view-transition-type(expand) [data-activity-page] {
+  view-transition-name: activity-sidebar;
+  background: var(--background);
+}
+html:active-view-transition-type(expand)::view-transition-old(root) {
+  animation: none;
+}
+html:active-view-transition-type(expand)::view-transition-new(root) {
+  animation: none;
+  opacity: 0;
+}
+/* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+html:active-view-transition-type(expand)::view-transition-group(activity-sidebar) {
+  overflow: clip;
+  animation: 550ms var(--ease-emphasized) both activity-expand;
+}
+/* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+html:active-view-transition-type(expand)::view-transition-image-pair(activity-sidebar) {
+  isolation: isolate;
+}
+/* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+html:active-view-transition-type(expand)::view-transition-old(activity-sidebar),
+/* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+html:active-view-transition-type(expand)::view-transition-new(activity-sidebar) {
+  display: block;
+  inset: 0 auto auto 0;
+  width: auto;
+  height: auto;
+}
+/* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+html:active-view-transition-type(expand)::view-transition-old(activity-sidebar) {
+  animation: 180ms ease-out both page-fade-out;
+}
+/* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+html:active-view-transition-type(expand)::view-transition-new(activity-sidebar) {
+  animation: 420ms cubic-bezier(0.25, 0.1, 0.25, 1) 80ms both page-fade-in;
+}
+@keyframes activity-expand {
+  from {
+    width: 376px;
+    background-color: var(--search-surface);
+  }
+  to {
+    background-color: var(--background);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  /* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+  html:active-view-transition-type(expand)::view-transition-group(activity-sidebar) {
+    animation: none;
+  }
+  /* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+  html:active-view-transition-type(expand)::view-transition-old(activity-sidebar) {
+    animation: 150ms ease-out both page-fade-out;
+  }
+  /* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+  html:active-view-transition-type(expand)::view-transition-new(activity-sidebar) {
+    animation: 150ms ease-out both page-fade-in;
+  }
   html:active-view-transition-type(forward, back, fade, enter, layout)::view-transition-old(root) {
     animation: 150ms ease-out both page-fade-out;
   }

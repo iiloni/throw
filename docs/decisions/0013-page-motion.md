@@ -69,7 +69,13 @@ out of sight and goes with the page. A dock that only exists on one side (the tr
 at rest) fades with the page, unblurred. The desktop Activity sidebar beside the rail (THR-280)
 stays live with it the same way (`activity-sidebar`). The moving page is clipped where the page
 column starts (`--page-inset`, measured from the sidebar's edge, or the rail's, as the transition
-begins), so it never slides under the rail's glass or the sidebar.
+begins), so it never slides under the rail's glass or the sidebar. It is named only while open:
+its Open full page navigates with the `expand` type (`expandIntoActivityPage`), under which the
+sidebar shuts in place and the Activity page (`[data-activity-page]`) takes its name, so the
+group grows from the sidebar's box to the page's over 550 ms on `--ease-emphasized` (`curves.expand`),
+its surface turning from `--search-surface` to the page's. The two images keep their own sizes
+(`width: auto`, clipped by the group) and cross-fade, so nothing stretches; the board under it
+holds still and the new root waits for the live page. Reduced motion only cross-fades.
 
 **Content enters once per document** (`useEntryMotion` in `lib/entryMotion.ts`, Catch's hook):
 a 10 px settle and fade over 420 ms (`curves.enter`), run with `animateSteady` so startup work

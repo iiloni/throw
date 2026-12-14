@@ -12,7 +12,7 @@ import type { ActivityFilter } from '@/lib/activityFeed';
 import { useLocalRowsReady, useStatuses, useTasks } from '@/lib/collections';
 import { useNotificationsSupport } from '@/lib/compatibility';
 import { haptics } from '@/lib/haptics';
-import { animateSteadySpring, springs, stopSteady } from '@/lib/motion';
+import { animateSteady, animateSteadySpring, curves, springs, stopSteady } from '@/lib/motion';
 import { sidebarSlide } from '@/lib/navRail';
 import { useNotificationSettings } from '@/lib/notificationSettings';
 import {
@@ -20,6 +20,7 @@ import {
   unreadIn,
   useVisibleNotifications,
 } from '@/lib/notificationsState';
+import { expandIntoActivityPage } from '@/lib/pageTransition';
 import { useSyncStatus } from '@/lib/syncStatus';
 import {
   ACTORS,
@@ -30,7 +31,14 @@ import {
   projectOptions,
 } from './ActivityControls';
 import { ActivityAllTab } from './AllTab';
-import { ACTIVITY_SIDEBAR_WIDTH, activitySidebarView, closeActivitySidebar } from './sidebarState';
+import {
+  ACTIVITY_SIDEBAR_WIDTH,
+  activityColumn,
+  activitySidebarView,
+  closeActivitySidebar,
+  expectSidebarHandoff,
+  takeSidebarHandoff,
+} from './sidebarState';
 import { UnreadList } from './UnreadList';
 
 const PANEL = 'activity-sidebar-panel';
@@ -43,26 +51,46 @@ const PANEL = 'activity-sidebar-panel';
  *
  * A row opens its task on the board in view when the task is there, and otherwise on its own
  * project's board, with the sidebar still open.
+ *
+ * Trading places with the board's docked search, it neither slides in nor out: the column stays
+ * where it stands and only its content changes, as search's does (`takeSidebarHandoff`). Growing
+ * into the full page, it shuts in place too, and the page transition draws the growth.
  */
 export function ActivitySidebar({ open }: { open: boolean }) {
   const reduced = useReducedMotion() ?? false;
   const frame = useRef<HTMLDivElement>(null);
-  const width = useMotionValue(open ? ACTIVITY_SIDEBAR_WIDTH : 0);
-  const opacity = useTransform(width, [0, ACTIVITY_SIDEBAR_WIDTH * 0.6], [0, 1]);
+  // Shared with search, which takes the column as it stands (`searchDocks`); set as it mounts,
+  // and meaningless while it is not (a phone, or no workspace), where no board docks search.
+  const width = activityColumn;
+  useState(() => width.set(open ? ACTIVITY_SIDEBAR_WIDTH : 0));
+  // Its content shows as it opens out of the rail, or fades in where search's was.
+  const arrive = useMotionValue(1);
+  const opacity = useTransform(() =>
+    Math.min(arrive.get(), Math.min(1, width.get() / (ACTIVITY_SIDEBAR_WIDTH * 0.6))),
+  );
   // Its lists are built only while it shows, and kept until it has slid shut.
   const [mounted, setMounted] = useState(open);
   if (open && !mounted) setMounted(true);
   useLayoutEffect(() => {
     const target = open ? ACTIVITY_SIDEBAR_WIDTH : 0;
+    const handoff = takeSidebarHandoff();
     if (width.get() === target) {
       if (!open) setMounted(false);
       return;
     }
-    if (reduced || !frame.current) {
+    if (reduced || handoff || !frame.current) {
+      stopSteady(width);
       width.set(target);
       sidebarSlide.set(null);
       if (!open) setMounted(false);
-      return;
+      if (!open || reduced || handoff !== 'search') return;
+      // By painted frames: building its lists would eat the fade's opening frames.
+      arrive.set(0);
+      void animateSteady(arrive, 1, curves.enter);
+      return () => {
+        stopSteady(arrive);
+        arrive.set(1);
+      };
     }
     // From the width drawn now, so an interrupted slide turns where it is.
     sidebarSlide.set(frame.current.getBoundingClientRect().width - target);
@@ -72,7 +100,7 @@ export function ActivitySidebar({ open }: { open: boolean }) {
       if (!open) setMounted(false);
     });
     return () => stopSteady(width);
-  }, [open, reduced, width]);
+  }, [open, reduced, arrive]);
   useEffect(() => () => sidebarSlide.set(null), []);
   return (
     <motion.div
@@ -175,6 +203,9 @@ function SidebarContent({ open }: { open: boolean }) {
   }
   function openPage() {
     if (!workspaceId) return;
+    // The sidebar grows into the page (styles.css's `expand`) rather than sliding shut beside it.
+    expectSidebarHandoff('page');
+    expandIntoActivityPage();
     void navigate({
       to: '/w/$workspaceId/activity',
       params: { workspaceId },

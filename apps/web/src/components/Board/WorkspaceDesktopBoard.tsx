@@ -3,8 +3,9 @@ import { useRef } from 'react';
 import {
   BoardSearch,
   BoardSearchSidebar,
-  SEARCH_SIDEBAR_MIN,
+  dockedFrameWidth,
   SEARCH_SPACE,
+  searchDocks,
 } from '@/components/BoardSearch/BoardSearch';
 import { ScrollArea, ScrollAreaViewport, ScrollBar } from '@/components/ui/scroll-area';
 import { cn } from '@/lib/utils';
@@ -70,11 +71,12 @@ export function WorkspaceDesktopBoard() {
   const lanes = workspaceLanes(project, state.filter.projectIds);
   const [frame, frameWidth] = useWidth();
   const { isCollapsed, setCollapsed } = useCollapsedColumns(project);
-  const docked = frameWidth >= SEARCH_SIDEBAR_MIN;
+  const searchFrame = dockedFrameWidth(frameWidth, state.searching);
+  const docked = searchDocks(frameWidth);
   const paneSpace = usePaneSpace(state, frameWidth);
   // Beside a task on a narrow window or an unfolded foldable, one lane a page, as on a phone.
   const restWidth = boardRestWidth({
-    frameWidth,
+    frameWidth: searchFrame,
     rowWidth: 0,
     searching: state.searching,
     paneSpace,

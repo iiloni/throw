@@ -158,12 +158,16 @@ row is instead a toggle (`aria-expanded`) for the Activity sidebar (THR-280,
 `Activity/ActivitySidebar.tsx`, state in `Activity/sidebarState.ts`): one shell-level column
 between the rail and `data-page-column`, so it stays open across boards, the graph and settings.
 It is the board's docked search's width and `--search-surface`, joined to the rail's row by the
-`sidebar-rail-connected` fillets search uses, and the two take turns: `openActivitySidebar`
-collapses search (keeping its query) and the shell shuts the sidebar when search opens. It springs
-by painted frames (`springs.pane`) and sets `sidebarSlide`, so boards beside it lay out once; during
-page transitions it is named `activity-sidebar` and stays live beside the rail, and
-`measurePageInset` clips the page at its edge. Its tab and filters live in `activitySidebarView`
-(Open full page hands them to `/activity` in the address), its rows are `UnreadList` and
+`sidebar-rail-connected` fillets search uses, and the two take turns in one column:
+`openActivitySidebar` collapses search (keeping its query) and the shell shuts the sidebar when
+search opens, both in place (`takeSidebarHandoff`), so only the content changes. Search docks by
+the board's frame with Activity's drawn column (`activityColumn`) counted in (`searchDocks`,
+`dockedFrameWidth`), so it stays docked through the swap. Otherwise it springs by painted frames
+(`springs.pane`) and sets `sidebarSlide`, so boards beside it lay out once; during page
+transitions it is named `activity-sidebar` while open and stays live beside the rail, and
+`measurePageInset` clips the page at its edge. Open full page grows it into the page through the
+`expand` view transition (ADR 0013) and hands its tab and filters (`activitySidebarView`) to
+`/activity` in the address. Its rows are `UnreadList` and
 `ActivityFeed` with `compact` (two lines; Mark read and the menu fade in over the row's end on
 hover or keyboard focus), and a row opens its task in the board in view when it is there
 (`update({ openTaskId })`) or on its own board through `shell.openTask`, the sidebar staying open.

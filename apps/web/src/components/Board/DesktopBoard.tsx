@@ -30,9 +30,11 @@ import { flushSync } from 'react-dom';
 import {
   BoardSearch,
   BoardSearchSidebar,
+  dockedFrameWidth,
   SEARCH_SIDEBAR_MIN,
   SEARCH_SPACE,
   SIDEBAR_WIDTH,
+  searchDocks,
 } from '@/components/BoardSearch/BoardSearch';
 import { IconButton } from '@/components/IconButton/IconButton';
 import { ProjectIcon } from '@/components/ProjectIcon/ProjectIcon';
@@ -222,7 +224,8 @@ export function DesktopBoard({ onReset }: { onReset?: () => void }) {
   const closedBound = settings.closedRail === 'bound';
   const [frame, frameWidth] = useWidth();
   const [row, rowWidth, holdRow] = useWidth();
-  const docked = frameWidth >= SEARCH_SIDEBAR_MIN;
+  const searchFrame = dockedFrameWidth(frameWidth, state.searching);
+  const docked = searchDocks(frameWidth);
   const paneSpace = usePaneSpace(state, frameWidth);
   const [railWidths] = useRailWidths();
   const resizing = railResize.use();
@@ -231,7 +234,12 @@ export function DesktopBoard({ onReset }: { onReset?: () => void }) {
   // A gallery covers the columns. A held card still needs somewhere to go, so their statuses
   // join the dropzones of the rail beside it (`SideZone`), which leaves the gallery its width.
   const covered = state.backlog === 'full' || state.closed === 'full';
-  const restWidth = boardRestWidth({ frameWidth, rowWidth, searching: state.searching, paneSpace });
+  const restWidth = boardRestWidth({
+    frameWidth: searchFrame,
+    rowWidth,
+    searching: state.searching,
+    paneSpace,
+  });
   // Beside a task on a narrow window or an unfolded foldable, the board takes a phone's layout.
   const compact = useCompactBoard(restWidth, state.openTaskId !== null && paneSpace === 0);
   const handoff = useBoardHandoff(row, compact, project.id);

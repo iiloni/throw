@@ -21,6 +21,7 @@ import {
   type Ref,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
@@ -218,8 +219,10 @@ export function AppShell() {
   // Search and the Activity sidebar take turns beside the rail: opening search shuts Activity,
   // as opening Activity folds search away (`openActivitySidebar`).
   const searching = boardState.searching;
-  useEffect(() => {
-    if (searching) closeActivitySidebar();
+  // Before paint, so the two never stand side by side for a frame: search takes the column as
+  // Activity leaves it, and only the content changes.
+  useLayoutEffect(() => {
+    if (searching) closeActivitySidebar('search');
   }, [searching]);
   const dockedSearch = searchSidebarOpen.use();
   const sidebarConnected = boardSearch && boardState.searching && dockedSearch;

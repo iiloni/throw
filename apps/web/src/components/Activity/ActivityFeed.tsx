@@ -1,6 +1,6 @@
 import type { Status } from '@throw/shared';
 import { History, MessageSquare } from 'lucide-react';
-import { useEffect, useMemo, useRef } from 'react';
+import { type RefObject, useEffect, useMemo, useRef } from 'react';
 import { AgentAvatar } from '@/components/AgentAvatar/AgentAvatar';
 import { EmptyState } from '@/components/EmptyState/EmptyState';
 import { ProjectIcon } from '@/components/ProjectIcon/ProjectIcon';
@@ -11,6 +11,31 @@ import { type ActivityItem, type ActivityPage, activityDays } from '@/lib/activi
 import { useAgent } from '@/lib/mentionables';
 import { cn } from '@/lib/utils';
 import { useNow } from './useNow';
+
+/**
+ * Marks each day heading `data-stuck` while it is held at the top of its scroller, which cuts
+ * the pixel it sits above the top by.
+ */
+function useStuckHeadings(list: RefObject<HTMLElement | null>, days: unknown) {
+  useEffect(() => {
+    const element = list.current;
+    if (!element || !days || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const stuck =
+            entry.intersectionRatio > 0 &&
+            entry.intersectionRatio < 1 &&
+            entry.intersectionRect.top > entry.boundingClientRect.top;
+          entry.target.toggleAttribute('data-stuck', stuck);
+        }
+      },
+      { threshold: [0, 1] },
+    );
+    for (const heading of element.querySelectorAll('[data-day-heading]')) observer.observe(heading);
+    return () => observer.disconnect();
+  }, [list, days]);
+}
 
 /**
  * The All tab: the workspace's log and comments as they happened, newest first and under the
@@ -45,6 +70,8 @@ export function ActivityFeed({
     return { priorityNames: [], parentName: () => undefined, status: (id) => byId.get(id) };
   }, [statuses]);
   const sentinel = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  useStuckHeadings(list, days);
   const { hasMore } = page;
   const Row = compact ? CompactFeedRow : FeedRow;
   // The next page loads as the end comes near, and the button is there for whoever gets first.
@@ -78,18 +105,22 @@ export function ActivityFeed({
       </EmptyState>
     );
   return (
-    <div className="flex flex-col">
+    <div ref={list} className="flex flex-col">
       {days.map((day) => (
         <section key={day.key} aria-label={day.label} data-activity-day={day.key}>
           <h2
+            data-day-heading=""
             className={cn(
-              'sticky top-0 z-10 font-semibold text-muted-foreground uppercase tracking-[0.06em]',
+              // A pixel above the top, so a stuck heading is cut by it (`useStuckHeadings`).
+              'group/day sticky top-[-1px] z-10 font-semibold text-muted-foreground uppercase tracking-[0.06em]',
               compact ? 'px-2 py-1.5 text-[0.6875rem]' : 'px-3 py-2 text-xs',
             )}
           >
+            {/* Its glass reaches past it for rows passing under, so it shows only while stuck:
+                at rest it would veil the day's first row. */}
             <span
               aria-hidden
-              className="page-top-blur day-heading-blur absolute -inset-x-3 top-0 -bottom-5 -z-10"
+              className="page-top-blur day-heading-blur invisible absolute -inset-x-3 top-0 -bottom-5 -z-10 group-data-[stuck]/day:visible"
             />
             {day.label}
           </h2>

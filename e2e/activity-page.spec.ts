@@ -424,15 +424,28 @@ test.describe('the Activity sidebar', () => {
 
     await railSearch.click();
     await expect(search).toBeVisible();
+    await expect(search).toHaveAttribute('data-docked');
     await page.keyboard.type('deploy');
-    // Opening Activity folds search away, keeping what it typed.
+    const column = page.locator('[data-column]').first();
+    const left = async () => (await column.boundingBox())?.x ?? -1;
+    // Once search's column has slid open out of the rail.
+    await expect
+      .poll(() => search.evaluate((el) => el.parentElement?.parentElement?.offsetWidth))
+      .toBe(376);
+    const columnLeft = await left();
+    const stays = async () => expect(Math.abs((await left()) - columnLeft)).toBeLessThanOrEqual(1);
+    // Opening Activity folds search away, keeping what it typed. It takes search's column as it
+    // stands, so the board beside them stays where it is.
     await toggle(page).click();
     await expect(sidebar(page)).toBeVisible();
     await expect(search).toHaveCount(0);
     await expect(railSearch).toHaveAttribute('aria-expanded', 'false');
-    // And opening search again shuts Activity.
+    await stays();
+    // And opening search again shuts Activity, docked in the same column.
     await railSearch.click();
     await expect(search).toBeVisible();
+    await expect(search).toHaveAttribute('data-docked');
+    await stays();
     await expect(page.getByRole('searchbox', { name: 'Search tasks' })).toHaveValue('deploy');
     await expect(toggle(page)).toHaveAttribute('aria-expanded', 'false');
     await expect(sidebar(page)).toHaveCount(0);
@@ -449,6 +462,12 @@ test.describe('the Activity sidebar', () => {
     await expect(page).toHaveURL(/kind=status/);
     await expect(page.getByRole('heading', { name: 'Activity', level: 1 })).toBeVisible();
     await expect(sidebar(page)).toHaveCount(0);
+    // It grew into the page rather than sliding shut beside it.
+    expect(
+      await page
+        .locator('[data-activity-sidebar]')
+        .evaluate((el) => el.getBoundingClientRect().width),
+    ).toBe(0);
     // On the page, the rail's Activity is where it is, not a toggle.
     await expect(toggle(page)).toHaveAttribute('aria-current', 'page');
     await expect(toggle(page)).not.toHaveAttribute('aria-expanded');
