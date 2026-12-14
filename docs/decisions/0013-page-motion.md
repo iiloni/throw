@@ -66,9 +66,10 @@ the live image (Chromium blurs nothing from the image itself or its isolated ima
 group stays for the whole transition, so it blurs only under the `docked` type, which
 `pageTransition` adds on a phone when both pages show the dock. A sunk drawer (`data-sunk`) is
 out of sight and goes with the page. A dock that only exists on one side (the trash has none
-at rest) fades with the page, unblurred. The moving page is clipped where the page column starts
-(`--page-inset`, measured from the rail as the transition begins), so it never slides under
-the rail's glass.
+at rest) fades with the page, unblurred. The desktop Activity sidebar beside the rail (THR-280)
+stays live with it the same way (`activity-sidebar`). The moving page is clipped where the page
+column starts (`--page-inset`, measured from the sidebar's edge, or the rail's, as the transition
+begins), so it never slides under the rail's glass or the sidebar.
 
 **Content enters once per document** (`useEntryMotion` in `lib/entryMotion.ts`, Catch's hook):
 a 10 px settle and fade over 420 ms (`curves.enter`), run with `animateSteady` so startup work

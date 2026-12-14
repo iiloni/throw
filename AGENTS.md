@@ -17,7 +17,7 @@ navigation. The rail springs its width by painted frames (`useNavRail` in `lib/n
 its labels, badges, project menus and lockup are laid out for the open rail, clipped, and
 faded by how open it is (`--rail-open`, `rail-label` / `rail-shut` in `styles.css`), never
 swapped mid-spring, and while it moves `railSlide` hands boards their resting width once
-(`useWidth`). The rail reads in three groups (THR-269): the workspace's places (Search,
+(`useWidth`, which reads `pageSlide`: the rail's slide and the Activity sidebar's `sidebarSlide`). The rail reads in three groups (THR-269): the workspace's places (Search,
 Activity, All projects and, on a board, Dependency graph) in a `Workspace` nav that never
 scrolls; the `Projects` nav under its `RailHeading` (a label open, a short rule shut), the only
 part that scrolls; and a foot under a hairline (sync, Quiet mode, Settings, the account, the
@@ -153,6 +153,22 @@ Activity row (a jade dot shut, a count open), the phone switcher's Activity tile
 projects (with the count), a jade dot on the phone title's chevron (quiet mode's mark keeps the
 icon's corner), and the palette's Go to (`matchesPlace`); on a phone the
 dock holds Unread / All and a Filters page. A pull down from its top opens the switcher, as on a board, and page transitions treat it as a board (`pageAt`).
+On a desktop whose page beside the rail is at least `ACTIVITY_SIDEBAR_MIN` wide, the rail's Activity
+row is instead a toggle (`aria-expanded`) for the Activity sidebar (THR-280,
+`Activity/ActivitySidebar.tsx`, state in `Activity/sidebarState.ts`): one shell-level column
+between the rail and `data-page-column`, so it stays open across boards, the graph and settings.
+It is the board's docked search's width and `--search-surface`, joined to the rail's row by the
+`sidebar-rail-connected` fillets search uses, and the two take turns: `openActivitySidebar`
+collapses search (keeping its query) and the shell shuts the sidebar when search opens. It springs
+by painted frames (`springs.pane`) and sets `sidebarSlide`, so boards beside it lay out once; during
+page transitions it is named `activity-sidebar` and stays live beside the rail, and
+`measurePageInset` clips the page at its edge. Its tab and filters live in `activitySidebarView`
+(Open full page hands them to `/activity` in the address), its rows are `UnreadList` and
+`ActivityFeed` with `compact` (two lines; Mark read and the menu fade in over the row's end on
+hover or keyboard focus), and a row opens its task in the board in view when it is there
+(`update({ openTaskId })`) or on its own board through `shell.openTask`, the sidebar staying open.
+Escape closes it and gives focus back to the rail. Narrower windows, phones and the page itself
+keep the rail's link to `/w/:workspaceId/activity`, where the sidebar shuts.
 
 Personal time reminders (ADR 0021) sync as `reminders` behind the `reminders` capability.
 The key is user and task. A workspace-membership FK removes a departing member’s reminders.

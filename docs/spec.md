@@ -371,6 +371,11 @@ after 30 days. Unread ones remain until read or removed with their task or membe
 The server supplies the synced rows and settings first. The Activity view and opt-in Web
 Push follow separately ([ADR 0023](decisions/0023-notifications.md)).
 
+The Activity page lists what is unread per task and the workspace's whole log. On a desktop
+wide enough for it and a board, the rail's Activity opens the same lists as a sidebar out of
+the rail instead, so the reader catches up with the board still in view. It takes turns with
+the board's docked search, and its rows open tasks on the board beside it.
+
 ### Closed and deleted tasks
 
 Done and cancelled tasks leave the board's main area, which stays focused on actionable

@@ -222,6 +222,56 @@ describe('UnreadList', () => {
   });
 });
 
+describe('UnreadList, compact (THR-280)', () => {
+  it('reads as two lines, with the key and who did it, and keeps the same order', () => {
+    unreadList({ compact: true });
+    expect(rowLabels()).toEqual(['INB-2 Second thread', 'INB-1 Answer the agent', 'OPS-3 Deploy']);
+    const row = document.querySelector(`[data-activity-row="${id(201)}"]`) as HTMLElement;
+    expect(row).toHaveAttribute('data-compact');
+    expect(row.querySelector('[data-activity-summary]')).toHaveTextContent(
+      'Mentioned you · Moved to In Review · 3 updates',
+    );
+    expect(within(row).getByText('Orchestrator')).toBeInTheDocument();
+    expect(within(row).getByText('INB-1')).toBeInTheDocument();
+    // The project's name is in its icon's tint and the key; the page spells it out.
+    expect(within(row).queryByText('Inbox')).toBeNull();
+    expect(
+      screen.getByRole('button', { name: 'INB-1 Answer the agent' }),
+    ).toHaveAccessibleDescription(
+      /Mention:\s*Mentioned you · Moved to In Review · 3 updates Orchestrator 2 hr\. ago/,
+    );
+  });
+
+  it('keeps its actions over the row’s end until a pointer or keyboard focus reaches it', () => {
+    const { props } = unreadList({ compact: true });
+    const row = document.querySelector(`[data-activity-row="${id(202)}"]`) as HTMLElement;
+    const actions = row.querySelector('[data-row-actions]') as HTMLElement;
+    expect(actions).toHaveClass('opacity-0', 'group-hover/row:opacity-100');
+    // A click's focus does not show them; the keyboard's does.
+    expect(actions.className).not.toContain('focus-within');
+    expect(actions).toHaveClass('group-has-[:focus-visible]/row:opacity-100');
+    fireEvent.click(within(actions).getByRole('button', { name: 'Mark INB-2 read' }));
+    const shown = rows.find((item) => item.taskId === id(202))!;
+    expect(calls.markRead).toHaveBeenCalledWith(id(202), shown.lastEventAt);
+    expect(props.onOpen).not.toHaveBeenCalled();
+  });
+
+  it('keeps the opened row, read, as the full list does', () => {
+    const { props, rerender } = unreadList({ compact: true });
+    fireEvent.click(screen.getByRole('button', { name: 'INB-1 Answer the agent' }));
+    const read = rows.map((row) =>
+      row.taskId === id(201) ? { ...row, readAt: row.lastEventAt } : row,
+    );
+    rerender(<UnreadList {...props} rows={read} openTaskId={id(201)} />);
+    const kept = document.querySelector(`[data-activity-row="${id(201)}"]`);
+    expect(kept).not.toHaveAttribute('data-unread');
+    expect(screen.getByRole('button', { name: 'INB-1 Answer the agent' })).toHaveAttribute(
+      'aria-current',
+      'true',
+    );
+  });
+});
+
 describe('muteProject', () => {
   it('mutes a project with a way to undo it', async () => {
     muteProject(projects[0]!, true);
@@ -256,6 +306,13 @@ describe('ActivityTabs', () => {
     expect(onTab).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('tab', { name: 'All' }));
     expect(onTab).toHaveBeenCalledWith('all');
+  });
+
+  it('names the sidebar’s list as its panel, in the smaller pair', () => {
+    render(<ActivityTabs tab="all" unread={2} onTab={vi.fn()} panel="side" compact />);
+    const all = screen.getByRole('tab', { name: 'All' });
+    expect(all).toHaveAttribute('aria-controls', 'side');
+    expect(screen.getByRole('tablist')).toHaveClass('h-8');
   });
 
   it('is one tab stop, the arrows choosing, naming the list as its panel', () => {
@@ -356,6 +413,18 @@ describe('ActivityFeed', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
     expect(props.onLoadMore).toHaveBeenCalled();
+  });
+
+  it('draws calmer rows in the sidebar, the same items and the same opening', () => {
+    const { props } = feed({ compact: true });
+    const items = [...document.querySelectorAll('[data-activity-item]')];
+    expect(items).toHaveLength(3);
+    for (const item of items) expect(item).toHaveAttribute('data-compact');
+    fireEvent.click(screen.getByText('Looks good'));
+    expect(props.onOpen).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'comment' }),
+      expect.any(HTMLElement),
+    );
   });
 
   it('offers to clear filters that leave nothing', () => {

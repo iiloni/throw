@@ -331,3 +331,137 @@ test('the command palette goes to Activity', async ({ page, isMobile }) => {
   await expect(page).toHaveURL(new RegExp(`/w/${f.workspaceId}/activity`));
   await expect(page.getByRole('heading', { name: 'Activity', level: 1 })).toBeVisible();
 });
+
+// The sidebar (THR-280): Activity out of the rail beside a board, where the window has room.
+test.describe('the Activity sidebar', () => {
+  test.skip(({ isMobile }) => isMobile, 'A phone has the page, from its switcher.');
+  test.use({ viewport: { width: 1600, height: 900 } });
+
+  const sidebar = (page: Page) => page.getByRole('complementary', { name: 'Activity' });
+  const toggle = (page: Page) => page.locator('[data-rail-activity]');
+
+  test('opens beside a board, opening tasks in place and on their own boards', async ({
+    page,
+  }, info) => {
+    const f = await fixture(page);
+    await agentComments(f.token, [
+      ['INB-1', 'Picked this up.'],
+      ['INB-2', 'And this one.'],
+      ['OPS-1', 'Rolled out.'],
+    ]);
+    await expect.poll(f.unread, { timeout: APP_LOAD_TIMEOUT }).toHaveLength(3);
+    await page.goto(`/w/${f.workspaceId}/p/${f.projects.INB}`);
+    await expect(toggle(page)).toHaveAttribute('aria-expanded', 'false', {
+      timeout: APP_LOAD_TIMEOUT,
+    });
+    await deviceHolds(page, 3);
+
+    await toggle(page).click();
+    await expect(toggle(page)).toHaveAttribute('aria-expanded', 'true');
+    const side = sidebar(page);
+    await expect(side).toBeVisible();
+    await expect(side.getByRole('tab', { name: 'Unread' })).toBeFocused();
+    // The board stays; the sidebar takes its room from it.
+    await expect(page).toHaveURL(new RegExp(`/p/${f.projects.INB}`));
+    await expect(side.locator('[data-activity-row][data-compact] > button')).toHaveText([
+      /Deploy the release.*OPS-1/,
+      /Second thread.*INB-2/,
+      /Answer the agent.*INB-1/,
+    ]);
+    // Its actions wait for the pointer.
+    const first = side.locator(`[data-activity-row="${f.taskIds['INB-1']}"]`);
+    await expect(first.locator('[data-row-actions]')).toHaveCSS('opacity', '0');
+    await first.hover();
+    await expect(first.locator('[data-row-actions]')).toHaveCSS('opacity', '1');
+
+    // A task of the board in view opens in its pane, beside the sidebar, and reads it.
+    await side.getByRole('button', { name: 'INB-1 Answer the agent' }).click();
+    await expect(page.getByText('Picked this up.')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+    await expect(page).toHaveURL(new RegExp(`/p/${f.projects.INB}.*task=${f.taskIds['INB-1']}`));
+    await expect
+      .poll(f.unread, { timeout: APP_LOAD_TIMEOUT })
+      .toEqual([f.taskIds['INB-2'], f.taskIds['OPS-1']].sort());
+    // The row opened stays, read, while it is open.
+    await expect(first).toBeVisible();
+    await expect(first).not.toHaveAttribute('data-unread');
+    await expect(first.getByRole('button', { name: 'INB-1 Answer the agent' })).toHaveAttribute(
+      'aria-current',
+      'true',
+    );
+    await page.mouse.move(800, 450);
+    await page.screenshot({ path: info.outputPath('sidebar-light.png') });
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.screenshot({ path: info.outputPath('sidebar-dark.png') });
+    await page.emulateMedia({ colorScheme: 'light' });
+
+    // Another project's task opens on its own board, the sidebar still open.
+    await side.getByRole('button', { name: 'OPS-1 Deploy the release' }).click();
+    await expect(page).toHaveURL(new RegExp(`/p/${f.projects.OPS}.*task=${f.taskIds['OPS-1']}`), {
+      timeout: APP_LOAD_TIMEOUT,
+    });
+    await expect(page.getByText('Rolled out.')).toBeVisible();
+    await expect(side).toBeVisible();
+    await expect.poll(f.unread, { timeout: APP_LOAD_TIMEOUT }).toEqual([f.taskIds['INB-2']]);
+
+    // Escape closes it and hands focus back to the rail.
+    await side.getByRole('tab', { name: 'Unread' }).focus();
+    await page.keyboard.press('Escape');
+    await expect(toggle(page)).toHaveAttribute('aria-expanded', 'false');
+    await expect(toggle(page)).toBeFocused();
+    await expect(side).toHaveCount(0);
+    // The task stayed open: the Escape was the sidebar's.
+    await expect(page.getByText('Rolled out.')).toBeVisible();
+  });
+
+  test('takes turns with the board’s search, and opens the full page', async ({ page }) => {
+    const f = await fixture(page);
+    await page.goto(`/w/${f.workspaceId}/board`);
+    const railSearch = page.getByRole('button', { name: 'Search', exact: true });
+    await expect(railSearch).toHaveAttribute('aria-expanded', 'false', {
+      timeout: APP_LOAD_TIMEOUT,
+    });
+    const search = page.getByRole('search', { name: 'Search the board', exact: true });
+
+    await railSearch.click();
+    await expect(search).toBeVisible();
+    await page.keyboard.type('deploy');
+    // Opening Activity folds search away, keeping what it typed.
+    await toggle(page).click();
+    await expect(sidebar(page)).toBeVisible();
+    await expect(search).toHaveCount(0);
+    await expect(railSearch).toHaveAttribute('aria-expanded', 'false');
+    // And opening search again shuts Activity.
+    await railSearch.click();
+    await expect(search).toBeVisible();
+    await expect(page.getByRole('searchbox', { name: 'Search tasks' })).toHaveValue('deploy');
+    await expect(toggle(page)).toHaveAttribute('aria-expanded', 'false');
+    await expect(sidebar(page)).toHaveCount(0);
+
+    // The full page takes the sidebar's tab and filters, and the sidebar's place.
+    await toggle(page).click();
+    await sidebar(page).getByRole('tab', { name: 'All' }).click();
+    await sidebar(page).locator('[data-activity-filter="kind"]').click();
+    await page.getByRole('menuitemradio', { name: 'Status' }).click();
+    await sidebar(page).getByRole('button', { name: 'Open full page' }).click();
+    await expect(page).toHaveURL(new RegExp(`/w/${f.workspaceId}/activity\\?.*tab=all`), {
+      timeout: APP_LOAD_TIMEOUT,
+    });
+    await expect(page).toHaveURL(/kind=status/);
+    await expect(page.getByRole('heading', { name: 'Activity', level: 1 })).toBeVisible();
+    await expect(sidebar(page)).toHaveCount(0);
+    // On the page, the rail's Activity is where it is, not a toggle.
+    await expect(toggle(page)).toHaveAttribute('aria-current', 'page');
+    await expect(toggle(page)).not.toHaveAttribute('aria-expanded');
+  });
+
+  test('a narrow window goes to the page instead', async ({ page }) => {
+    const f = await fixture(page);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`/w/${f.workspaceId}/p/${f.projects.INB}`);
+    await expect(toggle(page)).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+    await expect(toggle(page)).not.toHaveAttribute('aria-expanded');
+    await toggle(page).click();
+    await expect(page).toHaveURL(new RegExp(`/w/${f.workspaceId}/activity`));
+    await expect(sidebar(page)).toHaveCount(0);
+  });
+});

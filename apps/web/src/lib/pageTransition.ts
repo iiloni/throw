@@ -153,13 +153,15 @@ export function boardArriving() {
 
 /**
  * Notes where the page column starts, so the moving page is clipped beside the desktop rail
- * instead of sliding under its glass. Call just before a transition captures the old page.
+ * (and the Activity sidebar beside it, THR-280) instead of sliding under them. Call just
+ * before a transition captures the old page.
  */
 export function measurePageInset() {
-  const rail = document.querySelector('[data-rail]');
+  const edge =
+    document.querySelector('[data-activity-sidebar]') ?? document.querySelector('[data-rail]');
   document.documentElement.style.setProperty(
     '--page-inset',
-    `${rail ? Math.round(rail.getBoundingClientRect().right) : 0}px`,
+    `${edge ? Math.round(edge.getBoundingClientRect().right) : 0}px`,
   );
 }
 

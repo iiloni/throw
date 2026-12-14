@@ -1,7 +1,7 @@
 import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useWidth } from '@/components/Board/DesktopBoard';
-import { RAIL_OPEN, RAIL_SHUT, railSlide, useNavRail } from './navRail';
+import { pageSlide, RAIL_OPEN, RAIL_SHUT, railSlide, sidebarSlide, useNavRail } from './navRail';
 
 const observed = vi.hoisted(() => ({ resize: (_width: number) => {} }));
 
@@ -21,6 +21,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   railSlide.set(null);
+  sidebarSlide.set(null);
   vi.unstubAllGlobals();
 });
 
@@ -94,4 +95,29 @@ it('springs from the width drawn, and rests once the spring has', async () => {
   expect(railSlide.get()).toBe(RAIL_OPEN - RAIL_SHUT);
   await waitFor(() => expect(railSlide.get()).toBeNull(), { timeout: 3000 });
   expect(result.current.width.get()).toBe(RAIL_SHUT);
+});
+
+it('lays a board out once beside the Activity sidebar sliding, with the rail too', () => {
+  render(<Measured />);
+  const element = screen.getByTestId('measured');
+  act(() => observed.resize(1200));
+  // The sidebar opens (THR-280): the board beside it will narrow by its width.
+  drawnAt(element, 1200);
+  act(() => sidebarSlide.set(-376));
+  expect(pageSlide()).toBe(-376);
+  expect(element).toHaveTextContent('824');
+  act(() => observed.resize(1100));
+  expect(element).toHaveTextContent('824');
+  // The rail shutting meanwhile adds its own.
+  drawnAt(element, 1100);
+  act(() => railSlide.set(RAIL_OPEN - RAIL_SHUT));
+  expect(pageSlide()).toBe(RAIL_OPEN - RAIL_SHUT - 376);
+  // Both resting, the board follows its own width again.
+  drawnAt(element, 992);
+  act(() => {
+    railSlide.set(null);
+    sidebarSlide.set(null);
+  });
+  expect(pageSlide()).toBeNull();
+  expect(element).toHaveTextContent('992');
 });
