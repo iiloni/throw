@@ -227,7 +227,9 @@ test('approves one workspace under a chosen name and returns the code to the app
   });
 });
 
-test('denies a request on a server with instructions in Settings only', async ({ page }) => {
+test('omits instruction edits from consent on a server with instructions in Settings only', async ({
+  page,
+}) => {
   await page.route('**/api/compatibility', (route) =>
     route.fulfill({
       json: {
@@ -240,6 +242,14 @@ test('denies a request on a server with instructions in Settings only', async ({
       },
     }),
   );
+  await signUp(page);
+  const { consent } = await startConnection(page);
+  await page.goto(consent);
+  await expect(form(page)).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  await expect(form(page)).not.toContainText('edit workflow and role instructions');
+});
+
+test('denies a request and connects nothing', async ({ page }) => {
   const account = await signUp(page);
   const { consent } = await startConnection(page);
   const { arrivals } = await watchCallback(page);
@@ -248,7 +258,6 @@ test('denies a request on a server with instructions in Settings only', async ({
   await expect(page.getByRole('radio', { name: 'Personal' })).toBeChecked({
     timeout: APP_LOAD_TIMEOUT,
   });
-  await expect(form(page)).not.toContainText('edit workflow and role instructions');
   await page.getByRole('button', { name: 'Deny' }).click();
   const params = await arriveAtCallback(page, arrivals);
   expect(params.get('error')).toBe('access_denied');
