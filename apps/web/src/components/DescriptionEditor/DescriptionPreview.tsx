@@ -1,6 +1,6 @@
 import { type Description, parseMentionHref } from '@throw/shared';
 import { Copy, Download } from 'lucide-react';
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { useTaskReferences } from '@/components/TaskReferences/TaskReferences';
 import { splitTaskReferences } from '@/lib/taskReferences';
 import { cn } from '@/lib/utils';
@@ -356,8 +356,10 @@ export function DescriptionPreview({
   document,
   editable = false,
   placeholder = DESCRIPTION_PLACEHOLDER,
+  ref,
 }: {
   document: Description;
+  ref?: Ref<HTMLDivElement>;
   /** The editor opens editable, with room below its text to click into. */
   editable?: boolean;
   /** What an editable editor shows in its only line while that is empty. */
@@ -380,7 +382,10 @@ export function DescriptionPreview({
     blank(only.content) &&
     !(Array.isArray(only.children) && only.children.length);
   return (
-    <div className="description-preview min-h-12 whitespace-pre-wrap text-[0.9375rem] leading-[1.65]">
+    <div
+      ref={ref}
+      className="description-preview min-h-12 whitespace-pre-wrap text-[0.9375rem] leading-[1.65]"
+    >
       {editable && empty ? (
         <div className="description-preview-block">
           <div className="flex">
