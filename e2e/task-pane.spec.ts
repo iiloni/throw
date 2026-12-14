@@ -645,7 +645,7 @@ test('a finger formats the description from the dock while typing, as in Catch',
   await expect(formatting).toHaveCount(0);
 });
 
-test('undo and redo float beside Back or above the dock, and a long phone task offers a jump to its end', async ({
+test('undo and redo float beside Back or above the dock, and a long task offers a jump to its end', async ({
   page,
   isMobile,
 }, testInfo) => {
@@ -700,25 +700,50 @@ test('undo and redo float beside Back or above the dock, and a long phone task o
     );
   }
 
-  // A long description: on a phone the jump shows once its end is well out of view. A desktop
-  // pane has its scrollbar and never offers it.
+  // A long description: the jump shows once its end is well out of view.
   for (let line = 0; line < 40; line++) {
     await page.keyboard.press('Enter');
     await page.keyboard.type(`Step ${line + 1}`);
   }
   await viewport.evaluate((element) => element.scrollTo({ top: 0, behavior: 'instant' }));
+  const below = () =>
+    viewport.evaluate((element) => element.scrollHeight - element.scrollTop - element.clientHeight);
+  await expect(jump).toBeVisible();
   if (!isMobile) {
+    // In the card's corner (THR-283), clear of its scrollbar and above the dock below it.
+    await expect.poll(below).toBeGreaterThan(400);
+    const card = await box(pane.locator('[data-task-card]'));
     await expect
-      .poll(() =>
-        viewport.evaluate(
-          (element) => element.scrollHeight - element.scrollTop - element.clientHeight,
-        ),
-      )
-      .toBeGreaterThan(400);
+      .poll(async () => {
+        const pill = await box(jump);
+        return Math.round(card.x + card.width - (pill.x + pill.width));
+      })
+      .toBeGreaterThanOrEqual(16);
+    const pill = await box(jump);
+    expect(pill.y + pill.height).toBeLessThanOrEqual(card.y + card.height - 8);
+    expect(pill.x).toBeGreaterThan(card.x + card.width / 2);
+    expect(pill.y + pill.height).toBeLessThanOrEqual(
+      (await box(page.locator('[data-task-drawer]'))).y,
+    );
+    const path = testInfo.outputPath('desktop-scroll-to-bottom.png');
+    await page.screenshot({ path });
+    await testInfo.attach('desktop jump to the end', { path, contentType: 'image/png' });
+    await press(jump);
+    // Keeps the caret where it was.
+    await expect(editor).toBeFocused();
+    await expect.poll(below).toBeLessThanOrEqual(1);
+    await expect(jump).toHaveCount(0);
+    // A scroll back to near the end leaves it hidden.
+    await viewport.evaluate((element) =>
+      element.scrollTo({
+        top: element.scrollHeight - element.clientHeight - 80,
+        behavior: 'instant',
+      }),
+    );
+    await expect.poll(below).toBeGreaterThan(40);
     await expect(jump).toHaveCount(0);
     return;
   }
-  await expect(jump).toBeVisible();
   const pill = await box(jump);
   const drawer = await box(page.locator('[data-drawer]'));
   expect(pill.y + pill.height).toBeLessThanOrEqual(drawer.y);

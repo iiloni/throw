@@ -1,9 +1,10 @@
 import { ArrowDown } from 'lucide-react';
-import { AnimatePresence, useReducedMotion } from 'motion/react';
-import { useCallback, useEffect, useState } from 'react';
+import { AnimatePresence, animate, useReducedMotion } from 'motion/react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { FloatingToolbar } from '@/components/FloatingToolbar/FloatingToolbar';
 import { IconButton } from '@/components/IconButton/IconButton';
 import { haptics } from '@/lib/haptics';
+import { springs } from '@/lib/motion';
 
 /** How far the end must be out of view before the jump is offered, as in Catch. */
 export const END_FAR = 160;
@@ -53,6 +54,38 @@ export function useScrollEdges(element: HTMLElement | null): ScrollEdges {
 }
 
 /**
+ * Scrolls `element` to its end, frame by frame toward wherever the end is on each frame: the
+ * browser's smooth scroll aims at the end as it was asked, and stops short when what it passes
+ * grows (comments taking their editors as they come into view). The reader's own scroll ends
+ * it. Returns a function that stops it.
+ */
+function scrollToEnd(element: HTMLElement) {
+  const from = element.scrollTop;
+  const end = () => Math.max(element.scrollHeight - element.clientHeight, 0);
+  const stop = () => {
+    controls.stop();
+    settle();
+  };
+  const settle = () => {
+    element.removeEventListener('wheel', stop);
+    element.removeEventListener('touchstart', stop);
+  };
+  const controls = animate(0, 1, {
+    ...springs.pane,
+    onUpdate: (progress) => {
+      element.scrollTop = from + (end() - from) * Math.min(progress, 1);
+    },
+    onComplete: () => {
+      element.scrollTop = end();
+      settle();
+    },
+  });
+  element.addEventListener('wheel', stop, { passive: true });
+  element.addEventListener('touchstart', stop, { passive: true });
+  return stop;
+}
+
+/**
  * A jump to the end of `element`, offered while its end is well out of view, or null. Pass
  * the `edges` already followed for the element to share them.
  */
@@ -60,18 +93,29 @@ export function useScrollToBottom(element: HTMLElement | null, edges?: ScrollEdg
   const own = useScrollEdges(edges ? null : element);
   const far = (edges ?? own).far;
   const reducedMotion = useReducedMotion();
+  const stop = useRef<(() => void) | null>(null);
+  // A jump under way ends with its scroller.
+  useEffect(() => {
+    if (!element) return;
+    return () => {
+      stop.current?.();
+      stop.current = null;
+    };
+  }, [element]);
   const jump = useCallback(() => {
-    element?.scrollTo({
-      top: element.scrollHeight,
-      behavior: reducedMotion ? 'instant' : 'smooth',
-    });
+    if (!element) return;
+    stop.current?.();
+    stop.current = null;
+    if (reducedMotion) element.scrollTop = element.scrollHeight;
+    else stop.current = scrollToEnd(element);
   }, [element, reducedMotion]);
   return far && element ? jump : null;
 }
 
 /**
- * Catch's jump to the end of the open task, floating above a phone's dock while `onJump` is
- * offered. `hidden` slides it away for something that takes its place.
+ * Catch's jump to the end of the open task, floating above a phone's dock, or in the corner of
+ * a desktop task's card or activity pane, while `onJump` is offered. `hidden` slides it away
+ * for something that takes its place.
  */
 export function ScrollToBottom({
   onJump,

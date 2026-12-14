@@ -20,6 +20,7 @@ import {
 } from 'react';
 import { z } from 'zod';
 import { Collapse } from '@/components/Collapse/Collapse';
+import { ScrollToBottom, useScrollToBottom } from '@/components/ScrollToBottom/ScrollToBottom';
 import { SegmentedTabs } from '@/components/SegmentedTabs/SegmentedTabs';
 import { useTabSwipe } from '@/components/SegmentedTabs/useTabSwipe';
 import { Button } from '@/components/ui/button';
@@ -327,6 +328,10 @@ function holdAtEnd(scroller: HTMLElement, from: 'end' | 'here') {
       held = false;
       left = true;
     },
+    /** Holds the end again once a scroll that was not the reader's own reaches it. */
+    resume: () => {
+      left = false;
+    },
     stop: () => {
       observer?.disconnect();
       changes?.disconnect();
@@ -602,7 +607,21 @@ export function TaskTimeline({
   const commentCount = comments.length;
   // The pane's thread, kept at its end on Comments (THR-282).
   const thread = useRef<HTMLDivElement | null>(null);
+  const [threadElement, setThreadElement] = useState<HTMLDivElement | null>(null);
+  const threadRef = useCallback((element: HTMLDivElement | null) => {
+    thread.current = element;
+    setThreadElement(element);
+  }, []);
   const hold = useRef<ReturnType<typeof holdAtEnd> | null>(null);
+  // The jump to the thread's end (THR-283), offered once it is well out of view; landing there
+  // holds the thread at its end again, as the reader's own scroll would.
+  const jumpToEnd = useScrollToBottom(threadElement);
+  const jumpThread = jumpToEnd
+    ? () => {
+        hold.current?.resume();
+        jumpToEnd();
+      }
+    : null;
   // A jump to a comment takes the thread away from its end.
   const release = useCallback(() => hold.current?.leave(), []);
   // Comments open at their end, where the latest are; History, newest first, at its top. A
@@ -852,10 +871,15 @@ export function TaskTimeline({
         >
           <div className="shrink-0 px-4 pt-4 pb-1">{tabs}</div>
           <ScrollArea edges className="min-h-0 flex-1 [--scrollbar-inset:0.75rem]">
-            <ScrollAreaViewport ref={thread}>
+            <ScrollAreaViewport ref={threadRef} className={cn(jumpThread && 'scroll-pb-20')}>
               <div className="px-4 pb-6">{panels}</div>
             </ScrollAreaViewport>
             <ScrollBar />
+            <ScrollToBottom
+              onJump={jumpThread}
+              hidden={!active}
+              className="pointer-events-auto absolute right-5 bottom-4"
+            />
           </ScrollArea>
         </section>
         {beside?.mounted && (
