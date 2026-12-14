@@ -787,6 +787,90 @@ describe.skipIf(!testPostgres)(
       ).rejects.toThrow(/mcp_tokens_pinned_agent_check/);
     });
 
+    it('edits a sibling role only within a shared grant and with access to every project', async () => {
+      const lead = await agent('Lead writer');
+      const critic = await agent('Critic');
+      await ok(await request(`agents/${critic}`, 'PATCH', { access: 'read_comment' }));
+      const pinned = (await token({ agent: { id: lead } }))!;
+      const selected = (await token({ agentScope: 'selected', allowedAgentIds: [lead, critic] }))!;
+      const everyone = (await token({ agentScope: 'all', agent: { id: lead } }))!;
+      const tool = 'update_agent_instructions';
+      const edit = { operationId: uuidv7(), before: null, after: 'Check the tests.' };
+      expect((await call(pinned.secret, tool, { ...edit, agent: critic })).error).toContain(
+        'pinned token',
+      );
+      const requestEdit = { ...edit, asAgent: lead, agent: 'critic' };
+      expect((await call(selected.secret, tool, requestEdit)).data).toMatchObject({
+        outcome: 'applied',
+        current: { id: critic, name: 'Critic', instructions: edit.after },
+      });
+      expect((await call(selected.secret, 'list_agents')).data.agents).toContainEqual(
+        expect.objectContaining({ id: critic, access: 'read_comment', instructions: edit.after }),
+      );
+      const outside = await agent('Outside');
+      expect(
+        (
+          await call(selected.secret, tool, {
+            ...requestEdit,
+            agent: outside,
+            operationId: uuidv7(),
+          })
+        ).error,
+      ).toContain('cannot act as');
+      expect((await call(everyone.secret, tool, { ...edit, agent: outside })).data.current.id).toBe(
+        outside,
+      );
+
+      // A scoped agent may still edit itself, but cannot replay a previous sibling edit.
+      await ok(await request(`agents/${lead}`, 'PATCH', { projectIds: [site.projectId] }));
+      expect((await call(selected.secret, tool, requestEdit)).error).toContain(
+        'needs every project',
+      );
+      expect(
+        (
+          await call(everyone.secret, tool, {
+            ...edit,
+            operationId: uuidv7(),
+            agent: orchestrator,
+          })
+        ).error,
+      ).toContain('needs every project');
+      const own = { ...edit, operationId: uuidv7() };
+      expect((await call(everyone.secret, tool, own)).data.current.id).toBe(lead);
+      expect((await call(everyone.secret, tool, { ...own, asAgent: builder })).error).toContain(
+        'already used',
+      );
+
+      await ok(await request(`agents/${lead}`, 'PATCH', { projectIds: null }));
+      await ok(
+        await request(`mcp-tokens/${selected.id}`, 'PATCH', {
+          agentScope: 'selected',
+          allowedAgentIds: [lead],
+        }),
+      );
+      expect((await call(selected.secret, tool, requestEdit)).error).toContain('cannot act as');
+    });
+
+    it('keeps even an all-agents token within its owner and workspace', async () => {
+      const otherUser = uuidv7();
+      const otherWorkspace = uuidv7();
+      const elsewhere = await memberOf(stranger.id);
+      await sql`INSERT INTO agents (id, user_id, workspace_id, name) VALUES
+        (${otherUser}, ${stranger.id}, ${workspaceId}, 'Other user'),
+        (${otherWorkspace}, ${owner.id}, ${elsewhere}, 'Other workspace')`;
+      const shared = (await token({ agentScope: 'all', agent: { id: orchestrator } }))!;
+      for (const target of [otherUser, otherWorkspace, 'Other user', 'Other workspace']) {
+        const result = await call(shared.secret, 'update_agent_instructions', {
+          operationId: uuidv7(),
+          agent: target,
+          before: null,
+          after: 'Outside',
+        });
+        expect(result.error).toContain('cannot act as');
+      }
+      expect(await sql`SELECT id FROM agents WHERE instructions = 'Outside'`).toHaveLength(0);
+    });
+
     it('pins a token by the name it has once locked, and leaves nothing of a revoked one', async () => {
       const { updateToken } = await import('../lib/mcpTokens');
       const agentNamed = async (name: string) =>

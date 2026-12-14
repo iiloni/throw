@@ -10,6 +10,7 @@ import {
   isShared,
   type McpActor,
   type SharedCredential,
+  type TokenAgent,
   tokenAgents,
 } from '../lib/mcpCredential';
 import { StarterStatusIdTaken } from '../lib/projectWrites';
@@ -36,9 +37,11 @@ import {
   moveProjectTool,
   moveStatusTool,
   moveTagTool,
+  updateAgentInstructionsTool,
   updateProjectTool,
   updateStatusTool,
   updateTagTool,
+  updateWorkspaceInstructionsTool,
 } from './structure';
 import {
   addCommentReactionTool,
@@ -92,15 +95,20 @@ export function throwMcpServer(connection: McpActor | SharedCredential, instruct
   async function actorFor(args: unknown) {
     if (!shared) return { actor: connection as McpActor, args };
     const { asAgent: named, ...rest } = args as { asAgent?: string };
-    const acting = actAs(shared, await tokenAgents(shared), named);
-    return 'refusal' in acting ? acting : { actor: acting, args: rest };
+    const roster = await tokenAgents(shared);
+    const acting = actAs(shared, roster, named);
+    return 'refusal' in acting ? acting : { actor: acting, args: rest, roster };
   }
 
   function register<Input extends z.ZodObject, Output extends z.ZodObject>(
     name: keyof typeof mcpTools,
     contract: { input: Input; output: Output },
     description: string,
-    handler: (actor: McpActor, input: z.output<Input>) => Promise<z.input<Output>>,
+    handler: (
+      actor: McpActor,
+      input: z.output<Input>,
+      roster?: readonly TokenAgent[],
+    ) => Promise<z.input<Output>>,
     readOnly = false,
   ) {
     const inputSchema: z.ZodObject = shared
@@ -120,6 +128,7 @@ export function throwMcpServer(connection: McpActor | SharedCredential, instruct
             name.endsWith('_github') ||
             name.endsWith('_task_release') ||
             name.endsWith('_project') ||
+            name.endsWith('_instructions') ||
             name.endsWith('_status') ||
             name.endsWith('_tag') ||
             name.endsWith('_task_relation') ||
@@ -148,7 +157,7 @@ export function throwMcpServer(connection: McpActor | SharedCredential, instruct
         const refusal = toolRefusal(actor, name);
         if (refusal) return failed(refusal);
         try {
-          const result = await handler(actor, contract.input.parse(args));
+          const result = await handler(actor, contract.input.parse(args), acting.roster);
           const structuredContent = outputSchema.parse(result);
           return {
             structuredContent,
@@ -193,14 +202,14 @@ export function throwMcpServer(connection: McpActor | SharedCredential, instruct
   register(
     'list_workspaces',
     mcpTools.list_workspaces,
-    'Identify the one Throw workspace this connection can access and read its workflow instructions. Read them before other work and follow them. They are edited only in Throw’s settings.',
+    'Identify the one Throw workspace this connection can access and read its workflow instructions. Read them before other work and follow them. Use the current text as before in update_workspace_instructions.',
     listWorkspaces,
     true,
   );
   register(
     'list_projects',
     mcpTools.list_projects,
-    'List projects with keys, appearance, priority names, rail positions and their workflow instructions, which add to the workspace’s from list_workspaces. Follow nextCursor to see more.',
+    'List projects with keys, appearance, priority names, rail positions and their workflow instructions, which add to the workspace’s from list_workspaces. Use the current text as changes.instructions.before in update_project. Follow nextCursor to see more.',
     listProjects,
     true,
   );
@@ -219,15 +228,27 @@ export function throwMcpServer(connection: McpActor | SharedCredential, instruct
     true,
   );
   register(
+    'update_workspace_instructions',
+    mcpTools.update_workspace_instructions,
+    'Edit the workflow for every project. Requires Full access to every project. Pass a new operationId, before from list_workspaces and after with the new text or null to clear. On conflict read current.instructions before trying a new edit.',
+    updateWorkspaceInstructionsTool,
+  );
+  register(
+    'update_agent_instructions',
+    mcpTools.update_agent_instructions,
+    'Edit only role instructions. Requires Full access. Omit agent to edit your own. On a shared connection, asAgent acts and agent names the target by name or UUID from list_agents. Editing another agent requires access to every project. Pass a new operationId, before with the text you read and after with the new text or null to clear. A conflict returns current.instructions.',
+    updateAgentInstructionsTool,
+  );
+  register(
     'create_project',
     mcpTools.create_project,
-    'Create a project at the end of this workspace’s rail with four starter statuses. Read the returned key, which can be suffixed when the proposed key is taken.',
+    'Create a project at the end of this workspace’s rail with four starter statuses and optional workflow instructions. Read the returned key, which can be suffixed when the proposed key is taken.',
     createProjectTool,
   );
   register(
     'update_project',
     mcpTools.update_project,
-    'Edit a project’s name, key, color, icon or five priority names. Supply the observed before value for each edit. A key change updates the displayed keys of all its tasks. An icon of the form custom:<hash> is an image uploaded in Throw; setting a bundled icon name or null replaces it.',
+    'Edit a project’s name, key, color, icon, five priority names or workflow instructions. Set changes.instructions to { before, after } with null to clear. Supply the observed before value for each edit. A key change updates the displayed keys of all its tasks. An icon of the form custom:<hash> is an image uploaded in Throw; setting a bundled icon name or null replaces it.',
     updateProjectTool,
   );
   register(

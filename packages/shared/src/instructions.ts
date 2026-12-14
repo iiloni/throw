@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-/** The longest workflow instructions a workspace or project may hold, in characters. */
+/** The maximum length of workspace, project and agent role instructions, in characters. */
 export const MAX_INSTRUCTIONS_LENGTH = 8_000;
 
 /** Instructions as they are stored: without surrounding space, and null when that leaves nothing. */

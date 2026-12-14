@@ -55,7 +55,7 @@ export type AgentChoice = z.infer<typeof agentChoiceSchema>;
  * What an agent's clients may do over MCP (THR-215), widest last. Each tier adds to the one
  * before it: `read_comment` reads its projects and comments and reacts; `contributor` also
  * writes tasks (creating, editing, moving, tagging, relating, linking and releasing them);
- * `full` also manages projects, statuses and tag definitions.
+ * `full` also manages projects, statuses, tag definitions and instructions within its scope.
  */
 export const AGENT_ACCESS_TIERS = ['read_comment', 'contributor', 'full'] as const;
 export const agentAccessSchema = z.enum(AGENT_ACCESS_TIERS);

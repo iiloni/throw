@@ -50,7 +50,7 @@ describe('agent access tiers (THR-215)', () => {
       'unbind_task_release',
     ] as const)
       expect(contributor).toContain(name);
-    for (const name of names.filter((name) => /_(project|status|tag)$/.test(name)))
+    for (const name of names.filter((name) => /_(project|status|tag|instructions)$/.test(name)))
       expect(contributor).not.toContain(name);
   });
 
@@ -75,6 +75,8 @@ describe('agent access tiers (THR-215)', () => {
     expect(scoped).not.toContain('create_project');
     expect(scoped).not.toContain('move_project');
     expect(scoped).toContain('update_project');
+    expect(scoped).toContain('update_agent_instructions');
+    expect(scoped).not.toContain('update_workspace_instructions');
     expect(toolRefusal(grant('full', ['p1']), 'create_project')).toContain('needs every project');
   });
 });

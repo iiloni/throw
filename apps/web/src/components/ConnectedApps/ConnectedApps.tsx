@@ -97,7 +97,7 @@ export function ConnectedApps() {
     <>
       <SettingsSection
         title="Connected apps"
-        description="Apps you approved when they asked to sign in. Each can read its workspace and change tasks, comments, projects, statuses, tags and GitHub links and releases there."
+        description="Apps you approved when they asked to sign in. Each can read its workspace and change tasks, comments, projects, statuses, tags and GitHub links and releases there. Agents with Full access can also edit workflow and role instructions within their scope."
       >
         {state.status === 'ready' ? (
           state.grants.length === 0 ? (

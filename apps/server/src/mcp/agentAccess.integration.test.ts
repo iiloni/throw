@@ -564,14 +564,160 @@ describe.skipIf(!testPostgres)(
       ).toEqual([{ project_id: site.projectId }]);
     });
 
-    it('offers no MCP tool that changes an agent', async () => {
+    it('requires Full access for every instruction write', async () => {
+      const { secret, agentId } = await agentWithToken('Writer');
+      const edit = { before: null, after: 'Read the queue.' };
+      for (const access of ['read_comment', 'contributor']) {
+        await setAccess(agentId, { access });
+        for (const [name, args] of [
+          ['create_project', { name: 'New', instructions: edit.after }],
+          ['update_project', { projectId: site.projectId, changes: { instructions: edit } }],
+          ['update_workspace_instructions', edit],
+          ['update_agent_instructions', edit],
+        ] as const) {
+          const result = await call(secret, name, { operationId: uuidv7(), ...args });
+          expect(result.error).toContain(`cannot use ${name}, which needs Full access`);
+        }
+      }
+    });
+
+    it('allows a scoped agent to edit only its own role and its projects, including on replay', async () => {
+      const { secret, agentId } = await agentWithToken('Site editor');
+      await setAccess(agentId, { projectIds: [site.projectId] });
+      const edit = { before: null, after: 'Read the style guide.' };
+      const project = {
+        operationId: uuidv7(),
+        projectId: site.projectId,
+        changes: { instructions: edit },
+      };
+      expect((await call(secret, 'update_project', project)).data).toMatchObject({
+        outcome: 'applied',
+        current: { instructions: edit.after },
+      });
+      expect(
+        (
+          await call(secret, 'update_project', {
+            ...project,
+            operationId: uuidv7(),
+            projectId: docs.projectId,
+          })
+        ).error,
+      ).toContain('Project not found');
+      expect(
+        (
+          await call(secret, 'update_workspace_instructions', {
+            operationId: uuidv7(),
+            ...edit,
+          })
+        ).error,
+      ).toContain('needs every project');
+      expect(
+        (
+          await call(secret, 'update_agent_instructions', {
+            operationId: uuidv7(),
+            ...edit,
+            agent: 'site editor',
+          })
+        ).data.current,
+      ).toEqual({ id: agentId, name: 'Site editor', instructions: edit.after });
+      await setAccess(agentId, { projectIds: [] });
+      expect((await call(secret, 'update_project', project)).error).toContain('Project not found');
+      expect(
+        (
+          await call(secret, 'update_agent_instructions', {
+            operationId: uuidv7(),
+            agent: agentId,
+            before: edit.after,
+            after: null,
+          })
+        ).data.current.instructions,
+      ).toBeNull();
+    });
+
+    it('compares, clears and replays each instruction layer without reporting it as board activity', async () => {
+      const { secret, agentId } = await agentWithToken('Planner');
+      const created = await call(secret, 'create_project', {
+        operationId: uuidv7(),
+        name: 'Launch',
+        instructions: '  Prepare release notes.  ',
+      });
+      const projectId = z.uuid().parse(created.data.current.id);
+      expect(created.data.current.instructions).toBe('Prepare release notes.');
+      const { cursor } = (await call(secret, 'list_changes', {})).data;
+      for (const [name, id, before, text] of [
+        ['update_workspace_instructions', workspaceId, null, 'Discuss scope first.'],
+        ['update_project', projectId, 'Prepare release notes.', 'Publish the notes.'],
+        ['update_agent_instructions', agentId, null, 'Check dependencies.'],
+      ] as const) {
+        const write = (operationId: string, edit: object) =>
+          call(
+            secret,
+            name,
+            name === 'update_project'
+              ? { operationId, projectId, changes: { instructions: edit } }
+              : { operationId, ...edit },
+          );
+        const operationId = uuidv7();
+        const edit = { before, after: `  ${text}\n` };
+        const applied = await write(operationId, edit);
+        expect(applied).toMatchObject({
+          error: null,
+          data: {
+            operationId,
+            outcome: 'applied',
+            conflicts: [],
+            current: { id, instructions: text },
+          },
+        });
+        if (name === 'update_workspace_instructions') {
+          expect((await call(secret, 'list_workspaces')).data.items[0].instructions).toBe(text);
+          expect(await instructions(secret)).toContain(text);
+        } else if (name === 'update_project') {
+          expect((await call(secret, 'list_projects')).data.items).toContainEqual(
+            expect.objectContaining({ id, instructions: text }),
+          );
+          expect(await instructions(secret)).not.toContain(text);
+        } else {
+          expect(await instructions(secret)).toContain(text);
+        }
+        const staleId = uuidv7();
+        const stale = await write(staleId, edit);
+        expect(stale.data).toMatchObject({
+          operationId: staleId,
+          outcome: 'conflict',
+          conflicts: ['instructions'],
+          current: { id, instructions: text },
+        });
+        const clear = { before: text, after: name === 'update_workspace_instructions' ? null : '' };
+        expect((await write(operationId, clear)).error).toContain('already used');
+        expect((await write(uuidv7(), clear)).data).toMatchObject({
+          outcome: 'applied',
+          current: { id, instructions: null },
+        });
+        expect(await write(operationId, edit)).toEqual(applied);
+        expect(await write(staleId, edit)).toEqual(stale);
+      }
+      // Replaying either outcome returns its old snapshot without changing the cleared text.
+      expect((await call(secret, 'list_workspaces')).data.items[0].instructions).toBeNull();
+      expect((await call(secret, 'list_projects')).data.items).toContainEqual(
+        expect.objectContaining({ id: projectId, instructions: null }),
+      );
+      expect(await instructions(secret)).not.toContain('Check dependencies.');
+      expect(
+        (await call(secret, 'list_changes', { since: cursor, includeOwn: true })).data.changes,
+      ).toEqual([]);
+    });
+
+    it('limits agent edits to role instructions', async () => {
       const { secret } = await agentWithToken('Curious');
       const response = await mcp(secret, 'tools/list');
       const { result } = z
         .object({ result: z.object({ tools: z.array(z.object({ name: z.string() })) }) })
         .parse(await response.json());
       expect(result.tools.length).toBeGreaterThan(0);
-      for (const { name } of result.tools) expect(name).not.toMatch(/agent|access|scope/);
+      expect(result.tools.filter(({ name }) => /agent|access|scope/.test(name))).toEqual([
+        { name: 'update_agent_instructions' },
+      ]);
     });
   },
 );

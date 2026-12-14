@@ -55,7 +55,15 @@ export type Project = z.infer<typeof projectSchema>;
  * workspace has it, the key with the smallest number from 2 up that is free.
  */
 export const createProjectSchema = projectSchema
-  .pick({ id: true, workspaceId: true, name: true, color: true, icon: true, position: true })
+  .pick({
+    id: true,
+    workspaceId: true,
+    name: true,
+    color: true,
+    icon: true,
+    position: true,
+    instructions: true,
+  })
   .extend({
     key: projectKeySchema,
     priorityNames: priorityNamesSchema.optional(),

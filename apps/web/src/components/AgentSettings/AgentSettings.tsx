@@ -249,7 +249,8 @@ const TIERS: { value: AgentAccess; icon: LucideIcon; description: string }[] = [
   {
     value: 'full',
     icon: ShieldCheck,
-    description: 'Also manages projects, statuses and tags.',
+    description:
+      'Also manages projects, statuses and tags, and edits workflow and role instructions.',
   },
 ];
 
@@ -751,7 +752,7 @@ function AccessForm({
             onChange={() => setScoped(true)}
             icon={ListChecks}
             label="Selected projects"
-            description="Only the ones you choose. It cannot create or reorder projects."
+            description="Only the ones you choose. It cannot create or reorder projects, edit workspace instructions or change another agent’s instructions."
           />
           {scoped && (
             <fieldset className="flex min-w-0 flex-col gap-1 pt-1" aria-label="Its projects">

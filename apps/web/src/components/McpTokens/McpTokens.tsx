@@ -116,7 +116,7 @@ function TokenList({
     <div className="flex flex-col gap-6">
       <SettingsSection
         title="MCP tokens"
-        description="A token lets an external client manage tasks, projects, statuses and tags in one workspace."
+        description="A token lets a client manage tasks, projects, statuses and tags in one workspace. Agents with Full access can also edit workflow and role instructions within their scope."
       >
         {inventory.tokens.map((token) => (
           <SettingsRow

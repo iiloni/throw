@@ -80,7 +80,7 @@ export function WorkspaceSettings({
       <WorkflowInstructions
         value={workspace.instructions}
         placeholder="How you run your boards: when to move a task, how to write one, what to leave alone."
-        description="Agents connected over MCP read these before they start. Each project can add its own in its settings. Agents cannot change them."
+        description="Agents read these when they connect. Agents with Full access to every project can edit them. Each project can add its own instructions."
         onSave={(text) => setWorkspaceInstructions(workspace.id, text)}
       />
       <DeleteWorkspace

@@ -78,8 +78,8 @@ export function ProjectSettings({
                 >
                   workspace’s instructions
                 </Link>
-                , so write only what is particular to this project. Agents connected over MCP read
-                both and cannot change them.
+                , so write only what is particular to this project. Agents with Full access to this
+                project can edit these instructions.
               </>
             }
             onSave={(text) => setProjectInstructions(project.id, text)}
