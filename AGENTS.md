@@ -321,7 +321,8 @@ up to the later of the two (`seenAt`), and a device shares its earlier record on
 The activity log syncs to devices and comments are built (`lib/comments.ts`), with a
 timeline query in `collections.ts` and the task's tabs in `TaskDetails/TaskTimeline.tsx`. The
 History tab's newest-first rail is `TaskDetails/TaskHistory.tsx`, worded by `history.ts`; comment
-cards, their list motion and the composer prompt are `TaskDetails/Comments.tsx`. Emoji
+cards, their list motion, the composer prompt and a mouse's right-click menu of a card's
+actions (THR-282) are `TaskDetails/Comments.tsx`. Emoji
 reactions on comments (`comment_reactions`) sync as their own collection and are toggled
 with `toggleReaction`; their pills and quick-set picker are `TaskDetails/CommentReactions.tsx`
 (a popover on desktop, in place on a phone), shown behind the `commentReactions` capability.
