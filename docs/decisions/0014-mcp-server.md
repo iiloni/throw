@@ -52,7 +52,7 @@ project scope, read with the credential on every request (`AgentGrant` in
 `lib/mcpCredential.ts`), so a change in Settings applies from the next request. `mcp/grant.ts`
 maps each tool to the tier it needs: reads need none, comments and reactions `read_comment`,
 task writes (including relations, GitHub links and release bindings) `contributor`, and
-project, status and tag writes `full`. A tool refused for its tier answers with an error that
+project, status, tag and instruction writes `full`. A tool refused for its tier answers with an error that
 names the agent, its tier and the tier needed; one refused because the agent is limited to
 some projects (below) says it needs every project. Both say only people can change access, in
 Settings. Every tool stays listed, so a client learns why rather than that a tool is unknown. An agent limited
@@ -64,7 +64,7 @@ keeps its statuses, tags, parent and subtasks in reach. A relation is listed, ad
 removed only with both ends in reach, while `blocked` still counts every open blocker.
 `create_project` and `move_project` act on the whole rail and need every project. Agents from
 before tiers keep `full` access to every project, so nothing changed for existing clients. No
-tool reads or writes an agent's own access, and `initialize` states it after the agent's
+tool changes an agent's access, and `initialize` states it after the agent's
 identity when it is narrower than full access everywhere.
 
 **A token can be shared by several agents (THR-237).** A harness that runs several roles
@@ -219,11 +219,14 @@ project key changes. Key resolution follows [ADR 0007](0007-task-identifiers.md)
 | --- | --- |
 | `list_changes` | Follow task, comment and board structure history in the token’s workspace. |
 | `list_workspaces` | Identify the token's workspace and read its workflow instructions. |
+| `list_agents` | On shared connections, read the roster, default, limits and role instructions. |
+| `update_workspace_instructions` | Edit the workspace workflow with Full access to every project. |
+| `update_agent_instructions` | Edit the acting agent’s role instructions or those of another agent on the same shared connection, subject to the rules below. |
 | `list_projects` | Find projects, their current keys, appearance, priority names, rail positions and workflow instructions. |
 | `list_statuses` | List a project's statuses, categories, positions and defaults. |
 | `list_tags` | List a project's tags with IDs, parents, appearance, sibling positions and paths. |
-| `create_project` | Create a project in the token's workspace with starter statuses and an optional proposed key and appearance. |
-| `update_project` | Edit name, key, appearance or priority names. |
+| `create_project` | Create a project in the token's workspace with starter statuses and an optional proposed key, appearance and workflow instructions. |
+| `update_project` | Edit name, key, appearance, priority names or workflow instructions. |
 | `move_project` | Place a project before or after a neighbor in the workspace rail. |
 | `create_status` | Add a status to a fixed category in a project. |
 | `update_status` | Rename a status or make it its category's default. |
@@ -285,16 +288,38 @@ with every project.
 **The agent's role last.** Since THR-201 `initialize` layers built-in orientation, then the
 workspace's instructions, then who the connection acts as (its agent's name and role), then
 its access tier and projects when they are narrower than full access everywhere (THR-215), and
-the agent's role instructions when it has some. They are edited in Settings → Agents and, like the
-others, no tool writes them. A token shared by several agents (THR-237) gets a roster of
-them in place of the agent's layers, and reads their role instructions with `list_agents`.
+the agent's role instructions when it has some. A token shared by several agents (THR-237)
+gets a roster in place of the agent's layers and reads their role instructions with `list_agents`.
 
-**Read-only over MCP.** No tool input takes instructions, and the strict inputs refuse them, so
-an agent cannot rewrite its own guardrails. People edit them in Workspace settings
-(`/w/:workspaceId/settings`) and Project settings, through the app's ordinary workspace and
-project writes. Project edits leave the structure log, the change feed and webhooks alone:
-agents read the current text with the project, and 8,000 characters before and after would
-crowd out the changes they follow. An agent in a long session sees an edit when it next lists.
+**Editing instructions (THR-281).** People can edit each layer in Settings. Over MCP, edits
+require `full` access. Existing Full agents gain these tools when the server is upgraded.
+The app shows this permission in Settings and OAuth consent behind `mcpInstructionWrites`.
+Older servers can support editing instructions in Settings (`workflowInstructions`) alone.
+
+- `create_project` accepts optional `instructions`. On an active project the agent reaches,
+  `update_project` accepts `changes.instructions: { before, after }` alongside other fields.
+  A conflict in any field refuses the entire edit. Project writes return `current.instructions`
+  as in `list_projects`. A replay recorded before THR-281 has no instruction snapshot.
+- `update_workspace_instructions({ operationId, before, after })` requires access to every
+  project, since the instructions apply to the whole workspace.
+- `update_agent_instructions({ operationId, agent?, before, after })` defaults to the agent
+  making the call. Even a project-limited Full agent can edit its own role instructions.
+  A pinned token can target only its own agent. On a shared token, `asAgent` chooses who
+  acts and `agent` names the target by name or UUID from the same `list_agents` roster.
+  Editing another role requires the actor to reach every project. The target can have a
+  lower tier. It must belong to the token's owner in the same workspace and, for a
+  `selected` token, be on its allowlist. The tool changes only the text. Identity, pause,
+  tier, project access and token grants remain under the owner's control in Settings.
+
+Each edit compares the last-read text under lock and returns the structure result below.
+Use null for unset instructions. Text is trimmed, limited to 8,000 characters and cleared
+by null or blank text. A stale edit returns `conflicts: ["instructions"]` and the current
+text. Permissions are checked before replay. Role edits bind the request to both resolved
+agent IDs so a retry cannot silently change who acted or whose text it changed.
+
+Instruction edits leave the structure log, change feed and webhooks alone. A project
+creation or a combined edit reports only its other fields. Clients can reread the text
+with the list tools or reconnect for a pinned agent's current role.
 
 ## Shared writes and conflicts
 

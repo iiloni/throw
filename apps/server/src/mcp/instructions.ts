@@ -8,7 +8,7 @@ import {
 } from '../lib/mcpCredential';
 import { connectionAgent, listWorkspaces, scopeProjects, workspaceProjects } from './read';
 
-const ORIENTATION = `Throw is a task board. This connection reaches one workspace of it, which holds projects. Each project has its own statuses (in the categories backlog, active, done and cancelled), tags and tasks, with keys such as THR-12. Start with list_projects, then list_statuses and list_tags for the project you work in, and find work with list_tasks. Read a task with get_task before changing it, since writes take the before values you read. Workspace and project workflow instructions are written by the people who use Throw and can only be edited in its settings. A project’s instructions come with list_projects. Read them before working in that project. They add to the workspace’s.`;
+const ORIENTATION = `Throw is a task board. This connection reaches one workspace of it, which holds projects. Each project has its own statuses (in the categories backlog, active, done and cancelled), tags and tasks, with keys such as THR-12. Start with list_projects, then list_statuses and list_tags for the project you work in, and find work with list_tasks. Read a task with get_task before changing it, since writes take the before values you read. Full access lets an agent edit its own role instructions and the instructions of projects it reaches. Editing workspace instructions requires Full access to every project. A project’s instructions come with list_projects. Read them before working in that project. They add to the workspace’s.`;
 
 type Workspace = { name: string; instructions: string | null };
 type Agent = { name: string; subtitle: string | null; instructions: string | null };
@@ -46,7 +46,7 @@ function reachLayer(name: string, { access, projects }: Reach) {
 /**
  * What a client is told on connecting, in layers (ADR 0014): how Throw works, how this
  * workspace's people work, then who this connection is, the agent its token acts as, with the
- * role instructions its people wrote for that agent. Each project's come with list_projects.
+ * role instructions for that agent. Each project's come with list_projects.
  */
 export function composeInstructions(workspace?: Workspace, agent?: Agent | null, reach?: Reach) {
   const layers = [ORIENTATION];
@@ -57,7 +57,7 @@ export function composeInstructions(workspace?: Workspace, agent?: Agent | null,
   if (agent) {
     const role = agent.subtitle ? ` (${agent.subtitle})` : '';
     layers.push(
-      `This connection acts as the agent “${agent.name}”${role}. Comments mention you as @${agent.name}, and get_task and list_changes mark them with mentionsYou, and replies others write to your comments with repliesToYou; list_changes({ since, mentionedOnly: true }) reads only those. Its role instructions are written by the people who use Throw, can only be edited in its settings, and add to the workspace’s.`,
+      `This connection acts as the agent “${agent.name}”${role}. Comments mention you as @${agent.name}, and get_task and list_changes mark them with mentionsYou, and replies others write to your comments with repliesToYou; list_changes({ since, mentionedOnly: true }) reads only those. Its role instructions add to the workspace’s.`,
     );
     const limits = reach && reachLayer(agent.name, reach);
     if (limits) layers.push(limits);
@@ -108,7 +108,7 @@ export function composeSharedInstructions(
   const fallback = roster.find(({ id }) => id === defaultAgentId);
   const how = `This connection is shared by several agents, and each tool call acts as one of them: pass asAgent with the agent’s name or id on every call${
     fallback ? `, or leave it out to act as “${fallback.name}”, the default` : ''
-  }. Comments, history and @mentions follow the agent a call acts as: get_task and list_changes mark comments that mention it with mentionsYou and replies others write to its comments with repliesToYou, list_changes({ since, mentionedOnly: true }) reads only those, and list_changes leaves out its own writes unless includeOwn is true. Each agent’s access and projects apply to the calls that act as it. Call list_agents to read each agent’s role instructions, written by the people who use Throw and edited only in its settings; they add to the workspace’s, so follow them while acting as that agent. Only the people who use Throw can change which agents this connection acts as, in Throw’s settings.`;
+  }. Comments, history and @mentions follow the agent a call acts as: get_task and list_changes mark comments that mention it with mentionsYou and replies others write to its comments with repliesToYou, list_changes({ since, mentionedOnly: true }) reads only those, and list_changes leaves out its own writes unless includeOwn is true. Each agent’s access and projects apply to the calls that act as it. Call list_agents to read each agent’s role instructions and follow them alongside the workspace’s. An agent with Full access to every project can also edit the role instructions of other agents on this connection. Only the people who use Throw can change which agents this connection acts as, in Throw’s settings.`;
   const list = roster.length
     ? `Agents this connection can act as:\n${roster
         .map((agent) => rosterLine(agent, agent.id === fallback?.id, projects))

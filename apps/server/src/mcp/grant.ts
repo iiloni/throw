@@ -28,6 +28,8 @@ export const TOOL_ACCESS = {
   unlink_github: 'contributor',
   bind_task_release: 'contributor',
   unbind_task_release: 'contributor',
+  update_workspace_instructions: 'full',
+  update_agent_instructions: 'full',
   create_project: 'full',
   update_project: 'full',
   move_project: 'full',
@@ -41,11 +43,12 @@ export const TOOL_ACCESS = {
 
 export type McpToolName = keyof typeof TOOL_ACCESS;
 
-/**
- * Tools that act on the workspace's whole rail, which an agent limited to some projects
- * cannot see: making a project it would not reach, or ordering it among ones it does not.
- */
-const WHOLE_WORKSPACE = new Set<McpToolName>(['create_project', 'move_project']);
+// These change the whole rail or the workflow for every project.
+const WHOLE_WORKSPACE = new Set<McpToolName>([
+  'create_project',
+  'move_project',
+  'update_workspace_instructions',
+]);
 
 const WHERE_TO_CHANGE =
   'Only the people who use Throw can change an agent’s access, in Settings under the workspace’s Agents; do not try another way.';

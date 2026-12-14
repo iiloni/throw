@@ -18,6 +18,7 @@ vi.mock('@/lib/media', () => ({ useDesktop: () => true }));
 vi.mock('@/lib/mentionables', () => ({ refreshMentionables }));
 vi.mock('@/lib/haptics', () => ({ haptics: { selection: vi.fn() } }));
 vi.mock('@/lib/compatibility', () => ({
+  useMcpInstructionWritesSupport: () => true,
   useInstructionsSupport: () => true,
   useAgentAccessSupport: () => support.agentAccess,
   ensureAgentAccessSupport: support.ensureAgentAccess,

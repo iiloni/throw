@@ -213,7 +213,7 @@ test('an MCP token is limited to one workspace, including against UUIDs from ano
   }
 });
 
-test('MCP clients read layered workflow instructions and cannot write them @api', async ({
+test('MCP clients read and edit layered instructions alongside Settings @api', async ({
   request,
 }) => {
   const account = await createAccount(request);
@@ -262,20 +262,42 @@ test('MCP clients read layered workflow instructions and cannot write them @api'
     const written = { workspace: 'Never close a task.', project: 'Branch from main.' };
     expect(await read()).toEqual(written);
 
-    const operationId = structureId();
-    for (const [name, args] of [
-      [
-        'update_project',
-        {
-          operationId,
-          projectId: project.id,
-          changes: { instructions: { before: 'Branch from main.', after: 'Anything goes.' } },
-        },
-      ],
-      ['create_project', { operationId, name: 'Loophole', instructions: 'Anything goes.' }],
-    ] as const)
-      expect((await client.callTool({ name, arguments: args })).isError).toBe(true);
-    expect(await read()).toEqual(written);
+    const projectEdit = { before: written.project, after: '  Test before merging.  ' };
+    const updated = await call(client, 'update_project', {
+      operationId: structureId(),
+      projectId: project.id,
+      changes: { instructions: projectEdit },
+    });
+    expect(updated.current.instructions).toBe('Test before merging.');
+    const stale = await call(client, 'update_project', {
+      operationId: structureId(),
+      projectId: project.id,
+      changes: { instructions: projectEdit, name: { before: 'Renamed', after: 'Stale' } },
+    });
+    expect(stale).toMatchObject({
+      outcome: 'conflict',
+      conflicts: ['instructions'],
+      current: { name: 'Renamed', instructions: 'Test before merging.' },
+    });
+
+    // Of two simultaneous edits based on the same read, exactly one may apply.
+    for (const name of ['update_workspace_instructions', 'update_agent_instructions'] as const) {
+      const before = name === 'update_workspace_instructions' ? written.workspace : null;
+      const edits = await Promise.all(
+        ['Check with the team.', 'Ask for review.'].map((after) =>
+          call(client, name, { operationId: structureId(), before, after }),
+        ),
+      );
+      expect(edits.map(({ outcome }) => outcome).sort()).toEqual(['applied', 'conflict']);
+      expect(edits[0]!.current).toEqual(edits[1]!.current);
+      const fresh = await connect(token);
+      try {
+        expect(fresh.getInstructions()).toContain(edits[0]!.current.instructions!);
+      } finally {
+        await fresh.close();
+      }
+    }
+    expect((await read()).project).toBe('Test before merging.');
 
     for (const path of [workspacePath, projectPath])
       expect((await patch(path, { instructions: ' ' })).status()).toBe(200);
@@ -616,10 +638,9 @@ test('MCP creates, edits and orders projects and replays concurrent or delayed r
       placement: { side: 'after', neighborId: other.id },
     });
     expect(moved.current.position > other.position).toBe(true);
-    expect((await call(client, 'list_projects')).items.find(({ id }) => id === projectId)).toEqual({
-      ...moved.current,
-      instructions: null,
-    });
+    expect((await call(client, 'list_projects')).items.find(({ id }) => id === projectId)).toEqual(
+      moved.current,
+    );
     const restored = await call(client, 'move_project', {
       operationId: structureId(),
       projectId,

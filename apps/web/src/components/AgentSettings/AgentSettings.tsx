@@ -42,6 +42,7 @@ import {
   CompatibilityError,
   ensureAgentAccessSupport,
   useAgentAccessSupport,
+  useMcpInstructionWritesSupport,
 } from '@/lib/compatibility';
 import { McpSettingsContext } from '@/lib/mcpSettings';
 import { refreshMentionables } from '@/lib/mentionables';
@@ -680,6 +681,7 @@ function AccessForm({
   onSaved: (agent: Agent) => void;
   onClose: () => void;
 }) {
+  const instructionWrites = useMcpInstructionWritesSupport();
   const [access, setAccess] = useState<AgentAccess>(agent.access);
   const [scoped, setScoped] = useState(agent.projectIds !== null);
   const [chosen, setChosen] = useState<ReadonlySet<string>>(() => new Set(agent.projectIds ?? []));
@@ -731,7 +733,11 @@ function AccessForm({
               onChange={() => setAccess(tier.value)}
               icon={tier.icon}
               label={AGENT_ACCESS_LABELS[tier.value]}
-              description={tier.description}
+              description={
+                tier.value === 'full' && instructionWrites
+                  ? 'Also manages projects, statuses and tags, and edits workflow and role instructions.'
+                  : tier.description
+              }
             />
           ))}
         </fieldset>
@@ -751,7 +757,11 @@ function AccessForm({
             onChange={() => setScoped(true)}
             icon={ListChecks}
             label="Selected projects"
-            description="Only the ones you choose. It cannot create or reorder projects."
+            description={
+              instructionWrites
+                ? 'Only the ones you choose. It cannot create or reorder projects, edit workspace instructions or change another agent’s instructions.'
+                : 'Only the ones you choose. It cannot create or reorder projects.'
+            }
           />
           {scoped && (
             <fieldset className="flex min-w-0 flex-col gap-1 pt-1" aria-label="Its projects">

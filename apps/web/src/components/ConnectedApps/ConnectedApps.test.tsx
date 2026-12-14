@@ -14,6 +14,7 @@ vi.mock('@/lib/mentionables', () => ({ refreshMentionables }));
 vi.mock('@/lib/media', () => ({ useDesktop: () => true }));
 vi.mock('@/lib/haptics', () => ({ haptics: { selection: vi.fn() } }));
 vi.mock('@/lib/compatibility', () => ({
+  useMcpInstructionWritesSupport: () => true,
   useMultiAgentTokensSupport: () => support.multi,
   ensureMultiAgentTokensSupport: support.ensure,
   CompatibilityError: class extends Error {

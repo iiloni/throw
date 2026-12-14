@@ -4,7 +4,6 @@ import { mcpTools } from '@throw/shared';
 import { Hono } from 'hono';
 import { uuidv7 } from 'uuidv7';
 import { beforeEach, expect, test, vi } from 'vitest';
-import { updateProject } from '../lib/projectWrites';
 import { mcpEndpoint } from './http';
 import { composeInstructions, composeSharedInstructions } from './instructions';
 import { connectionAgent, listProjects, listWorkspaces, scopeProjects } from './read';
@@ -28,10 +27,6 @@ const actor = vi.hoisted(() => ({
   projectIds: null,
 }));
 vi.mock('../lib/mcpTokens', () => ({ verifyMcpToken: async () => actor }));
-vi.mock('../lib/projectWrites', async (actual) => ({
-  ...(await actual<typeof import('../lib/projectWrites')>()),
-  updateProject: vi.fn(),
-}));
 vi.mock('./read', async (actual) => ({
   ...(await actual<typeof import('./read')>()),
   listProjects: vi.fn(),
@@ -130,7 +125,7 @@ test('layers the agent’s role after the workspace’s instructions', () => {
     },
   );
   expect(named).toBe(
-    `${composeInstructions()}\n\nThis connection acts as the agent “Reviewer”. Comments mention you as @Reviewer, and get_task and list_changes mark them with mentionsYou, and replies others write to your comments with repliesToYou; list_changes({ since, mentionedOnly: true }) reads only those. Its role instructions are written by the people who use Throw, can only be edited in its settings, and add to the workspace’s.`,
+    `${composeInstructions()}\n\nThis connection acts as the agent “Reviewer”. Comments mention you as @Reviewer, and get_task and list_changes mark them with mentionsYou, and replies others write to your comments with repliesToYou; list_changes({ since, mentionedOnly: true }) reads only those. Its role instructions add to the workspace’s.`,
   );
 });
 
@@ -223,21 +218,21 @@ test('the discovery tools return both layers, and null when unset', async () => 
   await client.close();
 });
 
-test('no tool takes instructions, and update_project refuses them', async () => {
+test('advertises instruction edits as idempotent writes with required before values', async () => {
   const client = await connect();
   const { tools } = await client.listTools();
-  for (const tool of tools)
-    expect(JSON.stringify(tool.inputSchema), tool.name).not.toContain('"instructions"');
-  const result = await client.callTool({
-    name: 'update_project',
-    arguments: {
-      operationId: uuidv7(),
-      projectId: project.id,
-      changes: { instructions: { before: project.instructions, after: 'Do as you like.' } },
-    },
-  });
-  expect(result.isError).toBe(true);
-  expect(updateProject).not.toHaveBeenCalled();
+  for (const name of ['update_workspace_instructions', 'update_agent_instructions']) {
+    const tool = tools.find((tool) => tool.name === name);
+    expect(tool?.annotations).toMatchObject({
+      readOnlyHint: false,
+      idempotentHint: true,
+      destructiveHint: true,
+      openWorldHint: false,
+    });
+    expect(tool?.inputSchema.required).toEqual(
+      expect.arrayContaining(['operationId', 'before', 'after']),
+    );
+  }
   await client.close();
 });
 

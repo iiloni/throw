@@ -7,8 +7,10 @@ import {
   positionBetween,
   STARTER_STATUSES,
 } from '@throw/shared';
+import { and, eq, inArray } from 'drizzle-orm';
 import type { Transaction } from '../db/client';
-import type { McpActor } from '../lib/mcpTokens';
+import { agents, workspaces } from '../db/schema';
+import { type McpActor, namedAgent, type TokenAgent } from '../lib/mcpCredential';
 import {
   createProject,
   findProject,
@@ -24,6 +26,7 @@ import {
 } from '../lib/structureOrder';
 import { lockTagTree, projectTags } from '../lib/tagTree';
 import { createTag, findTag, setTagPositions, updateTag } from '../lib/tagWrites';
+import { memberWorkspaces } from '../lib/workspaces';
 import { notFoundMessage, reaches } from './grant';
 import { ToolError } from './read';
 import { structureOperation } from './structureOperations';
@@ -62,6 +65,84 @@ function outcome<T>(operationId: string, current: T, conflicts: string[] = []) {
   };
 }
 
+async function editInstructions(
+  tx: Transaction,
+  actor: McpActor,
+  { operationId, before, after }: McpInput<'update_workspace_instructions'>,
+  agentId: string | null,
+) {
+  const memberships = memberWorkspaces(tx, actor.userId, actor.workspaceId);
+  const table = agentId === null ? workspaces : agents;
+  const target =
+    agentId === null
+      ? inArray(workspaces.id, memberships)
+      : and(
+          eq(agents.id, agentId),
+          eq(agents.userId, actor.userId),
+          inArray(agents.workspaceId, memberships),
+        );
+  const [current] = await tx
+    .select({ id: table.id, name: table.name, instructions: table.instructions })
+    .from(table)
+    .where(target)
+    .for('no key update');
+  const missing = agentId === null ? 'Workspace not found.' : 'Agent not found.';
+  if (!current) throw new ToolError(missing);
+  if (current.instructions !== before) return outcome(operationId, current, ['instructions']);
+  if (before !== after) {
+    const [updated] = await tx
+      .update(table)
+      .set({ instructions: after })
+      .where(target)
+      .returning({ id: table.id });
+    if (!updated) throw new ToolError(missing);
+  }
+  return outcome(operationId, { ...current, instructions: after });
+}
+
+export function updateWorkspaceInstructionsTool(
+  actor: McpActor,
+  input: McpInput<'update_workspace_instructions'>,
+) {
+  return structureOperation(
+    actor,
+    'update_workspace_instructions',
+    input,
+    mcpTools.update_workspace_instructions.output,
+    (tx) => editInstructions(tx, actor, input, null),
+  );
+}
+
+export function updateAgentInstructionsTool(
+  actor: McpActor,
+  input: McpInput<'update_agent_instructions'>,
+  roster?: readonly TokenAgent[],
+) {
+  let targetId = actor.viaAgentId;
+  if (input.agent !== undefined) {
+    if (roster) {
+      const target = namedAgent(roster, input.agent);
+      if ('refusal' in target) throw new ToolError(target.refusal);
+      targetId = target.id;
+      if (targetId !== actor.viaAgentId && actor.projectIds !== null)
+        throw new ToolError('Editing another agent’s role instructions needs every project.');
+    } else {
+      const wanted = input.agent.toLowerCase();
+      if (wanted !== actor.viaAgentId && wanted !== actor.agentName.toLowerCase())
+        throw new ToolError('A pinned token can edit only its own agent’s role instructions.');
+    }
+  }
+  // Bind even an implicit or renamed target to its id before looking up a saved result.
+  const request = { ...input, targetId, actorId: actor.viaAgentId };
+  return structureOperation(
+    actor,
+    'update_agent_instructions',
+    request,
+    mcpTools.update_agent_instructions.output,
+    (tx) => editInstructions(tx, actor, input, targetId),
+  );
+}
+
 async function projectView(tx: Transaction, actor: McpActor, id: string) {
   const project = await findProject(tx, actor, id);
   if (!project || project.deletedAt || !reaches(actor, project.id))
@@ -95,6 +176,7 @@ export function createProjectTool(actor: McpActor, input: McpInput<'create_proje
         color:
           color ?? COLORS.find((color) => !used.has(color)) ?? COLORS[rows.length % COLORS.length]!,
         icon: icon ?? null,
+        instructions: input.instructions ?? null,
         position,
         statuses: STARTER_STATUSES.map((status) => ({
           ...status,
@@ -114,6 +196,8 @@ export function createProjectTool(actor: McpActor, input: McpInput<'create_proje
 
 export function updateProjectTool(actor: McpActor, input: McpInput<'update_project'>) {
   const { operationId, projectId, changes } = input;
+  // Check reach before a replay can return the project's saved instructions.
+  if (!reaches(actor, projectId)) throw new ToolError(notFoundMessage(actor, 'Project'));
   return structureOperation(
     actor,
     'update_project',

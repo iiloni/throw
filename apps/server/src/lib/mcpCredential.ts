@@ -185,8 +185,29 @@ export async function tokenAgents(credential: SharedCredential): Promise<TokenAg
 export const defaultAgent = (credential: SharedCredential, roster: readonly TokenAgent[]) =>
   roster.find(({ id }) => id === credential.defaultAgentId) ?? null;
 
-const quoted = (roster: readonly TokenAgent[]) =>
-  roster.length ? roster.map(({ name }) => `“${name}”`).join(', ') : 'none';
+function rosterHint(roster: readonly TokenAgent[]) {
+  const names = roster.length ? roster.map(({ name }) => `“${name}”`).join(', ') : 'none';
+  return `This connection can act as: ${names}. list_agents describes them.`;
+}
+
+/** Resolve only within the token's roster. Editing a role does not act as that agent. */
+export function namedAgent(roster: readonly TokenAgent[], reference: string) {
+  const wanted = reference.trim();
+  const folded = wanted.toLowerCase();
+  const byName = roster.filter(({ name }) => name.toLowerCase() === folded);
+  const agent =
+    roster.find(({ id }) => id === folded) ??
+    byName.find(({ name }) => name === wanted) ??
+    (byName.length === 1 ? byName[0] : undefined);
+  return (
+    agent ?? {
+      refusal:
+        byName.length > 1
+          ? `Several of this connection’s agents are named “${wanted}” apart from case. Pass the id of the agent from list_agents.`
+          : `This connection cannot act as “${wanted}”. ${rosterHint(roster)}`,
+    }
+  );
+}
 
 /**
  * The actor one call of a shared token acts as: the agent `asAgent` names among the token's,
@@ -198,33 +219,21 @@ export function actAs(
   roster: readonly TokenAgent[],
   asAgent: string | undefined,
 ): McpActor | { refusal: string } {
-  const listed = `This connection can act as: ${quoted(roster)}. list_agents describes them.`;
   let agent: TokenAgent | null;
   if (asAgent === undefined) {
     agent = defaultAgent(credential, roster);
     if (!agent)
       return {
-        refusal: `This connection is shared by several agents and has no default, so pass asAgent with the name or id of the agent this call acts as. ${listed}`,
+        refusal: `This connection is shared by several agents and has no default, so pass asAgent with the name or id of the agent this call acts as. ${rosterHint(roster)}`,
       };
   } else {
-    const wanted = asAgent.trim();
-    const folded = wanted.toLowerCase();
-    const byName = roster.filter(({ name }) => name.toLowerCase() === folded);
-    agent =
-      roster.find(({ id }) => id === folded) ??
-      byName.find(({ name }) => name === wanted) ??
-      (byName.length === 1 ? byName[0]! : null);
-    if (!agent)
-      return {
-        refusal:
-          byName.length > 1
-            ? `Several of this connection’s agents are named “${wanted}” apart from case. Pass the id of the one this call acts as, from list_agents.`
-            : `This connection cannot act as “${wanted}”. ${listed}`,
-      };
+    const resolved = namedAgent(roster, asAgent);
+    if ('refusal' in resolved) return resolved;
+    agent = resolved;
   }
   if (agent.paused)
     return {
-      refusal: `The agent “${agent.name}” is paused, so this connection cannot act as it until it is resumed in Throw’s Settings, under the workspace’s Agents. Only the people who use Throw can resume it. ${listed}`,
+      refusal: `The agent “${agent.name}” is paused, so this connection cannot act as it until it is resumed in Throw’s Settings, under the workspace’s Agents. Only the people who use Throw can resume it. ${rosterHint(roster)}`,
     };
   return {
     tokenId: credential.tokenId,

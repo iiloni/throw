@@ -457,8 +457,12 @@ The workspace's page in that hub is `/w/:workspaceId/settings`
 (`components/WorkspaceSettings`). It and project settings' General page edit the layered AI
 workflow instructions (`components/WorkflowInstructions`, shown with the server's
 `workflowInstructions` capability). MCP sends the workspace's in `initialize`
-(`mcp/instructions.ts`) and `list_workspaces` and each project's in `list_projects`, and no
-tool writes them (ADR 0014).
+(`mcp/instructions.ts`) and `list_workspaces` and each project's in `list_projects`. Full agents
+can set project instructions with `create_project` or `update_project` and edit their own role
+with `update_agent_instructions` (`mcp/structure.ts`, ADR 0014, THR-281). Editing another
+agent's role on a shared token or calling `update_workspace_instructions` requires access
+to every project. On shared tokens `asAgent` acts and `agent` selects the target from the
+same roster. Only Settings changes access.
 
 Workspace settings also order the workspace's projects and the user's workspaces
 (`components/ReorderList`, handles that drag by touch or step with the arrow keys) and delete

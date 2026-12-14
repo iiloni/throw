@@ -72,6 +72,7 @@ const githubReleasesServer = createStore<string | null>(null);
 const taskSize = serverCapability('task-size');
 const statusColor = serverCapability('status-color');
 const workflowInstructions = serverCapability('workflow-instructions');
+const mcpInstructionWrites = serverCapability('mcp-instruction-writes');
 const commentReactions = serverCapability('comment-reactions');
 const customProjectIcons = serverCapability('custom-project-icons');
 const commentReplies = serverCapability('comment-replies');
@@ -87,6 +88,7 @@ window.addEventListener('storage', ({ key }) => {
   taskSize.readStorage(key);
   statusColor.readStorage(key);
   workflowInstructions.readStorage(key);
+  mcpInstructionWrites.readStorage(key);
   commentReactions.readStorage(key);
   customProjectIcons.readStorage(key);
   commentReplies.readStorage(key);
@@ -103,6 +105,7 @@ export const ensureTaskSizeSupport = taskSize.ensureSupport;
 export const useStatusColorSupport = statusColor.useSupport;
 export const ensureStatusColorSupport = statusColor.ensureSupport;
 export const useInstructionsSupport = workflowInstructions.useSupport;
+export const useMcpInstructionWritesSupport = mcpInstructionWrites.useSupport;
 export const ensureInstructionsSupport = workflowInstructions.ensureSupport;
 /** Reactions show only where the server keeps them (ADR 0003); an older one hides them. */
 export const useCommentReactionsSupport = commentReactions.useSupport;
@@ -171,6 +174,7 @@ export function checkCompatibility(force = false): Promise<void> {
       taskSize.remember(server, false);
       statusColor.remember(server, false);
       workflowInstructions.remember(server, false);
+      mcpInstructionWrites.remember(server, false);
       commentReactions.remember(server, false);
       customProjectIcons.remember(server, false);
       commentReplies.remember(server, false);
@@ -191,6 +195,7 @@ export function checkCompatibility(force = false): Promise<void> {
       taskSize.remember(server, range.data.taskSize);
       statusColor.remember(server, range.data.statusColor);
       workflowInstructions.remember(server, range.data.workflowInstructions);
+      mcpInstructionWrites.remember(server, range.data.mcpInstructionWrites);
       commentReactions.remember(server, range.data.commentReactions);
       customProjectIcons.remember(server, range.data.customProjectIcons);
       commentReplies.remember(server, range.data.commentReplies);

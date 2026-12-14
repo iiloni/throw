@@ -9,6 +9,7 @@ import {
   releaseBindingResponseSchema,
   taskGithubLinkSchema,
 } from './github';
+import { instructionsSchema } from './instructions';
 import { commentMentionSchema } from './mentions';
 import { positionSchema } from './position';
 import { prioritySchema } from './priorities';
@@ -47,24 +48,24 @@ const timelinePageInput = z
   .default({ limit: 10 });
 
 // Plain strings: a tool's output schema is published as JSON Schema, which has no transforms.
-// Read-only here, so an agent cannot rewrite the instructions it works under.
 const workspace = z.object({
   id: uuid,
   name: z.string(),
   instructions: z
     .string()
     .nullable()
-    .describe('The workflow instructions its people wrote for agents. Follow them.'),
+    .describe('Workspace workflow instructions. Follow them in every project.'),
 });
 const project = projectSchema
   .pick({ id: true, name: true, color: true, icon: true, position: true, priorityNames: true })
-  .extend({ key: storedProjectKeySchema, trashed: z.boolean() });
-const listedProject = project.extend({
-  instructions: z
-    .string()
-    .nullable()
-    .describe('Workflow instructions for this project, in addition to the workspace’s.'),
-});
+  .extend({
+    key: storedProjectKeySchema,
+    trashed: z.boolean(),
+    instructions: z
+      .string()
+      .nullable()
+      .describe('Workflow instructions for this project, in addition to the workspace’s.'),
+  });
 const taskReference = z.object({ id: uuid, key: z.string() });
 const task = taskReference.extend({
   projectId: uuid,
@@ -244,7 +245,10 @@ const structureResult = <T extends z.ZodType>(item: T) =>
       .array(z.string())
       .describe('Fields whose before values differ from the current values.'),
   });
-const projectResult = structureResult(project);
+// A stored result from before THR-281 has no instruction snapshot to replay.
+const projectResult = structureResult(project.partial({ instructions: true }));
+const instructionEdit = change(instructionsSchema).extend({ operationId: structureOperationId });
+const agentReference = z.string().trim().min(1).max(80);
 const statusResult = structureResult(status.extend({ defaultStatusId: uuid }));
 const tagResult = structureResult(tag);
 
@@ -329,7 +333,7 @@ export const mcpTools = {
   },
   list_projects: {
     input: pageInput.extend({ includeTrashed: z.boolean().default(false) }),
-    output: uuidPage(listedProject),
+    output: uuidPage(project),
   },
   list_statuses: {
     input: pageInput.extend({ projectId: uuid }),
@@ -338,6 +342,20 @@ export const mcpTools = {
   list_tags: {
     input: pageInput.extend({ projectId: uuid }),
     output: uuidPage(tagWithPath),
+  },
+  update_workspace_instructions: {
+    input: instructionEdit,
+    output: structureResult(workspace),
+  },
+  update_agent_instructions: {
+    input: instructionEdit.extend({
+      agent: agentReference
+        .optional()
+        .describe('Target name or UUID. Defaults to the acting agent.'),
+    }),
+    output: structureResult(
+      z.object({ id: uuid, name: z.string(), instructions: z.string().nullable() }),
+    ),
   },
   create_project: {
     input: z.strictObject({
@@ -350,6 +368,7 @@ export const mcpTools = {
         ),
       color: projectFields.color.optional(),
       icon: projectFields.icon.optional(),
+      instructions: instructionsSchema.optional(),
     }),
     output: projectResult,
   },
@@ -364,6 +383,7 @@ export const mcpTools = {
           color: change(projectFields.color),
           icon: change(projectFields.icon),
           priorityNames: change(projectFields.priorityNames),
+          instructions: change(instructionsSchema),
         })
         .partial()
         .refine(nonEmpty, 'Supply a change.'),
@@ -654,7 +674,7 @@ export const mcpTools = {
  * The agent one call of a shared token acts as (THR-237): a name (any case) or id from
  * list_agents. Tools take it only on a shared token's connection.
  */
-export const asAgentSchema = z.string().trim().min(1).max(80);
+export const asAgentSchema = agentReference;
 
 const listedAgent = z.object({
   id: uuid,
@@ -670,7 +690,7 @@ const listedAgent = z.object({
   instructions: z
     .string()
     .nullable()
-    .describe('Its role instructions, written by its people. Follow them when acting as it.'),
+    .describe('Its role instructions. Follow them when acting as it.'),
 });
 
 /** Tools only a shared token's connection lists (THR-237). */

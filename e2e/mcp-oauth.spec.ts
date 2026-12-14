@@ -151,6 +151,9 @@ test('approves one workspace under a chosen name and returns the code to the app
   await page.goto(connection.consent);
 
   await expect(form(page)).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  await expect(form(page)).toContainText(
+    'Agents with Full access can also edit workflow and role instructions',
+  );
   await expect(page.getByText('This app chose its own name.')).toBeVisible();
   await expect(page.getByText('connector.example', { exact: true })).toBeVisible();
   await expect(page.getByText(/\/api\/mcp$/)).toBeVisible();
@@ -222,6 +225,28 @@ test('approves one workspace under a chosen name and returns the code to the app
   await expect(page.getByRole('heading', { name: 'This request is not valid' })).toBeVisible({
     timeout: APP_LOAD_TIMEOUT,
   });
+});
+
+test('omits instruction edits from consent on a server with instructions in Settings only', async ({
+  page,
+}) => {
+  await page.route('**/api/compatibility', (route) =>
+    route.fulfill({
+      json: {
+        min: 1,
+        max: 1,
+        mcpOauth: true,
+        workflowInstructions: true,
+        agentAccess: true,
+        multiAgentTokens: true,
+      },
+    }),
+  );
+  await signUp(page);
+  const { consent } = await startConnection(page);
+  await page.goto(consent);
+  await expect(form(page)).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  await expect(form(page)).not.toContainText('edit workflow and role instructions');
 });
 
 test('denies a request and connects nothing', async ({ page }) => {

@@ -81,12 +81,15 @@ integrations.
   to one workspace through a named token or OAuth consent and can revoke either credential. Agent writes sync to the board. Task
   changes show their source in the task's history or comments. Agents can follow workspace
   changes with a cursor-based feed. A workspace and each project can hold workflow instructions
-  that agents read on connecting and cannot change. Each connection acts as a named agent with
+  that agents read before working. Each connection acts as a named agent with
   a role, a look and its own role instructions, managed in Settings → Agents apart from the
   token or app it connects with. Settings also limits what each agent may do (Read & comment,
   Contributor or Full access) and which projects it reaches (all, or the ones chosen), so a
   narrow role such as a reviewer cannot change the board; agents are told their limits on
-  connecting and cannot change them.
+  connecting and cannot change them. A Full agent can edit its own role instructions and
+  the workflow instructions of projects it reaches. With access to every project it can
+  also edit the workspace workflow and the role instructions of other agents on its
+  shared connection ([ADR 0014](decisions/0014-mcp-server.md#workflow-instructions)).
 - Outbound webhooks that wake an external agent when a workspace or project changes. Each
   sends a small signed notice and the agent reads the change from the MCP feed. A user
   creates them in Settings; they run no rules and change nothing in Throw. Quiet mode, a
