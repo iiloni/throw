@@ -318,6 +318,50 @@ test.describe('writing a comment beside the thread', () => {
     await expect(editorIn(besidePane(page))).toContainText('Written beside');
   });
 
+  test('a task opening expanded keeps its thread at the end as its comments take their editors', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const f = await fixture(page);
+    await postComments(page, f.headers, f.ids['Board parent']!, [LONG, LONG, LONG, 'Last.']);
+    // The device opens tasks expanded from here on.
+    await openExpanded(page, 'Earlier position', false);
+    await pane(page).getByRole('button', { name: 'Back to the board', exact: true }).click();
+    await expect(pane(page)).toHaveCount(0);
+
+    // Every painted frame of the opening, once the thread has come to its end.
+    const frames = page.evaluate(
+      () =>
+        new Promise<{ top: number; max: number }[]>((resolve) => {
+          const samples: { top: number; max: number }[] = [];
+          const started = performance.now();
+          const step = () => {
+            const scroller = document.querySelector<HTMLElement>(
+              '[data-task-timeline="pane"] [data-slot="scroll-area-viewport"]',
+            );
+            if (scroller)
+              samples.push({
+                top: scroller.scrollTop,
+                max: scroller.scrollHeight - scroller.clientHeight,
+              });
+            if (performance.now() - started > 3000) return resolve(samples);
+            requestAnimationFrame(step);
+          };
+          requestAnimationFrame(step);
+        }),
+    );
+    await card(page, 'Board parent').click();
+    const painted = await frames;
+    const arrived = painted.findIndex(({ top, max }) => max > 100 && max - top < 2);
+    expect(arrived).toBeGreaterThanOrEqual(0);
+    // Its comment bodies swap in their editors once the pane has opened, which clamps the
+    // scroll for a moment: no frame shows the thread back at its top.
+    expect(painted.slice(arrived).filter(({ top }) => top < 1)).toEqual([]);
+    await expect(thread(page).getByText('Last.', { exact: true })).toBeInViewport();
+    await expect(thread(page).getByRole('button', { name: /Write a comment/ })).toBeInViewport();
+  });
+
   test("a notification's comment is shown rather than the thread's end", async ({ page }) => {
     await page.setViewportSize({ width: 1920, height: 1080 });
     const f = await fixture(page);

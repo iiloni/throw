@@ -258,6 +258,21 @@ function showInThread(section: HTMLElement, id: string, reducedMotion: boolean, 
 
 const threadScrolls = new WeakMap<HTMLElement, { stop: () => void }>();
 
+/** A flag raised until the next frame is drawn. */
+function untilNextFrame() {
+  let raised = false;
+  return {
+    raise: () => {
+      if (raised) return;
+      raised = true;
+      requestAnimationFrame(() => {
+        raised = false;
+      });
+    },
+    get: () => raised,
+  };
+}
+
 /**
  * Keeps the activity pane's thread at its end, where the latest comments and the prompt are,
  * while it rests there: comments syncing, their text rendering, the composer opening and the
@@ -265,24 +280,40 @@ const threadScrolls = new WeakMap<HTMLElement, { stop: () => void }>();
  * lets go when something scrolls the thread away from the end, and holds again when the reader
  * brings it back there. A jump to a comment lets go with `leave`; only the reader's own scroll
  * holds it again, not the thread settling at its end under the jump.
+ *
+ * Content taken out and put back within one task (comment bodies taking their editors as the
+ * pane finishes opening) clamps the scroll to the shorter thread, which is as tall again by the
+ * time the scroll is told and no observer sees resized. That scroll is no reader's: the end is
+ * taken back.
  */
 function holdAtEnd(scroller: HTMLElement, from: 'end' | 'here') {
   let held = from === 'end';
   let left = false;
+  const reshaped = untilNextFrame();
+  const touched = untilNextFrame();
+  const atEnd = () => scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 1;
   const toEnd = () => {
     if (held) scroller.scrollTop = scroller.scrollHeight;
   };
   const onScroll = () => {
-    held = !left && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 1;
+    if (held && reshaped.get() && !touched.get() && !atEnd()) return toEnd();
+    held = !left && atEnd();
   };
   const byReader = () => {
     left = false;
+    touched.raise();
   };
   const reader = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
+  const content = scroller.firstElementChild;
   const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(toEnd);
+  const changes =
+    typeof MutationObserver === 'undefined' ? null : new MutationObserver(reshaped.raise);
   toEnd();
   observer?.observe(scroller);
-  if (scroller.firstElementChild) observer?.observe(scroller.firstElementChild);
+  if (content) {
+    observer?.observe(content);
+    changes?.observe(content, { childList: true, subtree: true });
+  }
   scroller.addEventListener('scroll', onScroll, { passive: true });
   for (const type of reader) scroller.addEventListener(type, byReader, { passive: true });
   return {
@@ -292,6 +323,7 @@ function holdAtEnd(scroller: HTMLElement, from: 'end' | 'here') {
     },
     stop: () => {
       observer?.disconnect();
+      changes?.disconnect();
       scroller.removeEventListener('scroll', onScroll);
       for (const type of reader) scroller.removeEventListener(type, byReader);
     },
