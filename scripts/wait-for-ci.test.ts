@@ -241,3 +241,28 @@ test('a queued duplicate does not retry failed CI, but an explicit rerun can', a
   await assert.rejects(ciToReuse(sha, input, readJobs, 2, 1), /Rerun the failed CI explicitly/);
   assert.equal(await ciToReuse(sha, input, readJobs, 2, 2), null);
 });
+
+test('a green tree reuse or scoped PR must dispatch full CI on the exact release commit', async () => {
+  const pr = { ...run, id: 2, event: 'pull_request' };
+  const release = { ...run, id: 3, event: 'workflow_dispatch', head_branch: 'v1.0.0' };
+  const reused = [
+    ...jobs.map((job) => ({ ...job, conclusion: 'skipped' })),
+    { name: 'validation', status: 'completed', conclusion: 'success' },
+  ];
+  let dispatched = 0;
+  const input = { workflow_runs: [pr, run] };
+  const read = async (id: number) => ({ jobs: id === run.id ? reused : jobs });
+  assert.equal(await ciToReuse(sha, input, read, 3, 1), null);
+  assert.equal(
+    await waitForCi(sha, {
+      runs: async () => (dispatched ? { workflow_runs: [release, pr, run] } : input),
+      jobs: read,
+      start: async () => {
+        dispatched++;
+      },
+      sleep: async () => {},
+    }),
+    release.html_url,
+  );
+  assert.equal(dispatched, 1);
+});

@@ -612,8 +612,7 @@ Catch's, so stacks of both run side by side on one machine.
   documentation changes, `accessibility` for accessibility work and `maintenance` for CI,
   build tooling, dependencies, refactoring or test infrastructure. Choose labels that
   reflect the actual scope; do not create new labels or apply unrelated issue-status
-  labels during routine PR work. Set descriptive labels before `merge on pass`, because
-  label edits also trigger CI. Descriptive labels do not authorize merging.
+  labels during routine PR work. Descriptive label edits neither restart CI nor authorize merging.
 - Iterate on the draft without `merge on pass`. Regular checks run on updates.
   Run targeted local E2E for affected behavior with the host-scaled worker count. Reserve
   `--workers=1` for low-memory hosts or isolating a flaky test. Do not run the full local E2E suite
@@ -630,13 +629,13 @@ Catch's, so stacks of both run side by side on one machine.
   coverage (for example, shared navigation, sync or test infrastructure changes), or when
   the user explicitly requests one. Offload it to GitHub by adding `run e2e` to the draft
   with `gh pr edit <number> --add-label 'run e2e'`; agents may do this without merge approval.
-  For other changes, rely on the full E2E guard before merge. The full Docker E2E suite
-  starts with either `run e2e` or `merge on pass` and on later pushes while either remains.
+  For other changes, `merge on pass` runs the tests selected for the whole PR by
+  `scripts/change-scope.ts` (see `docs/ci.md`). `run e2e` forces the full suite.
   After the requested E2E jobs finish, inspect their results and remove `run e2e` with
   `gh pr edit <number> --remove-label 'run e2e'` if upcoming commits do not need another
   full run. Keep it while fixing E2E failures or iterating on sweeping changes that still
   warrant full coverage, and reapply it later when another full run is justified.
-  Wait until the run finishes before removing it: label changes cancel superseded CI runs.
+  Wait until the run finishes before removing it. CI label edits cancel superseded runs.
   `run e2e` requests tests only: keep the PR a draft and do not enable auto-merge or merge
   without separate approval. See `docs/ci.md` for repository setup and commands.
 - Use the AI review process below when the developer requests or approves a review,
@@ -664,7 +663,7 @@ Catch's, so stacks of both run side by side on one machine.
 - A PR does not have to be up to date with `main` to merge: its checks ran on GitHub's
   merge of the branch with `main` as it stood then, and a passing result stays valid when
   other PRs land. Do not update the branch just because `main` advanced, since every
-  update reruns the full suite.
+  update reruns the selected tests.
 - When validation passes, look at what reached `main` since the branch last included it
   (`git fetch origin main`, then `git diff --stat HEAD...origin/main`) before merging. If
   none of it touches the files or the behavior your PR changes, squash-merge as it is (`gh pr merge <number> --squash`;

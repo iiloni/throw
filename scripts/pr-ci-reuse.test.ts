@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { reusablePrRun } from './pr-ci-reuse.ts';
+import { reusableMainRun, reusablePrRun } from './pr-ci-reuse.ts';
 import { e2eJobs, requiredJobs } from './wait-for-ci.ts';
 
 const mergeSha = 'a'.repeat(40);
@@ -130,6 +130,23 @@ test('a newer failed or canceled run with a skipped marker blocks reuse', async 
   }
 });
 
+test('a scoped run cannot supply a full pass or hide a failed selected job', async () => {
+  const runs = { workflow_runs: [run(30), run(25)] };
+  const scoped = [
+    { ...result('check'), steps: [result(marker, 'skipped')] },
+    ...e2eJobs.map((name) => ({ ...result(name, 'skipped'), steps: [] })),
+    { ...result('changed E2E specs', 'failure'), steps: [] },
+  ];
+  assert.equal(
+    await reusablePrRun(request, runs, async (id) => ({ jobs: id === 30 ? scoped : fullJobs() })),
+    null,
+  );
+  const web = fullJobs().map((job) =>
+    job.name === 'check' ? { ...job, steps: [result(marker, 'skipped')] } : job,
+  );
+  assert.equal(await reusablePrRun(request, runs, async () => ({ jobs: web })), null);
+});
+
 test('a later canceled or failing test run supersedes an earlier pass for the same snapshot', async () => {
   for (const conclusion of ['cancelled', 'failure']) {
     const response = { workflow_runs: [run(25), run(30, { conclusion })] };
@@ -139,4 +156,81 @@ test('a later canceled or failing test run supersedes an earlier pass for the sa
     });
     assert.equal(reused, null);
   }
+});
+
+const parent = 'b'.repeat(40);
+const tree = 'c'.repeat(40);
+const head = 'd'.repeat(40);
+const pr = {
+  number: 17,
+  merged_at: '2026-12-14T12:00:00Z',
+  merge_commit_sha: mergeSha,
+  head: { sha: head },
+  base: { ref: 'main' },
+};
+const approved = run(23, { head_sha: head, conclusion: 'success' });
+const evidence = result(`Validated PR 17 on ${parent} with tree ${tree}`);
+const gate = { ...result('validation'), steps: [evidence] };
+
+async function mainRun(pulls: unknown = [pr], runs: unknown = [approved], jobs: unknown = [gate]) {
+  return reusableMainRun(mergeSha, parent, tree, async (endpoint) => {
+    switch (endpoint) {
+      case `commits/${mergeSha}/pulls`:
+        return pulls;
+      case `actions/workflows/ci.yml/runs?event=pull_request&head_sha=${head}&per_page=1`:
+        return { workflow_runs: runs };
+      case 'actions/runs/23/jobs?filter=latest&per_page=100':
+        return { jobs };
+      default:
+        assert.fail(endpoint);
+    }
+  });
+}
+
+test('main reuses a successful approval for this squash, tested base and tree', async () => {
+  assert.equal(await mainRun(), 23);
+  for (const other of [tree, parent, head]) {
+    assert.equal(await mainRun([{ ...pr, merge_commit_sha: other }]), null);
+  }
+  for (const pulls of [
+    [],
+    [pr, pr],
+    [{ ...pr, merged_at: null }],
+    [{ ...pr, base: { ref: 'other' } }],
+  ]) {
+    await assert.rejects(mainRun(pulls));
+  }
+});
+
+test('a missing, incomplete or failed latest PR run never falls back to an older pass', async () => {
+  assert.equal(await mainRun([pr], []), null);
+  for (const changes of [
+    { event: 'push' },
+    { path: '.github/workflows/other.yml' },
+    { head_sha: tree },
+    { status: 'in_progress' },
+    { conclusion: 'cancelled' },
+    { conclusion: 'failure' },
+    { conclusion: 'skipped' },
+  ]) {
+    assert.equal(await mainRun([pr], [{ ...approved, ...changes }, approved]), null);
+  }
+});
+
+test('main requires the successful validation step for the exact tree, PR and parent', async () => {
+  for (const jobs of [
+    [],
+    fullJobs(),
+    [{ ...gate, conclusion: 'failure' }],
+    [{ ...gate, steps: [] }],
+    ...['failure', 'cancelled', 'skipped'].map((conclusion) => [
+      { ...gate, steps: [{ ...evidence, conclusion }] },
+    ]),
+    ...[
+      evidence.name.replace(tree, head),
+      evidence.name.replace(parent, head),
+      evidence.name.replace('17', '18'),
+    ].map((name) => [{ ...gate, steps: [result(name)] }]),
+  ])
+    assert.equal(await mainRun([pr], [approved], jobs), null);
 });

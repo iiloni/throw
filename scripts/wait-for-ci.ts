@@ -106,9 +106,8 @@ export async function waitForCi(
     if (passed) return passed;
     const runs = matchingRuns(sha, input);
     const finished = runs.length > 0 && runs.every((run) => run.status === 'completed');
-    // A green run without all required jobs is a documentation-only push, which skips E2E
-    // (scripts/change-scope.ts). It is no failure and no proof either, so the commit is
-    // tested on its tag like one that never had a run.
+    // Documentation-only pushes and verified PR trees can be green with skipped jobs.
+    // Neither supplies full CI on the exact commit. Test it on the tag.
     const untested = finished && runs.every((run) => run.conclusion === 'success');
     if (finished && !(untested && options.start)) {
       throw new Error(`CI did not pass for ${sha}. Fix or rerun CI: ${runs[0].html_url}`);

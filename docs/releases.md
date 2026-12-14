@@ -100,7 +100,8 @@ the corresponding stable tag at that commit, and dispatches Release. Both share 
 branch refs before checkout, validates version/signing inputs, and waits for successful
 **check, android build, e2e (desktop), e2e (android)** jobs for that exact commit. It requests
 manual CI on the tag if no full pass exists, with a 30-minute wait. Failed CI requires an
-explicit rerun. PR merge-commit CI is not substituted for tagged-commit CI.
+explicit rerun. A green push that reused an approved PR tree or skipped jobs for
+documentation still needs full CI on the tag. PR validation cannot satisfy this gate.
 
 The signed APK and multi-platform image build in parallel. Only after both succeed does
 publication upload APK/checksum to a draft, advance eligible channel aliases, then publish
