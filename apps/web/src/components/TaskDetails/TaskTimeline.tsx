@@ -283,8 +283,9 @@ function untilNextFrame() {
  *
  * Content taken out and put back within one task (comment bodies taking their editors as the
  * pane finishes opening) clamps the scroll to the shorter thread, which is as tall again by the
- * time the scroll is told and no observer sees resized. That scroll is no reader's: the end is
- * taken back.
+ * time the scroll is told and no observer sees resized. The end is taken back as the change
+ * lands, before a frame can paint the thread at its top; the scroll it raises is no reader's
+ * either, in case the clamp comes later.
  */
 function holdAtEnd(scroller: HTMLElement, from: 'end' | 'here') {
   let held = from === 'end';
@@ -307,7 +308,12 @@ function holdAtEnd(scroller: HTMLElement, from: 'end' | 'here') {
   const content = scroller.firstElementChild;
   const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(toEnd);
   const changes =
-    typeof MutationObserver === 'undefined' ? null : new MutationObserver(reshaped.raise);
+    typeof MutationObserver === 'undefined'
+      ? null
+      : new MutationObserver(() => {
+          reshaped.raise();
+          if (!touched.get()) toEnd();
+        });
   toEnd();
   observer?.observe(scroller);
   if (content) {

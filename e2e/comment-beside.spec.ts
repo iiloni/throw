@@ -330,13 +330,14 @@ test.describe('writing a comment beside the thread', () => {
     await pane(page).getByRole('button', { name: 'Back to the board', exact: true }).click();
     await expect(pane(page)).toHaveCount(0);
 
-    // Every painted frame of the opening, once the thread has come to its end.
+    // The thread through the opening, at each frame and between it and the next: a scroll
+    // clamped by a task's layout is painted unless it is taken back before the frame.
     const frames = page.evaluate(
       () =>
         new Promise<{ top: number; max: number }[]>((resolve) => {
           const samples: { top: number; max: number }[] = [];
           const started = performance.now();
-          const step = () => {
+          const sample = () => {
             const scroller = document.querySelector<HTMLElement>(
               '[data-task-timeline="pane"] [data-slot="scroll-area-viewport"]',
             );
@@ -345,6 +346,10 @@ test.describe('writing a comment beside the thread', () => {
                 top: scroller.scrollTop,
                 max: scroller.scrollHeight - scroller.clientHeight,
               });
+          };
+          const step = () => {
+            sample();
+            setTimeout(sample, 0);
             if (performance.now() - started > 3000) return resolve(samples);
             requestAnimationFrame(step);
           };
