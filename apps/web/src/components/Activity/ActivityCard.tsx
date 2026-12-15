@@ -16,7 +16,7 @@ import { cn } from '@/lib/utils';
 /**
  * Activity's cards (THR-289): one per task, headed by its key and title, with each change on a
  * line of its own in the History tab's words and each comment quoted, as the quiet mode queue
- * tells what waits. Changes are told under who made them and when, once for a run of them.
+ * tells what waits. Who made them and when is signed under them, once for a run of them.
  */
 
 /** Changes a card tells before the rest are only counted. */
@@ -170,12 +170,17 @@ export function CardItems({
     <span id={id} className="flex min-w-0 flex-col gap-2">
       {runsOf(shown, timeOf).map((run) => (
         <span key={run.items[0]!.id} className="flex min-w-0 flex-col">
-          <Byline actor={run.actor} workspaceId={run.workspaceId} when={run.when} />{' '}
           {run.items.map((item) => (
             <Fragment key={item.id}>
               <CardItem item={item} context={context} />{' '}
             </Fragment>
           ))}
+          <Byline
+            actor={run.actor}
+            workspaceId={run.workspaceId}
+            when={run.when}
+            className="pt-1 pl-[2.125rem]"
+          />
         </span>
       ))}
       {more > 0 && (
@@ -187,19 +192,26 @@ export function CardItems({
   );
 }
 
-/** Who made a run of changes, and when. */
+/** Who made a run of changes, and when: signed under them, in line with their text. */
 export function Byline({
   actor,
   workspaceId,
   when,
+  className,
 }: {
   actor: Pick<ActivityActor, 'type' | 'agentId' | 'name'>;
   workspaceId: string;
   when: string;
+  className?: string;
 }) {
   const agent = useAgent(workspaceId, actor.type === 'agent' ? actor.agentId : null);
   return (
-    <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-xs leading-5">
+    <span
+      className={cn(
+        'flex min-w-0 items-center gap-1.5 text-muted-foreground text-xs leading-5',
+        className,
+      )}
+    >
       {actor.type === 'agent' && (
         <AgentAvatar agent={agent} className="size-4 shrink-0 [&_svg]:size-2.5" />
       )}

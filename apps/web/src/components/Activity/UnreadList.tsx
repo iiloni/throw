@@ -251,17 +251,18 @@ function UnreadCard({
           />
         ) : (
           <span id={`${described}-what`} className="flex min-w-0 flex-col">
+            <span
+              data-activity-summary=""
+              className="text-[0.8125rem] text-foreground/80 leading-6"
+            >
+              {notificationSummary(row)}
+            </span>{' '}
             <Byline
               actor={actorOf(row.latestActor)}
               workspaceId={row.workspaceId}
               when={shortTime(row.lastEventAt, now)}
-            />{' '}
-            <span
-              data-activity-summary=""
-              className="pt-1 text-[0.8125rem] text-foreground/80 leading-6"
-            >
-              {notificationSummary(row)}
-            </span>
+              className="pt-1"
+            />
           </span>
         )}
       </button>

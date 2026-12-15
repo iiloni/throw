@@ -194,7 +194,7 @@ describe('UnreadList', () => {
     expect(
       screen.getByRole('button', { name: 'INB-1 Answer the agent' }),
     ).toHaveAccessibleDescription(
-      /^2 hr\. ago Orchestrator \S+ AM Mentioned you · Moved to In Review · 3 updates$/,
+      /^2 hr\. ago Mentioned you · Moved to In Review · 3 updates Orchestrator \S+ AM$/,
     );
   });
 
