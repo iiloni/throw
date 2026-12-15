@@ -109,6 +109,21 @@ export function HistoryNode({
   );
 }
 
+/**
+ * The mark of what is not a write of the task's own fields: a comment, or a project's setup. As
+ * a History node, so the two sit in one rail.
+ */
+export function PlainHistoryNode({ icon: Icon }: { icon: LucideIcon }) {
+  return (
+    <span
+      aria-hidden
+      className="flex size-6 shrink-0 items-center justify-center rounded-full bg-foreground/[0.07] text-muted-foreground [&_svg]:size-3.5"
+    >
+      <Icon />
+    </span>
+  );
+}
+
 /** A value as a chip that wraps with the text around it, fainter for one that did not stay. */
 function Value({
   children,

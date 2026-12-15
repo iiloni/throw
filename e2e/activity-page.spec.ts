@@ -101,6 +101,10 @@ async function deviceHolds(page: Page, count: number) {
     .toBe(count);
 }
 
+/** A comment as the task shows it, not as an Activity card quotes it (THR-289). */
+const inTask = (page: Page, text: string) =>
+  page.getByText(text).and(page.locator(':not([data-activity-quote])'));
+
 const row = (page: Page, label: string) =>
   page.locator('[data-activity-row]').filter({ has: page.getByRole('button', { name: label }) });
 
@@ -123,19 +127,22 @@ test('folds unread activity per task and opens it in place, reading it', async (
     timeout: APP_LOAD_TIMEOUT,
   });
   await deviceHolds(page, 2);
-  // One row per task, the latest first, its comments folded into one line.
+  // One card per task, the latest first, each of its comments quoted.
   const first = row(page, 'INB-1 Answer the agent');
   await expect(page.locator('[data-activity-row] > button')).toHaveText([
     /INB-2.*Second thread/,
     /INB-1.*Answer the agent/,
   ]);
-  await expect(first.locator('[data-activity-summary]')).toHaveText('Commented · 2 updates');
+  await expect(first.locator('[data-activity-quote]')).toHaveText([
+    'Halfway there.',
+    'Picked this up.',
+  ]);
   await expect(first).toContainText('Throw Orchestrator');
   if (!isMobile)
     await expect(page.locator('[data-rail-activity] [data-unread-count]')).toHaveText('2');
 
   await first.getByRole('button', { name: 'INB-1 Answer the agent' }).click();
-  await expect(page.getByText('Halfway there.')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  await expect(inTask(page, 'Halfway there.')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
   await expect(page).toHaveURL(new RegExp(`task=${f.taskIds['INB-1']}`));
   // Opening the task read it, here and on the server; the other stays unread.
   await expect.poll(f.unread, { timeout: APP_LOAD_TIMEOUT }).toEqual([f.taskIds['INB-2']]);
@@ -215,7 +222,7 @@ test('closing a task keeps the filters changed beside it', async ({ page, isMobi
   await page.goto(`/w/${f.workspaceId}/activity`);
   await deviceHolds(page, 1);
   await page.getByRole('button', { name: 'OPS-1 Deploy the release' }).click();
-  await expect(page.getByText('Rolled out.')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  await expect(inTask(page, 'Rolled out.')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
   await page.getByRole('tab', { name: 'All' }).click();
   await expect(page).toHaveURL(/tab=all.*task=|task=.*tab=all/);
   await page.getByRole('button', { name: 'Back to Activity' }).click();
@@ -236,7 +243,7 @@ test('shows a task on its board from Activity', async ({ page, isMobile }) => {
   await expect(page).toHaveURL(new RegExp(`/p/${f.projects.OPS}.*task=${f.taskIds['OPS-1']}`), {
     timeout: APP_LOAD_TIMEOUT,
   });
-  await expect(page.getByText('Rolled out.')).toBeVisible();
+  await expect(inTask(page, 'Rolled out.')).toBeVisible();
 });
 
 test('catches up from the list, and mutes a project from a row', async ({ page }) => {
@@ -284,7 +291,12 @@ test('All shows the workspace’s log, filtered by kind and actor', async ({ pag
   });
   await expect(page.locator('[data-activity-day]').first()).toHaveAttribute('aria-label', 'Today');
   // The tasks created by the reader are their own activity, which All keeps.
-  await expect(items.filter({ hasText: 'Deploy the release' })).toBeVisible();
+  await expect(
+    page
+      .locator('[data-activity-card]')
+      .filter({ hasText: 'Deploy the release' })
+      .locator('[data-activity-item][data-actor="you"]'),
+  ).toBeVisible();
 
   const choose = async (filter: 'Kind' | 'Actor', option: string) => {
     if (isMobile) {
@@ -364,9 +376,9 @@ test.describe('the Activity sidebar', () => {
     // The board stays; the sidebar takes its room from it.
     await expect(page).toHaveURL(new RegExp(`/p/${f.projects.INB}`));
     await expect(side.locator('[data-activity-row][data-compact] > button')).toHaveText([
-      /Deploy the release.*OPS-1/,
-      /Second thread.*INB-2/,
-      /Answer the agent.*INB-1/,
+      /OPS-1.*Deploy the release.*Rolled out\./,
+      /INB-2.*Second thread.*And this one\./,
+      /INB-1.*Answer the agent.*Picked this up\./,
     ]);
     // Its actions wait for the pointer.
     const first = side.locator(`[data-activity-row="${f.taskIds['INB-1']}"]`);
@@ -376,7 +388,7 @@ test.describe('the Activity sidebar', () => {
 
     // A task of the board in view opens in its pane, beside the sidebar, and reads it.
     await side.getByRole('button', { name: 'INB-1 Answer the agent' }).click();
-    await expect(page.getByText('Picked this up.')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+    await expect(inTask(page, 'Picked this up.')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
     await expect(page).toHaveURL(new RegExp(`/p/${f.projects.INB}.*task=${f.taskIds['INB-1']}`));
     await expect
       .poll(f.unread, { timeout: APP_LOAD_TIMEOUT })
@@ -399,7 +411,7 @@ test.describe('the Activity sidebar', () => {
     await expect(page).toHaveURL(new RegExp(`/p/${f.projects.OPS}.*task=${f.taskIds['OPS-1']}`), {
       timeout: APP_LOAD_TIMEOUT,
     });
-    await expect(page.getByText('Rolled out.')).toBeVisible();
+    await expect(inTask(page, 'Rolled out.')).toBeVisible();
     await expect(side).toBeVisible();
     await expect.poll(f.unread, { timeout: APP_LOAD_TIMEOUT }).toEqual([f.taskIds['INB-2']]);
 
@@ -410,7 +422,7 @@ test.describe('the Activity sidebar', () => {
     await expect(toggle(page)).toBeFocused();
     await expect(side).toHaveCount(0);
     // The task stayed open: the Escape was the sidebar's.
-    await expect(page.getByText('Rolled out.')).toBeVisible();
+    await expect(inTask(page, 'Rolled out.')).toBeVisible();
   });
 
   test('takes turns with the board’s search, and opens the full page', async ({ page }) => {

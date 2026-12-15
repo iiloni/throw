@@ -41,9 +41,12 @@ const {
   entryKind,
   filterActivity,
   formatActivity,
+  groupByTask,
   indexActivity,
   localDayKey,
+  unreadActivity,
   useActivityFeed,
+  useUnreadActivity,
 } = await import('./activityFeed');
 const { entryLines } = await import('@/components/TaskDetails/history');
 
@@ -612,5 +615,125 @@ describe('useActivityFeed', () => {
     const { result } = renderHook(() => useActivityFeed(WS));
     expect(result.current.isLoading).toBe(true);
     synced.localReady = true;
+  });
+});
+
+describe('groupByTask', () => {
+  it('gathers a task’s rows into one group, where its newest row stands', () => {
+    const { items } = buildActivityFeed(
+      sources(
+        [
+          entry(1, 1, '2026-12-13T09:00:00.000Z'),
+          entry(2, 2, '2026-12-13T08:00:00.000Z'),
+          entry(3, 1, '2026-12-13T07:00:00.000Z'),
+        ],
+        [comment(1, 2, '2026-12-13T10:00:00.000Z')],
+      ),
+      WS,
+    );
+    const groups = groupByTask(items);
+    expect(groups.map((group) => group.task.id)).toEqual([id(202), id(201)]);
+    expect(groups.map((group) => group.items.map((item) => item.id))).toEqual([
+      [id(501), id(402)],
+      [id(401), id(403)],
+    ]);
+  });
+});
+
+describe('unreadActivity', () => {
+  const agent = { userId: 'me', viaTokenName: 'Agent', viaAgentId: AGENT };
+  const refs = indexActivity(
+    sources(
+      [
+        entry(1, 1, '2026-12-13T01:00:00.000Z', { ...agent, changes: [statusChange] }),
+        entry(2, 1, '2026-12-13T02:00:00.000Z', { ...agent }),
+        // The reader's own hand never notifies.
+        entry(3, 1, '2026-12-13T03:00:00.000Z'),
+        entry(4, 1, '2026-12-13T04:00:00.000Z', { ...agent, changes: [statusChange] }),
+      ],
+      [
+        comment(1, 1, '2026-12-13T05:00:00.000Z', { userId: 'friend' }),
+        comment(2, 1, '2026-12-13T06:00:00.000Z', { userId: 'friend' }),
+      ],
+    ),
+    WS,
+  );
+  const ids = (map: Map<string, { id: string }[]>) => map.get(id(201))?.map((ref) => ref.id);
+
+  it('tells what others did since the task was last read, newest first', () => {
+    const unread = unreadActivity(
+      [{ taskId: id(201), readAt: '2026-12-13T01:30:00.000Z', eventCount: 3 }],
+      refs,
+    );
+    expect(ids(unread)).toEqual([id(502), id(501), id(404), id(402)]);
+  });
+
+  it('never read, reaches back to the event its count began with', () => {
+    expect(ids(unreadActivity([{ taskId: id(201), readAt: null, eventCount: 3 }], refs))).toEqual([
+      id(502),
+      id(501),
+      id(404),
+    ]);
+    // Fewer notifying events on the device than counted: all of them.
+    expect(ids(unreadActivity([{ taskId: id(201), readAt: null, eventCount: 9 }], refs))).toEqual([
+      id(502),
+      id(501),
+      id(404),
+      id(402),
+      id(401),
+    ]);
+  });
+
+  it('is empty once read through, and for a task with nothing on the device', () => {
+    const unread = unreadActivity(
+      [
+        { taskId: id(201), readAt: '2026-12-13T06:00:00.000Z', eventCount: 1 },
+        { taskId: id(202), readAt: null, eventCount: 1 },
+      ],
+      refs,
+    );
+    expect(ids(unread)).toEqual([]);
+    expect(unread.get(id(202))).toEqual([]);
+  });
+
+  it('words a few of each task’s rows and counts the rest', () => {
+    Object.assign(synced, {
+      entries: Array.from({ length: 8 }, (_, n) =>
+        entry(n, 1, `2026-12-13T0${n}:00:00.000Z`, { ...agent }),
+      ),
+      comments: [],
+      tasks,
+      projects,
+      mentionables,
+    });
+    const row = {
+      userId: 'me',
+      taskId: id(201),
+      workspaceId: WS,
+      projectId: id(101),
+      lastEventAt: '2026-12-13T07:00:00.000Z',
+      readAt: '2026-12-12T00:00:00.000Z',
+      eventCount: 8,
+      kinds: ['status' as const],
+      hasMention: false,
+      latestKind: 'status' as const,
+      latestActor: { kind: 'github' as const },
+      latestSummary: { taskKey: 'P1-1', title: 'Task 1' },
+    };
+    const { result } = renderHook(() => useUnreadActivity([row], WS));
+    const told = result.current.get(id(201))!;
+    expect(told.total).toBe(8);
+    expect(told.items.map((item) => item.id)).toEqual([
+      id(407),
+      id(406),
+      id(405),
+      id(404),
+      id(403),
+      id(402),
+    ]);
+    expect(told.items[0]).toMatchObject({
+      type: 'entry',
+      actor: { type: 'agent', agentId: AGENT },
+    });
   });
 });

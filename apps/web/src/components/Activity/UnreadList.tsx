@@ -1,28 +1,28 @@
 import type { Project, Task, TaskNotification } from '@throw/shared';
-import {
-  AtSign,
-  BellOff,
-  Check,
-  CheckCheck,
-  MoreHorizontal,
-  Reply,
-  SquareKanban,
-} from 'lucide-react';
+import { BellOff, Check, CheckCheck, MoreHorizontal, SquareKanban } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { DropdownMenu } from 'radix-ui';
 import { useId, useMemo, useState } from 'react';
 import { toast } from 'sonner';
-import { AgentAvatar } from '@/components/AgentAvatar/AgentAvatar';
 import { EmptyState } from '@/components/EmptyState/EmptyState';
 import { IconButton } from '@/components/IconButton/IconButton';
-import { ProjectIcon } from '@/components/ProjectIcon/ProjectIcon';
-import { relativeTime } from '@/components/TaskDetails/history';
+import { type HistoryContext, relativeTime, shortTime } from '@/components/TaskDetails/history';
+import { type UnreadItems, useUnreadActivity } from '@/lib/activityFeed';
+import { useLocalRowsReady, useStatuses } from '@/lib/collections';
 import { useDesktop } from '@/lib/media';
-import { useAgent } from '@/lib/mentionables';
 import { curves } from '@/lib/motion';
 import { setProjectMuted } from '@/lib/notificationSettings';
 import { isUnread, markNotificationRead, unreadIn } from '@/lib/notificationsState';
 import { cn } from '@/lib/utils';
+import {
+  Byline,
+  CARD_ITEMS,
+  CardHead,
+  CardItems,
+  COMPACT_CARD_ITEMS,
+  cardButtonClass,
+  cardClass,
+} from './ActivityCard';
 import { actorName, addressed, notificationSummary } from './summary';
 import { useNow } from './useNow';
 
@@ -58,7 +58,7 @@ export function UnreadList({
   online: boolean;
   onOpen: (row: TaskNotification, from: HTMLElement) => void;
   onShowOnBoard: (row: TaskNotification) => void;
-  /** The sidebar's calmer rows: two lines, with their actions shown on hover or focus. */
+  /** The sidebar's narrower cards, with their actions shown on hover or focus. */
   compact?: boolean;
 }) {
   const [kept, setKept] = useState<string | null>(null);
@@ -83,9 +83,17 @@ export function UnreadList({
   );
   const now = useNow();
   const reduced = useReducedMotion();
-  const Row = compact ? CompactUnreadRow : UnreadRow;
-  if (shown.length === 0)
-    return loading ? (
+  const activity = useUnreadActivity(shown, workspaceId);
+  const { statuses } = useStatuses();
+  const context = useMemo<HistoryContext>(() => {
+    const byId = new Map(statuses.map((status) => [status.id, status]));
+    return { priorityNames: [], parentName: () => undefined, status: (id) => byId.get(id) };
+  }, [statuses]);
+  // Cards tell their changes from the log and comments, which load after the notifications
+  // (`syncedLater`): drawn before them, every card would grow under the reader at once.
+  const changesReady = useLocalRowsReady('tasks', 'task_activity', 'comments');
+  if (shown.length === 0 || !changesReady)
+    return loading || shown.length > 0 ? (
       <p role="status" className="px-6 py-10 text-center text-muted-foreground text-sm">
         Loading activity…
       </p>
@@ -97,14 +105,14 @@ export function UnreadList({
       </EmptyState>
     );
   return (
-    <ul
-      aria-label="Unread activity"
-      className={cn('flex flex-col', compact ? 'gap-0.5' : 'gap-1.5')}
-    >
+    <ul aria-label="Unread activity" className="flex flex-col">
       <AnimatePresence initial={false}>
-        {shown.map((row) => (
+        {shown.map((row, index) => (
           <motion.li
             key={row.taskId}
+            // Each card above the ones after it: when one grows (its changes arrived), those
+            // below slide out from under it rather than over its new end.
+            style={{ zIndex: shown.length - index }}
             layout={reduced ? false : 'position'}
             exit={
               reduced
@@ -112,12 +120,19 @@ export function UnreadList({
                 : { opacity: 0, height: 0, transition: curves.fold }
             }
             transition={curves.fold}
-            className="overflow-clip"
+            // Spaced by its own padding, which folds away with it; the clip spares its shadow.
+            className={cn(
+              'relative overflow-clip [overflow-clip-margin:4px]',
+              compact ? 'pb-2' : 'pb-2.5',
+            )}
           >
-            <Row
+            <UnreadCard
               row={row}
               project={projectsById.get(row.projectId)}
               task={tasks.get(row.taskId)}
+              activity={activity.get(row.taskId)}
+              context={context}
+              compact={compact}
               muted={mutedProjectIds.includes(row.projectId)}
               open={row.taskId === openTaskId}
               online={online}
@@ -135,146 +150,43 @@ export function UnreadList({
   );
 }
 
-function UnreadRow({
-  row,
-  project,
-  task,
-  muted,
-  open,
-  online,
-  now,
-  onOpen,
-  onShowOnBoard,
-}: RowProps) {
-  const unread = isUnread(row);
-  const to = addressed(row);
-  const described = useId();
-  const title = task?.title || row.latestSummary.title || 'Untitled task';
-  const key = row.latestSummary.taskKey;
-  const actor = row.latestActor;
-  const agent = useAgent(row.workspaceId, actor.kind === 'agent' ? actor.agentId : null);
-  return (
-    <div
-      data-activity-row={row.taskId}
-      data-unread={unread ? '' : undefined}
-      data-addressed={to ?? undefined}
-      data-color={project?.color}
-      className={cn(
-        'group relative flex items-stretch rounded-2xl transition-colors',
-        open ? 'bg-accent' : 'hover:bg-accent/50',
-      )}
-    >
-      <button
-        type="button"
-        aria-current={open ? 'true' : undefined}
-        aria-label={`${key} ${title}`}
-        aria-describedby={`${described}-what ${described}-who ${described}-when`}
-        onClick={(event) => onOpen(event.currentTarget)}
-        className="flex min-w-0 flex-1 items-start gap-3 rounded-2xl py-3 pr-2 pl-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        <span className="relative mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-tint text-tint-accent has-[>[data-project-icon=custom]]:bg-transparent">
-          <ProjectIcon
-            name={project?.icon ?? null}
-            className="size-[1.125rem]"
-            customClassName="size-9"
-          />
-          {unread && (
-            <span
-              aria-hidden
-              data-unread-dot=""
-              className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-brand ring-2 ring-background"
-            />
-          )}
-        </span>
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="flex min-w-0 items-baseline gap-2">
-            <span className="shrink-0 font-medium text-muted-foreground text-xs tabular-nums">
-              {key}
-            </span>
-            <span className={cn('min-w-0 flex-1 truncate text-sm', unread && 'font-semibold')}>
-              {title}
-            </span>
-            <time
-              id={`${described}-when`}
-              dateTime={row.lastEventAt}
-              className="shrink-0 text-muted-foreground text-xs tabular-nums"
-            >
-              {relativeTime(row.lastEventAt, now)}
-            </time>
-          </span>
-          <span id={`${described}-what`} className="flex min-w-0 items-center gap-1.5 text-sm">
-            {to && (
-              <span
-                data-color="mint"
-                className="flex shrink-0 items-center gap-1 rounded-md bg-tint px-1.5 py-px font-medium text-tint-accent text-xs"
-              >
-                {to === 'mention' ? (
-                  <AtSign aria-hidden className="size-3" />
-                ) : (
-                  <Reply aria-hidden className="size-3" />
-                )}
-                {to === 'mention' ? 'Mention' : 'Reply'}
-              </span>
-            )}
-            <span data-activity-summary="" className="min-w-0 truncate text-foreground/80">
-              {notificationSummary(row)}
-            </span>
-          </span>
-          <span
-            id={`${described}-who`}
-            className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-xs"
-          >
-            {actor.kind === 'agent' && (
-              <AgentAvatar agent={agent} className="size-4 [&_svg]:size-2.5" />
-            )}
-            <span className="truncate">{actorName(actor)}</span>
-            {project && (
-              <>
-                <span aria-hidden>·</span>
-                <span className="truncate">{project.name}</span>
-              </>
-            )}
-          </span>
-        </span>
-      </button>
-      <div className="flex shrink-0 items-start gap-0.5 py-2 pr-2">
-        <RowActions
-          row={row}
-          project={project}
-          muted={muted}
-          online={online}
-          onShowOnBoard={onShowOnBoard}
-        />
-      </div>
-    </div>
-  );
-}
-
 type RowProps = {
   row: TaskNotification;
   project: Project | undefined;
   task: Task | undefined;
+  activity: UnreadItems | undefined;
+  context: HistoryContext;
   muted: boolean;
   open: boolean;
   online: boolean;
   now: Date;
+  compact: boolean;
   onOpen: (from: HTMLElement) => void;
   onShowOnBoard: () => void;
 };
 
+const NOTHING_SHOWN: UnreadItems = { items: [], total: 0 };
+
 /**
- * The sidebar's row (THR-280): the title and when on the first line, and on the second what
- * happened, who did it and the task's key. Marking read and the row's menu wait over its end
- * until a pointer rests on it or focus reaches it, so a long list reads as a list.
+ * A task's unread activity as a card (THR-289): its head, and what others did since it was last
+ * read, a line per change and each comment quoted. A card read while it stays (the open one)
+ * keeps what it told. Before the device holds the changes, the folded summary stands for them.
+ *
+ * Marking read and the menu sit at the head's end. In the sidebar they wait over the time until
+ * a pointer rests on the card or focus reaches it, so a long list reads as a list; a touch
+ * screen has no resting pointer and shows them.
  */
-function CompactUnreadRow({
+function UnreadCard({
   row,
   project,
   task,
+  activity,
+  context,
   muted,
   open,
   online,
   now,
+  compact,
   onOpen,
   onShowOnBoard,
 }: RowProps) {
@@ -283,97 +195,86 @@ function CompactUnreadRow({
   const described = useId();
   const title = task?.title || row.latestSummary.title || 'Untitled task';
   const key = row.latestSummary.taskKey;
-  const actor = row.latestActor;
-  const agent = useAgent(row.workspaceId, actor.kind === 'agent' ? actor.agentId : null);
+  const [held, setHeld] = useState(activity ?? NOTHING_SHOWN);
+  const current = activity ?? NOTHING_SHOWN;
+  if (current !== held && (unread || current.total > 0)) setHeld(current);
+  const told = unread || current.total > 0 ? current : held;
+  const time = (
+    <time
+      dateTime={row.lastEventAt}
+      className={cn('text-muted-foreground tabular-nums', compact ? 'text-[0.6875rem]' : 'text-xs')}
+    >
+      {relativeTime(row.lastEventAt, now)}
+    </time>
+  );
   return (
     <div
       data-activity-row={row.taskId}
       data-unread={unread ? '' : undefined}
       data-addressed={to ?? undefined}
-      data-color={project?.color}
-      data-compact=""
-      className={cn(
-        // Solid, so the actions can fade in over its end on the same colour.
-        'group/row relative flex items-stretch rounded-xl bg-[var(--row-fill)] transition-colors',
-        open
-          ? '[--row-fill:var(--accent)]'
-          : '[--row-fill:var(--background)] hover:[--row-fill:color-mix(in_srgb,var(--accent)_50%,var(--background))]',
-      )}
+      data-compact={compact ? '' : undefined}
+      className={cardClass(open)}
     >
       <button
         type="button"
         aria-current={open ? 'true' : undefined}
         aria-label={`${key} ${title}`}
-        aria-describedby={`${described}-what ${described}-who ${described}-when`}
+        aria-describedby={`${described}-when ${described}-what`}
         onClick={(event) => onOpen(event.currentTarget)}
-        className="flex min-w-0 flex-1 items-start gap-2.5 rounded-xl py-2 pr-2.5 pl-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className={cardButtonClass(compact)}
       >
-        <span className="relative mt-px flex size-7 shrink-0 items-center justify-center rounded-lg bg-tint text-tint-accent has-[>[data-project-icon=custom]]:bg-transparent">
-          <ProjectIcon name={project?.icon ?? null} className="size-4" customClassName="size-7" />
-          {unread && (
+        <CardHead
+          project={project}
+          taskKey={key}
+          title={title}
+          unread={unread}
+          addressed={to}
+          compact={compact}
+          trailing={<span id={`${described}-when`}>{time}</span>}
+          // Room for the actions: always on the page, and on a touch screen in the sidebar.
+          className={
+            compact
+              ? cn(unread ? 'pointer-coarse:pr-14' : 'pointer-coarse:pr-7')
+              : unread
+                ? 'pr-[4.25rem]'
+                : 'pr-8'
+          }
+        />
+        {told.items.length > 0 ? (
+          <CardItems
+            id={`${described}-what`}
+            items={told.items}
+            total={told.total}
+            limit={compact ? COMPACT_CARD_ITEMS : CARD_ITEMS}
+            context={context}
+            timeOf={(at) => shortTime(at, now)}
+          />
+        ) : (
+          <span id={`${described}-what`} className="flex min-w-0 flex-col">
+            <Byline
+              actor={actorOf(row.latestActor)}
+              workspaceId={row.workspaceId}
+              when={shortTime(row.lastEventAt, now)}
+            />{' '}
             <span
-              aria-hidden
-              data-unread-dot=""
-              className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-brand ring-2 ring-background"
-            />
-          )}
-        </span>
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="flex min-w-0 items-baseline gap-2">
-            <span
-              className={cn(
-                'min-w-0 flex-1 truncate text-[0.8125rem] leading-5',
-                unread ? 'font-semibold' : 'text-foreground/80',
-              )}
+              data-activity-summary=""
+              className="pt-1 text-[0.8125rem] text-foreground/80 leading-6"
             >
-              {title}
-            </span>
-            <time
-              id={`${described}-when`}
-              dateTime={row.lastEventAt}
-              className="shrink-0 text-[0.6875rem] text-muted-foreground tabular-nums"
-            >
-              {relativeTime(row.lastEventAt, now)}
-            </time>
-          </span>
-          <span className="flex min-w-0 items-center gap-1 text-muted-foreground text-xs leading-5">
-            <span id={`${described}-what`} className="flex min-w-0 items-center gap-1">
-              {to && (
-                <span data-color="mint" className="flex shrink-0 text-tint-accent">
-                  {to === 'mention' ? (
-                    <AtSign aria-hidden className="size-3" />
-                  ) : (
-                    <Reply aria-hidden className="size-3" />
-                  )}
-                  <span className="sr-only">{to === 'mention' ? 'Mention:' : 'Reply:'}</span>
-                </span>
-              )}
-              <span data-activity-summary="" className="min-w-0 truncate">
-                {notificationSummary(row)}
-              </span>
-            </span>
-            <span aria-hidden className="shrink-0">
-              ·
-            </span>
-            {actor.kind === 'agent' && (
-              <AgentAvatar agent={agent} className="size-3.5 shrink-0 [&_svg]:size-2" />
-            )}
-            <span id={`${described}-who`} className="min-w-0 shrink-[2] truncate">
-              {actorName(actor)}
-            </span>
-            <span aria-hidden className="ml-auto shrink-0 pl-1 font-medium tabular-nums">
-              {key}
+              {notificationSummary(row)}
             </span>
           </span>
-        </span>
+        )}
       </button>
-      {/*
-        Over the time and key at the row's end, fading in from the row's own fill: on a resting
-        pointer, keyboard focus, or while its menu is open. A click's focus leaves them away.
-      */}
       <div
         data-row-actions=""
-        className="pointer-events-none absolute inset-y-0 right-0 flex items-center gap-0.5 rounded-r-xl bg-[linear-gradient(to_right,transparent,var(--row-fill)_1.25rem)] pr-1.5 pl-6 opacity-0 transition-opacity duration-150 group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-has-[:focus-visible]/row:pointer-events-auto group-has-[:focus-visible]/row:opacity-100 has-[[data-state=open]]:pointer-events-auto has-[[data-state=open]]:opacity-100"
+        className={cn(
+          'absolute flex items-center gap-0.5',
+          compact
+            ? // Over the time at the head's end, fading in from the card's own fill: on a resting
+              // pointer, keyboard focus, or while its menu is open. A click's focus leaves them away.
+              'pointer-events-none top-2 right-2 rounded-r-lg bg-[linear-gradient(to_right,transparent,var(--row-fill)_1rem)] pl-5 opacity-0 transition-opacity duration-150 group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-has-[:focus-visible]/row:pointer-events-auto group-has-[:focus-visible]/row:opacity-100 has-[[data-state=open]]:pointer-events-auto has-[[data-state=open]]:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100'
+            : 'top-1.5 right-1.5 sm:top-2 sm:right-2',
+        )}
       >
         <RowActions
           row={row}
@@ -381,12 +282,18 @@ function CompactUnreadRow({
           muted={muted}
           online={online}
           onShowOnBoard={onShowOnBoard}
-          compact
+          compact={compact}
         />
       </div>
     </div>
   );
 }
+
+/** The folded row's latest actor, as a byline names them. */
+const actorOf = (actor: TaskNotification['latestActor']) =>
+  actor.kind === 'agent'
+    ? { type: 'agent' as const, agentId: actor.agentId, name: actor.name }
+    : { type: actor.kind, agentId: null, name: actorName(actor) };
 
 /** Marking a row read, and its menu: showing it on its board and muting its project. */
 function RowActions({
