@@ -142,6 +142,27 @@ describe('backlog pull', () => {
     expect(lift.cancel).not.toHaveBeenCalled();
   });
 
+  it('still ends when a render removes what the touch began on', () => {
+    const { card } = setup();
+    expect(swipe(card, 100)).toBe(true);
+    // Sync replaces what was under the finger: its events go to the removed element.
+    card.remove();
+    touch(card, 'move', 100, 450, 56);
+    expect(lift.move).toHaveBeenLastCalledWith(-50);
+    touch(card, 'end', 100, 450, 70);
+    expect(lift.end).toHaveBeenCalledOnce();
+    expect(lift.end.mock.calls[0]![0]).toBe(-150);
+  });
+
+  it('handles each event once while what it began on stays', () => {
+    const { card } = setup();
+    swipe(card, 100);
+    touch(card, 'move', 100, 450, 56);
+    expect(lift.move).toHaveBeenCalledTimes(2);
+    touch(card, 'end', 100, 450, 70);
+    expect(lift.end).toHaveBeenCalledOnce();
+  });
+
   it('lets go without speed after the finger stopped', () => {
     const { card } = setup();
     swipe(card);

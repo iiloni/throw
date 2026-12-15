@@ -491,6 +491,9 @@
   --glass: light-dark(oklch(0.99 0.005 85 / 0.66), oklch(0.29 0.012 70 / 0.6));
   /* Opaque surface shared by the docked search and Activity sidebars and their rail buttons. */
   --search-surface: light-dark(oklch(0.935 0.009 85), oklch(0.3 0.012 70));
+  /* Activity's cards: a board card's fill, and a touch of accent under a resting pointer. */
+  --activity-card: var(--card);
+  --activity-card-hover: color-mix(in srgb, var(--accent) 40%, var(--activity-card));
   /* Menus, dialogs and sheets hold text over content, so they need to be thicker. */
   --glass-thick: light-dark(oklch(0.99 0.005 85 / 0.9), oklch(0.27 0.012 70 / 0.92));
   /*
@@ -1255,6 +1258,15 @@ body:has(section.board-column[data-column-color]) .column-strip {
 }
 .rail-shut {
   opacity: clamp(0, calc((0.6 - var(--rail-open, 1)) * 2), 1);
+}
+
+/*
+ * Activity's cards in its sidebar (THR-289). In dark mode the search surface is lighter than a
+ * card, so there they lift off it instead of sinking in.
+ */
+[data-activity-sidebar] {
+  --activity-card: light-dark(var(--card), oklch(0.35 0.012 70));
+  --activity-card-hover: color-mix(in srgb, var(--accent) 40%, var(--activity-card));
 }
 
 /*

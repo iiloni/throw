@@ -149,6 +149,10 @@ The workspace's Activity page (`/w/:workspaceId/activity`, `components/Activity`
 two tabs in its search params with its filters (`tab`, `project`, `actor`, `kind`): Unread, one row
 per task from `unreadIn` worded by `Activity/summary.ts`, with Mark read, Mark all read (scoped to
 the project filter) and Mute project (`muteProject`, with Undo); and All, `useActivityFeed` by day.
+Both draw a card per task (THR-289, `Activity/ActivityCard.tsx`, after the quiet mode queue's tiles):
+its key and title, then each change on its own line in History wording and each comment quoted,
+under bylines. Unread's are what others did since the task was read (`unreadActivity`), with
+`summary.ts`'s line standing in until the device holds them; All's group a day by task (`groupByTask`).
 Unread shows only behind the `notifications` capability; All works offline. The page is a board
 boundary without columns: it hands the store the workspace's tasks under `activity:<workspaceId>`
 (`useWorkspaceTaskContent` and `BoardTaskProviders` in `Board/workspaceTasks.tsx`, shared with the
@@ -174,8 +178,8 @@ transitions it is named `activity-sidebar` while open and stays live beside the 
 `measurePageInset` clips the page at its edge. Open full page grows it into the page through the
 `expand` view transition (ADR 0013) and hands its tab and filters (`activitySidebarView`) to
 `/activity` in the address. Its rows are `UnreadList` and
-`ActivityFeed` with `compact` (two lines; Mark read and the menu fade in over the row's end on
-hover or keyboard focus), and a row opens its task in the board in view when it is there
+`ActivityFeed` with `compact` (narrower cards; Mark read and the menu fade in over the head's end on
+hover or keyboard focus, and show on a touch screen), and a row opens its task in the board in view when it is there
 (`update({ openTaskId })`) or on its own board through `shell.openTask`, the sidebar staying open.
 Escape closes it and gives focus back to the rail. Narrower windows, phones and the page itself
 keep the rail's link to `/w/:workspaceId/activity`, where the sidebar shuts.

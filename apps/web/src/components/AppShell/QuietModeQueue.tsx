@@ -13,7 +13,11 @@ import {
   type HistoryLine,
   leadLine,
 } from '@/components/TaskDetails/history';
-import { HistoryLineText, HistoryNode } from '@/components/TaskDetails/TaskHistory';
+import {
+  HistoryLineText,
+  HistoryNode,
+  PlainHistoryNode,
+} from '@/components/TaskDetails/TaskHistory';
 import { formatTime } from '@/lib/clock';
 import { useProjects, useStatuses, useTasks } from '@/lib/collections';
 import { type QuietModeQueue, quietModeHint } from '@/lib/webhookQuietMode';
@@ -226,18 +230,6 @@ function namesOf(subject: Extract<WebhookQueuedSubject, { kind: 'task' }>) {
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
-/** The node a tile without a change of its own wears: its comments, or its project's setup. */
-function PlainNode({ icon: Icon }: { icon: typeof MessageSquare }) {
-  return (
-    <span
-      aria-hidden
-      className="flex size-6 shrink-0 items-center justify-center rounded-full bg-foreground/[0.07] text-muted-foreground [&_svg]:size-3.5"
-    >
-      <Icon />
-    </span>
-  );
-}
-
 function SubjectTile({
   subject,
   contextOf,
@@ -250,7 +242,7 @@ function SubjectTile({
     return (
       <Tile
         label={[subject.projectKey, name].filter(Boolean).join(' ')}
-        node={<PlainNode icon={Settings2} />}
+        node={<PlainHistoryNode icon={Settings2} />}
       >
         <p className="font-medium text-foreground text-xs leading-5">
           {subject.projectKey ?? name}
@@ -271,7 +263,7 @@ function SubjectTile({
         lines.length ? (
           <HistoryNode line={leadLine(told)} context={context} />
         ) : (
-          <PlainNode icon={subject.comments ? MessageSquare : RotateCw} />
+          <PlainHistoryNode icon={subject.comments ? MessageSquare : RotateCw} />
         )
       }
     >
