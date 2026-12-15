@@ -25,10 +25,13 @@ import {
   findTaskRelation,
 } from '../lib/taskRelationWrites';
 import { createTask, updateTask } from '../lib/taskWrites';
+import { notFoundMessage } from './grant';
 import { markdownToBlocks } from './markdown';
 import {
   exposeChanges,
+  findFamily,
   findTask,
+  isRecorded,
   relationTargetOf,
   requireComment,
   requireProject,
@@ -47,7 +50,7 @@ export async function createTaskTool(
   const operationId = input.operationId ?? uuidv7();
   const id = writeId(actor, operationId, 'task');
   await requireProject(actor, input.projectId);
-  const parent = input.parent ? await requireTask(actor, input.parent) : undefined;
+  const parent = input.parent ? await requireFamily(actor, input.parent) : undefined;
   const document = input.description === undefined ? null : markdownToBlocks(input.description);
   const result = await createTask(
     actor,
@@ -70,8 +73,70 @@ export async function createTaskTool(
   if (result === 'bad-parent')
     throw new ToolError('A subtask needs a top-level parent in its project.');
   if (result === 'taken') throw new ToolError('That operation ID is already in use.');
-  const task = await requireTask(actor, id);
-  return { task, operationId, changes: exposeChanges(result.changes) };
+  const created = await requireFamily(actor, id);
+  const notice = parent && closedParentNotice(created, parent);
+  return {
+    task: { id: created.id, key: created.key },
+    operationId,
+    changes: exposeChanges(result.changes),
+    ...(notice ? { notice } : {}),
+  };
+}
+
+type Family = NonNullable<Awaited<ReturnType<typeof findFamily>>>;
+
+async function requireFamily(actor: McpActor, reference: string) {
+  const task = await findFamily(actor, reference);
+  if (!task) throw new ToolError(notFoundMessage(actor, 'Task'));
+  return task;
+}
+
+const isClosed = (task: Family) => task.category === 'done' || task.category === 'cancelled';
+
+/**
+ * Open work under a closed parent does not finish with it, and the board shows it apart from
+ * the parent (as a card of its own) so it is not lost in a closed card's subtasks.
+ */
+function closedParentNotice(task: Family, parent: Family) {
+  if (isClosed(task) || !isClosed(parent)) return undefined;
+  return `The parent ${parent.key} is already closed (${parent.statusName}). ${task.key} is open, so the board shows it as a card of its own in its status. Reopen ${parent.key}, or choose another parent, if its work is not finished.`;
+}
+
+/**
+ * Reads a parent change an agent asked for as the app's own (`nestTask`, `promoteSubtask`):
+ * references become ids, and a parent the server would refuse is refused here with the reason.
+ */
+async function parentChangeOf(
+  actor: McpActor,
+  task: Family,
+  { before, after }: { before: string | null; after: string | null },
+) {
+  const resolve = async (reference: string) => {
+    const found = await findFamily(actor, reference);
+    if (!found) throw new ToolError(notFoundMessage(actor, `Parent task ${reference}`));
+    return found;
+  };
+  const previous = before === null ? null : (await resolve(before)).id;
+  if (after === null) return { change: { before: previous, after: null } };
+  const parent = await resolve(after);
+  if (parent.id !== task.parentId) {
+    if (parent.id === task.id) throw new ToolError('A task cannot be its own parent.');
+    if (parent.projectId !== task.projectId)
+      throw new ToolError(
+        `${parent.key} is in another project. A subtask’s parent must be in its own project.`,
+      );
+    if (parent.parentId !== null)
+      throw new ToolError(
+        `${parent.key} is a subtask. Subtasks go one level deep: choose a top-level parent.`,
+      );
+    if (task.hasSubtasks)
+      throw new ToolError(
+        `${task.key} has subtasks of its own, so it cannot become a subtask. Move its subtasks first.`,
+      );
+    if (parent.effectivelyTrashed)
+      throw new ToolError(`${parent.key} is in the trash. Restore it or choose another parent.`);
+  }
+  return { change: { before: previous, after: parent.id }, parent };
 }
 
 async function writeUpdate(
@@ -93,11 +158,26 @@ async function writeUpdate(
   return { task, operationId, changes: exposeChanges(result.changes) };
 }
 
-export function updateTaskTool(actor: McpActor, input: McpInput<'update_task'>) {
-  const { description, ...changes } = input.changes;
+export async function updateTaskTool(
+  actor: McpActor,
+  input: McpInput<'update_task'>,
+): Promise<McpOutput<'update_task'>> {
+  const { description, parentId, ...changes } = input.changes;
   const operationId = input.operationId ?? uuidv7();
-  return writeUpdate(actor, input.task, operationId, {
+  const family = parentId ? await requireFamily(actor, input.task) : undefined;
+  // A retry of a write already applied is answered as it was the first time, whatever has
+  // happened to the parents since, so they are only weighed for a new write.
+  const retried =
+    family && (await isRecorded(actor, family.id, writeId(actor, operationId, 'update')));
+  const parentChange =
+    family && parentId
+      ? retried
+        ? { change: parentId, parent: undefined }
+        : await parentChangeOf(actor, family, parentId)
+      : null;
+  const result = await writeUpdate(actor, family?.id ?? input.task, operationId, {
     ...changes,
+    ...(parentChange ? { parentId: parentChange.change } : {}),
     ...(description
       ? {
           description: {
@@ -110,6 +190,13 @@ export function updateTaskTool(actor: McpActor, input: McpInput<'update_task'>) 
         }
       : {}),
   });
+  const moved = result.changes.some((change) => change.field === 'parentId' && change.applied);
+  if (!moved || !parentChange?.parent) return result;
+  const notice = closedParentNotice(
+    await requireFamily(actor, result.task.id),
+    parentChange.parent,
+  );
+  return notice ? { ...result, notice } : result;
 }
 
 export async function moveTaskTool(actor: McpActor, input: McpInput<'move_task'>) {

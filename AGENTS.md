@@ -435,7 +435,10 @@ spring from the same paint, each keeping its column while only heights change.
 With subtasks as cards, an open parent steps aside from both boards while its subtasks stand
 for it (`parentsAside` and `isCard` in `Board/model.ts`, read by `listTasks`, `countIn` and
 `facetCounts`), and each subtask card's footer names its parent in a pill that opens it
-(`ParentMark` in `Board/TaskCard.tsx`).
+(`ParentMark` in `Board/TaskCard.tsx`). Without it, an open subtask of a closed parent (and one
+finished after its parent) is still a card of its own (`subtasksAlone`, THR-288), left out of
+the parent's underlay; `cardIdOf` names the card a task is shown on for filters and counts.
+MCP changes a parent with `update_task`'s `parentId` (`parentChangeOf` in `mcp/write.ts`).
 Desktop columns on both boards fold to a strip, as Catch's deck does
 (`Board/BoardColumn.tsx`, remembered per project by `useCollapsedColumns` in `Board/state.ts`).
 A phone's project board reads the same folds: its pager skips folded columns, which stay as

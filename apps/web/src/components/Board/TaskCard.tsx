@@ -44,6 +44,7 @@ import {
   priorityName,
   projectOf,
   statusById,
+  subtasksAlone,
   subtasksOf,
   type Task,
   taskColor,
@@ -156,8 +157,8 @@ export const CARD_STATUS_CONTROL = '-my-2 flex min-h-10 min-w-0 items-center gap
 
 /**
  * A subtask card's parent, named in its footer: with subtasks as cards an open parent leaves
- * the columns (`parentsAside`), so this is where the card says what it belongs to and how to
- * reach it. On a board card it opens the parent, dissolving out of the pill as a relation row's
+ * the columns (`parentsAside`), and a subtask standing alone (`subtasksAlone`) is apart from its
+ * closed parent, so this is where the card says what it belongs to and how to reach it. On a board card it opens the parent, dissolving out of the pill as a relation row's
  * task does, or in a selection adds or removes the card as tapping it would.
  */
 function ParentMark({
@@ -415,9 +416,13 @@ export function TaskCard({
   const state = board.use();
   const dragState = drag.use();
   const reduced = useReducedMotion();
-  const { project, tasks } = current(state);
+  const data = current(state);
+  const { project, tasks } = data;
   const color = taskColor(project, task);
-  const subtasks = state.subtasksAsCards ? [] : subtasksOf(tasks, task.id);
+  // A subtask standing as a card of its own is shown there, not here as well.
+  const subtasks = state.subtasksAsCards
+    ? []
+    : subtasksOf(tasks, task.id).filter((subtask) => !subtasksAlone(data).has(subtask.id));
   const selected = !onOpen && state.selection.includes(task.id);
   const carried = state.carrying?.taskId === task.id;
   const open = state.openTaskId === task.id;
