@@ -37,6 +37,7 @@ jobs:
       pr_ci_source: ${{ steps.ci.outputs.pr_ci_source }}
       scope: ${{ steps.scope.outputs.scope }}
       specs: ${{ steps.scope.outputs.specs }}
+      parent: ${{ steps.scope.outputs.parent }}
       tree: ${{ steps.scope.outputs.tree }}
       run_e2e: ${{ steps.ci.outputs.run_e2e }}
     steps:
@@ -307,11 +308,11 @@ jobs:
           ANDROID_RESULT: ${{ needs.e2e-android-passed.result }}
         run: bash scripts/ci-validation.sh
       # This marker is evidence for a main push only. Releases require real jobs on the tag SHA.
-      - name: Validated PR ${{ github.event.pull_request.number }} on ${{ github.event.pull_request.base.sha }} with tree ${{ needs.reuse.outputs.tree }} using ${{ needs.reuse.outputs.pr_ci_source && 'full' || needs.reuse.outputs.scope }} at ${{ github.sha }}
-        if: github.event_name == 'pull_request'
+      - name: Validated PR ${{ github.event.pull_request.number }} on ${{ needs.reuse.outputs.parent }} with tree ${{ needs.reuse.outputs.tree }} using ${{ needs.reuse.outputs.pr_ci_source && 'full' || needs.reuse.outputs.scope }} at ${{ github.sha }}
+        if: github.event_name == 'pull_request' && needs.reuse.outputs.parent != ''
         env:
           TREE: ${{ needs.reuse.outputs.tree }}
-          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE: ${{ needs.reuse.outputs.parent }}
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git rev-parse HEAD^1)" = "$BASE"

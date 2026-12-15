@@ -158,6 +158,7 @@ test('the checkout reports its tree and only a single squash is eligible for PR 
     scope: 'specs',
     expected: 'specs',
     specs: spec,
+    parent,
     tree,
     single_push: 'false',
   });
@@ -165,9 +166,26 @@ test('the checkout reports its tree and only a single squash is eligible for PR 
     scope: 'full',
     expected: 'specs',
     specs: '',
+    parent,
     tree,
     single_push: 'true',
   });
   assert.equal(plan('push', 'a'.repeat(40)).single_push, 'false');
   assert.equal(plan('workflow_dispatch').single_push, 'false');
+
+  // The PR was opened against parent, then main advanced before the label event.
+  const head = git('rev-parse', 'HEAD');
+  git('checkout', '-qb', 'advanced', parent);
+  git('commit', '-qm', 'intervening change', '--allow-empty');
+  const advanced = git('rev-parse', 'HEAD');
+  git('merge', '-q', '--no-edit', head);
+  const tested = plan('pull_request');
+  assert.equal(tested.parent, advanced);
+  assert.equal(tested.scope, 'specs');
+  assert.notEqual(tested.parent, parent);
+  const workflow = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  assert.ok(workflow.includes('parent: ${{ steps.scope.outputs.parent }}'));
+  assert.ok(workflow.includes('on ${{ needs.reuse.outputs.parent }} with tree'));
+  assert.ok(workflow.includes('BASE: ${{ needs.reuse.outputs.parent }}'));
+  assert.doesNotMatch(workflow, /github\.event\.pull_request\.base\.sha/);
 });

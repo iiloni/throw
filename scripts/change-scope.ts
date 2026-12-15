@@ -58,10 +58,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' });
   const tree = git('rev-parse', 'HEAD^{tree}').trim();
   let diff = '';
+  let parent = '';
   let singlePush = false;
   try {
-    // Checkout has depth two. A missing parent (including a batch push) is ambiguous.
-    const parent = git('rev-parse', 'HEAD^1').trim();
+    // A label event's base SHA can lag behind the merge ref. Record the same
+    // first parent we actually diff, so the gate can verify it independently.
+    parent = git('rev-parse', '--verify', 'HEAD^1').trim();
     singlePush =
       event === 'push' &&
       BEFORE === parent &&
@@ -83,6 +85,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       `scope=${scope}`,
       `expected=${expected}`,
       `specs=${specs.join(' ')}`,
+      `parent=${parent}`,
       `tree=${tree}`,
       `single_push=${singlePush && !!diff}`,
       '',
