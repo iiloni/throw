@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { type McpOutput, type McpToolName, mcpTools } from '../packages/shared/src/mcp';
 import { createMcpTokenResponseSchema } from '../packages/shared/src/mcpTokens';
+import { type APIRequestContext, expect, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, connectMcp, createAccount, shapeRows, signUp } from './helpers';
 
 type Headers = Record<string, string>;

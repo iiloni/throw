@@ -1,6 +1,5 @@
-import { expect, type Locator, type Page, test } from '@playwright/test';
-
 import { card, carry, fixture, settled, taskRow } from './board-helpers';
+import { expect, type Locator, type Page, test } from './fixtures';
 
 /** The desktop backlog and closed rails: Catch's masonry, its springs, and the rails' edges. */
 test.describe('desktop rails', () => {

@@ -1,6 +1,5 @@
-import { expect, type Locator, type Page, test } from '@playwright/test';
-
 import { card, carry, fixture, settled } from './board-helpers';
+import { expect, type Locator, type Page, test } from './fixtures';
 
 /**
  * A card with subtasks keeps to its column's width (THR-142). A subtask's title is drawn on one

@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { expect, type Page, test } from '@playwright/test';
 import {
   card,
   cardIds,
@@ -11,6 +10,7 @@ import {
   taskRow,
   workspaceFixture,
 } from './board-helpers';
+import { expect, type Page, test } from './fixtures';
 import { newTag, taggedTask } from './tag-helpers';
 
 const bar = (page: Page) => page.getByRole('search', { name: 'Search the board', exact: true });

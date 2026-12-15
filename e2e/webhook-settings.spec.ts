@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test } from '@playwright/test';
 import { z } from 'zod';
 import { createMcpTokenResponseSchema } from '../packages/shared/src/mcpTokens';
 import { mentionLink } from '../packages/shared/src/mentions';
 import { STARTER_STATUSES } from '../packages/shared/src/statuses';
 import { webhooksResponseSchema } from '../packages/shared/src/webhooks';
+import { expect, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, connectMcp, signUp } from './helpers';
 import { expectSigned, startReceiver } from './webhook-helpers';
 

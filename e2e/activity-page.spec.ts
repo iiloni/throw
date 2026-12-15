@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { expect, type Page, test } from '@playwright/test';
 import { createMcpTokenResponseSchema } from '../packages/shared/src/mcpTokens';
 import { STARTER_STATUSES } from '../packages/shared/src/statuses';
 import { finger } from './board-helpers';
+import { expect, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, connectMcp, shapeRows, signUp } from './helpers';
 
 // The Activity page (THR-267): unread activity folded per task beside the open task, catching

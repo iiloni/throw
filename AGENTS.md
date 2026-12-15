@@ -958,6 +958,9 @@ ids. Do not add a dependency on Catch's repository; the two release independentl
 - A production build precaches the app and checks uncached build metadata. Update prompts
   wait for drafts to close and writes to reach durable storage before activating/reloading.
   Editors must acquire `lib/useUpdateReloadBlocked.ts` while holding unsaved drafts.
+- Import `test`, `expect` and Playwright types from `./fixtures` in E2E specs. Its browser
+  fixture restarts app loads that Chromium drops with `net::ERR_NETWORK_CHANGED` when
+  another stack changes the host's networks. The app retries its own data requests.
 - E2E setup goes through `e2e/helpers.ts`: `signUp` makes the account through the API and
   stores its session as the app does.
 - An E2E test that only uses `request` is tagged `@api` and runs once in the `api` project

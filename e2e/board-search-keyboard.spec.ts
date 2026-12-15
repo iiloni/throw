@@ -1,5 +1,5 @@
-import { expect, type Page, test } from '@playwright/test';
 import { fixture } from './board-helpers';
+import { expect, type Page, test } from './fixtures';
 
 const bar = (page: Page) => page.getByRole('search', { name: 'Search the board', exact: true });
 const field = (page: Page) => page.getByRole('searchbox', { name: 'Search tasks', exact: true });

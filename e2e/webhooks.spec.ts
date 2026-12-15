@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { createMcpTokenResponseSchema } from '../packages/shared/src/mcpTokens';
 import { STARTER_STATUSES } from '../packages/shared/src/statuses';
 import {
@@ -8,6 +7,7 @@ import {
   webhooksResponseSchema,
   webhookTestResponseSchema,
 } from '../packages/shared/src/webhooks';
+import { type APIRequestContext, expect, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, connectMcp, createAccount, signUp } from './helpers';
 import { expectSigned, startReceiver } from './webhook-helpers';
 

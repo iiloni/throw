@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { type APIRequestContext, expect, test } from '@playwright/test';
+import { type APIRequestContext, expect, test } from './fixtures';
 import { createAccount, shapeRows } from './helpers';
 
 // The activity log and comments through their routes and shapes, without a browser

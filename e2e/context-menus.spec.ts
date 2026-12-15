@@ -1,5 +1,5 @@
-import { expect, type Locator, type Page, test } from '@playwright/test';
 import { boardAtRest, card, finger, fixture, workspaceFixture } from './board-helpers';
+import { expect, type Locator, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT } from './helpers';
 
 const rail = (page: Page) => page.getByRole('complementary', { name: 'Navigation rail' });

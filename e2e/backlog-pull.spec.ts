@@ -1,5 +1,5 @@
-import { expect, type Locator, type Page, test } from '@playwright/test';
 import { boardAtRest, card, finger, fixture, type Point, settled } from './board-helpers';
+import { expect, type Locator, type Page, test } from './fixtures';
 
 const drawer = (page: Page) => page.getByRole('region', { name: 'Backlog', exact: true });
 const column = (page: Page, name: string) => page.getByRole('region', { name, exact: true });

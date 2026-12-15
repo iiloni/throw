@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { expect, type Page, test } from '@playwright/test';
 import { type McpOutput, type McpToolName, mcpTools } from '../packages/shared/src/mcp';
 import { createMcpTokenResponseSchema } from '../packages/shared/src/mcpTokens';
 import { STARTER_STATUSES } from '../packages/shared/src/statuses';
+import { expect, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, connectMcp, shapeRows, signUp } from './helpers';
 
 // Replies and @mentions in comments (docs/data-model.md, "Comment" and "Mentions"): a person

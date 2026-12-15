@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { expect, type Locator, type Page, test } from '@playwright/test';
 import { card, carry, finger, settled, taskRow, workspaceFixture } from './board-helpers';
+import { expect, type Locator, type Page, test } from './fixtures';
 
 const column = (page: Page, name: string) => page.getByRole('region', { name, exact: true });
 const names = (cards: Locator) =>

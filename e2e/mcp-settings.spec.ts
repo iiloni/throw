@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, signUp } from './helpers';
 
 test('create a workspace MCP token, reveal it once, rename it and revoke it in Settings', async ({

@@ -1,5 +1,5 @@
-import { expect, type Locator, type Page, test } from '@playwright/test';
 import { card, fixture, workspaceFixture } from './board-helpers';
+import { expect, type Locator, type Page, test } from './fixtures';
 
 type Side = 'left' | 'right';
 

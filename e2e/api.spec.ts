@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test';
 import { z } from 'zod';
+import { expect, test } from './fixtures';
 import { createAccount, shapeRows } from './helpers';
 
 const json = { 'Content-Type': 'application/json' };

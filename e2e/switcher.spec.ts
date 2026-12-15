@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { expect, type Page, test } from '@playwright/test';
 import { card, finger, settled, workspaceFixture } from './board-helpers';
+import { expect, type Page, test } from './fixtures';
 import { switcherItem } from './helpers';
 
 const switcher = (page: Page) => page.getByRole('dialog', { name: 'Projects', exact: true });

@@ -1,5 +1,5 @@
-import { expect, type Locator, type Page, test } from '@playwright/test';
 import { card, centre, finger, fixture, settled, taskRow, workspaceFixture } from './board-helpers';
+import { expect, type Locator, type Page, test } from './fixtures';
 import { shapeRows } from './helpers';
 import { newTag } from './tag-helpers';
 

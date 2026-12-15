@@ -1,5 +1,5 @@
-import { expect, type Page, test } from '@playwright/test';
 import { card, centre, fixture, settled, taskRow } from './board-helpers';
+import { expect, type Page, test } from './fixtures';
 
 /** The open task's title, not one beneath it or closing. */
 const title = (page: Page) =>

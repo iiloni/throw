@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test';
 import { fixture } from './board-helpers';
+import { expect, test } from './fixtures';
 import { shapeRows } from './helpers';
 
 test('finishing the last open subtask on its card completes the parent', async ({

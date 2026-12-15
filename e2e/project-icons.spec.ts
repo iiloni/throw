@@ -1,5 +1,5 @@
 import { deflateSync } from 'node:zlib';
-import { expect, type Locator, type Page, test } from '@playwright/test';
+import { expect, type Locator, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, shapeRows, signUp, switcherItem, waitForDeviceSync } from './helpers';
 
 const synced = expect.configure({ timeout: 60_000 });

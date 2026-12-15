@@ -3,7 +3,6 @@ import { createHmac, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { type APIRequestContext, expect, type Route, test } from '@playwright/test';
 import {
   changeCursorErrorSchema,
   type McpOutput,
@@ -16,6 +15,7 @@ import {
 } from '../packages/shared/src/mcpTokens';
 import { STARTER_STATUSES } from '../packages/shared/src/statuses';
 import { parseTimestamptz } from '../packages/shared/src/sync';
+import { type APIRequestContext, expect, type Route, test } from './fixtures';
 import {
   APP_LOAD_TIMEOUT,
   connectMcp,

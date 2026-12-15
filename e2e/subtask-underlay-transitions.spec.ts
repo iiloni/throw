@@ -1,6 +1,5 @@
-import { expect, type Page, test } from '@playwright/test';
-
 import { card, fixture, settled } from './board-helpers';
+import { expect, type Page, test } from './fixtures';
 
 /**
  * A parent's subtask underlay as its task screen lands back in the card, and a subtask's screen

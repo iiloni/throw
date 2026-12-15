@@ -1,5 +1,5 @@
-import { expect, type Page, test } from '@playwright/test';
 import { card, carry, fixture, settled, taskRow, workspaceFixture } from './board-helpers';
+import { expect, type Page, test } from './fixtures';
 
 /** An unfolded foldable's inner screen, held in landscape: a desktop, but a narrow one. */
 const FOLDABLE = { width: 884, height: 800 };

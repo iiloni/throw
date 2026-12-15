@@ -1,5 +1,5 @@
-import { expect, type Locator, type Page, test } from '@playwright/test';
 import { centre, finger } from './board-helpers';
+import { expect, type Locator, type Page, test } from './fixtures';
 import {
   APP_LOAD_TIMEOUT,
   shapeRows,

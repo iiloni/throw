@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { expect, type Page, test } from '@playwright/test';
 import { STARTER_STATUSES } from '../packages/shared/src/statuses';
+import { expect, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, createAccount, shapeRows, signUp, waitForQueuedWrites } from './helpers';
 import { taggedTask, tagProject } from './tag-helpers';
 
