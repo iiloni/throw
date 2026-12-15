@@ -143,10 +143,10 @@ export function TaskDetails({
     },
     [shareScroll],
   );
-  // Only a phone jumps to the end or blurs its edges: a desktop pane has a scrollbar, room to
-  // see where it is, and its toolbars above the card rather than over it.
-  const edges = useScrollEdges(phone ? scrollElement : null);
-  const scrollToBottom = useScrollToBottom(phone ? scrollElement : null, edges);
+  // Both jump to the end of a long task (THR-283). Only a phone blurs its edges: a desktop
+  // card fades them itself, with its toolbars above it rather than over it.
+  const edges = useScrollEdges(scrollElement);
+  const scrollToBottom = useScrollToBottom(scrollElement, edges);
   const [descriptionControls, setDescriptionControls] = useState<EditorControls | null>(null);
   const hasHistory = useHasHistory(descriptionControls);
   // On a phone both float just above the dock, over the content's end.
@@ -463,13 +463,14 @@ export function TaskDetails({
         // undo and the jump to the end floating above it; focus and the caret stay clear of
         // them.
         className={cn(
-          phone &&
-            cn(
-              'scroll-pt-[calc(var(--safe-top)+4.5rem)]',
-              floating
-                ? 'scroll-pb-[calc(var(--dock-height)+var(--safe-bottom)+6.25rem)]'
-                : 'scroll-pb-[calc(var(--dock-height)+var(--safe-bottom)+2.5rem)]',
-            ),
+          phone
+            ? cn(
+                'scroll-pt-[calc(var(--safe-top)+4.5rem)]',
+                floating
+                  ? 'scroll-pb-[calc(var(--dock-height)+var(--safe-bottom)+6.25rem)]'
+                  : 'scroll-pb-[calc(var(--dock-height)+var(--safe-bottom)+2.5rem)]',
+              )
+            : scrollToBottom && 'scroll-pb-20',
         )}
       >
         <div
@@ -526,6 +527,14 @@ export function TaskDetails({
         </div>
       </ScrollAreaViewport>
       <ScrollBar />
+      {!phone && (
+        // In the card's corner, clear of its scrollbar, and beneath the dock's panels that grow
+        // up over the card's foot.
+        <ScrollToBottom
+          onJump={scrollToBottom}
+          className="pointer-events-auto absolute right-5 bottom-4"
+        />
+      )}
     </ScrollArea>
   );
   return (

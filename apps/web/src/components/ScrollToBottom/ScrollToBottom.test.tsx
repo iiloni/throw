@@ -1,4 +1,4 @@
-import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { END_FAR, ScrollToBottom, useScrollEdges, useScrollToBottom } from './ScrollToBottom';
@@ -55,7 +55,6 @@ function scroller({ height, client, top }: { height: number; client: number; top
   Object.defineProperty(element, 'scrollHeight', { configurable: true, value: height });
   Object.defineProperty(element, 'clientHeight', { configurable: true, value: client });
   element.scrollTop = top;
-  element.scrollTo = vi.fn() as unknown as typeof element.scrollTo;
   return element;
 }
 
@@ -64,7 +63,7 @@ describe('useScrollToBottom', () => {
     reducedMotion.value = false;
   });
 
-  it('offers the jump only while the end is well out of view', () => {
+  it('offers the jump only while the end is well out of view', async () => {
     const element = scroller({ height: 2000, client: 500, top: 0 });
     const { result } = renderHook(() => useScrollToBottom(element));
     expect(result.current).toBeTypeOf('function');
@@ -80,7 +79,25 @@ describe('useScrollToBottom', () => {
       element.dispatchEvent(new Event('scroll'));
     });
     act(() => result.current?.());
-    expect(element.scrollTo).toHaveBeenCalledWith({ top: 2000, behavior: 'smooth' });
+    await waitFor(() => expect(element.scrollTop).toBe(1500));
+  });
+
+  it('lands at the end as it stands, though the content grew on the way', async () => {
+    const element = scroller({ height: 2000, client: 500, top: 0 });
+    const { result } = renderHook(() => useScrollToBottom(element));
+    act(() => result.current?.());
+    Object.defineProperty(element, 'scrollHeight', { configurable: true, value: 2600 });
+    await waitFor(() => expect(element.scrollTop).toBe(2100));
+  });
+
+  it('lets the reader’s own scroll stop it', async () => {
+    const element = scroller({ height: 2000, client: 500, top: 0 });
+    const { result } = renderHook(() => useScrollToBottom(element));
+    act(() => result.current?.());
+    element.dispatchEvent(new Event('wheel'));
+    const stopped = element.scrollTop;
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(element.scrollTop).toBe(stopped);
   });
 
   it('jumps at once with reduced motion', () => {
@@ -88,7 +105,7 @@ describe('useScrollToBottom', () => {
     const element = scroller({ height: 2000, client: 500, top: 0 });
     const { result } = renderHook(() => useScrollToBottom(element));
     act(() => result.current?.());
-    expect(element.scrollTo).toHaveBeenCalledWith({ top: 2000, behavior: 'instant' });
+    expect(element.scrollTop).toBe(2000);
   });
 
   it('offers nothing without a scroller', () => {
