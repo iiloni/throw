@@ -184,10 +184,41 @@ export function useBoardPull(
     } | null = null;
     let suppressClick = false;
     let clickTimer: ReturnType<typeof setTimeout> | undefined;
+    /**
+     * Where the touch began. A touch's events go to that element even once a render has
+     * removed it (sync replacing what was under the finger), and then never reach the surface,
+     * so the gesture follows it there too.
+     */
+    let touched: EventTarget | null = null;
+
+    function follow(target: EventTarget | null) {
+      unfollow();
+      touched = target;
+      touched?.addEventListener('touchmove', onLostMove, { passive: false });
+      touched?.addEventListener('touchend', onLostEnd);
+      touched?.addEventListener('touchcancel', onLostEnd);
+    }
+
+    function unfollow() {
+      touched?.removeEventListener('touchmove', onLostMove);
+      touched?.removeEventListener('touchend', onLostEnd);
+      touched?.removeEventListener('touchcancel', onLostEnd);
+      touched = null;
+    }
+
+    /** Only once the element has left the surface: while in it, its events bubble there. */
+    const lost = (event: Event) => !(event.target instanceof Node && root?.contains(event.target));
+    const onLostMove = (event: Event) => {
+      if (lost(event)) onTouchMove(event);
+    };
+    const onLostEnd = (event: Event) => {
+      if (lost(event)) onTouchEnd(event);
+    };
 
     function cancel() {
       if (gesture?.dragging) latest.current.onCancel();
       gesture = null;
+      unfollow();
     }
 
     function onTouchStart(event: Event) {
@@ -206,6 +237,7 @@ export function useBoardPull(
         velocity: { x: 0, y: 0 },
         dragging: false,
       };
+      follow(target);
     }
 
     function onTouchMove(event: Event) {
@@ -233,6 +265,7 @@ export function useBoardPull(
           point.time - gesture.start.time >= HOLD_MS
         ) {
           gesture = null;
+          unfollow();
           return;
         }
         gesture.dragging = true;
@@ -253,6 +286,7 @@ export function useBoardPull(
       const { type, touches, defaultPrevented, timeStamp } = event as TouchEvent;
       const finished = gesture;
       gesture = null;
+      unfollow();
       if (!finished?.dragging) return;
       clearTimeout(clickTimer);
       clickTimer = setTimeout(() => {

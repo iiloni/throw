@@ -1,10 +1,32 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { ActivityEntry, Comment, Project, Task, TaskNotification } from '@throw/shared';
+import type {
+  ActivityChange,
+  ActivityEntry,
+  Comment,
+  Project,
+  Task,
+  TaskNotification,
+} from '@throw/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The lists read the synced collections only through these modules, which open the device's
 // database on import; the folding, reads and feed rules are tested where they live.
-vi.mock('@/lib/collections', () => ({ signedInUserId: 'me' }));
+const synced = vi.hoisted(() => ({
+  entries: [] as unknown[],
+  comments: [] as unknown[],
+  tasks: [] as unknown[],
+  projects: [] as unknown[],
+  localReady: true,
+}));
+vi.mock('@/lib/collections', () => ({
+  signedInUserId: 'me',
+  useActivity: () => synced.entries,
+  useComments: () => synced.comments,
+  useTasks: () => ({ tasks: synced.tasks, isLoading: false }),
+  useProjects: () => ({ projects: synced.projects, isLoading: false }),
+  useStatuses: () => ({ statuses: [], isLoading: false }),
+  useLocalRowsReady: () => synced.localReady,
+}));
 vi.mock('@/lib/mentionables', () => ({ useAgent: () => null, useMentionables: () => [] }));
 const calls = vi.hoisted(() => ({
   markRead: vi.fn(),
@@ -144,6 +166,7 @@ beforeEach(() => {
   calls.mute.mockClear();
   calls.toast.mockClear();
   calls.toast.error.mockClear();
+  Object.assign(synced, { entries: [], comments: [], tasks, projects, localReady: true });
 });
 
 afterEach(() => {
@@ -157,7 +180,7 @@ describe('UnreadList', () => {
     expect(rowLabels()).toEqual(['INB-2 Second thread', 'INB-1 Answer the agent', 'OPS-3 Deploy']);
   });
 
-  it('folds a task’s activity into one line and marks a mention', () => {
+  it('stands the folded summary for changes the device does not hold yet, and marks a mention', () => {
     unreadList();
     const row = document.querySelector(`[data-activity-row="${id(201)}"]`) as HTMLElement;
     expect(row).toHaveAttribute('data-addressed', 'mention');
@@ -166,13 +189,43 @@ describe('UnreadList', () => {
       'Mentioned you · Moved to In Review · 3 updates',
     );
     expect(within(row).getByText('Orchestrator')).toBeInTheDocument();
-    expect(within(row).getByText('Inbox')).toBeInTheDocument();
-    // What happened, who and when describe the row's button, not only its title.
+    // The project shows in its mark's tint and the key, not by name.
+    expect(within(row).queryByText('Inbox')).toBeNull();
+    // When, who and what happened describe the card's button, not only its title.
     expect(
       screen.getByRole('button', { name: 'INB-1 Answer the agent' }),
     ).toHaveAccessibleDescription(
-      /Mention\s*Mentioned you · Moved to In Review · 3 updates.*Orchestrator.*Inbox/,
+      /^2 hr\. ago Mentioned you · Moved to In Review · 3 updates Orchestrator \S+ AM$/,
     );
+  });
+
+  it('tells each unread change on a line of its own, and quotes comments under their author', () => {
+    const agent = { userId: 'me', viaTokenName: 'Orchestrator', viaAgentId: id(800) };
+    synced.entries = [
+      { ...entry(1, 1, '2026-12-13T09:00:00.000Z'), ...agent, changes: [titleChange, sizeChange] },
+      // The reader's own change, and one before the task was last read, are not news.
+      entry(2, 1, '2026-12-13T09:30:00.000Z'),
+      { ...entry(3, 2, '2026-12-13T08:00:00.000Z'), ...agent },
+    ];
+    synced.comments = [comment(1, 1, '2026-12-13T09:45:00.000Z')];
+    unreadList({
+      rows: [
+        { ...rows[0]!, eventCount: 2 },
+        notification(2, 1, '2026-12-13T11:00:00.000Z', { readAt: '2026-12-13T10:30:00.000Z' }),
+      ],
+    });
+    const card = document.querySelector(`[data-activity-row="${id(201)}"]`) as HTMLElement;
+    expect(
+      [...card.querySelectorAll('[data-activity-item]')].map((item) => item.textContent?.trim()),
+    ).toEqual(['Looks good', 'Title Old to New Size S']);
+    expect(card.querySelector('[data-activity-quote]')).toHaveTextContent('Looks good');
+    expect(within(card).getByText('Another member')).toBeInTheDocument();
+    expect(within(card).getByText('Orchestrator')).toBeInTheDocument();
+    expect(card.querySelector('[data-activity-summary]')).toBeNull();
+    // Read since its only change: the folded summary stands for what the device cannot tell.
+    const other = document.querySelector(`[data-activity-row="${id(202)}"]`) as HTMLElement;
+    expect(other.querySelector('[data-activity-item]')).toBeNull();
+    expect(other.querySelector('[data-activity-summary]')).toHaveTextContent('Commented');
   });
 
   it('narrows to one project', () => {
@@ -220,10 +273,19 @@ describe('UnreadList', () => {
     rerender(<UnreadList {...props} loading />);
     expect(screen.getByRole('status')).toHaveTextContent('Loading activity…');
   });
+
+  it('waits for the changes it tells, so its cards do not all grow at once', () => {
+    synced.localReady = false;
+    const { rerender, props } = unreadList();
+    expect(screen.getByRole('status')).toHaveTextContent('Loading activity…');
+    synced.localReady = true;
+    rerender(<UnreadList {...props} />);
+    expect(rowLabels()).toHaveLength(3);
+  });
 });
 
 describe('UnreadList, compact (THR-280)', () => {
-  it('reads as two lines, with the key and who did it, and keeps the same order', () => {
+  it('draws the same cards, narrower, in the same order', () => {
     unreadList({ compact: true });
     expect(rowLabels()).toEqual(['INB-2 Second thread', 'INB-1 Answer the agent', 'OPS-3 Deploy']);
     const row = document.querySelector(`[data-activity-row="${id(201)}"]`) as HTMLElement;
@@ -233,13 +295,8 @@ describe('UnreadList, compact (THR-280)', () => {
     );
     expect(within(row).getByText('Orchestrator')).toBeInTheDocument();
     expect(within(row).getByText('INB-1')).toBeInTheDocument();
-    // The project's name is in its icon's tint and the key; the page spells it out.
+    // The project shows in its mark's tint and the key, not by name.
     expect(within(row).queryByText('Inbox')).toBeNull();
-    expect(
-      screen.getByRole('button', { name: 'INB-1 Answer the agent' }),
-    ).toHaveAccessibleDescription(
-      /Mention:\s*Mentioned you · Moved to In Review · 3 updates Orchestrator 2 hr\. ago/,
-    );
   });
 
   it('keeps its actions over the row’s end until a pointer or keyboard focus reaches it', () => {
@@ -250,6 +307,8 @@ describe('UnreadList, compact (THR-280)', () => {
     // A click's focus does not show them; the keyboard's does.
     expect(actions.className).not.toContain('focus-within');
     expect(actions).toHaveClass('group-has-[:focus-visible]/row:opacity-100');
+    // A touch screen has no resting pointer: they show there.
+    expect(actions).toHaveClass('pointer-coarse:opacity-100');
     fireEvent.click(within(actions).getByRole('button', { name: 'Mark INB-2 read' }));
     const shown = rows.find((item) => item.taskId === id(202))!;
     expect(calls.markRead).toHaveBeenCalledWith(id(202), shown.lastEventAt);
@@ -334,6 +393,13 @@ describe('ActivityTabs', () => {
   });
 });
 
+const titleChange: ActivityChange = {
+  field: 'title',
+  previous: 'Old',
+  requested: 'New',
+  applied: true,
+};
+const sizeChange: ActivityChange = { field: 'size', previous: null, requested: 2, applied: true };
 const entry = (n: number, taskN: number, at: string, userId = 'me'): ActivityEntry => ({
   id: id(400 + n),
   workspaceId: WS,
@@ -343,7 +409,7 @@ const entry = (n: number, taskN: number, at: string, userId = 'me'): ActivityEnt
   viaTokenName: null,
   viaAgentId: null,
   kind: 'updated',
-  changes: [{ field: 'title', previous: 'Old', requested: 'New', applied: true }],
+  changes: [titleChange],
   createdAt: at,
 });
 const comment = (n: number, taskN: number, at: string): Comment => ({
@@ -415,11 +481,42 @@ describe('ActivityFeed', () => {
     expect(props.onLoadMore).toHaveBeenCalled();
   });
 
-  it('draws calmer rows in the sidebar, the same items and the same opening', () => {
+  it('gathers a task’s changes of a day into one card, opening the task', () => {
+    const { props } = feed({
+      page: buildActivityFeed(
+        {
+          entries: [
+            entry(1, 1, '2026-12-13T10:00:00.000Z'),
+            entry(2, 1, '2026-12-13T08:00:00.000Z'),
+          ],
+          comments: [comment(1, 1, '2026-12-13T09:00:00.000Z')],
+          tasks,
+          projects,
+          mentionables: [],
+          currentUserId: 'me',
+        },
+        WS,
+      ),
+    });
+    const cards = [...document.querySelectorAll('[data-activity-card]')];
+    expect(cards).toHaveLength(1);
+    expect(cards[0]!.querySelectorAll('[data-activity-item]')).toHaveLength(3);
+    // A byline for each run of one hand's changes at one time.
+    expect(within(cards[0] as HTMLElement).getAllByText('You')).toHaveLength(2);
+    expect(within(cards[0] as HTMLElement).getByText('Another member')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'INB-1 Answer the agent' }));
+    expect(props.onOpen).toHaveBeenCalledWith(
+      expect.objectContaining({ id: id(401) }),
+      expect.any(HTMLElement),
+    );
+  });
+
+  it('draws narrower cards in the sidebar, the same items and the same opening', () => {
     const { props } = feed({ compact: true });
-    const items = [...document.querySelectorAll('[data-activity-item]')];
-    expect(items).toHaveLength(3);
-    for (const item of items) expect(item).toHaveAttribute('data-compact');
+    expect(document.querySelectorAll('[data-activity-item]')).toHaveLength(3);
+    const cards = [...document.querySelectorAll('[data-activity-card]')];
+    expect(cards).toHaveLength(3);
+    for (const card of cards) expect(card).toHaveAttribute('data-compact');
     fireEvent.click(screen.getByText('Looks good'));
     expect(props.onOpen).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'comment' }),

@@ -301,7 +301,7 @@ function SidebarContent({ open }: { open: boolean }) {
       <ScrollArea edges={tab !== 'all'} className="min-h-0 flex-1 [--scrollbar-inset:0.375rem]">
         <ScrollAreaViewport>
           <div
-            className="px-2 pt-1 pb-[max(1.5rem,calc(var(--safe-bottom)+0.75rem))]"
+            className="px-3 pt-1 pb-[max(1.5rem,calc(var(--safe-bottom)+0.75rem))]"
             {...(supported
               ? { id: PANEL, role: 'tabpanel', 'aria-label': tab === 'unread' ? 'Unread' : 'All' }
               : {})}

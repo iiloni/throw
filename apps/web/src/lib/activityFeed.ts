@@ -10,6 +10,7 @@ import {
   type Project,
   type Status,
   type Task,
+  type TaskNotification,
   taskIdentifier,
   withMentionNames,
 } from '@throw/shared';
@@ -414,7 +415,31 @@ export type ActivityDay = {
   /** Today, Yesterday, or the date (`dayLabel`). */
   label: string;
   items: ActivityItem[];
+  /** The day's rows as cards, one per task (`groupByTask`). */
+  groups: ActivityGroup[];
 };
+
+/** A task's rows, as one card tells them (THR-289). */
+export type ActivityGroup = {
+  task: ActivityTask;
+  project: ActivityProject;
+  /** Newest first, as the feed has them. */
+  items: ActivityItem[];
+};
+
+/**
+ * Newest-first rows as one group per task, each where its task's newest row stands, so a card
+ * holds all of a task's changes rather than one row each.
+ */
+export function groupByTask(items: readonly ActivityItem[]): ActivityGroup[] {
+  const groups = new Map<string, ActivityGroup>();
+  for (const item of items) {
+    const group = groups.get(item.task.id);
+    if (group) group.items.push(item);
+    else groups.set(item.task.id, { task: item.task, project: item.project, items: [item] });
+  }
+  return [...groups.values()];
+}
 
 /**
  * Newest-first rows under the local day they happened, named from `now`. A comment not yet
@@ -428,8 +453,9 @@ export function activityDays(items: readonly ActivityItem[], now = new Date()): 
     const key = localDayKey(at);
     const day = days.at(-1);
     if (day?.key === key) day.items.push(item);
-    else days.push({ key, label: dayLabel(at, now), items: [item] });
+    else days.push({ key, label: dayLabel(at, now), items: [item], groups: [] });
   }
+  for (const day of days) day.groups = groupByTask(day.items);
   return days;
 }
 
@@ -488,4 +514,101 @@ export function useActivityFeed(
   // stored rows are in, an empty feed is not yet known to be empty.
   const localReady = useLocalRowsReady('projects', 'tasks', 'task_activity', 'comments');
   return { ...page, loadMore, isLoading: tasksLoading || projectsLoading || !localReady };
+}
+
+/** The part of an unread notification that says which of its task's activity is new. */
+export type UnreadWindow = Pick<TaskNotification, 'taskId' | 'readAt' | 'eventCount'>;
+
+/** What notifies (ADR 0023): a task made, a status moved or a comment. */
+const notifies = (ref: ActivityRef) =>
+  ref.type === 'comment' || ref.entry.kind === 'created' || ref.kind === 'status';
+
+/**
+ * Each notification's task's activity the reader has not read, newest first (THR-289): what
+ * others (their own agents included) did since they last read it. Never read, it reaches back
+ * to the event that began its unread count (`eventCount`), or all of it if the device holds
+ * fewer. The reader's own changes in the app never notify, so they are left out.
+ */
+export function unreadActivity(
+  rows: readonly UnreadWindow[],
+  refs: readonly ActivityRef[],
+): Map<string, ActivityRef[]> {
+  const byTask = new Map<string, ActivityRef[]>();
+  for (const ref of refs) {
+    if (ref.actorClass === 'you' || ref.at === null) continue;
+    const list = byTask.get(ref.task.id);
+    if (list) list.push(ref);
+    else byTask.set(ref.task.id, [ref]);
+  }
+  const unread = new Map<string, ActivityRef[]>();
+  for (const row of rows) {
+    const others = byTask.get(row.taskId) ?? [];
+    if (row.readAt !== null) {
+      const readAt = Date.parse(row.readAt);
+      unread.set(
+        row.taskId,
+        others.filter((ref) => Date.parse(ref.at!) > readAt),
+      );
+      continue;
+    }
+    let counted = 0;
+    let end = others.length;
+    for (const [index, ref] of others.entries())
+      if (notifies(ref) && ++counted === row.eventCount) {
+        end = index + 1;
+        break;
+      }
+    unread.set(row.taskId, others.slice(0, end));
+  }
+  return unread;
+}
+
+/** A task's unread activity as a card tells it: its newest rows, and how many there are. */
+export type UnreadItems = { items: ActivityItem[]; total: number };
+
+const NO_UNREAD = new Map<string, UnreadItems>();
+
+/** Rows worded per task: more than any card shows, so a long backlog costs no more. */
+export const UNREAD_ITEMS = 6;
+
+/**
+ * The unread activity of each notification's task, worded as the feed words it. Reads the log
+ * and comments, so they sync while Unread shows.
+ */
+export function useUnreadActivity(rows: readonly TaskNotification[], workspaceId: string) {
+  const entries = useActivity();
+  const comments = useComments();
+  const { tasks } = useTasks();
+  const { projects } = useProjects();
+  const { statuses } = useStatuses();
+  const mentionables = useMentionables(workspaceId);
+  // Rows are a new array on every sync; what matters is which tasks and windows they name.
+  const windows = rows.map((row) => `${row.taskId}|${row.readAt}|${row.eventCount}`).join(',');
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `windows` stands for `rows`
+  const refs = useMemo(() => {
+    const ids = new Set(rows.map((row) => row.taskId));
+    if (ids.size === 0) return null;
+    const index = indexActivity(
+      {
+        entries: entries.filter((entry) => ids.has(entry.taskId)),
+        comments: comments.filter((comment) => ids.has(comment.taskId)),
+        tasks,
+        projects,
+        currentUserId: signedInUserId,
+      },
+      workspaceId,
+    );
+    return unreadActivity(rows, index);
+  }, [windows, entries, comments, tasks, projects, workspaceId]);
+  const format = useMemo(
+    () => createActivityFormatter({ tasks, statuses, mentionables, currentUserId: signedInUserId }),
+    [tasks, statuses, mentionables],
+  );
+  return useMemo(() => {
+    if (!refs) return NO_UNREAD;
+    const worded = new Map<string, UnreadItems>();
+    for (const [taskId, list] of refs)
+      worded.set(taskId, { items: list.slice(0, UNREAD_ITEMS).map(format), total: list.length });
+    return worded;
+  }, [refs, format]);
 }
