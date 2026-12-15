@@ -266,6 +266,92 @@ describe.skipIf(!testPostgres)('parent completion against Postgres', { timeout: 
     expect(await deliveries()).toEqual([]);
   });
 
+  it('lets an agent change a parent in one write, as the app does (THR-288)', async () => {
+    const { updateTaskTool } = await import('../mcp/write');
+    const { mcpTools } = await import('@throw/shared');
+    const actor = {
+      userId: owner.id,
+      workspaceId,
+      viaTokenName: 'Agent',
+      tokenId: uuidv7(),
+      viaAgentId: uuidv7(),
+      agentName: 'Agent',
+      access: 'full' as const,
+      projectIds: null,
+    };
+    const keyOf = async (id: string) =>
+      `THR-${(await sql`SELECT number FROM tasks WHERE id = ${id}`)[0]!.number}`;
+    const reparent = (id: string, before: string | null, after: string | null) =>
+      updateTaskTool(
+        actor,
+        mcpTools.update_task.input.parse({ task: id, changes: { parentId: { before, after } } }),
+      );
+
+    // Moved out of its parent by key, the last open subtask completes the parent it leaves,
+    // and lands after the new parent's subtasks.
+    const { parent, children } = await family(done, active);
+    const other = await family(active);
+    const moved = await reparent(children[1]!, await keyOf(parent), await keyOf(other.parent));
+    expect(moved.changes).toEqual([
+      { field: 'parentId', previous: parent, requested: other.parent, applied: true },
+    ]);
+    expect(moved.notice).toBeUndefined();
+    expect(await statusOf(parent)).toBe(done);
+    expect((await row(children[1]!)).parent_id).toBe(other.parent);
+    expect((await row(children[1]!)).position > (await row(other.children[0]!)).position).toBe(
+      true,
+    );
+
+    // Made top-level, it goes to the top of its priority in its status.
+    const top = await task('Top');
+    await reparent(children[1]!, other.parent, null);
+    expect((await row(children[1]!)).parent_id).toBeNull();
+    expect((await row(children[1]!)).position < (await row(top)).position).toBe(true);
+
+    // A stale before is the conflict rule's, reported in changes.
+    const stale = await reparent(children[1]!, other.parent, parent);
+    expect(stale.changes).toEqual([expect.objectContaining({ applied: false, reason: 'stale' })]);
+
+    // Refusals say why.
+    await expect(reparent(top, null, other.children[0]!)).rejects.toThrow('is a subtask');
+    await expect(reparent(other.parent, null, top)).rejects.toThrow('has subtasks of its own');
+    await expect(reparent(top, null, top)).rejects.toThrow('its own parent');
+    const binned = await task('Binned');
+    await trash(binned);
+    await expect(reparent(top, null, binned)).rejects.toThrow('is in the trash');
+    await expect(reparent(top, null, 'THR-9999')).rejects.toThrow('not found');
+    expect((await row(top)).parent_id).toBeNull();
+
+    // A closed parent takes open work, and the result says it is closed.
+    const closed = await reparent(top, null, parent);
+    expect((await row(top)).parent_id).toBe(parent);
+    expect(closed.notice).toContain(`${await keyOf(parent)} is already closed (Done)`);
+  });
+
+  it('tells an agent creating a subtask that its parent is closed (THR-288)', async () => {
+    const { createTaskTool } = await import('../mcp/write');
+    const { mcpTools } = await import('@throw/shared');
+    const actor = {
+      userId: owner.id,
+      workspaceId,
+      viaTokenName: 'Agent',
+      tokenId: uuidv7(),
+      viaAgentId: uuidv7(),
+      agentName: 'Agent',
+      access: 'full' as const,
+      projectIds: null,
+    };
+    const create = (input: object) =>
+      createTaskTool(actor, mcpTools.create_task.input.parse({ projectId, ...input }));
+    const parent = await task('Shipped epic', { statusId: done });
+    const open = await create({ title: 'Follow-up', parent });
+    expect(open.notice).toMatch(/is already closed \(Done\)\. THR-\d+ is open/);
+    const finished = await create({ title: 'Also done', parent, statusId: done });
+    expect(finished.notice).toBeUndefined();
+    const live = await task('Live epic');
+    expect((await create({ title: 'Child', parent: live })).notice).toBeUndefined();
+  });
+
   it('counts cancelled subtasks as finished, and needs one done', async () => {
     const mixed = await family(done, active);
     await move(mixed.children[1]!, cancelled);

@@ -16,7 +16,7 @@ import {
   matchesTags,
   matchingIds,
 } from './filter';
-import { parentsAside } from './model';
+import { parentsAside, subtasksAlone } from './model';
 import { projectBoardData, secondaryTagsByTask, updatedAtByTask } from './selection';
 import {
   activeFilterCount,
@@ -784,5 +784,57 @@ describe('parents with subtasks as cards', () => {
     // Reopened after its subtask was done: it is open work again.
     const rows = [parent, child('first', { statusId: 'done', closedAt: '2026-10-16T12:00:00Z' })];
     expect(show(rows, true, new Map([['epic', '2026-10-17T12:00:00Z']])).build).toEqual(['epic']);
+  });
+});
+
+describe('subtasks of a closed parent (THR-288)', () => {
+  const actions = { rename: () => {}, place: () => true, send: () => true };
+  const closedEpic = task('epic', {
+    statusId: 'done',
+    closedAt: '2026-10-14T12:00:00Z',
+    position: 'a5',
+  });
+  const child = (id: string, edit: Partial<Task> = {}) =>
+    task(id, { parentId: 'epic', statusId: 'review', ...edit });
+  const show = (rows: Task[], asCards = false) => {
+    board.set(initialBoard());
+    const data = projectBoardData(project, statuses, rows, tags, new Map(), new Map());
+    receiveBoard(data, actions);
+    update({ subtasksAsCards: asCards });
+    return {
+      review: listTasks(board.get(), 'status:review').map((item) => item.id),
+      closed: listTasks(board.get(), 'closed').map((item) => item.id),
+      count: countIn(board.get(), 'review'),
+      data,
+    };
+  };
+
+  it('stands open work under a closed parent as a card of its own in its status', () => {
+    const rows = [closedEpic, child('follow-up', { size: 2 })];
+    const shown = show(rows);
+    expect(shown).toMatchObject({ review: ['follow-up'], closed: ['epic'], count: 1 });
+    expect(subtasksAlone(shown.data)).toEqual(new Set(['follow-up']));
+    // Counted as its own card, not its parent's.
+    expect(facetCounts(shown.data, EMPTY_FILTER, false).sizes.get(2)).toBe(1);
+    setFilter({ sizes: [2] });
+    expect(listTasks(board.get(), 'status:review').map((item) => item.id)).toEqual(['follow-up']);
+    // With subtasks as cards it is a card as any subtask is.
+    expect(show(rows, true)).toMatchObject({ review: ['follow-up'], closed: ['epic'] });
+  });
+
+  it('keeps a family that closed together, and a card finished after its parent apart', () => {
+    const together = child('shipped', { statusId: 'done', closedAt: '2026-10-14T12:00:00Z' });
+    expect(show([closedEpic, together]).closed).toEqual(['epic']);
+    const later = child('late', { statusId: 'done', closedAt: '2026-10-15T12:00:00Z' });
+    expect(show([closedEpic, later]).closed).toEqual(['late', 'epic']);
+  });
+
+  it('tucks it under its parent again once the parent reopens', () => {
+    const reopened = { ...closedEpic, statusId: 'build', closedAt: null };
+    expect(show([reopened, child('follow-up')])).toMatchObject({ review: [], count: 0 });
+  });
+
+  it('stands an open subtask whose parent is not on the board on its own', () => {
+    expect(show([child('orphan')]).review).toEqual(['orphan']);
   });
 });

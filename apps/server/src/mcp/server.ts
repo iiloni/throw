@@ -310,19 +310,19 @@ export function throwMcpServer(connection: McpActor | SharedCredential, instruct
   register(
     'create_task',
     mcpTools.create_task,
-    'Create a task. Omit statusId for the project’s backlog default. Supply a top-level parent to create a subtask. Inspect changes for any fallback status or tag.',
+    'Create a task. Omit statusId for the project’s backlog default. Supply a top-level parent to create a subtask. Inspect changes for any fallback status or tag, and notice for a parent that is already closed.',
     createTaskTool,
   );
   register(
     'update_task',
     mcpTools.update_task,
-    'Edit a task’s title, Markdown description, priority, size (1–5, or null to clear), or own trash state. Supply the before values you read. Inspect changes for refusals and read the task again before retrying a stale edit.',
+    'Edit a task’s title, Markdown description, priority, size (1–5, or null to clear), parent, or own trash state. Supply the before values you read. parentId takes a task key or UUID: a top-level task of the same project, which makes this task its subtask (after its other subtasks), or null to make this task top-level (at the top of its priority). Taking a parent’s last open subtask away also moves the parent to the default done status, if any of its other subtasks is done. Inspect changes for refusals and notice for a parent that is already closed, and read the task again before retrying a stale edit.',
     updateTaskTool,
   );
   register(
     'move_task',
     mcpTools.move_task,
-    'Move a task to a project status or place it before or after a neighbor in the destination lane. Supply the last-read status, priority and parentId, then inspect changes for refusals. Top-level closed tasks are ordered by closing time. Closing a parent’s last open subtask also moves the parent to the default done status, if any of its subtasks outside the trash is done.',
+    'Move a task to a project status or place it before or after a neighbor in the destination lane. It never changes the task’s parent: a subtask keeps its parent wherever it is placed, so change the parent with update_task’s parentId. Supply the last-read status, priority and parentId, then inspect changes for refusals. Top-level closed tasks are ordered by closing time. Closing a parent’s last open subtask also moves the parent to the default done status, if any of its subtasks outside the trash is done.',
     moveTaskTool,
   );
   register(
