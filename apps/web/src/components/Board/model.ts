@@ -476,6 +476,19 @@ export function subtasksOf(tasks: Task[], parentId: string) {
 
 const asideByData = new WeakMap<BoardData, ReadonlySet<string>>();
 
+/**
+ * A task's status category. On the workspace board drawn as lanes, a project left out of the
+ * scope keeps its own statuses, which only its member project lists.
+ */
+function categoryOf(data: BoardData, task: Task) {
+  return (
+    (
+      statusById(data.project, task.statusId) ??
+      statusById(projectOf(data.project, task), task.statusId)
+    )?.category ?? 'backlog'
+  );
+}
+
 function timeOf(at: string | undefined) {
   const value = at === undefined ? Number.NaN : Date.parse(at);
   return Number.isNaN(value) ? null : value;
@@ -500,7 +513,7 @@ export function parentsAside(data: BoardData): ReadonlySet<string> {
     if (list) list.push(task);
     else children.set(task.parentId, [task]);
   }
-  const category = (task: Task) => statusById(data.project, task.statusId)?.category ?? 'backlog';
+  const category = (task: Task) => categoryOf(data, task);
   const aside = new Set<string>();
   for (const task of data.tasks) {
     const subtasks = children.get(task.id);
@@ -533,8 +546,7 @@ export function subtasksAlone(data: BoardData): ReadonlySet<string> {
   const known = aloneByData.get(data);
   if (known) return known;
   const byId = new Map(data.tasks.map((task) => [task.id, task]));
-  const closed = (task: Task) =>
-    isClosed(statusById(data.project, task.statusId)?.category ?? 'backlog');
+  const closed = (task: Task) => isClosed(categoryOf(data, task));
   const alone = new Set<string>();
   for (const task of data.tasks) {
     if (task.parentId === null) continue;

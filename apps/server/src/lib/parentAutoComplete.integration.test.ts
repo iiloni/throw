@@ -326,6 +326,28 @@ describe.skipIf(!testPostgres)('parent completion against Postgres', { timeout: 
     const closed = await reparent(top, null, parent);
     expect((await row(top)).parent_id).toBe(parent);
     expect(closed.notice).toContain(`${await keyOf(parent)} is already closed (Done)`);
+
+    // A retry is answered as the first time, whatever happened to the parents since.
+    const operationId = uuidv7();
+    const nest = mcpTools.update_task.input.parse({
+      task: top,
+      operationId,
+      changes: { parentId: { before: parent, after: other.parent } },
+    });
+    const first = await updateTaskTool(actor, nest);
+    await trash(other.parent);
+    expect((await updateTaskTool(actor, nest)).changes).toEqual(first.changes);
+  });
+
+  it('refuses a parent in the trash, which would hide the task with it (THR-288)', async () => {
+    const binned = await task('Binned');
+    await trash(binned);
+    const loose = await task('Loose');
+    const response = await ok(await update(loose, { parentId: { before: null, after: binned } }));
+    expect(await response.json()).toMatchObject({
+      refused: [{ field: 'parentId', reason: 'invalid' }],
+    });
+    expect((await row(loose)).parent_id).toBeNull();
   });
 
   it('tells an agent creating a subtask that its parent is closed (THR-288)', async () => {

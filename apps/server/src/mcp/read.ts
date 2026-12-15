@@ -434,6 +434,21 @@ export async function findFamily(actor: McpActor, reference: string) {
   return task;
 }
 
+/** Whether a task's change is already recorded: a retried write the server answers as before. */
+export async function isRecorded(actor: McpActor, taskId: string, changeId: string) {
+  const [entry] = await db
+    .select({ id: taskActivity.id })
+    .from(taskActivity)
+    .where(
+      and(
+        eq(taskActivity.id, changeId),
+        eq(taskActivity.taskId, taskId),
+        inArray(taskActivity.workspaceId, workspacesFor(actor)),
+      ),
+    );
+  return entry !== undefined;
+}
+
 export async function requireTask(actor: McpActor, reference: string) {
   const task = await findTask(actor, reference);
   if (!task) throw new ToolError(notFoundMessage(actor, 'Task'));

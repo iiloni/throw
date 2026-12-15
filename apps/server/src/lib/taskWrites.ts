@@ -343,6 +343,8 @@ export function updateTask(actor: WriteActor, id: string, input: UpdateTask, mov
         parent.id !== id &&
         parent.projectId === task.projectId &&
         parent.parentId === null &&
+        // A parent in the trash would take the task there with it, unseen.
+        parent.deletedAt === null &&
         child === undefined;
     }
 

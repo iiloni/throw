@@ -3,7 +3,7 @@ import { uuidv7 } from 'uuidv7';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { createComment } from '../lib/commentWrites';
 import { createTask, updateTask } from '../lib/taskWrites';
-import { findFamily, findTask, requireTask } from './read';
+import { findFamily, findTask, isRecorded, requireTask } from './read';
 import { addCommentTool, createTaskTool, moveTaskTool, updateTaskTool } from './write';
 
 vi.mock('../lib/commentWrites', () => ({ createComment: vi.fn() }));
@@ -11,6 +11,7 @@ vi.mock('../lib/taskWrites', () => ({ createTask: vi.fn(), updateTask: vi.fn() }
 vi.mock('./read', () => ({
   findFamily: vi.fn(),
   findTask: vi.fn(),
+  isRecorded: vi.fn(),
   requireProject: vi.fn(),
   requireTask: vi.fn(),
   exposeChanges: (changes: unknown[]) => changes,
@@ -216,6 +217,26 @@ describe('MCP write tools', () => {
     await expect(change('THR-9')).rejects.toThrow('Parent task THR-9 not found');
     await expect(change('THR-2')).rejects.toThrow('its own parent');
     expect(updateTask).not.toHaveBeenCalled();
+  });
+
+  test('passes a retried parent change to the recorded answer without weighing it again', async () => {
+    vi.mocked(isRecorded).mockResolvedValue(true);
+    const gone = uuidv7();
+    vi.mocked(updateTask).mockResolvedValue({ txid: null, refused: [], changes: [] });
+    await updateTaskTool(
+      actor,
+      mcpTools.update_task.input.parse({
+        task: 'THR-2',
+        operationId: uuidv7(),
+        changes: { parentId: { before: null, after: gone } },
+      }),
+    );
+    expect(updateTask).toHaveBeenCalledWith(
+      actor,
+      task.id,
+      expect.objectContaining({ changes: { parentId: { before: null, after: gone } } }),
+      undefined,
+    );
   });
 
   test('says when the new parent is closed and the task open', async () => {

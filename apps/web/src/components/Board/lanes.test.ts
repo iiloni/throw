@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { alignedWrites } from './boundary';
-import { facetCounts } from './filter';
+import { EMPTY_FILTER, facetCounts } from './filter';
 import {
   alignedBoard,
   type BoardData,
@@ -15,6 +15,7 @@ import {
   statusColumn,
   statusKey,
   statusLane,
+  subtasksAlone,
   type Task,
   targetLane,
   workspaceLanes,
@@ -406,6 +407,23 @@ describe('the workspace board as one project’s board', () => {
     expect(statusLane(aligned.project, 'bou-review')).toBe('lane:active:review');
     // One project alone always matches itself.
     expect(isAligned(alignedBoard(given, ['dia'])!.project)).toBe(true);
+  });
+
+  it('stands an open subtask of a closed parent alone in a project the scope leaves out (THR-288)', () => {
+    const given: BoardData = {
+      ...data(),
+      tasks: [
+        ...data().tasks,
+        task('epic', 'dia', 'dia-done', { closedAt: 1 }),
+        task('follow-up', 'dia', 'dia-doing', { parentId: 'epic' }),
+      ],
+    };
+    const aligned = alignedBoard(given, ['thr', 'bou'])!;
+    // Dia's statuses are its own there, not the lanes'.
+    expect(subtasksAlone(aligned)).toEqual(new Set(['follow-up']));
+    // Its project's count is what choosing it would show: the epic and its follow-up.
+    expect(facetCounts(aligned, EMPTY_FILTER, false).projects.get('dia')).toBe(3);
+    expect(facetCounts(given, EMPTY_FILTER, false).projects.get('dia')).toBe(3);
   });
 
   it('writes each move to the task’s own status of the lane', () => {

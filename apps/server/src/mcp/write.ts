@@ -31,6 +31,7 @@ import {
   exposeChanges,
   findFamily,
   findTask,
+  isRecorded,
   relationTargetOf,
   requireComment,
   requireProject,
@@ -164,7 +165,16 @@ export async function updateTaskTool(
   const { description, parentId, ...changes } = input.changes;
   const operationId = input.operationId ?? uuidv7();
   const family = parentId ? await requireFamily(actor, input.task) : undefined;
-  const parentChange = family && parentId ? await parentChangeOf(actor, family, parentId) : null;
+  // A retry of a write already applied is answered as it was the first time, whatever has
+  // happened to the parents since, so they are only weighed for a new write.
+  const retried =
+    family && (await isRecorded(actor, family.id, writeId(actor, operationId, 'update')));
+  const parentChange =
+    family && parentId
+      ? retried
+        ? { change: parentId, parent: undefined }
+        : await parentChangeOf(actor, family, parentId)
+      : null;
   const result = await writeUpdate(actor, family?.id ?? input.task, operationId, {
     ...changes,
     ...(parentChange ? { parentId: parentChange.change } : {}),
