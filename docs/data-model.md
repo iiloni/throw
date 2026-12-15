@@ -148,9 +148,15 @@ backlog or active status into a done or cancelled one, or when a task is created
 Cleared when it moves back to a backlog or active status. Unchanged by a move between two
 closed statuses.
 
-**Subtasks.** One level deep. A parent must be a top-level task in the same project, and a
-task that has subtasks cannot be given a parent. Each has its own status, number, priority,
+**Subtasks.** One level deep. A parent must be a top-level task in the same project, out of
+the trash when a task moves under it, and a task that has subtasks cannot be given a parent. Each has its own status, number, priority,
 size, tags, comments and log; a parent's status follows its subtasks only when they finish.
+A closed parent may take open subtasks (follow-up work under a shipped epic): nothing reopens or
+refuses it, the board shows such a subtask as a card of its own while it is open, and MCP's
+`create_task` and `update_task` say in their `notice` that the parent is closed. A parent change
+is one `parentId` before/after write, from the app (`nestTask`, `promoteSubtask`) or MCP's
+`update_task`; an agent's lands after the new parent's subtasks, or at the top of its priority
+when it leaves its parent, as the app's does.
 
 **Parent completion.** The server moves a parent to its project's default done status (the
 project's first done status if none is the default), stamps `closedAt` and keeps its position,

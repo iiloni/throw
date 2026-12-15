@@ -476,6 +476,19 @@ export function subtasksOf(tasks: Task[], parentId: string) {
 
 const asideByData = new WeakMap<BoardData, ReadonlySet<string>>();
 
+/**
+ * A task's status category. On the workspace board drawn as lanes, a project left out of the
+ * scope keeps its own statuses, which only its member project lists.
+ */
+function categoryOf(data: BoardData, task: Task) {
+  return (
+    (
+      statusById(data.project, task.statusId) ??
+      statusById(projectOf(data.project, task), task.statusId)
+    )?.category ?? 'backlog'
+  );
+}
+
 function timeOf(at: string | undefined) {
   const value = at === undefined ? Number.NaN : Date.parse(at);
   return Number.isNaN(value) ? null : value;
@@ -500,7 +513,7 @@ export function parentsAside(data: BoardData): ReadonlySet<string> {
     if (list) list.push(task);
     else children.set(task.parentId, [task]);
   }
-  const category = (task: Task) => statusById(data.project, task.statusId)?.category ?? 'backlog';
+  const category = (task: Task) => categoryOf(data, task);
   const aside = new Set<string>();
   for (const task of data.tasks) {
     const subtasks = children.get(task.id);
@@ -520,12 +533,52 @@ export function parentsAside(data: BoardData): ReadonlySet<string> {
   return aside;
 }
 
+const aloneByData = new WeakMap<BoardData, ReadonlySet<string>>();
+
 /**
- * Whether a task is a card of its own on the board: by default only top-level tasks are, with
- * their subtasks under them; with subtasks as cards every task is, but a parent aside.
+ * The subtasks that stand as cards of their own while subtasks stay with their parent (spec,
+ * "Subtasks on the board"): open work under a closed parent, which would otherwise be found
+ * only in a closed card's list, and work that closed after its parent did, so a card finished
+ * there stays in the column it was dropped in. A subtask whose parent is not on the board
+ * stands alone while it is open. A family that closed together stays together.
+ */
+export function subtasksAlone(data: BoardData): ReadonlySet<string> {
+  const known = aloneByData.get(data);
+  if (known) return known;
+  const byId = new Map(data.tasks.map((task) => [task.id, task]));
+  const closed = (task: Task) => isClosed(categoryOf(data, task));
+  const alone = new Set<string>();
+  for (const task of data.tasks) {
+    if (task.parentId === null) continue;
+    const parent = byId.get(task.parentId);
+    if (!parent) {
+      if (!closed(task)) alone.add(task.id);
+      continue;
+    }
+    if (!closed(parent)) continue;
+    if (
+      !closed(task) ||
+      (task.closedAt !== null && parent.closedAt !== null && task.closedAt > parent.closedAt)
+    )
+      alone.add(task.id);
+  }
+  aloneByData.set(data, alone);
+  return alone;
+}
+
+/**
+ * Whether a task is a card of its own on the board: by default top-level tasks are, with their
+ * subtasks under them, and a subtask standing alone (`subtasksAlone`); with subtasks as cards
+ * every task is, but a parent aside.
  */
 export function isCard(data: BoardData, task: Task, subtasksAsCards: boolean) {
-  return subtasksAsCards ? !parentsAside(data).has(task.id) : task.parentId === null;
+  if (subtasksAsCards) return !parentsAside(data).has(task.id);
+  return task.parentId === null || subtasksAlone(data).has(task.id);
+}
+
+/** The card a task is shown on: its own, or its parent's while it is tucked under it. */
+export function cardIdOf(data: BoardData, task: Task, subtasksAsCards: boolean) {
+  return task.parentId === null || isCard(data, task, subtasksAsCards) ? task.id : task.parentId;
 }
 
 /**

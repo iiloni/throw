@@ -548,7 +548,14 @@ Folded, it shows one pip per subtask and a count. Unfolded, it lists the subtask
 ### Subtasks on the board
 
 By default subtasks live with their parent: their statuses are tracked but do not place them
-on the board. A board settings option shows subtasks as top-level cards, marked as subtasks,
+on the board. Open work is never only in a closed card, though (THR-288, 2026-12-15): a subtask
+that is open while its parent is done or cancelled (made under a shipped epic, or moved under
+one) stands as a card of its own in its status, wearing the parent pill described below, and
+leaves the parent's subtask list on the board. Finished after its parent closed, it stays a card
+in the closed zone; a family that closed together stays together, and reopening the parent
+gathers its subtasks under it again. A subtask whose parent is not on the board stands alone
+while it is open. Nothing refuses a closed parent: an agent or a person may file follow-up work
+under a shipped epic, and the board shows it. A board settings option shows subtasks as top-level cards, marked as subtasks,
 in their own status columns. Like the other board settings it is kept on the device and
 applies to every board.
 

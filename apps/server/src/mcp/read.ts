@@ -403,6 +403,52 @@ export async function findTask(actor: McpActor, reference: string) {
   return task;
 }
 
+/**
+ * A task as a parent change weighs it: where it stands in its family, its status and whether
+ * it is in the trash, its parent's or its project's included.
+ */
+export async function findFamily(actor: McpActor, reference: string) {
+  const [task] = await db
+    .select({
+      id: tasks.id,
+      key,
+      projectId: tasks.projectId,
+      parentId: tasks.parentId,
+      statusName: statuses.name,
+      category: statuses.category,
+      effectivelyTrashed: sql<boolean>`${trashed}`,
+      hasSubtasks: sql<boolean>`exists (select 1 from ${tasks} as child where child.parent_id = ${tasks.id})`,
+    })
+    .from(tasks)
+    .innerJoin(projects, eq(tasks.projectId, projects.id))
+    .innerJoin(statuses, eq(tasks.statusId, statuses.id))
+    .leftJoin(parent, eq(tasks.parentId, parent.id))
+    .where(
+      and(
+        inArray(tasks.workspaceId, workspacesFor(actor)),
+        inScope(actor, tasks.projectId),
+        taskFilter(reference),
+      ),
+    )
+    .limit(1);
+  return task;
+}
+
+/** Whether a task's change is already recorded: a retried write the server answers as before. */
+export async function isRecorded(actor: McpActor, taskId: string, changeId: string) {
+  const [entry] = await db
+    .select({ id: taskActivity.id })
+    .from(taskActivity)
+    .where(
+      and(
+        eq(taskActivity.id, changeId),
+        eq(taskActivity.taskId, taskId),
+        inArray(taskActivity.workspaceId, workspacesFor(actor)),
+      ),
+    );
+  return entry !== undefined;
+}
+
 export async function requireTask(actor: McpActor, reference: string) {
   const task = await findTask(actor, reference);
   if (!task) throw new ToolError(notFoundMessage(actor, 'Task'));

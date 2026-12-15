@@ -236,9 +236,9 @@ project key changes. Key resolution follows [ADR 0007](0007-task-identifiers.md)
 | `move_tag` | Place a tag before or after a sibling under the same parent. |
 | `list_tasks` | List tasks or search their titles, descriptions and current keys. Filter by project, status or category, priority, size, tag, parent and trash state. Exclude effectively trashed tasks by default. |
 | `get_task` | Read a task, its relations and whether an open task blocks it, and its subtasks, comments (with their reactions grouped by emoji, what each replies to and whom it @mentions) and history, with cursors for those sections. |
-| `create_task` | Create a task in a project or create a subtask by supplying its parent. |
-| `update_task` | Edit the title, description, priority or size, or trash or restore the task. |
-| `move_task` | Change status or place a task relative to an existing neighbor in the destination lane. The server computes the position with the existing fractional ordering. |
+| `create_task` | Create a task in a project or create a subtask by supplying its parent. A `notice` says when that parent is already closed. |
+| `update_task` | Edit the title, description, priority or size, change the parent (`parentId`, a task key or id, or `null` for top-level; THR-288), or trash or restore the task. A parent change follows the app's rules and refuses with the reason; a `notice` says when the new parent is closed. |
+| `move_task` | Change status or place a task relative to an existing neighbor in the destination lane. The server computes the position with the existing fractional ordering. It never changes the parent. |
 | `add_comment` | Post a comment on a task, optionally as a reply (`replyToId`) to another comment on the same task. |
 | `add_comment_reaction` | React to a comment with one emoji, as the calling token. Answers `existing` if the token already has. |
 | `remove_comment_reaction` | Take the calling token's emoji off a comment. Answers `absent` if it was not there. |

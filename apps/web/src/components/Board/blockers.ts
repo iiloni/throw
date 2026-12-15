@@ -12,6 +12,7 @@ import {
   type BoardRelations,
   type Category,
   isAligned,
+  isClosed,
   type Project,
   statusLane,
   targetCategory,
@@ -295,7 +296,9 @@ function makeSpotlight(
   const blockerParentIds = new Set<string>();
   for (const blocker of blockers) {
     blockerIds.add(blocker.id);
-    if (blocker.parentId) blockerParentIds.add(blocker.parentId);
+    // Under a closed parent, a blocker is a card of its own and lights only itself.
+    if (blocker.parentId && !(blocker.parentCategory && isClosed(blocker.parentCategory)))
+      blockerParentIds.add(blocker.parentId);
   }
   return {
     blockedTaskId,
@@ -498,8 +501,19 @@ export function cancelBlockerSpotlight(taskId?: string) {
   }
 }
 
+/**
+ * The card a blocker is shown on. A blocking subtask is tucked under its parent's card, unless
+ * subtasks are cards or the parent is closed: blockers are open, and under a closed parent one
+ * stands as a card of its own (`subtasksAlone`).
+ */
 function blockerLocation(blocker: TaskBlocker, subtasksAsCards: boolean) {
-  if (!subtasksAsCards && blocker.parentId && blocker.parentStatusId && blocker.parentCategory) {
+  if (
+    !subtasksAsCards &&
+    blocker.parentId &&
+    blocker.parentStatusId &&
+    blocker.parentCategory &&
+    !isClosed(blocker.parentCategory)
+  ) {
     return {
       cardId: blocker.parentId,
       statusId: blocker.parentStatusId,

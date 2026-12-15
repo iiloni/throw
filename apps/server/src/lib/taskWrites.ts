@@ -343,6 +343,8 @@ export function updateTask(actor: WriteActor, id: string, input: UpdateTask, mov
         parent.id !== id &&
         parent.projectId === task.projectId &&
         parent.parentId === null &&
+        // A parent in the trash would take the task there with it, unseen.
+        parent.deletedAt === null &&
         child === undefined;
     }
 
@@ -395,6 +397,23 @@ export function updateTask(actor: WriteActor, id: string, input: UpdateTask, mov
             : {}),
         };
       }
+    }
+
+    // An agent names no place for a task changing parent, so it takes the app's: after its new
+    // parent's subtasks, or at the top of its priority as a task of its own.
+    if (viaTokenName !== undefined && plan.set.parentId !== undefined && !plan.set.position) {
+      const position = await positionInLane(
+        tx,
+        actor,
+        {
+          projectId: task.projectId,
+          statusId: plan.set.statusId ?? task.statusId,
+          priority: plan.set.priority ?? task.priority,
+          parentId: plan.set.parentId,
+        },
+        id,
+      );
+      if (position !== null) plan.set.position = position;
     }
 
     const set: PgUpdateSetSource<typeof tasks> = { ...plan.set };

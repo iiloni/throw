@@ -4,6 +4,7 @@ import { normalizeSearch, type PreparedQuery, prepareQuery, rankMatch } from '@/
 import {
   type BoardData,
   type BoardRelations,
+  cardIdOf,
   compareTasks,
   identifier,
   isCard,
@@ -227,7 +228,7 @@ const matched = new WeakMap<BoardData, Matching>();
 
 /**
  * The tasks a filtered board shows: those that match and, while subtasks stay with their
- * parent, a parent one of whose subtasks matches, since the card stands for them. Null when
+ * parent, a parent one of whose tucked subtasks matches, since the card stands for them. Null when
  * nothing is filtered, so the board shows everything.
  */
 export function matchingIds(
@@ -244,7 +245,7 @@ export function matchingIds(
   for (const task of data.tasks) {
     if (!matchesFilter(data.project, task, filter, query, data)) continue;
     ids.add(task.id);
-    if (!subtasksAsCards && task.parentId !== null) ids.add(task.parentId);
+    ids.add(cardIdOf(data, task, subtasksAsCards));
   }
   matched.set(data, { filter, subtasksAsCards, ids });
   return ids;
@@ -336,7 +337,7 @@ export function facetCounts(
     set.add(card);
   };
   for (const task of data.tasks) {
-    const card = subtasksAsCards || task.parentId === null ? task.id : task.parentId;
+    const card = cardIdOf(data, task, subtasksAsCards);
     if (!cards.has(card)) continue;
     if (matchesFilter(data.project, task, anyTag, query, data)) {
       const assigned = cardTags(data.project, task);

@@ -202,6 +202,10 @@ const taskWriteResult = z.object({
   task: taskReference,
   operationId: z.uuidv7(),
   changes: z.array(changeResult),
+  notice: z
+    .string()
+    .optional()
+    .describe('Something to know about the result, such as a parent that is already closed.'),
 });
 
 const taskUpdateFields = z
@@ -210,6 +214,9 @@ const taskUpdateFields = z
     priority: change(prioritySchema),
     size: change(sizeSchema.nullable()),
     trashed: change(z.boolean()),
+    parentId: change(taskRef.nullable()).describe(
+      'The parent task, by key or UUID, or null for a top-level task. The parent must be a top-level task of the same project, and a task with subtasks cannot become one.',
+    ),
     description: z.strictObject({
       before: uuid.nullable().describe('The descriptionVersion returned with the task.'),
       after: markdown.nullable().describe('The full replacement Markdown, or null to clear it.'),
