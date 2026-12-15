@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { expect, type Page, test } from '@playwright/test';
 import { agentsResponseSchema } from '../packages/shared/src/agents';
 import { mcpAgentTools, mcpTools } from '../packages/shared/src/mcp';
 import {
@@ -7,6 +6,7 @@ import {
   mcpTokensResponseSchema,
 } from '../packages/shared/src/mcpTokens';
 import { STARTER_STATUSES } from '../packages/shared/src/statuses';
+import { expect, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, connectMcp, postMcp, shapeRows, signUp } from './helpers';
 
 // Agents named apart from their tokens (THR-201, docs/data-model.md "Agent"): Settings → Agents

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { expect, type Page, test } from '@playwright/test';
 import { fixture, taskRow, workspaceFixture } from './board-helpers';
+import { expect, type Page, test } from './fixtures';
 
 /** A card in a column, by the end of its accessible name. */
 const cardIn = (page: Page, column: string, title: string) =>

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { z } from 'zod';
+import { type APIRequestContext, expect, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, createAccount, postMcp, signUp } from './helpers';
 
 const CALLBACK = 'https://connector.example/callback';

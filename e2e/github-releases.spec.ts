@@ -1,8 +1,8 @@
 import { createHmac, randomUUID } from 'node:crypto';
-import { expect, test } from '@playwright/test';
 import { githubReleaseSchema } from '../packages/shared/src/github';
 import { STARTER_STATUSES } from '../packages/shared/src/statuses';
 import { fixture } from './board-helpers';
+import { expect, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, createAccount, shapeRows } from './helpers';
 
 test('manual releases and lightweight tags survive disconnect and stay project scoped @api', async ({

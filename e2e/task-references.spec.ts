@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { type APIRequestContext, expect, type Locator, type Page, test } from '@playwright/test';
+import { type APIRequestContext, expect, type Locator, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, shapeRows, signUp } from './helpers';
 
 // THR-110: `#KEY-N` in descriptions and comments, drawn as links over plain stored text.

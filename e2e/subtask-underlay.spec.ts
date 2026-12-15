@@ -1,6 +1,5 @@
-import { expect, type Page, test } from '@playwright/test';
-
 import { card, fixture, settled } from './board-helpers';
+import { expect, type Page, test } from './fixtures';
 
 /**
  * A card's subtasks unfolding under it in the backlog's masonry: the cards below move with the

@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { type APIRequestContext, expect, type Locator, type Page, test } from '@playwright/test';
 import { STARTER_STATUSES } from '../packages/shared/src/statuses';
 import {
   webhookQuietModeSchema,
   webhookSecretResponseSchema,
   webhooksResponseSchema,
 } from '../packages/shared/src/webhooks';
+import { type APIRequestContext, expect, type Locator, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, createAccount, signUp } from './helpers';
 import { startReceiver } from './webhook-helpers';
 

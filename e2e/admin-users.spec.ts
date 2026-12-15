@@ -1,4 +1,4 @@
-import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
+import { type APIRequestContext, expect, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, bearerToken, createAccount, signUp } from './helpers';
 
 const origin = () => new URL(test.info().project.use.baseURL ?? '').origin;

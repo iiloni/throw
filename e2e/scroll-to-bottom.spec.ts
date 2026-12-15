@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { expect, type Locator, type Page, test } from '@playwright/test';
 import { card, fixture } from './board-helpers';
+import { expect, type Locator, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT } from './helpers';
 
 /**

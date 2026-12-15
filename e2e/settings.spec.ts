@@ -1,5 +1,5 @@
-import { type CDPSession, expect, type Page, test } from '@playwright/test';
 import { fixture } from './board-helpers';
+import { type CDPSession, expect, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, signUp, switcherItem } from './helpers';
 
 async function pullSettings(

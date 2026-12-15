@@ -1,12 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { createHmac, randomUUID } from 'node:crypto';
-import { type APIRequestContext, expect, test } from '@playwright/test';
 import {
   githubConnectionResponseSchema,
   githubConnectionSecretResponseSchema,
 } from '../packages/shared/src/github';
 import { STARTER_STATUSES } from '../packages/shared/src/statuses';
 import { webhooksResponseSchema } from '../packages/shared/src/webhooks';
+import { type APIRequestContext, expect, test } from './fixtures';
 import { createAccount } from './helpers';
 
 type Account = Awaited<ReturnType<typeof createAccount>>;

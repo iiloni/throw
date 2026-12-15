@@ -2,9 +2,9 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
-import { expect, type Locator, type Page, test } from '@playwright/test';
 import { z } from 'zod';
 import { fixture } from './board-helpers';
+import { expect, type Locator, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, shapeRows } from './helpers';
 
 /**

@@ -1,5 +1,5 @@
-import { expect, type Page, test } from '@playwright/test';
 import { fixture } from './board-helpers';
+import { expect, type Page, test } from './fixtures';
 
 type Sample = {
   width: number;

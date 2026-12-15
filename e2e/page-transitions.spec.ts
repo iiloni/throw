@@ -1,5 +1,5 @@
-import { expect, type Page, test } from '@playwright/test';
 import { card, workspaceFixture } from './board-helpers';
+import { expect, type Page, test } from './fixtures';
 import { switcherItem } from './helpers';
 
 type Transition = { types: string[]; names: string[]; animations: string[]; dockBlur: string };

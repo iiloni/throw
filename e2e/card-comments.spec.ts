@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { type Browser, expect, type Page, test } from '@playwright/test';
 import { createMcpTokenResponseSchema } from '../packages/shared/src/mcpTokens';
 import { STARTER_STATUSES } from '../packages/shared/src/statuses';
+import { type Browser, expect, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, connectMcp, shapeRows, signUp } from './helpers';
 
 // A board card's comment mark (spec, "Cards"): the count once a task has a comment, marked new

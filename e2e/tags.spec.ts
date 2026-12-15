@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test } from '@playwright/test';
 import { z } from 'zod';
 import { API_PROTOCOL_HEADER, API_PROTOCOL_VERSION } from '../packages/shared/src';
+import { expect, test } from './fixtures';
 import { createAccount, shapeRows } from './helpers';
 import { newTag, taggedTask, tagProject, tagTaskUpdate } from './tag-helpers';
 

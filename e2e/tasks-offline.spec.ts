@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { expect, type Page, test } from '@playwright/test';
 import { card, taskRow, workspaceFixture } from './board-helpers';
+import { expect, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, shapeRows, signUp } from './helpers';
 
 // This exercises chained conflicts through the app's own actions; board.spec.ts covers UI

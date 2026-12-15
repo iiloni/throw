@@ -1,5 +1,5 @@
-import { expect, type Page, test } from '@playwright/test';
 import { card, fixture } from './board-helpers';
+import { expect, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT } from './helpers';
 
 /** The expanded pane (ADR 0012): Catch's “Expand note” beside Back, over the whole board. */

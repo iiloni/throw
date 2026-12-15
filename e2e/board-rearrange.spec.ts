@@ -1,5 +1,5 @@
-import { expect, type Page, test } from '@playwright/test';
 import { cardIds, fixture } from './board-helpers';
+import { expect, type Page, test } from './fixtures';
 
 /**
  * Records, frame by frame, what the board's rearrangement motion does: the places it shifts
