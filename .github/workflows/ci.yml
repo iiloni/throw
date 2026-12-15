@@ -18,21 +18,27 @@ permissions:
 concurrency:
   # PR updates supersede old commits and label state. Main/release requests still queue
   # by exact commit so a release never cancels the CI it is waiting for.
-  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.sha }}
+  # An unrelated label must neither cancel tests nor replace the required check.
+  group: ci-${{ github.event_name == 'pull_request' && ((!github.event.label || github.event.label.name == 'merge on pass' || github.event.label.name == 'run e2e') && format('pr-{0}', github.event.pull_request.number) || github.run_id) || github.sha }}
   queue: ${{ github.event_name == 'pull_request' && 'single' || 'max' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   reuse:
+    if: ${{ !github.event.label || github.event.label.name == 'merge on pass' || github.event.label.name == 'run e2e' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     outputs:
       run_checks: ${{ steps.ci.outputs.run_checks }}
       pr_ci_source: ${{ steps.ci.outputs.pr_ci_source }}
-      docs_only: ${{ steps.scope.outputs.docs_only }}
+      scope: ${{ steps.scope.outputs.scope }}
+      specs: ${{ steps.scope.outputs.specs }}
+      parent: ${{ steps.scope.outputs.parent }}
+      tree: ${{ steps.scope.outputs.tree }}
       run_e2e: ${{ steps.ci.outputs.run_e2e }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -45,49 +51,39 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile --filter throw
-      # Only a PR or a push has a change to read; a manual or release request tests the
-      # commit, whatever last changed in it. Anything unreadable counts as code.
-      - name: Decide whether the change is documentation only
-        id: scope
+      - id: scope
         env:
-          EVENT_NAME: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
-        run: |
-          base=
-          case "$EVENT_NAME" in
-            pull_request) base='HEAD^1' ;;
-            push) git fetch --quiet --depth=1 origin "$BEFORE" && base="$BEFORE" || true ;;
-          esac
-          docs_only=false
-          if [[ -n "$base" ]]; then
-            docs_only=$(git diff --name-only --no-renames "$base" HEAD | node scripts/change-scope.ts)
-          fi
-          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
-          echo "Documentation only: $docs_only"
-      - name: Decide whether to reuse full CI
+          FORCE_FULL: ${{ contains(github.event.pull_request.labels.*.name, 'run e2e') }}
+        run: node scripts/change-scope.ts
+      # Preserve the release queue and its explicit retry policy before consulting PRs.
+      - id: exact
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/wait-for-ci.ts check
+      - name: Decide whether to reuse CI
         id: ci
         env:
           GH_TOKEN: ${{ github.token }}
-          EVENT_NAME: ${{ github.event_name }}
-          EVENT_ACTION: ${{ github.event.action }}
+          BEFORE: ${{ github.event.before }}
+          TREE: ${{ steps.scope.outputs.tree }}
+          EXPECTED_SCOPE: ${{ steps.scope.outputs.expected }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          DOCS_ONLY: ${{ steps.scope.outputs.docs_only }}
-          # `run e2e` always tests. Other PRs wait for `merge on pass` and skip E2E for docs.
-          E2E_REQUESTED: ${{ contains(github.event.pull_request.labels.*.name, 'run e2e') || steps.scope.outputs.docs_only != 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'merge on pass')) }}
+          NEEDS_CHECKS: ${{ steps.exact.outputs.run_checks }}
+          SINGLE_PUSH: ${{ steps.scope.outputs.single_push }}
+          APPROVING: ${{ github.event.action == 'labeled' && github.event.label.name == 'merge on pass' }}
+          E2E_REQUESTED: ${{ steps.scope.outputs.scope != 'docs' && steps.scope.outputs.scope != 'native' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'merge on pass') || contains(github.event.pull_request.labels.*.name, 'run e2e')) }}
         run: |
           echo "run_e2e=$E2E_REQUESTED" >> "$GITHUB_OUTPUT"
-          if [[ "$EVENT_NAME" == pull_request ]]; then
-            if [[ "$E2E_REQUESTED" == true && "$DOCS_ONLY" == false && "$GITHUB_RUN_ATTEMPT" == 1 &&
-                  ( "$EVENT_ACTION" == labeled || "$EVENT_ACTION" == unlabeled ) ]]; then
-              node scripts/pr-ci-reuse.ts
-            else
-              echo 'run_checks=true' >> "$GITHUB_OUTPUT"
-            fi
-          elif [[ "$EVENT_NAME" == merge_group ]]; then
-            echo 'run_checks=true' >> "$GITHUB_OUTPUT"
+          if [[ "$NEEDS_CHECKS" == false ]]; then
+            echo 'run_checks=false' >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_RUN_ATTEMPT" == 1 && "$E2E_REQUESTED" == true &&
+                  ( "$SINGLE_PUSH" == true || "$APPROVING" == true ) ]]; then
+            node scripts/pr-ci-reuse.ts
           else
-            node scripts/wait-for-ci.ts check
+            echo 'run_checks=true' >> "$GITHUB_OUTPUT"
           fi
 
   check:
@@ -99,7 +95,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The Actions run's head_sha is the branch tip, not the merge commit tested here.
       - name: Full CI for PR ${{ github.event.pull_request.number }} at ${{ github.sha }}
-        if: github.event_name == 'pull_request' && needs.reuse.outputs.run_e2e == 'true'
+        if: github.event_name == 'pull_request' && needs.reuse.outputs.scope == 'full' && needs.reuse.outputs.run_e2e == 'true'
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -107,12 +103,14 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm check
+      - run: bash scripts/ci-check.sh "$SCOPE"
+        env:
+          SCOPE: ${{ needs.reuse.outputs.scope }}
 
   android-build:
     name: android build
     needs: reuse
-    if: needs.reuse.outputs.run_checks == 'true' && needs.reuse.outputs.docs_only != 'true'
+    if: needs.reuse.outputs.run_checks == 'true' && contains(fromJSON('["full","web","native"]'), needs.reuse.outputs.scope)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -144,7 +142,7 @@ jobs:
   e2e-desktop:
     name: e2e desktop (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: reuse
-    if: needs.reuse.outputs.run_checks == 'true' && needs.reuse.outputs.run_e2e == 'true'
+    if: needs.reuse.outputs.run_checks == 'true' && needs.reuse.outputs.run_e2e == 'true' && needs.reuse.outputs.scope != 'specs'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy: &e2e-shards
@@ -191,14 +189,23 @@ jobs:
           cache-to: ${{ env.PROJECT == 'desktop' && matrix.shard == 1 && 'type=gha,scope=dev-image,mode=max' || '' }}
       # Exercises the same worktree stack developers and agents use.
       - run: ./scripts/dev.sh up
-      # The unit tests also run inside the stack, beside a real Postgres, which the check
-      # job's bare runner lacks. They and the API tests ride on one project's runner.
-      - if: env.PROJECT == 'android' && matrix.shard == 1
-        run: ./scripts/dev.sh test
-      # The tests that only call the API open no page, so they run once.
-      - if: env.PROJECT == 'android' && matrix.shard == 1
+      # The bare check runner already ran unit tests. Only these need Postgres.
+      - if: env.PROJECT == 'android' && matrix.shard == 1 && (needs.reuse.outputs.scope == 'full' || needs.reuse.outputs.scope == 'server')
+        run: ./scripts/dev.sh exec pnpm --filter @throw/server test .integration.test.ts
+      - if: env.PROJECT == 'android' && matrix.shard == 1 && (needs.reuse.outputs.scope != 'web' || needs.reuse.outputs.specs != '')
         run: ./scripts/dev.sh e2e --project=api --workers=1
-      - run: ./scripts/dev.sh e2e --project=$PROJECT --shard=${{ matrix.shard }}/${{ strategy.job-total }} --workers=1
+      - if: env.PROJECT != 'selected'
+        run: ./scripts/dev.sh e2e --project=$PROJECT --shard=${{ matrix.shard }}/${{ strategy.job-total }} --workers=1
+      # One stack, all applicable projects (including API), no empty shards.
+      - if: env.PROJECT == 'selected'
+        env:
+          SPECS: ${{ needs.reuse.outputs.specs }}
+        run: |
+          read -ra files <<< "$SPECS"
+          (( ${#files[@]} > 0 ))
+          # Playwright matches each argument as a regular expression.
+          for i in "${!files[@]}"; do files[i]="/${files[i]//./\\.}$"; done
+          ./scripts/dev.sh e2e --workers=1 "${files[@]}"
       - if: failure()
         run: ./scripts/dev.sh logs-once
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -211,7 +218,7 @@ jobs:
   e2e-android:
     name: e2e android (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: reuse
-    if: needs.reuse.outputs.run_checks == 'true' && needs.reuse.outputs.run_e2e == 'true'
+    if: needs.reuse.outputs.run_checks == 'true' && needs.reuse.outputs.run_e2e == 'true' && needs.reuse.outputs.scope != 'specs'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy: *e2e-shards
@@ -219,12 +226,25 @@ jobs:
       PROJECT: android
     steps: *e2e-steps
 
+  e2e-selected:
+    name: changed E2E specs
+    needs: reuse
+    if: needs.reuse.outputs.run_checks == 'true' && needs.reuse.outputs.run_e2e == 'true' && needs.reuse.outputs.scope == 'specs'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        shard: [1]
+    env:
+      PROJECT: selected
+    steps: *e2e-steps
+
   # One result per project under the names the release workflow waits for
   # (scripts/wait-for-ci.ts), however many runners its tests are split over.
   e2e-desktop-passed:
     name: e2e (desktop)
     needs: [reuse, e2e-desktop]
-    if: always() && needs.reuse.outputs.run_checks == 'true' && needs.reuse.outputs.run_e2e == 'true'
+    if: always() && needs.reuse.outputs.run_checks == 'true' && needs.reuse.outputs.run_e2e == 'true' && needs.reuse.outputs.scope != 'specs'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -233,7 +253,7 @@ jobs:
   e2e-android-passed:
     name: e2e (android)
     needs: [reuse, e2e-android]
-    if: always() && needs.reuse.outputs.run_checks == 'true' && needs.reuse.outputs.run_e2e == 'true'
+    if: always() && needs.reuse.outputs.run_checks == 'true' && needs.reuse.outputs.run_e2e == 'true' && needs.reuse.outputs.scope != 'specs'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -241,10 +261,11 @@ jobs:
 
   # Require this check in branch protection: GitHub accepts conditionally skipped jobs,
   # so requiring the E2E jobs alone would let a PR merge without testing or approval.
-  validation:
-    name: validation
-    needs: [reuse, check, android-build, e2e-desktop-passed, e2e-android-passed]
-    if: always()
+  gate:
+    # A skipped job named validation would count as a passing required check.
+    name: ${{ needs.reuse.result == 'skipped' && 'Unrelated label' || 'validation' }}
+    needs: [reuse, check, android-build, e2e-desktop-passed, e2e-android-passed, e2e-selected]
+    if: always() && needs.reuse.result != 'skipped'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -254,9 +275,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Verify current approval before reusing PR checks
+          fetch-depth: 2
+      - name: Verify current approval for the tested head
         id: approval
-        if: github.event_name == 'pull_request' && needs.reuse.outputs.pr_ci_source != '' && contains(github.event.pull_request.labels.*.name, 'merge on pass')
+        if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'merge on pass')
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         with:
           script: |
@@ -272,7 +294,9 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           EVENT_ACTION: ${{ github.event.action }}
           E2E_REQUESTED: ${{ needs.reuse.outputs.run_e2e }}
-          DOCS_ONLY: ${{ needs.reuse.outputs.docs_only }}
+          SCOPE: ${{ needs.reuse.outputs.scope }}
+          FORCE_FULL: ${{ contains(github.event.pull_request.labels.*.name, 'run e2e') }}
+          SELECTED_RESULT: ${{ needs.e2e-selected.result }}
           MERGE_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'merge on pass') }}
           REUSE_RESULT: ${{ needs.reuse.result }}
           RUN_CHECKS: ${{ needs.reuse.outputs.run_checks }}
@@ -283,3 +307,13 @@ jobs:
           DESKTOP_RESULT: ${{ needs.e2e-desktop-passed.result }}
           ANDROID_RESULT: ${{ needs.e2e-android-passed.result }}
         run: bash scripts/ci-validation.sh
+      # This marker is evidence for a main push only. Releases require real jobs on the tag SHA.
+      - name: Validated PR ${{ github.event.pull_request.number }} on ${{ needs.reuse.outputs.parent }} with tree ${{ needs.reuse.outputs.tree }} using ${{ needs.reuse.outputs.pr_ci_source && 'full' || needs.reuse.outputs.scope }} at ${{ github.sha }}
+        if: github.event_name == 'pull_request' && needs.reuse.outputs.parent != ''
+        env:
+          TREE: ${{ needs.reuse.outputs.tree }}
+          BASE: ${{ needs.reuse.outputs.parent }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^1)" = "$BASE"
+          test "$(git rev-parse HEAD^{tree})" = "$TREE"
