@@ -41,8 +41,9 @@ export function cardButtonClass(compact: boolean) {
 }
 
 /**
- * The card's head: its project's mark (dotted while unread), its key and project, a mention or
- * reply addressed to the reader, and `trailing` (when) at its end; its title, whole, below.
+ * The card's head, one line: its project's mark (dotted while unread), its key and title, cut
+ * short rather than wrapped, a mention or reply addressed to the reader, and `trailing` (when)
+ * at its end. The project shows in the mark's tint and the key.
  */
 export function CardHead({
   project,
@@ -54,7 +55,7 @@ export function CardHead({
   className,
   compact,
 }: {
-  project: Pick<ActivityProject, 'name' | 'color' | 'icon'> | undefined;
+  project: Pick<ActivityProject, 'color' | 'icon'> | undefined;
   taskKey: string;
   title: string;
   unread?: boolean;
@@ -65,62 +66,63 @@ export function CardHead({
   compact: boolean;
 }) {
   return (
-    <>
-      <span className={cn('flex min-w-0 items-center gap-2', compact ? 'h-5' : 'h-6', className)}>
-        <span
-          data-color={project?.color}
-          className={cn(
-            'relative flex shrink-0 items-center justify-center bg-tint text-tint-accent has-[>[data-project-icon=custom]]:bg-transparent',
-            compact ? 'size-5 rounded-md' : 'size-6 rounded-lg',
-          )}
-        >
-          <ProjectIcon
-            name={project?.icon ?? null}
-            className={compact ? 'size-3' : 'size-3.5'}
-            customClassName={compact ? 'size-5' : 'size-6'}
-          />
-          {unread && (
-            <span
-              aria-hidden
-              data-unread-dot=""
-              className="absolute -top-1 -right-1 size-2.5 rounded-full bg-brand ring-2 ring-[var(--row-fill)]"
-            />
-          )}
-        </span>
-        <span
-          data-color={project?.color}
-          className="shrink-0 font-semibold text-tint-accent text-xs tabular-nums"
-        >
-          {taskKey}
-        </span>
-        {project && (
-          <span className="min-w-0 truncate text-muted-foreground text-xs">{project.name}</span>
+    <span className={cn('flex min-w-0 items-center gap-2', compact ? 'h-5' : 'h-6', className)}>
+      <span
+        data-color={project?.color}
+        className={cn(
+          'relative flex shrink-0 items-center justify-center bg-tint text-tint-accent has-[>[data-project-icon=custom]]:bg-transparent',
+          compact ? 'size-5 rounded-md' : 'size-6 rounded-lg',
         )}
-        {addressed && (
+      >
+        <ProjectIcon
+          name={project?.icon ?? null}
+          className={compact ? 'size-3' : 'size-3.5'}
+          customClassName={compact ? 'size-5' : 'size-6'}
+        />
+        {unread && (
           <span
-            data-color="mint"
-            className="flex shrink-0 items-center gap-1 rounded-md bg-tint px-1.5 font-medium text-[0.6875rem] text-tint-accent leading-5"
-          >
-            {addressed === 'mention' ? (
-              <AtSign aria-hidden className="size-3" />
-            ) : (
-              <Reply aria-hidden className="size-3" />
-            )}
-            {addressed === 'mention' ? 'Mention' : 'Reply'}
-          </span>
+            aria-hidden
+            data-unread-dot=""
+            className="absolute -top-1 -right-1 size-2.5 rounded-full bg-brand ring-2 ring-[var(--row-fill)]"
+          />
         )}
-        {trailing && <span className="ml-auto flex shrink-0 items-center pl-1">{trailing}</span>}
       </span>
       <span
+        data-color={project?.color}
+        className="shrink-0 font-semibold text-tint-accent text-xs tabular-nums"
+      >
+        {taskKey}
+      </span>
+      <span
+        data-card-title=""
         className={cn(
-          'line-clamp-2 [overflow-wrap:anywhere]',
-          compact ? 'text-[0.875rem] leading-5' : 'text-[0.9375rem] leading-[1.375rem]',
+          'min-w-0 flex-1 truncate',
+          compact ? 'text-[0.8125rem]' : 'text-sm',
           unread ? 'font-semibold' : 'font-medium',
         )}
       >
         {title}
       </span>
-    </>
+      {addressed && (
+        <span
+          data-color="mint"
+          className={cn(
+            'flex shrink-0 items-center gap-1 rounded-md bg-tint font-medium text-[0.6875rem] text-tint-accent leading-5',
+            compact ? 'size-5 justify-center' : 'px-1.5',
+          )}
+        >
+          {addressed === 'mention' ? (
+            <AtSign aria-hidden className="size-3" />
+          ) : (
+            <Reply aria-hidden className="size-3" />
+          )}
+          <span className={compact ? 'sr-only' : undefined}>
+            {addressed === 'mention' ? 'Mention' : 'Reply'}
+          </span>
+        </span>
+      )}
+      {trailing && <span className="flex shrink-0 items-center pl-1">{trailing}</span>}
+    </span>
   );
 }
 

@@ -189,7 +189,8 @@ describe('UnreadList', () => {
       'Mentioned you · Moved to In Review · 3 updates',
     );
     expect(within(row).getByText('Orchestrator')).toBeInTheDocument();
-    expect(within(row).getByText('Inbox')).toBeInTheDocument();
+    // The project shows in its mark's tint and the key, not by name.
+    expect(within(row).queryByText('Inbox')).toBeNull();
     // When, who and what happened describe the card's button, not only its title.
     expect(
       screen.getByRole('button', { name: 'INB-1 Answer the agent' }),
@@ -294,7 +295,8 @@ describe('UnreadList, compact (THR-280)', () => {
     );
     expect(within(row).getByText('Orchestrator')).toBeInTheDocument();
     expect(within(row).getByText('INB-1')).toBeInTheDocument();
-    expect(within(row).getByText('Inbox')).toBeInTheDocument();
+    // The project shows in its mark's tint and the key, not by name.
+    expect(within(row).queryByText('Inbox')).toBeNull();
   });
 
   it('keeps its actions over the row’s end until a pointer or keyboard focus reaches it', () => {
