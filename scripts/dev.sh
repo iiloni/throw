@@ -204,6 +204,9 @@ case "$command" in
     github-sim)
         "${compose[@]}" exec -T app pnpm --filter @throw/server exec tsx src/dev/githubSim.ts "$@"
         ;;
+    activity-sim)
+        "${compose[@]}" exec -T app pnpm --filter @throw/server exec tsx src/dev/activitySim.ts "$@"
+        ;;
     seed)
         "${compose[@]}" exec -T -e "THROW_SEED_PROFILE=${1:-demo}" app pnpm db:seed
         ;;
@@ -342,6 +345,12 @@ Usage: ./scripts/dev.sh <command>
     PR/issue number defaults to the task number. Use --pr N or --issue N to select another.
     For manual connections: --repo OWNER/REPO --token URL_TOKEN --secret SIGNING_SECRET
     --url BASE_URL overrides the app URL (as reachable from the worktree's app container).
+  activity-sim [options]  Make unread Activity for the seeded admin: an agent of theirs
+                      comments on random open tasks and changes their priority over MCP
+    --tasks N (default 3) --project KEY --workspace NAME --agent NAME (default Dev agent)
+    --mention (address the comments to the account) --comment-only
+    --email EMAIL --password PASSWORD for another account
+    Example: ./scripts/dev.sh activity-sim --tasks 5 --project THR --mention
   seed [demo|basic]   Re-run idempotent seeding
   check               Lint, typecheck, unit tests and build (in the container)
   production-smoke    Disposable production boot, backup and restore check

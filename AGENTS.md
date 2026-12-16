@@ -163,7 +163,7 @@ leave by `Activity/leaving.ts`: a read plans its task's exit before the outbox w
 (`readRow`, `readAll`), and each `UnreadItem` slides off and folds by painted frames
 (`leaveSteps`, `animateSteady`), staggered from the top for Mark all read, while a list emptied
 says it is caught up only once they have gone. The open task's cards stay, read, until another
-opens or it closes; on a phone they wait for the task screen to settle back (`useTaskSurfaceShown`).
+opens or it closes; on a phone they wait for the task screen to settle back (`useTaskSurfaceShown`). A phone's task screen grows out of a card and crossfades back into it, page and all, rather than landing on a board card's face (`data-task-origin` with `data-task-blend`, `TaskRect.blend` in `Board/taskTransition.ts`).
 A touch swipes a card sideways to read it (`Activity/SwipeRead.tsx`, after Catch's
 `SwipeArchiveCard`: a check pulled out from behind it arms past `RELEASE_DISTANCE` with a haptic,
 claiming the touch by `claims` and never from within `BACK_EDGE` of either side); a mouse keeps Mark read.
@@ -609,7 +609,11 @@ A fresh demo seed connects the admin’s Throw project to `iiloni/throw`. House 
 available for testing connection setup. Existing demo tasks and connection edits survive
 re-seeding. Run `./scripts/dev.sh github-sim pr-ready THR-1` to move its draft PR to review,
 then `checks-pass THR-1`, `review-approve THR-1` and `pr-merge THR-1` with the same command.
-Use `github-sim release --tag v0.2.0` to bind the next release. See `./scripts/dev.sh help`
+Use `github-sim release --tag v0.2.0` to bind the next release.
+`./scripts/dev.sh activity-sim` makes unread Activity for the seeded admin: an agent of theirs
+(`Dev agent`) comments on random open tasks and changes their priority over MCP, through a
+token made and deleted for the run (`apps/server/src/dev/activitySim.ts`; `--tasks`,
+`--project`, `--mention` and the rest in `./scripts/dev.sh help`). See `./scripts/dev.sh help`
 for manual connection overrides. On a fresh demo, `./scripts/github-seed-test.sh` verifies
 that a second seed preserves the GitHub fixtures.
 
