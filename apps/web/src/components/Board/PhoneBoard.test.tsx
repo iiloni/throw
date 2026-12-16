@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { type DragState, drag } from './drag';
 import { mockBoards } from './mockData';
 import type { BoardData, Project, Status, Task } from './model';
 import { FlowTrack, type Folding, PhoneBoard, phoneColumns } from './PhoneBoard';
@@ -16,6 +17,25 @@ const statuses = (...names: string[]) =>
       color: null,
     }),
   );
+
+const heldCard: DragState = {
+  ids: ['task'],
+  width: 280,
+  height: 80,
+  grab: { x: 20, y: 20 },
+  origin: 'active',
+  priority: 3,
+  target: null,
+  rail: null,
+  phase: 'dragging',
+  swallowed: false,
+  touch: true,
+  over: false,
+  page: 0,
+  nest: null,
+  promote: false,
+  moved: true,
+};
 
 describe('phoneColumns', () => {
   const [next, implementation, review] = statuses('Next', 'Implementation', 'Review');
@@ -94,6 +114,19 @@ describe('FlowTrack', () => {
   it('offers no fold for the last column left open', () => {
     track({}, [all[1]!]);
     expect(screen.queryByRole('button', { name: /^Collapse/ })).not.toBeInTheDocument();
+  });
+
+  it('opens the current column’s options from its name, but not while a card is held', () => {
+    const onOptions = vi.fn();
+    const { rerender } = render(
+      <FlowTrack statuses={all} page={1} onTurn={vi.fn()} onOptions={onOptions} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Implementation column options' }));
+    expect(onOptions).toHaveBeenCalledWith({ id: 'implementation', name: 'Implementation' });
+    act(() => drag.set(heldCard));
+    rerender(<FlowTrack statuses={all} page={1} onTurn={vi.fn()} onOptions={onOptions} />);
+    expect(screen.queryByRole('button', { name: /column options$/ })).not.toBeInTheDocument();
+    act(() => drag.set(null));
   });
 
   it('stays a plain track without folding, as on the workspace board', () => {

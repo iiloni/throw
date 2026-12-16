@@ -10,6 +10,7 @@ import { useBackHandler } from '@/lib/backButton';
 import { haptics } from '@/lib/haptics';
 import { springs } from '@/lib/motion';
 import { cn } from '@/lib/utils';
+import { useColumnOptions } from './ColumnOptions';
 import { drag, holding, makingWay } from './drag';
 import { type Lane, priorityName, targetCategory, workspaceLanes } from './model';
 import { DOCK_SPACE, dockButton, FlowTrack, MovePanel, PeekEdge, pageClass } from './PhoneBoard';
@@ -69,7 +70,8 @@ export function WorkspacePhoneBoard({
   const { open: searching, onOpen: setSearching } = searchState;
   const closeSearch = useCallback(() => setSearching(false), [setSearching]);
   const { search } = usePhonePalette({ project, onSearchPage: setSearching, onCaptureTitle });
-  const covered = state.openTaskId !== null || searching;
+  const columnOptions = useColumnOptions(project);
+  const covered = state.openTaskId !== null || searching || columnOptions.page !== null;
   useBackHandler(state.selection.length > 0, () => update({ selection: [] }));
 
   const dock = (
@@ -117,8 +119,8 @@ export function WorkspacePhoneBoard({
     ),
     move: !task && (makingWay(held) || pick) ? <MovePanel pick={pick} /> : null,
     gesturesDisabled: held !== null || fingerDown || (!!task && !task.page),
-    page: task ? task.page : searching ? search : null,
-    onClosePage: task ? task.closePage : searching ? closeSearch : undefined,
+    page: task ? task.page : searching ? search : columnOptions.page,
+    onClosePage: task ? task.closePage : searching ? closeSearch : columnOptions.close,
     raised: !!task || raised,
   });
 
@@ -132,7 +134,13 @@ export function WorkspacePhoneBoard({
         {syncIndicator && (
           <div className="px-5 text-muted-foreground empty:hidden">{syncIndicator}</div>
         )}
-        <FlowTrack statuses={pages} page={page} onTurn={turnTo} folding={folding} />
+        <FlowTrack
+          statuses={pages}
+          page={page}
+          onTurn={turnTo}
+          folding={folding}
+          onOptions={columnOptions.open}
+        />
         <NarrowedBar />
       </header>
 

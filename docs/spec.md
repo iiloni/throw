@@ -464,6 +464,15 @@ motion.
   track as a short handle in its place; tapping it opens the column and turns to it. The last open
   column does not fold, and a board whose every column was folded on a desktop shows its first.
   Cards still reach a folded column through the move drawer.
+- A column can fold itself while it is empty (2026-12-16, "Auto-collapse when empty"), chosen
+  per column of each board on the device: from its menu on a desktop, and on a phone from the
+  column's name, which opens its options in the drawer. It folds as it empties and opens as a
+  card arrives, as if folded or opened by hand. Empty means no cards at all: search and filters
+  do not count, so typing never folds a column. Folding or opening it by hand holds until it
+  next empties or fills, and the setting stays on. Under a held card it stays a strip and takes
+  the drop there, opening once the card lands; a card carried from the keyboard opens it, so the
+  card stays in view, and it folds again if the card is carried on or put back. Turning the
+  setting off leaves the column as it is.
 - The board has no title row. The project's name is in the expanded navigation rail, and in
   a tooltip on the project's icon when the rail is collapsed.
 - A list of cards fades out over its last few pixels at the top or bottom while
@@ -804,7 +813,8 @@ view, so it reads and moves the same way.
   on a phone as handles on the flow track the pager skips, remembered on the device by lane or
   category, so a folded Review stays folded in every workspace and under any filter. A column
   never folded or opened follows what its category was set to before lanes; cancelled columns
-  start folded.
+  start folded. A lane set to fold while empty is set for this workspace's board, and
+  is empty while none of the shown projects has a card in it.
 - Cards are colored by project, because tag colors mean different things in each project.
   For the same reason their tag badges are neutral (2026-11-19).
   Each card names its own project's identifier, and its status where its column is a whole
