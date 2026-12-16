@@ -303,6 +303,32 @@ describe('UnreadList', () => {
     );
   });
 
+  it('keeps telling what it told once read, though the read lands just before its last change', async () => {
+    // One agent's burst, a comment and then a change, is one card, named after the comment.
+    const agent = { userId: 'me', viaTokenName: 'Orchestrator', viaAgentId: id(800) };
+    synced.comments = [{ ...comment(1, 1, '2026-12-13T09:00:00.000Z'), ...agent }];
+    synced.entries = [{ ...entry(1, 1, '2026-12-13T09:00:00.030Z'), ...agent }];
+    // The server's time for the task's last event falls a moment before the change's own.
+    const unread = notification(1, 1, '2026-12-13T09:00:00.010Z', { eventCount: 2 });
+    const { props, rerender } = unreadList({ rows: [unread] });
+    const before = document.querySelector(`[data-activity-row="${id(201)}"]`);
+    expect(textOf(before!)).toEqual(['Title Old to New', 'Looks good']);
+    fireEvent.click(screen.getByRole('button', { name: 'INB-1 Answer the agent' }));
+    rerender(
+      <UnreadList
+        {...props}
+        rows={[{ ...unread, readAt: unread.lastEventAt }]}
+        openTaskId={id(201)}
+      />,
+    );
+    // The same card, telling the same, so the task's screen goes home to the one it left.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    const after = document.querySelectorAll(`[data-activity-row="${id(201)}"]`);
+    expect(after).toHaveLength(1);
+    expect(after[0]).toBe(before);
+    expect(textOf(after[0]!)).toEqual(['Title Old to New', 'Looks good']);
+  });
+
   it('keeps a closed row until its task screen settles back into it, then lets it go', async () => {
     const { showTaskSurface } = await import('@/components/Board/taskTransition');
     const { props, rerender } = unreadList();

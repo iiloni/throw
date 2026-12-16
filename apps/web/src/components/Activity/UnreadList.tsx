@@ -133,13 +133,13 @@ export function UnreadList({
     const told = new Map<string, UnreadItems>();
     for (const row of shown) {
       const current = activity.get(row.taskId);
-      if (current && (isUnread(row) || current.total > 0)) {
+      const held = heldActivity.current.get(row.taskId);
+      // Once read, it keeps what it told: the read can land a moment before its last change's
+      // time, which would otherwise tell that change alone on a card drawn anew.
+      if (current && (isUnread(row) || (!held && current.total > 0))) {
         heldActivity.current.set(row.taskId, current);
         told.set(row.taskId, current);
-      } else {
-        const held = heldActivity.current.get(row.taskId);
-        if (held) told.set(row.taskId, held);
-      }
+      } else if (held) told.set(row.taskId, held);
     }
     return steadyKeys(unreadCards(shown, told, grouping), drawnKeys.current, aliases.current);
   }, [shown, activity, grouping]);

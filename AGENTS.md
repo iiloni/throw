@@ -163,7 +163,7 @@ leave by `Activity/leaving.ts`: a read plans its task's exit before the outbox w
 (`readRow`, `readAll`), and each `UnreadItem` slides off and folds by painted frames
 (`leaveSteps`, `animateSteady`), staggered from the top for Mark all read, while a list emptied
 says it is caught up only once they have gone. The open task's cards stay, read, until another
-opens or it closes; on a phone they wait for the task screen to settle back (`useTaskSurfaceShown`). A phone's task screen grows out of a card and crossfades back into it, page and all, rather than landing on a board card's face (`data-task-origin` with `data-task-blend`, `TaskRect.blend` in `Board/taskTransition.ts`).
+opens or it closes; on a phone they wait for the task screen to settle back (`useTaskSurfaceShown`). A phone's task screen grows out of a card and lands back in it as a board card's screen does, wearing a still copy of the card (`blendFace`) for its face and turning from the task's tint to the card's fill as it shrinks (`data-task-origin` with `data-task-blend`, `TaskRect.blend` in `Board/taskTransition.ts`). Once read, a kept task's cards keep telling what they told (`heldActivity`), so the card it left is the card it lands in.
 A touch swipes a card sideways to read it (`Activity/SwipeRead.tsx`, after Catch's
 `SwipeArchiveCard`: a check pulled out from behind it arms past `RELEASE_DISTANCE` with a haptic,
 claiming the touch by `claims` and never from within `BACK_EDGE` of either side); a mouse keeps Mark read.

@@ -16,6 +16,7 @@ import { TaskCardFace } from './TaskCard';
 import { TaskContentContext } from './taskContent';
 import { TaskEditorReadyContext, TaskScrollContext } from './taskMotionContext';
 import {
+  blendFace,
   findTaskCard,
   isVisibleOrigin,
   landTaskCard,
@@ -37,12 +38,6 @@ const CARD_BORDER = 1;
  * out in mid-air.
  */
 const ROW_DISSOLVE_DELAY = 0.35;
-/**
- * The progress below which a screen crossfades with a blended row (`TaskRect.blend`). The
- * collapse's curve spends most of its time near zero, so this is most of its second half, from
- * when the surface is a few rows tall.
- */
-const BLEND_BELOW = 0.3;
 /** The board card's resting shadow, worn over a relation row, which has no edge of its own. */
 const ROW_SHADOW = '0 1px 2px oklch(0 0 0 / 0.06)';
 
@@ -114,21 +109,29 @@ export function TaskScreenSurface({ task, covered = false }: { task: Task; cover
   const opacity = useTransform(() => {
     const rect = card.get();
     if (!rect) return fade.get();
-    if (rect.blend) return Math.min(1, progress.get() / BLEND_BELOW);
-    return rect.row ? rowFade.get() : 1;
+    return rect.row && !rect.blend ? rowFade.get() : 1;
   });
   const edgeOpacity = useTransform(() => (card.get() ? Math.max(0, 1 - progress.get() / 0.35) : 0));
-  const faceOpacity = useTransform(() => (card.get()?.row ? 0 : edgeOpacity.get()));
+  const faceOpacity = useTransform(() => {
+    const rect = card.get();
+    return rect?.row && !rect.blend ? 0 : edgeOpacity.get();
+  });
   const textOpacity = useTransform(() => {
     const rect = card.get();
     if (!rect) return reduced ? 1 : fade.get();
-    // A blended row's face shows through the page, which goes with the surface.
-    if (rect.blend) return 1;
     // A relation row has no card face to trade into, so the page stays visible further into
     // the shrink before the pill settles on the ribbon.
-    return rect.row
+    return rect.row && !rect.blend
       ? Math.max(0, Math.min(1, (progress.get() - 0.08) / 0.37))
       : Math.max(0, Math.min(1, (progress.get() - 0.25) / 0.45));
+  });
+  // Over a blended row the screen takes the row's fill as its page goes, so the row's copy
+  // fades in over its own colour rather than the task's.
+  const fill = useTransform(() => {
+    const rect = card.get();
+    if (!rect?.blend) return 'var(--tint, var(--card))';
+    const tint = Math.max(0, Math.min(1, (progress.get() - 0.25) / 0.45)) * 100;
+    return `color-mix(in oklab, var(--tint, var(--card)) ${tint}%, ${rect.fill})`;
   });
   const backdrop = useTransform(() => progress.get() * 0.35 * (reduced ? fade.get() : 1));
   const pageWidth = useTransform(() => viewport.get().width);
@@ -136,6 +139,10 @@ export function TaskScreenSurface({ task, covered = false }: { task: Task; cover
   const faceWidth = useTransform(
     () => (card.get()?.width ?? viewport.get().width) - 2 * CARD_BORDER,
   );
+  const blendWidth = useTransform(() => card.get()?.width ?? viewport.get().width);
+  // A blended row's copy, taken as the screen leaves it and again as it lands, so it wears the
+  // row as it is drawn then (read, say, since it opened).
+  const blendHost = useRef<HTMLDivElement>(null);
   // The card's own edge, which it is hidden with while the task is out of it. Without it, a
   // card landing in the backlog's glass drawer would read as part of the drawer until shown,
   // and an untinted task closing into a relation row would blend into the card beneath. A
@@ -143,17 +150,17 @@ export function TaskScreenSurface({ task, covered = false }: { task: Task; cover
   // parent is, does not appear only once the card is shown; a row has none of its own to wear.
   const edgeBorder = useTransform(() => {
     const rect = card.get();
-    if (rect && !rect.row) return rect.edge.border;
+    if (rect && (!rect.row || rect.blend)) return rect.edge.border;
     return color ? 'transparent' : 'var(--border)';
   });
   const edgeShadow = useTransform(() => {
     const rect = card.get();
-    return rect && !rect.row ? rect.edge.shadow : ROW_SHADOW;
+    return rect && (!rect.row || rect.blend) ? rect.edge.shadow : ROW_SHADOW;
   });
   const shadowOpacity = useTransform(() => edgeOpacity.get() * opacity.get());
   const edgeRaise = useTransform(() => {
     const rect = card.get();
-    return rect && !rect.row ? rect.edge.raise : 'none';
+    return rect && (!rect.row || rect.blend) ? rect.edge.raise : 'none';
   });
 
   useEffect(() => {
@@ -179,13 +186,17 @@ export function TaskScreenSurface({ task, covered = false }: { task: Task; cover
       };
     }
     if (isPresent && origin && !origin.row) setTaskCardHidden(task.id, true);
+    if (isPresent && origin?.blend) wear(blendHost.current, origin.element);
     let landing = 0;
     const originElement = origin?.element ?? null;
     const openedFromRow = origin?.row ?? false;
+    const blended = origin?.blend ?? false;
     // Land back on the exact opener element when it is still in view, so a task that appears
     // as both a subtask card and a blocker row never crosses between the two.
     const findLanding = () => {
       if (originElement && isVisibleOrigin(originElement)) return originElement;
+      // A blended row drawn anew stands in the same place, so the screen still goes home to it.
+      if (blended) return findTaskCard(task.id, 'row');
       if (openedFromRow) return null;
       return findTaskCard(task.id, 'card');
     };
@@ -193,7 +204,10 @@ export function TaskScreenSurface({ task, covered = false }: { task: Task; cover
     // list it is in may scroll.
     let target: HTMLElement | null = null;
     const follow = () => {
-      if (!target || !isVisibleOrigin(target)) target = findLanding();
+      if (!target || !isVisibleOrigin(target)) {
+        target = findLanding();
+        if (blended && target) wear(blendHost.current, target);
+      }
       if (target) card.set(taskCardRect(target));
     };
     const cancel = afterPaint(() => {
@@ -203,6 +217,7 @@ export function TaskScreenSurface({ task, covered = false }: { task: Task; cover
         const rect = target && taskCardRect(target);
         card.set(rect);
         if (rect) {
+          if (rect.blend) wear(blendHost.current, target);
           if (!rect.row) {
             setFace({
               showStatus: rect.showStatus,
@@ -240,8 +255,11 @@ export function TaskScreenSurface({ task, covered = false }: { task: Task; cover
       } else rowFade.jump(1);
       void Promise.all(animations).then(() => {
         if (!active) return;
-        if (isPresent) setSettled(true);
-        else {
+        if (isPresent) {
+          setSettled(true);
+          // Open, the screen wears no copy: the row's text is the row's alone until it closes.
+          wear(blendHost.current, null);
+        } else {
           cancelFrame(follow);
           setTaskCardHidden(task.id, false);
           safeToRemove?.();
@@ -328,8 +346,9 @@ export function TaskScreenSurface({ task, covered = false }: { task: Task; cover
         <motion.div
           data-task-surface=""
           data-color={color ?? undefined}
-          className="pointer-events-auto absolute top-0 left-0 overflow-hidden bg-[var(--tint,var(--card))]"
+          className="pointer-events-auto absolute top-0 left-0 overflow-hidden"
           style={{
+            background: fill,
             x,
             y,
             width,
@@ -356,20 +375,31 @@ export function TaskScreenSurface({ task, covered = false }: { task: Task; cover
             className="pointer-events-none absolute inset-0"
             style={{ opacity: edgeOpacity, backgroundImage: edgeRaise }}
           />
-          <motion.div
-            aria-hidden
-            data-task-face=""
-            className="pointer-events-none absolute top-px left-px"
-            style={{ width: faceWidth, opacity: faceOpacity }}
-          >
-            <TaskCardFace
-              project={project}
-              task={task}
-              showStatus={face.showStatus}
-              statusAsControl={face.statusControl}
-              parentMark={face.parentMark ? 'static' : 'none'}
+          {origin?.blend ? (
+            <motion.div
+              ref={blendHost}
+              aria-hidden
+              inert
+              data-task-face=""
+              className="pointer-events-none absolute top-0 left-0"
+              style={{ width: blendWidth, opacity: faceOpacity }}
             />
-          </motion.div>
+          ) : (
+            <motion.div
+              aria-hidden
+              data-task-face=""
+              className="pointer-events-none absolute top-px left-px"
+              style={{ width: faceWidth, opacity: faceOpacity }}
+            >
+              <TaskCardFace
+                project={project}
+                task={task}
+                showStatus={face.showStatus}
+                statusAsControl={face.statusControl}
+                parentMark={face.parentMark ? 'static' : 'none'}
+              />
+            </motion.div>
+          )}
           <motion.div
             aria-hidden
             data-task-edge=""
@@ -380,6 +410,11 @@ export function TaskScreenSurface({ task, covered = false }: { task: Task; cover
       </section>
     </>
   );
+}
+
+/** Dresses the screen in a blended row's copy. */
+function wear(host: HTMLElement | null, row: HTMLElement | null) {
+  host?.replaceChildren(...(row ? [blendFace(row)] : []));
 }
 
 function cardInDrawer(taskId: string) {
