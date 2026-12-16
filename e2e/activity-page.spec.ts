@@ -440,9 +440,11 @@ test.describe('the Activity sidebar', () => {
     await page.keyboard.type('deploy');
     const column = page.locator('[data-column]').first();
     const left = async () => (await column.boundingBox())?.x ?? -1;
-    // Once search's column has slid open out of the rail.
+    // offsetWidth rounds to 376 while the board can still be moving.
     await expect
-      .poll(() => search.evaluate((el) => el.parentElement?.parentElement?.offsetWidth))
+      .poll(() =>
+        search.evaluate((el) => el.parentElement?.parentElement?.getBoundingClientRect().width),
+      )
       .toBe(376);
     const columnLeft = await left();
     const stays = async () => expect(Math.abs((await left()) - columnLeft)).toBeLessThanOrEqual(1);
