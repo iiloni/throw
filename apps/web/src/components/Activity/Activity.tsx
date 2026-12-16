@@ -48,11 +48,7 @@ import { useLaunchScreenReady } from '@/lib/launchScreen';
 import { useDesktop } from '@/lib/media';
 import { springs } from '@/lib/motion';
 import { useNotificationSettings } from '@/lib/notificationSettings';
-import {
-  markAllNotificationsRead,
-  unreadIn,
-  useVisibleNotifications,
-} from '@/lib/notificationsState';
+import { unreadIn, useVisibleNotifications } from '@/lib/notificationsState';
 import { useAwaitingSync, useSyncStatus } from '@/lib/syncStatus';
 import { cn } from '@/lib/utils';
 import {
@@ -66,6 +62,7 @@ import {
   projectOptions,
 } from './ActivityControls';
 import { ActivityAllTab } from './AllTab';
+import { readAll } from './leaving';
 import { muteProject, UnreadList } from './UnreadList';
 
 export type ActivitySearch = {
@@ -201,7 +198,7 @@ export function Activity({
       online={!offline}
       onMarkAll={() => {
         haptics.success();
-        markAllNotificationsRead(workspaceId, projectId ?? undefined);
+        readAll(unread, workspaceId, projectId ?? undefined);
       }}
     />
   );

@@ -195,11 +195,11 @@ describe('UnreadList', () => {
     expect(
       screen.getByRole('button', { name: 'INB-1 Answer the agent' }),
     ).toHaveAccessibleDescription(
-      /^2 hr\. ago Mentioned you · Moved to In Review · 3 updates Orchestrator \S+ AM$/,
+      /^2 hr\. ago Mentioned you · Moved to In Review · 3 updates Orchestrator$/,
     );
   });
 
-  it('tells each unread change on a line of its own, and quotes comments under their author', () => {
+  it('tells each unread change on a line of its own, signed once at the card’s foot', () => {
     const agent = { userId: 'me', viaTokenName: 'Orchestrator', viaAgentId: id(800) };
     synced.entries = [
       { ...entry(1, 1, '2026-12-13T09:00:00.000Z'), ...agent, changes: [titleChange, sizeChange] },
@@ -219,8 +219,9 @@ describe('UnreadList', () => {
       [...card.querySelectorAll('[data-activity-item]')].map((item) => item.textContent?.trim()),
     ).toEqual(['Looks good', 'Title Old to New Size S']);
     expect(card.querySelector('[data-activity-quote]')).toHaveTextContent('Looks good');
-    expect(within(card).getByText('Another member')).toBeInTheDocument();
-    expect(within(card).getByText('Orchestrator')).toBeInTheDocument();
+    const bylines = card.querySelectorAll('[data-card-byline]');
+    expect(bylines).toHaveLength(1);
+    expect(bylines[0]).toHaveTextContent(/^Another member and Orchestrator$/);
     expect(card.querySelector('[data-activity-summary]')).toBeNull();
     // Read since its only change: the folded summary stands for what the device cannot tell.
     const other = document.querySelector(`[data-activity-row="${id(202)}"]`) as HTMLElement;
@@ -264,6 +265,40 @@ describe('UnreadList', () => {
     await waitFor(() =>
       expect(document.querySelector(`[data-activity-row="${id(202)}"]`)).toBeNull(),
     );
+  });
+
+  it('keeps a closed row until its task screen settles back into it, then lets it go', async () => {
+    const { showTaskSurface } = await import('@/components/Board/taskTransition');
+    const { props, rerender } = unreadList();
+    fireEvent.click(screen.getByRole('button', { name: 'INB-2 Second thread' }));
+    const read = rows.map((row) =>
+      row.taskId === id(202) ? { ...row, readAt: row.lastEventAt } : row,
+    );
+    let settle = () => {};
+    act(() => {
+      settle = showTaskSurface();
+    });
+    rerender(<UnreadList {...props} rows={read} openTaskId={id(202)} />);
+    // Back: the task screen is still closing into the card.
+    rerender(<UnreadList {...props} rows={read} openTaskId={null} />);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(document.querySelector(`[data-activity-row="${id(202)}"]`)).not.toBeNull();
+    act(() => settle());
+    await waitFor(() =>
+      expect(document.querySelector(`[data-activity-row="${id(202)}"]`)).toBeNull(),
+    );
+  });
+
+  it('lets the last cards read leave before it says it is caught up', async () => {
+    const { props, rerender } = unreadList();
+    const caughtUp = rows.map((row) => ({ ...row, readAt: row.lastEventAt }));
+    rerender(<UnreadList {...props} rows={caughtUp} />);
+    expect(screen.queryByRole('heading', { name: 'You’re all caught up' })).toBeNull();
+    expect(screen.getByRole('list', { name: 'Unread activity' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: 'You’re all caught up' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Unread activity' })).toBeNull();
   });
 
   it('is calm once caught up, and says it is loading before it knows', () => {
@@ -481,30 +516,34 @@ describe('ActivityFeed', () => {
     expect(props.onLoadMore).toHaveBeenCalled();
   });
 
-  it('gathers a task’s changes of a day into one card, opening the task', () => {
+  const feedOf = (entries: ActivityEntry[], comments: Comment[] = []) =>
+    buildActivityFeed(
+      { entries, comments, tasks, projects, mentionables: [], currentUserId: 'me' },
+      WS,
+    );
+
+  it('tells activity as it happened, a hand’s burst on a task as one card signed at its foot', () => {
     const { props } = feed({
-      page: buildActivityFeed(
-        {
-          entries: [
-            entry(1, 1, '2026-12-13T10:00:00.000Z'),
-            entry(2, 1, '2026-12-13T08:00:00.000Z'),
-          ],
-          comments: [comment(1, 1, '2026-12-13T09:00:00.000Z')],
-          tasks,
-          projects,
-          mentionables: [],
-          currentUserId: 'me',
-        },
-        WS,
+      page: feedOf(
+        [
+          entry(1, 1, '2026-12-13T10:04:00.000Z'),
+          entry(2, 1, '2026-12-13T10:01:00.000Z'),
+          entry(3, 1, '2026-12-13T08:00:00.000Z'),
+        ],
+        [comment(1, 1, '2026-12-13T09:00:00.000Z')],
       ),
     });
     const cards = [...document.querySelectorAll('[data-activity-card]')];
-    expect(cards).toHaveLength(1);
-    expect(cards[0]!.querySelectorAll('[data-activity-item]')).toHaveLength(3);
-    // A byline for each run of one hand's changes at one time.
-    expect(within(cards[0] as HTMLElement).getAllByText('You')).toHaveLength(2);
-    expect(within(cards[0] as HTMLElement).getByText('Another member')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'INB-1 Answer the agent' }));
+    // The reader's burst, another member's comment, then the reader again hours before.
+    expect(cards.map((card) => card.querySelectorAll('[data-activity-item]').length)).toEqual([
+      2, 1, 1,
+    ]);
+    for (const card of cards) expect(card.querySelectorAll('[data-card-byline]')).toHaveLength(1);
+    expect(cards[0]!.querySelector('[data-card-byline]')).toHaveTextContent(/^You · 10:04/);
+    expect(cards[1]!.querySelector('[data-card-byline]')).toHaveTextContent(/^Another member · /);
+    fireEvent.click(
+      within(cards[0] as HTMLElement).getByRole('button', { name: 'INB-1 Answer the agent' }),
+    );
     expect(props.onOpen).toHaveBeenCalledWith(
       expect.objectContaining({ id: id(401) }),
       expect.any(HTMLElement),

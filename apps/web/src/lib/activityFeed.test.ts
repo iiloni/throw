@@ -41,7 +41,8 @@ const {
   entryKind,
   filterActivity,
   formatActivity,
-  groupByTask,
+  FOLD_WINDOW_MS,
+  foldActivity,
   indexActivity,
   localDayKey,
   unreadActivity,
@@ -618,25 +619,67 @@ describe('useActivityFeed', () => {
   });
 });
 
-describe('groupByTask', () => {
-  it('gathers a task’s rows into one group, where its newest row stands', () => {
-    const { items } = buildActivityFeed(
-      sources(
-        [
-          entry(1, 1, '2026-12-13T09:00:00.000Z'),
-          entry(2, 2, '2026-12-13T08:00:00.000Z'),
-          entry(3, 1, '2026-12-13T07:00:00.000Z'),
-        ],
-        [comment(1, 2, '2026-12-13T10:00:00.000Z')],
-      ),
-      WS,
+describe('foldActivity', () => {
+  const at = (minute: number, second = 0) =>
+    new Date(Date.UTC(2026, 11, 13, 9, minute, second)).toISOString();
+  const agent = { viaTokenName: 'Agent', viaAgentId: AGENT };
+  const fold = (entries: ActivityEntry[], comments: Comment[] = []) =>
+    foldActivity(buildActivityFeed(sources(entries, comments), WS).items).map((group) =>
+      group.items.map((item) => item.id),
     );
-    const groups = groupByTask(items);
-    expect(groups.map((group) => group.task.id)).toEqual([id(202), id(201)]);
-    expect(groups.map((group) => group.items.map((item) => item.id))).toEqual([
-      [id(501), id(402)],
-      [id(401), id(403)],
-    ]);
+
+  it('folds one hand’s run on a task within the window into one card, newest first', () => {
+    expect(
+      fold([entry(1, 1, at(4)), entry(2, 1, at(2))], [comment(1, 1, at(3))]),
+    ).toEqual([[id(401), id(501), id(402)]]);
+  });
+
+  it('starts a new card past the window, measured from the card’s newest row', () => {
+    const minutes = FOLD_WINDOW_MS / 60_000;
+    // Each a minute apart, so only the span from the newest ends the card.
+    const rows = Array.from({ length: minutes + 2 }, (_, n) =>
+      entry(n + 1, 1, at(30 - n)),
+    );
+    const groups = fold(rows);
+    expect(groups.map((group) => group.length)).toEqual([minutes + 1, 1]);
+    expect(fold([entry(1, 1, at(20)), entry(2, 1, at(20 - minutes))])).toHaveLength(1);
+    expect(fold([entry(1, 1, at(20)), entry(2, 1, at(19 - minutes, 59))])).toHaveLength(2);
+  });
+
+  it('starts a new card for another hand, an agent apart from the person behind it', () => {
+    expect(
+      fold([
+        entry(1, 1, at(5)),
+        entry(2, 1, at(4), agent),
+        entry(3, 1, at(3), agent),
+        entry(4, 1, at(2), { userId: 'friend' }),
+        entry(5, 1, at(1)),
+      ]),
+    ).toEqual([[id(401)], [id(402), id(403)], [id(404)], [id(405)]]);
+  });
+
+  it('starts a new card when another task’s row comes between', () => {
+    expect(
+      fold([entry(1, 1, at(5)), entry(2, 2, at(4)), entry(3, 1, at(3)), entry(4, 1, at(2))]),
+    ).toEqual([[id(401)], [id(402)], [id(403), id(404)]]);
+  });
+
+  it('keys a card by its newest row and names its task and hand', () => {
+    const [group] = foldActivity(
+      buildActivityFeed(sources([entry(1, 1, at(2), agent), entry(2, 1, at(1), agent)]), WS)
+        .items,
+    );
+    expect(group).toMatchObject({
+      id: id(401),
+      task: { id: id(201) },
+      actor: { type: 'agent', agentId: AGENT },
+    });
+  });
+
+  it('folds comments not yet synced only with each other', () => {
+    expect(
+      fold([entry(1, 1, at(5))], [comment(1, 1, null), comment(2, 1, null)]),
+    ).toEqual([[id(502), id(501)], [id(401)]]);
   });
 });
 

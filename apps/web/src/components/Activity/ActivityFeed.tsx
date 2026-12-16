@@ -12,12 +12,14 @@ import {
 } from '@/lib/activityFeed';
 import { cn } from '@/lib/utils';
 import {
+  Byline,
   CARD_ITEMS,
   CardHead,
   CardItems,
   COMPACT_CARD_ITEMS,
   cardButtonClass,
   cardClass,
+  workspaceOf,
 } from './ActivityCard';
 import { useNow } from './useNow';
 
@@ -48,8 +50,8 @@ function useStuckHeadings(list: RefObject<HTMLElement | null>, days: unknown) {
 
 /**
  * The All tab: the workspace's log and comments as they happened, newest first and under the
- * day they happened on, a card per task that changed that day (THR-289). There is nothing to
- * read or clear here; it is the record.
+ * day they happened on (THR-289). One hand's burst of changes to a task is one card, signed at
+ * its foot (`foldActivity`, THR-292). There is nothing to read or clear here; it is the record.
  */
 export function ActivityFeed({
   page,
@@ -135,7 +137,7 @@ export function ActivityFeed({
           </h2>
           <ul className={cn('flex flex-col', compact ? 'gap-2 pb-3' : 'gap-2.5 pb-4')}>
             {day.groups.map((group) => (
-              <li key={group.task.id}>
+              <li key={group.id}>
                 <FeedCard
                   group={group}
                   context={context}
@@ -159,7 +161,7 @@ export function ActivityFeed({
   );
 }
 
-/** A task's changes of the day as one card, opening the task. */
+/** One hand's burst of changes to a task as one card, opening the task. */
 function FeedCard({
   group,
   context,
@@ -196,9 +198,21 @@ function FeedCard({
           items={group.items}
           limit={compact ? COMPACT_CARD_ITEMS : CARD_ITEMS}
           context={context}
-          timeOf={clockTime}
+          foot={
+            <Byline
+              actors={[group.actor]}
+              workspaceId={workspaceOf(group.items[0]!)}
+              when={whenOf(group.items)}
+            />
+          }
         />
       </button>
     </div>
   );
+}
+
+/** When a card's burst of changes ended, as the feed is ordered by. */
+function whenOf(items: readonly ActivityItem[]) {
+  const newest = items[0]?.at;
+  return newest ? clockTime(newest) : 'Sending';
 }

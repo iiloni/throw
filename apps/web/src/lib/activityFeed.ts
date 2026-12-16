@@ -415,30 +415,67 @@ export type ActivityDay = {
   /** Today, Yesterday, or the date (`dayLabel`). */
   label: string;
   items: ActivityItem[];
-  /** The day's rows as cards, one per task (`groupByTask`). */
+  /** The day's rows as cards, in the order they happened (`foldActivity`). */
   groups: ActivityGroup[];
 };
 
-/** A task's rows, as one card tells them (THR-289). */
+/** Rows one card tells (THR-292): one hand's run of changes to one task. */
 export type ActivityGroup = {
+  /** The card's newest row's, which keys it. */
+  id: string;
   task: ActivityTask;
   project: ActivityProject;
+  actor: ActivityActor;
   /** Newest first, as the feed has them. */
   items: ActivityItem[];
 };
 
 /**
- * Newest-first rows as one group per task, each where its task's newest row stands, so a card
- * holds all of a task's changes rather than one row each.
+ * How far apart in time one hand's changes to a task may be and still share a card: a burst of
+ * edits reads as one thing done, while what came later is told where it happened.
  */
-export function groupByTask(items: readonly ActivityItem[]): ActivityGroup[] {
-  const groups = new Map<string, ActivityGroup>();
+export const FOLD_WINDOW_MS = 5 * 60_000;
+
+/** Who made a row, as cards tell hands apart: the agent, not the account behind it. */
+export const actorKey = (actor: ActivityActor) =>
+  `${actor.type}:${actor.agentId ?? actor.userId ?? ''}:${actor.name}`;
+
+/**
+ * Newest-first rows as cards in the order they happened (THR-292): rows next to each other on
+ * one task, by the same person or agent, fold into one card while they all fall within
+ * `FOLD_WINDOW_MS` of its newest. Anything else in between, another hand or a longer gap starts
+ * a new card. Comments not yet synced fold only with each other.
+ */
+export function foldActivity(
+  items: readonly ActivityItem[],
+  windowMs = FOLD_WINDOW_MS,
+): ActivityGroup[] {
+  const groups: ActivityGroup[] = [];
   for (const item of items) {
-    const group = groups.get(item.task.id);
-    if (group) group.items.push(item);
-    else groups.set(item.task.id, { task: item.task, project: item.project, items: [item] });
+    const group = groups.at(-1);
+    const newest = group?.items[0];
+    const near =
+      newest !== undefined &&
+      (newest.at === null || item.at === null
+        ? newest.at === item.at
+        : Date.parse(newest.at) - Date.parse(item.at) <= windowMs);
+    if (
+      group &&
+      near &&
+      group.task.id === item.task.id &&
+      actorKey(group.actor) === actorKey(item.actor)
+    )
+      group.items.push(item);
+    else
+      groups.push({
+        id: item.id,
+        task: item.task,
+        project: item.project,
+        actor: item.actor,
+        items: [item],
+      });
   }
-  return [...groups.values()];
+  return groups;
 }
 
 /**
@@ -455,7 +492,7 @@ export function activityDays(items: readonly ActivityItem[], now = new Date()): 
     if (day?.key === key) day.items.push(item);
     else days.push({ key, label: dayLabel(at, now), items: [item], groups: [] });
   }
-  for (const day of days) day.groups = groupByTask(day.items);
+  for (const day of days) day.groups = foldActivity(day.items);
   return days;
 }
 

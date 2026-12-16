@@ -15,11 +15,7 @@ import { haptics } from '@/lib/haptics';
 import { animateSteady, animateSteadySpring, curves, springs, stopSteady } from '@/lib/motion';
 import { sidebarSlide } from '@/lib/navRail';
 import { useNotificationSettings } from '@/lib/notificationSettings';
-import {
-  markAllNotificationsRead,
-  unreadIn,
-  useVisibleNotifications,
-} from '@/lib/notificationsState';
+import { unreadIn, useVisibleNotifications } from '@/lib/notificationsState';
 import { expandIntoActivityPage } from '@/lib/pageTransition';
 import { useSyncStatus } from '@/lib/syncStatus';
 import {
@@ -31,6 +27,7 @@ import {
   projectOptions,
 } from './ActivityControls';
 import { ActivityAllTab } from './AllTab';
+import { readAll } from './leaving';
 import {
   ACTIVITY_SIDEBAR_WIDTH,
   activityColumn,
@@ -240,7 +237,7 @@ function SidebarContent({ open }: { open: boolean }) {
               tooltipSide="bottom"
               onClick={() => {
                 haptics.success();
-                markAllNotificationsRead(workspaceId, projectId ?? undefined);
+                readAll(unread, workspaceId, projectId ?? undefined);
               }}
               className="size-8 rounded-lg text-brand-link [&_svg]:size-[1.125rem]"
             >
