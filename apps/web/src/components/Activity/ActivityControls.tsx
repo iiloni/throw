@@ -1,12 +1,14 @@
 import type { Project } from '@throw/shared';
-import { Check, ChevronDown, Layers } from 'lucide-react';
+import { Check, ChevronDown, Clock, Layers, ListTree } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
 import { DropdownMenu } from 'radix-ui';
 import { type ReactNode, useId } from 'react';
+import { z } from 'zod';
 import { ProjectIcon } from '@/components/ProjectIcon/ProjectIcon';
-import type { ActivityFilter } from '@/lib/activityFeed';
+import type { ActivityFilter, ActivityGrouping } from '@/lib/activityFeed';
 import { haptics } from '@/lib/haptics';
 import { springs } from '@/lib/motion';
+import { usePersistentState } from '@/lib/storage';
 import { cn } from '@/lib/utils';
 import { unreadLabel } from './summary';
 import { menuItem } from './UnreadList';
@@ -23,6 +25,20 @@ export const ACTORS: readonly { value: ActivityFilter['actor']; label: string }[
   { value: 'github', label: 'GitHub' },
   { value: 'others', label: 'Others' },
 ];
+
+/** How cards gather rows (THR-292): as it happened by default, or by task. */
+export const GROUPINGS: readonly Option<ActivityGrouping>[] = [
+  { value: 'time', label: 'As it happened', icon: <Clock className="size-4" aria-hidden /> },
+  { value: 'task', label: 'By task', icon: <ListTree className="size-4" aria-hidden /> },
+];
+
+/**
+ * How Activity gathers its cards, remembered on the device and shared by the page and the
+ * sidebar, so the sidebar opening the full page keeps it.
+ */
+export function useActivityGrouping() {
+  return usePersistentState('throw-activity-grouping', z.enum(['time', 'task']), 'time');
+}
 
 export const KINDS: readonly { value: ActivityFilter['kind']; label: string }[] = [
   { value: 'all', label: 'All changes' },

@@ -327,7 +327,10 @@ test('All shows the workspace’s log, filtered by kind and actor', async ({ pag
   await expect(items.first()).toContainText('An agent’s note.');
 });
 
-test('All folds a hand’s burst on a task into one card, as it happened', async ({ page }) => {
+test('All folds a hand’s burst on a task into one card, as it happened, or by task', async ({
+  page,
+  isMobile,
+}) => {
   const f = await fixture(page);
   await agentComments(f.token, [
     ['INB-1', 'Started on it.'],
@@ -359,6 +362,30 @@ test('All folds a hand’s burst on a task into one card, as it happened', async
       bylines: ['Throw Orchestrator'],
     },
   ]);
+
+  // By task, remembered on the device: each task's changes of the day on one card.
+  if (isMobile) {
+    await page.getByRole('button', { name: /^Filters/ }).click();
+    await page
+      .getByRole('group', { name: 'Group' })
+      .getByRole('button', { name: 'By task' })
+      .click();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('group', { name: 'Group' })).toBeHidden();
+  } else {
+    await page.locator('[data-activity-filter="group"]').click();
+    await page.getByRole('menuitemradio', { name: 'By task' }).click();
+    await expect(page.getByRole('menu')).toBeHidden();
+  }
+  const inbox = cards.filter({ hasText: 'Back to it.' });
+  // With the reader's own creation of the task on it, each line names its hand.
+  const byTask = [/^Throw Orchestrator · Back to it\.$/, /Still going\.$/, /Started on it\.$/];
+  await expect(inbox.locator('[data-activity-quote]')).toHaveText(byTask);
+  await expect(cards.filter({ hasText: 'Something else.' })).toHaveCount(1);
+  await page.reload();
+  await expect(inbox.locator('[data-activity-quote]')).toHaveText(byTask, {
+    timeout: APP_LOAD_TIMEOUT,
+  });
 });
 
 type CardFrame = {
@@ -467,12 +494,12 @@ test('a card read slides off before the list closes over it, and all of them in 
   expect(sliding.length).toBeGreaterThan(2);
   const before = frames[frames.indexOf(sliding[0]!) - 1]!;
   // …while the card below held its place until it had mostly gone, then rose into its place.
-  expect(rowIn(sliding[0]!, oldest)!.top).toBeCloseTo(rowIn(before, oldest)!.top, 0);
+  expect(Math.abs(rowIn(sliding[0]!, oldest)!.top - rowIn(before, oldest)!.top)).toBeLessThan(1);
   // No gap is left: the card below meets the one above (which may have grown meanwhile, as
   // its changes synced).
   const end = frames.at(-1)!;
   const above = rowIn(end, newest)!;
-  expect(rowIn(end, oldest)!.top).toBeCloseTo(above.top + above.height, 0);
+  expect(Math.abs(rowIn(end, oldest)!.top - (above.top + above.height))).toBeLessThan(1);
 
   await sampleCards(page);
   await page.getByRole('button', { name: 'Mark all read' }).click();

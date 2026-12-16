@@ -199,7 +199,7 @@ describe('UnreadList', () => {
     );
   });
 
-  it('tells each unread change on a line of its own, signed once at the card’s foot', () => {
+  const mixedHands = () => {
     const agent = { userId: 'me', viaTokenName: 'Orchestrator', viaAgentId: id(800) };
     synced.entries = [
       { ...entry(1, 1, '2026-12-13T09:00:00.000Z'), ...agent, changes: [titleChange, sizeChange] },
@@ -208,25 +208,57 @@ describe('UnreadList', () => {
       { ...entry(3, 2, '2026-12-13T08:00:00.000Z'), ...agent },
     ];
     synced.comments = [comment(1, 1, '2026-12-13T09:45:00.000Z')];
-    unreadList({
-      rows: [
-        { ...rows[0]!, eventCount: 2 },
-        notification(2, 1, '2026-12-13T11:00:00.000Z', { readAt: '2026-12-13T10:30:00.000Z' }),
-      ],
-    });
+    return [
+      { ...rows[0]!, eventCount: 2 },
+      notification(2, 1, '2026-12-13T11:00:00.000Z', { readAt: '2026-12-13T10:30:00.000Z' }),
+    ];
+  };
+  const textOf = (element: Element) =>
+    [...element.querySelectorAll('[data-activity-item]')].map((item) => item.textContent?.trim());
+
+  it('tells unread activity as it happened, one hand’s burst on a task to a card, signed at its foot', () => {
+    unreadList({ rows: mixedHands() });
+    const cards = [...document.querySelectorAll(`[data-activity-row="${id(201)}"]`)];
+    // The comment and the agent's change are two hands: two cards, newest first.
+    expect(cards.map(textOf)).toEqual([['Looks good'], ['Title Old to New Size S']]);
+    for (const card of cards) {
+      expect(card.querySelectorAll('[data-card-byline]')).toHaveLength(1);
+      expect(card.querySelector('[data-line-actor]')).toBeNull();
+    }
+    expect(cards[0]!.querySelector('[data-card-byline]')).toHaveTextContent(/^Another member$/);
+    expect(cards[1]!.querySelector('[data-card-byline]')).toHaveTextContent(/^Orchestrator$/);
+    // The mention is said once, on the task's newest card.
+    expect(cards.map((card) => card.getAttribute('data-addressed'))).toEqual(['mention', null]);
+    // Read since its only change: the folded summary stands for what the device cannot tell.
+    const other = document.querySelector(`[data-activity-row="${id(202)}"]`) as HTMLElement;
+    expect(other.querySelector('[data-activity-item]')).toBeNull();
+    expect(other.querySelector('[data-activity-summary]')).toHaveTextContent('Commented');
+  });
+
+  it('goes on as the same card when a task’s changes arrive after its notification', () => {
+    const { props, rerender } = unreadList();
+    const before = document.querySelector(`[data-activity-row="${id(201)}"]`);
+    expect(before!.querySelector('[data-activity-summary]')).not.toBeNull();
+    rerender(<UnreadList {...props} rows={mixedHands()} />);
+    const cards = document.querySelectorAll(`[data-activity-row="${id(201)}"]`);
+    expect(cards).toHaveLength(2);
+    // The card on screen tells the newest burst; a menu open on it would stay open.
+    expect(cards[0]).toBe(before);
+    expect(cards[0]!.querySelector('[data-activity-quote]')).toHaveTextContent('Looks good');
+  });
+
+  it('by task, names each hand at the start of its lines and all of them at the foot', () => {
+    unreadList({ rows: mixedHands(), grouping: 'task' });
     const card = document.querySelector(`[data-activity-row="${id(201)}"]`) as HTMLElement;
-    expect(
-      [...card.querySelectorAll('[data-activity-item]')].map((item) => item.textContent?.trim()),
-    ).toEqual(['Looks good', 'Title Old to New Size S']);
+    expect(textOf(card)).toEqual([
+      'Another member · Looks good',
+      'Orchestrator · Title Old to New Size S',
+    ]);
     expect(card.querySelector('[data-activity-quote]')).toHaveTextContent('Looks good');
     const bylines = card.querySelectorAll('[data-card-byline]');
     expect(bylines).toHaveLength(1);
     expect(bylines[0]).toHaveTextContent(/^Another member and Orchestrator$/);
     expect(card.querySelector('[data-activity-summary]')).toBeNull();
-    // Read since its only change: the folded summary stands for what the device cannot tell.
-    const other = document.querySelector(`[data-activity-row="${id(202)}"]`) as HTMLElement;
-    expect(other.querySelector('[data-activity-item]')).toBeNull();
-    expect(other.querySelector('[data-activity-summary]')).toHaveTextContent('Commented');
   });
 
   it('narrows to one project', () => {
@@ -547,6 +579,29 @@ describe('ActivityFeed', () => {
     expect(props.onOpen).toHaveBeenCalledWith(
       expect.objectContaining({ id: id(401) }),
       expect.any(HTMLElement),
+    );
+  });
+
+  it('by task, gathers a task’s changes of a day into one card, naming each hand in its lines', () => {
+    feed({
+      grouping: 'task',
+      page: feedOf(
+        [
+          entry(1, 1, '2026-12-13T10:04:00.000Z'),
+          entry(2, 1, '2026-12-13T10:01:00.000Z'),
+          entry(3, 1, '2026-12-13T08:00:00.000Z'),
+        ],
+        [comment(1, 1, '2026-12-13T09:00:00.000Z')],
+      ),
+    });
+    const cards = [...document.querySelectorAll('[data-activity-card]')];
+    expect(cards).toHaveLength(1);
+    expect(
+      [...cards[0]!.querySelectorAll('[data-line-actor]')].map((label) => label.textContent),
+    ).toEqual(['You', 'Another member', 'You']);
+    expect(cards[0]!.querySelectorAll('[data-card-byline]')).toHaveLength(1);
+    expect(cards[0]!.querySelector('[data-card-byline]')).toHaveTextContent(
+      /^You and Another member · 10:04/,
     );
   });
 

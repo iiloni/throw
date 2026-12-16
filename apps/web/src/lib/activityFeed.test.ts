@@ -43,9 +43,13 @@ const {
   formatActivity,
   FOLD_WINDOW_MS,
   foldActivity,
+  groupActivity,
+  groupByTask,
   indexActivity,
   localDayKey,
+  UNREAD_ITEMS,
   unreadActivity,
+  unreadCards,
   useActivityFeed,
   useUnreadActivity,
 } = await import('./activityFeed');
@@ -629,19 +633,18 @@ describe('foldActivity', () => {
     );
 
   it('folds one hand’s run on a task within the window into one card, newest first', () => {
-    expect(
-      fold([entry(1, 1, at(4)), entry(2, 1, at(2))], [comment(1, 1, at(3))]),
-    ).toEqual([[id(401), id(501), id(402)]]);
+    expect(fold([entry(1, 1, at(4)), entry(2, 1, at(2))], [comment(1, 1, at(3))])).toEqual([
+      [id(401), id(501), id(402)],
+    ]);
   });
 
-  it('starts a new card past the window, measured from the card’s newest row', () => {
+  it('starts a new card past the window, measured from the card’s first row', () => {
     const minutes = FOLD_WINDOW_MS / 60_000;
-    // Each a minute apart, so only the span from the newest ends the card.
-    const rows = Array.from({ length: minutes + 2 }, (_, n) =>
-      entry(n + 1, 1, at(30 - n)),
-    );
+    // Each a minute apart, so only the span from the first ends the card, and the newest row,
+    // which came last, is the one left over: a row arriving never splits a card shown.
+    const rows = Array.from({ length: minutes + 2 }, (_, n) => entry(n + 1, 1, at(30 - n)));
     const groups = fold(rows);
-    expect(groups.map((group) => group.length)).toEqual([minutes + 1, 1]);
+    expect(groups.map((group) => group.length)).toEqual([1, minutes + 1]);
     expect(fold([entry(1, 1, at(20)), entry(2, 1, at(20 - minutes))])).toHaveLength(1);
     expect(fold([entry(1, 1, at(20)), entry(2, 1, at(19 - minutes, 59))])).toHaveLength(2);
   });
@@ -664,22 +667,93 @@ describe('foldActivity', () => {
     ).toEqual([[id(401)], [id(402)], [id(403), id(404)]]);
   });
 
-  it('keys a card by its newest row and names its task and hand', () => {
+  it('keys a card by its first row, which stays as rows join it, and names its task', () => {
     const [group] = foldActivity(
-      buildActivityFeed(sources([entry(1, 1, at(2), agent), entry(2, 1, at(1), agent)]), WS)
-        .items,
+      buildActivityFeed(sources([entry(1, 1, at(2), agent), entry(2, 1, at(1), agent)]), WS).items,
     );
-    expect(group).toMatchObject({
-      id: id(401),
-      task: { id: id(201) },
-      actor: { type: 'agent', agentId: AGENT },
-    });
+    expect(group).toMatchObject({ id: id(402), task: { id: id(201) } });
+    expect(group!.items.map((item) => item.actor.agentId)).toEqual([AGENT, AGENT]);
   });
 
   it('folds comments not yet synced only with each other', () => {
-    expect(
-      fold([entry(1, 1, at(5))], [comment(1, 1, null), comment(2, 1, null)]),
-    ).toEqual([[id(502), id(501)], [id(401)]]);
+    expect(fold([entry(1, 1, at(5))], [comment(1, 1, null), comment(2, 1, null)])).toEqual([
+      [id(502), id(501)],
+      [id(401)],
+    ]);
+  });
+});
+
+describe('groupByTask', () => {
+  it('gathers a task’s rows into one group, where its newest row stands', () => {
+    const { items } = buildActivityFeed(
+      sources(
+        [
+          entry(1, 1, '2026-12-13T09:00:00.000Z'),
+          entry(2, 2, '2026-12-13T08:00:00.000Z'),
+          entry(3, 1, '2026-12-13T07:00:00.000Z'),
+        ],
+        [comment(1, 2, '2026-12-13T10:00:00.000Z')],
+      ),
+      WS,
+    );
+    const groups = groupByTask(items);
+    expect(groups.map((group) => group.id)).toEqual([id(202), id(201)]);
+    expect(groups.map((group) => group.items.map((item) => item.id))).toEqual([
+      [id(501), id(402)],
+      [id(401), id(403)],
+    ]);
+    expect(groupActivity(items, 'task')).toEqual(groups);
+    expect(groupActivity(items, 'time')).toHaveLength(4);
+  });
+});
+
+describe('unreadCards', () => {
+  const at = (minute: number) => new Date(Date.UTC(2026, 11, 13, 9, minute)).toISOString();
+  const friend = { userId: 'friend' };
+  const { items } = buildActivityFeed(
+    sources([
+      entry(1, 1, at(30), friend),
+      entry(2, 2, at(29), friend),
+      entry(3, 1, at(28), friend),
+      entry(4, 1, at(27), friend),
+    ]),
+    WS,
+  );
+  const of = (taskN: number) => items.filter((item) => item.task.id === id(200 + taskN));
+  const rows = [
+    { taskId: id(201), lastEventAt: at(30) },
+    { taskId: id(202), lastEventAt: at(29) },
+    // Its rows not on the device yet: the folded summary stands for them, at its latest event.
+    { taskId: id(203), lastEventAt: at(40) },
+  ];
+  const activity = new Map([
+    [id(201), { items: of(1), total: 5 }],
+    [id(202), { items: of(2), total: 1 }],
+  ]);
+
+  it('by task, draws a card per notification in its order', () => {
+    const cards = unreadCards(rows, activity, 'task');
+    expect(cards.map((card) => [card.key, card.items.length, card.total, card.lead])).toEqual([
+      [id(201), 3, 5, true],
+      [id(202), 1, 1, true],
+      [id(203), 0, 0, true],
+    ]);
+  });
+
+  it('by time, folds the unread activity as it happened, another task between parting a burst', () => {
+    const cards = unreadCards(rows, activity, 'time');
+    expect(cards.map((card) => card.items.map((item) => item.id))).toEqual([
+      [],
+      [id(401)],
+      [id(402)],
+      [id(403), id(404)],
+    ]);
+    expect(cards.map((card) => card.row.taskId)).toEqual([id(203), id(201), id(202), id(201)]);
+    // The newest card of a task leads it; its oldest counts the rows not worded.
+    expect(cards.map((card) => card.lead)).toEqual([true, true, true, false]);
+    expect(cards.map((card) => card.total)).toEqual([0, 1, 1, 4]);
+    expect(cards[0]!.at).toBe(at(40));
+    expect(new Set(cards.map((card) => card.key)).size).toBe(4);
   });
 });
 
@@ -741,8 +815,8 @@ describe('unreadActivity', () => {
 
   it('words a few of each task’s rows and counts the rest', () => {
     Object.assign(synced, {
-      entries: Array.from({ length: 8 }, (_, n) =>
-        entry(n, 1, `2026-12-13T0${n}:00:00.000Z`, { ...agent }),
+      entries: Array.from({ length: UNREAD_ITEMS + 2 }, (_, n) =>
+        entry(n, 1, new Date(Date.UTC(2026, 11, 13, 0, n)).toISOString(), { ...agent }),
       ),
       comments: [],
       tasks,
@@ -756,7 +830,7 @@ describe('unreadActivity', () => {
       projectId: id(101),
       lastEventAt: '2026-12-13T07:00:00.000Z',
       readAt: '2026-12-12T00:00:00.000Z',
-      eventCount: 8,
+      eventCount: UNREAD_ITEMS + 2,
       kinds: ['status' as const],
       hasMention: false,
       latestKind: 'status' as const,
@@ -765,15 +839,10 @@ describe('unreadActivity', () => {
     };
     const { result } = renderHook(() => useUnreadActivity([row], WS));
     const told = result.current.get(id(201))!;
-    expect(told.total).toBe(8);
-    expect(told.items.map((item) => item.id)).toEqual([
-      id(407),
-      id(406),
-      id(405),
-      id(404),
-      id(403),
-      id(402),
-    ]);
+    expect(told.total).toBe(UNREAD_ITEMS + 2);
+    expect(told.items).toHaveLength(UNREAD_ITEMS);
+    expect(told.items[0]!.id).toBe(id(400 + UNREAD_ITEMS + 1));
+    expect(told.items.at(-1)!.id).toBe(id(402));
     expect(told.items[0]).toMatchObject({
       type: 'entry',
       actor: { type: 'agent', agentId: AGENT },

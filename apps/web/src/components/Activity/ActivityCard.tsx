@@ -167,11 +167,22 @@ export function CardItems({
 }) {
   const shown = items.slice(0, limit);
   const more = total - shown.length;
+  // A card of several hands names each at the first of its lines in a run, in the line itself:
+  // the foot's byline cannot say which line is whose.
+  const several = actorsOf(items).length > 1;
   return (
     <span id={id} className="flex min-w-0 flex-col">
-      {shown.map((item) => (
+      {shown.map((item, index) => (
         <Fragment key={item.id}>
-          <CardItem item={item} context={context} />{' '}
+          <CardItem
+            item={item}
+            context={context}
+            actor={
+              several && (index === 0 || actorKey(shown[index - 1]!.actor) !== actorKey(item.actor))
+                ? item.actor
+                : null
+            }
+          />{' '}
         </Fragment>
       ))}
       {more > 0 && (
@@ -235,8 +246,29 @@ export function Byline({
   );
 }
 
+/** Who made a line, named at its start, where a card holds several hands' lines. */
+function LineActor({ actor }: { actor: ActivityActor }) {
+  return (
+    <>
+      <span data-line-actor="" className="font-medium text-foreground/80">
+        {actor.name}
+      </span>
+      <span aria-hidden> · </span>
+    </>
+  );
+}
+
 /** One write, a line per field, or one comment, quoted. */
-function CardItem({ item, context }: { item: ActivityItem; context: HistoryContext }) {
+function CardItem({
+  item,
+  context,
+  actor,
+}: {
+  item: ActivityItem;
+  context: HistoryContext;
+  /** Named at the start of the line, where the card holds several hands' lines. */
+  actor: ActivityActor | null;
+}) {
   const lines = item.type === 'entry' ? item.lines.slice(0, MAX_TILE_LINES) : [];
   const moreLines = item.type === 'entry' ? item.lines.length - lines.length : 0;
   return (
@@ -257,6 +289,7 @@ function CardItem({ item, context }: { item: ActivityItem; context: HistoryConte
             data-activity-quote=""
             className="line-clamp-3 border-foreground/15 border-l-2 pl-2.5 text-foreground/85 [overflow-wrap:anywhere]"
           >
+            {actor && <LineActor actor={actor} />}
             {item.excerpt}
           </span>
         ) : (
@@ -266,6 +299,7 @@ function CardItem({ item, context }: { item: ActivityItem; context: HistoryConte
               // biome-ignore lint/suspicious/noArrayIndexKey: see above
               <Fragment key={index}>
                 <span className="block [overflow-wrap:anywhere]">
+                  {index === 0 && actor && <LineActor actor={actor} />}
                   <HistoryLineText as="span" line={line} />
                 </span>{' '}
               </Fragment>

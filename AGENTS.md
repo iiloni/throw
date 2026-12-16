@@ -146,13 +146,27 @@ them through `notifyUser`, outside any transaction. `sw.ts` shows them under a p
 tag, and a tap opens the task in that account at the comment (`lib/commentFocus.ts`). A burst over
 `BURST_LIMIT` tasks folds the rest into one push with no task, whose tap only opens the app.
 The workspace's Activity page (`/w/:workspaceId/activity`, `components/Activity`, THR-267) has
-two tabs in its search params with its filters (`tab`, `project`, `actor`, `kind`): Unread, one row
-per task from `unreadIn` worded by `Activity/summary.ts`, with Mark read, Mark all read (scoped to
+two tabs in its search params with its filters (`tab`, `project`, `actor`, `kind`): Unread, unread
+rows from `unreadIn` worded by `Activity/summary.ts`, with Mark read, Mark all read (scoped to
 the project filter) and Mute project (`muteProject`, with Undo); and All, `useActivityFeed` by day.
-Both draw a card per task (THR-289, `Activity/ActivityCard.tsx`, after the quiet mode queue's tiles):
-its key and title, then each change on its own line in History wording and each comment quoted,
-under bylines. Unread's are what others did since the task was read (`unreadActivity`), with
-`summary.ts`'s line standing in until the device holds them; All's group a day by task (`groupByTask`).
+Both draw cards (THR-289, `Activity/ActivityCard.tsx`, after the quiet mode queue's tiles): a task's
+key and title, then each change on its own line in History wording and each comment quoted, signed
+once at the card's foot (`Byline`). Unread's tell what others did since the task was read
+(`unreadActivity`), with `summary.ts`'s line standing in until the device holds them. How rows
+gather is a device preference (THR-292, `useActivityGrouping`, `throw-activity-grouping`, the Group
+control on the page, its phone Filters and the sidebar): by time, the default, one hand's run on a
+task within `FOLD_WINDOW_MS` of its first row is a card (`foldActivity`; Unread's through
+`unreadCards`, several to a task, which `steadyKeys` in `UnreadList` keeps the same card when a
+task's summary gives way to its rows); by task, a task's rows of a day (`groupByTask`), or all its
+unread ones, are one card whose lines name each hand where it changes (`LineActor`). Unread cards
+leave by `Activity/leaving.ts`: a read plans its task's exit before the outbox write
+(`readRow`, `readAll`), and each `UnreadItem` slides off and folds by painted frames
+(`leaveSteps`, `animateSteady`), staggered from the top for Mark all read, while a list emptied
+says it is caught up only once they have gone. The open task's cards stay, read, until another
+opens or it closes; on a phone they wait for the task screen to settle back (`useTaskSurfaceShown`).
+A touch swipes a card sideways to read it (`Activity/SwipeRead.tsx`, after Catch's
+`SwipeArchiveCard`: a check pulled out from behind it arms past `RELEASE_DISTANCE` with a haptic,
+claiming the touch by `claims` and never from within `BACK_EDGE` of either side); a mouse keeps Mark read.
 Unread shows only behind the `notifications` capability; All works offline. The page is a board
 boundary without columns: it hands the store the workspace's tasks under `activity:<workspaceId>`
 (`useWorkspaceTaskContent` and `BoardTaskProviders` in `Board/workspaceTasks.tsx`, shared with the

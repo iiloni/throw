@@ -23,8 +23,10 @@ import {
   type ActivityTab,
   ActivityTabs,
   FilterMenu,
+  GROUPINGS,
   KINDS,
   projectOptions,
+  useActivityGrouping,
 } from './ActivityControls';
 import { ActivityAllTab } from './AllTab';
 import { readAll } from './leaving';
@@ -141,6 +143,7 @@ function SidebarContent({ open }: { open: boolean }) {
   const { tasks } = useTasks();
   const tasksById = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
   const rows = useVisibleNotifications();
+  const [grouping, setGrouping] = useActivityGrouping();
   const unread = useMemo(
     () => unreadIn(rows, { workspaceId, projectId: projectId ?? undefined }),
     [rows, workspaceId, projectId],
@@ -292,6 +295,13 @@ function SidebarContent({ open }: { open: boolean }) {
               />
             </>
           )}
+          <FilterMenu
+            label="Group"
+            value={grouping}
+            options={GROUPINGS}
+            onChange={setGrouping}
+            compact
+          />
         </div>
       </header>
       {/* A mask on the scroller would stop the day headings' glass blurring what passes under it. */}
@@ -316,6 +326,7 @@ function SidebarContent({ open }: { open: boolean }) {
                 online={!offline}
                 onOpen={(row: TaskNotification, from) => openTask(row.projectId, row.taskId, from)}
                 onShowOnBoard={(row) => shell.openTask(row.projectId, row.taskId)}
+                grouping={grouping}
                 compact
               />
             ) : (
@@ -326,6 +337,7 @@ function SidebarContent({ open }: { open: boolean }) {
                 openTaskId={openTaskId}
                 onClearFilters={() => setFilter({ projectId: null, actor: 'all', kind: 'all' })}
                 onOpen={(item, from) => openTask(item.project.id, item.task.id, from)}
+                grouping={grouping}
                 compact
               />
             )}

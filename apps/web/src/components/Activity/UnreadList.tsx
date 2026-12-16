@@ -23,7 +23,13 @@ import { useTaskSurfaceShown } from '@/components/Board/taskTransition';
 import { EmptyState } from '@/components/EmptyState/EmptyState';
 import { IconButton } from '@/components/IconButton/IconButton';
 import { type HistoryContext, relativeTime } from '@/components/TaskDetails/history';
-import { type UnreadItems, useUnreadActivity } from '@/lib/activityFeed';
+import {
+  type ActivityGrouping,
+  type UnreadCardGroup,
+  type UnreadItems,
+  unreadCards,
+  useUnreadActivity,
+} from '@/lib/activityFeed';
 import { useLocalRowsReady, useStatuses } from '@/lib/collections';
 import { useDesktop } from '@/lib/media';
 import { afterPaint, animateSteady, curves, stopSteady } from '@/lib/motion';
@@ -46,11 +52,12 @@ import { actorName, addressed, notificationSummary } from './summary';
 import { useNow } from './useNow';
 
 /**
- * The Unread tab (ADR 0023): one row per task with activity the reader has not seen, the latest
- * first. Opening a row reads it, as opening the task anywhere does; the open one stays in the
- * list, read, until another is opened or it is closed, so the list does not jump out from under
- * the reader. A card read leaves as a notification leaves Android's shade (`leaving.ts`,
- * THR-292); one closed on a phone waits for its task screen to settle back into it first.
+ * The Unread tab (ADR 0023): the activity the reader has not seen, the latest first, as cards
+ * (THR-292): by time, one hand's burst on a task to a card, as All folds it; by task, one card per
+ * task. Opening a card reads its task, as opening the task anywhere does; the open task's cards
+ * stay in the list, read, until another is opened or it is closed, so the list does not jump out
+ * from under the reader. Cards read leave as a notification leaves Android's shade
+ * (`leaving.ts`); one closed on a phone waits for its task screen to settle back into it first.
  */
 export function UnreadList({
   rows,
@@ -64,6 +71,7 @@ export function UnreadList({
   online,
   onOpen,
   onShowOnBoard,
+  grouping = 'time',
   compact = false,
 }: {
   /** Every notification on the device outside the trash (`useVisibleNotifications`). */
@@ -79,6 +87,7 @@ export function UnreadList({
   online: boolean;
   onOpen: (row: TaskNotification, from: HTMLElement) => void;
   onShowOnBoard: (row: TaskNotification) => void;
+  grouping?: ActivityGrouping;
   /** The sidebar's narrower cards, with their actions shown on hover or focus. */
   compact?: boolean;
 }) {
@@ -115,6 +124,31 @@ export function UnreadList({
   const now = useNow();
   const reduced = useReducedMotion();
   const activity = useUnreadActivity(shown, workspaceId);
+  // A task read while its cards stay (the open one) keeps telling what it told.
+  const heldActivity = useRef(new Map<string, UnreadItems>());
+  const drawnKeys = useRef(new Set<string>());
+  const aliases = useRef(new Map<string, string>());
+  const cards = useMemo(() => {
+    const told = new Map<string, UnreadItems>();
+    for (const row of shown) {
+      const current = activity.get(row.taskId);
+      if (current && (isUnread(row) || current.total > 0)) {
+        heldActivity.current.set(row.taskId, current);
+        told.set(row.taskId, current);
+      } else {
+        const held = heldActivity.current.get(row.taskId);
+        if (held) told.set(row.taskId, held);
+      }
+    }
+    return steadyKeys(unreadCards(shown, told, grouping), drawnKeys.current, aliases.current);
+  }, [shown, activity, grouping]);
+  // The tasks the list draws cards for now: a card going while its task stays was only drawn
+  // anew (its changes arrived, or the grouping changed), and goes at once.
+  const drawnTasks = useRef(new Set<string>());
+  useLayoutEffect(() => {
+    drawnTasks.current = new Set(cards.map((card) => card.row.taskId));
+    drawnKeys.current = new Set(cards.map((card) => card.key));
+  }, [cards]);
   const { statuses } = useStatuses();
   const context = useMemo<HistoryContext>(() => {
     const byId = new Map(statuses.map((status) => [status.id, status]));
@@ -149,39 +183,69 @@ export function UnreadList({
   return (
     <ul aria-label="Unread activity" className="flex flex-col">
       <AnimatePresence initial={false} onExitComplete={() => setLeaving(false)}>
-        {shown.map((row, index) => (
-          <UnreadItem
-            key={row.taskId}
-            taskId={row.taskId}
-            // Each card above the ones after it: when one grows (its changes arrived), those
-            // below slide out from under it rather than over its new end.
-            zIndex={shown.length - index}
-            reduced={!!reduced}
-            compact={compact}
-          >
-            <UnreadCard
-              row={row}
-              project={projectsById.get(row.projectId)}
-              task={tasks.get(row.taskId)}
-              activity={activity.get(row.taskId)}
-              context={context}
+        {cards.map((card, index) => {
+          const { row } = card;
+          return (
+            <UnreadItem
+              key={card.key}
+              card={card.key}
+              taskId={row.taskId}
+              index={index}
+              redrawn={() => drawnTasks.current.has(row.taskId)}
+              // Each card above the ones after it: when one grows (its changes arrived), those
+              // below slide out from under it rather than over its new end.
+              zIndex={cards.length - index}
+              reduced={!!reduced}
               compact={compact}
-              muted={mutedProjectIds.includes(row.projectId)}
-              open={row.taskId === openTaskId}
-              online={online}
-              now={now}
-              onOpen={(from) => {
-                if (kept !== null && kept !== row.taskId) planLeave(kept);
-                setKept(row.taskId);
-                onOpen(row, from);
-              }}
-              onShowOnBoard={() => onShowOnBoard(row)}
-            />
-          </UnreadItem>
-        ))}
+            >
+              <UnreadCard
+                card={card}
+                project={projectsById.get(row.projectId)}
+                task={tasks.get(row.taskId)}
+                context={context}
+                compact={compact}
+                muted={mutedProjectIds.includes(row.projectId)}
+                open={row.taskId === openTaskId}
+                online={online}
+                now={now}
+                onOpen={(from) => {
+                  if (kept !== null && kept !== row.taskId) planLeave(kept);
+                  setKept(row.taskId);
+                  onOpen(row, from);
+                }}
+                onShowOnBoard={() => onShowOnBoard(row)}
+              />
+            </UnreadItem>
+          );
+        })}
       </AnimatePresence>
     </ul>
   );
+}
+
+/**
+ * Keeps a card on screen the same card when what it tells is drawn anew: a task's one card (its
+ * folded summary, or the whole task by task) goes on as the newest of its cards by time, rather
+ * than a new card replacing it, which would close a menu open on it. `aliases` remembers each
+ * card taken over for as long as the list stands.
+ */
+function steadyKeys<Card extends UnreadCardGroup<TaskNotification>>(
+  cards: Card[],
+  drawn: ReadonlySet<string>,
+  aliases: Map<string, string>,
+): Card[] {
+  const keyed = cards.map((card) => {
+    const alias = aliases.get(card.key);
+    return alias ? { ...card, key: alias } : card;
+  });
+  const taken = new Set(keyed.map((card) => card.key));
+  return keyed.map((card) => {
+    const { taskId } = card.row;
+    if (!card.lead || taken.has(taskId) || !drawn.has(taskId) || drawn.has(card.key)) return card;
+    aliases.set(card.key, taskId);
+    taken.add(taskId);
+    return { ...card, key: taskId };
+  });
 }
 
 /**
@@ -189,13 +253,21 @@ export function UnreadList({
  * painted frames, and then lets AnimatePresence remove it.
  */
 function UnreadItem({
+  card,
   taskId,
+  index,
+  redrawn,
   zIndex,
   reduced,
   compact,
   children,
 }: {
+  card: string;
   taskId: string;
+  /** Where it stands in the list, which a staggered exit waits by. */
+  index: number;
+  /** Whether its task still has cards, read as it goes. */
+  redrawn: () => boolean;
   zIndex: number;
   reduced: boolean;
   compact: boolean;
@@ -214,6 +286,8 @@ function UnreadItem({
   const opacity = useTransform(fade, (f) => 1 - f);
   const height = useTransform(close, (c) => (c === 0 ? 'auto' : (1 - c) * from.current.height));
 
+  // Its plan and place are read as its exit begins; a later render does not restart it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: see above
   useEffect(() => {
     const values = [slide, fade, close];
     if (isPresent) {
@@ -224,7 +298,11 @@ function UnreadItem({
       }
       return;
     }
-    const steps = leaveSteps(leaveOf(taskId), reduced);
+    if (redrawn()) {
+      remove.current?.();
+      return;
+    }
+    const steps = leaveSteps(leaveOf(taskId), { card, index }, reduced);
     from.current = { direction: steps.direction, height: item.current?.offsetHeight ?? 0 };
     const runs = [animateSteady(fade, 1, steps.fade.curve, steps.fade.delayMs)];
     if (steps.slide) runs.push(animateSteady(slide, 1, steps.slide.curve, steps.slide.delayMs));
@@ -237,7 +315,7 @@ function UnreadItem({
       stopped = true;
       for (const value of values) stopSteady(value);
     };
-  }, [isPresent, taskId, reduced, slide, fade, close]);
+  }, [isPresent, slide, fade, close]);
 
   return (
     <motion.li
@@ -258,7 +336,6 @@ type RowProps = {
   row: TaskNotification;
   project: Project | undefined;
   task: Task | undefined;
-  activity: UnreadItems | undefined;
   context: HistoryContext;
   muted: boolean;
   open: boolean;
@@ -269,22 +346,19 @@ type RowProps = {
   onShowOnBoard: () => void;
 };
 
-const NOTHING_SHOWN: UnreadItems = { items: [], total: 0 };
-
 /**
- * A task's unread activity as a card (THR-289): its head, and what others did since it was last
- * read, a line per change and each comment quoted. A card read while it stays (the open one)
- * keeps what it told. Before the device holds the changes, the folded summary stands for them.
+ * Unread activity of a task as a card (THR-289): its head, and what others did since it was last
+ * read, a line per change and each comment quoted, signed once at its foot (THR-292). Before the
+ * device holds the changes, the folded summary stands for them.
  *
  * Marking read and the menu sit at the head's end. In the sidebar they wait over the time until
  * a pointer rests on the card or focus reaches it, so a long list reads as a list; a touch
  * screen has no resting pointer and shows them.
  */
 function UnreadCard({
-  row,
+  card,
   project,
   task,
-  activity,
   context,
   muted,
   open,
@@ -293,28 +367,29 @@ function UnreadCard({
   compact,
   onOpen,
   onShowOnBoard,
-}: RowProps) {
+}: Omit<RowProps, 'row'> & { card: UnreadCardGroup<TaskNotification> }) {
+  const { row } = card;
   const unread = isUnread(row);
-  const to = addressed(row);
+  const to = card.lead ? addressed(row) : null;
   const described = useId();
   const title = task?.title || row.latestSummary.title || 'Untitled task';
   const key = row.latestSummary.taskKey;
-  const [held, setHeld] = useState(activity ?? NOTHING_SHOWN);
-  const current = activity ?? NOTHING_SHOWN;
-  if (current !== held && (unread || current.total > 0)) setHeld(current);
-  const told = unread || current.total > 0 ? current : held;
   const time = (
     <time
-      dateTime={row.lastEventAt}
+      dateTime={card.at}
       className={cn('text-muted-foreground tabular-nums', compact ? 'text-[0.6875rem]' : 'text-xs')}
     >
-      {relativeTime(row.lastEventAt, now)}
+      {relativeTime(card.at, now)}
     </time>
   );
   return (
-    <SwipeRead enabled={unread} onRead={(direction) => read(row, { direction, swiped: true })}>
+    <SwipeRead
+      enabled={unread}
+      onRead={(direction) => read(row, { direction, swipedCard: card.key })}
+    >
       <div
         data-activity-row={row.taskId}
+        data-activity-card-key={card.key}
         data-unread={unread ? '' : undefined}
         data-addressed={to ?? undefined}
         data-compact={compact ? '' : undefined}
@@ -345,14 +420,14 @@ function UnreadCard({
                   : 'pr-8'
             }
           />
-          {told.items.length > 0 ? (
+          {card.items.length > 0 ? (
             <CardItems
               id={`${described}-what`}
-              items={told.items}
-              total={told.total}
+              items={card.items}
+              total={card.total}
               limit={compact ? COMPACT_CARD_ITEMS : CARD_ITEMS}
               context={context}
-              foot={<Byline actors={actorsOf(told.items)} workspaceId={row.workspaceId} />}
+              foot={<Byline actors={actorsOf(card.items)} workspaceId={row.workspaceId} />}
             />
           ) : (
             <span id={`${described}-what`} className="flex min-w-0 flex-col">

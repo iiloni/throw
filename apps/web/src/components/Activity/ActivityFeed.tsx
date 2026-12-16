@@ -6,12 +6,14 @@ import { clockTime, type HistoryContext } from '@/components/TaskDetails/history
 import { Button } from '@/components/ui/button';
 import {
   type ActivityGroup,
+  type ActivityGrouping,
   type ActivityItem,
   type ActivityPage,
   activityDays,
 } from '@/lib/activityFeed';
 import { cn } from '@/lib/utils';
 import {
+  actorsOf,
   Byline,
   CARD_ITEMS,
   CardHead,
@@ -51,7 +53,8 @@ function useStuckHeadings(list: RefObject<HTMLElement | null>, days: unknown) {
 /**
  * The All tab: the workspace's log and comments as they happened, newest first and under the
  * day they happened on (THR-289). One hand's burst of changes to a task is one card, signed at
- * its foot (`foldActivity`, THR-292). There is nothing to read or clear here; it is the record.
+ * its foot (`foldActivity`, THR-292), or by the device's choice each task's changes of the day
+ * are (`groupByTask`). There is nothing to read or clear here; it is the record.
  */
 export function ActivityFeed({
   page,
@@ -62,6 +65,7 @@ export function ActivityFeed({
   onLoadMore,
   onClearFilters,
   onOpen,
+  grouping = 'time',
   compact = false,
 }: {
   page: ActivityPage;
@@ -72,11 +76,12 @@ export function ActivityFeed({
   onLoadMore: () => void;
   onClearFilters: () => void;
   onOpen: (item: ActivityItem, from: HTMLElement) => void;
+  grouping?: ActivityGrouping;
   /** The sidebar's calmer rows, under plainer day headings. */
   compact?: boolean;
 }) {
   const now = useNow();
-  const days = useMemo(() => activityDays(page.items, now), [page.items, now]);
+  const days = useMemo(() => activityDays(page.items, now, grouping), [page.items, now, grouping]);
   const context = useMemo<HistoryContext>(() => {
     const byId = new Map(statuses.map((status) => [status.id, status]));
     return { priorityNames: [], parentName: () => undefined, status: (id) => byId.get(id) };
@@ -161,7 +166,7 @@ export function ActivityFeed({
   );
 }
 
-/** One hand's burst of changes to a task as one card, opening the task. */
+/** A card of a task's changes, opening the task. */
 function FeedCard({
   group,
   context,
@@ -200,7 +205,7 @@ function FeedCard({
           context={context}
           foot={
             <Byline
-              actors={[group.actor]}
+              actors={actorsOf(group.items)}
               workspaceId={workspaceOf(group.items[0]!)}
               when={whenOf(group.items)}
             />

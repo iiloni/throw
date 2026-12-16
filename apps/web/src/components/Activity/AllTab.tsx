@@ -1,5 +1,10 @@
 import type { Status } from '@throw/shared';
-import { type ActivityFilter, type ActivityItem, useActivityFeed } from '@/lib/activityFeed';
+import {
+  type ActivityFilter,
+  type ActivityGrouping,
+  type ActivityItem,
+  useActivityFeed,
+} from '@/lib/activityFeed';
 import { useLocalRowsReady } from '@/lib/collections';
 import { useAwaitingSync } from '@/lib/syncStatus';
 import { ActivityFeed } from './ActivityFeed';
@@ -12,6 +17,7 @@ export function ActivityAllTab({
   openTaskId,
   onClearFilters,
   onOpen,
+  grouping,
   compact = false,
 }: {
   workspaceId: string;
@@ -20,6 +26,7 @@ export function ActivityAllTab({
   openTaskId: string | null;
   onClearFilters: () => void;
   onOpen: (item: ActivityItem, from: HTMLElement) => void;
+  grouping: ActivityGrouping;
   compact?: boolean;
 }) {
   const { isLoading, loadMore, ...page } = useActivityFeed(workspaceId, filter);
@@ -37,6 +44,7 @@ export function ActivityAllTab({
       onLoadMore={loadMore}
       onClearFilters={onClearFilters}
       onOpen={onOpen}
+      grouping={grouping}
       compact={compact}
     />
   );

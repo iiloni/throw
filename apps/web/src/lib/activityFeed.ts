@@ -409,30 +409,36 @@ export function localDayKey(at: string) {
   return `${date.getFullYear()}-${month}-${day}`;
 }
 
+/**
+ * How Activity gathers rows into cards (THR-292), a device preference: as it happened, one
+ * hand's burst on a task to a card (`foldActivity`, the default), or all of a task's rows to one
+ * card (`groupByTask`).
+ */
+export type ActivityGrouping = 'time' | 'task';
+
 export type ActivityDay = {
   /** The local day, `YYYY-MM-DD`. */
   key: string;
   /** Today, Yesterday, or the date (`dayLabel`). */
   label: string;
   items: ActivityItem[];
-  /** The day's rows as cards, in the order they happened (`foldActivity`). */
+  /** The day's rows as cards (`foldActivity` or `groupByTask`). */
   groups: ActivityGroup[];
 };
 
-/** Rows one card tells (THR-292): one hand's run of changes to one task. */
+/** Rows one card tells. */
 export type ActivityGroup = {
-  /** The card's newest row's, which keys it. */
+  /** Steady while the card stands: its task's id, or a burst's first row's. */
   id: string;
   task: ActivityTask;
   project: ActivityProject;
-  actor: ActivityActor;
   /** Newest first, as the feed has them. */
   items: ActivityItem[];
 };
 
 /**
- * How far apart in time one hand's changes to a task may be and still share a card: a burst of
- * edits reads as one thing done, while what came later is told where it happened.
+ * How long one hand's changes to a task may go on and still share a card, from the first of
+ * them: a burst of edits reads as one thing done, and what came later is told where it happened.
  */
 export const FOLD_WINDOW_MS = 5 * 60_000;
 
@@ -442,47 +448,73 @@ export const actorKey = (actor: ActivityActor) =>
 
 /**
  * Newest-first rows as cards in the order they happened (THR-292): rows next to each other on
- * one task, by the same person or agent, fold into one card while they all fall within
- * `FOLD_WINDOW_MS` of its newest. Anything else in between, another hand or a longer gap starts
- * a new card. Comments not yet synced fold only with each other.
+ * one task, by the same person or agent, fold into one card while they fall within
+ * `FOLD_WINDOW_MS` of its first. Another task's row between them, another hand or a longer gap
+ * starts a new card. Cards are made from the oldest row up, so a row arriving later joins the
+ * newest card or starts one, and never splits a card already shown. Comments not yet synced
+ * fold only with each other.
  */
 export function foldActivity(
   items: readonly ActivityItem[],
   windowMs = FOLD_WINDOW_MS,
 ): ActivityGroup[] {
   const groups: ActivityGroup[] = [];
-  for (const item of items) {
+  for (let index = items.length - 1; index >= 0; index--) {
+    const item = items[index]!;
     const group = groups.at(-1);
-    const newest = group?.items[0];
+    const first = group?.items[0];
     const near =
-      newest !== undefined &&
-      (newest.at === null || item.at === null
-        ? newest.at === item.at
-        : Date.parse(newest.at) - Date.parse(item.at) <= windowMs);
+      first !== undefined &&
+      (first.at === null || item.at === null
+        ? first.at === item.at
+        : Date.parse(item.at) - Date.parse(first.at) <= windowMs);
     if (
       group &&
       near &&
       group.task.id === item.task.id &&
-      actorKey(group.actor) === actorKey(item.actor)
+      actorKey(group.items.at(-1)!.actor) === actorKey(item.actor)
     )
       group.items.push(item);
-    else
-      groups.push({
-        id: item.id,
-        task: item.task,
-        project: item.project,
-        actor: item.actor,
-        items: [item],
-      });
+    else groups.push({ id: item.id, task: item.task, project: item.project, items: [item] });
   }
-  return groups;
+  for (const group of groups) group.items.reverse();
+  return groups.reverse();
 }
 
 /**
- * Newest-first rows under the local day they happened, named from `now`. A comment not yet
- * synced is dated `now`, which it will be once it is.
+ * Newest-first rows as one group per task, each where its task's newest row stands, so a card
+ * holds all of a task's changes rather than one row each (THR-289).
  */
-export function activityDays(items: readonly ActivityItem[], now = new Date()): ActivityDay[] {
+export function groupByTask(items: readonly ActivityItem[]): ActivityGroup[] {
+  const groups = new Map<string, ActivityGroup>();
+  for (const item of items) {
+    const group = groups.get(item.task.id);
+    if (group) group.items.push(item);
+    else
+      groups.set(item.task.id, {
+        id: item.task.id,
+        task: item.task,
+        project: item.project,
+        items: [item],
+      });
+  }
+  return [...groups.values()];
+}
+
+/** Rows as cards, as `grouping` gathers them. */
+export function groupActivity(items: readonly ActivityItem[], grouping: ActivityGrouping) {
+  return grouping === 'task' ? groupByTask(items) : foldActivity(items);
+}
+
+/**
+ * Newest-first rows under the local day they happened, named from `now`, as cards. A comment
+ * not yet synced is dated `now`, which it will be once it is.
+ */
+export function activityDays(
+  items: readonly ActivityItem[],
+  now = new Date(),
+  grouping: ActivityGrouping = 'time',
+): ActivityDay[] {
   const days: ActivityDay[] = [];
   const today = now.toISOString();
   for (const item of items) {
@@ -492,7 +524,7 @@ export function activityDays(items: readonly ActivityItem[], now = new Date()): 
     if (day?.key === key) day.items.push(item);
     else days.push({ key, label: dayLabel(at, now), items: [item], groups: [] });
   }
-  for (const day of days) day.groups = foldActivity(day.items);
+  for (const day of days) day.groups = groupActivity(day.items, grouping);
   return days;
 }
 
@@ -600,13 +632,87 @@ export function unreadActivity(
   return unread;
 }
 
-/** A task's unread activity as a card tells it: its newest rows, and how many there are. */
+/** A task's unread activity, worded: its newest rows, and how many there are. */
 export type UnreadItems = { items: ActivityItem[]; total: number };
 
 const NO_UNREAD = new Map<string, UnreadItems>();
 
-/** Rows worded per task: more than any card shows, so a long backlog costs no more. */
-export const UNREAD_ITEMS = 6;
+/**
+ * Rows worded per task: more than a few cards tell, and a long backlog costs no more. Past it,
+ * a task's oldest card counts the rest.
+ */
+export const UNREAD_ITEMS = 24;
+
+/** One Unread card: a task's notification, and the rows of its unread activity it tells. */
+export type UnreadCardGroup<Row> = {
+  /** Steady while the card stands. */
+  key: string;
+  row: Row;
+  items: ActivityItem[];
+  /** The rows the card stands for, told or not. */
+  total: number;
+  /** Its newest row's time, or the notification's while the device holds none of them. */
+  at: string;
+  /** The newest of its task's cards, which says what is addressed to the reader. */
+  lead: boolean;
+};
+
+/**
+ * The unread notifications as cards (THR-292). By task, one card per notification, in the
+ * notifications' order. By time, their unread activity as it happened, folded as All folds it
+ * (`foldActivity`), so one task may have several cards; a task whose rows the device does not
+ * hold yet is one card, at its latest event.
+ */
+export function unreadCards<Row extends { taskId: string; lastEventAt: string }>(
+  rows: readonly Row[],
+  activity: ReadonlyMap<string, UnreadItems>,
+  grouping: ActivityGrouping,
+): UnreadCardGroup<Row>[] {
+  const whole = (row: Row): UnreadCardGroup<Row> => {
+    const told = activity.get(row.taskId);
+    return {
+      key: row.taskId,
+      row,
+      items: told?.items ?? [],
+      total: told?.total ?? 0,
+      at: told?.items[0]?.at ?? row.lastEventAt,
+      lead: true,
+    };
+  };
+  if (grouping === 'task') return rows.map(whole);
+  const byTask = new Map(rows.map((row) => [row.taskId, row]));
+  const cards: UnreadCardGroup<Row>[] = [];
+  const merged: ActivityItem[] = [];
+  for (const row of rows) {
+    const told = activity.get(row.taskId);
+    if (told && told.items.length > 0) merged.push(...told.items);
+    else cards.push(whole(row));
+  }
+  merged.sort(compareActivity);
+  const seen = new Set<string>();
+  const folded = foldActivity(merged).map((group) => {
+    const row = byTask.get(group.task.id)!;
+    const lead = !seen.has(row.taskId);
+    seen.add(row.taskId);
+    return {
+      key: `${row.taskId}:${group.id}`,
+      row,
+      items: group.items,
+      total: group.items.length,
+      at: group.items[0]!.at ?? row.lastEventAt,
+      lead,
+    };
+  });
+  // A task's rows past those worded are counted on its oldest card.
+  const oldest = new Map<string, UnreadCardGroup<Row>>();
+  for (const card of folded) oldest.set(card.row.taskId, card);
+  for (const [taskId, card] of oldest) {
+    const told = activity.get(taskId)!;
+    card.total += told.total - told.items.length;
+  }
+  cards.push(...folded);
+  return cards.sort((a, b) => compare(b.at, a.at) || compare(a.key, b.key));
+}
 
 /**
  * The unread activity of each notification's task, worded as the feed words it. Reads the log
