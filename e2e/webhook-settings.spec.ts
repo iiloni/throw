@@ -452,8 +452,8 @@ test('a webhook narrowed to some kinds of change and statuses sends only those (
     await form.getByLabel('Project').selectOption({ label: 'Lanes (LANE)' });
 
     // Every kind but edits, with moves limited to those into or out of Next.
-    await form.getByRole('combobox', { name: 'Changes' }).selectOption('some');
-    const kinds = form.getByRole('group', { name: 'Changes' });
+    await form.getByRole('combobox', { name: 'Changes', exact: true }).selectOption('some');
+    const kinds = form.getByRole('group', { name: 'Changes', exact: true });
     await kinds.locator('label', { hasText: 'Edits' }).click();
     await expect(kinds.getByRole('checkbox', { name: 'Edits' })).not.toBeChecked();
     await form.getByRole('combobox', { name: 'Status changes' }).selectOption('some');
