@@ -5,6 +5,7 @@ import {
   mentionLink,
   type StatusCategory,
   webhookPayloadSchema,
+  webhookQueuedSchema,
   webhookResponseSchema,
   webhookSecretResponseSchema,
   webhooksResponseSchema,
@@ -388,32 +389,54 @@ describe.skipIf(!testPostgres)('webhook filters (THR-165)', { timeout: 30_000 },
     });
   });
 
-  it('sends a task’s changes while it is in a chosen status, moving in or out', async () => {
+  it('filters moves into or out of chosen statuses and sends other events in any status', async () => {
     const hook = (await createHook({
       projectId: site.projectId,
-      statusIds: [site.lanes.Next, site.lanes.Done],
+      statusIds: [site.lanes.Next],
     })) as { id: string };
-    const working = await task(site, 'Implementation');
-    const queued = await task(site, 'Next');
-    await move(working, site, 'Review');
-    await rename(working, 'Not watched');
-    await comment(working);
-    expect(await events(hook.id)).toEqual([['task.created', 'Next']]);
-
-    await move(working, site, 'Done');
-    await rename(queued, 'Watched');
-    await comment(queued);
-    await move(queued, site, 'Implementation');
-    expect((await events(hook.id)).slice(1)).toEqual([
-      ['task.updated', 'Done'],
-      ['task.updated', null],
+    const id = await task(site, 'Implementation');
+    await comment(id);
+    await rename(id, 'Renamed in Implementation');
+    await move(id, site, 'Review');
+    await move(id, site, 'Next');
+    await move(id, site, 'Implementation');
+    await change(id, { trashed: true });
+    await ok(await request(`tasks/${id}`, 'DELETE'));
+    expect(await events(hook.id)).toEqual([
+      ['task.created', 'Implementation'],
       ['comment.created', null],
+      ['task.updated', null],
+      ['task.updated', 'Next'],
       ['task.updated', 'Implementation'],
+      ['task.updated', null],
+      ['task.deleted', null],
     ]);
-    expect((await fields(hook.id))[2]).toEqual(['title']);
-    const [, enteredDone] = await deliveries(hook.id);
-    expect(enteredDone?.task_status_ids).toEqual([site.lanes.Review, site.lanes.Done]);
-    expect(enteredDone?.change_types).toEqual(['moved']);
+    const rows = await deliveries(hook.id);
+    expect(rows[2]?.payload.changedFields).toEqual(['title']);
+    expect(rows[3]?.task_status_ids).toEqual([site.lanes.Review, site.lanes.Next]);
+    expect(rows[3]?.change_types).toEqual(['moved']);
+    expect(rows.filter((row) => row.task_status_ids)).toHaveLength(2);
+  });
+
+  it('sends the edit or GitHub link beside an excluded move only to hooks that follow it', async () => {
+    const id = await task(site, 'Implementation');
+    const filter = { projectId: site.projectId, statusIds: [site.lanes.Next] };
+    const all = (await createHook(filter)) as { id: string };
+    const moves = (await createHook({ ...filter, changeTypes: ['moved'] })) as { id: string };
+    const manual = (await createHook({ ...filter, ignoreIntegrationWrites: true })) as {
+      id: string;
+    };
+    await change(id, { statusId: site.lanes.Review, title: 'Review me' });
+    await github(id, site, 'Implementation');
+    expect(await deliveries(moves.id)).toEqual([]);
+    expect(await fields(manual.id)).toEqual([['title']]);
+    expect(await fields(all.id)).toEqual([['title'], ['relations']]);
+    const rows = await deliveries(all.id);
+    expect(rows.map((row) => row.change_types)).toEqual([['edited'], ['github']]);
+    for (const row of rows) {
+      expect(row.payload).not.toHaveProperty('statusTo');
+      expect(row.task_status_ids).toBeNull();
+    }
   });
 
   it('sends only the kinds of change it follows', async () => {
@@ -470,23 +493,62 @@ describe.skipIf(!testPostgres)('webhook filters (THR-165)', { timeout: 30_000 },
     // Another status, another kind or a typing heartbeat it does not follow: nothing moves.
     await move(other, site, 'Implementation');
     await rename(watched, 'Renamed in Next');
-    await comment(other);
     await ok(await request(`tasks/${watched}/typing`, 'POST'), 204);
     const [waiting] = await deliveries(hook.id);
     expect(await deliveries(hook.id)).toHaveLength(1);
     expect(waiting).toMatchObject({ status: 'pending', payload: { changedFields: ['statusId'] } });
     expect(waiting!.due).toBeLessThanOrEqual(5);
 
-    // A comment on the watched task is followed, and pushes it back.
-    await comment(watched);
+    // A comment in Implementation still pushes the whole window back.
+    await comment(other);
     expect((await deliveries(hook.id))[0]!.due).toBeGreaterThan(50);
 
     // Into Next and out again within the window: nothing to say.
     await move(watched, site, 'Review');
     expect((await deliveries(hook.id))[0]).toMatchObject({
       status: 'held',
-      task_status_ids: [site.lanes.Implementation, site.lanes.Review],
+      change_types: [],
+      task_status_ids: null,
     });
+  });
+
+  it('omits only the net move through a chosen status from the delivery and quiet mode preview', async () => {
+    const id = await task(site, 'Implementation');
+    const hook = (await createHook({
+      projectId: site.projectId,
+      statusIds: [site.lanes.Next],
+      quietWindowSeconds: 60,
+    })) as { id: string };
+    await move(id, site, 'Next');
+    await move(id, site, 'Review');
+    expect(await deliveries(hook.id)).toMatchObject([{ status: 'held' }]);
+
+    await change(id, { statusId: site.lanes.Implementation, title: 'A new name' });
+    const [row] = await deliveries(hook.id);
+    expect(row).toMatchObject({
+      status: 'pending',
+      change_types: ['edited'],
+      task_status_ids: null,
+      payload: { changedFields: ['title'] },
+    });
+    expect(row?.payload).not.toHaveProperty('statusTo');
+    const preview = webhookQueuedSchema.parse(
+      await ok(await request(`webhooks/quiet-mode/queued?workspaceId=${workspaceId}`)),
+    );
+    expect(preview.webhooks[0]?.subjects).toMatchObject([
+      { taskId: id, changeTypes: ['edited'], changes: [{ field: 'title' }] },
+    ]);
+
+    await move(id, site, 'Next');
+    expect(await deliveries(hook.id)).toMatchObject([
+      {
+        status: 'pending',
+        payload: {
+          changedFields: expect.arrayContaining(['statusId', 'title']),
+          statusTo: { name: 'Next' },
+        },
+      },
+    ]);
   });
 
   it('pushes back a quiet window for typing only where the webhook follows edits', async () => {
@@ -501,8 +563,6 @@ describe.skipIf(!testPostgres)('webhook filters (THR-165)', { timeout: 30_000 },
     await rename(inNext, 'First');
     await dueSoon(edits.id);
     await ok(await request(`tasks/${inReview}/typing`, 'POST'), 204);
-    expect((await deliveries(edits.id))[0]!.due).toBeLessThanOrEqual(5);
-    await ok(await request(`tasks/${inNext}/typing`, 'POST'), 204);
     expect((await deliveries(edits.id))[0]!.due).toBeGreaterThan(50);
   });
 
@@ -510,16 +570,17 @@ describe.skipIf(!testPostgres)('webhook filters (THR-165)', { timeout: 30_000 },
     const hook = (await createHook({
       projectId: site.projectId,
       changeTypes: ['created'],
+      statusIds: [site.lanes.Next],
       quietWindowSeconds: 60,
     })) as { id: string };
-    const id = await task(site, 'Next', 'New task');
+    const id = await task(site, 'Implementation', 'New task');
     expect(await deliveries(hook.id)).toMatchObject([{ status: 'held', event: 'task.created' }]);
-    await rename(id, 'Write the docs');
+    await change(id, { title: 'Write the docs', statusId: site.lanes.Review });
     expect(await deliveries(hook.id)).toMatchObject([
       {
         status: 'pending',
         event: 'task.created',
-        payload: { changedFields: expect.arrayContaining(['title']) },
+        payload: { changedFields: expect.arrayContaining(['title']), statusTo: { name: 'Review' } },
       },
     ]);
     // Edits of a task it has already announced are not its to send.
@@ -548,12 +609,31 @@ describe.skipIf(!testPostgres)('webhook filters (THR-165)', { timeout: 30_000 },
       'comment.created',
       'task.updated',
     ]);
-    // Next alone: what happened to the task in Review goes.
+    // A status filter leaves both comments and the GitHub link alone.
     await editHook(hook.id, { statusIds: [site.lanes.Next] });
-    expect((await deliveries(hook.id)).map(({ payload }) => payload.taskId)).toEqual([inNext]);
-    // GitHub skipped: nothing of GitHub's was left to drop; widening drops nothing.
+    expect(await deliveries(hook.id)).toHaveLength(3);
     await editHook(hook.id, { ignoreIntegrationWrites: true, changeTypes: null, statusIds: null });
-    expect(await deliveries(hook.id)).toHaveLength(1);
+    expect(await events(hook.id)).toEqual([
+      ['comment.created', null],
+      ['comment.created', null],
+    ]);
+  });
+
+  it('keeps a mixed delivery only while at least one kind passes both filters', async () => {
+    const moved = await task(site, 'Implementation');
+    const mixed = await task(site, 'Implementation');
+    const chosen = await task(site, 'Next');
+    const hook = (await createHook({ projectId: site.projectId, quietWindowSeconds: 60 })) as {
+      id: string;
+    };
+    await move(moved, site, 'Review');
+    await change(mixed, { title: 'Edited too', statusId: site.lanes.Review });
+    await move(chosen, site, 'Review');
+    const ids = async () => (await deliveries(hook.id)).map(({ payload }) => payload.taskId);
+    await editHook(hook.id, { statusIds: [site.lanes.Next] });
+    expect(await ids()).toEqual([mixed, chosen]);
+    await editHook(hook.id, { changeTypes: ['moved'] });
+    expect(await ids()).toEqual([chosen]);
   });
 
   it('narrows an orchestrator’s project changes, never its mentions', async () => {

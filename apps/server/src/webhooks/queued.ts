@@ -84,6 +84,8 @@ function netValues(deliveries: readonly TaskDelivery[]) {
   for (const delivery of deliveries) {
     if (delivery.fold) {
       for (const [key, value] of Object.entries(delivery.fold.values)) {
+        // A fold keeps endpoints even for a net move omitted from the notice.
+        if (!delivery.changedFields?.includes(value.field)) continue;
         const prior = values.get(key);
         values.set(key, {
           field: value.field,
@@ -93,7 +95,8 @@ function netValues(deliveries: readonly TaskDelivery[]) {
           known: true,
         });
       }
-      for (const field of delivery.fold.sticky) named(field);
+      for (const field of delivery.fold.sticky)
+        if (delivery.changedFields?.includes(field)) named(field);
       continue;
     }
     for (const field of delivery.changedFields ?? []) named(field);

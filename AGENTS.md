@@ -236,12 +236,12 @@ linked webhooks (`components/Webhooks/AgentWebhooks.tsx`, sharing `WebhookSurfac
 `get_task`), filtered in SQL so cursors still pass everything else.
 Webhooks filter by kind of change, status and source (THR-165, ADR 0015's Filters):
 `webhooks.change_types` (`WEBHOOK_CHANGE_TYPES`; a task update is each kind its activity items
-are, `github` for a link's item), `status_ids` (the project's, followed while the task is in one
-before or after the change) and `ignore_integration_writes` (GitHub's own writes). `followsChange`
-applies them to the project's changes only, never to a linked agent's mentions and replies, and an
-agent's mentions alone take none. A filtered webhook is told only of the kinds it follows and folds
-only those (`viewOf` in `webhooks/filters.ts`); with a status filter its fold keeps the task's
-status at the window's ends (`fold.status`) and holds a net change touching no chosen status. A
+are, `github` for a link's item), `status_ids` (only moves into or out of a chosen status,
+THR-293) and `ignore_integration_writes` (GitHub's own writes). `followsChange` applies them to
+the project's changes only, never to a linked agent's mentions and replies, and an agent's
+mentions alone take none. Other kinds count in every status. `typesFor` and `viewOf` in
+`webhooks/filters.ts` leave an excluded move and its position out of a mixed update. A quiet
+window checks the net move in `fold.values.statusId` the same way, keeping any other changes. A
 filtered webhook of new tasks takes later changes and the purge whole into a waiting creation
 (`completingCreation`), and a write rereads its webhooks under the quiet-window lock. Each
 delivery stores its `change_types`, `task_status_ids`, `sources` and `addressed_agent_ids`, so

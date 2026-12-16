@@ -101,9 +101,8 @@ export const WEBHOOK_SOURCES = ['user', 'token', 'github'] as const;
 export type WebhookSource = (typeof WEBHOOK_SOURCES)[number];
 
 /**
- * The statuses of the webhook's project whose tasks it follows (THR-165): a task change is sent
- * while the task is in one of them before or after it, so moving in, moving out and changes in
- * between all count, and comments on such a task too. Structure changes are not filtered.
+ * Status filters apply only to moves into or out of a chosen status (THR-293).
+ * Other changes, including task creation and comments, count in every status.
  */
 export const MAX_WEBHOOK_STATUS_IDS = 100;
 export const webhookStatusIdsSchema = z
@@ -163,7 +162,7 @@ export const createWebhookSchema = z
      * `statusIds` and `ignoreIntegrationWrites`, only to a server that lists `filters`.
      */
     changeTypes: webhookChangeTypesSchema.nullable().optional(),
-    /** The project's statuses whose tasks it follows; left out or null follows every status. */
+    /** Moves into or out of these statuses count. Omitted or null follows every move. */
     statusIds: webhookStatusIdsSchema.nullable().optional(),
     /** Skips changes GitHub makes through the project's connection (ADR 0017). */
     ignoreIntegrationWrites: z.boolean().optional(),
@@ -222,8 +221,8 @@ export const webhookSchema = z.object({
   /** The kinds of change it follows, or null for all. Absent from servers before THR-165. */
   changeTypes: z.array(webhookChangeTypeSchema).nullable().default(null),
   /**
-   * The statuses of its project whose tasks it follows, or null for all. Lists only statuses
-   * that still exist: one deleted since leaves the filter, and an empty list follows no task.
+   * The statuses it follows moves into or out of, or null for all. Only existing statuses
+   * are listed. An empty list follows no status changes.
    */
   statusIds: z.array(z.uuid()).nullable().default(null),
   /** Skips GitHub's own changes. Absent from servers before THR-165, which send them. */

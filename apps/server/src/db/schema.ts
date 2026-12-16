@@ -908,9 +908,8 @@ export const webhookDeliveries = pgTable(
      */
     fold: jsonb().$type<WebhookFold>(),
     /**
-     * What it announces, for a filter narrowed later (THR-165): the kinds of change folded into
-     * it, and the statuses its task was in where the change (or the window) began and ended.
-     * Null where unknown (deliveries from before) or, for statuses, not a task's.
+     * Kinds announced and the endpoints of a status change, for narrowing (THR-293).
+     * Null for unknown kinds on older deliveries or when there is no status change.
      */
     changeTypes: text().array().$type<WebhookChangeType[]>(),
     taskStatusIds: uuid().array(),

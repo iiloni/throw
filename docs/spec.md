@@ -92,12 +92,15 @@ integrations.
   shared connection ([ADR 0014](decisions/0014-mcp-server.md#workflow-instructions)).
 - Outbound webhooks that wake an external agent when a workspace or project changes. Each
   sends a small signed notice and the agent reads the change from the MCP feed. A user
-  creates them in Settings; they run no rules and change nothing in Throw. Quiet mode, a
-  toggle in the rail (the project switcher on a phone), pauses a user's webhooks in a
-  workspace during a batch of changes. Turning it off sends what has a net change; held
-  notices, such as a blank new task or an edit made and undone, stay held. A webhook can
-  instead wake one of the user's agents only when a comment @mentions it, and the agent
-  then reads just those comments from the feed.
+  creates them in Settings and can filter by kind of change and source. A project webhook
+  can limit status changes to moves into or out of chosen statuses. Comments, edits, GitHub
+  links, new tasks and deletions still count in every status. If someone renames a task
+  while moving it, the webhook can announce just the title change. Webhooks run no rules
+  and change nothing in Throw. Quiet mode, a toggle in the rail (the project switcher on a
+  phone), pauses a user's webhooks in a workspace during a batch of changes. Turning it off
+  sends what has a net change. Notices for a blank new task or an edit made and undone
+  stay held. A webhook can instead wake one of the user's agents only when a comment
+  @mentions it, and the agent then reads just those comments from the feed.
 - Opt-in GitHub repositories: a workspace connects each repository once (Settings → GitHub),
   and any of its projects follows any number of them from project settings, where a new one can
   also be connected and followed at once. GitHub sends each repository's events as signed

@@ -1,6 +1,7 @@
 import {
   type ActivityChange,
   type StatusCategory,
+  WEBHOOK_CHANGE_TYPES,
   WEBHOOK_SOURCES,
   type WebhookAgentTrigger,
   type WebhookChangeType,
@@ -15,7 +16,6 @@ import {
   agentProjectScopes,
   agents,
   projects,
-  tasks,
   webhookDeliveries,
   webhookQuietModes,
   webhooks,
@@ -23,14 +23,7 @@ import {
 } from '../db/schema';
 import { memberWorkspaces } from '../lib/workspaces';
 import type { WriteActor } from '../lib/writeActor';
-import {
-  type ChangeView,
-  changeTypesOf,
-  inStatuses,
-  statusIdsOf,
-  type TaskStatuses,
-  viewOf,
-} from './filters';
+import { type ChangeView, changeTypesOf, statusIdsOf, typesFor, viewOf } from './filters';
 import {
   coalesceKeyOf,
   type Folded,
@@ -73,11 +66,6 @@ export type WebhookChange = {
    * that follow mentions are sent as though it were mentioned. Never set for edits.
    */
   repliedAgentId?: string | null;
-  /**
-   * The task's status, supplied when the task may already be gone, as in a purge. Read from the
-   * task otherwise, for a webhook's status filter (THR-165).
-   */
-  taskStatusId?: string | null;
 };
 
 export function buildPayload(
@@ -140,23 +128,9 @@ type FollowedChange = Pick<
 > & {
   /** Every kind of change it contains (`changeTypesOf`). Unknown passes a kind filter. */
   types?: readonly WebhookChangeType[];
-  /** Its task's status before and after it. Unknown, or not a task's, passes a status filter. */
-  statuses?: TaskStatuses | null;
+  /** The endpoints of a status change, if any. */
+  move?: readonly string[] | null;
 };
-
-/** What a webhook's filters (THR-165) say of a change: the kinds and statuses it follows. */
-function filtered(
-  webhook: {
-    changeTypes?: readonly WebhookChangeType[] | null;
-    statusIds?: readonly string[] | null;
-  },
-  change: FollowedChange,
-) {
-  const { changeTypes } = webhook;
-  const typed =
-    !changeTypes || !change.types || change.types.some((type) => changeTypes.includes(type));
-  return typed && inStatuses(webhook.statusIds, change.statuses);
-}
 
 /** Whether a change is in a webhook's project, or it has none. */
 function inProject(
@@ -173,7 +147,7 @@ function inProject(
  * Whether an enabled webhook whose owner can reach the workspace announces a change.
  *
  * Its filters (THR-165) narrow what it follows in its scope: the kinds of change, its project's
- * statuses a task change must touch, and whether GitHub's own writes count.
+ * statuses a move must touch, and whether GitHub's own writes count.
  * One linked to an agent (`mentionAgentId`, THR-216) speaks for it, so it follows only what the
  * agent could act on: nothing while it is paused or in a project its scope leaves out
  * (`agentReaches`, THR-252), and never the agent's own writes. Within that, `mentions` follows
@@ -199,7 +173,11 @@ export function followsChange(
 ) {
   if (actor.tokenId && webhook.ignoreTokenWrites) return false;
   if ('integration' in actor && webhook.ignoreIntegrationWrites) return false;
-  const projectChange = () => inProject(webhook, change) && filtered(webhook, change);
+  const projectChange = () => {
+    if (!inProject(webhook, change)) return false;
+    const types = typesFor(webhook, change.move);
+    return !types || !change.types || change.types.some((type) => types.includes(type));
+  };
   const agentId = webhook.mentionAgentId;
   if (!agentId) return projectChange();
   if (!webhook.agentReaches || actor.viaAgentId === agentId) return false;
@@ -463,26 +441,6 @@ async function queueWaiting(
 }
 
 /**
- * The task's status before and after a change, for status filters (THR-165): none before its
- * creation, and the same both sides unless it moved. Null for what is not a task's.
- */
-async function taskStatuses(tx: Transaction, change: WebhookChange): Promise<TaskStatuses | null> {
-  if (!change.taskId || (change.entityType !== 'task' && change.entityType !== 'comment'))
-    return null;
-  let to = change.taskStatusId;
-  if (to === undefined) {
-    const [task] = await tx
-      .select({ statusId: tasks.statusId })
-      .from(tasks)
-      .where(and(eq(tasks.id, change.taskId), eq(tasks.workspaceId, change.workspaceId)));
-    to = task?.statusId ?? null;
-  }
-  if (change.event === 'task.created') return { from: null, to };
-  const moved = change.values?.find((item) => item.field === 'statusId' && item.applied);
-  return { from: typeof moved?.previous === 'string' ? moved.previous : to, to };
-}
-
-/**
  * Whether a webhook's filters may tell it less than a whole change that completes a task's
  * waiting creation: it follows new tasks, and filters by kind or status.
  */
@@ -586,8 +544,8 @@ export async function enqueueWebhooks(tx: Transaction, actor: EventActor, change
       .for('key share', { of: webhooks });
   const targets = await selectTargets();
   const values = change.values && fieldValues(change.values);
-  const statuses = targets.length ? await taskStatuses(tx, change) : null;
-  const followed = { ...change, types: changeTypesOf(change, values), statuses };
+  const move = statusIdsOf(values?.find((value) => value.field === 'statusId'));
+  const followed = { ...change, types: changeTypesOf(change, values), move };
   const completes =
     key !== null && (change.event === 'task.updated' || change.event === 'task.deleted');
   // The webhooks that follow the change, and those whose filters leave it out but have the
@@ -646,7 +604,7 @@ export async function enqueueWebhooks(tx: Transaction, actor: EventActor, change
   // follows the change for another reason, an agent's mention or a creation it completes, is
   // told all of it.
   const viewFor = (target: Target): ChangeView =>
-    (!target.completing && viewOf(change, values, target.changeTypes)) ||
+    (!target.completing && viewOf(change, values, typesFor(target, move))) ||
     viewOf(change, values, null)!;
   const payloadFor = (id: string, view: ChangeView): WebhookPayload => {
     const {
@@ -663,7 +621,6 @@ export async function enqueueWebhooks(tx: Transaction, actor: EventActor, change
     };
   };
   const { quiet, folding: waiting, direct } = queuePlan(matching, key);
-  const taskStatusIds = statusIdsOf(statuses);
   const source = sourceOf(actor);
   // Who a comment is addressed to: the payload's `mentions` also lists those an edit kept.
   const addressedAgentIds =
@@ -684,7 +641,7 @@ export async function enqueueWebhooks(tx: Transaction, actor: EventActor, change
       event: change.event,
       payload: payloadFor(id, view),
       changeTypes: view.types.length ? view.types : null,
-      taskStatusIds,
+      taskStatusIds: view.types.includes('moved') ? move : null,
       sources: [source],
       addressedAgentIds,
       ...(waitSeconds === null ? {} : { nextAttemptAt: afterWindow(waitSeconds) }),
@@ -711,10 +668,7 @@ export async function enqueueWebhooks(tx: Transaction, actor: EventActor, change
       // Its creation was claimed meanwhile: what is left is a change it does not follow.
       if (target.completing && !prior)
         return { payload, fold: null, outcome: 'drop', changeTypes: null, taskStatusIds: null };
-      return foldTask(prior, payload, view.values, {
-        status: statuses,
-        statusIds: target.statusIds,
-      });
+      return foldTask(prior, payload, view.values, target.statusIds);
     });
   // Postgres sends notifications at commit, and folds repeats within a transaction. A delayed
   // delivery wakes the worker too, so it can schedule itself for when the delivery is due.
@@ -771,8 +725,8 @@ const uuidArray = (items: readonly string[]) =>
 
 /**
  * Whether a waiting delivery passes a webhook's filters (THR-165), read from what it announces:
- * a kind of change it follows, a status it follows (or no task's), and a writer it does not
- * skip. A folded delivery is kept whole while any of it still passes. Deliveries queued before
+ * a kind it follows (for a move, including its status filter) and a writer it does not skip.
+ * A folded delivery is kept whole while any of it still passes. Deliveries queued before
  * filters, which stored neither kinds nor statuses, pass those.
  */
 function passesFilters({
@@ -797,13 +751,18 @@ function passesFilters({
       ? sql`(${actor} ->> 'integration') IS DISTINCT FROM 'github'`
       : undefined,
   )!;
+  // Apply the status filter to the moved kind before intersecting with the chosen kinds.
+  // Older rows also stored a single status for changes that didn't cross columns.
+  const kinds = webhookDeliveries.changeTypes;
+  const move = webhookDeliveries.taskStatusIds;
+  const eligible = statusIds
+    ? sql`(CASE WHEN cardinality(${move}) = 2 AND NOT (${move} && ${uuidArray(statusIds)})
+        THEN array_remove(${kinds}, 'moved') ELSE ${kinds} END)`
+    : kinds;
   return and(
     sql`true`,
-    changeTypes
-      ? sql`(${webhookDeliveries.changeTypes} IS NULL OR ${webhookDeliveries.changeTypes} && ${textArray(changeTypes)})`
-      : undefined,
-    statusIds
-      ? sql`(${webhookDeliveries.taskStatusIds} IS NULL OR ${webhookDeliveries.taskStatusIds} && ${uuidArray(statusIds)})`
+    changeTypes || statusIds
+      ? sql`(${kinds} IS NULL OR ${eligible} && ${textArray(changeTypes ?? WEBHOOK_CHANGE_TYPES)})`
       : undefined,
     ignoreTokenWrites || ignoreIntegrationWrites
       ? sql`(CASE WHEN ${webhookDeliveries.sources} IS NULL THEN ${legacy}
@@ -941,7 +900,7 @@ export async function dropUnreached(tx: Transaction, agentId: string) {
 export async function extendWaiting(
   tx: Transaction,
   actor: { userId: string },
-  scope: { workspaceId: string; projectId: string; taskId: string; statusId: string },
+  scope: { workspaceId: string; projectId: string; taskId: string },
 ) {
   const followed = await tx
     .select({
@@ -974,13 +933,12 @@ export async function extendWaiting(
         or(isNull(webhooks.mentionAgentId), eq(webhooks.agentTrigger, 'project_and_mentions')),
       ),
     );
-  // A description being typed is an edit of a task in its status.
+  // A description being typed is an edit in any status.
   const change = {
     projectId: scope.projectId,
     entityType: 'task' as const,
     kind: 'updated',
     types: ['edited' as const],
-    statuses: { from: scope.statusId, to: scope.statusId },
   };
   const edits = followed.filter((target) => followsChange(target, change, actor));
   // Or the task's creation, still waiting, which the description will complete.
