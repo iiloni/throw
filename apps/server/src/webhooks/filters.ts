@@ -1,5 +1,10 @@
 import { isDeepStrictEqual } from 'node:util';
-import type { WebhookChangeType, WebhookEvent, WebhookPayload } from '@throw/shared';
+import {
+  WEBHOOK_CHANGE_TYPES,
+  type WebhookChangeType,
+  type WebhookEvent,
+  type WebhookPayload,
+} from '@throw/shared';
 import type { FieldValue, WebhookFold } from './fold';
 
 /**
@@ -112,23 +117,33 @@ export function viewOf(
 export const changeTypesOf = (change: Viewed, values: readonly FieldValue[] | undefined) =>
   viewOf(change, values, null)?.types ?? [];
 
-/**
- * The status a task was in before a change and after it: none before its creation, and the same
- * both sides for anything but a move. Null for what is not a task's (structure).
- */
-export type TaskStatuses = { from: string | null; to: string | null };
+/** Only a status change has two endpoints. A creation or a reorder alone has none. */
+export function statusIdsOf(status: Pick<FieldValue, 'from' | 'to'> | undefined) {
+  return typeof status?.from === 'string' &&
+    typeof status.to === 'string' &&
+    status.from !== status.to
+    ? [status.from, status.to]
+    : null;
+}
 
-/**
- * Whether a webhook's status filter lets a task change through: with none, always; otherwise
- * while the task is in a chosen status before the change or after it, so moving into one, out
- * of one and any change in between count. A change with no task, a structure change, passes.
- */
 export function inStatuses(
   statusIds: readonly string[] | null | undefined,
-  statuses: TaskStatuses | null | undefined,
+  move: readonly string[] | null | undefined,
 ) {
-  if (!statusIds || !statuses) return true;
-  return [statuses.from, statuses.to].some((id) => id !== null && statusIds.includes(id));
+  return !statusIds || !move || move.some((id) => statusIds.includes(id));
+}
+
+/** An excluded move takes its position with it, leaving any other kinds in the same write. */
+export function typesFor(
+  webhook: {
+    changeTypes?: readonly WebhookChangeType[] | null;
+    statusIds?: readonly string[] | null;
+  },
+  move: readonly string[] | null | undefined,
+) {
+  return inStatuses(webhook.statusIds, move)
+    ? webhook.changeTypes
+    : (webhook.changeTypes ?? WEBHOOK_CHANGE_TYPES).filter((type) => type !== 'moved');
 }
 
 /**
@@ -146,7 +161,3 @@ export function foldTypes(event: WebhookEvent, fold: WebhookFold): WebhookChange
     ...fold.sticky.map(typeOfField),
   ]);
 }
-
-/** The statuses a delivery's task was in, as stored for narrowing: none for structure. */
-export const statusIdsOf = (statuses: TaskStatuses | null | undefined) =>
-  statuses ? unique([statuses.from, statuses.to].filter((id): id is string => id !== null)) : null;

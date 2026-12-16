@@ -4,7 +4,7 @@ Status: accepted (2026-11-22); quiet windows added 2026-11-23, made webhook-wide
 typing heartbeat added 2026-12-04, quiet mode added 2026-12-04, mention webhooks added
 2026-12-09, woken by replies 2026-12-11, linked to agents with project changes 2026-12-12 and
 filtered by kind, status and source 2026-12-13, quiet mode's preview of what it holds
-2026-12-13
+2026-12-13, status filters limited to status changes 2026-12-15 (THR-293)
 
 ## Context
 
@@ -109,12 +109,14 @@ With a window, every change the webhook follows waits for a pause in all of them
   does. Marking a task done by mistake and moving it back, or removing a tag and adding it
   again, leaves nothing, and such a delivery sends nothing. Status moves wait like any other
   change, so that an undone move is caught. A position left over from an undone move does not
-  count, as device reorders are not announced; an agent's reorder does.
+  count, as device reorders are not announced; an agent's reorder does. A status filter also
+  checks the net move. With only `Next` selected, `Implementation → Next → Review` leaves no
+  move to announce. A title edit in the same window still goes out on its own.
 - **New tasks.** A task created in the window is announced as `task.created` with the fields
-  it was created with and any that changed since. One that is still blank (titled `New task`
-  with no description or tags, and nothing changed since) or that is in the trash sends
-  nothing for now; naming or restoring it announces it as created after the window. A task
-  created and purged within the window was never announced and its delivery is removed.
+  it was created with and any that changed since, whatever its initial or final status.
+  A task still blank (titled `New task` with no description or tags and unchanged since)
+  or in the trash sends nothing for now. Naming or restoring it announces it as created
+  after the window. Creating and purging a task within the window removes its delivery.
   Held deliveries last a day (below), so a task first named later than that is announced as
   `task.updated`; `list_changes` still has its creation.
 - **Comments** are written on purpose and are never folded: each comment event is its own
@@ -315,12 +317,12 @@ mentioned inside its project, and the project's one ignoring the agent's pause a
 ### Filters
 
 Receivers differ in what they want woken for. When GitHub's status rules drive a board's
-`Implementation → Review → Merging → Done`, an orchestrator may want only tasks entering or
-changing in `Next`, `Merging` or `Done`, new tasks and comments, and nothing for the move to
-`Review` or a pull request link alone; a notification bot on the same project may want `Review`
-too. Routing that in each receiver, or in GitHub's rules, couples them to the board, so each
-webhook can narrow what it follows (THR-165). Every filter starts at everything, which is how
-webhooks behaved before.
+`Implementation → Review → Merging → Done`, an orchestrator may want new tasks and comments in
+every status, plus moves into or out of `Next`, `Merging` or `Done`. It can skip the move from
+`Implementation` to `Review` and leave GitHub links out of its kinds of change. A notification
+bot on the same project may want `Review` too. Each webhook can narrow what it follows
+(THR-165), so receivers and GitHub rules need no routing logic. By default a webhook
+follows every kind of change in every status.
 
 - **Kinds of change** (`changeTypes`, null for all): `created`, `moved`, `edited`, `github`,
   `deleted`, `comments` and `structure`. A task update is each kind it contains, read from its
@@ -332,15 +334,14 @@ webhooks behaved before.
   and the webhook is told only of those: its `changedFields`, `statusTo` and `kind` are narrowed
   (`viewOf` in `webhooks/filters.ts`), so a webhook of moves learns of the status a GitHub rule
   set without the link that came with it.
-- **Statuses** (`statusIds`, null for all; only with a project, and only its statuses): a task
-  change is followed while the task is in a chosen status **before or after** it. Moving into
-  one, moving out of one and any change while in one count; a move between two statuses it does
-  not list, or an edit of a task in one, does not. Comments count by their task's status.
-  Structure changes have no status and are not filtered by it. A task created in a status it does
-  not list is not announced as created; a later move into one is a `task.updated`. A purge counts
-  by the status the task was in. Statuses are not a foreign key: deleting one leaves the list
-  (the API answers only statuses that still exist), which narrows the webhook rather than widening
-  it, and a webhook whose statuses are all gone follows no task changes until it is edited.
+- **Statuses** (`statusIds`, null for all, limited to one project's statuses) narrow only
+  status changes (THR-293). A move counts if the task has a chosen status **before or after**
+  it. A move between two other statuses drops out of the update along with its position and
+  `statusTo`. If the same write also edits the title or changes a GitHub link, those parts
+  still count. Standalone reorders, edits, links, comments, creations, purges and project
+  setup follow the kind and source filters in every status. Deleting a status leaves its id
+  stored, but the API lists only existing statuses. If all chosen statuses are gone, the
+  webhook follows no status changes until edited.
 - **Source** (`ignoreIntegrationWrites`, off by default): skips what GitHub's own connection
   writes, its status rules' moves and link updates (`actor.integration` `github`). A person or
   agent linking a pull request is not GitHub's write. `ignoreTokenWrites` stays as it was.
@@ -351,41 +352,40 @@ webhooks behaved before.
   only: a comment that newly mentions the agent or replies to its comments wakes it whatever its
   kind, status or project, so an orchestrator can drop `Review`'s noise without missing
   `@Orchestrator`. The source filter applies to both, as `ignoreTokenWrites` does.
-- **Quiet windows.** A change a webhook does not follow is nothing to it: it does not fold into
-  its waiting deliveries, push back its window or count as typing. A followed task change folds
-  only its followed kinds, so its net effect is over those alone (a move undone beside an edit a
-  webhook of moves does not follow leaves nothing). With a status filter, the fold also keeps the
-  task's status where the window began and now (`fold.status`), and its net change is sent only
-  while one of those is a chosen status: a task moved into `Next` and out again before the window
-  ends sends nothing, and one that left `Next` is announced. A change between two statuses it
-  does not list is not followed, so `statusTo` names the status the last followed change set; the
-  feed has the rest. Because a new task is announced as created once named, a filtered webhook of
-  new tasks folds any later change to the task, or its purge, whole into the task's waiting
-  `task.created` delivery (`completingCreation`), whatever its kinds and statuses leave out, and
-  the typing heartbeat pushes it back: naming a task in the same write as a move still names it
-  for a webhook of new tasks and moves. Once its creation is sent, what its filters leave out is
-  not its to send. A write reads each webhook's window, quiet mode and filters again once it
-  holds the workspace's webhook lock, under which a change to them commits, so it never folds by
-  a window just shortened or queues what a narrowing has just dropped.
+- **Quiet windows.** Only changes the webhook follows push back its window. An update
+  folds only the fields it follows. For example, if it follows moves alone, a move and
+  its undo cancel even if someone also edited the title. The first and last values of
+  `fold.values.statusId` give the endpoints of the followed moves. If neither is chosen,
+  the delivery and quiet mode preview omit the move and its position. The fold retains
+  those values for later moves and holds the delivery only if nothing else counts. A move
+  between two unchosen statuses leaves the folded update alone, so `statusTo` names the
+  destination of the last followed move. The feed has the rest.
+  A waiting `task.created` folds in later changes and purges whole (`completingCreation`).
+  This lets a webhook following new tasks announce a task named and moved in the same
+  write, even when it skips edits or that move. Typing pushes the window back for a
+  waiting creation or a webhook following edits, in any status. A write reads each
+  webhook's window, quiet mode and filters again under the workspace's webhook lock, so
+  it never folds by a window just shortened or queues what a narrowing has just dropped.
 - **Narrowing drops what no longer fits.** Each delivery stores, server-side, the kinds of change
-  it announces, its task's statuses at its ends, every writer folded into it (`user`, `token`,
+  it announces, the two endpoints of any status change, every writer folded into it (`user`, `token`,
   `github`) and, for a comment, the agents it newly mentions or replies to (`change_types`,
   `task_status_ids`, `sources`, `addressed_agent_ids`). An update that changes the filters, or
   turns on either source toggle, drops what waits (unattempted, pending or held) that the new
   filters would not have queued, under the workspace's webhook lock as `dropUnfollowed` does for
-  a retarget: a folded delivery stays while any of its kinds, and any of its writers, still
-  passes (a person's rename folded with GitHub's link survives ignoring GitHub), deliveries from
-  before filters stay (their writer read from the payload's last actor), and an agent's mentions
-  are never dropped by kind or status. A retarget to an agent's mentions keeps a comment edit only
-  if the edit itself added the mention, not one that kept it. The update reads the webhook under
-  its row lock, so a concurrent edit of its project cannot leave it a status filter of the
-  project it left. Changing the project clears its status filter, as the statuses
-  were the old project's.
-- **Settings.** The form's **Changes** and, with a project, **Statuses** are selects of
+  a retarget. A delivery stays whole while any of its kinds and any of its writers still
+  pass. Only the `moved` kind needs a matching endpoint when a status changes. A rename
+  folded with an excluded move keeps the delivery if edits are selected, and loses it if
+  only moves are selected. Deliveries from before filters stay (their writer read from the
+  payload's last actor). An agent's mentions always pass kind and status filters. A retarget
+  to an agent's mentions keeps a comment edit only if the edit itself added the mention.
+  The update reads the webhook under its row lock, so changing projects always clears
+  the old project's status filter, even with concurrent edits.
+- **Settings.** The form's **Changes** and, with a project, **Status changes** are selects of
   "Every kind of change" / "Only some kinds" and "Any status" / "Only some statuses"; narrowing
   opens chips of the kinds (all chosen, to take away) or the project's statuses (in board order,
   none chosen). **Ignore GitHub writes** sits beside **Ignore agent writes**. They are hidden for
-  an agent's mentions alone, and the row names any filter (`Moves, comments · In Next, Done`).
+  an agent's mentions alone. The row names any filter, for example
+  `Moves, comments · Moves to or from Next, Done`.
 
 ### Delivery
 
@@ -465,6 +465,12 @@ server's strict bodies refuse them; a webhook from an older server reads as foll
 An older app never sends them and leaves them alone when it edits other fields, apart from what a
 retarget clears (above).
 
+THR-293 changes delivery on the server. Existing filters keep their status ids and can receive
+more notices, including comments and GitHub link changes in unchosen statuses. Clients and
+receivers use the same requests, responses and payloads with protocol 1. An older client on
+a newer server gets the new delivery rule. A newer client on an older server still gets the
+old rule, which checks the task's status for every change, until the server is upgraded.
+
 The typing heartbeat is also an addition: an older server answers 404, which the app ignores,
 and an older app never sends it.
 
@@ -478,12 +484,10 @@ server would refuse it. A webhook from an older server reads as 0.
 
 - Receivers must verify signatures and deduplicate by delivery ID. Ordering between
   deliveries is not guaranteed; the change feed is ordered.
-- Every announced write runs one indexed query for the workspace's webhooks, and, when the
-  workspace has any and the change is a task's or comment's, reads the task's status for status
-  filters. For webhooks
-  with a quiet window it also takes the workspace's webhook lock, updates every delivery
-  they have waiting and folds into one, so a workspace's quiet-window writes are queued one
-  at a time. A typing heartbeat that finds something waiting takes the same lock.
+- Every announced write runs one indexed query for the workspace's webhooks. A move's
+  activity item supplies both status ids. For webhooks with a quiet window the write also
+  takes the workspace's webhook lock, pushes back pending deliveries and folds changes by
+  task or project. A typing heartbeat that finds something waiting takes the same lock.
 - A quiet window has no upper bound on waiting while changes keep coming: a board that is
   edited continuously, on any task, is announced once all editing pauses, and so is a
   description typed for a long time before it is saved. The change feed

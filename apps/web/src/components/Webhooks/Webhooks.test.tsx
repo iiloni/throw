@@ -500,7 +500,7 @@ test('creates a webhook with every change until it is narrowed (THR-165)', async
   fireEvent.click(screen.getByRole('button', { name: 'Create webhook' }));
   expect(screen.getByRole('combobox', { name: 'Changes' })).toHaveValue('every');
   // Statuses are a project's: none to choose from without one.
-  expect(screen.queryByRole('combobox', { name: 'Statuses' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('combobox', { name: 'Status changes' })).not.toBeInTheDocument();
   expect(await fillAndCreate()).toMatchObject({
     changeTypes: null,
     statusIds: null,
@@ -523,7 +523,7 @@ test('narrows a webhook to some kinds of change, some statuses and no GitHub (TH
   fireEvent.click(within(kinds).getByRole('checkbox', { name: 'Edits' }));
   fireEvent.click(within(kinds).getByRole('checkbox', { name: 'GitHub links' }));
 
-  fireEvent.change(screen.getByRole('combobox', { name: 'Statuses' }), {
+  fireEvent.change(screen.getByRole('combobox', { name: 'Status changes' }), {
     target: { value: 'some' },
   });
   expect(screen.getByText('Choose at least one status.')).toBeInTheDocument();
@@ -532,7 +532,7 @@ test('narrows a webhook to some kinds of change, some statuses and no GitHub (TH
     target: { value: 'https://hooks.example.com/throw' },
   });
   expect(screen.getAllByRole('button', { name: 'Create webhook' }).at(-1)).toBeDisabled();
-  const statuses = screen.getByRole('group', { name: 'Statuses' });
+  const statuses = screen.getByRole('group', { name: 'Status changes' });
   fireEvent.click(within(statuses).getByRole('checkbox', { name: 'Done' }));
   fireEvent.click(within(statuses).getByRole('checkbox', { name: 'Next' }));
   fireEvent.click(screen.getByRole('switch', { name: 'Ignore GitHub writes' }));
@@ -575,11 +575,11 @@ test('names a webhook’s filters on its row and sends only what changed (THR-16
   renderReady({ ...lanes, webhooks: [filtered] });
   expect(
     screen.getByText(
-      'Personal · Throw · Moves, comments · In Next, Done · Skips GitHub · No deliveries yet',
+      'Personal · Throw · Moves, comments · Moves to or from Next, Done · Skips GitHub · No deliveries yet',
     ),
   ).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Edit Agent' }));
-  const statuses = screen.getByRole('group', { name: 'Statuses' });
+  const statuses = screen.getByRole('group', { name: 'Status changes' });
   fireEvent.click(within(statuses).getByRole('checkbox', { name: 'Review' }));
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await waitFor(() =>
@@ -597,9 +597,9 @@ test('clears a status filter with its project, and brings it back with it (THR-1
   const project = screen.getByLabelText('Project in Personal');
   fireEvent.change(project, { target: { value: docsId } });
   fireEvent.change(project, { target: { value: projectId } });
-  expect(screen.getByRole('combobox', { name: 'Statuses' })).toHaveValue('some');
+  expect(screen.getByRole('combobox', { name: 'Status changes' })).toHaveValue('some');
   fireEvent.change(project, { target: { value: '' } });
-  expect(screen.queryByRole('combobox', { name: 'Statuses' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('combobox', { name: 'Status changes' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await waitFor(() =>
     expect(api.updateWebhook).toHaveBeenCalledWith(hookId, { projectId: null, statusIds: null }),

@@ -1,14 +1,7 @@
 import type { ActivityChange, WebhookPayload } from '@throw/shared';
 import { describe, expect, it } from 'vitest';
 import { buildPayload, type WebhookChange } from './enqueue';
-import {
-  changeTypesOf,
-  foldTypes,
-  inStatuses,
-  statusIdsOf,
-  type TaskStatuses,
-  viewOf,
-} from './filters';
+import { changeTypesOf, foldTypes, inStatuses, statusIdsOf, typesFor, viewOf } from './filters';
 import { BLANK_TASK_TITLE, type Folded, fieldValues, foldTask } from './fold';
 
 const workspaceId = '019a0000-0000-7000-8000-00000000000a';
@@ -109,35 +102,46 @@ describe('viewOf', () => {
 });
 
 describe('inStatuses', () => {
-  it('lets a change through while its task is in a chosen status before or after it', () => {
-    expect(inStatuses(null, { from: review.id, to: review.id })).toBe(true);
+  it('checks both ends of a move and leaves creations and reorders alone', () => {
+    expect(inStatuses(null, [implementation.id, review.id])).toBe(true);
+    expect(inStatuses(watched, [implementation.id, next.id])).toBe(true);
+    expect(inStatuses(watched, [next.id, implementation.id])).toBe(true);
+    expect(inStatuses(watched, [implementation.id, review.id])).toBe(false);
+    expect(statusIdsOf({ from: null, to: review.id })).toBeNull();
+    expect(statusIdsOf({ from: review.id, to: review.id })).toBeNull();
     expect(inStatuses(watched, null)).toBe(true);
-    // Moving in, out, and changing while in.
-    expect(inStatuses(watched, { from: implementation.id, to: next.id })).toBe(true);
-    expect(inStatuses(watched, { from: next.id, to: implementation.id })).toBe(true);
-    expect(inStatuses(watched, { from: merging.id, to: merging.id })).toBe(true);
-    // Between statuses it does not follow, or created in one.
-    expect(inStatuses(watched, { from: implementation.id, to: review.id })).toBe(false);
-    expect(inStatuses(watched, { from: null, to: review.id })).toBe(false);
   });
 
-  it('stores what a change touched', () => {
-    expect(statusIdsOf({ from: next.id, to: next.id })).toEqual([next.id]);
-    expect(statusIdsOf({ from: null, to: next.id })).toEqual([next.id]);
-    expect(statusIdsOf(null)).toBeNull();
+  it('excludes the position of a filtered move but keeps a standalone reorder', () => {
+    const position = item('position', 'a', 'b');
+    const mixed = update([move(implementation, review), position, githubLink], {
+      statusTo: review,
+    });
+    const hook = { statusIds: watched };
+    const view = viewOf(
+      mixed,
+      fieldValues(mixed.values!),
+      typesFor(hook, [implementation.id, review.id]),
+    );
+    expect(view?.changedFields).toEqual(['relations']);
+    expect(view?.values).toEqual(fieldValues([githubLink]));
+    expect(view).not.toHaveProperty('statusTo');
+    expect(
+      viewOf(update([position]), fieldValues([position]), typesFor(hook, null))?.types,
+    ).toEqual(['moved']);
   });
 });
 
-/** Folds changes as a webhook that follows `filter` statuses and kinds would. */
+/** Folds changes as a webhook that follows the given statuses and kinds would. */
 function foldAll(
-  changes: { change: WebhookChange; statuses: TaskStatuses }[],
+  changes: WebhookChange[],
   scope: { statusIds?: string[]; changeTypes?: ('moved' | 'edited' | 'created')[] } = {},
 ) {
   let waiting: Folded | undefined;
-  for (const { change, statuses } of changes) {
-    if (!inStatuses(scope.statusIds, statuses)) continue;
+  for (const change of changes) {
     const values = change.values && fieldValues(change.values);
-    const view = viewOf(change, values, scope.changeTypes);
+    const move = statusIdsOf(values?.find((value) => value.field === 'statusId'));
+    const view = viewOf(change, values, typesFor(scope, move));
     if (!view) continue;
     const payload: WebhookPayload = {
       ...buildPayload(
@@ -152,22 +156,12 @@ function foldAll(
       ...(view.statusTo ? { statusTo: view.statusTo } : {}),
     };
     if (!view.statusTo) delete payload.statusTo;
-    waiting = foldTask(waiting, payload, view.values, {
-      status: statuses,
-      statusIds: scope.statusIds,
-    });
+    waiting = foldTask(waiting, payload, view.values, scope.statusIds);
   }
   return waiting;
 }
 
-const step = (from: typeof next, to: typeof next) => ({
-  change: update([move(from, to)], { statusTo: to }),
-  statuses: { from: from.id, to: to.id },
-});
-const edit = (at: typeof next, title: string) => ({
-  change: update([item('title', 'Before', title)]),
-  statuses: { from: at.id, to: at.id },
-});
+const step = (from: typeof next, to: typeof next) => update([move(from, to)], { statusTo: to });
 
 describe('quiet windows with filters', () => {
   it('sends a move out of a chosen status, and holds one into it and back out', () => {
@@ -179,7 +173,8 @@ describe('quiet windows with filters', () => {
       statusIds: watched,
     });
     expect(passed?.outcome).toBe('hold');
-    expect(passed?.taskStatusIds).toEqual([implementation.id, review.id]);
+    expect(passed?.taskStatusIds).toBeNull();
+    expect(passed?.payload).not.toHaveProperty('statusTo');
 
     // Implementation → Review is followed by neither end.
     expect(foldAll([step(implementation, review)], { statusIds: watched })).toBeUndefined();
@@ -197,7 +192,7 @@ describe('quiet windows with filters', () => {
     );
     // The first move is not followed: the window starts where the first followed one began.
     expect(arrived).toMatchObject({ outcome: 'wait', payload: { statusTo: merging } });
-    expect(arrived?.fold?.status).toEqual({ from: review.id, to: merging.id });
+    expect(arrived?.taskStatusIds).toEqual([review.id, merging.id]);
   });
 
   it('nets a move and its undo to nothing', () => {
@@ -207,24 +202,32 @@ describe('quiet windows with filters', () => {
     expect(undone?.outcome).toBe('hold');
   });
 
-  it('keeps edits made while in a chosen status, not after it left', () => {
-    const edited = foldAll([edit(next, 'Renamed')], { statusIds: watched });
-    expect(edited).toMatchObject({ outcome: 'wait', payload: { changedFields: ['title'] } });
-    // An edit once the task has left the chosen statuses is not followed.
-    const after = foldAll([step(next, implementation), edit(implementation, 'Renamed')], {
-      statusIds: watched,
+  it('keeps edits after a move out and omits a net move through a chosen status', () => {
+    const edit = update([item('title', 'Before', 'Renamed')]);
+    const after = foldAll([step(next, implementation), edit], { statusIds: watched });
+    expect(after?.payload.changedFields).toEqual(['statusId', 'title']);
+
+    const through = foldAll(
+      [
+        step(implementation, next),
+        edit,
+        update([move(next, review), item('position', 'a', 'b')], { statusTo: review }),
+      ],
+      { statusIds: watched },
+    );
+    expect(through).toMatchObject({
+      outcome: 'wait',
+      changeTypes: ['edited'],
+      payload: { changedFields: ['title'] },
     });
-    expect(after?.payload.changedFields).toEqual(['statusId']);
+    expect(through?.payload).not.toHaveProperty('statusTo');
   });
 
   it('nets only the kinds a webhook follows', () => {
     const changes = [
-      {
-        change: update([move(next, implementation), item('priority', 3, 1)], {
-          statusTo: implementation,
-        }),
-        statuses: { from: next.id, to: implementation.id },
-      },
+      update([move(next, implementation), item('priority', 3, 1)], {
+        statusTo: implementation,
+      }),
       step(implementation, next),
     ];
     // Moves alone: the priority that stayed changed is not theirs to send.
@@ -238,21 +241,18 @@ describe('quiet windows with filters', () => {
     });
   });
 
-  it('announces a new task in a chosen status, and holds one that left it', () => {
-    const created = (at: typeof next): { change: WebhookChange; statuses: TaskStatuses } => ({
-      change: {
-        event: 'task.created',
-        workspaceId,
-        projectId,
-        entityType: 'task',
-        kind: 'created',
-        taskId,
-        taskNumber: 7,
-        changedFields: ['title', 'statusId'],
-        statusTo: at,
-        values: [item('title', null, 'Ship it'), item('statusId', null, at.id)],
-      },
-      statuses: { from: null, to: at.id },
+  it('announces new tasks regardless of their initial and final statuses', () => {
+    const created = (at: typeof next): WebhookChange => ({
+      event: 'task.created',
+      workspaceId,
+      projectId,
+      entityType: 'task',
+      kind: 'created',
+      taskId,
+      taskNumber: 7,
+      changedFields: ['title', 'statusId'],
+      statusTo: at,
+      values: [item('title', null, 'Ship it'), item('statusId', null, at.id)],
     });
     expect(foldAll([created(next)], { statusIds: watched })).toMatchObject({
       outcome: 'wait',
@@ -262,25 +262,22 @@ describe('quiet windows with filters', () => {
     // Made in Next and moved on before the window ended: a new task in Implementation.
     expect(
       foldAll([created(next), step(next, implementation)], { statusIds: watched })?.outcome,
-    ).toBe('hold');
-    expect(foldAll([created(review)], { statusIds: watched })).toBeUndefined();
+    ).toBe('wait');
+    expect(foldAll([created(review)], { statusIds: watched })?.outcome).toBe('wait');
   });
 
   it('lists what a fold still announces', () => {
     const blank = foldAll([
       {
-        change: {
-          event: 'task.created',
-          workspaceId,
-          projectId,
-          entityType: 'task',
-          kind: 'created',
-          taskId,
-          taskNumber: 7,
-          changedFields: ['title'],
-          values: [item('title', null, BLANK_TASK_TITLE)],
-        },
-        statuses: { from: null, to: next.id },
+        event: 'task.created',
+        workspaceId,
+        projectId,
+        entityType: 'task',
+        kind: 'created',
+        taskId,
+        taskNumber: 7,
+        changedFields: ['title'],
+        values: [item('title', null, BLANK_TASK_TITLE)],
       },
     ]);
     expect(blank?.outcome).toBe('hold');

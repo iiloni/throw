@@ -908,11 +908,11 @@ export const webhookDeliveries = pgTable(
      */
     fold: jsonb().$type<WebhookFold>(),
     /**
-     * What it announces, for a filter narrowed later (THR-165): the kinds of change folded into
-     * it, and the statuses its task was in where the change (or the window) began and ended.
-     * Null where unknown (deliveries from before) or, for statuses, not a task's.
+     * Kinds announced, for narrowing. Null when unknown or no kind applies to a direct
+     * delivery. A fold with no remaining changes stores an empty array.
      */
     changeTypes: text().array().$type<WebhookChangeType[]>(),
+    /** Both endpoints of an announced status change, or null when none is announced (THR-293). */
     taskStatusIds: uuid().array(),
     /**
      * Who wrote what it announces (`user`, `token`, `github`), every source folded into it, so

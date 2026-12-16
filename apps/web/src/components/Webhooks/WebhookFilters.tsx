@@ -74,10 +74,10 @@ export function filterSummary(webhook: Webhook, statuses: readonly Status[]) {
       .map(({ name }) => name);
     parts.push(
       names.length === 0
-        ? 'No statuses'
+        ? 'No status changes'
         : names.length <= 3
-          ? `In ${names.join(', ')}`
-          : `In ${names.length} statuses`,
+          ? `Moves to or from ${names.join(', ')}`
+          : `Moves to or from ${names.length} statuses`,
     );
   }
   if (webhook.ignoreIntegrationWrites) parts.push('Skips GitHub');
@@ -246,7 +246,7 @@ export function WebhookFilters({
       />
       {project && statuses.length > 0 && (
         <Narrowing
-          label="Statuses"
+          label="Status changes"
           every="Any status"
           some="Only some statuses"
           options={statuses.map(({ id, name }) => ({ id, label: name }))}
@@ -256,8 +256,8 @@ export function WebhookFilters({
           disabled={disabled}
           help={
             value.statusIds
-              ? `Sends a task’s changes and comments while it is in a chosen status: moving in, moving out and anything between. A task moved in and back out within the quiet window sends nothing. Project setup is not filtered.${agent ? ` Mentions of @${agent} are sent from any status.` : ''}`
-              : `Tasks in any status of ${project}.`
+              ? 'Only moves into or out of a chosen status count. Other changes, including comments and edits, count in every status.'
+              : `Moves between any statuses in ${project} count.`
           }
         />
       )}

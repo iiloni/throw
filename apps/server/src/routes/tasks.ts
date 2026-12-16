@@ -106,7 +106,7 @@ export const taskRoutes = new Hono<AppEnv>()
       if (!task.deletedAt && !parent?.deletedAt && !project?.deletedAt) return null;
       // Subtasks go with their parent through the foreign key; each is announced too.
       const subtasks = await tx
-        .select({ id: tasks.id, number: tasks.number, statusId: tasks.statusId })
+        .select({ id: tasks.id, number: tasks.number })
         .from(tasks)
         .where(eq(tasks.parentId, id));
       const [status] = await tx
@@ -123,7 +123,7 @@ export const taskRoutes = new Hono<AppEnv>()
           null,
         );
       const completion = leftParentId ? await completeParent(tx, task, leftParentId) : null;
-      for (const purged of [{ id, number: task.number, statusId: task.statusId }, ...subtasks])
+      for (const purged of [{ id, number: task.number }, ...subtasks])
         await enqueueWebhooks(
           tx,
           { userId },
@@ -136,8 +136,6 @@ export const taskRoutes = new Hono<AppEnv>()
             kind: 'deleted',
             taskId: purged.id,
             taskNumber: purged.number,
-            // Gone by the time it is announced, for a status filter (THR-165).
-            taskStatusId: purged.statusId,
           },
         );
       if (completion) await recordParentCompletion(tx, { userId }, completion);
@@ -159,7 +157,6 @@ export const taskRoutes = new Hono<AppEnv>()
         .select({
           workspaceId: tasks.workspaceId,
           projectId: tasks.projectId,
-          statusId: tasks.statusId,
         })
         .from(tasks)
         .where(and(eq(tasks.id, id), inArray(tasks.workspaceId, memberWorkspaces(tx, userId))));

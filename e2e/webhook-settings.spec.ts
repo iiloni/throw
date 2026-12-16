@@ -448,19 +448,19 @@ test('a webhook narrowed to some kinds of change and statuses sends only those (
     const form = page.getByRole('dialog', { name: 'Create webhook' });
     await form.getByLabel('Name').fill('Orchestrator lanes');
     await form.getByLabel('Receiver URL').fill(receiver.url());
-    await expect(form.getByRole('combobox', { name: 'Statuses' })).toHaveCount(0);
+    await expect(form.getByRole('combobox', { name: 'Status changes' })).toHaveCount(0);
     await form.getByLabel('Project').selectOption({ label: 'Lanes (LANE)' });
 
-    // Every kind but edits, and only tasks in Next.
-    await form.getByRole('combobox', { name: 'Changes' }).selectOption('some');
-    const kinds = form.getByRole('group', { name: 'Changes' });
+    // Every kind but edits, with moves limited to those into or out of Next.
+    await form.getByRole('combobox', { name: 'Changes', exact: true }).selectOption('some');
+    const kinds = form.getByRole('group', { name: 'Changes', exact: true });
     await kinds.locator('label', { hasText: 'Edits' }).click();
     await expect(kinds.getByRole('checkbox', { name: 'Edits' })).not.toBeChecked();
-    await form.getByRole('combobox', { name: 'Statuses' }).selectOption('some');
+    await form.getByRole('combobox', { name: 'Status changes' }).selectOption('some');
     await expect(form.getByText('Choose at least one status.')).toBeVisible();
     await expect(form.getByRole('button', { name: 'Create webhook' })).toBeDisabled();
     await form
-      .getByRole('group', { name: 'Statuses' })
+      .getByRole('group', { name: 'Status changes' })
       .locator('label', { hasText: 'Next' })
       .click();
     await form.getByRole('button', { name: 'Create webhook' }).click();
@@ -470,7 +470,7 @@ test('a webhook narrowed to some kinds of change and statuses sends only those (
       .click();
     await expect(
       page.getByText(
-        'Personal · Lanes · New tasks, moves, GitHub links, deleted tasks, comments, project setup · In Next · No deliveries yet',
+        'Personal · Lanes · New tasks, moves, GitHub links, deleted tasks, comments, project setup · Moves to or from Next · No deliveries yet',
       ),
     ).toBeVisible();
 
@@ -489,9 +489,9 @@ test('a webhook narrowed to some kinds of change and statuses sends only those (
     // The form reads the filters back.
     await page.getByRole('button', { name: 'Edit Orchestrator lanes' }).click();
     const edit = page.getByRole('dialog', { name: 'Edit webhook' });
-    await expect(edit.getByRole('combobox', { name: 'Statuses' })).toHaveValue('some');
+    await expect(edit.getByRole('combobox', { name: 'Status changes' })).toHaveValue('some');
     await expect(
-      edit.getByRole('group', { name: 'Statuses' }).getByRole('checkbox', { name: 'Next' }),
+      edit.getByRole('group', { name: 'Status changes' }).getByRole('checkbox', { name: 'Next' }),
     ).toBeChecked();
     await edit.getByRole('button', { name: 'Done' }).click();
   } finally {

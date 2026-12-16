@@ -195,7 +195,7 @@ describe('followsChange with filters (THR-165)', () => {
     entityType: 'task' as const,
     kind: 'updated',
     types: ['moved' as const],
-    statuses: { from, to },
+    move: [from, to],
   });
   const github = { integration: 'github' as const };
 
@@ -209,7 +209,7 @@ describe('followsChange with filters (THR-165)', () => {
     expect(followsChange({ ...hook, changeTypes: null }, moved(next, next), user)).toBe(true);
   });
 
-  it('follows a task while it is in a chosen status before or after the change', () => {
+  it('applies the status filter only to the moved kind in each change', () => {
     expect(followsChange(hook, moved(implementation, next), user)).toBe(true);
     expect(followsChange(hook, moved(next, implementation), user)).toBe(true);
     expect(followsChange(hook, moved(implementation, review), user)).toBe(false);
@@ -219,12 +219,10 @@ describe('followsChange with filters (THR-165)', () => {
       kind: 'created',
       types: ['comments' as const],
     };
-    expect(followsChange(hook, { ...comment, statuses: { from: next, to: next } }, user)).toBe(
-      true,
-    );
-    expect(followsChange(hook, { ...comment, statuses: { from: review, to: review } }, user)).toBe(
-      false,
-    );
+    expect(followsChange(hook, comment, user)).toBe(true);
+    const mixed = { ...moved(implementation, review), types: ['moved', 'edited'] as const };
+    expect(followsChange(hook, mixed, user)).toBe(false);
+    expect(followsChange({ ...hook, changeTypes: null }, mixed, user)).toBe(true);
     // Structure has no status to filter.
     const structure = { projectId, entityType: 'status' as const, kind: 'updated' };
     expect(
@@ -252,7 +250,6 @@ describe('followsChange with filters (THR-165)', () => {
       entityType: 'comment' as const,
       kind: 'created',
       types: ['comments' as const],
-      statuses: { from: review, to: review },
       mentionedAgentIds: [orchestrator],
     };
     expect(followsChange(linked, mention, user)).toBe(true);
