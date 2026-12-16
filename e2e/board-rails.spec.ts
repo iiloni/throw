@@ -1,4 +1,4 @@
-import { card, carry, fixture, settled, taskRow } from './board-helpers';
+import { card, carry, fixture, settled, taskRow, workspaceFixture } from './board-helpers';
 import { expect, type Locator, type Page, test } from './fixtures';
 
 /** The desktop backlog and closed rails: Catch's masonry, its springs, and the rails' edges. */
@@ -187,6 +187,46 @@ test.describe('desktop rails', () => {
     );
     expect(record.shifted).toEqual([]);
     expect(record.drift).toBeLessThan(1);
+  });
+
+  test('a closed backlog stays a strip on another project and the workspace board', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await workspaceFixture(page);
+    const nav = page.getByRole('complementary', { name: 'Navigation rail' });
+    const go = async (name: string, column: string) => {
+      await nav.getByRole('link', { name, exact: true }).click();
+      await expect(page.getByRole('region', { name: column, exact: true })).toBeVisible();
+    };
+    await go('Kitchen', 'Tasting');
+    // Wide enough, the first board of the load opens its backlog.
+    await closeBacklog(page);
+
+    // Every frame from here on draws the backlog as its strip: it neither opens nor springs.
+    await page.evaluate(() => {
+      const widths = new Set<number>();
+      const tick = () => {
+        const aside = document.querySelector('aside[data-origin="backlog"]');
+        if (aside) widths.add(Math.round(aside.getBoundingClientRect().width));
+        requestAnimationFrame(tick);
+      };
+      tick();
+      Object.assign(window, { backlogWidths: widths });
+    });
+    const strip = page.getByRole('button', { name: /^Open backlog,/ });
+    await go('Garden', 'Doing');
+    await expect(strip).toBeVisible();
+    // The workspace board's categories differ across these projects, so it draws no rails of
+    // its own, but going through it keeps them for the next project board.
+    await page.getByRole('link', { name: 'All projects', exact: true }).click();
+    await expect(page.getByRole('article', { name: /Simmer stock$/ })).toBeVisible();
+    await go('Kitchen', 'Tasting');
+    await expect(strip).toBeVisible();
+    const widths = await page.evaluate(() => [
+      ...(window as unknown as { backlogWidths: Set<number> }).backlogWidths,
+    ]);
+    expect(widths).toEqual([64]);
   });
 
   test('the closed gallery reads newest first across the top row', async ({ page }) => {
