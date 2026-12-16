@@ -239,11 +239,14 @@ Webhooks filter by kind of change, status and source (THR-165, ADR 0015's Filter
 are, `github` for a link's item), `status_ids` (only moves into or out of a chosen status,
 THR-293) and `ignore_integration_writes` (GitHub's own writes). `followsChange` applies them to
 the project's changes only, never to a linked agent's mentions and replies, and an agent's
-mentions alone take none. Other kinds count in every status. `typesFor` and `viewOf` in
-`webhooks/filters.ts` leave an excluded move and its position out of a mixed update. A quiet
-window checks the net move in `fold.values.statusId` the same way, keeping any other changes. A
-filtered webhook of new tasks takes later changes and the purge whole into a waiting creation
-(`completingCreation`), and a write rereads its webhooks under the quiet-window lock. Each
+mentions alone take none. Other kinds count in every status. A filtered webhook receives and
+folds only the kinds it follows. In `webhooks/filters.ts`, `typesFor` removes `moved` when
+neither endpoint is chosen. `viewOf` uses only the resulting kind filter to narrow the update,
+so an excluded move takes its position with it. A quiet window keeps the first and latest
+statuses of followed moves in `fold.values.statusId` to recheck the net move after each change.
+Even when the net move drops out, the endpoints stay for later moves and other changes still
+count. A waiting creation takes later changes and the purge whole (`completingCreation`).
+A write rereads its webhooks under the quiet-window lock. Each
 delivery stores its `change_types`, `task_status_ids`, `sources` and `addressed_agent_ids`, so
 `dropUnfollowed` drops what narrowed filters no longer follow. Settings shows the controls behind the list's `filters`
 (`components/Webhooks/WebhookFilters.tsx`, with each project's `statuses`).

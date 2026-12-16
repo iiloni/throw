@@ -908,10 +908,11 @@ export const webhookDeliveries = pgTable(
      */
     fold: jsonb().$type<WebhookFold>(),
     /**
-     * Kinds announced and the endpoints of a status change, for narrowing (THR-293).
-     * Null for unknown kinds on older deliveries or when there is no status change.
+     * Kinds announced, for narrowing. Null when unknown or no kind applies to a direct
+     * delivery. A fold with no remaining changes stores an empty array.
      */
     changeTypes: text().array().$type<WebhookChangeType[]>(),
+    /** Both endpoints of an announced status change, or null when none is announced (THR-293). */
     taskStatusIds: uuid().array(),
     /**
      * Who wrote what it announces (`user`, `token`, `github`), every source folded into it, so
