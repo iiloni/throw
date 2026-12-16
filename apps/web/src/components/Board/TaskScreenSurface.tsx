@@ -37,6 +37,12 @@ const CARD_BORDER = 1;
  * out in mid-air.
  */
 const ROW_DISSOLVE_DELAY = 0.35;
+/**
+ * The progress below which a screen crossfades with a blended row (`TaskRect.blend`). The
+ * collapse's curve spends most of its time near zero, so this is most of its second half, from
+ * when the surface is a few rows tall.
+ */
+const BLEND_BELOW = 0.3;
 /** The board card's resting shadow, worn over a relation row, which has no edge of its own. */
 const ROW_SHADOW = '0 1px 2px oklch(0 0 0 / 0.06)';
 
@@ -108,6 +114,7 @@ export function TaskScreenSurface({ task, covered = false }: { task: Task; cover
   const opacity = useTransform(() => {
     const rect = card.get();
     if (!rect) return fade.get();
+    if (rect.blend) return Math.min(1, progress.get() / BLEND_BELOW);
     return rect.row ? rowFade.get() : 1;
   });
   const edgeOpacity = useTransform(() => (card.get() ? Math.max(0, 1 - progress.get() / 0.35) : 0));
@@ -115,6 +122,8 @@ export function TaskScreenSurface({ task, covered = false }: { task: Task; cover
   const textOpacity = useTransform(() => {
     const rect = card.get();
     if (!rect) return reduced ? 1 : fade.get();
+    // A blended row's face shows through the page, which goes with the surface.
+    if (rect.blend) return 1;
     // A relation row has no card face to trade into, so the page stays visible further into
     // the shrink before the pill settles on the ribbon.
     return rect.row
@@ -218,6 +227,7 @@ export function TaskScreenSurface({ task, covered = false }: { task: Task; cover
       ];
       const rect = card.get();
       if (!rect) animations.push(animateSteady(fade, isPresent ? 1 : 0, curve));
+      else if (rect.blend) rowFade.jump(1);
       else if (rect.row) {
         animations.push(
           animateSteady(

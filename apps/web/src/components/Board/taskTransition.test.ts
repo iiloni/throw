@@ -116,7 +116,13 @@ it('remembers the exact origin element when a task is both a subtask card and a 
 
   // Tapping the relation row keeps the row as origin.
   rememberTaskOrigin('task', row);
-  expect(takeTaskOrigin('task')).toMatchObject({ y: 420, height: 44, row: true, element: row });
+  expect(takeTaskOrigin('task')).toMatchObject({
+    y: 420,
+    height: 44,
+    row: true,
+    blend: false,
+    element: row,
+  });
 
   // Filtering by kind keeps card landings on cards and row lookups on rows.
   expect(findTaskCard('task', 'card')).toBe(subtask);
@@ -160,6 +166,16 @@ it('grows a subtask out of its row on an open underlay, never out of a folded on
   // Still unfolding: a row below what the list shows so far is not there yet.
   box(row, 340, 36);
   expect(isVisibleOrigin(row)).toBe(false);
+});
+
+it('crossfades with a row that has a face of its own', () => {
+  const card = document.createElement('div');
+  card.dataset.taskOrigin = 'task';
+  card.dataset.taskBlend = '';
+  box(card, 96, 122);
+  document.body.append(card);
+  rememberTaskOrigin('task', card);
+  expect(takeTaskOrigin('task')).toMatchObject({ row: true, blend: true, element: card });
 });
 
 it('skips a row hidden with its parent card', () => {

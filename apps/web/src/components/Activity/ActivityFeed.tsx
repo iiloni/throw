@@ -21,6 +21,7 @@ import {
   COMPACT_CARD_ITEMS,
   cardButtonClass,
   cardClass,
+  originOf,
   workspaceOf,
 } from './ActivityCard';
 import { useNow } from './useNow';
@@ -186,6 +187,8 @@ function FeedCard({
   return (
     <div
       data-activity-card={group.task.id}
+      data-task-origin={group.task.id}
+      data-task-blend=""
       data-compact={compact ? '' : undefined}
       className={cardClass(open)}
     >
@@ -194,7 +197,7 @@ function FeedCard({
         aria-current={open ? 'true' : undefined}
         aria-label={`${key} ${title}`}
         aria-describedby={described}
-        onClick={(event) => onOpen(group.items[0]!, event.currentTarget)}
+        onClick={(event) => onOpen(group.items[0]!, originOf(event.currentTarget))}
         className={cardButtonClass(compact)}
       >
         <CardHead project={group.project} taskKey={key} title={title} compact={compact} />

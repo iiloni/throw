@@ -19,6 +19,12 @@ export type TaskRect = {
    */
   row: boolean;
   /**
+   * A row with a face of its own that stands where the task's card would, such as an Activity
+   * card (`data-task-blend`): the screen crossfades with it through the end of its shrink, page
+   * and all, rather than settling onto it as a plain surface first.
+   */
+  blend: boolean;
+  /**
    * The card's own border colour, shadow and lift over its fill, which the screen wears as it
    * lands so the card shown in its place changes nothing, such as a subtask card raised off its
    * parent's tint.
@@ -105,6 +111,7 @@ export function taskCardRect(card: HTMLElement): TaskRect {
     statusControl: card.dataset.statusControl !== undefined,
     parentMark: card.querySelector('[data-parent-mark]') !== null,
     row: card.dataset.taskOrigin !== undefined,
+    blend: card.dataset.taskOrigin !== undefined && card.dataset.taskBlend !== undefined,
     edge: { border: style.borderTopColor, shadow: style.boxShadow, raise: style.backgroundImage },
     element: card,
   };

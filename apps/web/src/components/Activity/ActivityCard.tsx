@@ -38,6 +38,11 @@ export function cardClass(open: boolean) {
   );
 }
 
+/** The card a task screen grows out of and lands back in: the whole card, edge and all. */
+export function originOf(button: HTMLElement): HTMLElement {
+  return button.closest<HTMLElement>('[data-task-origin]') ?? button;
+}
+
 /** The button a whole card is, opening its task. */
 export function cardButtonClass(compact: boolean) {
   return cn(

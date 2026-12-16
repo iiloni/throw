@@ -274,7 +274,11 @@ describe('UnreadList', () => {
     expect(calls.markRead).toHaveBeenCalledWith(id(202), shown.lastEventAt);
     const row = screen.getByRole('button', { name: 'INB-1 Answer the agent' });
     fireEvent.click(row);
-    expect(props.onOpen).toHaveBeenCalledWith(rows[0], row);
+    // The whole card, which a phone's task screen grows out of and crossfades back into.
+    const card = row.closest('[data-activity-row]');
+    expect(card).toHaveAttribute('data-task-origin', rows[0]!.taskId);
+    expect(card).toHaveAttribute('data-task-blend');
+    expect(props.onOpen).toHaveBeenCalledWith(rows[0], card);
   });
 
   it('keeps the opened row while it is open, though reading it took it out of unread', async () => {

@@ -45,6 +45,7 @@ import {
   COMPACT_CARD_ITEMS,
   cardButtonClass,
   cardClass,
+  originOf,
 } from './ActivityCard';
 import { leaveOf, leaveSteps, planLeave, readRow } from './leaving';
 import { SwipeRead } from './SwipeRead';
@@ -390,6 +391,10 @@ function UnreadCard({
       <div
         data-activity-row={row.taskId}
         data-activity-card-key={card.key}
+        // A phone's task screen grows out of the card and crossfades back into it, having no
+        // board card's face to become.
+        data-task-origin={row.taskId}
+        data-task-blend=""
         data-unread={unread ? '' : undefined}
         data-addressed={to ?? undefined}
         data-compact={compact ? '' : undefined}
@@ -400,7 +405,7 @@ function UnreadCard({
           aria-current={open ? 'true' : undefined}
           aria-label={`${key} ${title}`}
           aria-describedby={`${described}-when ${described}-what`}
-          onClick={(event) => onOpen(event.currentTarget)}
+          onClick={(event) => onOpen(originOf(event.currentTarget))}
           className={cardButtonClass(compact)}
         >
           <CardHead
