@@ -123,7 +123,7 @@ export function WorkspacePhoneBoard({
   });
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
+    <div className="flex h-full flex-col overflow-clip">
       <header className="shrink-0 pt-[var(--safe-top)]" inert={covered}>
         <div className="flex h-14 items-center gap-2 pr-3 pl-5">
           {title}

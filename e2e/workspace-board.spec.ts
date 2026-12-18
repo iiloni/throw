@@ -487,7 +487,10 @@ test('the phone folds lanes from the flow track and remembers them', async ({
   await expect(card(page, 'Wash up')).toBeInViewport();
   // The fold control opens Open, Auto and Fold.
   await page.getByRole('button', { name: 'Folding for Done', exact: true }).click();
-  await page.getByRole('radio', { name: 'Fold', exact: true }).click();
+  const fold = page.getByRole('radio', { name: 'Fold', exact: true });
+  // Bringing the rightmost choice into view must never pan the board into its offscreen drag targets.
+  await fold.evaluate((button) => button.scrollIntoView({ inline: 'center' }));
+  await fold.click();
   await expect(columns.getByRole('button', { name: 'Expand Done column, 2 tasks' })).toBeVisible();
   // The column before it takes its place, as nothing open follows it.
   await expect(columns.getByRole('button', { name: /^Active, 5 tasks$/ })).toHaveAttribute(
