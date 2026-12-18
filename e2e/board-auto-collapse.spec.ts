@@ -164,5 +164,23 @@ test.describe('phone', () => {
     await board.move(board.ids['Review this']!, board.testing, board.status('Review'));
     await expect(expand(page, 'Testing')).toBeVisible();
     await expect(page.locator('[data-pager] > [data-page]')).toHaveCount(2);
+
+    // Fold turns auto off: folded with a card in it, it stays folded until opened by hand.
+    await board.move(board.ids['Review this']!, board.status('Review'), board.testing);
+    await columns.getByRole('button', { name: 'Testing, 1 task' }).click();
+    await folding.click();
+    await choices.getByRole('radio', { name: 'Fold' }).click();
+    await expect(expand(page, 'Testing')).toBeVisible();
+    await board.move(board.ids['Review this']!, board.testing, board.status('Review'));
+    await board.move(board.ids['Review this']!, board.status('Review'), board.testing);
+    await expect(
+      columns.getByRole('button', { name: 'Expand Testing column, 1 task' }),
+    ).toBeVisible();
+    await expand(page, 'Testing').click();
+    await folding.click();
+    await expect(choices.getByRole('radio', { name: 'Open' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
   });
 });

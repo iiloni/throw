@@ -26,9 +26,10 @@ const OPEN_WIDTH = CHOICES.length * SEGMENT + (CHOICES.length - 1) * GAP + 2 * G
 
 /**
  * The current phone column's fold control at the end of its name's row (THR-291). Where the
- * board offers auto-collapse, a tap grows it in place into three choices: Open, Auto (folds
- * while the column holds no cards) and Fold. Held, it folds at once, as a tap did before. Fold
- * keeps auto on: folding by hand lasts until the column next empties or fills.
+ * board offers auto-collapse, a tap grows it in place into three ways for the column to be:
+ * Open, Auto (folds while the column holds no cards) and Fold. Held, it folds at once, as a tap
+ * did before. Open and Fold both turn auto off, so a column folded here stays folded until it
+ * is opened by hand.
  */
 export function ColumnFold({
   status,
@@ -50,8 +51,10 @@ export function ColumnFold({
   const on = auto?.on(status.id) ?? false;
   const chosen: Choice = on ? 'auto' : 'open';
 
+  // Folded from here, it stays folded until opened by hand: auto goes off with it.
   const fold = () => {
     onFolded();
+    if (on) auto?.set(status.id, false);
     folding.onCollapse(status.id);
   };
 

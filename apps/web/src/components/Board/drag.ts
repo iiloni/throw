@@ -40,7 +40,6 @@ import {
   sendTasks,
   toggleSelected,
   update,
-  waitAutoFolds,
 } from './state';
 
 /**
@@ -120,12 +119,9 @@ export function landingSelection(state: DragState | null) {
   return state?.phase === 'landing' && state.ids.length > 1;
 }
 
-// Whatever ends a landing ends its copies' flights with it, and lets columns that fold while
-// empty follow the drop.
+// Whatever ends a landing ends its copies' flights with it.
 drag.subscribe(() => {
-  const state = drag.get();
-  if (!state) clearLanding();
-  waitAutoFolds(state !== null);
+  if (!drag.get()) clearLanding();
 });
 
 /** A held card the board makes way for: zones fold, rails and dropzones appear. */
@@ -152,6 +148,33 @@ function resize(width: number) {
   if (reducedMotion()) overlayWidth.jump(width);
   else animate(overlayWidth, width, springs.snappy);
 }
+
+/**
+ * Keeps the copy to a card whose column is opening under it (a folded column that opens as it
+ * takes the drop, THR-291): its width eases with the card's, frame by frame as its place does,
+ * so the copy widens with the column rather than springing past it at its own width.
+ */
+function followWidth(width: number, ease: number) {
+  overlayWidth.stop();
+  widthTarget = width;
+  const now = overlayWidth.get();
+  overlayWidth.set(now + (width - now) * ease);
+}
+
+/** Whether the column a card is in is folding or opening now (`.board-column` in styles.css). */
+function columnResizing(card: HTMLElement) {
+  const column = card.closest<HTMLElement>('[data-column]');
+  if (!column || typeof column.getAnimations !== 'function') return false;
+  return column
+    .getAnimations()
+    .some(
+      (animation) =>
+        animation instanceof CSSTransition &&
+        animation.playState === 'running' &&
+        COLUMN_SIZE.has(animation.transitionProperty),
+    );
+}
+const COLUMN_SIZE = new Set(['flex-grow', 'flex-basis', 'min-width', 'max-width']);
 
 function follow() {
   overlayPosition.x.set(pointer.x - grabRatio * overlayWidth.get());
@@ -1114,9 +1137,11 @@ function land(
     let y = overlayPosition.y.get();
     let toX = x;
     let toY = y;
+    const ease = 1 - Math.exp(-elapsed / 60);
     if (card) {
       const rect = card.getBoundingClientRect();
-      resize(rect.width);
+      if (columnResizing(card)) followWidth(rect.width, ease);
+      else resize(rect.width);
       toX = rect.left;
       toY = rect.top;
     } else if (home) {
@@ -1124,7 +1149,6 @@ function land(
       toX = rect.left + rect.width / 2 - overlayWidth.get() / 2;
       toY = rect.top + rect.height / 2 - state.height / 2;
     }
-    const ease = 1 - Math.exp(-elapsed / 60);
     x += (toX - x) * ease;
     y += (toY - y) * ease;
     overlayPosition.x.set(x);

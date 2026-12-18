@@ -467,13 +467,14 @@ motion.
 - A column can fold itself while it is empty (2026-12-16, "Auto-collapse when empty"), chosen
   per column of each board on the device: from its menu on a desktop, and on a phone from the
   column's fold button, which a tap opens into three choices (Open, Auto and Fold) and a hold
-  folds at once. It folds as it empties and opens as a card arrives, as if folded or opened by
-  hand. Empty means no cards at all: search and filters do not count, so typing never folds a
-  column. Folding or opening it by hand holds until it next empties or fills, and the setting
-  stays on. Under a held card it stays a strip and takes the drop there, opening once the card
-  has landed in it; a column a dropped card left folds once the card is home. A card carried
-  from the keyboard opens it, so the card stays in view, and it folds again if the card is
-  carried on or put back. Turning the setting off leaves the column as it is.
+  folds at once. Open and Fold there turn the setting off, so a column folded from it stays
+  folded until opened by hand. It folds as it empties and opens as a card arrives, as if folded
+  or opened by hand. Empty means no cards at all: search and filters do not count, so typing
+  never folds a column. Elsewhere, folding or opening it by hand holds until it next empties or
+  fills, and the setting stays on. Under a held card it stays a strip and takes the drop there,
+  opening as the card lands, with the card widening along with it. A card carried from the
+  keyboard opens it, so the card stays in view, and it folds again if the card is carried on or
+  put back. Turning the setting off leaves the column as it is.
 - The board has no title row. The project's name is in the expanded navigation rail, and in
   a tooltip on the project's icon when the rail is collapsed.
 - A list of cards fades out over its last few pixels at the top or bottom while

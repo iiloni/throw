@@ -155,12 +155,12 @@ describe('FlowTrack', () => {
       expect(set).toHaveBeenCalledWith('implementation', false);
     });
 
-    it('folds the column from Fold, leaving auto as it is, and focuses its handle', () => {
+    it('folds the column from Fold, turning auto off, and focuses its handle', () => {
       const { button, set, onCollapse } = autoTrack(true);
       fireEvent.click(button);
       fireEvent.click(choice('Fold'));
+      expect(set).toHaveBeenCalledWith('implementation', false);
       expect(onCollapse).toHaveBeenCalledWith('implementation');
-      expect(set).not.toHaveBeenCalled();
       expect(document.activeElement).toBe(
         document.querySelector('[data-column-id="implementation"]'),
       );
@@ -169,10 +169,11 @@ describe('FlowTrack', () => {
     it('folds at once when the button is held, and the release opens nothing', () => {
       vi.useFakeTimers();
       try {
-        const { button, onCollapse } = autoTrack();
+        const { button, onCollapse, set } = autoTrack(true);
         fireEvent.pointerDown(button, { button: 0, clientX: 10, clientY: 10 });
         act(() => vi.advanceTimersByTime(LONG_PRESS_MS));
         expect(onCollapse).toHaveBeenCalledWith('implementation');
+        expect(set).toHaveBeenCalledWith('implementation', false);
         fireEvent.pointerUp(button);
         fireEvent.click(button);
         expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
