@@ -265,6 +265,8 @@ test('catches up from the list, and mutes a project from a row', async ({ page }
     timeout: APP_LOAD_TIMEOUT,
   });
 
+  // A mouse's actions float in over the card's head once it rests on the card.
+  await row(page, 'OPS-1 Deploy the release').hover();
   await row(page, 'OPS-1 Deploy the release')
     .getByRole('button', { name: 'More for OPS-1' })
     .click();
@@ -325,6 +327,290 @@ test('All shows the workspace’s log, filtered by kind and actor', async ({ pag
   await choose('Actor', 'Agents');
   await expect(items).toHaveCount(1);
   await expect(items.first()).toContainText('An agent’s note.');
+});
+
+test('All folds a hand’s burst on a task into one card, as it happened, or by task', async ({
+  page,
+  isMobile,
+}) => {
+  const f = await fixture(page);
+  await agentComments(f.token, [
+    ['INB-1', 'Started on it.'],
+    ['INB-1', 'Still going.'],
+    ['INB-2', 'Something else.'],
+    ['INB-1', 'Back to it.'],
+  ]);
+  await page.goto(`/w/${f.workspaceId}/activity?tab=all`);
+  const cards = page.locator('[data-activity-card]');
+  await expect(cards.filter({ hasText: 'Back to it.' })).toBeVisible({
+    timeout: APP_LOAD_TIMEOUT,
+  });
+  // Newest first: INB-1's latest, INB-2 between, then INB-1's earlier burst as one card.
+  const told = await cards.evaluateAll((all) =>
+    all.slice(0, 3).map((card) => ({
+      task: card.getAttribute('data-activity-card'),
+      quotes: [...card.querySelectorAll('[data-activity-quote]')].map((q) => q.textContent),
+      bylines: [...card.querySelectorAll('[data-card-byline]')].map((b) =>
+        b.textContent?.replace(/\s+·.*$/, ''),
+      ),
+    })),
+  );
+  expect(told).toEqual([
+    { task: f.taskIds['INB-1'], quotes: ['Back to it.'], bylines: ['Throw Orchestrator'] },
+    { task: f.taskIds['INB-2'], quotes: ['Something else.'], bylines: ['Throw Orchestrator'] },
+    {
+      task: f.taskIds['INB-1'],
+      quotes: ['Still going.', 'Started on it.'],
+      bylines: ['Throw Orchestrator'],
+    },
+  ]);
+
+  // By task, remembered on the device: each task's changes of the day on one card.
+  if (isMobile) {
+    await page.getByRole('button', { name: /^Filters/ }).click();
+    await page
+      .getByRole('group', { name: 'Group' })
+      .getByRole('button', { name: 'By task' })
+      .click();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('group', { name: 'Group' })).toBeHidden();
+  } else {
+    await page.locator('[data-activity-filter="group"]').click();
+    await page.getByRole('menuitemradio', { name: 'By task' }).click();
+    await expect(page.getByRole('menu')).toBeHidden();
+  }
+  const inbox = cards.filter({ hasText: 'Back to it.' });
+  // With the reader's own creation of the task on it, each line names its hand.
+  const byTask = [/^Throw Orchestrator · Back to it\.$/, /Still going\.$/, /Started on it\.$/];
+  await expect(inbox.locator('[data-activity-quote]')).toHaveText(byTask);
+  await expect(cards.filter({ hasText: 'Something else.' })).toHaveCount(1);
+  await page.reload();
+  await expect(inbox.locator('[data-activity-quote]')).toHaveText(byTask, {
+    timeout: APP_LOAD_TIMEOUT,
+  });
+});
+
+type CardFrame = {
+  t: number;
+  heading: boolean;
+  screen: boolean;
+  rows: { id: string; x: number; top: number; height: number; opacity: number }[];
+};
+
+/** Waits until the Unread cards have stood still for a few frames. */
+async function settleCards(page: Page) {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        let last = '';
+        let still = 0;
+        const check = () => {
+          const tops = [...document.querySelectorAll('[data-activity-row]')]
+            .map((row) => row.closest('li')!.getBoundingClientRect().top)
+            .join();
+          still = tops === last ? still + 1 : 0;
+          last = tops;
+          if (still >= 10) resolve();
+          else requestAnimationFrame(check);
+        };
+        requestAnimationFrame(check);
+      }),
+  );
+}
+
+/**
+ * Records where each Unread card is drawn on every frame from now, until `stopCards`, once the
+ * cards have come to rest (a card growing as its changes load moves those below it).
+ */
+async function sampleCards(page: Page) {
+  await settleCards(page);
+  await page.evaluate(() => {
+    const record = window as unknown as { cardFrames: unknown[]; sampling: boolean };
+    record.cardFrames = [];
+    record.sampling = true;
+    const step = () => {
+      record.cardFrames.push({
+        t: performance.now(),
+        heading: [...document.querySelectorAll('h2, h3')].some(
+          (heading) => heading.textContent === 'You’re all caught up',
+        ),
+        screen: document.querySelector('[data-task-screen]') !== null,
+        rows: [...document.querySelectorAll<HTMLElement>('[data-activity-row]')].map((row) => {
+          const item = row.closest('li')!.getBoundingClientRect();
+          return {
+            id: row.dataset.activityRow!,
+            x: row.getBoundingClientRect().left,
+            top: item.top,
+            height: item.height,
+            opacity: Number(getComputedStyle(row.closest('li')!).opacity),
+          };
+        }),
+      });
+      if (record.sampling) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  });
+}
+
+async function stopCards(page: Page) {
+  return page.evaluate(() => {
+    const record = window as unknown as { cardFrames: CardFrame[]; sampling: boolean };
+    record.sampling = false;
+    return record.cardFrames;
+  });
+}
+
+const rowIn = (frame: CardFrame, id: string) => frame.rows.find((row) => row.id === id);
+
+test('a card read slides off before the list closes over it, and all of them in turn', async ({
+  page,
+}) => {
+  const f = await fixture(page);
+  await agentComments(f.token, [
+    ['INB-1', 'Oldest.'],
+    ['INB-2', 'Middle.'],
+    ['OPS-1', 'Newest.'],
+  ]);
+  await expect.poll(f.unread, { timeout: APP_LOAD_TIMEOUT }).toHaveLength(3);
+  await page.goto(`/w/${f.workspaceId}/activity`);
+  await deviceHolds(page, 3);
+  await expect(page.locator('[data-activity-row] > button')).toHaveText([
+    /OPS-1/,
+    /INB-2/,
+    /INB-1/,
+  ]);
+  const [newest, middle, oldest] = [f.taskIds['OPS-1']!, f.taskIds['INB-2']!, f.taskIds['INB-1']!];
+
+  await row(page, 'INB-2 Second thread').hover();
+  await sampleCards(page);
+  await page.getByRole('button', { name: 'Mark INB-2 read' }).click();
+  await expect(row(page, 'INB-2 Second thread')).toHaveCount(0);
+  await expect.poll(f.unread, { timeout: APP_LOAD_TIMEOUT }).toHaveLength(2);
+  await settleCards(page);
+  let frames = await stopCards(page);
+  const startX = rowIn(frames[0]!, middle)!.x;
+  // It slid out sideways and faded, drawn on its way across…
+  const sliding = frames.filter((frame) => {
+    const card = rowIn(frame, middle);
+    return card && card.x > startX + 20 && card.opacity < 1 && card.opacity > 0;
+  });
+  expect(sliding.length).toBeGreaterThan(2);
+  const before = frames[frames.indexOf(sliding[0]!) - 1]!;
+  // …while the card below held its place until it had mostly gone, then rose into its place.
+  expect(Math.abs(rowIn(sliding[0]!, oldest)!.top - rowIn(before, oldest)!.top)).toBeLessThan(1);
+  // No gap is left: the card below meets the one above (which may have grown meanwhile, as
+  // its changes synced).
+  const end = frames.at(-1)!;
+  const above = rowIn(end, newest)!;
+  expect(Math.abs(rowIn(end, oldest)!.top - (above.top + above.height))).toBeLessThan(1);
+
+  await sampleCards(page);
+  await page.getByRole('button', { name: 'Mark all read' }).click();
+  await expect(page.getByRole('heading', { name: 'You’re all caught up' })).toBeVisible();
+  frames = await stopCards(page);
+  const setOff = (id: string) =>
+    frames.findIndex((frame) => {
+      const card = rowIn(frame, id);
+      return card !== undefined && card.x > startX + 2;
+    });
+  // One after another from the top, as Android's Clear all…
+  expect(setOff(newest)).toBeGreaterThanOrEqual(0);
+  expect(setOff(oldest)).toBeGreaterThan(setOff(newest));
+  // …and the list said it was caught up only once they had all gone.
+  for (const frame of frames) if (frame.heading) expect(frame.rows).toEqual([]);
+  await expect.poll(f.unread, { timeout: APP_LOAD_TIMEOUT }).toEqual([]);
+});
+
+test('a phone swipes a card to read it, and a short swipe springs back', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile, 'Only a touch swipes; a mouse has Mark read.');
+  const f = await fixture(page);
+  await agentComments(f.token, [
+    ['INB-1', 'Swipe me.'],
+    ['INB-2', 'Keep me.'],
+  ]);
+  await expect.poll(f.unread, { timeout: APP_LOAD_TIMEOUT }).toHaveLength(2);
+  await page.goto(`/w/${f.workspaceId}/activity`);
+  await deviceHolds(page, 2);
+  const keep = row(page, 'INB-2 Second thread');
+  const swiped = row(page, 'INB-1 Answer the agent');
+  await expect(swiped).toBeVisible();
+  const touch = await finger(page);
+  const box = (await keep.boundingBox())!;
+  const centre = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+
+  // Short of where it reads: it springs home and reads nothing.
+  await touch.press(centre, 30);
+  await touch.move({ x: centre.x + 50, y: centre.y }, 200);
+  await expect(keep.locator('xpath=ancestor::*[@data-swipe-read][1]')).not.toHaveAttribute(
+    'data-armed',
+  );
+  await touch.lift();
+  await expect.poll(async () => (await keep.boundingBox())?.x).toBeCloseTo(box.x, 0);
+  // Upward is a scroll's, never a swipe's.
+  await touch.press(centre, 30);
+  await touch.move({ x: centre.x + 10, y: centre.y - 120 }, 200);
+  await touch.lift();
+  await expect(keep).toHaveAttribute('data-unread', '');
+
+  const other = (await swiped.boundingBox())!;
+  const start = { x: other.x + other.width / 2, y: other.y + other.height / 2 };
+  await touch.press(start, 30);
+  await touch.move({ x: start.x - 140, y: start.y + 4 }, 300);
+  // Past where letting go reads it, the check behind it is armed.
+  await expect(swiped.locator('xpath=ancestor::*[@data-swipe-read][1]')).toHaveAttribute(
+    'data-armed',
+    '',
+  );
+  await touch.lift();
+  await expect(swiped).toHaveCount(0);
+  await expect.poll(f.unread, { timeout: APP_LOAD_TIMEOUT }).toEqual([f.taskIds['INB-2']]);
+  // The swipe opened nothing.
+  await expect(page).not.toHaveURL(/task=/);
+});
+
+test('a phone’s read card waits for its task to close back into it, then leaves', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile, 'A desktop keeps the list beside the task.');
+  const f = await fixture(page);
+  await agentComments(f.token, [
+    ['INB-1', 'Read me.'],
+    ['INB-2', 'Later.'],
+  ]);
+  await expect.poll(f.unread, { timeout: APP_LOAD_TIMEOUT }).toHaveLength(2);
+  await page.goto(`/w/${f.workspaceId}/activity`);
+  await deviceHolds(page, 2);
+  await row(page, 'INB-1 Answer the agent')
+    .getByRole('button', { name: 'INB-1 Answer the agent' })
+    .click();
+  await expect(inTask(page, 'Read me.')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  await expect.poll(f.unread, { timeout: APP_LOAD_TIMEOUT }).toEqual([f.taskIds['INB-2']]);
+
+  await sampleCards(page);
+  await page.getByRole('button', { name: 'Back to Activity' }).click();
+  await expect(row(page, 'INB-1 Answer the agent')).toHaveCount(0);
+  const frames = await stopCards(page);
+  const id = f.taskIds['INB-1']!;
+  const closing = frames.findLastIndex((frame) => frame.screen);
+  expect(closing).toBeGreaterThan(0);
+  // While the task screen settled back, the card it lands in stayed where it was…
+  for (const frame of frames.slice(0, closing + 1)) {
+    const card = rowIn(frame, id);
+    expect(card).toBeDefined();
+    expect(card!.opacity).toBe(1);
+  }
+  // …and only then slid off.
+  const rest = rowIn(frames[0]!, id)!;
+  expect(
+    frames.slice(closing + 1).some((frame) => {
+      const card = rowIn(frame, id);
+      return card !== undefined && card.x > rest.x + 20;
+    }),
+  ).toBe(true);
 });
 
 test('the command palette goes to Activity', async ({ page, isMobile }) => {
@@ -467,8 +753,13 @@ test.describe('the Activity sidebar', () => {
     // The full page takes the sidebar's tab and filters, and the sidebar's place.
     await toggle(page).click();
     await sidebar(page).getByRole('tab', { name: 'All' }).click();
-    await sidebar(page).locator('[data-activity-filter="kind"]').click();
+    // Too narrow for a chip each, its filters and grouping share one menu.
+    await sidebar(page).locator('[data-activity-filters]').click();
+    await page.locator('[data-activity-filter="changes"]').click();
     await page.getByRole('menuitemradio', { name: 'Status' }).click();
+    await expect(sidebar(page).locator('[data-activity-filters]')).toHaveAccessibleName(
+      'Filters, 1 on',
+    );
     await sidebar(page).getByRole('button', { name: 'Open full page' }).click();
     await expect(page).toHaveURL(new RegExp(`/w/${f.workspaceId}/activity\\?.*tab=all`), {
       timeout: APP_LOAD_TIMEOUT,

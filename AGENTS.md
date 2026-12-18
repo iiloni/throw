@@ -146,13 +146,29 @@ them through `notifyUser`, outside any transaction. `sw.ts` shows them under a p
 tag, and a tap opens the task in that account at the comment (`lib/commentFocus.ts`). A burst over
 `BURST_LIMIT` tasks folds the rest into one push with no task, whose tap only opens the app.
 The workspace's Activity page (`/w/:workspaceId/activity`, `components/Activity`, THR-267) has
-two tabs in its search params with its filters (`tab`, `project`, `actor`, `kind`): Unread, one row
-per task from `unreadIn` worded by `Activity/summary.ts`, with Mark read, Mark all read (scoped to
+two tabs in its search params with its filters (`tab`, `project`, `actor`, `kind`): Unread, unread
+rows from `unreadIn` worded by `Activity/summary.ts`, with Mark read, Mark all read (scoped to
 the project filter) and Mute project (`muteProject`, with Undo); and All, `useActivityFeed` by day.
-Both draw a card per task (THR-289, `Activity/ActivityCard.tsx`, after the quiet mode queue's tiles):
-its key and title, then each change on its own line in History wording and each comment quoted,
-under bylines. Unread's are what others did since the task was read (`unreadActivity`), with
-`summary.ts`'s line standing in until the device holds them; All's group a day by task (`groupByTask`).
+Both draw cards (THR-289, `Activity/ActivityCard.tsx`, after the quiet mode queue's tiles): a task's
+key and title, then each change on its own line in History wording and each comment quoted, signed
+once at the card's foot with when (`Byline`; an agent by its own name, never its token's). For a
+mouse, Unread's Mark read and menu are a glass pill fading in over the head's end on hover or
+keyboard focus, so the title runs to the card's end; a touch screen always shows them. Unread's tell what others did since the task was read
+(`unreadActivity`), with `summary.ts`'s line standing in until the device holds them. How rows
+gather is a device preference (THR-292, `useActivityGrouping`, `throw-activity-grouping`, the Group
+control on the page, its phone Filters and the sidebar): by time, the default, one hand's run on a
+task within `FOLD_WINDOW_MS` of its first row is a card (`foldActivity`; Unread's through
+`unreadCards`, several to a task, which `steadyKeys` in `UnreadList` keeps the same card when a
+task's summary gives way to its rows); by task, a task's rows of a day (`groupByTask`), or all its
+unread ones, are one card whose lines name each hand where it changes (`LineActor`). Unread cards
+leave by `Activity/leaving.ts`: a read plans its task's exit before the outbox write
+(`readRow`, `readAll`), and each `UnreadItem` slides off and folds by painted frames
+(`leaveSteps`, `animateSteady`), staggered from the top for Mark all read, while a list emptied
+says it is caught up only once they have gone. The open task's cards stay, read, until another
+opens or it closes; on a phone they wait for the task screen to settle back (`useTaskSurfaceShown`). A phone's task screen grows out of a card and lands back in it as a board card's screen does, wearing a still copy of the card (`blendFace`) for its face and turning from the task's tint to the card's fill as it shrinks (`data-task-origin` with `data-task-blend`, `TaskRect.blend` in `Board/taskTransition.ts`). Once read, a kept task's cards keep telling what they told (`heldActivity`), so the card it left is the card it lands in.
+A touch swipes a card sideways to read it (`Activity/SwipeRead.tsx`, after Catch's
+`SwipeArchiveCard`: a check pulled out from behind it arms past `RELEASE_DISTANCE` with a haptic,
+claiming the touch by `claims` and never from within `BACK_EDGE` of either side); a mouse keeps Mark read.
 Unread shows only behind the `notifications` capability; All works offline. The page is a board
 boundary without columns: it hands the store the workspace's tasks under `activity:<workspaceId>`
 (`useWorkspaceTaskContent` and `BoardTaskProviders` in `Board/workspaceTasks.tsx`, shared with the
@@ -178,8 +194,8 @@ transitions it is named `activity-sidebar` while open and stays live beside the 
 `measurePageInset` clips the page at its edge. Open full page grows it into the page through the
 `expand` view transition (ADR 0013) and hands its tab and filters (`activitySidebarView`) to
 `/activity` in the address. Its rows are `UnreadList` and
-`ActivityFeed` with `compact` (narrower cards; Mark read and the menu fade in over the head's end on
-hover or keyboard focus, and show on a touch screen), and a row opens its task in the board in view when it is there
+`ActivityFeed` with `compact` (narrower cards), under one Filters menu beside the tabs for its
+filters and grouping (`FiltersMenu`, ending with Clear filters while any narrows), and a row opens its task in the board in view when it is there
 (`update({ openTaskId })`) or on its own board through `shell.openTask`, the sidebar staying open.
 Escape closes it and gives focus back to the rail. Narrower windows, phones and the page itself
 keep the rail's link to `/w/:workspaceId/activity`, where the sidebar shuts.
@@ -611,7 +627,11 @@ A fresh demo seed connects the admin’s Throw project to `iiloni/throw`. House 
 available for testing connection setup. Existing demo tasks and connection edits survive
 re-seeding. Run `./scripts/dev.sh github-sim pr-ready THR-1` to move its draft PR to review,
 then `checks-pass THR-1`, `review-approve THR-1` and `pr-merge THR-1` with the same command.
-Use `github-sim release --tag v0.2.0` to bind the next release. See `./scripts/dev.sh help`
+Use `github-sim release --tag v0.2.0` to bind the next release.
+`./scripts/dev.sh activity-sim` makes unread Activity for the seeded admin: an agent of theirs
+(`Dev agent`) comments on random open tasks and changes their priority over MCP, through a
+token made and deleted for the run (`apps/server/src/dev/activitySim.ts`; `--tasks`,
+`--project`, `--mention` and the rest in `./scripts/dev.sh help`). See `./scripts/dev.sh help`
 for manual connection overrides. On a fresh demo, `./scripts/github-seed-test.sh` verifies
 that a second seed preserves the GitHub fixtures.
 

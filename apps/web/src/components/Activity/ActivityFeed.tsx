@@ -6,18 +6,23 @@ import { clockTime, type HistoryContext } from '@/components/TaskDetails/history
 import { Button } from '@/components/ui/button';
 import {
   type ActivityGroup,
+  type ActivityGrouping,
   type ActivityItem,
   type ActivityPage,
   activityDays,
 } from '@/lib/activityFeed';
 import { cn } from '@/lib/utils';
 import {
+  actorsOf,
+  Byline,
   CARD_ITEMS,
   CardHead,
   CardItems,
   COMPACT_CARD_ITEMS,
   cardButtonClass,
   cardClass,
+  originOf,
+  workspaceOf,
 } from './ActivityCard';
 import { useNow } from './useNow';
 
@@ -48,8 +53,9 @@ function useStuckHeadings(list: RefObject<HTMLElement | null>, days: unknown) {
 
 /**
  * The All tab: the workspace's log and comments as they happened, newest first and under the
- * day they happened on, a card per task that changed that day (THR-289). There is nothing to
- * read or clear here; it is the record.
+ * day they happened on (THR-289). One hand's burst of changes to a task is one card, signed at
+ * its foot (`foldActivity`, THR-292), or by the device's choice each task's changes of the day
+ * are (`groupByTask`). There is nothing to read or clear here; it is the record.
  */
 export function ActivityFeed({
   page,
@@ -60,6 +66,7 @@ export function ActivityFeed({
   onLoadMore,
   onClearFilters,
   onOpen,
+  grouping = 'time',
   compact = false,
 }: {
   page: ActivityPage;
@@ -70,11 +77,12 @@ export function ActivityFeed({
   onLoadMore: () => void;
   onClearFilters: () => void;
   onOpen: (item: ActivityItem, from: HTMLElement) => void;
+  grouping?: ActivityGrouping;
   /** The sidebar's calmer rows, under plainer day headings. */
   compact?: boolean;
 }) {
   const now = useNow();
-  const days = useMemo(() => activityDays(page.items, now), [page.items, now]);
+  const days = useMemo(() => activityDays(page.items, now, grouping), [page.items, now, grouping]);
   const context = useMemo<HistoryContext>(() => {
     const byId = new Map(statuses.map((status) => [status.id, status]));
     return { priorityNames: [], parentName: () => undefined, status: (id) => byId.get(id) };
@@ -135,7 +143,7 @@ export function ActivityFeed({
           </h2>
           <ul className={cn('flex flex-col', compact ? 'gap-2 pb-3' : 'gap-2.5 pb-4')}>
             {day.groups.map((group) => (
-              <li key={group.task.id}>
+              <li key={group.id}>
                 <FeedCard
                   group={group}
                   context={context}
@@ -159,7 +167,7 @@ export function ActivityFeed({
   );
 }
 
-/** A task's changes of the day as one card, opening the task. */
+/** A card of a task's changes, opening the task. */
 function FeedCard({
   group,
   context,
@@ -179,6 +187,8 @@ function FeedCard({
   return (
     <div
       data-activity-card={group.task.id}
+      data-task-origin={group.task.id}
+      data-task-blend=""
       data-compact={compact ? '' : undefined}
       className={cardClass(open)}
     >
@@ -187,7 +197,7 @@ function FeedCard({
         aria-current={open ? 'true' : undefined}
         aria-label={`${key} ${title}`}
         aria-describedby={described}
-        onClick={(event) => onOpen(group.items[0]!, event.currentTarget)}
+        onClick={(event) => onOpen(group.items[0]!, originOf(event.currentTarget))}
         className={cardButtonClass(compact)}
       >
         <CardHead project={group.project} taskKey={key} title={title} compact={compact} />
@@ -196,9 +206,21 @@ function FeedCard({
           items={group.items}
           limit={compact ? COMPACT_CARD_ITEMS : CARD_ITEMS}
           context={context}
-          timeOf={clockTime}
+          foot={
+            <Byline
+              actors={actorsOf(group.items)}
+              workspaceId={workspaceOf(group.items[0]!)}
+              when={whenOf(group.items)}
+            />
+          }
         />
       </button>
     </div>
   );
+}
+
+/** When a card's burst of changes ended, as the feed is ordered by. */
+function whenOf(items: readonly ActivityItem[]) {
+  const newest = items[0]?.at;
+  return newest ? clockTime(newest) : 'Sending';
 }

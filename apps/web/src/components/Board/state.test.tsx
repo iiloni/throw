@@ -294,3 +294,47 @@ describe('side rail gallery state', () => {
     expect(board.get().backlog).toBe('panel');
   });
 });
+
+describe('side rails across boards', () => {
+  const actions = { rename() {}, place: () => true, send: () => true };
+
+  beforeEach(() => {
+    localStorage.clear();
+    vi.stubGlobal('innerWidth', 1280);
+    board.set(initialBoard());
+  });
+
+  it('starts the first board of a load from the window’s width', () => {
+    const [first] = mockBoards();
+    act(() => receiveBoard(first!, actions));
+    expect(board.get().backlog).toBe('panel');
+    expect(board.get().closed).toBe('strip');
+  });
+
+  it('keeps the rails as they were on another project or the workspace board', () => {
+    const [first, second, third] = mockBoards();
+    const workspace = { ...third!, project: { ...third!.project, id: 'workspace', members: [] } };
+    act(() => receiveBoard(first!, actions));
+    setZoneView('closed', 'panel');
+    setZoneView('backlog', 'strip');
+    setZoneView('backlog', 'full');
+    update({ railPeek: 'closed', openTaskId: first!.tasks[0]!.id, backlogFilter: 'x' });
+
+    act(() => receiveBoard(second!, actions));
+    expect(board.get()).toMatchObject({
+      backlog: 'full',
+      closed: 'strip',
+      railBeforeFull: { backlog: 'strip' },
+      // A peek belongs to the pointer, and the rest is the project's own view.
+      railPeek: null,
+      openTaskId: null,
+      backlogFilter: null,
+    });
+
+    expect(collapseZoneGallery('backlog')).toBe('strip');
+    act(() => receiveBoard(workspace, actions));
+    expect(board.get()).toMatchObject({ backlog: 'strip', closed: 'strip' });
+    act(() => receiveBoard(first!, actions));
+    expect(board.get()).toMatchObject({ backlog: 'strip', closed: 'strip' });
+  });
+});

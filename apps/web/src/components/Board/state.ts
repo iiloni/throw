@@ -690,8 +690,15 @@ export function receiveBoard(data: BoardData, actions: BoardActions, awaitingTas
     fresh = null;
     unfolding = null;
     const initial = initialBoard([data]);
+    // The side rails are how the device lays boards out, not one project's view, so another
+    // board keeps them as they were; only the first board of a load starts from the width.
+    const rails =
+      before.actions === null
+        ? {}
+        : { backlog: before.backlog, closed: before.closed, railBeforeFull: before.railBeforeFull };
     board.set({
       ...initial,
+      ...rails,
       filter: { ...initial.filter, projectIds: storedScope(data) },
       actions,
       awaitingTasks,

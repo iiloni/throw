@@ -382,6 +382,15 @@ wide enough for it and a board, the rail's Activity opens the same lists as a si
 the rail instead, so the reader catches up with the board still in view. It takes turns with
 the board's docked search, and its rows open tasks on the board beside it.
 
+Both lists tell activity as it happened by default: one person's or agent's run of changes to a
+task within a few minutes is one card, signed once at its foot with who and when (an agent by its
+name alone). The reader can group by task
+instead, a device preference shared by the page and the sidebar; a task's card then names each
+hand at the start of its lines. A card read leaves as a notification leaves Android's shade,
+sliding out before the list closes over it, and Mark all read sends the cards off in turn. A
+touch screen swipes a card sideways to read it. On a phone, a task opened from Unread and
+closed again settles back into its card before the card leaves.
+
 ### Closed and deleted tasks
 
 Done and cancelled tasks leave the board's main area, which stays focused on actionable
@@ -406,7 +415,8 @@ motion.
 | Closed | Right strip | Done and cancelled tasks. Shows no tasks until expanded; statuses are filters. |
 
 - The backlog panel is open by default when space allows, collapses to a strip, and expands
-  to a full-width gallery.
+  to a full-width gallery. Both rails keep what they were when you switch to another project
+  or the cross-project board; only the first board after a load starts from the default.
 - The closed strip expands on click to a single column, and from there to a full-width
   gallery. Closed tasks are sorted by when they were closed, and the gallery reads newest
   first across its top row.

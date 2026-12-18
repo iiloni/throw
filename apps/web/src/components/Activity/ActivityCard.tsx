@@ -9,14 +9,20 @@ import {
   HistoryNode,
   PlainHistoryNode,
 } from '@/components/TaskDetails/TaskHistory';
-import type { ActivityActor, ActivityItem, ActivityProject } from '@/lib/activityFeed';
+import {
+  type ActivityActor,
+  type ActivityItem,
+  type ActivityProject,
+  actorKey,
+} from '@/lib/activityFeed';
 import { useAgent } from '@/lib/mentionables';
 import { cn } from '@/lib/utils';
 
 /**
- * Activity's cards (THR-289): one per task, headed by its key and title, with each change on a
+ * Activity's cards (THR-289): a task's changes (Unread's all of them, All's one hand's burst),
+ * headed by its key and title, with each change on a
  * line of its own in the History tab's words and each comment quoted, as the quiet mode queue
- * tells what waits. Who made them and when is signed under them, once for a run of them.
+ * tells what waits. Who made them and when is signed once, at the card's foot (THR-292).
  */
 
 /** Changes a card tells before the rest are only counted. */
@@ -32,6 +38,11 @@ export function cardClass(open: boolean) {
   );
 }
 
+/** The card a task screen grows out of and lands back in: the whole card, edge and all. */
+export function originOf(button: HTMLElement): HTMLElement {
+  return button.closest<HTMLElement>('[data-task-origin]') ?? button;
+}
+
 /** The button a whole card is, opening its task. */
 export function cardButtonClass(compact: boolean) {
   return cn(
@@ -42,8 +53,8 @@ export function cardButtonClass(compact: boolean) {
 
 /**
  * The card's head, one line: its project's mark (dotted while unread), its key and title, cut
- * short rather than wrapped, a mention or reply addressed to the reader, and `trailing` (when)
- * at its end. The project shows in the mark's tint and the key.
+ * short rather than wrapped, and a mention or reply addressed to the reader. The project shows
+ * in the mark's tint and the key. Nothing stands at its end: a mouse's actions float over it.
  */
 export function CardHead({
   project,
@@ -51,7 +62,6 @@ export function CardHead({
   title,
   unread = false,
   addressed = null,
-  trailing,
   className,
   compact,
 }: {
@@ -60,7 +70,6 @@ export function CardHead({
   title: string;
   unread?: boolean;
   addressed?: 'mention' | 'reply' | null;
-  trailing?: ReactNode;
   /** Room kept at its end for the card's actions. */
   className?: string;
   compact: boolean;
@@ -121,35 +130,27 @@ export function CardHead({
           </span>
         </span>
       )}
-      {trailing && <span className="flex shrink-0 items-center pl-1">{trailing}</span>}
     </span>
   );
-}
-
-/** Rows one after another by the same hand at the same time, told under one byline. */
-type Run = { actor: ActivityActor; workspaceId: string; when: string; items: ActivityItem[] };
-
-const actorKey = (actor: ActivityActor) =>
-  `${actor.type}:${actor.agentId ?? actor.userId ?? ''}:${actor.name}`;
-
-function runsOf(items: readonly ActivityItem[], timeOf: (at: string) => string) {
-  const runs: Run[] = [];
-  for (const item of items) {
-    const when = item.at ? timeOf(item.at) : 'Sending';
-    const run = runs.at(-1);
-    if (run && run.when === when && actorKey(run.actor) === actorKey(item.actor))
-      run.items.push(item);
-    else runs.push({ actor: item.actor, workspaceId: workspaceOf(item), when, items: [item] });
-  }
-  return runs;
 }
 
 export const workspaceOf = (item: ActivityItem) =>
   item.type === 'entry' ? item.entry.workspaceId : item.comment.workspaceId;
 
+/** Each hand in rows, once, in the order they first appear (newest first). */
+export function actorsOf(items: readonly ActivityItem[]) {
+  const seen = new Map<string, ActivityActor>();
+  for (const item of items) {
+    const key = actorKey(item.actor);
+    if (!seen.has(key)) seen.set(key, item.actor);
+  }
+  return [...seen.values()];
+}
+
 /**
- * A card's changes, newest first: at most `limit` of them, and how many more there are of
- * `total` (the rows the card stands for, shown or not).
+ * A card's changes, newest first, with nothing between them (THR-292): at most `limit` of them,
+ * how many more there are of `total` (the rows the card stands for, shown or not), and `foot`,
+ * its one byline, under them all.
  */
 export function CardItems({
   id,
@@ -157,78 +158,119 @@ export function CardItems({
   total = items.length,
   limit,
   context,
-  timeOf,
+  foot,
 }: {
   id?: string;
   items: readonly ActivityItem[];
   total?: number;
   limit: number;
   context: HistoryContext;
-  timeOf: (at: string) => string;
+  foot: ReactNode;
 }) {
   const shown = items.slice(0, limit);
   const more = total - shown.length;
+  // A card of several hands names each at the first of its lines in a run, in the line itself:
+  // the foot's byline cannot say which line is whose.
+  const several = actorsOf(items).length > 1;
   return (
-    <span id={id} className="flex min-w-0 flex-col gap-2">
-      {runsOf(shown, timeOf).map((run) => (
-        <span key={run.items[0]!.id} className="flex min-w-0 flex-col">
-          {run.items.map((item) => (
-            <Fragment key={item.id}>
-              <CardItem item={item} context={context} />{' '}
-            </Fragment>
-          ))}
-          <Byline
-            actor={run.actor}
-            workspaceId={run.workspaceId}
-            when={run.when}
-            className="pt-1 pl-[2.125rem]"
-          />
-        </span>
+    <span id={id} className="flex min-w-0 flex-col">
+      {shown.map((item, index) => (
+        <Fragment key={item.id}>
+          <CardItem
+            item={item}
+            context={context}
+            actor={
+              several && (index === 0 || actorKey(shown[index - 1]!.actor) !== actorKey(item.actor))
+                ? item.actor
+                : null
+            }
+          />{' '}
+        </Fragment>
       ))}
       {more > 0 && (
-        <span className="pl-[2.125rem] text-muted-foreground text-xs leading-5">
+        <span className="pt-1 pl-[2.125rem] text-muted-foreground text-xs leading-5">
           and {more} more
         </span>
-      )}
+      )}{' '}
+      {foot}
     </span>
   );
 }
 
-/** Who made a run of changes, and when: signed under them, in line with their text. */
+/** How a byline names its hands: one, two, or the first two and how many others. */
+export function actorNames(actors: readonly Pick<ActivityActor, 'name'>[]) {
+  const [first, second, ...rest] = actors.map((actor) => actor.name);
+  if (!second) return first ?? '';
+  if (rest.length === 0) return `${first} and ${second}`;
+  return `${first}, ${second} and ${rest.length} ${rest.length === 1 ? 'other' : 'others'}`;
+}
+
+/**
+ * Who made a card's changes, and when: signed once at its foot, in line with their text. An
+ * agent leading it wears its avatar.
+ */
 export function Byline({
-  actor,
+  actors,
   workspaceId,
   when,
   className,
 }: {
-  actor: Pick<ActivityActor, 'type' | 'agentId' | 'name'>;
+  actors: readonly Pick<ActivityActor, 'type' | 'agentId' | 'name'>[];
   workspaceId: string;
-  when: string;
+  when?: ReactNode;
   className?: string;
 }) {
-  const agent = useAgent(workspaceId, actor.type === 'agent' ? actor.agentId : null);
+  const lead = actors[0];
+  const agent = useAgent(workspaceId, lead?.type === 'agent' ? lead.agentId : null);
   return (
     <span
+      data-card-byline=""
       className={cn(
-        'flex min-w-0 items-center gap-1.5 text-muted-foreground text-xs leading-5',
+        'flex min-w-0 items-center gap-1.5 pt-2 pl-[2.125rem] text-muted-foreground text-xs leading-5',
         className,
       )}
     >
-      {actor.type === 'agent' && (
+      {lead?.type === 'agent' && (
         <AgentAvatar agent={agent} className="size-4 shrink-0 [&_svg]:size-2.5" />
       )}
       {/* Spaced, so a description read from the card keeps its words apart. */}
-      <span className="min-w-0 truncate font-medium text-foreground/75">{actor.name}</span>{' '}
-      <span aria-hidden className="shrink-0">
-        ·
-      </span>{' '}
-      <span className="shrink-0 tabular-nums">{when}</span>
+      <span className="min-w-0 truncate font-medium text-foreground/75">{actorNames(actors)}</span>
+      {when && (
+        <>
+          {' '}
+          <span aria-hidden className="shrink-0">
+            ·
+          </span>{' '}
+          <span className="shrink-0 tabular-nums">{when}</span>
+        </>
+      )}
     </span>
   );
 }
 
+/** Who made a line, named at its start, where a card holds several hands' lines. */
+function LineActor({ actor }: { actor: ActivityActor }) {
+  return (
+    <>
+      <span data-line-actor="" className="font-medium text-foreground/80">
+        {actor.name}
+      </span>
+      <span aria-hidden> · </span>
+    </>
+  );
+}
+
 /** One write, a line per field, or one comment, quoted. */
-function CardItem({ item, context }: { item: ActivityItem; context: HistoryContext }) {
+function CardItem({
+  item,
+  context,
+  actor,
+}: {
+  item: ActivityItem;
+  context: HistoryContext;
+  /** Named at the start of the line, where the card holds several hands' lines. */
+  actor: ActivityActor | null;
+}) {
   const lines = item.type === 'entry' ? item.lines.slice(0, MAX_TILE_LINES) : [];
   const moreLines = item.type === 'entry' ? item.lines.length - lines.length : 0;
   return (
@@ -249,6 +291,7 @@ function CardItem({ item, context }: { item: ActivityItem; context: HistoryConte
             data-activity-quote=""
             className="line-clamp-3 border-foreground/15 border-l-2 pl-2.5 text-foreground/85 [overflow-wrap:anywhere]"
           >
+            {actor && <LineActor actor={actor} />}
             {item.excerpt}
           </span>
         ) : (
@@ -258,6 +301,7 @@ function CardItem({ item, context }: { item: ActivityItem; context: HistoryConte
               // biome-ignore lint/suspicious/noArrayIndexKey: see above
               <Fragment key={index}>
                 <span className="block [overflow-wrap:anywhere]">
+                  {index === 0 && actor && <LineActor actor={actor} />}
                   <HistoryLineText as="span" line={line} />
                 </span>{' '}
               </Fragment>

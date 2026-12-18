@@ -21,7 +21,11 @@ for (const path of ['/src/main.tsx', '/settings/account']) {
   test(`a raw goto recovers when a network change drops ${path}`, async ({ page }) => {
     await signUp(page);
     const failures = simulateNetworkChange(page, path);
-    await page.route(`**${path}`, (route) => route.abort('internetdisconnected'), { times: 1 });
+    // A one-shot route disables interception mid-load, which can strand another
+    // Vite import in Chromium and prevent the first goto from reaching 'load'.
+    await page.route(`**${path}`, (route) =>
+      failures.length ? route.continue() : route.abort('internetdisconnected'),
+    );
     await page.goto('/settings/account');
     await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible({
       timeout: APP_LOAD_TIMEOUT,
