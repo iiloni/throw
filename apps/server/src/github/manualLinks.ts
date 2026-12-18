@@ -10,6 +10,7 @@ import {
   tasks,
 } from '../db/schema';
 import type { McpActor } from '../lib/mcpCredential';
+import { isPgError, PG_UNIQUE_VIOLATION } from '../lib/pgError';
 import { currentTxid } from '../lib/txid';
 import { memberWorkspaces } from '../lib/workspaces';
 import type { WriteActor } from '../lib/writeActor';
@@ -49,6 +50,7 @@ const matching = (item: Item) =>
 const eligible = (tx: Db | Transaction, actor: LinkActor, taskId: string) =>
   and(
     visible(tx, actor, taskId),
+    eq(projects.workspaceId, tasks.workspaceId),
     actor.workspaceId ? inScope(actor, tasks.projectId) : undefined,
     activeTask(tx),
   );
@@ -65,7 +67,15 @@ async function readPull(actor: LinkActor, taskId: string, item: Item) {
     .innerJoin(projects, eq(tasks.projectId, projects.id))
     .innerJoin(projectGithubConnections, eq(projectGithubConnections.projectId, tasks.projectId))
     .innerJoin(githubConnections, eq(githubConnections.id, projectGithubConnections.connectionId))
-    .leftJoin(links, and(eq(links.taskId, tasks.id), matching(item)))
+    .leftJoin(
+      links,
+      and(
+        eq(links.workspaceId, tasks.workspaceId),
+        eq(links.projectId, tasks.projectId),
+        eq(links.taskId, tasks.id),
+        matching(item),
+      ),
+    )
     .where(
       and(
         eligible(db, actor, taskId),
@@ -140,7 +150,13 @@ export async function addGithubLink(
     const known = await tx
       .select()
       .from(links)
-      .where(and(eq(links.projectId, task.projectId), matching(item)))
+      .where(
+        and(
+          inArray(links.workspaceId, memberWorkspaces(tx, actor.userId, task.workspaceId)),
+          eq(links.projectId, task.projectId),
+          matching(item),
+        ),
+      )
       .orderBy(sql`${links.sourceUpdatedAt} DESC NULLS LAST`)
       .for('update');
     const existing = known.find((link) => link.taskId === taskId);
@@ -175,7 +191,12 @@ export async function addGithubLink(
       { connectionId: connection.id, ...item, metadata, known: source },
       task,
       existing ?? null,
-    );
+    ).catch((error: unknown) => {
+      // The unique index spans workspaces. Never return a conflicting row outside this one.
+      if (isPgError(error, PG_UNIQUE_VIOLATION, 'task_github_links_item'))
+        throw new LinkError('This GitHub link conflicts with an existing link.', 409);
+      throw error;
+    });
     if (!existing) await recordLink(tx, task, row, null, row.state, actor);
     return { link: publicLink(row), txid: await currentTxid(tx) };
   });

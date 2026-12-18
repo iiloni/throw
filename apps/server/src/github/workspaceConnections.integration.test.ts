@@ -923,6 +923,26 @@ describe.skipIf(!testPostgres)('workspace GitHub connections', { timeout: 30_000
       expect(github).toHaveBeenCalledTimes(failures.length);
     });
 
+    it('neither copies nor returns a link assigned to a different workspace', async () => {
+      const p = await project('SNE');
+      const first = await task(p.id, 'Existing link');
+      const second = await task(p.id, 'New link');
+      const repo = 'acme/isolated';
+      await connectWorkspace(repo, [p.id], access);
+      vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
+      const attach = (id: string) => request(path(id), 'POST', { url: url(repo) });
+      await ok(await attach(first), 201);
+      // Independent foreign keys permit a link whose workspace disagrees with its project.
+      await sql`UPDATE task_github_links SET title = 'Private', workspace_id = (
+        SELECT workspace_id FROM workspace_members WHERE user_id = ${stranger.id}
+      ) WHERE task_id = ${first}`;
+      expect(await (await ok(await attach(second), 201)).json()).toMatchObject({
+        link: { workspaceId, title: 'acme/isolated#7' },
+      });
+      const conflict = await ok(await attach(first), 409);
+      expect(await conflict.text()).not.toContain('Private');
+    });
+
     it('keeps a newer concurrent attachment and reconciles checks only for the current head', async () => {
       const p = await project('SND');
       const work = await task(p.id, 'Concurrent calls');
