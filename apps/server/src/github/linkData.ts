@@ -2,7 +2,7 @@ import type { ActivityChange, TaskGithubLink } from '@throw/shared';
 import { and, eq, isNull, notExists, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { uuidv7 } from 'uuidv7';
-import type { Transaction } from '../db/client';
+import type { Db, Transaction } from '../db/client';
 import { projects, taskActivity, type taskGithubLinks, tasks } from '../db/schema';
 import type { WriteActor } from '../lib/writeActor';
 import { notifyTask } from '../notifications/write';
@@ -25,7 +25,7 @@ export const taskFields = {
   key: projects.key,
 };
 const parent = alias(tasks, 'github_parent');
-export const activeTask = (tx: Transaction) =>
+export const activeTask = (tx: Db | Transaction) =>
   and(
     isNull(tasks.deletedAt),
     isNull(projects.deletedAt),

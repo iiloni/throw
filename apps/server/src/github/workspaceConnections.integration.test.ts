@@ -8,13 +8,14 @@ import {
   githubConnectResponseSchema,
   githubRepositoryConnectionSecretResponseSchema,
   githubRepositoryConnectionsResponseSchema,
+  mcpTools,
   STARTER_STATUSES,
 } from '@throw/shared';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
 import { uuidv7 } from 'uuidv7';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import type { AppType } from '../app';
 import { migrationsFolder } from '../db/migrations';
@@ -801,6 +802,219 @@ describe.skipIf(!testPostgres)('workspace GitHub connections', { timeout: 30_000
       'acme/two#4',
     ]);
     expect(one.connection.projectIds).toEqual([delta.id]);
+  });
+
+  describe('single pull request reads on attachment', () => {
+    const access = { authMode: 'token', token: 'a-token-of-twenty-characters' };
+    const path = (id: string) => `integrations/github/tasks/${id}/links`;
+    const url = (repo: string, number = 7) => `https://github.com/${repo}/pull/${number}`;
+    afterEach(() => vi.unstubAllGlobals());
+
+    function pendingResponse() {
+      let resolve!: (response: Response) => void;
+      const promise = new Promise<Response>((done) => {
+        resolve = done;
+      });
+      return { promise, resolve };
+    }
+
+    it('refreshes only the attached task, without moving it or duplicating link history', async () => {
+      const p = await project('SNA');
+      const work = await task(p.id, 'Attached');
+      const other = await task(p.id, 'Mentioned');
+      const status = await statusOf(work);
+      const repo = 'acme/snapshot';
+      await connectWorkspace(repo, [p.id], access);
+      await ok(
+        await request(`integrations/github/projects/${p.id}/status-rules`, 'PATCH', {
+          prMerged: p.done,
+          prReadyForReview: p.review,
+          prClosed: p.done,
+        }),
+      );
+      const attach = () => request(path(work), 'POST', { url: url(repo) });
+      const open = pullRequest(repo, 7, 'Simplify setup').pull_request;
+      const closed = pullRequest(repo, 7, 'Closed', { action: 'closed' }).pull_request;
+      const merged = pullRequest(repo, 7, 'SNA-2 Release', {
+        action: 'closed',
+        merged: true,
+      }).pull_request;
+      const github = vi
+        .fn()
+        .mockRejectedValueOnce(new Error(access.token))
+        .mockResolvedValueOnce(Response.json(open))
+        .mockResolvedValueOnce(Response.json(closed))
+        .mockResolvedValueOnce(Response.json(merged))
+        .mockResolvedValueOnce(Response.json(open));
+      vi.stubGlobal('fetch', github);
+      const first = await (await ok(await attach(), 201)).json();
+      expect(first).toMatchObject({ link: { title: 'acme/snapshot#7', state: 'open' } });
+      expect(JSON.stringify(first)).not.toContain(access.token);
+      for (const [title, state] of [
+        ['Simplify setup', 'open'],
+        ['Closed', 'closed'],
+        ['SNA-2 Release', 'merged'],
+      ]) {
+        expect(await (await ok(await attach(), 201)).json()).toMatchObject({
+          link: { title, state },
+          txid: expect.any(Number),
+        });
+      }
+      expect(await (await ok(await attach())).json()).toMatchObject({
+        link: { state: 'merged', mergeCommitSha: sha(7), mergedAt: merged.merged_at },
+        txid: null,
+      });
+      expect(await statusOf(work)).toBe(status);
+      expect(await linksOf(other)).toEqual([]);
+      expect(
+        await sql`SELECT head_sha, rule_state FROM task_github_links WHERE task_id = ${work}`,
+      ).toEqual([{ head_sha: merged.head.sha, rule_state: null }]);
+      expect(
+        await sql`SELECT user_id, via_token_name FROM task_activity WHERE task_id = ${work} AND kind = 'updated'`,
+      ).toEqual([{ user_id: owner.id, via_token_name: null }]);
+    });
+
+    it('checks access before fetching and keeps manual defaults when GitHub cannot answer', async () => {
+      const p = await project('SNB');
+      const work = await task(p.id, 'Fallback');
+      const repo = 'acme/fallback';
+      const { connection } = await connectWorkspace(repo, [p.id], access);
+      await connectWorkspace('acme/unfollowed', [], access);
+      await connectWorkspace('acme/no-token', [p.id]);
+      const github = vi.fn();
+      vi.stubGlobal('fetch', github);
+      const attach = (repo: string, token?: string) =>
+        request(path(work), 'POST', { url: url(repo) }, token);
+      expect((await attach(repo, stranger.token)).status).toBe(404);
+      expect((await attach('acme/unfollowed')).status).toBe(409);
+      await ok(await attach('acme/no-token'), 201);
+      await ok(
+        await request(path(work), 'POST', { url: `https://github.com/${repo}/issues/1` }),
+        201,
+      );
+      const change = (enabled: boolean) =>
+        request(`${workspaceConnections()}/${connection.id}`, 'PATCH', { enabled });
+      await ok(await change(false));
+      expect((await attach(repo)).status).toBe(409);
+      await ok(await change(true));
+      await sql`UPDATE tasks SET deleted_at = now() WHERE id = ${work}`;
+      expect((await attach(repo)).status).toBe(404);
+      await sql`UPDATE tasks SET deleted_at = null WHERE id = ${work}`;
+      expect(github).not.toHaveBeenCalled();
+      const wrong = pullRequest(repo, 99, 'Different PR').pull_request;
+      const failures = [
+        Response.redirect('https://example.org'),
+        new Response(null, { status: 429 }),
+        new Response('invalid'),
+        Response.json(wrong),
+        Response.json({ ...wrong, number: 5, base: { repo: { full_name: 'other/repo' } } }),
+      ];
+      for (const [index, response] of failures.entries()) {
+        github.mockResolvedValueOnce(response);
+        const linked = await request(path(work), 'POST', {
+          url: url(repo, index + 1),
+          title: 'Manual',
+          state: 'draft',
+        });
+        expect(await (await ok(linked, 201)).json()).toMatchObject({
+          link: { title: 'Manual', state: 'draft' },
+        });
+      }
+      expect(github).toHaveBeenCalledTimes(failures.length);
+    });
+
+    it('neither copies nor returns a link assigned to a different workspace', async () => {
+      const p = await project('SNE');
+      const first = await task(p.id, 'Existing link');
+      const second = await task(p.id, 'New link');
+      const repo = 'acme/isolated';
+      await connectWorkspace(repo, [p.id], access);
+      vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
+      const attach = (id: string) => request(path(id), 'POST', { url: url(repo) });
+      await ok(await attach(first), 201);
+      // Independent foreign keys permit a link whose workspace disagrees with its project.
+      await sql`UPDATE task_github_links SET title = 'Private', workspace_id = (
+        SELECT workspace_id FROM workspace_members WHERE user_id = ${stranger.id}
+      ) WHERE task_id = ${first}`;
+      expect(await (await ok(await attach(second), 201)).json()).toMatchObject({
+        link: { workspaceId, title: 'acme/isolated#7' },
+      });
+      const conflict = await ok(await attach(first), 409);
+      expect(await conflict.text()).not.toContain('Private');
+    });
+
+    it('keeps a newer concurrent attachment and reconciles checks only for the current head', async () => {
+      const p = await project('SND');
+      const work = await task(p.id, 'Concurrent calls');
+      const repo = 'acme/concurrent';
+      await connectWorkspace(repo, [p.id], access);
+      const attach = () => request(path(work), 'POST', { url: url(repo) });
+      const older = pullRequest(repo, 7, 'Old draft', { draft: true }).pull_request;
+      const newer = pullRequest(repo, 7, 'Ready').pull_request;
+      const pending = pendingResponse();
+      const github = vi
+        .fn()
+        .mockReturnValueOnce(pending.promise)
+        .mockResolvedValueOnce(Response.json(newer));
+      vi.stubGlobal('fetch', github);
+      const slow = attach();
+      await vi.waitFor(() => expect(github).toHaveBeenCalledTimes(1));
+      const first = mcpTools.link_github.output.parse(await (await ok(await attach(), 201)).json());
+      pending.resolve(Response.json(older));
+      const replay = await (await ok(await slow)).json();
+      expect(first).toMatchObject({ link: { title: 'Ready', state: 'open' } });
+      expect(replay).toEqual({ ...first, txid: null });
+      expect(
+        await sql`SELECT id FROM task_activity WHERE task_id = ${work} AND kind = 'updated'`,
+      ).toHaveLength(1);
+
+      await sql`UPDATE task_github_links SET review_decision = 'approved',
+        checks_summary = '{"state":"passing","passed":1,"failed":0,"pending":0}'
+        WHERE task_id = ${work}`;
+      const edit = pullRequest(repo, 7, 'Edited').pull_request;
+      github.mockResolvedValueOnce(Response.json(edit));
+      expect(await (await ok(await attach(), 201)).json()).toMatchObject({
+        link: { title: 'Edited', reviewDecision: 'approved', checksSummary: { passed: 1 } },
+      });
+      const pushed = pullRequest(repo, 7, 'Pushed').pull_request;
+      github.mockResolvedValueOnce(
+        Response.json({ ...pushed, head: { ...pushed.head, sha: sha(9999) } }),
+      );
+      expect(await (await ok(await attach(), 201)).json()).toMatchObject({
+        link: { title: 'Pushed', reviewDecision: 'approved', checksSummary: null },
+      });
+    });
+
+    it('rechecks the binding and an existing link after the network read', async () => {
+      const p = await project('SNC');
+      const work = await task(p.id, 'Racing');
+      const repo = 'acme/racing';
+      const { connection } = await connectWorkspace(repo, [p.id], access);
+      const attach = () => request(path(work), 'POST', { url: url(repo) });
+      const answer = () => Response.json(pullRequest(repo, 7, 'Change').pull_request);
+      const github = vi.fn().mockImplementationOnce(answer);
+      vi.stubGlobal('fetch', github);
+      await ok(await attach(), 201);
+      const [link] = await sql`SELECT id FROM task_github_links WHERE task_id = ${work}`;
+      for (const change of [
+        () => request(`${path(work)}/${link!.id}`, 'DELETE'),
+        () =>
+          request(`${workspaceConnections()}/${connection.id}`, 'PATCH', {
+            token: 'a-different-token-value',
+          }),
+        () =>
+          request(`integrations/github/projects/${p.id}/connections/${connection.id}`, 'DELETE'),
+      ]) {
+        const pending = pendingResponse();
+        github.mockClear().mockReturnValueOnce(pending.promise);
+        const linking = attach();
+        await vi.waitFor(() => expect(github).toHaveBeenCalledTimes(1));
+        await ok(await change());
+        pending.resolve(answer());
+        expect((await linking).status).toBe(409);
+        expect(await linksOf(work)).toEqual([]);
+      }
+    });
   });
 
   it('imports history per project and repository, one run at a time', async () => {

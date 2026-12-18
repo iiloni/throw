@@ -9,11 +9,11 @@ import { composeInstructions, composeSharedInstructions } from './instructions';
 import { connectionAgent, listProjects, listWorkspaces, scopeProjects } from './read';
 import { throwMcpServer } from './server';
 
-vi.mock('../env', () => ({
+vi.mock('../env', async (original) => ({
   env: {
+    ...(await original<typeof import('../env')>()).env,
     BETTER_AUTH_URL: 'https://throw.example',
     NODE_ENV: 'test',
-    DATABASE_URL: 'postgres://throw:throw@localhost:5432/throw_test',
   },
 }));
 const actor = vi.hoisted(() => ({
@@ -215,6 +215,20 @@ test('the discovery tools return both layers, and null when unset', async () => 
   });
   expect(await read('list_workspaces')).toEqual({ ...workspace, instructions: null });
   expect(await read('list_projects')).toEqual({ ...project, instructions: null });
+  await client.close();
+});
+
+test('advertises link_github as an idempotent write that can read GitHub', async () => {
+  const client = await connect();
+  const { tools } = await client.listTools();
+  const link = tools.find((tool) => tool.name === 'link_github');
+  expect(link?.annotations).toMatchObject({
+    readOnlyHint: false,
+    idempotentHint: true,
+    destructiveHint: false,
+    openWorldHint: true,
+  });
+  expect(link?.inputSchema.required).toEqual(['task', 'url']);
   await client.close();
 });
 

@@ -708,6 +708,81 @@ describe.skipIf(!testPostgres)(
       ).toEqual([]);
     });
 
+    it('links a keyless PR with just the task and URL, only for an authorized contributor', async () => {
+      const { secret, agentId } = await agentWithToken('PR author');
+      const target = await board('SNAP', 'Snapshots');
+      const token = 'a-private-repository-token';
+      await ok(
+        await request(`integrations/github/projects/${target.projectId}`, 'POST', {
+          repository: 'Acme/Shared',
+          authMode: 'token',
+          token,
+        }),
+        201,
+      );
+      const args = { task: target.key, url: 'https://github.com/acme/shared/pull/42' };
+      const link = () => call(secret, 'link_github', args);
+      const github = vi.fn(async () =>
+        Response.json({
+          number: 42,
+          title: 'Fix navigation',
+          state: 'open',
+          draft: true,
+          updated_at: '2026-06-12T12:00:00Z',
+          head: { ref: 'fix/navigation', sha: 'a'.repeat(40) },
+          base: { repo: { full_name: 'acme/shared' } },
+        }),
+      );
+      vi.stubGlobal('fetch', github);
+      try {
+        await setAccess(agentId, { access: 'read_comment' });
+        expect((await link()).error).toContain('needs Contributor access');
+        await setAccess(agentId, { access: 'contributor', projectIds: [site.projectId] });
+        expect((await link()).error).toContain('Task not found');
+        expect(github).not.toHaveBeenCalled();
+
+        await setAccess(agentId, { projectIds: [target.projectId] });
+        const result = await link();
+        expect(result.error).toBeNull();
+        expect(result.data).toMatchObject({
+          txid: expect.any(Number),
+          link: {
+            title: 'Fix navigation',
+            state: 'draft',
+            branch: 'fix/navigation',
+            url: args.url,
+          },
+        });
+        expect(JSON.stringify(result)).not.toContain(token);
+        expect(result.data.link).not.toHaveProperty('headSha');
+        expect(result.data.link).not.toHaveProperty('sourceUpdatedAt');
+        expect(github).toHaveBeenCalledExactlyOnceWith(
+          'https://api.github.com/repos/Acme/Shared/pulls/42',
+          expect.objectContaining({
+            headers: expect.objectContaining({ Authorization: `Bearer ${token}` }),
+            redirect: 'manual',
+            signal: expect.any(AbortSignal),
+          }),
+        );
+        expect((await call(secret, 'get_task', { task: target.key })).data.githubLinks).toEqual([
+          result.data.link,
+        ]);
+        expect((await link()).data).toEqual({ link: result.data.link, txid: null });
+        expect(
+          await sql`SELECT via_agent_id, via_token_name, changes FROM task_activity
+          WHERE task_id = ${target.taskId} AND kind = 'updated'`,
+        ).toMatchObject([
+          {
+            via_agent_id: agentId,
+            via_token_name: 'PR author',
+            changes: [{ field: 'relations', requested: 'draft' }],
+          },
+        ]);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
     it('limits agent edits to role instructions', async () => {
       const { secret } = await agentWithToken('Curious');
       const response = await mcp(secret, 'tools/list');

@@ -133,7 +133,7 @@ export function throwMcpServer(connection: McpActor | SharedCredential, instruct
             name.endsWith('_tag') ||
             name.endsWith('_task_relation') ||
             name.endsWith('_comment_reaction'),
-          openWorldHint: false,
+          openWorldHint: name === 'link_github',
           destructiveHint:
             name.startsWith('update_') ||
             name === 'set_task_tags' ||
@@ -365,7 +365,7 @@ export function throwMcpServer(connection: McpActor | SharedCredential, instruct
   register(
     'link_github',
     mcpTools.link_github,
-    'Link a GitHub issue or pull request to a task, from any enabled repository its project follows.',
+    'Link an issue or pull request from an enabled repository the project follows. The task and GitHub URL suffice. With a repository token, Throw reads that PR once per call, without a task key in its title or branch. No status rules run.',
     async (actor, input) => addGithubLink(actor, (await requireTask(actor, input.task)).id, input),
   );
   register(

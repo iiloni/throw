@@ -3,7 +3,13 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { verifyMcpToken } from '../lib/mcpTokens';
 import { mcpEndpoint } from './http';
 
-vi.mock('../env', () => ({ env: { BETTER_AUTH_URL: 'https://throw.example', NODE_ENV: 'test' } }));
+vi.mock('../env', async (original) => ({
+  env: {
+    ...(await original<typeof import('../env')>()).env,
+    BETTER_AUTH_URL: 'https://throw.example',
+    NODE_ENV: 'test',
+  },
+}));
 vi.mock('../lib/mcpTokens', () => ({ verifyMcpToken: vi.fn() }));
 vi.mock('./server', () => ({ throwMcpServer: vi.fn() }));
 

@@ -101,6 +101,21 @@ block `/api/mcp` at the proxy. To disable one credential, revoke it in Settings.
 server restore, reconnect OAuth clients from the client and create fresh tokens for the
 others you want to reconnect.
 
+### Attach a pull request from a shared repository
+
+In **Settings → GitHub**, connect the repository with a personal access token that can
+read its pull requests. Keep the connection enabled and have the task's project follow it.
+You can skip installing the webhook on GitHub and skip History sync. An agent with
+Contributor or Full access to the project can then call
+`link_github({ task: "APP-42", url: "https://github.com/acme/shared/pull/17" })`.
+Keep the task key in Throw. The GitHub title and branch can use the team's usual wording.
+
+Throw reads the PR once and returns its snapshot in `link`. Pasting the URL in the app
+works the same way. Without a usable token or if the read fails, the link still works
+with known or default details. Repeat the call to refresh it. Without a webhook, later
+changes do not arrive automatically. The lookup does not fetch reviews or checks, move
+tasks or make changes on GitHub. The agent never receives the repository token.
+
 ## Webhooks
 
 [Webhooks](decisions/0015-webhooks.md) wake an external agent when a workspace changes.
