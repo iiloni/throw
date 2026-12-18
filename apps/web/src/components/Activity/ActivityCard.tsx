@@ -53,8 +53,8 @@ export function cardButtonClass(compact: boolean) {
 
 /**
  * The card's head, one line: its project's mark (dotted while unread), its key and title, cut
- * short rather than wrapped, a mention or reply addressed to the reader, and `trailing` (when)
- * at its end. The project shows in the mark's tint and the key.
+ * short rather than wrapped, and a mention or reply addressed to the reader. The project shows
+ * in the mark's tint and the key. Nothing stands at its end: a mouse's actions float over it.
  */
 export function CardHead({
   project,
@@ -62,7 +62,6 @@ export function CardHead({
   title,
   unread = false,
   addressed = null,
-  trailing,
   className,
   compact,
 }: {
@@ -71,7 +70,6 @@ export function CardHead({
   title: string;
   unread?: boolean;
   addressed?: 'mention' | 'reply' | null;
-  trailing?: ReactNode;
   /** Room kept at its end for the card's actions. */
   className?: string;
   compact: boolean;
@@ -132,7 +130,6 @@ export function CardHead({
           </span>
         </span>
       )}
-      {trailing && <span className="flex shrink-0 items-center pl-1">{trailing}</span>}
     </span>
   );
 }
@@ -220,7 +217,7 @@ export function Byline({
 }: {
   actors: readonly Pick<ActivityActor, 'type' | 'agentId' | 'name'>[];
   workspaceId: string;
-  when?: string;
+  when?: ReactNode;
   className?: string;
 }) {
   const lead = actors[0];

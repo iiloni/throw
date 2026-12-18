@@ -265,6 +265,8 @@ test('catches up from the list, and mutes a project from a row', async ({ page }
     timeout: APP_LOAD_TIMEOUT,
   });
 
+  // A mouse's actions float in over the card's head once it rests on the card.
+  await row(page, 'OPS-1 Deploy the release').hover();
   await row(page, 'OPS-1 Deploy the release')
     .getByRole('button', { name: 'More for OPS-1' })
     .click();
@@ -479,6 +481,7 @@ test('a card read slides off before the list closes over it, and all of them in 
   ]);
   const [newest, middle, oldest] = [f.taskIds['OPS-1']!, f.taskIds['INB-2']!, f.taskIds['INB-1']!];
 
+  await row(page, 'INB-2 Second thread').hover();
   await sampleCards(page);
   await page.getByRole('button', { name: 'Mark INB-2 read' }).click();
   await expect(row(page, 'INB-2 Second thread')).toHaveCount(0);
@@ -748,8 +751,13 @@ test.describe('the Activity sidebar', () => {
     // The full page takes the sidebar's tab and filters, and the sidebar's place.
     await toggle(page).click();
     await sidebar(page).getByRole('tab', { name: 'All' }).click();
-    await sidebar(page).locator('[data-activity-filter="kind"]').click();
+    // Too narrow for a chip each, its filters and grouping share one menu.
+    await sidebar(page).locator('[data-activity-filters]').click();
+    await page.locator('[data-activity-filter="changes"]').click();
     await page.getByRole('menuitemradio', { name: 'Status' }).click();
+    await expect(sidebar(page).locator('[data-activity-filters]')).toHaveAccessibleName(
+      'Filters, 1 on',
+    );
     await sidebar(page).getByRole('button', { name: 'Open full page' }).click();
     await expect(page).toHaveURL(new RegExp(`/w/${f.workspaceId}/activity\\?.*tab=all`), {
       timeout: APP_LOAD_TIMEOUT,

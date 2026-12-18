@@ -18,7 +18,6 @@ import { useCallback, useMemo, useState } from 'react';
 import {
   dayLabel,
   entryLines,
-  entrySource,
   type HistoryContext,
   type HistoryLine,
   leadLine,
@@ -169,7 +168,7 @@ export function entryKind(entry: Pick<ActivityEntry, 'kind' | 'changes'>): Activ
     : 'other';
 }
 
-/** Who made a row, named as the task history names them. */
+/** Who made a row: a person, GitHub, or an agent by its own name. */
 export function resolveActor(
   row: Pick<ActivityEntry, 'userId' | 'viaTokenName' | 'viaAgentId'>,
   currentUserId: string | null,
@@ -182,8 +181,10 @@ export function resolveActor(
   const base = { userId, agentId, isCurrentUser, class: kind };
   if (kind === 'github') return { ...base, type: 'github', name: 'GitHub' };
   if (kind === 'agents') {
+    // The agent alone: the token it came through is the History tab's detail, noise here.
+    // A token from before agents (or one whose agent this device has not heard of) is its name.
     const agentName = agentId ? people.get(`agent:${agentId}`)?.name : undefined;
-    const name = entrySource(row, agentName)?.name ?? agentName ?? 'An agent';
+    const name = agentName ?? row.viaTokenName ?? 'An agent';
     return { ...base, type: 'agent', name };
   }
   if (kind === 'you') return { ...base, type: 'user', name: 'You' };

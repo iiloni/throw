@@ -375,14 +375,7 @@ function UnreadCard({
   const described = useId();
   const title = task?.title || row.latestSummary.title || 'Untitled task';
   const key = row.latestSummary.taskKey;
-  const time = (
-    <time
-      dateTime={card.at}
-      className={cn('text-muted-foreground tabular-nums', compact ? 'text-[0.6875rem]' : 'text-xs')}
-    >
-      {relativeTime(card.at, now)}
-    </time>
-  );
+  const time = <time dateTime={card.at}>{relativeTime(card.at, now)}</time>;
   return (
     <SwipeRead
       enabled={unread}
@@ -404,7 +397,7 @@ function UnreadCard({
           type="button"
           aria-current={open ? 'true' : undefined}
           aria-label={`${key} ${title}`}
-          aria-describedby={`${described}-when ${described}-what`}
+          aria-describedby={`${described}-what`}
           onClick={(event) => onOpen(originOf(event.currentTarget))}
           className={cardButtonClass(compact)}
         >
@@ -415,14 +408,14 @@ function UnreadCard({
             unread={unread}
             addressed={to}
             compact={compact}
-            trailing={<span id={`${described}-when`}>{time}</span>}
-            // Room for the actions: always on the page, and on a touch screen in the sidebar.
+            // Room for the actions on a touch screen, where they always show. A mouse's float
+            // over the title's end, so it runs to the card's.
             className={
               compact
                 ? cn(unread ? 'pointer-coarse:pr-14' : 'pointer-coarse:pr-7')
                 : unread
-                  ? 'pr-[4.25rem]'
-                  : 'pr-8'
+                  ? 'pointer-coarse:pr-[4.25rem]'
+                  : 'pointer-coarse:pr-8'
             }
           />
           {card.items.length > 0 ? (
@@ -432,7 +425,9 @@ function UnreadCard({
               total={card.total}
               limit={compact ? COMPACT_CARD_ITEMS : CARD_ITEMS}
               context={context}
-              foot={<Byline actors={actorsOf(card.items)} workspaceId={row.workspaceId} />}
+              foot={
+                <Byline actors={actorsOf(card.items)} workspaceId={row.workspaceId} when={time} />
+              }
             />
           ) : (
             <span id={`${described}-what`} className="flex min-w-0 flex-col">
@@ -445,6 +440,7 @@ function UnreadCard({
               <Byline
                 actors={[actorOf(row.latestActor)]}
                 workspaceId={row.workspaceId}
+                when={time}
                 className="pl-0"
               />
             </span>
@@ -453,12 +449,12 @@ function UnreadCard({
         <div
           data-row-actions=""
           className={cn(
-            'absolute flex items-center gap-0.5',
-            compact
-              ? // Over the time at the head's end, fading in from the card's own fill: on a resting
-                // pointer, keyboard focus, or while its menu is open. A click's focus leaves them away.
-                'pointer-events-none top-2 right-2 rounded-r-lg bg-[linear-gradient(to_right,transparent,var(--row-fill)_1rem)] pl-5 opacity-0 transition-opacity duration-150 group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-has-[:focus-visible]/row:pointer-events-auto group-has-[:focus-visible]/row:opacity-100 has-[[data-state=open]]:pointer-events-auto has-[[data-state=open]]:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100'
-              : 'top-1.5 right-1.5 sm:top-2 sm:right-2',
+            // For a mouse, a glass pill over the title's end, fading in on a resting pointer,
+            // keyboard focus, or while its menu is open (a click's focus leaves it away). A touch
+            // screen has no hover: there they always show, in the room the head keeps for them.
+            'pointer-events-none absolute flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-has-[:focus-visible]/row:pointer-events-auto group-has-[:focus-visible]/row:opacity-100 has-[[data-state=open]]:pointer-events-auto has-[[data-state=open]]:opacity-100',
+            'pointer-fine:glass pointer-fine:rounded-full pointer-fine:p-0.5 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100',
+            compact ? 'top-1.5 right-1.5' : 'top-1.5 right-1.5 sm:top-2 sm:right-2',
           )}
         >
           <RowActions
@@ -507,7 +503,7 @@ function RowActions({
   // A touch leaves focus on a row's button, and its tooltip would stay over the list.
   const tooltip = useDesktop();
   const size = compact
-    ? 'size-7 rounded-md text-muted-foreground [&_svg]:size-4'
+    ? 'size-7 rounded-full text-muted-foreground [&_svg]:size-4'
     : 'size-9 text-muted-foreground [&_svg]:size-[1.125rem]';
   return (
     <>

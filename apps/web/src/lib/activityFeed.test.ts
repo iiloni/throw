@@ -280,7 +280,7 @@ describe('actorClass', () => {
     expect(actorClass(row('me', null, null), null)).toBe('others');
   });
 
-  it('names each as the task history does', () => {
+  it('names each, an agent by its name alone', () => {
     const at = '2026-12-10T09:00:00.000Z';
     const { items } = buildActivityFeed(
       sources([
@@ -300,7 +300,7 @@ describe('actorClass', () => {
     expect(actors[id(402)]).toMatchObject({
       type: 'agent',
       class: 'agents',
-      name: 'Orchestrator (Laptop)',
+      name: 'Orchestrator',
       agentId: AGENT,
       isCurrentUser: true,
     });

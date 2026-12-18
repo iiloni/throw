@@ -380,7 +380,8 @@ the rail instead, so the reader catches up with the board still in view. It take
 the board's docked search, and its rows open tasks on the board beside it.
 
 Both lists tell activity as it happened by default: one person's or agent's run of changes to a
-task within a few minutes is one card, signed once at its foot. The reader can group by task
+task within a few minutes is one card, signed once at its foot with who and when (an agent by its
+name alone). The reader can group by task
 instead, a device preference shared by the page and the sidebar; a task's card then names each
 hand at the start of its lines. A card read leaves as a notification leaves Android's shade,
 sliding out before the list closes over it, and Mark all read sends the cards off in turn. A

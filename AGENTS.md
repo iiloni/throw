@@ -151,7 +151,9 @@ rows from `unreadIn` worded by `Activity/summary.ts`, with Mark read, Mark all r
 the project filter) and Mute project (`muteProject`, with Undo); and All, `useActivityFeed` by day.
 Both draw cards (THR-289, `Activity/ActivityCard.tsx`, after the quiet mode queue's tiles): a task's
 key and title, then each change on its own line in History wording and each comment quoted, signed
-once at the card's foot (`Byline`). Unread's tell what others did since the task was read
+once at the card's foot with when (`Byline`; an agent by its own name, never its token's). For a
+mouse, Unread's Mark read and menu are a glass pill fading in over the head's end on hover or
+keyboard focus, so the title runs to the card's end; a touch screen always shows them. Unread's tell what others did since the task was read
 (`unreadActivity`), with `summary.ts`'s line standing in until the device holds them. How rows
 gather is a device preference (THR-292, `useActivityGrouping`, `throw-activity-grouping`, the Group
 control on the page, its phone Filters and the sidebar): by time, the default, one hand's run on a
@@ -192,8 +194,8 @@ transitions it is named `activity-sidebar` while open and stays live beside the 
 `measurePageInset` clips the page at its edge. Open full page grows it into the page through the
 `expand` view transition (ADR 0013) and hands its tab and filters (`activitySidebarView`) to
 `/activity` in the address. Its rows are `UnreadList` and
-`ActivityFeed` with `compact` (narrower cards; Mark read and the menu fade in over the head's end on
-hover or keyboard focus, and show on a touch screen), and a row opens its task in the board in view when it is there
+`ActivityFeed` with `compact` (narrower cards), under one Filters menu beside the tabs for its
+filters and grouping (`FiltersMenu`, ending with Clear filters while any narrows), and a row opens its task in the board in view when it is there
 (`update({ openTaskId })`) or on its own board through `shell.openTask`, the sidebar staying open.
 Escape closes it and gives focus back to the rail. Narrower windows, phones and the page itself
 keep the rail's link to `/w/:workspaceId/activity`, where the sidebar shuts.

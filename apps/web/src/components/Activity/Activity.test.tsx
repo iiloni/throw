@@ -58,7 +58,7 @@ vi.mock('@/lib/haptics', () => ({ haptics: { selection: vi.fn(), toggle: vi.fn()
 
 const { UnreadList, muteProject } = await import('./UnreadList');
 const { ActivityFeed } = await import('./ActivityFeed');
-const { ActivityTabs } = await import('./ActivityControls');
+const { ActivityTabs, FiltersMenu } = await import('./ActivityControls');
 const { buildActivityFeed } = await import('@/lib/activityFeed');
 
 const id = (n: number) => `00000000-0000-7000-8000-${String(n).padStart(12, '0')}`;
@@ -191,12 +191,14 @@ describe('UnreadList', () => {
     expect(within(row).getByText('Orchestrator')).toBeInTheDocument();
     // The project shows in its mark's tint and the key, not by name.
     expect(within(row).queryByText('Inbox')).toBeNull();
-    // When, who and what happened describe the card's button, not only its title.
+    // What happened, who and when describe the card's button, not only its title: when is
+    // signed at the foot, after who, leaving the head to the title.
     expect(
       screen.getByRole('button', { name: 'INB-1 Answer the agent' }),
     ).toHaveAccessibleDescription(
-      /^2 hr\. ago Mentioned you · Moved to In Review · 3 updates Orchestrator$/,
+      /^Mentioned you · Moved to In Review · 3 updates Orchestrator 2 hr\. ago$/,
     );
+    expect(row.querySelector('time')?.closest('[data-card-byline]')).not.toBeNull();
   });
 
   const mixedHands = () => {
@@ -225,8 +227,12 @@ describe('UnreadList', () => {
       expect(card.querySelectorAll('[data-card-byline]')).toHaveLength(1);
       expect(card.querySelector('[data-line-actor]')).toBeNull();
     }
-    expect(cards[0]!.querySelector('[data-card-byline]')).toHaveTextContent(/^Another member$/);
-    expect(cards[1]!.querySelector('[data-card-byline]')).toHaveTextContent(/^Orchestrator$/);
+    expect(cards[0]!.querySelector('[data-card-byline]')).toHaveTextContent(
+      /^Another member · \d+ hr\. ago$/,
+    );
+    expect(cards[1]!.querySelector('[data-card-byline]')).toHaveTextContent(
+      /^Orchestrator · \d+ hr\. ago$/,
+    );
     // The mention is said once, on the task's newest card.
     expect(cards.map((card) => card.getAttribute('data-addressed'))).toEqual(['mention', null]);
     // Read since its only change: the folded summary stands for what the device cannot tell.
@@ -257,7 +263,7 @@ describe('UnreadList', () => {
     expect(card.querySelector('[data-activity-quote]')).toHaveTextContent('Looks good');
     const bylines = card.querySelectorAll('[data-card-byline]');
     expect(bylines).toHaveLength(1);
-    expect(bylines[0]).toHaveTextContent(/^Another member and Orchestrator$/);
+    expect(bylines[0]).toHaveTextContent(/^Another member and Orchestrator · \d+ hr\. ago$/);
     expect(card.querySelector('[data-activity-summary]')).toBeNull();
   });
 
@@ -400,7 +406,11 @@ describe('UnreadList, compact (THR-280)', () => {
     const { props } = unreadList({ compact: true });
     const row = document.querySelector(`[data-activity-row="${id(202)}"]`) as HTMLElement;
     const actions = row.querySelector('[data-row-actions]') as HTMLElement;
-    expect(actions).toHaveClass('opacity-0', 'group-hover/row:opacity-100');
+    // For a mouse, a glass pill over the title's end, which runs on to the card's.
+    expect(actions).toHaveClass('opacity-0', 'group-hover/row:opacity-100', 'pointer-fine:glass');
+    expect(row.querySelector('[data-card-title]')!.parentElement!.className).not.toMatch(
+      /(^| )pr-/,
+    );
     // A click's focus does not show them; the keyboard's does.
     expect(actions.className).not.toContain('focus-within');
     expect(actions).toHaveClass('group-has-[:focus-visible]/row:opacity-100');
@@ -410,6 +420,18 @@ describe('UnreadList, compact (THR-280)', () => {
     const shown = rows.find((item) => item.taskId === id(202))!;
     expect(calls.markRead).toHaveBeenCalledWith(id(202), shown.lastEventAt);
     expect(props.onOpen).not.toHaveBeenCalled();
+  });
+
+  it('floats the page’s actions as the sidebar’s for a mouse, and keeps them in place for a touch', () => {
+    unreadList();
+    const row = document.querySelector(`[data-activity-row="${id(202)}"]`) as HTMLElement;
+    const actions = row.querySelector('[data-row-actions]') as HTMLElement;
+    expect(actions).toHaveClass('opacity-0', 'group-hover/row:opacity-100', 'pointer-fine:glass');
+    expect(actions).toHaveClass('pointer-coarse:opacity-100');
+    // The head keeps room for them only where they always show.
+    const head = row.querySelector('[data-card-title]')!.parentElement!;
+    expect(head).toHaveClass('pointer-coarse:pr-[4.25rem]');
+    expect(head.className).not.toMatch(/(^| )pr-/);
   });
 
   it('keeps the opened row, read, as the full list does', () => {
@@ -447,6 +469,72 @@ describe('muteProject', () => {
     muteProject(projects[1]!, true);
     await act(async () => {});
     expect(calls.toast.error).toHaveBeenCalledWith('Could not mute Ops. Try again.');
+  });
+});
+
+describe('FiltersMenu', () => {
+  const options = (...labels: string[]) =>
+    labels.map((label, index) => ({ value: index ? label.toLowerCase() : 'all', label }));
+
+  it('counts the filters narrowing the list, never the grouping, and changes one from its row', async () => {
+    const onKind = vi.fn();
+    const onClear = vi.fn();
+    render(
+      <FiltersMenu
+        onClear={onClear}
+        choices={[
+          {
+            label: 'Project',
+            value: 'all',
+            options: options('All projects', 'Ops'),
+            onChange: vi.fn(),
+          },
+          {
+            label: 'Changes',
+            value: 'status',
+            options: options('All changes', 'Status', 'Comments'),
+            onChange: onKind,
+          },
+          {
+            label: 'Group',
+            value: 'task',
+            options: options('As it happened', 'Task'),
+            onChange: vi.fn(),
+            filter: false,
+          },
+        ]}
+      />,
+    );
+    const button = screen.getByRole('button', { name: 'Filters, 1 on' });
+    fireEvent.keyDown(button, { key: 'Enter' });
+    const changes = await screen.findByRole('menuitem', { name: /Changes\s*Status/ });
+    expect(screen.getByRole('menuitem', { name: /Group\s*Task/ })).toBeInTheDocument();
+    fireEvent.keyDown(changes, { key: 'ArrowRight' });
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Comments' }));
+    expect(onKind).toHaveBeenCalledWith('comments');
+    fireEvent.keyDown(button, { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Clear filters' }));
+    expect(onClear).toHaveBeenCalledOnce();
+  });
+
+  it('names no count, and offers no clearing, while nothing narrows', async () => {
+    render(
+      <FiltersMenu
+        onClear={vi.fn()}
+        choices={[
+          {
+            label: 'Project',
+            value: 'all',
+            options: options('All projects', 'Ops'),
+            onChange: vi.fn(),
+          },
+        ]}
+      />,
+    );
+    const button = screen.getByRole('button', { name: 'Filters' });
+    fireEvent.keyDown(button, { key: 'Enter' });
+    await screen.findByRole('menuitem', { name: /Project/ });
+    expect(screen.queryByRole('menuitem', { name: 'Clear filters' })).toBeNull();
   });
 });
 

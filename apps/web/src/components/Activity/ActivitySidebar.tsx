@@ -22,7 +22,7 @@ import {
   ACTORS,
   type ActivityTab,
   ActivityTabs,
-  FilterMenu,
+  FiltersMenu,
   GROUPINGS,
   KINDS,
   projectOptions,
@@ -266,42 +266,55 @@ function SidebarContent({ open }: { open: boolean }) {
             <X />
           </IconButton>
         </div>
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex items-center gap-2">
           {supported && (
             <ActivityTabs tab={tab} unread={unread.length} onTab={setTab} panel={PANEL} compact />
           )}
-          <FilterMenu
-            label="Project"
-            value={projectId ?? ''}
-            options={projectOptions(projects)}
-            onChange={(value) => setFilter({ projectId: value || null })}
-            compact
-          />
-          {tab === 'all' && (
-            <>
-              <FilterMenu
-                label="Actor"
-                value={filter.actor}
-                options={ACTORS}
-                onChange={(actor) => setFilter({ actor })}
-                compact
-              />
-              <FilterMenu
-                label="Kind"
-                value={filter.kind}
-                options={KINDS}
-                onChange={(kind) => setFilter({ kind })}
-                compact
-              />
-            </>
-          )}
-          <FilterMenu
-            label="Group"
-            value={grouping}
-            options={GROUPINGS}
-            onChange={setGrouping}
-            compact
-          />
+          <div className="ml-auto">
+            <FiltersMenu
+              // Only what the menu shows: Unread keeps no actor or kind, and All's stay for it.
+              onClear={() =>
+                setFilter(
+                  tab === 'all'
+                    ? { projectId: null, actor: 'all', kind: 'all' }
+                    : { projectId: null },
+                )
+              }
+              choices={[
+                {
+                  label: 'Project',
+                  value: projectId ?? '',
+                  options: projectOptions(projects),
+                  onChange: (value) => setFilter({ projectId: value || null }),
+                },
+                ...(tab === 'all'
+                  ? [
+                      {
+                        label: 'Who',
+                        value: filter.actor,
+                        options: ACTORS,
+                        onChange: (actor: string) =>
+                          setFilter({ actor: actor as ActivityFilter['actor'] }),
+                      },
+                      {
+                        label: 'Changes',
+                        value: filter.kind,
+                        options: KINDS,
+                        onChange: (kind: string) =>
+                          setFilter({ kind: kind as ActivityFilter['kind'] }),
+                      },
+                    ]
+                  : []),
+                {
+                  label: 'Group',
+                  value: grouping,
+                  options: GROUPINGS,
+                  onChange: (value) => setGrouping(value as typeof grouping),
+                  filter: false,
+                },
+              ]}
+            />
+          </div>
         </div>
       </header>
       {/* A mask on the scroller would stop the day headings' glass blurring what passes under it. */}
