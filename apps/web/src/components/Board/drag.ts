@@ -40,6 +40,7 @@ import {
   sendTasks,
   toggleSelected,
   update,
+  waitAutoFolds,
 } from './state';
 
 /**
@@ -119,9 +120,12 @@ export function landingSelection(state: DragState | null) {
   return state?.phase === 'landing' && state.ids.length > 1;
 }
 
-// Whatever ends a landing ends its copies' flights with it.
+// Whatever ends a landing ends its copies' flights with it, and lets columns that fold while
+// empty follow the drop.
 drag.subscribe(() => {
-  if (!drag.get()) clearLanding();
+  const state = drag.get();
+  if (!state) clearLanding();
+  waitAutoFolds(state !== null);
 });
 
 /** A held card the board makes way for: zones fold, rails and dropzones appear. */

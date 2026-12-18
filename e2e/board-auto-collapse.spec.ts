@@ -126,19 +126,22 @@ test.describe('phone', () => {
   const current = (page: Page) =>
     page.getByRole('navigation', { name: 'Columns' }).locator('[aria-current="page"]');
 
-  test('a column’s name opens its options, and an auto-collapsing one is skipped while empty', async ({
+  test('the fold control sets a column to auto-collapse, and it is skipped while empty', async ({
     page,
   }) => {
     const board = await withTesting(page);
     const columns = page.getByRole('navigation', { name: 'Columns' });
     await columns.getByRole('button', { name: segment('Testing') }).click();
     await expect(current(page)).toHaveAccessibleName(segment('Testing'));
-    await page.getByRole('button', { name: 'Testing column options' }).click();
-    const toggle = page.getByRole('switch', { name: AUTO });
-    await expect(toggle).toHaveAttribute('aria-checked', 'false');
-    await toggle.click();
-    await expect(toggle).toHaveAttribute('aria-checked', 'true');
-    await page.getByRole('button', { name: 'Close', exact: true }).click();
+    const folding = page.getByRole('button', { name: 'Folding for Testing', exact: true });
+    await folding.click();
+    const choices = page.getByRole('radiogroup', { name: 'Folding for Testing' });
+    await expect(choices.getByRole('radio', { name: 'Open' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    await choices.getByRole('radio', { name: 'Auto' }).click();
+    await expect(choices).toHaveCount(0);
     // Folded at once: the next column takes its place.
     await expect(expand(page, 'Testing')).toBeVisible();
     await expect(current(page)).toHaveAccessibleName(segment('Review'));
@@ -148,6 +151,16 @@ test.describe('phone', () => {
     await board.move(board.ids['Review this']!, board.status('Review'), board.testing);
     await expect(columns.getByRole('button', { name: 'Testing, 1 task' })).toBeVisible();
     await expect(page.locator('[data-pager] > [data-page]')).toHaveCount(3);
+    // Open, its fold control says it is on auto.
+    await columns.getByRole('button', { name: 'Testing, 1 task' }).click();
+    await folding.click();
+    await expect(choices.getByRole('radio', { name: 'Auto' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    await page.keyboard.press('Escape');
+    await expect(choices).toHaveCount(0);
+    await expect(folding).toBeFocused();
     await board.move(board.ids['Review this']!, board.testing, board.status('Review'));
     await expect(expand(page, 'Testing')).toBeVisible();
     await expect(page.locator('[data-pager] > [data-page]')).toHaveCount(2);

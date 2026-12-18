@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { type DragState, drag } from './drag';
+import { type DragState, drag, LONG_PRESS_MS } from './drag';
 import { mockBoards } from './mockData';
 import type { BoardData, Project, Status, Task } from './model';
 import { FlowTrack, type Folding, PhoneBoard, phoneColumns } from './PhoneBoard';
@@ -116,17 +116,89 @@ describe('FlowTrack', () => {
     expect(screen.queryByRole('button', { name: /^Collapse/ })).not.toBeInTheDocument();
   });
 
-  it('opens the current column’s options from its name, but not while a card is held', () => {
-    const onOptions = vi.fn();
-    const { rerender } = render(
-      <FlowTrack statuses={all} page={1} onTurn={vi.fn()} onOptions={onOptions} />,
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Implementation column options' }));
-    expect(onOptions).toHaveBeenCalledWith({ id: 'implementation', name: 'Implementation' });
-    act(() => drag.set(heldCard));
-    rerender(<FlowTrack statuses={all} page={1} onTurn={vi.fn()} onOptions={onOptions} />);
-    expect(screen.queryByRole('button', { name: /column options$/ })).not.toBeInTheDocument();
-    act(() => drag.set(null));
+  describe('with auto-collapse', () => {
+    function autoTrack(on = false) {
+      const set = vi.fn();
+      const tracked = track({ auto: { on: () => on, set } }, all, 1);
+      const button = screen.getByRole('button', { name: 'Folding for Implementation' });
+      return { ...tracked, set, button };
+    }
+    const choice = (name: string) => screen.getByRole('radio', { name });
+
+    it('opens Open, Auto and Fold from the fold button, with the choice in effect checked', async () => {
+      const { button, set } = autoTrack();
+      expect(button).toHaveAttribute('aria-expanded', 'false');
+      fireEvent.click(button);
+      expect(button).toHaveAttribute('aria-expanded', 'true');
+      expect(
+        within(screen.getByRole('radiogroup', { name: 'Folding for Implementation' }))
+          .getAllByRole('radio')
+          .map((radio) => [radio.textContent, radio.getAttribute('aria-checked')]),
+      ).toEqual([
+        ['Open', 'true'],
+        ['Auto', 'false'],
+        ['Fold', 'false'],
+      ]);
+      expect(choice('Open')).toHaveFocus();
+      fireEvent.click(choice('Auto'));
+      expect(set).toHaveBeenCalledWith('implementation', true);
+      await waitFor(() => expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument());
+      expect(button).toHaveFocus();
+    });
+
+    it('marks a column set to auto-collapse, and Open turns it off', () => {
+      const { button, set } = autoTrack(true);
+      expect(button.querySelector('[data-auto-fold]')).not.toBeNull();
+      fireEvent.click(button);
+      expect(choice('Auto')).toHaveAttribute('aria-checked', 'true');
+      fireEvent.click(choice('Open'));
+      expect(set).toHaveBeenCalledWith('implementation', false);
+    });
+
+    it('folds the column from Fold, leaving auto as it is, and focuses its handle', () => {
+      const { button, set, onCollapse } = autoTrack(true);
+      fireEvent.click(button);
+      fireEvent.click(choice('Fold'));
+      expect(onCollapse).toHaveBeenCalledWith('implementation');
+      expect(set).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(
+        document.querySelector('[data-column-id="implementation"]'),
+      );
+    });
+
+    it('folds at once when the button is held, and the release opens nothing', () => {
+      vi.useFakeTimers();
+      try {
+        const { button, onCollapse } = autoTrack();
+        fireEvent.pointerDown(button, { button: 0, clientX: 10, clientY: 10 });
+        act(() => vi.advanceTimersByTime(LONG_PRESS_MS));
+        expect(onCollapse).toHaveBeenCalledWith('implementation');
+        fireEvent.pointerUp(button);
+        fireEvent.click(button);
+        expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('closes the choices on Escape, giving focus back to the button', async () => {
+      const { button, set } = autoTrack();
+      fireEvent.click(button);
+      fireEvent.keyDown(choice('Open'), { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument());
+      expect(button).toHaveFocus();
+      expect(set).not.toHaveBeenCalled();
+    });
+
+    it('is gone while a card is held', () => {
+      act(() => drag.set(heldCard));
+      try {
+        track({ auto: { on: () => false, set: vi.fn() } }, all, 1);
+        expect(screen.queryByRole('button', { name: /^Folding for/ })).not.toBeInTheDocument();
+      } finally {
+        act(() => drag.set(null));
+      }
+    });
   });
 
   it('stays a plain track without folding, as on the workspace board', () => {
@@ -206,8 +278,9 @@ describe('PhoneBoard', () => {
     render(<PhoneBoard />);
     expect(pageCount()).toBe(active.length);
 
+    fireEvent.click(screen.getByRole('button', { name: `Folding for ${active[0]!.name}` }));
     act(() => {
-      fireEvent.click(screen.getByRole('button', { name: `Collapse ${active[0]!.name} column` }));
+      fireEvent.click(screen.getByRole('radio', { name: 'Fold' }));
     });
     expect(pageCount()).toBe(active.length - 1);
     expect(JSON.parse(localStorage.getItem(`throw-board-collapsed:${project.id}`)!)).toEqual([

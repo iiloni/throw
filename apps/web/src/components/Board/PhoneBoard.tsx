@@ -1,13 +1,4 @@
-import {
-  Check,
-  CheckCheck,
-  ChevronDown,
-  ChevronsRightLeft,
-  Plus,
-  Search,
-  SlidersHorizontal,
-  X,
-} from 'lucide-react';
+import { Check, CheckCheck, ChevronDown, Plus, Search, SlidersHorizontal, X } from 'lucide-react';
 import {
   AnimatePresence,
   motion,
@@ -42,7 +33,7 @@ import { BoardSettingsContent } from './BoardSettingsPanel';
 import { useBacklogPull } from './backlogPull';
 import type { PullCue } from './boardPull';
 import { CardList } from './CardList';
-import { type ColumnChoice, useColumnOptions } from './ColumnOptions';
+import { ColumnFold } from './ColumnFold';
 import { MAX_PEEK, useClosedPull } from './closedPull';
 import { drag, holding, makingWay } from './drag';
 import { StatusGlyph } from './glyphs';
@@ -124,11 +115,10 @@ export function PhoneBoard({
   const done =
     project.statuses.find((status) => status.category === 'done' && status.isDefault) ??
     project.statuses.find((status) => status.category === 'done');
-  const { isCollapsed, setCollapsed } = useCollapsedColumns(project);
-  const { pagerRef, pages, page, pager, turnTo, folding } = useColumnPager(active, {
-    isCollapsed,
-    setCollapsed,
-  });
+  const { pagerRef, pages, page, pager, turnTo, folding } = useColumnPager(
+    active,
+    useCollapsedColumns(project),
+  );
   const [ownPage, setOwnPage] = useState<BoardPage | null>(null);
   const drawerPage: BoardPage | null = search?.open ? 'search' : ownPage;
   const onSearchOpen = search?.onOpen;
@@ -140,7 +130,6 @@ export function PhoneBoard({
     [onSearchOpen],
   );
   const closePage = useCallback(() => setDrawerPage(null), [setDrawerPage]);
-  const columnOptions = useColumnOptions(project);
   const phonePalette = usePhonePalette({
     project,
     onSearchPage: (open) => setDrawerPage(open ? 'search' : null),
@@ -149,11 +138,7 @@ export function PhoneBoard({
   const capture = phonePalette.capture;
   // A page, the capture card or an open task covers the board; the drawer above it is theirs
   // (ADR 0009).
-  const covered =
-    drawerPage !== null ||
-    columnOptions.page !== null ||
-    capture.card !== null ||
-    state.openTaskId !== null;
+  const covered = drawerPage !== null || capture.card !== null || state.openTaskId !== null;
   // Back lets go of selected cards before it closes anything else.
   useBackHandler(state.selection.length > 0, () => update({ selection: [] }));
   // A swipe up from the columns raises the backlog, as a pull on the dock does.
@@ -225,13 +210,7 @@ export function PhoneBoard({
         {syncIndicator && (
           <div className="px-5 text-muted-foreground empty:hidden">{syncIndicator}</div>
         )}
-        <FlowTrack
-          statuses={pages}
-          page={page}
-          onTurn={turnTo}
-          folding={folding}
-          onOptions={columnOptions.open}
-        />
+        <FlowTrack statuses={pages} page={page} onTurn={turnTo} folding={folding} />
         <NarrowedBar />
       </header>
 
@@ -263,8 +242,6 @@ export function PhoneBoard({
       <BoardDrawer
         page={drawerPage}
         onClosePage={closePage}
-        columnPage={columnOptions.page}
-        onCloseColumnPage={columnOptions.close}
         onReset={onReset}
         initialOpen={initialBacklog}
         searchPage={phonePalette.search}
@@ -292,23 +269,21 @@ export const pageClass = 'flex w-full shrink-0 snap-center flex-col px-[var(--pa
  * The current column by name, and the active columns as one track in the order work moves
  * through them: the ones behind are filled in, so the header says how far along the board
  * the page is, and each carries its column's count. On a board whose columns fold, the current
- * one folds from the end of its name's row, and a folded one is a short handle on the track
- * that the pager skips; tapping the handle opens the column and turns to it.
+ * one folds from the end of its name's row (`ColumnFold`, which also sets it to fold while
+ * empty), and a folded one is a short handle on the track that the pager skips; tapping the
+ * handle opens the column and turns to it.
  */
 export function FlowTrack({
   statuses,
   page,
   onTurn,
   folding,
-  onOptions,
 }: {
   /** The pages, in order. */
   statuses: Status[];
   page: number;
   onTurn: (index: number) => void;
   folding?: Folding;
-  /** Opens the current column's options, from its name. */
-  onOptions?: (column: ColumnChoice) => void;
 }) {
   const state = board.use();
   const holding = makingWay(drag.use());
@@ -350,15 +325,16 @@ export function FlowTrack({
             exit="exit"
             transition={springs.snappy}
           >
-            <h2 className="flex min-w-0">
-              <ColumnName
-                status={status}
-                onOptions={
-                  onOptions && !holding
-                    ? () => onOptions({ id: status.id, name: status.name })
-                    : undefined
-                }
-              />
+            <h2 className="flex min-w-0 items-baseline gap-2">
+              {status.color && (
+                <StatusGlyph
+                  category={status.category}
+                  className="size-4 self-center text-[color:var(--column-accent)]"
+                />
+              )}
+              <span className="truncate font-bold font-display text-xl text-[color:var(--column-label,currentColor)] tracking-[-0.01em]">
+                {status.name}
+              </span>
             </h2>
           </motion.div>
         </AnimatePresence>
@@ -374,18 +350,11 @@ export function FlowTrack({
                 exit={{ opacity: 0, scale: 0.6 }}
                 transition={reduced ? { duration: 0 } : springs.snappy}
               >
-                <IconButton
-                  label={`Collapse ${status.name} column`}
-                  aria-expanded
-                  tooltip={false}
-                  className="size-9 text-muted-foreground active:bg-foreground/[0.06]"
-                  onClick={() => {
-                    setFocusing(status.id);
-                    folding.onCollapse(status.id);
-                  }}
-                >
-                  <ChevronsRightLeft />
-                </IconButton>
+                <ColumnFold
+                  status={status}
+                  folding={folding}
+                  onFolded={() => setFocusing(status.id)}
+                />
               </motion.span>
             )}
           </AnimatePresence>
@@ -451,39 +420,6 @@ export function FlowTrack({
         })}
       </nav>
     </div>
-  );
-}
-
-/** The current column's name, which opens its options where it has them. */
-function ColumnName({ status, onOptions }: { status: Status; onOptions?: () => void }) {
-  const content = (
-    <>
-      {status.color && (
-        <StatusGlyph
-          category={status.category}
-          className="size-4 shrink-0 self-center text-[color:var(--column-accent)]"
-        />
-      )}
-      <span className="truncate font-bold font-display text-xl text-[color:var(--column-label,currentColor)] tracking-[-0.01em]">
-        {status.name}
-      </span>
-    </>
-  );
-  if (!onOptions) return <span className="flex min-w-0 items-baseline gap-2">{content}</span>;
-  return (
-    <button
-      type="button"
-      aria-label={`${status.name} column options`}
-      aria-haspopup="dialog"
-      onClick={() => {
-        haptics.toggle();
-        onOptions();
-      }}
-      className="-mx-1.5 flex min-h-9 min-w-0 items-baseline gap-2 rounded-xl px-1.5 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/60 active:bg-foreground/[0.06]"
-    >
-      {content}
-      <ChevronDown aria-hidden className="size-4 shrink-0 self-center text-muted-foreground" />
-    </button>
   );
 }
 
@@ -671,8 +607,6 @@ export const dockButton =
 function BoardDrawer({
   page,
   onClosePage,
-  columnPage,
-  onCloseColumnPage,
   onReset,
   onCreate,
   initialOpen,
@@ -684,9 +618,6 @@ function BoardDrawer({
 }: {
   page: BoardPage | null;
   onClosePage: () => void;
-  /** A column's options, opened from its name on the flow track. */
-  columnPage: DrawerPage | null;
-  onCloseColumnPage: () => void;
   onReset?: () => void;
   onCreate: (inBacklog: boolean) => void;
   initialOpen: boolean;
@@ -864,14 +795,8 @@ function BoardDrawer({
     // An open task's drawer moves only while one of its panels is open.
     gesturesDisabled:
       held !== null || fingerDown || (!!task && !task.page) || (capturing && !capture.page),
-    page: task ? task.page : capturing ? capture.page : page ? pages[page] : columnPage,
-    onClosePage: task
-      ? task.closePage
-      : capturing
-        ? capture.closePage
-        : page
-          ? onClosePage
-          : onCloseColumnPage,
+    page: task ? task.page : capturing ? capture.page : page ? pages[page] : null,
+    onClosePage: task ? task.closePage : capturing ? capture.closePage : onClosePage,
     card: task ? null : capture.card,
     raised: !!task || raised,
     onSettle: saveDetent,

@@ -1,5 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { type DragState, drag } from './drag';
 import { type BoardData, laneOf, type Project, type Status, type Task } from './model';
 import {
   board,
@@ -73,6 +74,26 @@ function sync(tasks: Task[], awaitingTasks = false) {
   return data;
 }
 
+/** A card held in a drag, as the drag store has it. */
+const held = (id: string): DragState => ({
+  ids: [id],
+  width: 280,
+  height: 80,
+  grab: { x: 20, y: 20 },
+  origin: 'active',
+  priority: 3,
+  target: null,
+  rail: null,
+  phase: 'dragging',
+  swallowed: false,
+  touch: false,
+  over: false,
+  page: 0,
+  nest: null,
+  promote: false,
+  moved: true,
+});
+
 function columns(of: Project = thr) {
   return renderHook(() => useCollapsedColumns(of)).result;
 }
@@ -81,6 +102,7 @@ describe('auto-collapse when empty', () => {
   beforeEach(() => {
     localStorage.clear();
     vi.unstubAllGlobals();
+    drag.set(null);
     board.set(initialBoard());
   });
 
@@ -153,17 +175,33 @@ describe('auto-collapse when empty', () => {
     expect(folds.current.isCollapsed(REVIEW)).toBe(true);
   });
 
-  it('stays a strip under a held card, and opens once the drop lands', () => {
+  it('stays a strip under a held card, and opens once the drop has landed', () => {
     sync([task('a', 'thr', NEXT)]);
     const folds = columns();
     act(() => folds.current.setFoldsWhenEmpty(REVIEW, true));
+    act(() => drag.set(held('a')));
     holdBoard();
     sync([task('a', 'thr', REVIEW)]);
     expect(folds.current.isCollapsed(REVIEW)).toBe(true);
+    // Dropped, it lands in the strip first.
     act(() => {
-      releaseBoard([]);
+      releaseBoard(['a']);
+      drag.set({ ...held('a'), phase: 'landing' });
     });
+    expect(folds.current.isCollapsed(REVIEW)).toBe(true);
+    act(() => drag.set(null));
     expect(folds.current.isCollapsed(REVIEW)).toBe(false);
+  });
+
+  it('folds the column a dropped card left once the card has landed', () => {
+    sync([task('a', 'thr', NEXT)]);
+    const folds = columns();
+    act(() => folds.current.setFoldsWhenEmpty(NEXT, true));
+    act(() => drag.set({ ...held('a'), phase: 'landing' }));
+    sync([task('a', 'thr', REVIEW)]);
+    expect(folds.current.isCollapsed(NEXT)).toBe(false);
+    act(() => drag.set(null));
+    expect(folds.current.isCollapsed(NEXT)).toBe(true);
   });
 
   it('opens to a card carried into it, folding again if the card moves on or is put back', () => {

@@ -268,12 +268,24 @@ function columnEmpty(state: BoardState, columnId: string): boolean | null {
  * the board holds, so it waits while tasks are still loading, and a held card's sync waits in
  * `receiveBoard` (a column never folds out from under a drag). Rows arrive, the preference
  * changes and the columns spring as a manual fold does, in one render.
+ *
+ * A dropped card also waits for its landing (`waitAutoFolds`): dropped on a folded column's
+ * strip, it shrinks into the strip as into any folded column, which then opens on it; dropped
+ * elsewhere, it is home before the column it left folds.
  */
 let autoFoldsSeen: { data: BoardData; cards: boolean; scope: readonly string[] } | null = null;
+let autoFoldsWait = false;
+
+/** Holds auto folds while a card is held or landing; letting go settles them at once. */
+export function waitAutoFolds(wait: boolean) {
+  if (wait === autoFoldsWait) return;
+  autoFoldsWait = wait;
+  if (!wait) settleAutoFolds();
+}
 function settleAutoFolds() {
   const state = board.get();
   if (carryOpened && !state.carrying) leaveCarryOpened(null);
-  if (state.boards.length === 0 || state.awaitingTasks) return;
+  if (state.boards.length === 0 || state.awaitingTasks || autoFoldsWait) return;
   const data = shown(state);
   const seen = autoFoldsSeen;
   if (

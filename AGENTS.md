@@ -449,14 +449,17 @@ short handles on `FlowTrack` that open them again (`phoneColumns` in `Board/Phon
 Every segment and handle on the track carries its column's count as the filter leaves it
 (`countIn`), and the column on screen folds from the end of the row naming it.
 A column can also fold itself while it holds no cards (THR-291, "Auto-collapse when empty"),
-set per device, board and column from its desktop menu or, on a phone, from a drawer page its
-name on the track opens (`Board/ColumnOptions.tsx`). `throw-board-auto-fold:<board id>` keeps
+set per device, board and column from its desktop menu or, in a phone's layout, from the fold
+button at the end of the track's name row, which a tap grows into Open, Auto and Fold and a
+hold folds at once (`Board/ColumnFold.tsx`, through `Folding.auto`).
+`throw-board-auto-fold:<board id>` keeps
 each such column's fold and whether it was empty when last seen, and a `board` subscriber in
 `state.ts` (`settleAutoFolds`) folds or opens it as it empties or fills, which also ends a fold
 made by hand (`setCollapsed` writes there while it is on). Empty counts every card, not what the
-search or filters leave; held sync waits, so a column never folds under a drag, and a strip takes
-a drop as before. A keyboard carry opens one for its focused card and folds it again if the card
-moves on or is put back (`carryOpened`).
+search or filters leave. It waits while a card is held or landing (`waitAutoFolds`, from the
+drag store), so a strip takes a drop as before, the card shrinks into it and then it opens, and a
+column a card left folds once the card is home. A keyboard carry opens one for its focused card
+and folds it again if the card moves on or is put back (`carryOpened`).
 Both boards narrow in place: the board store holds a filter and a temporary sort
 (`Board/filter.ts`, applied by `listTasks` and `countIn`), set from the desktop boards'
 search bar (`components/BoardSearch`, docked as a sidebar on wide boards) or the phone drawer's

@@ -22,6 +22,8 @@ export type Folding = {
   statuses: Status[];
   onCollapse: (statusId: string) => void;
   onExpand: (statusId: string) => void;
+  /** Whether a column folds itself while it holds no cards, where the board offers it (THR-291). */
+  auto?: { on: (statusId: string) => boolean; set: (statusId: string, value: boolean) => void };
 };
 
 /**
@@ -37,9 +39,13 @@ export function useColumnPager(
   {
     isCollapsed,
     setCollapsed,
+    foldsWhenEmpty,
+    setFoldsWhenEmpty,
   }: {
     isCollapsed: (id: string) => boolean;
     setCollapsed: (id: string, collapsed: boolean) => void;
+    foldsWhenEmpty?: (id: string) => boolean;
+    setFoldsWhenEmpty?: (id: string, value: boolean) => void;
   },
   start?: string | null,
 ) {
@@ -151,6 +157,10 @@ export function useColumnPager(
       setCollapsed(id, false);
       turning.current = id;
     },
+    auto:
+      foldsWhenEmpty && setFoldsWhenEmpty
+        ? { on: foldsWhenEmpty, set: setFoldsWhenEmpty }
+        : undefined,
   };
 
   return { pagerRef, pages, page, pager, turnTo, folding };
