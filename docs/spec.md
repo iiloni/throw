@@ -406,7 +406,8 @@ motion.
 | Closed | Right strip | Done and cancelled tasks. Shows no tasks until expanded; statuses are filters. |
 
 - The backlog panel is open by default when space allows, collapses to a strip, and expands
-  to a full-width gallery.
+  to a full-width gallery. Both rails keep what they were when you switch to another project
+  or the cross-project board; only the first board after a load starts from the default.
 - The closed strip expands on click to a single column, and from there to a full-width
   gallery. Closed tasks are sorted by when they were closed, and the gallery reads newest
   first across its top row.
