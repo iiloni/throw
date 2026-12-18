@@ -7,6 +7,7 @@ import { springs } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { LONG_PRESS_MS, TOUCH_SLOP } from './drag';
 import type { Status } from './model';
+import { isColumnEmpty } from './state';
 import type { Folding } from './useColumnPager';
 
 type Choice = 'open' | 'auto' | 'fold';
@@ -29,7 +30,8 @@ const OPEN_WIDTH = CHOICES.length * SEGMENT + (CHOICES.length - 1) * GAP + 2 * G
  * board offers auto-collapse, a tap grows it in place into three ways for the column to be:
  * Open, Auto (folds while the column holds no cards) and Fold. Held, it folds at once, as a tap
  * did before. Open and Fold both turn auto off, so a column folded here stays folded until it
- * is opened by hand.
+ * is opened by hand. Auto chosen again on an empty column, opened by hand, folds it and keeps
+ * auto on.
  */
 export function ColumnFold({
   status,
@@ -95,6 +97,13 @@ export function ColumnFold({
 
   const choose = (choice: Choice) => {
     setOpen(false);
+    // Auto chosen again on an empty column opened by hand folds it as emptying would, on auto.
+    if (choice === 'auto' && on && isColumnEmpty(status.id)) {
+      haptics.selection();
+      onFolded();
+      folding.onCollapse(status.id);
+      return;
+    }
     if (choice === chosen) {
       button.current?.focus();
       return;

@@ -147,6 +147,14 @@ test.describe('phone', () => {
     await expect(current(page)).toHaveAccessibleName(segment('Review'));
     await expect(page.locator('[data-pager] > [data-page]')).toHaveCount(2);
 
+    // Opened by hand while empty, Auto chosen again folds it and keeps it on auto.
+    await expand(page, 'Testing').click();
+    await expect(current(page)).toHaveAccessibleName(segment('Testing'));
+    await folding.click();
+    await choices.getByRole('radio', { name: 'Auto' }).click();
+    await expect(expand(page, 'Testing')).toBeVisible();
+    await expect(page.locator('[data-pager] > [data-page]')).toHaveCount(2);
+
     // A card arriving opens it; leaving, it folds again.
     await board.move(board.ids['Review this']!, board.status('Review'), board.testing);
     await expect(columns.getByRole('button', { name: 'Testing, 1 task' })).toBeVisible();

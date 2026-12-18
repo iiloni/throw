@@ -468,7 +468,8 @@ motion.
   per column of each board on the device: from its menu on a desktop, and on a phone from the
   column's fold button, which a tap opens into three choices (Open, Auto and Fold) and a hold
   folds at once. Open and Fold there turn the setting off, so a column folded from it stays
-  folded until opened by hand. It folds as it empties and opens as a card arrives, as if folded
+  folded until opened by hand; Auto chosen again on an empty column opened by hand folds it,
+  still on auto. It folds as it empties and opens as a card arrives, as if folded
   or opened by hand. Empty means no cards at all: search and filters do not count, so typing
   never folds a column. Elsewhere, folding or opening it by hand holds until it next empties or
   fills, and the setting stays on. Under a held card it stays a strip and takes the drop there,

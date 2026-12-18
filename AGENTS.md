@@ -451,8 +451,8 @@ Every segment and handle on the track carries its column's count as the filter l
 A column can also fold itself while it holds no cards (THR-291, "Auto-collapse when empty"),
 set per device, board and column from its desktop menu or, in a phone's layout, from the fold
 button at the end of the track's name row, which a tap grows into Open, Auto and Fold and a
-hold folds at once; Open and Fold there turn it off (`Board/ColumnFold.tsx`, through
-`Folding.auto`).
+hold folds at once; Open and Fold there turn it off, and Auto again folds an empty column opened
+by hand (`Board/ColumnFold.tsx`, through `Folding.auto`).
 `throw-board-auto-fold:<board id>` keeps
 each such column's fold and whether it was empty when last seen, and a `board` subscriber in
 `state.ts` (`settleAutoFolds`) folds or opens it as it empties or fills, which also ends a fold

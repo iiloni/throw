@@ -242,6 +242,12 @@ export function setFoldsWhenEmpty(project: Project, columnId: string, value: boo
   });
 }
 
+/** Whether a column of the board shown holds no cards at all, whatever search and filters leave. */
+export function isColumnEmpty(columnId: string) {
+  const state = board.get();
+  return state.boards.length > 0 && columnEmpty(state, columnId) === true;
+}
+
 /**
  * Whether a column of the board shown holds no cards, as synced: a card carried from the
  * keyboard counts where it was picked up, and search and filters are left out. Null when the

@@ -182,6 +182,40 @@ describe('FlowTrack', () => {
       }
     });
 
+    it('folds an empty column opened by hand when Auto is chosen again, keeping auto on', () => {
+      const active = current().project.statuses.filter((item) => item.category === 'active');
+      const [column] = active;
+      const state = board.get();
+      board.set({
+        ...state,
+        boards: state.boards.map((item) => ({
+          ...item,
+          tasks: item.tasks.filter((task) => task.statusId !== column!.id),
+        })),
+      });
+      const set = vi.fn();
+      const { onCollapse } = track({ statuses: active, auto: { on: () => true, set } }, active, 0);
+      fireEvent.click(screen.getByRole('button', { name: `Folding for ${column!.name}` }));
+      fireEvent.click(choice('Auto'));
+      expect(onCollapse).toHaveBeenCalledWith(column!.id);
+      expect(set).not.toHaveBeenCalled();
+    });
+
+    it('leaves a column with cards as it is when Auto is chosen again', () => {
+      const active = current().project.statuses.filter((item) => item.category === 'active');
+      const column = active.find((item) => countIn(board.get(), item.id) > 0)!;
+      const set = vi.fn();
+      const { onCollapse } = track(
+        { statuses: active, auto: { on: () => true, set } },
+        active,
+        active.indexOf(column),
+      );
+      fireEvent.click(screen.getByRole('button', { name: `Folding for ${column.name}` }));
+      fireEvent.click(choice('Auto'));
+      expect(onCollapse).not.toHaveBeenCalled();
+      expect(set).not.toHaveBeenCalled();
+    });
+
     it('closes the choices on Escape, giving focus back to the button', async () => {
       const { button, set } = autoTrack();
       fireEvent.click(button);
