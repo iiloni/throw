@@ -30,7 +30,7 @@ const item = z.object({
   state: z.enum(['open', 'closed']),
   updated_at: z.iso.datetime(),
 });
-/** A pull request as GitHub's webhooks and its list endpoint both describe it. */
+/** A pull request as GitHub's webhooks and REST API describe it. */
 export const pullRequestSchema = item.extend({
   draft: z.boolean().optional(),
   merged: z.boolean().optional(),
@@ -80,7 +80,10 @@ export async function writeLink(
     repo: string;
     kind: LinkRow['kind'];
     number: number;
-    metadata: ReturnType<typeof itemMetadata> & { ruleState?: LinkRow['ruleState'] };
+    // A manual link can lack a GitHub update time until the first successful read.
+    metadata: Pick<LinkRow, keyof ReturnType<typeof itemMetadata>> & {
+      ruleState?: LinkRow['ruleState'];
+    };
     /** Any link to the same item, whose reviews and checks a new one takes. */
     known?: LinkRow;
   },
@@ -91,7 +94,7 @@ export async function writeLink(
   const head = metadata.headSha;
   const sameHead = known?.headSha === head;
   const signals =
-    head && (!link || link.headSha !== head)
+    kind === 'pr' && (!link || link.headSha !== head)
       ? await reconcileSignals(tx, connectionId, repo, number, head, {
           ...(link ?? known),
           runs: sameHead ? known?.runs : null,
@@ -99,11 +102,12 @@ export async function writeLink(
         })
       : {};
   if (link) {
-    await tx
+    const [updated] = await tx
       .update(links)
       .set({ ...metadata, ...signals })
-      .where(eq(links.id, link.id));
-    return link;
+      .where(eq(links.id, link.id))
+      .returning();
+    return updated ?? link;
   }
   const [created] = await tx
     .insert(links)

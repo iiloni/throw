@@ -114,6 +114,15 @@ export class GithubApi {
     throw new GithubApiError(`GitHub answered with an error (${response.status}).`, 502);
   }
 
+  /** A single pull request for a manual link. Failure leaves the usual link defaults in place. */
+  async pull(number: number): Promise<unknown> {
+    try {
+      return (await this.read(`pulls/${number}`)).body;
+    } catch {
+      return null;
+    }
+  }
+
   /**
    * Up to `pages` pages of a list. A failure after the first page keeps what was read and
    * says the list is cut short; one on the first page is thrown.

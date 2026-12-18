@@ -245,6 +245,8 @@ project key changes. Key resolution follows [ADR 0007](0007-task-identifiers.md)
 | `set_task_tags` | Set or clear the primary tag and add or remove individual secondary tags. |
 | `add_task_relation` | Link a task to another in the workspace: `blocks`, `blocked_by`, `duplicates`, `duplicated_by` or `relates_to`. |
 | `remove_task_relation` | Remove a relation by id, or by the task, relation and other task. |
+| `link_github` | Attach a GitHub issue or PR by task and URL. A token connection can [read the PR once](0017-github-integration.md#pull-request-snapshots-on-attachment-thr-298) per call. |
+| `unlink_github` | Remove a link by task and link ID from `get_task.githubLinks`. |
 
 Task reads include nullable `size`. The fixed values 1–5 mean XS, S, M, L and XL.
 Omit size on create to leave it unset. Updates supply `{ before, after }` and use null

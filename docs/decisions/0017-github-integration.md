@@ -4,7 +4,8 @@ Status: accepted (2026-11-26) for the connection and inbound webhooks (THR-122),
 (THR-123), their cards in the app (THR-124), status rules (THR-125), release bindings
 (THR-126) and the history backfill (THR-167); amended (2026-12-09) for workspace connections
 shared by projects (THR-233) and their settings, link picker and release names in the app
-(THR-234). Later parts of the integration amend this record as they land.
+(THR-234), and amended (2026-12-18) for pull request snapshots on manual attachment
+(THR-298).
 
 ## Context
 
@@ -23,6 +24,7 @@ repository so tasks can show and follow that work. It is built in parts:
 | THR-167 | A one-time import of the pull requests and releases from before the connection. |
 | THR-233 | Connections that belong to the workspace, one per repository, which any number of its projects follow; status rules that belong to the project. |
 | THR-234 | The workspace's GitHub settings, a project's several repositories in its settings, and linking and release names across them. |
+| THR-298 | A snapshot of a manually attached pull request, even without a webhook or a key on GitHub. |
 
 Throw is self-hosted, often on a home server behind a tunnel, so the integration must work
 without a public GitHub App registered for each server.
@@ -65,8 +67,8 @@ Access modes:
   linking and status changes, which read what the webhooks carry.
 - `token`: the connection also keeps a personal access token for features that read from
   GitHub (fetching a pull request's current state, back-filling links). Throw stores it
-  encrypted and never returns it; responses say only `hasToken`. Release bindings and the
-  history backfill call GitHub with it.
+  encrypted and never returns it. Responses say only `hasToken`. Manual PR links, release
+  bindings and the history backfill call GitHub with it.
 - A GitHub App mode is left for later: it would add an `app` mode with an installation ID
   and the app's key, so a server could connect many repositories without personal tokens.
   The `auth_mode` check constraint lists the modes, so adding one is a migration.
@@ -172,13 +174,33 @@ transaction. Raw webhook bodies never enter these receipts. A signal is stored o
 connection, on its delivery's receipt, however many projects follow the repository.
 
 `POST /api/integrations/github/tasks/:taskId/links` takes a GitHub PR or issue URL,
-plus optional title and state. Manual links reuse metadata from the same project's other
-links to that item. For the first link, the default title is owner/repo#number and the
-default state is open until a delivery arrives. Creating a link requires that the task's
-project follow an enabled connection to its repository; any of the project's repositories will
-do. `DELETE …/links/:linkId` also works after disconnect.
-Both operations return a transaction ID, null on a no-op. MCP exposes the same writes
-as `link_github` and `unlink_github`, and `get_task.githubLinks` returns the public rows.
+plus optional title and state. The active task's project must follow an enabled connection
+to that repository. `DELETE …/links/:linkId` also works after disconnect. Both operations
+return a transaction ID, null on a no-op. MCP exposes the same writes as `link_github` and
+`unlink_github`, and `get_task.githubLinks` returns the public rows.
+
+### Pull request snapshots on attachment (THR-298)
+
+With a readable token, each manual PR attachment reads just that PR from GitHub. The server
+checks membership, the active task and the project's binding first. MCP also requires
+Contributor or Full access to that project. Outside the transaction, Throw sends one GET
+to `https://api.github.com/repos/{repository}/pulls/{number}` using the stored repository
+and the parsed number. It waits up to five seconds and follows no redirects. The write checks
+the task and binding again under lock. A changed token, replaced binding or concurrent
+removal of the link being refreshed requires a retry.
+
+Throw uses the same title, state, branch, head and merge information as the history import.
+The newest GitHub update known in the project wins, with stored data winning ties. Reviews
+and checks come from existing signals, with checks matched to the head. An issue, a missing
+or unreadable token or an unsuccessful lookup keeps the old behavior. An existing link
+stays as it is. A new one takes the project's known details, then any supplied title and
+state, defaulting to `owner/repo#number` and open.
+
+Only the requested task gets the link. Its creation records the caller's usual history and
+outbound notification once. A newer snapshot refreshes the same row quietly. It never runs
+status rules, scans for task keys, fetches other items or edits GitHub. No background job
+refreshes it. The same public fields work on protocol 1, and older servers still accept the
+same input with the earlier fallback behavior.
 
 ### In the app (THR-124)
 
@@ -374,8 +396,8 @@ the app removes the message; nothing needs upgrading in any order.
 
 - A server must be reachable from GitHub for webhooks to arrive. A home server behind a
   tunnel works; one only on a private network does not.
-- Each repository needs one webhook on GitHub per workspace, however many of its projects
-  follow it. A GitHub App mode would remove that step.
+- Automatic updates need one webhook on GitHub per repository and workspace, however many
+  projects follow it. Manual PR snapshots need no inbound webhook.
 - A connection's switch, token and secret are shared: turning it off stops it for every project
   that follows it. A project stops following with its binding.
 - A restore disconnects every repository. Reconnecting means a new URL and secret on GitHub.
