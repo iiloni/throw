@@ -1,12 +1,23 @@
 import type { Project } from '@throw/shared';
-import { Check, ChevronDown, Layers } from 'lucide-react';
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Clock,
+  FilterX,
+  Layers,
+  ListTree,
+  SlidersHorizontal,
+} from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
 import { DropdownMenu } from 'radix-ui';
 import { type ReactNode, useId } from 'react';
+import { z } from 'zod';
 import { ProjectIcon } from '@/components/ProjectIcon/ProjectIcon';
-import type { ActivityFilter } from '@/lib/activityFeed';
+import type { ActivityFilter, ActivityGrouping } from '@/lib/activityFeed';
 import { haptics } from '@/lib/haptics';
 import { springs } from '@/lib/motion';
+import { usePersistentState } from '@/lib/storage';
 import { cn } from '@/lib/utils';
 import { unreadLabel } from './summary';
 import { menuItem } from './UnreadList';
@@ -23,6 +34,20 @@ export const ACTORS: readonly { value: ActivityFilter['actor']; label: string }[
   { value: 'github', label: 'GitHub' },
   { value: 'others', label: 'Others' },
 ];
+
+/** How cards gather rows (THR-292): as it happened by default, or by task. */
+export const GROUPINGS: readonly Option<ActivityGrouping>[] = [
+  { value: 'time', label: 'As it happened', icon: <Clock className="size-4" aria-hidden /> },
+  { value: 'task', label: 'By task', icon: <ListTree className="size-4" aria-hidden /> },
+];
+
+/**
+ * How Activity gathers its cards, remembered on the device and shared by the page and the
+ * sidebar, so the sidebar opening the full page keeps it.
+ */
+export function useActivityGrouping() {
+  return usePersistentState('throw-activity-grouping', z.enum(['time', 'task']), 'time');
+}
 
 export const KINDS: readonly { value: ActivityFilter['kind']; label: string }[] = [
   { value: 'all', label: 'All changes' },
@@ -216,6 +241,144 @@ export function FilterMenu<T extends string>({
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
+  );
+}
+
+/** One of the sidebar's choices: a filter (`narrows` while not its first option) or a view. */
+export type FilterChoice = {
+  label: string;
+  value: string;
+  options: readonly Option<string>[];
+  onChange: (value: string) => void;
+  /** Counted on the button while it keeps less than everything; a view's never is. */
+  filter?: boolean;
+};
+
+/**
+ * The sidebar's filters and grouping in one menu, too narrow for a chip each: each choice is a
+ * row naming what it keeps, opening its options beside it, and the button counts the filters
+ * narrowing the list. While any does, the menu ends with Clear filters (`onClear`, which puts
+ * them all back at once; the grouping stays).
+ */
+export function FiltersMenu({
+  choices,
+  onClear,
+}: {
+  choices: readonly FilterChoice[];
+  onClear: () => void;
+}) {
+  const narrowing = choices.filter(
+    (choice) => choice.filter !== false && choice.value !== choice.options[0]?.value,
+  ).length;
+  const filters = choices.filter((choice) => choice.filter !== false);
+  const views = choices.filter((choice) => choice.filter === false);
+  return (
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger asChild>
+        <button
+          type="button"
+          aria-label={narrowing ? `Filters, ${narrowing} on` : 'Filters'}
+          data-activity-filters=""
+          className={cn(
+            'flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[0.8125rem] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
+            narrowing
+              ? 'bg-accent font-medium text-brand-link hover:bg-accent/80'
+              : 'bg-foreground/[0.06] text-muted-foreground hover:bg-foreground/[0.1] hover:text-foreground',
+          )}
+        >
+          <SlidersHorizontal aria-hidden className="size-4" />
+          <span>Filters</span>
+          {narrowing > 0 && (
+            <span
+              aria-hidden
+              className="flex h-4 min-w-4 items-center justify-center rounded-full bg-brand px-1 font-semibold text-[0.625rem] text-brand-foreground tabular-nums"
+            >
+              {narrowing}
+            </span>
+          )}
+        </button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content
+          align="end"
+          sideOffset={6}
+          collisionPadding={12}
+          className="shell-menu glass-thick z-40 min-w-60 rounded-2xl p-2"
+        >
+          {filters.map((choice) => (
+            <ChoiceSub key={choice.label} choice={choice} />
+          ))}
+          {views.length > 0 && filters.length > 0 && (
+            <DropdownMenu.Separator className="mx-2 my-1.5 h-px bg-border" />
+          )}
+          {views.map((choice) => (
+            <ChoiceSub key={choice.label} choice={choice} />
+          ))}
+          {narrowing > 0 && (
+            <>
+              <DropdownMenu.Separator className="mx-2 my-1.5 h-px bg-border" />
+              <DropdownMenu.Item
+                data-activity-clear-filters=""
+                onSelect={onClear}
+                className={cn(menuItem, 'text-destructive')}
+              >
+                <FilterX aria-hidden className="size-4" />
+                Clear filters
+              </DropdownMenu.Item>
+            </>
+          )}
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  );
+}
+
+/** A choice's row in `FiltersMenu`, opening its options beside the menu. */
+function ChoiceSub({ choice }: { choice: FilterChoice }) {
+  const chosen =
+    choice.options.find((option) => option.value === choice.value) ?? choice.options[0]!;
+  return (
+    <DropdownMenu.Sub>
+      <DropdownMenu.SubTrigger
+        data-activity-filter={choice.label.toLowerCase()}
+        className={cn(menuItem, 'data-[state=open]:bg-accent')}
+      >
+        <span className="shrink-0 text-muted-foreground">{choice.label}</span>
+        <span className="ml-auto flex min-w-0 items-center gap-1.5 font-medium">
+          {chosen.icon && (
+            <span data-color={chosen.color} className="flex shrink-0 text-tint-accent">
+              {chosen.icon}
+            </span>
+          )}
+          <span className="truncate">{chosen.label}</span>
+        </span>
+        <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+      </DropdownMenu.SubTrigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.SubContent
+          sideOffset={8}
+          alignOffset={-8}
+          collisionPadding={12}
+          className="shell-menu glass-thick z-40 max-h-[min(70dvh,28rem)] min-w-52 overflow-y-auto rounded-2xl p-2"
+        >
+          <DropdownMenu.RadioGroup value={choice.value} onValueChange={choice.onChange}>
+            {choice.options.map((option) => (
+              <DropdownMenu.RadioItem key={option.value} value={option.value} className={menuItem}>
+                {option.icon && (
+                  <span data-color={option.color} className="flex shrink-0 text-tint-accent">
+                    {option.icon}
+                  </span>
+                )}
+                <span className="min-w-0 flex-1 truncate">{option.label}</span>
+                <DropdownMenu.ItemIndicator>
+                  <Check aria-hidden className="size-4" />
+                </DropdownMenu.ItemIndicator>
+              </DropdownMenu.RadioItem>
+            ))}
+          </DropdownMenu.RadioGroup>
+        </DropdownMenu.SubContent>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Sub>
   );
 }
 

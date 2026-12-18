@@ -32,7 +32,7 @@ import { SyncIndicator } from '@/components/SyncIndicator/SyncIndicator';
 import { useBlockersByTask } from '@/components/TaskRelations/TaskRelations';
 import { Button } from '@/components/ui/button';
 import { ScrollArea, ScrollAreaViewport, ScrollBar } from '@/components/ui/scroll-area';
-import type { ActivityFilter } from '@/lib/activityFeed';
+import type { ActivityFilter, ActivityGrouping } from '@/lib/activityFeed';
 import {
   useAllTags,
   useAllTaskTags,
@@ -48,11 +48,7 @@ import { useLaunchScreenReady } from '@/lib/launchScreen';
 import { useDesktop } from '@/lib/media';
 import { springs } from '@/lib/motion';
 import { useNotificationSettings } from '@/lib/notificationSettings';
-import {
-  markAllNotificationsRead,
-  unreadIn,
-  useVisibleNotifications,
-} from '@/lib/notificationsState';
+import { unreadIn, useVisibleNotifications } from '@/lib/notificationsState';
 import { useAwaitingSync, useSyncStatus } from '@/lib/syncStatus';
 import { cn } from '@/lib/utils';
 import {
@@ -62,10 +58,13 @@ import {
   ActivityTabs,
   ChipGroup,
   FilterMenu,
+  GROUPINGS,
   KINDS,
   projectOptions,
+  useActivityGrouping,
 } from './ActivityControls';
 import { ActivityAllTab } from './AllTab';
+import { readAll } from './leaving';
 import { muteProject, UnreadList } from './UnreadList';
 
 export type ActivitySearch = {
@@ -167,6 +166,7 @@ export function Activity({
   const tasksById = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
   const filteredProject = projects.find((project) => project.id === projectId);
   const notificationsReady = useLocalRowsReady('notifications');
+  const [grouping, setGrouping] = useActivityGrouping();
 
   const list =
     tab === 'unread' ? (
@@ -182,6 +182,7 @@ export function Activity({
         online={!offline}
         onOpen={(row: TaskNotification, from) => open(row.taskId, from)}
         onShowOnBoard={(row) => shell.openTask(row.projectId, row.taskId)}
+        grouping={grouping}
       />
     ) : (
       <ActivityAllTab
@@ -191,6 +192,7 @@ export function Activity({
         openTaskId={state.openTaskId}
         onClearFilters={() => onSearch({ project: undefined, actor: undefined, kind: undefined })}
         onOpen={(item, from) => open(item.task.id, from)}
+        grouping={grouping}
       />
     );
   const caughtUp = (
@@ -201,7 +203,7 @@ export function Activity({
       online={!offline}
       onMarkAll={() => {
         haptics.success();
-        markAllNotificationsRead(workspaceId, projectId ?? undefined);
+        readAll(unread, workspaceId, projectId ?? undefined);
       }}
     />
   );
@@ -211,6 +213,8 @@ export function Activity({
     unread: unread.length,
     filter,
     projects,
+    grouping,
+    onGrouping: setGrouping,
     onTab: (next: ActivityTab) => onSearch({ tab: next === 'unread' ? undefined : next }),
     onFilter: (change: Partial<ActivityFilter>) =>
       onSearch({
@@ -250,6 +254,8 @@ type Controls = {
   unread: number;
   filter: ActivityFilter;
   projects: readonly Project[];
+  grouping: ActivityGrouping;
+  onGrouping: (grouping: ActivityGrouping) => void;
   onTab: (tab: ActivityTab) => void;
   onFilter: (change: Partial<ActivityFilter>) => void;
 };
@@ -366,6 +372,12 @@ function DesktopActivity({
                       />
                     </>
                   )}
+                  <FilterMenu
+                    label="Group"
+                    value={controls.grouping}
+                    options={GROUPINGS}
+                    onChange={controls.onGrouping}
+                  />
                   <span className="flex-1" />
                   {actions}
                 </div>
@@ -440,6 +452,12 @@ function PhoneActivity({
             />
           </>
         )}
+        <ChipGroup
+          label="Group"
+          value={controls.grouping}
+          options={GROUPINGS}
+          onChange={controls.onGrouping}
+        />
       </div>
     ),
   };

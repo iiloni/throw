@@ -58,7 +58,7 @@ vi.mock('@/lib/haptics', () => ({ haptics: { selection: vi.fn(), toggle: vi.fn()
 
 const { UnreadList, muteProject } = await import('./UnreadList');
 const { ActivityFeed } = await import('./ActivityFeed');
-const { ActivityTabs } = await import('./ActivityControls');
+const { ActivityTabs, FiltersMenu } = await import('./ActivityControls');
 const { buildActivityFeed } = await import('@/lib/activityFeed');
 
 const id = (n: number) => `00000000-0000-7000-8000-${String(n).padStart(12, '0')}`;
@@ -191,15 +191,17 @@ describe('UnreadList', () => {
     expect(within(row).getByText('Orchestrator')).toBeInTheDocument();
     // The project shows in its mark's tint and the key, not by name.
     expect(within(row).queryByText('Inbox')).toBeNull();
-    // When, who and what happened describe the card's button, not only its title.
+    // What happened, who and when describe the card's button, not only its title: when is
+    // signed at the foot, after who, leaving the head to the title.
     expect(
       screen.getByRole('button', { name: 'INB-1 Answer the agent' }),
     ).toHaveAccessibleDescription(
-      /^2 hr\. ago Mentioned you · Moved to In Review · 3 updates Orchestrator \S+ AM$/,
+      /^Mentioned you · Moved to In Review · 3 updates Orchestrator 2 hr\. ago$/,
     );
+    expect(row.querySelector('time')?.closest('[data-card-byline]')).not.toBeNull();
   });
 
-  it('tells each unread change on a line of its own, and quotes comments under their author', () => {
+  const mixedHands = () => {
     const agent = { userId: 'me', viaTokenName: 'Orchestrator', viaAgentId: id(800) };
     synced.entries = [
       { ...entry(1, 1, '2026-12-13T09:00:00.000Z'), ...agent, changes: [titleChange, sizeChange] },
@@ -208,24 +210,61 @@ describe('UnreadList', () => {
       { ...entry(3, 2, '2026-12-13T08:00:00.000Z'), ...agent },
     ];
     synced.comments = [comment(1, 1, '2026-12-13T09:45:00.000Z')];
-    unreadList({
-      rows: [
-        { ...rows[0]!, eventCount: 2 },
-        notification(2, 1, '2026-12-13T11:00:00.000Z', { readAt: '2026-12-13T10:30:00.000Z' }),
-      ],
-    });
-    const card = document.querySelector(`[data-activity-row="${id(201)}"]`) as HTMLElement;
-    expect(
-      [...card.querySelectorAll('[data-activity-item]')].map((item) => item.textContent?.trim()),
-    ).toEqual(['Looks good', 'Title Old to New Size S']);
-    expect(card.querySelector('[data-activity-quote]')).toHaveTextContent('Looks good');
-    expect(within(card).getByText('Another member')).toBeInTheDocument();
-    expect(within(card).getByText('Orchestrator')).toBeInTheDocument();
-    expect(card.querySelector('[data-activity-summary]')).toBeNull();
+    return [
+      { ...rows[0]!, eventCount: 2 },
+      notification(2, 1, '2026-12-13T11:00:00.000Z', { readAt: '2026-12-13T10:30:00.000Z' }),
+    ];
+  };
+  const textOf = (element: Element) =>
+    [...element.querySelectorAll('[data-activity-item]')].map((item) => item.textContent?.trim());
+
+  it('tells unread activity as it happened, one hand’s burst on a task to a card, signed at its foot', () => {
+    unreadList({ rows: mixedHands() });
+    const cards = [...document.querySelectorAll(`[data-activity-row="${id(201)}"]`)];
+    // The comment and the agent's change are two hands: two cards, newest first.
+    expect(cards.map(textOf)).toEqual([['Looks good'], ['Title Old to New Size S']]);
+    for (const card of cards) {
+      expect(card.querySelectorAll('[data-card-byline]')).toHaveLength(1);
+      expect(card.querySelector('[data-line-actor]')).toBeNull();
+    }
+    expect(cards[0]!.querySelector('[data-card-byline]')).toHaveTextContent(
+      /^Another member · \d+ hr\. ago$/,
+    );
+    expect(cards[1]!.querySelector('[data-card-byline]')).toHaveTextContent(
+      /^Orchestrator · \d+ hr\. ago$/,
+    );
+    // The mention is said once, on the task's newest card.
+    expect(cards.map((card) => card.getAttribute('data-addressed'))).toEqual(['mention', null]);
     // Read since its only change: the folded summary stands for what the device cannot tell.
     const other = document.querySelector(`[data-activity-row="${id(202)}"]`) as HTMLElement;
     expect(other.querySelector('[data-activity-item]')).toBeNull();
     expect(other.querySelector('[data-activity-summary]')).toHaveTextContent('Commented');
+  });
+
+  it('goes on as the same card when a task’s changes arrive after its notification', () => {
+    const { props, rerender } = unreadList();
+    const before = document.querySelector(`[data-activity-row="${id(201)}"]`);
+    expect(before!.querySelector('[data-activity-summary]')).not.toBeNull();
+    rerender(<UnreadList {...props} rows={mixedHands()} />);
+    const cards = document.querySelectorAll(`[data-activity-row="${id(201)}"]`);
+    expect(cards).toHaveLength(2);
+    // The card on screen tells the newest burst; a menu open on it would stay open.
+    expect(cards[0]).toBe(before);
+    expect(cards[0]!.querySelector('[data-activity-quote]')).toHaveTextContent('Looks good');
+  });
+
+  it('by task, names each hand at the start of its lines and all of them at the foot', () => {
+    unreadList({ rows: mixedHands(), grouping: 'task' });
+    const card = document.querySelector(`[data-activity-row="${id(201)}"]`) as HTMLElement;
+    expect(textOf(card)).toEqual([
+      'Another member · Looks good',
+      'Orchestrator · Title Old to New Size S',
+    ]);
+    expect(card.querySelector('[data-activity-quote]')).toHaveTextContent('Looks good');
+    const bylines = card.querySelectorAll('[data-card-byline]');
+    expect(bylines).toHaveLength(1);
+    expect(bylines[0]).toHaveTextContent(/^Another member and Orchestrator · \d+ hr\. ago$/);
+    expect(card.querySelector('[data-activity-summary]')).toBeNull();
   });
 
   it('narrows to one project', () => {
@@ -241,7 +280,11 @@ describe('UnreadList', () => {
     expect(calls.markRead).toHaveBeenCalledWith(id(202), shown.lastEventAt);
     const row = screen.getByRole('button', { name: 'INB-1 Answer the agent' });
     fireEvent.click(row);
-    expect(props.onOpen).toHaveBeenCalledWith(rows[0], row);
+    // The whole card, which a phone's task screen grows out of and crossfades back into.
+    const card = row.closest('[data-activity-row]');
+    expect(card).toHaveAttribute('data-task-origin', rows[0]!.taskId);
+    expect(card).toHaveAttribute('data-task-blend');
+    expect(props.onOpen).toHaveBeenCalledWith(rows[0], card);
   });
 
   it('keeps the opened row while it is open, though reading it took it out of unread', async () => {
@@ -264,6 +307,66 @@ describe('UnreadList', () => {
     await waitFor(() =>
       expect(document.querySelector(`[data-activity-row="${id(202)}"]`)).toBeNull(),
     );
+  });
+
+  it('keeps telling what it told once read, though the read lands just before its last change', async () => {
+    // One agent's burst, a comment and then a change, is one card, named after the comment.
+    const agent = { userId: 'me', viaTokenName: 'Orchestrator', viaAgentId: id(800) };
+    synced.comments = [{ ...comment(1, 1, '2026-12-13T09:00:00.000Z'), ...agent }];
+    synced.entries = [{ ...entry(1, 1, '2026-12-13T09:00:00.030Z'), ...agent }];
+    // The server's time for the task's last event falls a moment before the change's own.
+    const unread = notification(1, 1, '2026-12-13T09:00:00.010Z', { eventCount: 2 });
+    const { props, rerender } = unreadList({ rows: [unread] });
+    const before = document.querySelector(`[data-activity-row="${id(201)}"]`);
+    expect(textOf(before!)).toEqual(['Title Old to New', 'Looks good']);
+    fireEvent.click(screen.getByRole('button', { name: 'INB-1 Answer the agent' }));
+    rerender(
+      <UnreadList
+        {...props}
+        rows={[{ ...unread, readAt: unread.lastEventAt }]}
+        openTaskId={id(201)}
+      />,
+    );
+    // The same card, telling the same, so the task's screen goes home to the one it left.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    const after = document.querySelectorAll(`[data-activity-row="${id(201)}"]`);
+    expect(after).toHaveLength(1);
+    expect(after[0]).toBe(before);
+    expect(textOf(after[0]!)).toEqual(['Title Old to New', 'Looks good']);
+  });
+
+  it('keeps a closed row until its task screen settles back into it, then lets it go', async () => {
+    const { showTaskSurface } = await import('@/components/Board/taskTransition');
+    const { props, rerender } = unreadList();
+    fireEvent.click(screen.getByRole('button', { name: 'INB-2 Second thread' }));
+    const read = rows.map((row) =>
+      row.taskId === id(202) ? { ...row, readAt: row.lastEventAt } : row,
+    );
+    let settle = () => {};
+    act(() => {
+      settle = showTaskSurface();
+    });
+    rerender(<UnreadList {...props} rows={read} openTaskId={id(202)} />);
+    // Back: the task screen is still closing into the card.
+    rerender(<UnreadList {...props} rows={read} openTaskId={null} />);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(document.querySelector(`[data-activity-row="${id(202)}"]`)).not.toBeNull();
+    act(() => settle());
+    await waitFor(() =>
+      expect(document.querySelector(`[data-activity-row="${id(202)}"]`)).toBeNull(),
+    );
+  });
+
+  it('lets the last cards read leave before it says it is caught up', async () => {
+    const { props, rerender } = unreadList();
+    const caughtUp = rows.map((row) => ({ ...row, readAt: row.lastEventAt }));
+    rerender(<UnreadList {...props} rows={caughtUp} />);
+    expect(screen.queryByRole('heading', { name: 'You’re all caught up' })).toBeNull();
+    expect(screen.getByRole('list', { name: 'Unread activity' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: 'You’re all caught up' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Unread activity' })).toBeNull();
   });
 
   it('is calm once caught up, and says it is loading before it knows', () => {
@@ -303,7 +406,11 @@ describe('UnreadList, compact (THR-280)', () => {
     const { props } = unreadList({ compact: true });
     const row = document.querySelector(`[data-activity-row="${id(202)}"]`) as HTMLElement;
     const actions = row.querySelector('[data-row-actions]') as HTMLElement;
-    expect(actions).toHaveClass('opacity-0', 'group-hover/row:opacity-100');
+    // For a mouse, a glass pill over the title's end, which runs on to the card's.
+    expect(actions).toHaveClass('opacity-0', 'group-hover/row:opacity-100', 'pointer-fine:glass');
+    expect(row.querySelector('[data-card-title]')!.parentElement!.className).not.toMatch(
+      /(^| )pr-/,
+    );
     // A click's focus does not show them; the keyboard's does.
     expect(actions.className).not.toContain('focus-within');
     expect(actions).toHaveClass('group-has-[:focus-visible]/row:opacity-100');
@@ -313,6 +420,18 @@ describe('UnreadList, compact (THR-280)', () => {
     const shown = rows.find((item) => item.taskId === id(202))!;
     expect(calls.markRead).toHaveBeenCalledWith(id(202), shown.lastEventAt);
     expect(props.onOpen).not.toHaveBeenCalled();
+  });
+
+  it('floats the page’s actions as the sidebar’s for a mouse, and keeps them in place for a touch', () => {
+    unreadList();
+    const row = document.querySelector(`[data-activity-row="${id(202)}"]`) as HTMLElement;
+    const actions = row.querySelector('[data-row-actions]') as HTMLElement;
+    expect(actions).toHaveClass('opacity-0', 'group-hover/row:opacity-100', 'pointer-fine:glass');
+    expect(actions).toHaveClass('pointer-coarse:opacity-100');
+    // The head keeps room for them only where they always show.
+    const head = row.querySelector('[data-card-title]')!.parentElement!;
+    expect(head).toHaveClass('pointer-coarse:pr-[4.25rem]');
+    expect(head.className).not.toMatch(/(^| )pr-/);
   });
 
   it('keeps the opened row, read, as the full list does', () => {
@@ -350,6 +469,72 @@ describe('muteProject', () => {
     muteProject(projects[1]!, true);
     await act(async () => {});
     expect(calls.toast.error).toHaveBeenCalledWith('Could not mute Ops. Try again.');
+  });
+});
+
+describe('FiltersMenu', () => {
+  const options = (...labels: string[]) =>
+    labels.map((label, index) => ({ value: index ? label.toLowerCase() : 'all', label }));
+
+  it('counts the filters narrowing the list, never the grouping, and changes one from its row', async () => {
+    const onKind = vi.fn();
+    const onClear = vi.fn();
+    render(
+      <FiltersMenu
+        onClear={onClear}
+        choices={[
+          {
+            label: 'Project',
+            value: 'all',
+            options: options('All projects', 'Ops'),
+            onChange: vi.fn(),
+          },
+          {
+            label: 'Changes',
+            value: 'status',
+            options: options('All changes', 'Status', 'Comments'),
+            onChange: onKind,
+          },
+          {
+            label: 'Group',
+            value: 'task',
+            options: options('As it happened', 'Task'),
+            onChange: vi.fn(),
+            filter: false,
+          },
+        ]}
+      />,
+    );
+    const button = screen.getByRole('button', { name: 'Filters, 1 on' });
+    fireEvent.keyDown(button, { key: 'Enter' });
+    const changes = await screen.findByRole('menuitem', { name: /Changes\s*Status/ });
+    expect(screen.getByRole('menuitem', { name: /Group\s*Task/ })).toBeInTheDocument();
+    fireEvent.keyDown(changes, { key: 'ArrowRight' });
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Comments' }));
+    expect(onKind).toHaveBeenCalledWith('comments');
+    fireEvent.keyDown(button, { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Clear filters' }));
+    expect(onClear).toHaveBeenCalledOnce();
+  });
+
+  it('names no count, and offers no clearing, while nothing narrows', async () => {
+    render(
+      <FiltersMenu
+        onClear={vi.fn()}
+        choices={[
+          {
+            label: 'Project',
+            value: 'all',
+            options: options('All projects', 'Ops'),
+            onChange: vi.fn(),
+          },
+        ]}
+      />,
+    );
+    const button = screen.getByRole('button', { name: 'Filters' });
+    fireEvent.keyDown(button, { key: 'Enter' });
+    await screen.findByRole('menuitem', { name: /Project/ });
+    expect(screen.queryByRole('menuitem', { name: 'Clear filters' })).toBeNull();
   });
 });
 
@@ -481,33 +666,60 @@ describe('ActivityFeed', () => {
     expect(props.onLoadMore).toHaveBeenCalled();
   });
 
-  it('gathers a task’s changes of a day into one card, opening the task', () => {
+  const feedOf = (entries: ActivityEntry[], comments: Comment[] = []) =>
+    buildActivityFeed(
+      { entries, comments, tasks, projects, mentionables: [], currentUserId: 'me' },
+      WS,
+    );
+
+  it('tells activity as it happened, a hand’s burst on a task as one card signed at its foot', () => {
     const { props } = feed({
-      page: buildActivityFeed(
-        {
-          entries: [
-            entry(1, 1, '2026-12-13T10:00:00.000Z'),
-            entry(2, 1, '2026-12-13T08:00:00.000Z'),
-          ],
-          comments: [comment(1, 1, '2026-12-13T09:00:00.000Z')],
-          tasks,
-          projects,
-          mentionables: [],
-          currentUserId: 'me',
-        },
-        WS,
+      page: feedOf(
+        [
+          entry(1, 1, '2026-12-13T10:04:00.000Z'),
+          entry(2, 1, '2026-12-13T10:01:00.000Z'),
+          entry(3, 1, '2026-12-13T08:00:00.000Z'),
+        ],
+        [comment(1, 1, '2026-12-13T09:00:00.000Z')],
+      ),
+    });
+    const cards = [...document.querySelectorAll('[data-activity-card]')];
+    // The reader's burst, another member's comment, then the reader again hours before.
+    expect(cards.map((card) => card.querySelectorAll('[data-activity-item]').length)).toEqual([
+      2, 1, 1,
+    ]);
+    for (const card of cards) expect(card.querySelectorAll('[data-card-byline]')).toHaveLength(1);
+    expect(cards[0]!.querySelector('[data-card-byline]')).toHaveTextContent(/^You · 10:04/);
+    expect(cards[1]!.querySelector('[data-card-byline]')).toHaveTextContent(/^Another member · /);
+    fireEvent.click(
+      within(cards[0] as HTMLElement).getByRole('button', { name: 'INB-1 Answer the agent' }),
+    );
+    expect(props.onOpen).toHaveBeenCalledWith(
+      expect.objectContaining({ id: id(401) }),
+      expect.any(HTMLElement),
+    );
+  });
+
+  it('by task, gathers a task’s changes of a day into one card, naming each hand in its lines', () => {
+    feed({
+      grouping: 'task',
+      page: feedOf(
+        [
+          entry(1, 1, '2026-12-13T10:04:00.000Z'),
+          entry(2, 1, '2026-12-13T10:01:00.000Z'),
+          entry(3, 1, '2026-12-13T08:00:00.000Z'),
+        ],
+        [comment(1, 1, '2026-12-13T09:00:00.000Z')],
       ),
     });
     const cards = [...document.querySelectorAll('[data-activity-card]')];
     expect(cards).toHaveLength(1);
-    expect(cards[0]!.querySelectorAll('[data-activity-item]')).toHaveLength(3);
-    // A byline for each run of one hand's changes at one time.
-    expect(within(cards[0] as HTMLElement).getAllByText('You')).toHaveLength(2);
-    expect(within(cards[0] as HTMLElement).getByText('Another member')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'INB-1 Answer the agent' }));
-    expect(props.onOpen).toHaveBeenCalledWith(
-      expect.objectContaining({ id: id(401) }),
-      expect.any(HTMLElement),
+    expect(
+      [...cards[0]!.querySelectorAll('[data-line-actor]')].map((label) => label.textContent),
+    ).toEqual(['You', 'Another member', 'You']);
+    expect(cards[0]!.querySelectorAll('[data-card-byline]')).toHaveLength(1);
+    expect(cards[0]!.querySelector('[data-card-byline]')).toHaveTextContent(
+      /^You and Another member · 10:04/,
     );
   });
 

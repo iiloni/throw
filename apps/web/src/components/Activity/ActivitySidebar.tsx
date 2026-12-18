@@ -15,22 +15,21 @@ import { haptics } from '@/lib/haptics';
 import { animateSteady, animateSteadySpring, curves, springs, stopSteady } from '@/lib/motion';
 import { sidebarSlide } from '@/lib/navRail';
 import { useNotificationSettings } from '@/lib/notificationSettings';
-import {
-  markAllNotificationsRead,
-  unreadIn,
-  useVisibleNotifications,
-} from '@/lib/notificationsState';
+import { unreadIn, useVisibleNotifications } from '@/lib/notificationsState';
 import { expandIntoActivityPage } from '@/lib/pageTransition';
 import { useSyncStatus } from '@/lib/syncStatus';
 import {
   ACTORS,
   type ActivityTab,
   ActivityTabs,
-  FilterMenu,
+  FiltersMenu,
+  GROUPINGS,
   KINDS,
   projectOptions,
+  useActivityGrouping,
 } from './ActivityControls';
 import { ActivityAllTab } from './AllTab';
+import { readAll } from './leaving';
 import {
   ACTIVITY_SIDEBAR_WIDTH,
   activityColumn,
@@ -144,6 +143,7 @@ function SidebarContent({ open }: { open: boolean }) {
   const { tasks } = useTasks();
   const tasksById = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
   const rows = useVisibleNotifications();
+  const [grouping, setGrouping] = useActivityGrouping();
   const unread = useMemo(
     () => unreadIn(rows, { workspaceId, projectId: projectId ?? undefined }),
     [rows, workspaceId, projectId],
@@ -240,7 +240,7 @@ function SidebarContent({ open }: { open: boolean }) {
               tooltipSide="bottom"
               onClick={() => {
                 haptics.success();
-                markAllNotificationsRead(workspaceId, projectId ?? undefined);
+                readAll(unread, workspaceId, projectId ?? undefined);
               }}
               className="size-8 rounded-lg text-brand-link [&_svg]:size-[1.125rem]"
             >
@@ -266,35 +266,55 @@ function SidebarContent({ open }: { open: boolean }) {
             <X />
           </IconButton>
         </div>
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex items-center gap-2">
           {supported && (
             <ActivityTabs tab={tab} unread={unread.length} onTab={setTab} panel={PANEL} compact />
           )}
-          <FilterMenu
-            label="Project"
-            value={projectId ?? ''}
-            options={projectOptions(projects)}
-            onChange={(value) => setFilter({ projectId: value || null })}
-            compact
-          />
-          {tab === 'all' && (
-            <>
-              <FilterMenu
-                label="Actor"
-                value={filter.actor}
-                options={ACTORS}
-                onChange={(actor) => setFilter({ actor })}
-                compact
-              />
-              <FilterMenu
-                label="Kind"
-                value={filter.kind}
-                options={KINDS}
-                onChange={(kind) => setFilter({ kind })}
-                compact
-              />
-            </>
-          )}
+          <div className="ml-auto">
+            <FiltersMenu
+              // Only what the menu shows: Unread keeps no actor or kind, and All's stay for it.
+              onClear={() =>
+                setFilter(
+                  tab === 'all'
+                    ? { projectId: null, actor: 'all', kind: 'all' }
+                    : { projectId: null },
+                )
+              }
+              choices={[
+                {
+                  label: 'Project',
+                  value: projectId ?? '',
+                  options: projectOptions(projects),
+                  onChange: (value) => setFilter({ projectId: value || null }),
+                },
+                ...(tab === 'all'
+                  ? [
+                      {
+                        label: 'Who',
+                        value: filter.actor,
+                        options: ACTORS,
+                        onChange: (actor: string) =>
+                          setFilter({ actor: actor as ActivityFilter['actor'] }),
+                      },
+                      {
+                        label: 'Changes',
+                        value: filter.kind,
+                        options: KINDS,
+                        onChange: (kind: string) =>
+                          setFilter({ kind: kind as ActivityFilter['kind'] }),
+                      },
+                    ]
+                  : []),
+                {
+                  label: 'Group',
+                  value: grouping,
+                  options: GROUPINGS,
+                  onChange: (value) => setGrouping(value as typeof grouping),
+                  filter: false,
+                },
+              ]}
+            />
+          </div>
         </div>
       </header>
       {/* A mask on the scroller would stop the day headings' glass blurring what passes under it. */}
@@ -319,6 +339,7 @@ function SidebarContent({ open }: { open: boolean }) {
                 online={!offline}
                 onOpen={(row: TaskNotification, from) => openTask(row.projectId, row.taskId, from)}
                 onShowOnBoard={(row) => shell.openTask(row.projectId, row.taskId)}
+                grouping={grouping}
                 compact
               />
             ) : (
@@ -329,6 +350,7 @@ function SidebarContent({ open }: { open: boolean }) {
                 openTaskId={openTaskId}
                 onClearFilters={() => setFilter({ projectId: null, actor: 'all', kind: 'all' })}
                 onOpen={(item, from) => openTask(item.project.id, item.task.id, from)}
+                grouping={grouping}
                 compact
               />
             )}
