@@ -249,7 +249,8 @@ test('a queued duplicate does not retry failed CI, but an explicit rerun can', a
   assert.equal(await ciToReuse(sha, input, readJobs, 2, 2), null);
 });
 
-test('a green summary without verifiable PR evidence dispatches full CI only once', async () => {
+test('a green summary without verifiable PR evidence dispatches full CI only once', async (t) => {
+  const log = t.mock.method(console, 'log', () => {});
   const pr = { ...run, id: 2, event: 'pull_request' };
   const release = { ...run, id: 3, event: 'workflow_dispatch', head_branch: 'v1.0.0' };
   const reused = [
@@ -275,6 +276,7 @@ test('a green summary without verifiable PR evidence dispatches full CI only onc
     release.html_url,
   );
   assert.equal(dispatched, 1);
+  assert.match(log.mock.calls[0].arguments[0], /PR lookup unavailable/);
 });
 
 test('PR evidence cannot bypass pending or failed exact CI, and a full retry takes precedence', async () => {

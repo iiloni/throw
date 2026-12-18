@@ -117,8 +117,11 @@ export async function waitForCi(
       try {
         const verified = await options.verifyPr?.(sha);
         if (verified) return verified;
-      } catch {
-        console.log('Could not verify PR validation. Full CI is required.');
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        console.log(
+          `Could not verify PR validation. Full CI is required. ${reason.replace(/\s+/g, ' ')}`,
+        );
       }
       if (!options.start) throw new Error(`CI did not pass for ${sha}. Fix or rerun CI.`);
       await options.start();

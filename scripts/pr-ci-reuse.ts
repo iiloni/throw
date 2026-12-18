@@ -162,9 +162,11 @@ export async function reusableMainRun(
 }
 
 export function prReader(repo: string) {
-  const signal = AbortSignal.timeout(12_000);
+  // Leave time for fresh CI even if we have to inspect many earlier draft runs.
+  const deadline = AbortSignal.timeout(60_000);
   const exec = promisify(execFile);
   return async (endpoint: string): Promise<unknown> => {
+    const signal = AbortSignal.any([deadline, AbortSignal.timeout(12_000)]);
     const { stdout } = await exec('gh', ['api', `repos/${repo}/${endpoint}`], { signal });
     return JSON.parse(stdout);
   };
