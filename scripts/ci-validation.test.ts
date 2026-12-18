@@ -213,7 +213,7 @@ test('a scoped result requires its promised jobs, approval and the right event',
   for (const SCOPE of ['', 'other']) assert.equal(validate({ SCOPE }).status, 1);
 });
 
-test('only main can accept tree evidence and it never authorizes a release dispatch', () => {
+test('within CI only main can reuse a PR tree and a tag dispatch still runs full CI', () => {
   const plan = { RUN_CHECKS: 'false', PR_CI_SOURCE: '123', CHECK_RESULT: 'skipped' };
   assert.equal(validate({ ...plan, EVENT_NAME: 'push' }).status, 0);
   assert.equal(validate({ ...plan, EVENT_NAME: 'push', PR_CI_SOURCE: 'bad' }).status, 1);

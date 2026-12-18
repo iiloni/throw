@@ -4,8 +4,14 @@ Status: accepted (2026-10-15, owner decision)
 
 Throw ports Catch's ADR 0009 pipeline: explicit stable/preview tags, unpublished dev builds,
 GHCR multi-platform server images containing the web build, signed APKs/checksums on GitHub
-Releases, exact-commit CI gates, manual tagging and exact-commit preview promotion. There
+Releases, CI gates, manual tagging and exact-commit preview promotion. There
 is no marketing site or deployment workflow. API compatibility stays separate (ADR 0003).
+
+Stable and preview accept a full CI pass on the tagged commit or verified PR validation
+for its exact tree and parent. Squashing changes the commit ID even when the tested files
+are identical. Both channels therefore accept the [PR test plan](../ci.md) for that diff,
+including scoped runs. Release verifies the merged PR, approval and required jobs.
+Missing evidence requires full CI on the tag. Failed CI still requires an explicit retry.
 
 The owner chose public distribution from `iiloni/throw` and an operator-owned deployment
 directory. Throw maintains a combined example, not a canonical owner deployment or a third
