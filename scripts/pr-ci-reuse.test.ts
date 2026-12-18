@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { reusableMainRun, reusablePrRun } from './pr-ci-reuse.ts';
-import { e2eJobs, requiredJobs } from './wait-for-ci.ts';
+import { e2eJobs, requiredJobs, reusableMainRun, reusablePrRun } from './pr-ci-reuse.ts';
 
 const mergeSha = 'a'.repeat(40);
 const request = { runId: 50, prNumber: 17, mergeSha };
@@ -250,12 +249,20 @@ test('a matching tree needs the independently selected scope and every promised 
     ['server', ['check', ...e2eJobs]],
     ['native', ['check', 'android build']],
     ['specs', ['check', 'changed E2E specs']],
+    ['docs', ['check']],
   ] as const) {
     const marker = { ...gate, steps: [result(`${prefix} using ${scope} at ${mergeSha}`)] };
     const jobs = [marker, ...names.map((name) => result(name))];
     assert.equal(await mainRun([pr], [approved], jobs, scope), 23);
     assert.equal(await mainRun([pr], [approved], jobs, 'full'), null);
-    assert.equal(await mainRun([pr], [approved], jobs.slice(0, -1), scope), null);
+    for (const name of names) {
+      const missing = jobs.filter((job) => job.name !== name);
+      assert.equal(await mainRun([pr], [approved], missing, scope), null);
+      for (const conclusion of ['failure', 'skipped', 'cancelled']) {
+        const invalid = [...missing, result(name, conclusion)];
+        assert.equal(await mainRun([pr], [approved], invalid, scope), null);
+      }
+    }
     assert.equal(await mainRun([pr], [approved], [gate, ...fullJobs()], scope), 23);
   }
 });
@@ -278,4 +285,5 @@ test('even a successful full gate must prove a complete test run on the merge co
   assert.equal(await mainRun([pr], runs, reused), 23);
   assert.equal(await mainRun([pr], runs, reused, 'full', fullJobs().slice(0, -1)), null);
   assert.equal(await mainRun([pr], [approved], reused), null);
+  assert.equal(await mainRun([pr], [approved, run(20, { head_sha: tree })], reused), null);
 });

@@ -3,11 +3,13 @@ import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { z } from 'zod';
-import { e2eJobs, requiredJobs } from './wait-for-ci.ts';
+
+export const e2eJobs = ['e2e (desktop)', 'e2e (android)'] as const;
+export const requiredJobs = ['check', 'android build', ...e2eJobs] as const;
 
 const sha = z.string().regex(/^[a-f0-9]{40}$/);
 const id = z.coerce.number().int().positive();
-const plan = z.enum(['full', 'web', 'server', 'native', 'specs']);
+const plan = z.enum(['full', 'web', 'server', 'native', 'specs', 'docs']);
 
 const runsSchema = z.object({
   workflow_runs: z.array(
@@ -111,7 +113,8 @@ export async function reusableMainRun(
   const input = await read(
     `actions/workflows/ci.yml/runs?event=pull_request&head_sha=${pr.head.sha}&per_page=20`,
   );
-  const [run] = runsSchema.parse(input).workflow_runs.sort((a, b) => b.id - a.id);
+  const runs = runsSchema.parse(input).workflow_runs;
+  const [run] = runs.sort((a, b) => b.id - a.id);
   if (
     run?.path !== '.github/workflows/ci.yml' ||
     run.event !== 'pull_request' ||
@@ -137,7 +140,7 @@ export async function reusableMainRun(
     if (check?.conclusion === 'skipped') {
       const source = await reusablePrRun(
         { runId: run.id, prNumber: pr.number, mergeSha },
-        input,
+        { workflow_runs: runs.filter((candidate) => candidate.head_sha === pr.head.sha) },
         readJobs,
       );
       return source ? run.id : null;
@@ -151,10 +154,22 @@ export async function reusableMainRun(
     server: ['check', ...e2eJobs],
     native: ['check', 'android build'],
     specs: ['check', 'changed E2E specs'],
+    docs: ['check'],
   };
   return required[scope].every((name) => passed(jobs.find((job) => job.name === name)))
     ? run.id
     : null;
+}
+
+export function prReader(repo: string) {
+  // Leave time for fresh CI even if we have to inspect many earlier draft runs.
+  const deadline = AbortSignal.timeout(60_000);
+  const exec = promisify(execFile);
+  return async (endpoint: string): Promise<unknown> => {
+    const signal = AbortSignal.any([deadline, AbortSignal.timeout(12_000)]);
+    const { stdout } = await exec('gh', ['api', `repos/${repo}/${endpoint}`], { signal });
+    return JSON.parse(stdout);
+  };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -166,12 +181,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       .string()
       .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/)
       .parse(GITHUB_REPOSITORY);
-    const signal = AbortSignal.timeout(12_000);
-    const exec = promisify(execFile);
-    const read = async (endpoint: string): Promise<unknown> => {
-      const { stdout } = await exec('gh', ['api', `repos/${repo}/${endpoint}`], { signal });
-      return JSON.parse(stdout);
-    };
+    const read = prReader(repo);
     if (process.env.GITHUB_EVENT_NAME === 'push') {
       source = await reusableMainRun(
         sha.parse(GITHUB_SHA),

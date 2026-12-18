@@ -53,9 +53,23 @@ export function changeScope(diff: string, event: string, forceFull: boolean): Pl
   return full;
 }
 
+const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' });
+const diffFrom = (parent: string) =>
+  git('diff', '--name-status', '--no-renames', '-z', parent, 'HEAD', '--');
+
+// A tag has no push "before" value. Only a single-parent checkout of that
+// exact commit can supply the base and diff of a squash.
+export function taggedSquash(commit: string) {
+  const [head, parent, other] = git('rev-list', '--parents', '-1', 'HEAD').trim().split(' ');
+  if (head !== commit || !parent || other) return null;
+  const diff = diffFrom(parent);
+  if (!diff) return null;
+  const tree = git('rev-parse', 'HEAD^{tree}').trim();
+  return { parent, tree, expected: changeScope(diff, 'pull_request', false).scope };
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { GITHUB_EVENT_NAME: event = '', GITHUB_OUTPUT, BEFORE, FORCE_FULL } = process.env;
-  const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' });
   const tree = git('rev-parse', 'HEAD^{tree}').trim();
   let diff = '';
   let parent = '';
@@ -69,7 +83,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       BEFORE === parent &&
       git('rev-list', '--parents', '-1', 'HEAD').trim().split(' ').length === 2;
     if (event === 'pull_request' || singlePush) {
-      diff = git('diff', '--name-status', '--no-renames', '-z', parent, 'HEAD', '--');
+      diff = diffFrom(parent);
     }
   } catch {
     console.log('Could not determine the change. Running full CI.');

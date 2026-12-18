@@ -4,6 +4,8 @@ import { setTimeout } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { z } from 'zod';
+import { taggedSquash } from './change-scope.ts';
+import { prReader, requiredJobs, reusableMainRun } from './pr-ci-reuse.ts';
 
 const runsSchema = z.object({
   workflow_runs: z.array(
@@ -24,9 +26,6 @@ const jobsSchema = z.object({
     z.object({ name: z.string(), status: z.string(), conclusion: z.string().nullable() }),
   ),
 });
-export const e2eJobs = ['e2e (desktop)', 'e2e (android)'] as const;
-export const requiredJobs = ['check', 'android build', ...e2eJobs] as const;
-
 type ReadJobs = (runId: number) => Promise<unknown>;
 
 function matchingRuns(sha: string, input: unknown) {
@@ -85,6 +84,7 @@ export async function waitForCi(
   options: {
     runs: () => Promise<unknown>;
     jobs: ReadJobs;
+    verifyPr?: (sha: string) => Promise<string | null>;
     start?: () => Promise<unknown>;
     now?: () => number;
     sleep?: (ms: number) => Promise<unknown>;
@@ -106,15 +106,24 @@ export async function waitForCi(
     if (passed) return passed;
     const runs = matchingRuns(sha, input);
     const finished = runs.length > 0 && runs.every((run) => run.status === 'completed');
-    // Documentation-only pushes and verified PR trees can be green with skipped jobs.
-    // Neither supplies full CI on the exact commit. Test it on the tag.
-    const untested = finished && runs.every((run) => run.conclusion === 'success');
-    if (finished && !(untested && options.start)) {
-      throw new Error(`CI did not pass for ${sha}. Fix or rerun CI: ${runs[0].html_url}`);
+    // Wait for active runs and never mask a failed suite with PR evidence.
+    const failed = runs.find((run) => run.conclusion !== 'success');
+    if (finished && failed) {
+      throw new Error(`CI did not pass for ${sha}. Fix or rerun CI: ${failed.html_url}`);
     }
-    // Allow the push event to create its CI run before requesting one on the release tag.
+    // Give push CI a chance to appear before checking PR evidence or dispatching.
     const unseen = !runs.length && now() - startedAt >= 60_000;
-    if ((untested || unseen) && !requested && options.start) {
+    if (!requested && (finished || unseen)) {
+      try {
+        const verified = await options.verifyPr?.(sha);
+        if (verified) return verified;
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        console.log(
+          `Could not verify PR validation. Full CI is required. ${reason.replace(/\s+/g, ' ')}`,
+        );
+      }
+      if (!options.start) throw new Error(`CI did not pass for ${sha}. Fix or rerun CI.`);
       await options.start();
       requested = true;
     }
@@ -178,8 +187,25 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       console.log(`Waiting for CI on ${sha}.`);
       url = await waitForCi(sha, {
         ...options,
+        verifyPr: async (commit) => {
+          const squash = taggedSquash(commit);
+          if (!squash) return null;
+          const { parent, tree, expected } = squash;
+          const source = await reusableMainRun(
+            commit,
+            parent,
+            tree,
+            expected,
+            prReader(repository),
+          );
+          if (!source) return null;
+          console.log(
+            `Verified PR validation for tree ${tree} on ${parent} (required scope: ${expected}).`,
+          );
+          return `${process.env.GITHUB_SERVER_URL}/${repository}/actions/runs/${source}`;
+        },
         start: async () => {
-          console.log(`No existing CI; requesting it on ${tag}.`);
+          console.log(`No verified CI; requesting it on ${tag}.`);
           await run(
             'gh',
             [
@@ -199,7 +225,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (url && process.env.GITHUB_STEP_SUMMARY) {
       appendFileSync(
         process.env.GITHUB_STEP_SUMMARY,
-        `Reused [successful CI](${url}) for \`${sha}\`. No duplicate checks or E2E were started.\n`,
+        `Verified [successful CI](${url}) for \`${sha}\`.\n`,
       );
     }
   } catch (error) {
