@@ -1,13 +1,4 @@
-import {
-  Check,
-  CheckCheck,
-  ChevronDown,
-  ChevronsRightLeft,
-  Plus,
-  Search,
-  SlidersHorizontal,
-  X,
-} from 'lucide-react';
+import { Check, CheckCheck, ChevronDown, Plus, Search, SlidersHorizontal, X } from 'lucide-react';
 import {
   AnimatePresence,
   motion,
@@ -42,6 +33,7 @@ import { BoardSettingsContent } from './BoardSettingsPanel';
 import { useBacklogPull } from './backlogPull';
 import type { PullCue } from './boardPull';
 import { CardList } from './CardList';
+import { ColumnFold } from './ColumnFold';
 import { MAX_PEEK, useClosedPull } from './closedPull';
 import { drag, holding, makingWay } from './drag';
 import { StatusGlyph } from './glyphs';
@@ -123,11 +115,10 @@ export function PhoneBoard({
   const done =
     project.statuses.find((status) => status.category === 'done' && status.isDefault) ??
     project.statuses.find((status) => status.category === 'done');
-  const { isCollapsed, setCollapsed } = useCollapsedColumns(project);
-  const { pagerRef, pages, page, pager, turnTo, folding } = useColumnPager(active, {
-    isCollapsed,
-    setCollapsed,
-  });
+  const { pagerRef, pages, page, pager, turnTo, folding } = useColumnPager(
+    active,
+    useCollapsedColumns(project),
+  );
   const [ownPage, setOwnPage] = useState<BoardPage | null>(null);
   const drawerPage: BoardPage | null = search?.open ? 'search' : ownPage;
   const onSearchOpen = search?.onOpen;
@@ -164,7 +155,7 @@ export function PhoneBoard({
   const pagerX = useTransform(closedPull.travel, (at) => (reduced ? 0 : at * -0.5));
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
+    <div className="flex h-full flex-col overflow-clip">
       <header className="shrink-0 pt-[var(--safe-top)]" inert={covered}>
         <div className="flex h-14 items-center gap-2 pr-3 pl-5">
           {projectMenu ?? (
@@ -278,8 +269,9 @@ export const pageClass = 'flex w-full shrink-0 snap-center flex-col px-[var(--pa
  * The current column by name, and the active columns as one track in the order work moves
  * through them: the ones behind are filled in, so the header says how far along the board
  * the page is, and each carries its column's count. On a board whose columns fold, the current
- * one folds from the end of its name's row, and a folded one is a short handle on the track
- * that the pager skips; tapping the handle opens the column and turns to it.
+ * one folds from the end of its name's row (`ColumnFold`, which also sets it to fold while
+ * empty), and a folded one is a short handle on the track that the pager skips; tapping the
+ * handle opens the column and turns to it.
  */
 export function FlowTrack({
   statuses,
@@ -358,18 +350,11 @@ export function FlowTrack({
                 exit={{ opacity: 0, scale: 0.6 }}
                 transition={reduced ? { duration: 0 } : springs.snappy}
               >
-                <IconButton
-                  label={`Collapse ${status.name} column`}
-                  aria-expanded
-                  tooltip={false}
-                  className="size-9 text-muted-foreground active:bg-foreground/[0.06]"
-                  onClick={() => {
-                    setFocusing(status.id);
-                    folding.onCollapse(status.id);
-                  }}
-                >
-                  <ChevronsRightLeft />
-                </IconButton>
+                <ColumnFold
+                  status={status}
+                  folding={folding}
+                  onFolded={() => setFocusing(status.id)}
+                />
               </motion.span>
             )}
           </AnimatePresence>

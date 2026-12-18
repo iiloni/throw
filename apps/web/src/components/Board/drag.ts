@@ -149,6 +149,33 @@ function resize(width: number) {
   else animate(overlayWidth, width, springs.snappy);
 }
 
+/**
+ * Keeps the copy to a card whose column is opening under it (a folded column that opens as it
+ * takes the drop, THR-291): its width eases with the card's, frame by frame as its place does,
+ * so the copy widens with the column rather than springing past it at its own width.
+ */
+function followWidth(width: number, ease: number) {
+  overlayWidth.stop();
+  widthTarget = width;
+  const now = overlayWidth.get();
+  overlayWidth.set(now + (width - now) * ease);
+}
+
+/** Whether the column a card is in is folding or opening now (`.board-column` in styles.css). */
+function columnResizing(card: HTMLElement) {
+  const column = card.closest<HTMLElement>('[data-column]');
+  if (!column || typeof column.getAnimations !== 'function') return false;
+  return column
+    .getAnimations()
+    .some(
+      (animation) =>
+        animation instanceof CSSTransition &&
+        animation.playState === 'running' &&
+        COLUMN_SIZE.has(animation.transitionProperty),
+    );
+}
+const COLUMN_SIZE = new Set(['flex-grow', 'flex-basis', 'min-width', 'max-width']);
+
 function follow() {
   overlayPosition.x.set(pointer.x - grabRatio * overlayWidth.get());
   overlayPosition.y.set(pointer.y - grab.y);
@@ -1110,9 +1137,11 @@ function land(
     let y = overlayPosition.y.get();
     let toX = x;
     let toY = y;
+    const ease = 1 - Math.exp(-elapsed / 60);
     if (card) {
       const rect = card.getBoundingClientRect();
-      resize(rect.width);
+      if (columnResizing(card)) followWidth(rect.width, ease);
+      else resize(rect.width);
       toX = rect.left;
       toY = rect.top;
     } else if (home) {
@@ -1120,7 +1149,6 @@ function land(
       toX = rect.left + rect.width / 2 - overlayWidth.get() / 2;
       toY = rect.top + rect.height / 2 - state.height / 2;
     }
-    const ease = 1 - Math.exp(-elapsed / 60);
     x += (toX - x) * ease;
     y += (toY - y) * ease;
     overlayPosition.x.set(x);

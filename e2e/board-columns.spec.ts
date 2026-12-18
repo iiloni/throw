@@ -170,6 +170,13 @@ test.describe('phone', () => {
 
   const current = (page: Page) =>
     page.getByRole('navigation', { name: 'Columns' }).locator('[aria-current="page"]');
+  /** The current column's fold control, which opens Open, Auto and Fold. */
+  const folding = (page: Page, name: string) =>
+    page.getByRole('button', { name: `Folding for ${name}`, exact: true });
+  async function fold(page: Page, name: string) {
+    await folding(page, name).click();
+    await page.getByRole('radio', { name: 'Fold', exact: true }).click();
+  }
 
   test('a folded column is skipped by a swipe, remembered, and opens again from its handle', async ({
     page,
@@ -178,16 +185,23 @@ test.describe('phone', () => {
     const board = await threeColumns(page);
     await board.columns.getByRole('button', { name: segment('Testing') }).click();
     await expect(current(page)).toHaveAccessibleName(segment('Testing'));
-    await collapse(page, 'Testing').click();
+    await fold(page, 'Testing');
     // The next column takes its place, and the folded one is a handle that has focus.
     await expect(current(page)).toHaveAccessibleName(segment('Review'));
     await expect(card(page, 'Review this')).toBeInViewport();
     await expect(expand(page, 'Testing')).toHaveAttribute('aria-expanded', 'false');
     await expect(expand(page, 'Testing')).toBeFocused();
     await expect(page.locator('[data-pager] > [data-page]')).toHaveCount(2);
-    // The last column left open does not fold.
-    await collapse(page, 'Review').click();
-    await expect(collapse(page, 'Build')).toHaveCount(0);
+    // Held, the control folds at once; the last column left open does not fold.
+    if (browserName === 'chromium') {
+      const touch = await finger(page);
+      await touch.press(folding(page, 'Review'), 500);
+      await touch.lift();
+    } else {
+      await fold(page, 'Review');
+    }
+    await expect(page.getByRole('radiogroup')).toHaveCount(0);
+    await expect(folding(page, 'Build')).toHaveCount(0);
     await expect(current(page)).toHaveAccessibleName(segment('Build'));
     await expand(page, 'Review').click();
     await expect(current(page)).toHaveAccessibleName(segment('Review'));
@@ -215,7 +229,7 @@ test.describe('phone', () => {
     await expand(page, 'Testing').click();
     await expect(current(page)).toHaveAccessibleName(segment('Testing'));
     await expect(page.locator('[data-pager] > [data-page]')).toHaveCount(3);
-    await expect(collapse(page, 'Testing')).toBeVisible();
+    await expect(folding(page, 'Testing')).toBeVisible();
     await page.reload();
     await expect(board.columns.getByRole('button', { name: segment('Testing') })).toBeVisible({
       timeout: APP_LOAD_TIMEOUT,
@@ -236,7 +250,7 @@ test.describe('phone', () => {
     await expect(page.locator('[data-pager] > [data-page]')).toHaveCount(1);
     await expect(card(page, 'Review this')).toHaveCount(0);
     // The last column on screen keeps its page.
-    await expect(collapse(page, 'Build')).toHaveCount(0);
+    await expect(folding(page, 'Build')).toHaveCount(0);
 
     // Every column folded still leaves the first on screen.
     await page.evaluate(

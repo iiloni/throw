@@ -1,5 +1,5 @@
 import type { Color } from '@throw/shared';
-import { ChevronsLeftRight, ChevronsRightLeft, Pencil, Plus } from 'lucide-react';
+import { ChevronsLeftRight, ChevronsRightLeft, FoldHorizontal, Pencil, Plus } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
 import {
   createContext,
@@ -13,6 +13,7 @@ import { ShellContext } from '@/components/AppShell/shell';
 import { Hint } from '@/components/Hint/Hint';
 import {
   ContextMenu,
+  ContextMenuCheckboxItem,
   ContextMenuContent,
   ContextMenuGroup,
   ContextMenuItem,
@@ -172,7 +173,7 @@ const ColumnMenuContext = createContext<ColumnMenu | null>(null);
 
 /**
  * A right click on a desktop column's header or folded strip: add a task to it, fold it or the
- * others, and edit its status. The workspace board's lanes span projects, so they only fold. Off while a card is held, when the header is only a header.
+ * others, have it fold while empty, and edit its status. The workspace board's lanes span projects, so they only fold. Off while a card is held, when the header is only a header.
  */
 function ColumnContextMenu({ children }: { children: ReactNode }) {
   const menu = useContext(ColumnMenuContext);
@@ -218,6 +219,9 @@ function ColumnMenuItems({ menu }: { menu: ColumnMenu }) {
           {collapsed ? 'Expand column' : 'Collapse column'}
         </ContextMenuItem>
         {state.boards.length > 0 && <FoldAllItems menu={menu} project={current(state).project} />}
+        {state.boards.length > 0 && (
+          <AutoFoldItem columnId={columnId} project={current(state).project} />
+        )}
       </ContextMenuGroup>
       {status && settingsProject && (
         <>
@@ -270,6 +274,20 @@ function FoldAllItems({
         </ContextMenuItem>
       )}
     </>
+  );
+}
+
+/** Folds the column by itself while it holds no cards, and opens it when one arrives. */
+function AutoFoldItem({ columnId, project }: { columnId: string; project: Project }) {
+  const { foldsWhenEmpty, setFoldsWhenEmpty } = useCollapsedColumns(project);
+  return (
+    <ContextMenuCheckboxItem
+      checked={foldsWhenEmpty(columnId)}
+      onCheckedChange={(checked) => setFoldsWhenEmpty(columnId, checked === true)}
+    >
+      <FoldHorizontal aria-hidden />
+      Auto-collapse when empty
+    </ContextMenuCheckboxItem>
   );
 }
 

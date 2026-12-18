@@ -143,6 +143,20 @@ function laneFolded(
 }
 
 /**
+ * Columns that fold themselves while they hold no cards and open when one arrives (THR-291),
+ * kept on the device per board and column. Each remembers whether it was empty when last
+ * seen and how it is folded now: the column emptying or filling sets the fold to match, and
+ * folding or opening it by hand holds until it next does. Empty counts every card in the
+ * column, whatever the search or filters leave, so nothing folds as a search is typed. The
+ * workspace board counts what the projects it shows put in the column.
+ */
+const autoFoldSchema = z.record(z.string(), z.object({ empty: z.boolean(), folded: z.boolean() }));
+type AutoFolds = z.infer<typeof autoFoldSchema>;
+const autoFoldKey = (boardId: string) => `throw-board-auto-fold:${boardId}`;
+const storedAutoFolds = (boardId: string): AutoFolds =>
+  readPreference(autoFoldKey(boardId), autoFoldSchema, {});
+
+/**
  * Which columns of the board shown are folded. A column is an active status's id on a project
  * board, or a lane (`lane:active:review`) on the workspace board.
  */
@@ -150,15 +164,36 @@ export function useCollapsedColumns(project: Project) {
   const [ids] = usePersistentState(collapsedKey(project.id), collapsedSchema, []);
   const [folded] = usePersistentState(FOLDED_KEY, foldedSchema, foldedSchema.parse({}));
   const [lanes] = usePersistentState(LANES_FOLDED_KEY, lanesFoldedSchema, {});
+  const [auto] = usePersistentState(autoFoldKey(project.id), autoFoldSchema, {});
   const workspace = project.members !== undefined;
   return {
     isCollapsed: (columnId: string) =>
-      workspace ? laneFolded(columnId, lanes, folded) : ids.includes(columnId),
+      auto[columnId]?.folded ??
+      (workspace ? laneFolded(columnId, lanes, folded) : ids.includes(columnId)),
     setCollapsed: (columnId: string, value: boolean) => setCollapsed(project, columnId, value),
+    /** Whether the column folds itself while empty. */
+    foldsWhenEmpty: (columnId: string) => auto[columnId] !== undefined,
+    setFoldsWhenEmpty: (columnId: string, value: boolean) =>
+      setFoldsWhenEmpty(project, columnId, value),
   };
 }
 
 function setCollapsed(project: Project, columnId: string, value: boolean) {
+  const auto = storedAutoFolds(project.id);
+  const entry = auto[columnId];
+  if (entry) {
+    if (entry.folded !== value)
+      writePreference(autoFoldKey(project.id), {
+        ...auto,
+        [columnId]: { ...entry, folded: value },
+      });
+    return;
+  }
+  setFolded(project, columnId, value);
+}
+
+/** The fold a column keeps while it does not fold itself. */
+function setFolded(project: Project, columnId: string, value: boolean) {
   if (project.members !== undefined) {
     const lanes = storedLanesFolded();
     if (laneFolded(columnId, lanes, storedFolded()) !== value)
@@ -171,6 +206,138 @@ function setCollapsed(project: Project, columnId: string, value: boolean) {
     collapsedKey(project.id),
     value ? [...ids, columnId] : ids.filter((id) => id !== columnId),
   );
+}
+
+function storedCollapsed(project: Project, columnId: string) {
+  return project.members !== undefined
+    ? laneFolded(columnId, storedLanesFolded(), storedFolded())
+    : readPreference(collapsedKey(project.id), collapsedSchema, []).includes(columnId);
+}
+
+/**
+ * Turns a column's auto fold on, folding it at once if it is empty, or off, leaving it as it
+ * is shown: turning the setting off never moves the board.
+ */
+export function setFoldsWhenEmpty(project: Project, columnId: string, value: boolean) {
+  const auto = storedAutoFolds(project.id);
+  const entry = auto[columnId];
+  if (value === (entry !== undefined)) return;
+  if (entry) {
+    writePreference(
+      autoFoldKey(project.id),
+      Object.fromEntries(Object.entries(auto).filter(([id]) => id !== columnId)),
+    );
+    setFolded(project, columnId, entry.folded);
+    return;
+  }
+  const state = board.get();
+  const empty =
+    state.boards.length > 0 && shown(state).project.id === project.id
+      ? columnEmpty(state, columnId)
+      : null;
+  const folded = empty ?? storedCollapsed(project, columnId);
+  writePreference(autoFoldKey(project.id), {
+    ...auto,
+    [columnId]: { empty: empty ?? folded, folded },
+  });
+}
+
+/** Whether a column of the board shown holds no cards at all, whatever search and filters leave. */
+export function isColumnEmpty(columnId: string) {
+  const state = board.get();
+  return state.boards.length > 0 && columnEmpty(state, columnId) === true;
+}
+
+/**
+ * Whether a column of the board shown holds no cards, as synced: a card carried from the
+ * keyboard counts where it was picked up, and search and filters are left out. Null when the
+ * board has no such column.
+ */
+function columnEmpty(state: BoardState, columnId: string): boolean | null {
+  const data = shown(state);
+  const { project } = data;
+  const statusIds = project.statuses.some((status) => status.id === columnId)
+    ? [columnId]
+    : project.members !== undefined
+      ? workspaceLanes(project, state.filter.projectIds).find((lane) => lane.id === columnId)
+          ?.statusIds
+      : undefined;
+  if (!statusIds) return null;
+  return !data.tasks.some(
+    (task) => statusIds.includes(task.statusId) && isCard(data, task, state.subtasksAsCards),
+  );
+}
+
+/**
+ * The columns that fold themselves follow the board's cards: one that emptied or filled since
+ * it was last seen folds or opens to match, which also ends a fold made by hand. It reads what
+ * the board holds, so it waits while tasks are still loading, and a held card's sync waits in
+ * `receiveBoard` (a column never folds out from under a drag). Rows arrive, the preference
+ * changes and the columns spring as a manual fold does, in one render.
+ */
+let autoFoldsSeen: { data: BoardData; cards: boolean; scope: readonly string[] } | null = null;
+function settleAutoFolds() {
+  const state = board.get();
+  if (carryOpened && !state.carrying) leaveCarryOpened(null);
+  if (state.boards.length === 0 || state.awaitingTasks) return;
+  const data = shown(state);
+  const seen = autoFoldsSeen;
+  if (
+    seen?.data === data &&
+    seen.cards === state.subtasksAsCards &&
+    seen.scope === state.filter.projectIds
+  )
+    return;
+  autoFoldsSeen = { data, cards: state.subtasksAsCards, scope: state.filter.projectIds };
+  const auto = storedAutoFolds(data.project.id);
+  let next: AutoFolds | null = null;
+  for (const [columnId, entry] of Object.entries(auto)) {
+    const empty = columnEmpty(state, columnId);
+    if (empty === null || empty === entry.empty) continue;
+    next = { ...(next ?? auto), [columnId]: { empty, folded: empty } };
+  }
+  if (next) writePreference(autoFoldKey(data.project.id), next);
+}
+
+/**
+ * An auto-collapsed column a card carried from the keyboard opened, as it opens any folded
+ * column, so the card it focuses stays on screen: carried on or put back, the column folds
+ * again while it is still empty; set down in it, it fills and stays open.
+ */
+let carryOpened: { boardId: string; columnId: string } | null = null;
+
+/** Whether a column folds itself and is folded now because it is empty. */
+function foldedWhileEmpty(state: BoardState, columnId: string) {
+  const entry = storedAutoFolds(shown(state).project.id)[columnId];
+  return entry?.folded === true && columnEmpty(state, columnId) === true;
+}
+
+/** Folds the column a carry opened again, unless the card is still in it (`column`). */
+function leaveCarryOpened(column: string | null) {
+  const opened = carryOpened;
+  if (!opened || opened.columnId === column) return;
+  carryOpened = null;
+  const state = board.get();
+  const auto = storedAutoFolds(opened.boardId);
+  const entry = auto[opened.columnId];
+  if (
+    !entry ||
+    entry.folded ||
+    shown(state).project.id !== opened.boardId ||
+    columnEmpty(state, opened.columnId) !== true
+  )
+    return;
+  writePreference(autoFoldKey(opened.boardId), {
+    ...auto,
+    [opened.columnId]: { ...entry, folded: true },
+  });
+}
+
+/** The column the carried card is shown in now, when it is one that folds. */
+function carriedColumn(state: BoardState) {
+  const carrying = state.carrying;
+  if (!carrying) return null;
+  return foldingColumnOf(current(state).project, carrying.preview, state.filter.projectIds);
 }
 
 /**
@@ -611,6 +778,8 @@ function shown(state: BoardState): BoardData {
 }
 
 const presented = new WeakMap<BoardState, BoardData>();
+
+board.subscribe(settleAutoFolds);
 
 /** The board as shown: a card carried from the keyboard appears where it is being carried. */
 export function current(state: BoardState = board.get()): BoardData {
@@ -1127,6 +1296,8 @@ export function finishCarrying(): 'moved' | 'unchanged' | 'refused' | null {
     update({ carrying: null });
     return 'refused';
   }
+  // Set down in a column its carry opened, the card fills it: it stays open.
+  if (!unchanged && carryOpened?.columnId === carriedColumn(board.get())) carryOpened = null;
   if (!unchanged) moveToPlace(carrying.taskId, place);
   update({ carrying: null });
   return unchanged ? 'unchanged' : 'moved';
@@ -1199,7 +1370,13 @@ export function revealStatus(statusId: string) {
   const status = current().project.statuses.find((item) => item.id === statusId);
   if (!status) return;
   const carried = board.get().carrying?.taskId;
-  if (carried) expandColumnOf(board.get(), carried);
+  if (carried) {
+    const column = carriedColumn(board.get());
+    leaveCarryOpened(column);
+    const opening = column !== null && isDesktop() && foldedWhileEmpty(board.get(), column);
+    expandColumnOf(board.get(), carried);
+    if (opening) carryOpened = { boardId: current().project.id, columnId: column };
+  }
   if (status.category === 'backlog') {
     update((state) => ({
       backlog: state.backlog === 'strip' ? 'panel' : state.backlog,
