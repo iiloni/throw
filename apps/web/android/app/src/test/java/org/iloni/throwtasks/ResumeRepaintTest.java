@@ -3,44 +3,42 @@ package org.iloni.throwtasks;
 import static org.junit.Assert.*;
 import static org.robolectric.Shadows.shadowOf;
 
+import android.app.Activity;
 import android.content.Context;
 import android.os.Looper;
+import android.view.View;
+import android.view.ViewGroup;
 import android.webkit.WebView;
-import java.util.ArrayList;
-import java.util.List;
+import java.time.Duration;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
-import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = {24, 36})
 public class ResumeRepaintTest {
-    /** Records what the helper asks of the WebView; Robolectric's WebView draws nothing. */
+    private static final int FRAME_MS = 16;
+
+    /** Records what the page is told; Robolectric's WebView draws nothing. */
     private static final class RecordingWebView extends WebView {
-        int invalidations;
-        final List<VisualStateCallback> frames = new ArrayList<>();
+        int pauses;
+        int resumes;
 
         RecordingWebView(Context context) {
             super(context);
         }
 
         @Override
-        public void postInvalidateOnAnimation() {
-            invalidations++;
+        public void onPause() {
+            pauses++;
         }
 
         @Override
-        public void postVisualStateCallback(long requestId, VisualStateCallback callback) {
-            frames.add(callback);
-        }
-
-        void presentFrames() {
-            List<VisualStateCallback> ready = new ArrayList<>(frames);
-            frames.clear();
-            for (VisualStateCallback callback : ready) callback.onComplete(0);
+        public void onResume() {
+            resumes++;
         }
     }
 
@@ -49,97 +47,129 @@ public class ResumeRepaintTest {
 
     @Before
     public void setup() {
-        webView = new RecordingWebView(RuntimeEnvironment.getApplication());
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+        webView = new RecordingWebView(activity);
         repaint = new ResumeRepaint(webView);
+        activity.setContentView(webView);
+        activity.addContentView(repaint, new ViewGroup.LayoutParams(0, 0));
+        idle(1000);
     }
 
-    private static void idle() {
-        shadowOf(Looper.getMainLooper()).idle();
+    private static void idle(long ms) {
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms));
     }
 
-    @Test
-    public void aColdStartLeavesTheLaunchScreenToDrawTheFirstFrame() {
-        repaint.resumed();
-        repaint.focused();
-        idle();
-        assertEquals(0, webView.invalidations);
-        assertTrue(webView.frames.isEmpty());
+    /** As ViewRootImpl does: every view in the window hears of it. */
+    private void window(int visibility) {
+        webView.getRootView().dispatchWindowVisibilityChanged(visibility);
     }
 
-    @Test
-    public void aWarmResumeAsksForAFrameOnceTheWindowIsShownAndDrawsIt() {
-        repaint.resumed();
-        repaint.stopped();
-        repaint.resumed();
-        // The window becomes visible after onResume returns.
-        assertEquals(0, webView.invalidations);
-        assertTrue(webView.frames.isEmpty());
+    private void draw() {
+        webView.getViewTreeObserver().dispatchOnPreDraw();
+    }
 
-        idle();
-        assertEquals(1, webView.invalidations);
-        assertEquals(1, webView.frames.size());
-
-        webView.presentFrames();
-        assertEquals(2, webView.invalidations);
+    private void assertPage(int pauses, int resumes) {
+        assertEquals("pauses", pauses, webView.pauses);
+        assertEquals("resumes", resumes, webView.resumes);
     }
 
     @Test
-    public void focusAfterAWarmResumeAsksOnceMore() {
-        repaint.stopped();
-        repaint.resumed();
-        idle();
-        repaint.focused();
-        assertEquals(2, webView.frames.size());
-
-        // Later focus changes, such as closing the notification shade, leave the page alone.
-        repaint.focused();
-        repaint.resumed();
-        idle();
-        assertEquals(2, webView.frames.size());
+    public void aColdStartLeavesThePageAlone() {
+        window(View.VISIBLE);
+        draw();
+        idle(1000);
+        assertPage(0, 0);
     }
 
     @Test
-    public void eachWarmResumeRepaints() {
+    public void theViewHearsTheWindowWithoutTakingPartInItsLayout() {
+        assertEquals(View.GONE, repaint.getVisibility());
+        window(View.GONE);
+        assertPage(1, 0);
+    }
+
+    @Test
+    public void aHiddenPageResumesOnlyOnceItsWindowHasDrawnAndSettled() {
+        window(View.GONE);
+        assertPage(1, 0);
+
+        window(View.VISIBLE);
+        idle(5 * FRAME_MS);
+        assertPage(1, 0);
+
+        draw();
+        assertPage(1, 0);
+        idle(5 * FRAME_MS);
+        assertPage(1, 1);
+    }
+
+    @Test
+    public void laterDrawsAndTheTimeoutDoNotResumeItAgain() {
+        window(View.GONE);
+        window(View.VISIBLE);
+        draw();
+        idle(5 * FRAME_MS);
+        draw();
+        idle(2000);
+        window(View.VISIBLE);
+        draw();
+        idle(2000);
+        assertPage(1, 1);
+    }
+
+    @Test
+    public void aWindowThatDoesNotDrawStillGetsItsPageBack() {
+        window(View.GONE);
+        window(View.VISIBLE);
+        idle(499);
+        assertPage(1, 0);
+        idle(1);
+        assertPage(1, 1);
+    }
+
+    @Test
+    public void hidingAgainBeforeThePageResumesKeepsItPaused() {
+        window(View.GONE);
+        window(View.VISIBLE);
+        window(View.INVISIBLE);
+        draw();
+        idle(2000);
+        assertPage(1, 0);
+
+        window(View.VISIBLE);
+        draw();
+        window(View.GONE);
+        idle(2000);
+        assertPage(1, 0);
+
+        window(View.VISIBLE);
+        draw();
+        idle(5 * FRAME_MS);
+        assertPage(1, 1);
+    }
+
+    @Test
+    public void everyReturnResumesThePageOnce() {
         for (int round = 1; round <= 3; round++) {
-            repaint.stopped();
-            repaint.resumed();
-            idle();
-            repaint.focused();
-            assertEquals(2 * round, webView.frames.size());
+            window(View.GONE);
+            window(View.VISIBLE);
+            draw();
+            idle(1000);
+            assertPage(round, round);
         }
     }
 
     @Test
-    public void aResumeWithoutAStopDoesNotRepaint() {
-        // Pausing alone (a permission dialog, split-screen focus) keeps the window shown.
-        repaint.stopped();
-        repaint.resumed();
-        idle();
-        repaint.focused();
-        webView.frames.clear();
-        repaint.resumed();
-        repaint.focused();
-        idle();
-        assertTrue(webView.frames.isEmpty());
-    }
-
-    @Test
     public void nothingRunsAfterTheActivityIsDestroyed() {
-        repaint.stopped();
-        repaint.resumed();
+        window(View.GONE);
+        window(View.VISIBLE);
         repaint.destroyed();
-        idle();
-        assertEquals(0, webView.invalidations);
-        assertTrue(webView.frames.isEmpty());
-
-        repaint = new ResumeRepaint(webView);
-        repaint.stopped();
-        repaint.resumed();
-        idle();
-        repaint.destroyed();
-        webView.presentFrames();
-        repaint.focused();
-        assertEquals(1, webView.invalidations);
-        assertTrue(webView.frames.isEmpty());
+        draw();
+        idle(2000);
+        window(View.GONE);
+        window(View.VISIBLE);
+        draw();
+        idle(2000);
+        assertPage(1, 0);
     }
 }
