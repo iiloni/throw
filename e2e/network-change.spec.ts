@@ -6,13 +6,16 @@ test.beforeEach(({ browserName }) => {
 });
 
 // Playwright cannot abort with NetworkChanged. Drop the real request, check the
-// Chromium error, and substitute only its reported reason for the fixture.
+// Chromium error, and substitute only its reported reason for the fixture. Other
+// failures, such as an aborted navigation, reach the fixture as they are.
 function simulateNetworkChange(page: Page, path: string) {
   const failures: string[] = [];
   page.prependListener('requestfailed', (request) => {
     if (new URL(request.url()).pathname !== path) return;
-    failures.push(request.failure()!.errorText);
-    request.failure = () => ({ errorText: 'net::ERR_NETWORK_CHANGED' });
+    const { errorText } = request.failure()!;
+    failures.push(errorText);
+    if (errorText === 'net::ERR_INTERNET_DISCONNECTED')
+      request.failure = () => ({ errorText: 'net::ERR_NETWORK_CHANGED' });
   });
   return failures;
 }
@@ -94,4 +97,81 @@ test('a full load started by the app recovers a dropped document', async ({ page
   await page.getByRole('link', { name: 'Next' }).click();
   await expect(page.locator('body')).toHaveText('Recovered');
   expect(failures).toEqual(['net::ERR_INTERNET_DISCONNECTED']);
+});
+
+// The fixture restarts this load itself, outside any test call: its errors must never
+// reach the test, which only waits for the page.
+test('an aborted recovery reload is retried rather than failing the test', async ({ page }) => {
+  const failures = simulateNetworkChange(page, '/next');
+  let loads = 0;
+  await page.route('**/start', (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<a href="/next">Next</a>' }),
+  );
+  await page.route('**/next', (route) => {
+    if (++loads === 1) return route.abort('internetdisconnected');
+    if (loads === 2) return route.abort('aborted');
+    return route.fulfill({ contentType: 'text/html', body: 'Recovered' });
+  });
+  await page.goto('/start');
+  await page.getByRole('link', { name: 'Next' }).click();
+  await expect(page.locator('body')).toHaveText('Recovered');
+  expect(failures).toEqual(['net::ERR_INTERNET_DISCONNECTED', 'net::ERR_ABORTED']);
+});
+
+test('a goto the test starts takes over from a recovery under way', async ({ page }) => {
+  const failures = simulateNetworkChange(page, '/next');
+  const moduleFailures = simulateNetworkChange(page, '/other.js');
+  let nextLoads = 0;
+  let otherLoads = 0;
+  let recovering!: () => void;
+  const recoveryStarted = new Promise<void>((resolve) => {
+    recovering = resolve;
+  });
+  await page.route('**/start', (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<a href="/next">Next</a>' }),
+  );
+  // Hold the recovery's reload until the test's own goto replaces it.
+  await page.route('**/next', (route) => {
+    if (++nextLoads === 1) return route.abort('internetdisconnected');
+    recovering();
+  });
+  await page.route('**/other', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<div id="root"></div><script type="module" src="/other.js"></script>',
+    }),
+  );
+  // The test's load must still see its own dropped module once the recovery is gone.
+  await page.route('**/other.js', (route) =>
+    ++otherLoads === 1
+      ? route.abort('internetdisconnected')
+      : route.fulfill({
+          contentType: 'text/javascript',
+          body: 'document.querySelector("#root").textContent = "Recovered";',
+        }),
+  );
+  await page.goto('/start');
+  await page.getByRole('link', { name: 'Next' }).click();
+  await recoveryStarted;
+  await page.goto('/other');
+  await expect(page.locator('#root')).toHaveText('Recovered');
+  expect(otherLoads).toBe(2);
+  expect(nextLoads).toBe(2);
+  expect(failures[0]).toBe('net::ERR_INTERNET_DISCONNECTED');
+  expect(moduleFailures).toEqual(['net::ERR_INTERNET_DISCONNECTED']);
+});
+
+test("a test's own load still fails when every attempt is dropped", async ({ page }) => {
+  const failures = simulateNetworkChange(page, '/always.js');
+  await page.route('**/always', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<div id="root"></div><script type="module" src="/always.js"></script>',
+    }),
+  );
+  await page.route('**/always.js', (route) => route.abort('internetdisconnected'));
+  await expect(page.goto('/always')).rejects.toThrow(
+    'App load dropped three times by net::ERR_NETWORK_CHANGED',
+  );
+  expect(failures).toHaveLength(3);
 });
