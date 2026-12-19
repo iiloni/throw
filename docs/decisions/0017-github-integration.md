@@ -4,8 +4,9 @@ Status: accepted (2026-11-26) for the connection and inbound webhooks (THR-122),
 (THR-123), their cards in the app (THR-124), status rules (THR-125), release bindings
 (THR-126) and the history backfill (THR-167); amended (2026-12-09) for workspace connections
 shared by projects (THR-233) and their settings, link picker and release names in the app
-(THR-234), and amended (2026-12-18) for pull request snapshots on manual attachment
-(THR-298).
+(THR-234), amended (2026-12-18) for pull request snapshots on manual attachment
+(THR-298), and amended (2026-12-19) for finding pull requests and issues in the link picker
+and issue snapshots (THR-175).
 
 ## Context
 
@@ -25,6 +26,7 @@ repository so tasks can show and follow that work. It is built in parts:
 | THR-233 | Connections that belong to the workspace, one per repository, which any number of its projects follow; status rules that belong to the project. |
 | THR-234 | The workspace's GitHub settings, a project's several repositories in its settings, and linking and release names across them. |
 | THR-298 | A snapshot of a manually attached pull request, even without a webhook or a key on GitHub. |
+| THR-175 | Recent and searched pull requests and issues in the link picker, read from GitHub with the token, and issue snapshots on attachment. |
 
 Throw is self-hosted, often on a home server behind a tunnel, so the integration must work
 without a public GitHub App registered for each server.
@@ -191,8 +193,10 @@ removal of the link being refreshed requires a retry.
 
 Throw uses the same title, state, branch, head and merge information as the history import.
 The newest GitHub update known in the project wins, with stored data winning ties. Reviews
-and checks come from existing signals, with checks matched to the head. An issue, a missing
-or unreadable token or an unsuccessful lookup keeps the old behavior. An existing link
+and checks come from existing signals, with checks matched to the head. An issue (THR-175) is
+read the same way from `…/issues/{number}`, which needs the token's optional Issues: Read; an
+answer that is a pull request, or a refusal, is no snapshot. A missing or unreadable token or
+an unsuccessful lookup keeps the old behavior. An existing link
 stays as it is. A new one takes the project's known details, then any supplied title and
 state, defaulting to `owner/repo#number` and open.
 
@@ -201,6 +205,35 @@ outbound notification once. A newer snapshot refreshes the same row quietly. It 
 status rules, scans for task keys, fetches other items or edits GitHub. No background job
 refreshes it. The same public fields work on protocol 1, and older servers still accept the
 same input with the earlier fallback behavior.
+
+### Finding pull requests and issues (THR-175)
+
+Throw stores only linked items, so the link picker asks GitHub for the rest: `GET
+/api/integrations/github/projects/:projectId/items` (`github/items.ts`), for a member of the
+project's workspace (404 otherwise), over the repositories the project follows whose
+connection is on. With no query it lists each repository's most recently updated items
+(`…/issues?state=all&sort=updated`, 30 a repository); `q` searches with GitHub's
+`/search/issues`, `repo:` added by Throw after removing any `repo:`, `org:`, `user:` or
+`owner:` qualifier from the text, and every result outside the repository dropped; `number`
+reads `…/issues/{number}`, then `…/pulls/{number}`, optionally in one `repo`. Answers carry
+each item's repository, kind, number, address, title, state (draft and merged told apart) and
+last update, open ones first, and are never stored.
+
+A repository GitHub does not fully answer for is a gap, never an error, so pasting keeps
+working: `token` (webhook mode or no readable token), `limited` (its rate limit), `unavailable`
+(refused, unreachable or unreadable) or `issues`. Listing and reading issues need the token's
+Issues: Read, which the guidance makes optional: without it (403 or 404), recent items fall
+back to `…/pulls?state=all&sort=updated` and say `issues`, a number tries pull requests only,
+and search, which needs no permission but finds only what the token can read, says `issues`
+once the token has been found unable to. A client reads a reason a later server adds as
+`unavailable`.
+
+Search allows a token about thirty requests a minute, so the server keeps each answer a
+minute per connection, token and question (sharing one request among callers in flight), and
+after a rate limit asks nothing with that token's search or core API until GitHub's
+`Retry-After`, or a minute, has passed. Each request reads GitHub with the same limits,
+deadlines and refusals as the history import (`GithubApi`) and never follows a redirect. The
+route is additive on protocol 1: an older server answers 404, and the app goes on as before.
 
 ### In the app (THR-124)
 
@@ -214,7 +247,15 @@ update in place as deliveries sync. Removing one hides it at once on every surfa
 it back if the server refuses; adding cannot be optimistic, since the server builds the row.
 
 Linking by hand has its own picker, Link to GitHub, apart from the relation picker, which
-links tasks only. It opens beside Link a task (in the Links tab, the side column and the dock's
+links tasks only. Since THR-175 it opens on the followed repositories' recently updated pull
+requests and issues, open ones first and at most twelve, above the releases, each with its
+state icon, title, kind and number (and repository when there are several), one already linked
+to the task marked Linked and not offered. Typing filters those at once and then adds GitHub's
+search results, asked once typing pauses and kept a minute on the device. A number or address
+names one item, which shows as GitHub has it (while asking, the picker says so; an address is
+offered at once and filled in); where GitHub could not say (no token, the issues permission,
+its rate limit, an older server) the picker offers it as typed, as below, and where GitHub says
+there is none, says so. A note says when GitHub is not answering searches. It opens beside Link a task (in the Links tab, the side column and the dock's
 More panel) while the project follows a repository that is on (asked of `GET
 …/projects/:projectId` once a minute per project while a picker or pane is open) or has any
 recorded release. Its one field takes a pull request's or issue's address (any of its pages)

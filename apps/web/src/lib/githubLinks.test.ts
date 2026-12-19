@@ -6,11 +6,17 @@ const fake = vi.hoisted(() => ({
   link: vi.fn(),
   unlink: vi.fn(),
   connection: vi.fn(),
+  items: vi.fn(),
   awaited: [] as number[],
 }));
 vi.mock('./api', async (original) => ({
   ...(await original<typeof import('./api')>()),
-  api: { linkGithub: fake.link, unlinkGithub: fake.unlink, githubConnection: fake.connection },
+  api: {
+    linkGithub: fake.link,
+    unlinkGithub: fake.unlink,
+    githubConnection: fake.connection,
+    githubItems: fake.items,
+  },
 }));
 vi.mock('./collections', () => ({
   awaitGithubLinksTxid: async (txid: number) => {
@@ -25,6 +31,8 @@ const {
   compareGithubLinks,
   GithubLinkError,
   githubChecksText,
+  githubItemMatches,
+  githubItemQuestion,
   githubLinkLabel,
   githubTone,
   linkGithub,
@@ -32,10 +40,12 @@ const {
   pullRequestsByTask,
   sortGithubLinks,
   unlinkGithub,
+  useGithubItems,
   useGithubRepositories,
   useShownGithubLinks,
   resetGithubRepositories,
 } = await import('./githubLinks');
+const { CompatibilityError } = await import('./compatibility');
 
 let next = 0;
 function link(extra: Partial<TaskGithubLink> = {}): TaskGithubLink {
@@ -377,5 +387,111 @@ describe('the repositories followed', () => {
     fake.connection.mockResolvedValueOnce({ connection: null });
     act(() => updateSyncStatus({ offline: false }));
     await waitFor(() => expect(hook.result.current).toEqual([]));
+  });
+});
+
+describe('finding pull requests and issues', () => {
+  const answer = {
+    items: [
+      {
+        repo: 'org/repo',
+        kind: 'pr' as const,
+        number: 4,
+        url: 'https://github.com/org/repo/pull/4',
+        title: 'Fix the crash',
+        state: 'open' as const,
+        updatedAt: '2026-12-01T00:00:00.000Z',
+      },
+    ],
+    gaps: [],
+  };
+
+  it('asks for a number, an address’s number in its repository, or a search', () => {
+    expect(githubItemQuestion('')).toBeNull();
+    expect(githubItemQuestion(' #12 ')).toEqual({ mode: 'number', number: 12 });
+    expect(githubItemQuestion('app#12')).toEqual({ mode: 'number', number: 12 });
+    expect(githubItemQuestion('team/app#12')).toEqual({
+      mode: 'number',
+      number: 12,
+      repo: 'team/app',
+    });
+    expect(githubItemQuestion('https://github.com/Team/App/issues/3#issuecomment-1')).toEqual({
+      mode: 'number',
+      number: 3,
+      repo: 'team/app',
+    });
+    expect(githubItemQuestion('https://github.com/team/app/commit/abc')).toBeNull();
+    expect(githubItemQuestion('crash on start')).toEqual({
+      mode: 'search',
+      text: 'crash on start',
+    });
+    expect(githubItemQuestion('x'.repeat(300))).toEqual({ mode: 'search', text: 'x'.repeat(200) });
+  });
+
+  it('filters by every word of the title, or the number', () => {
+    const item = { title: 'Fix the crash on start', number: 123 };
+    expect(githubItemMatches(item, 'crash fix')).toBe(true);
+    expect(githubItemMatches(item, 'crash stop')).toBe(false);
+    expect(githubItemMatches(item, '#12')).toBe(true);
+    expect(githubItemMatches(item, ' ')).toBe(false);
+  });
+
+  it('asks once, keeps the answer and waits for typing to pause before searching', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      fake.items.mockResolvedValue(answer);
+      const recent = renderHook(() => useGithubItems('p1', { mode: 'recent' }));
+      const again = renderHook(() => useGithubItems('p1', { mode: 'recent' }));
+      expect(recent.result.current.status).toBe('loading');
+      await waitFor(() => expect(recent.result.current).toMatchObject({ status: 'ready' }));
+      expect(again.result.current.items).toEqual(answer.items);
+      expect(fake.items).toHaveBeenCalledTimes(1);
+      expect(fake.items).toHaveBeenCalledWith('p1', {}, expect.any(AbortSignal));
+
+      const search = renderHook(({ text }) => useGithubItems('p1', { mode: 'search', text }), {
+        initialProps: { text: 'cr' },
+      });
+      search.rerender({ text: 'crash' });
+      await act(async () => vi.advanceTimersByTime(299));
+      expect(fake.items).toHaveBeenCalledTimes(1);
+      await act(async () => vi.advanceTimersByTime(1));
+      expect(fake.items).toHaveBeenLastCalledWith('p1', { q: 'crash' }, expect.any(AbortSignal));
+      expect(fake.items).toHaveBeenCalledTimes(2);
+      await waitFor(() => expect(search.result.current.status).toBe('ready'));
+      renderHook(() => useGithubItems('p1', { mode: 'number', number: 4, repo: 'org/repo' }));
+      await waitFor(() =>
+        expect(fake.items).toHaveBeenLastCalledWith(
+          'p1',
+          { number: 4, repo: 'org/repo' },
+          expect.any(AbortSignal),
+        ),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('leaves an older server alone, says when GitHub could not be reached and asks nothing offline', async () => {
+    fake.items.mockRejectedValueOnce(new ApiError(404, 'Not Found'));
+    const older = renderHook(() => useGithubItems('p2', { mode: 'recent' }));
+    await waitFor(() => expect(older.result.current.status).toBe('unsupported'));
+    renderHook(() => useGithubItems('p2', { mode: 'number', number: 1 }));
+    fake.items.mockRejectedValueOnce(new CompatibilityError('server-too-old'));
+    const incompatible = renderHook(() => useGithubItems('p3', { mode: 'recent' }));
+    await waitFor(() => expect(incompatible.result.current.status).toBe('unsupported'));
+    expect(fake.items).toHaveBeenCalledTimes(2);
+
+    fake.items.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    const failing = renderHook(() => useGithubItems('p4', { mode: 'recent' }));
+    await waitFor(() => expect(failing.result.current.status).toBe('failed'));
+
+    updateSyncStatus({ offline: true });
+    try {
+      const offline = renderHook(() => useGithubItems('p5', { mode: 'recent' }));
+      expect(offline.result.current.status).toBe('idle');
+      expect(fake.items).toHaveBeenCalledTimes(3);
+    } finally {
+      updateSyncStatus({ offline: false });
+    }
   });
 });

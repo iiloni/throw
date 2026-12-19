@@ -1,4 +1,9 @@
 import {
+  GITHUB_ITEM_QUERY_MAX,
+  type GithubItem,
+  type GithubItemsGap,
+  type GithubItemsQuery,
+  type GithubItemsResponse,
   githubItemUrl,
   parseGithubLink,
   sameGithubRepository,
@@ -146,6 +151,9 @@ export function listRepositories(repositories: readonly string[], word: 'and' | 
 /** Why an item of another repository cannot be linked to the project's tasks. */
 export const followedRepositoriesText = (repositories: readonly string[]) =>
   `This project follows ${listRepositories(repositories, 'and')}.`;
+
+/** Whether the text is `#12`, `repo#12` or `owner/repo#12`. */
+export const githubShorthand = (text: string) => shorthand.test(text.trim());
 
 /** Whether the text is `repo#12` or `owner/repo#12`, naming a repository. */
 export const namesGithubRepository = (text: string) => !!shorthand.exec(text.trim())?.[2];
@@ -346,8 +354,138 @@ export async function unlinkGithub(taskId: string, linkId: string) {
   }
 }
 
+/**
+ * What the Link to GitHub picker asks the server for (THR-175): a project's recently updated
+ * pull requests and issues, a search, or one number.
+ */
+export type GithubItemsQuestion =
+  | { mode: 'recent' }
+  | { mode: 'search'; text: string }
+  | { mode: 'number'; number: number; repo?: string };
+
+/** Any GitHub address or `…#12`, which names an item rather than searching for one. */
+const githubText = /^(?:(?:https?:\/\/)?(?:www\.)?github\.com\/|(?:[\w.-]+(?:\/[\w.-]+)?)?#\d+$)/i;
+
+/**
+ * The question typed text asks: the number it names (in the repository an address or
+ * `owner/repo#12` names), a search for other text, or null for none, such as another GitHub
+ * page or empty text.
+ */
+export function githubItemQuestion(text: string): GithubItemsQuestion | null {
+  const value = text.trim();
+  if (!value) return null;
+  const short = shorthand.exec(value);
+  if (short) {
+    const [, owner, name, number] = short;
+    return {
+      mode: 'number',
+      number: Number(number),
+      ...(owner ? { repo: `${owner}/${name}` } : {}),
+    };
+  }
+  const address = itemAddress.exec(value)?.[1];
+  const item = address ? parseGithubLink(address) : null;
+  if (item) return { mode: 'number', number: item.number, repo: item.repo };
+  if (githubText.test(value)) return null;
+  return { mode: 'search', text: value.slice(0, GITHUB_ITEM_QUERY_MAX) };
+}
+
+/** Whether an item's title or number matches every word of a search, as the picker filters. */
+export function githubItemMatches(item: Pick<GithubItem, 'title' | 'number'>, text: string) {
+  const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+  const title = item.title.toLowerCase();
+  return (
+    words.length > 0 &&
+    words.every((word) => title.includes(word) || `#${item.number}`.startsWith(word))
+  );
+}
+
+export type GithubItemsState = {
+  /**
+   * `idle` asks nothing (no question, or offline); `unsupported` is a server older than search
+   * or a project it will not search; `failed` could not reach it.
+   */
+  status: 'idle' | 'loading' | 'ready' | 'unsupported' | 'failed';
+  items: readonly GithubItem[];
+  gaps: readonly GithubItemsGap[];
+};
+
+const ITEMS_FRESH_MS = 60_000;
+const FAILED_MS = 15_000;
+const UNSUPPORTED_MS = 10 * 60_000;
+const SEARCH_DELAY_MS = 300;
+const NONE: readonly never[] = [];
+
+type KnownItems = { at: number; answer: GithubItemsResponse | 'failed' };
+const itemAnswers = createStore<ReadonlyMap<string, KnownItems>>(new Map());
+const unsupportedAt = createStore<ReadonlyMap<string, number>>(new Map());
+const fetchingItems = new Set<string>();
+
+function askItems(projectId: string, question: GithubItemsQuestion, key: string) {
+  if (fetchingItems.has(key)) return;
+  fetchingItems.add(key);
+  const query: GithubItemsQuery =
+    question.mode === 'number'
+      ? { number: question.number, repo: question.repo }
+      : question.mode === 'search'
+        ? { q: question.text }
+        : {};
+  const settle = (answer: KnownItems['answer']) =>
+    itemAnswers.set(new Map(itemAnswers.get()).set(key, { at: Date.now(), answer }));
+  void api
+    .githubItems(projectId, query, AbortSignal.timeout(20_000))
+    .then(settle, (error: unknown) => {
+      if (
+        (error instanceof ApiError && error.status === 404) ||
+        error instanceof CompatibilityError
+      )
+        unsupportedAt.set(new Map(unsupportedAt.get()).set(projectId, Date.now()));
+      else settle('failed');
+    })
+    .finally(() => fetchingItems.delete(key));
+}
+
+/**
+ * GitHub's answer to a question about a project's items, kept a minute and shown while it is
+ * asked again. A search waits until typing pauses. Nothing is asked offline, and a server
+ * older than search (404) is left alone a while, so the picker falls back to pasting.
+ */
+export function useGithubItems(
+  projectId: string,
+  question: GithubItemsQuestion | null,
+): GithubItemsState {
+  const answers = itemAnswers.use();
+  const unsupported = unsupportedAt.use().get(projectId);
+  const { offline } = useSyncStatus();
+  const key = question ? JSON.stringify([projectId, question]) : null;
+  const known = key ? answers.get(key) : undefined;
+  const now = Date.now();
+  const refused = unsupported !== undefined && now - unsupported < UNSUPPORTED_MS;
+  const fresh =
+    known !== undefined &&
+    now - known.at < (known.answer === 'failed' ? FAILED_MS : ITEMS_FRESH_MS);
+  useEffect(() => {
+    if (!key || fresh || offline || refused) return;
+    const [project, asked] = JSON.parse(key) as [string, GithubItemsQuestion];
+    const timer = setTimeout(
+      () => askItems(project, asked, key),
+      asked.mode === 'search' ? SEARCH_DELAY_MS : 0,
+    );
+    return () => clearTimeout(timer);
+  }, [key, fresh, offline, refused]);
+  if (!question || offline) return { status: 'idle', items: NONE, gaps: NONE };
+  if (refused) return { status: 'unsupported', items: NONE, gaps: NONE };
+  if (known && known.answer !== 'failed')
+    return { status: 'ready', items: known.answer.items, gaps: known.answer.gaps };
+  if (known && fresh) return { status: 'failed', items: NONE, gaps: NONE };
+  return { status: 'loading', items: NONE, gaps: NONE };
+}
+
 /** For tests: forget what was learnt about projects' connections. */
 export function resetGithubRepositories() {
   repositories.set(new Map());
   removed.set(new Set());
+  itemAnswers.set(new Map());
+  unsupportedAt.set(new Map());
+  fetchingItems.clear();
 }

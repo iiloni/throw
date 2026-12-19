@@ -7,6 +7,8 @@ import {
   githubConnectionResponseSchema,
   githubConnectionSecretResponseSchema,
   githubConnectResponseSchema,
+  githubItemsQuerySchema,
+  githubItemsResponseSchema,
   githubRepositoryConnectionResponseSchema,
   githubRepositoryConnectionSecretResponseSchema,
   githubRepositoryConnectionsResponseSchema,
@@ -40,6 +42,7 @@ import {
   updateProjectRules,
   updateWorkspaceConnection,
 } from '../github/connections';
+import { findGithubItems, itemsQuestion } from '../github/items';
 import { addGithubLink, LinkError, removeGithubLink } from '../github/manualLinks';
 import { createRelease, listReleases, setReleaseBinding } from '../github/releases';
 import { isPgError, PG_UNIQUE_VIOLATION } from '../lib/pgError';
@@ -97,6 +100,29 @@ export const githubRoutes = new Hono<AppEnv>()
     async (c) => {
       const { taskId, linkId } = c.req.valid('param');
       return c.json(await removeGithubLink({ userId: c.get('user')!.id }, taskId, linkId));
+    },
+  )
+  /**
+   * Pull requests and issues to link (THR-175): recent ones, a search or one number, read from
+   * GitHub with each followed repository's token. What GitHub cannot answer is a gap, never an
+   * error, so pasting still works.
+   */
+  .get(
+    '/projects/:projectId/items',
+    projectParam,
+    zValidator('query', githubItemsQuerySchema),
+    async (c) => {
+      const query = c.req.valid('query');
+      return c.json(
+        githubItemsResponseSchema.parse(
+          await findGithubItems(
+            c.get('user')!.id,
+            c.req.valid('param').projectId,
+            itemsQuestion(query),
+            query.repo,
+          ),
+        ),
+      );
     },
   )
   .get('/projects/:projectId/releases', projectParam, async (c) =>

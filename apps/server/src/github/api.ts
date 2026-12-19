@@ -11,6 +11,8 @@ export class GithubApiError extends Error {
     readonly status: 422 | 429 | 502,
     /** Seconds until GitHub takes requests again, when it says. */
     readonly retryAfter?: number,
+    /** GitHub's own status, when it answered with one. */
+    readonly answered?: number,
   ) {
     super(message);
   }
@@ -80,11 +82,15 @@ export class GithubApi {
     return response;
   };
 
+  /** A path of the repository, or GitHub's search when it starts with `/`. */
   private async read(path: string) {
     let response: Response;
     let body: unknown;
+    const url = path.startsWith('/')
+      ? `https://api.github.com${path}`
+      : `https://api.github.com/repos/${this.repo}/${path}`;
     try {
-      response = await this.request(`https://api.github.com/repos/${this.repo}/${path}`, {
+      response = await this.request(url, {
         headers: {
           Accept: 'application/vnd.github+json',
           Authorization: `Bearer ${this.token}`,
@@ -100,18 +106,65 @@ export class GithubApi {
     }
     if (response.ok) return { body, headers: response.headers };
     if (response.status === 401)
-      throw new GithubApiError('GitHub refused the access token. Paste a new one.', 422);
+      throw new GithubApiError(
+        'GitHub refused the access token. Paste a new one.',
+        422,
+        undefined,
+        401,
+      );
     if (response.status === 403 || response.status === 404)
       throw new GithubApiError(
         'The access token cannot read this repository. It needs read access to its contents and pull requests.',
         422,
+        undefined,
+        response.status,
       );
     if (response.status >= 300 && response.status < 400)
       throw new GithubApiError(
         'The repository has moved on GitHub. Update the connection to its new name.',
         422,
       );
-    throw new GithubApiError(`GitHub answered with an error (${response.status}).`, 502);
+    throw new GithubApiError(
+      `GitHub answered with an error (${response.status}).`,
+      502,
+      undefined,
+      response.status,
+    );
+  }
+
+  /**
+   * An issue, or a pull request as the issues API tells it, by number. The token needs Issues:
+   * Read for the first. Thrown as GitHub answered.
+   */
+  async issue(number: number): Promise<unknown> {
+    return (await this.read(`issues/${number}`)).body;
+  }
+
+  /** A single pull request by number, thrown as GitHub answered. */
+  async pullRequest(number: number): Promise<unknown> {
+    return (await this.read(`pulls/${number}`)).body;
+  }
+
+  /**
+   * The repository's most recently updated issues and pull requests, on one page. The token
+   * needs Issues: Read.
+   */
+  async recentItems(count: number): Promise<unknown> {
+    return (await this.read(`issues?state=all&sort=updated&direction=desc&per_page=${count}`)).body;
+  }
+
+  /** Its most recently updated pull requests, on one page. Pull requests: Read is enough. */
+  async recentPulls(count: number): Promise<unknown> {
+    return (await this.read(`pulls?state=all&sort=updated&direction=desc&per_page=${count}`)).body;
+  }
+
+  /**
+   * GitHub's search over this repository's issues and pull requests. Search reads only what the
+   * token may, so a token without Issues: Read finds pull requests alone.
+   */
+  async search(text: string, count: number): Promise<unknown> {
+    const q = encodeURIComponent(`${text} repo:${this.repo}`);
+    return (await this.read(`/search/issues?q=${q}&per_page=${count}`)).body;
   }
 
   /** A single pull request for a manual link. Failure leaves the usual link defaults in place. */

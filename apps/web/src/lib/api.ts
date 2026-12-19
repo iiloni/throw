@@ -13,6 +13,7 @@ import type {
   CreateTaskRelation,
   CreateWebhook,
   CreateWorkspace,
+  GithubItemsQuery,
   GithubStatusRules,
   MarkCommentReads,
   MarkNotificationsRead,
@@ -52,6 +53,7 @@ import {
   githubConnectionResponseSchema,
   githubConnectionSecretResponseSchema,
   githubConnectResponseSchema,
+  githubItemsResponseSchema,
   githubReleasesResponseSchema,
   githubReleaseWriteSchema,
   githubRepositoryConnectionResponseSchema,
@@ -426,6 +428,20 @@ export const api = {
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(20_000),
     }).then(txidResponseSchema.parse),
+  /**
+   * Pull requests and issues GitHub offers to link (THR-175). A server older than it answers
+   * 404, as does a project the account cannot reach.
+   */
+  githubItems: (projectId: string, query: GithubItemsQuery, signal?: AbortSignal) => {
+    const params = new URLSearchParams();
+    for (const [name, value] of Object.entries(query))
+      if (value !== undefined) params.set(name, String(value));
+    const search = params.size ? `?${params}` : '';
+    return request<unknown>(`/integrations/github/projects/${projectId}/items${search}`, {
+      cache: 'no-store',
+      signal,
+    }).then(githubItemsResponseSchema.parse);
+  },
   unlinkGithub: (taskId: string, linkId: string) =>
     request<unknown>(`/integrations/github/tasks/${taskId}/links/${linkId}`, {
       method: 'DELETE',

@@ -6,6 +6,7 @@ import {
   API_PROTOCOL_HEADER,
   githubConnectionResponseSchema,
   githubConnectResponseSchema,
+  githubItemsResponseSchema,
   githubRepositoryConnectionSecretResponseSchema,
   githubRepositoryConnectionsResponseSchema,
   mcpTools,
@@ -15,7 +16,7 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
 import { uuidv7 } from 'uuidv7';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import type { AppType } from '../app';
 import { migrationsFolder } from '../db/migrations';
@@ -888,10 +889,6 @@ describe.skipIf(!testPostgres)('workspace GitHub connections', { timeout: 30_000
       expect((await attach(repo, stranger.token)).status).toBe(404);
       expect((await attach('acme/unfollowed')).status).toBe(409);
       await ok(await attach('acme/no-token'), 201);
-      await ok(
-        await request(path(work), 'POST', { url: `https://github.com/${repo}/issues/1` }),
-        201,
-      );
       const change = (enabled: boolean) =>
         request(`${workspaceConnections()}/${connection.id}`, 'PATCH', { enabled });
       await ok(await change(false));
@@ -901,6 +898,13 @@ describe.skipIf(!testPostgres)('workspace GitHub connections', { timeout: 30_000
       expect((await attach(repo)).status).toBe(404);
       await sql`UPDATE tasks SET deleted_at = null WHERE id = ${work}`;
       expect(github).not.toHaveBeenCalled();
+      // An issue is read too (THR-175), and keeps its defaults when GitHub cannot answer.
+      await ok(
+        await request(path(work), 'POST', { url: `https://github.com/${repo}/issues/1` }),
+        201,
+      );
+      expect(github).toHaveBeenCalledTimes(1);
+      github.mockClear();
       const wrong = pullRequest(repo, 99, 'Different PR').pull_request;
       const failures = [
         Response.redirect('https://example.org'),
@@ -1014,6 +1018,212 @@ describe.skipIf(!testPostgres)('workspace GitHub connections', { timeout: 30_000
         expect((await linking).status).toBe(409);
         expect(await linksOf(work)).toEqual([]);
       }
+    });
+  });
+
+  describe('pull requests and issues for the link picker', () => {
+    const access = { authMode: 'token', token: 'a-token-of-twenty-characters' };
+    const items = (projectId: string, query = '', token?: string) =>
+      request(`integrations/github/projects/${projectId}/items${query}`, 'GET', undefined, token);
+    const read = async (response: Response) =>
+      githubItemsResponseSchema.parse(await (await ok(response)).json());
+    const at = (minute: number) => new Date(Date.UTC(2026, 11, 1, 0, minute)).toISOString();
+    function issue(repo: string, number: number, title: string, extra: object = {}) {
+      return {
+        number,
+        title,
+        state: 'open',
+        updated_at: at(number),
+        repository_url: `https://api.github.com/repos/${repo}`,
+        ...extra,
+      };
+    }
+    const pull = (repo: string, number: number, title: string, extra: object = {}) =>
+      issue(repo, number, title, { pull_request: { merged_at: null }, ...extra });
+    const refused = () =>
+      Response.json(
+        { message: 'Resource not accessible by personal access token' },
+        { status: 403 },
+      );
+    const urls = (fetcher: ReturnType<typeof vi.fn>) =>
+      fetcher.mock.calls.map(([url]) => decodeURIComponent(String(url)));
+
+    beforeEach(async () => (await import('./items')).forgetGithubItems());
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('lists recent items for members only, open first, and names repositories without a token', async () => {
+      const p = await project('ITA');
+      const repo = 'acme/items';
+      await connectWorkspace(repo, [p.id], access);
+      await connectWorkspace('acme/webhook-only', [p.id]);
+      await connectWorkspace('acme/items-unfollowed', [], access);
+      const github = vi.fn(async (url: string, _init?: RequestInit) =>
+        url.includes('/repos/acme/items/issues?')
+          ? Response.json([
+              issue(repo, 1, 'Closed bug', { state: 'closed' }),
+              pull(repo, 2, 'Merged change', {
+                state: 'closed',
+                pull_request: { merged_at: at(2) },
+              }),
+              pull(repo, 3, 'Draft change', { draft: true }),
+              issue(repo, 4, 'Open bug'),
+              issue('acme/elsewhere', 5, 'Foreign'),
+            ])
+          : new Response(null, { status: 500 }),
+      );
+      vi.stubGlobal('fetch', github);
+      expect((await items(p.id, '', stranger.token)).status).toBe(404);
+      expect((await items(uuidv7())).status).toBe(404);
+      expect(github).not.toHaveBeenCalled();
+      const answer = await read(await items(p.id));
+      expect(answer.items.map((item) => [item.kind, item.number, item.state])).toEqual([
+        ['issue', 4, 'open'],
+        ['pr', 3, 'draft'],
+        ['pr', 2, 'merged'],
+        ['issue', 1, 'closed'],
+      ]);
+      expect(answer.items[0]).toMatchObject({
+        repo,
+        title: 'Open bug',
+        url: `https://github.com/${repo}/issues/4`,
+      });
+      expect(answer.gaps).toEqual([{ repo: 'acme/webhook-only', reason: 'token' }]);
+      expect(JSON.stringify(answer)).not.toContain(access.token);
+      expect(github.mock.calls[0]![1]).toMatchObject({
+        headers: { Authorization: `Bearer ${access.token}` },
+      });
+      // Kept a minute: asking again reads nothing from GitHub.
+      await read(await items(p.id));
+      expect(github).toHaveBeenCalledTimes(1);
+    });
+
+    it('offers pull requests alone when the token cannot read issues', async () => {
+      const p = await project('ITB');
+      const repo = 'acme/no-issues';
+      await connectWorkspace(repo, [p.id], access);
+      const github = vi.fn(async (url: string) => {
+        if (url.includes('/search/')) return Response.json({ items: [pull(repo, 8, 'Ready')] });
+        if (url.includes('/issues')) return refused();
+        if (url.includes('/pulls?'))
+          return Response.json([
+            { number: 8, title: 'Ready', state: 'open', updated_at: at(8), draft: false },
+            { number: 7, title: 'Shipped', state: 'closed', updated_at: at(7), merged_at: at(7) },
+          ]);
+        if (url.includes('/pulls/9'))
+          return Response.json({ number: 9, title: 'Nine', state: 'open', updated_at: at(9) });
+        return new Response('{}', { status: 404 });
+      });
+      vi.stubGlobal('fetch', github);
+      const recent = await read(await items(p.id));
+      expect(recent.items.map((item) => [item.kind, item.number, item.state])).toEqual([
+        ['pr', 8, 'open'],
+        ['pr', 7, 'merged'],
+      ]);
+      expect(recent.gaps).toEqual([{ repo, reason: 'issues' }]);
+      // A number tries the issues API, then pull requests.
+      expect((await read(await items(p.id, '?number=9'))).items).toMatchObject([
+        { kind: 'pr', number: 9, title: 'Nine' },
+      ]);
+      expect(await read(await items(p.id, '?number=10'))).toEqual({
+        items: [],
+        gaps: [{ repo, reason: 'issues' }],
+      });
+      // Search finds what the token can read, and says issues may be missing.
+      expect(await read(await items(p.id, '?q=ready'))).toMatchObject({
+        items: [{ number: 8 }],
+        gaps: [{ repo, reason: 'issues' }],
+      });
+    });
+
+    it('searches within followed repositories only, and stops asking while limited', async () => {
+      const p = await project('ITC');
+      const repo = 'acme/search';
+      await connectWorkspace(repo, [p.id], access);
+      let limited = false;
+      const github = vi.fn(async (url: string) => {
+        if (limited)
+          return new Response('{}', {
+            status: 403,
+            headers: { 'X-RateLimit-Remaining': '0', 'Retry-After': '30' },
+          });
+        if (url.includes('/issues/12')) return Response.json(pull(repo, 12, 'Twelve'));
+        if (url.includes('/issues/13')) return new Response('{}', { status: 404 });
+        if (url.includes('/pulls/13')) return new Response('{}', { status: 404 });
+        return Response.json({
+          items: [issue(repo, 3, 'Crash on start'), issue('acme/private', 4, 'Secret')],
+        });
+      });
+      vi.stubGlobal('fetch', github);
+      const found = await read(
+        await items(p.id, `?q=${encodeURIComponent('crash repo:acme/private')}`),
+      );
+      expect(found).toEqual({
+        items: [expect.objectContaining({ repo, kind: 'issue', number: 3 })],
+        gaps: [],
+      });
+      expect(urls(github)).toEqual([
+        `https://api.github.com/search/issues?q=crash repo:${repo}&per_page=20`,
+      ]);
+      expect((await read(await items(p.id, '?number=12'))).items).toMatchObject([
+        { kind: 'pr', number: 12, title: 'Twelve' },
+      ]);
+      expect(await read(await items(p.id, `?number=13&repo=${repo}`))).toEqual({
+        items: [],
+        gaps: [],
+      });
+      expect(await read(await items(p.id, '?number=12&repo=acme/other'))).toEqual({
+        items: [],
+        gaps: [],
+      });
+      limited = true;
+      github.mockClear();
+      expect(await read(await items(p.id, '?q=other'))).toEqual({
+        items: [],
+        gaps: [{ repo, reason: 'limited' }],
+      });
+      expect(await read(await items(p.id, '?q=more'))).toEqual({
+        items: [],
+        gaps: [{ repo, reason: 'limited' }],
+      });
+      expect(github).toHaveBeenCalledTimes(1);
+      // The search limit leaves the rest of GitHub's API alone.
+      limited = false;
+      expect((await read(await items(p.id, '?number=12'))).items).toHaveLength(1);
+      github.mockRejectedValue(new Error('offline'));
+      expect(await read(await items(p.id))).toEqual({
+        items: [],
+        gaps: [{ repo, reason: 'unavailable' }],
+      });
+    });
+
+    it('reads a linked issue’s title and state, and keeps the defaults without Issues: Read', async () => {
+      const p = await project('ITD');
+      const work = await task(p.id, 'Issue links');
+      const repo = 'acme/issue-links';
+      await connectWorkspace(repo, [p.id], access);
+      const github = vi.fn(async (url: string) => {
+        if (url.endsWith('/issues/1'))
+          return Response.json(issue(repo, 1, 'Real title', { state: 'closed' }));
+        if (url.endsWith('/issues/2')) return Response.json(pull(repo, 2, 'A pull request'));
+        return refused();
+      });
+      vi.stubGlobal('fetch', github);
+      const link = (number: number) =>
+        request(`integrations/github/tasks/${work}/links`, 'POST', {
+          url: `https://github.com/${repo}/issues/${number}`,
+        });
+      expect(await (await ok(await link(1), 201)).json()).toMatchObject({
+        link: { kind: 'issue', title: 'Real title', state: 'closed' },
+      });
+      expect(await (await ok(await link(2), 201)).json()).toMatchObject({
+        link: { kind: 'issue', title: `${repo}#2`, state: 'open' },
+      });
+      expect(await (await ok(await link(3), 201)).json()).toMatchObject({
+        link: { kind: 'issue', title: `${repo}#3`, state: 'open' },
+      });
+      expect(urls(github)).toEqual(
+        [1, 2, 3].map((n) => `https://api.github.com/repos/${repo}/issues/${n}`),
+      );
     });
   });
 
