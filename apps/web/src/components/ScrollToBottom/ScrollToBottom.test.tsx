@@ -1,7 +1,13 @@
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import { END_FAR, ScrollToBottom, useScrollEdges, useScrollToBottom } from './ScrollToBottom';
+import {
+  END_FAR,
+  ScrollToBottom,
+  scrollToward,
+  useScrollEdges,
+  useScrollToBottom,
+} from './ScrollToBottom';
 
 vi.stubGlobal(
   'ResizeObserver',
@@ -111,6 +117,37 @@ describe('useScrollToBottom', () => {
   it('offers nothing without a scroller', () => {
     const { result } = renderHook(() => useScrollToBottom(null));
     expect(result.current).toBeNull();
+  });
+});
+
+describe('scrollToward', () => {
+  it('keeps to a goal that moves after it has arrived, until it holds still', async () => {
+    const element = scroller({ height: 2000, client: 500, top: 0 });
+    let goal = 800;
+    scrollToward(element, () => goal, { follow: true });
+    await waitFor(() => expect(element.scrollTop).toBe(800));
+    // A card still laying out below: the goal moves on after the spring has landed.
+    goal = 900;
+    await waitFor(() => expect(element.scrollTop).toBe(900));
+  });
+
+  it('lands in place and follows without a spring when instant', async () => {
+    const element = scroller({ height: 2000, client: 500, top: 0 });
+    let goal = 600;
+    scrollToward(element, () => goal, { follow: true, instant: true });
+    expect(element.scrollTop).toBe(600);
+    goal = 650;
+    await waitFor(() => expect(element.scrollTop).toBe(650));
+  });
+
+  it('lets the reader’s own scroll stop it while it follows', async () => {
+    const element = scroller({ height: 2000, client: 500, top: 0 });
+    let goal = 600;
+    scrollToward(element, () => goal, { follow: true, instant: true });
+    element.dispatchEvent(new Event('touchstart'));
+    goal = 700;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(element.scrollTop).toBe(600);
   });
 });
 

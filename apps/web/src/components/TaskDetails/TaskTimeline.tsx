@@ -20,7 +20,11 @@ import {
 } from 'react';
 import { z } from 'zod';
 import { Collapse } from '@/components/Collapse/Collapse';
-import { ScrollToBottom, useScrollToBottom } from '@/components/ScrollToBottom/ScrollToBottom';
+import {
+  ScrollToBottom,
+  scrollToward,
+  useScrollToBottom,
+} from '@/components/ScrollToBottom/ScrollToBottom';
 import { SegmentedTabs } from '@/components/SegmentedTabs/SegmentedTabs';
 import { useTabSwipe } from '@/components/SegmentedTabs/useTabSwipe';
 import { Button } from '@/components/ui/button';
@@ -258,6 +262,55 @@ function showInThread(section: HTMLElement, id: string, reducedMotion: boolean, 
 }
 
 const threadScrolls = new WeakMap<HTMLElement, { stop: () => void }>();
+
+/**
+ * Brings the comment `id`, just posted, into full view in whatever scrolls it (the pane's
+ * thread, the desktop card, the phone's task), and the prompt below it as well when both fit
+ * (THR-300). It moves no further than it must, and a comment taller than the view is shown
+ * from its head. Its card is not there yet when it is posted, and then opens its room, takes
+ * its editor and sees the composer fold, the dock settle and the keyboard go below it, so the
+ * goal is read again on every frame until it holds still (`scrollToward`). A scroll of the
+ * reader's own ends it. Returns a function that stops it.
+ */
+function revealPosted(section: HTMLElement, id: string, instant: boolean) {
+  const started = performance.now();
+  let stopScroll: (() => void) | null = null;
+  let waiting = requestAnimationFrame(function find(now) {
+    const item = section.querySelector<HTMLElement>(`[id="history-${id}"]`);
+    const scroller = item?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
+    if (!item || !scroller) {
+      if (now - started < REVEAL_WITHIN) waiting = requestAnimationFrame(find);
+      return;
+    }
+    const panel = item.closest<HTMLElement>('[role="tabpanel"]');
+    threadScrolls.get(scroller)?.stop();
+    stopScroll = scrollToward(
+      scroller,
+      () => {
+        const style = getComputedStyle(scroller);
+        const view = scroller.getBoundingClientRect();
+        // A phone's scroll padding keeps clear of its floating toolbars and dock.
+        const above = Math.max(Number.parseFloat(style.scrollPaddingTop) || 0, REVEAL_MARGIN);
+        const below = Math.max(Number.parseFloat(style.scrollPaddingBottom) || 0, REVEAL_MARGIN);
+        const scrollTop = scroller.scrollTop;
+        const at = (y: number) => y - view.top + scrollTop;
+        const box = item.getBoundingClientRect();
+        // The furthest the view can be scrolled with the comment's head still in it.
+        const head = at(box.top) - above;
+        const showing = (foot: number) => at(foot) - (scroller.clientHeight - below);
+        const foot = panel ? panel.getBoundingClientRect().bottom : box.bottom;
+        const least = showing(foot) <= head ? showing(foot) : showing(box.bottom);
+        const goal = least <= head ? Math.min(Math.max(scrollTop, least), head) : head;
+        return Math.min(Math.max(goal, 0), scroller.scrollHeight - scroller.clientHeight);
+      },
+      { follow: true, instant },
+    );
+  });
+  return () => {
+    cancelAnimationFrame(waiting);
+    stopScroll?.();
+  };
+}
 
 /** A flag raised until the next frame is drawn. */
 function untilNextFrame() {
@@ -668,6 +721,18 @@ export function TaskTimeline({
     [task.id, setComposingFor, beside?.preferred],
   );
   const replyTargetId = replyTarget?.id ?? null;
+  // A comment posted, from below the thread or beside it, is brought into view in the thread
+  // (THR-300); in the pane, landing at the end holds the thread there again.
+  const stopPosted = useRef<(() => void) | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another task's comment is not followed.
+  useEffect(() => () => stopPosted.current?.(), [task.id]);
+  const showPosted = (id: string) => {
+    stopPosted.current?.();
+    stopPosted.current = null;
+    if (!section.current) return;
+    hold.current?.resume();
+    stopPosted.current = revealPosted(section.current, id, reducedMotion === true);
+  };
   // Moving beside the thread brings the comment being answered into view there, to read.
   useEffect(() => {
     if (!besideOn || !replyTargetId || !section.current) return;
@@ -779,10 +844,11 @@ export function TaskTimeline({
       }
       beside={beside && { on: filling, toggle: () => toggleBeside(!filling) }}
       onSave={(body) => {
-        addComment(task.id, body, repliesSupported ? (replyTarget?.id ?? null) : null);
+        const id = addComment(task.id, body, repliesSupported ? (replyTarget?.id ?? null) : null);
         storeCommentReply(task.id, null);
         haptics.success();
         setComposingFor(null);
+        showPosted(id);
       }}
       onCancel={() => {
         storeCommentReply(task.id, null);

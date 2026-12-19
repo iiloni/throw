@@ -72,7 +72,10 @@ desktop header and above the dock on a phone. `components/ScrollToBottom` offers
 long task's end while it is `END_FAR` out of view: above the dock on a phone, and in the corner
 of the desktop card and of the workspace's activity pane (THR-283), whose jump holds the thread
 at its end again. It steps frame by frame toward the end as it stands, so content growing under
-it never leaves it short. On a phone both step aside while a drawer page covers the screen's
+it never leaves it short (`scrollToward`). A comment just posted is brought into full view the
+same way, in whichever scroller holds the thread, from below it or beside it (`revealPosted` in
+`TaskTimeline.tsx`, THR-300): it follows the card as it opens and takes its editor, and the
+composer, dock and keyboard going, until the view holds still. On a phone both step aside while a drawer page covers the screen's
 foot. A phone task scrolls the full screen height under its floating Back and
 trash toolbars, and Catch's `page-top-blur` / `page-bottom-blur` scrims blur its edges while
 there is more that way (`useScrollEdges`). Its real content is supplied by
