@@ -10,6 +10,7 @@ import {
   sendTask,
   updateTask,
 } from '@/lib/tasks';
+import { overrideTarget, useBoardSettingsOf } from './boardSettings';
 import { putBack } from './carry';
 import { configureDrag, drag } from './drag';
 import { type BoardData, laneOf, ownStatusId, type Place, shownMembers } from './model';
@@ -20,7 +21,6 @@ import {
   leaveTask,
   receiveBoard,
   update,
-  useBoardSettings,
 } from './state';
 
 function attempt(write: () => void) {
@@ -86,7 +86,8 @@ export function alignedWrites(data: BoardData, projectIds: readonly string[]): B
  * device's board settings, and lets Escape put back, deselect or close, in that order.
  */
 export function useBoardBoundary(data: BoardData, actions: BoardActions, awaitingTasks: boolean) {
-  const [settings] = useBoardSettings();
+  // The board's own settings, read from its data: the store may still show the board before.
+  const { settings } = useBoardSettingsOf(overrideTarget(data.project));
   configureDrag({ heldColumn: settings.heldColumn });
   useLayoutEffect(() => {
     receiveBoard(data, actions, awaitingTasks);

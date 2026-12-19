@@ -1,7 +1,9 @@
 import { useNavigate } from '@tanstack/react-router';
+import { RotateCcw } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useShell } from '@/components/AppShell/shell';
-import { useBoardToggles } from '@/components/Board/BoardSettingsPanel';
+import { useBoardToggles, useSettingsEditor } from '@/components/Board/BoardSettingsPanel';
+import { useSettingsTarget } from '@/components/Board/state';
 import { UpdateDot } from '@/components/UpdateDot/UpdateDot';
 import {
   ContextMenu,
@@ -66,23 +68,40 @@ function SettingsMenuContent() {
   );
 }
 
+/**
+ * The board on screen's display toggles. On a project board they set its own values, as its
+ * board settings do, marking the ones it sets and offering to put them all back on the
+ * default; Scrollbars, which no board sets alone, still changes the default.
+ */
 function BoardToggles() {
-  const toggles = useBoardToggles();
+  const boardId = useSettingsTarget();
+  const editor = useSettingsEditor(boardId, 'board');
+  const toggles = useBoardToggles(editor, { appWide: true });
   return (
     <>
       <ContextMenuGroup>
-        <ContextMenuLabel>Board display</ContextMenuLabel>
-        {toggles.map(({ key, label, checked, onChange }) => (
+        <ContextMenuLabel>{editor.own ? 'This board' : 'Board display'}</ContextMenuLabel>
+        {toggles.map(({ key, label, checked, onChange, source }) => (
           <ContextMenuCheckboxItem
             key={key}
             checked={checked}
             onCheckedChange={onChange}
+            data-setting-source={source ?? undefined}
             // A display toggle shows its effect on the board behind, so the menu stays for the next.
             onSelect={(event) => event.preventDefault()}
           >
             {label}
+            {source === 'board' && (
+              <span className="ml-auto pl-4 text-muted-foreground text-xs">This board</span>
+            )}
           </ContextMenuCheckboxItem>
         ))}
+        {editor.overridden > 0 && (
+          <ContextMenuItem onSelect={() => editor.reset()}>
+            <RotateCcw aria-hidden />
+            Reset this board to the default
+          </ContextMenuItem>
+        )}
       </ContextMenuGroup>
       <ContextMenuSeparator />
     </>

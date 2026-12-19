@@ -1,7 +1,9 @@
 import { act, render, renderHook, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { resetBoardSetting, setBoardSetting } from './boardSettings';
 import { mockBoards } from './mockData';
 import {
+  type BoardActions,
   board,
   clampTaskPaneWidth,
   collapseZoneGallery,
@@ -15,6 +17,7 @@ import {
   setTaskPaneWidth,
   setZoneView,
   update,
+  useBoardSettings,
   useCollapsedColumns,
   useTaskPaneWidth,
 } from './state';
@@ -42,6 +45,50 @@ describe('subtasks as cards', () => {
     expect(initialBoard().subtasksAsCards).toBe(false);
     localStorage.setItem('throw-board-settings', '{');
     expect(initialBoard().subtasksAsCards).toBe(false);
+  });
+
+  it('follows each project board’s own setting over the default', () => {
+    const [first, second] = mockBoards();
+    const actions = { place: () => true, send: () => true } as unknown as BoardActions;
+    act(() => receiveBoard(first!, actions));
+    act(() => setBoardSetting(first!.project.id, 'subtasksAsCards', true));
+    expect(board.get().subtasksAsCards).toBe(true);
+    // The default leaves a board that sets its own alone.
+    act(() => setSubtasksAsCards(false));
+    expect(board.get().subtasksAsCards).toBe(true);
+    act(() => receiveBoard(second!, actions));
+    expect(board.get().subtasksAsCards).toBe(false);
+    act(() => receiveBoard(first!, actions));
+    expect(board.get().subtasksAsCards).toBe(true);
+    act(() => resetBoardSetting(first!.project.id));
+    expect(board.get().subtasksAsCards).toBe(false);
+  });
+
+  it('keeps the workspace board on the default', () => {
+    const [first] = mockBoards();
+    const workspace = {
+      ...first!,
+      project: { ...first!.project, id: 'workspace:w1', members: [first!.project] },
+    };
+    localStorage.setItem(
+      'throw-board-settings:workspace:w1',
+      JSON.stringify({ subtasksAsCards: true }),
+    );
+    act(() => receiveBoard(workspace, { place: () => true } as unknown as BoardActions));
+    expect(board.get().subtasksAsCards).toBe(false);
+    act(() => setSubtasksAsCards(true));
+    expect(board.get().subtasksAsCards).toBe(true);
+  });
+
+  it('shows the board on screen’s settings to its components', () => {
+    const [first, second] = mockBoards();
+    const actions = { place: () => true } as unknown as BoardActions;
+    act(() => receiveBoard(first!, actions));
+    setBoardSetting(first!.project.id, 'zoneLabels', true);
+    const { result } = renderHook(() => useBoardSettings());
+    expect(result.current.zoneLabels).toBe(true);
+    act(() => receiveBoard(second!, actions));
+    expect(result.current.zoneLabels).toBe(false);
   });
 });
 

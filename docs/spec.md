@@ -512,7 +512,18 @@ Settings' General page has a section for how the board looks and behaves (the de
 `/prototype/board` workshop keeps a quick popover/drawer for testing). On a phone board the
 project switcher's footer also opens them in the switcher itself, without the theme, so a toggle
 such as Subtasks as cards shows on the board behind at once (2026-12-05). These are kept on the
-device. Column backgrounds and the rails' placement shape desktop columns, so a phone does not
+device.
+
+Settings' General page sets the default every board follows. A project board can set any of
+them but Scrollbars (which draws every scrollbar in the app) for itself, since workflows differ
+between projects (THR-299): its board settings (the phone switcher's view, and the Board section
+of the project's settings on any screen) open on **This board**, where each setting says whether
+it follows the default or is set for this board, and a setting set here has its own Reset.
+Changing one sets it for this board until it is reset, even at the default's value, so a later
+change to the default leaves it alone. **Default** beside This board edits the default in place,
+marking what this board sets for itself, and Reset this board to the default clears them all.
+A right click on the rail's Settings sets the board on screen's toggles the same way. The
+cross-project board always follows the default, and its settings edit it. Column backgrounds and the rails' placement shape desktop columns, so a phone does not
 show them; Scrollbars is hidden on coarse-pointer (touch) devices, where overlay scrollbars are
 never drawn.
 
@@ -583,8 +594,9 @@ in the closed zone; a family that closed together stays together, and reopening 
 gathers its subtasks under it again. A subtask whose parent is not on the board stands alone
 while it is open. Nothing refuses a closed parent: an agent or a person may file follow-up work
 under a shipped epic, and the board shows it. A board settings option shows subtasks as top-level cards, marked as subtasks,
-in their own status columns. Like the other board settings it is kept on the device and
-applies to every board.
+in their own status columns. Like the other board settings it is kept on the device, and a
+project board can set it for itself (see [Board settings](#board-settings)); the cross-project
+board follows the default.
 
 With subtasks as cards, a parent's subtasks stand for it, so an open parent steps aside from
 the board rather than sitting in one column as a card with no work of its own (THR-191,

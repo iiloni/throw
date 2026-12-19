@@ -454,7 +454,15 @@ keep the strip's room, and any click in it, its edge or `[` opens it for good.
 A card's subtask list springs its own height (`useUnfold` in `Board/SubtaskUnderlay.tsx`); the
 gallery measures it at its end (`settleSubtaskLists`) and moves the cards below with the same
 spring from the same paint, each keeping its column while only heights change.
-With subtasks as cards, an open parent steps aside from both boards while its subtasks stand
+Board display settings are a device default (`throw-board-settings`) that each project board can
+override setting by setting (THR-299, `Board/boardSettings.ts`): only its overrides are kept, under
+`throw-board-settings:<project id>`, parsed field by field so a bad one drops alone. The workspace
+board never overrides (`overrideTarget`), and Scrollbars stays app-wide. `useBoardSettings` reads
+the board on screen's effective settings, and the store's `subtasksAsCards` follows them
+(`followSubtasksAsCards`). `BoardSettingsControls` opens on This board for a project board, each row
+captioned as following the default or set here with its Reset, beside a Default scope;
+Settings → General passes `boardId={null}` and project settings' General page the project's id.
+With subtasks as cards (the shown board's setting), an open parent steps aside from both boards while its subtasks stand
 for it (`parentsAside` and `isCard` in `Board/model.ts`, read by `listTasks`, `countIn` and
 `facetCounts`), and each subtask card's footer names its parent in a pill that opens it
 (`ParentMark` in `Board/TaskCard.tsx`). Without it, an open subtask of a closed parent (and one

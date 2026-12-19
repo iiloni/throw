@@ -65,7 +65,7 @@ export const CardList = memo(function CardList({
 }: Props) {
   const state = board.use();
   const held = drag.use();
-  const [settings] = useBoardSettings();
+  const settings = useBoardSettings();
   const { project } = current(state);
 
   const dragging = held?.phase === 'dragging';

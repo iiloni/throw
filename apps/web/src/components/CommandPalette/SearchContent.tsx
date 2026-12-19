@@ -480,7 +480,7 @@ const NO_IDS: readonly string[] = [];
  * uncolored, as on the cross-project board. The words searched for are highlighted.
  */
 function ResultCard({ search, row }: { search: SearchState; row: SearchState['results'][number] }) {
-  const [settings] = useBoardSettings();
+  const settings = useBoardSettings();
   const { task, project, status } = row;
   const { query } = search;
   const tags = search.tagsByProject.get(project.id) ?? NO_TAGS;

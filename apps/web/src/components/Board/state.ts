@@ -1,10 +1,23 @@
 import { positionBetween } from '@throw/shared';
-import { useEffect } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import { z } from 'zod';
 import { isDesktop } from '@/lib/media';
 import { crossFadeLayout } from '@/lib/pageTransition';
-import { readPreference, usePersistentState, writePreference } from '@/lib/storage';
+import {
+  readPreference,
+  usePersistentState,
+  watchPreferences,
+  writePreference,
+} from '@/lib/storage';
 import { createStore } from '@/lib/store';
+import {
+  effectiveSettings,
+  overrideTarget,
+  setBoardSetting,
+  setDefaultSetting,
+  useBoardSettingsOf,
+  useDefaultBoardSettings,
+} from './boardSettings';
 import {
   type BoardFilter,
   type BoardSort,
@@ -46,68 +59,63 @@ import {
 } from './model';
 import { rememberTaskOrigin } from './taskTransition';
 
+export { type BoardSettings, boardSettingsSchema } from './boardSettings';
+
+/** The board whose own settings apply now, or null where boards follow the default. */
+function settingsTarget(state: BoardState) {
+  return state.boards.length === 0 ? null : overrideTarget(shown(state).project);
+}
+
 /**
- * How the board looks and behaves, as the person using it prefers. Kept on the device.
+ * The settings of the board on screen: the default, with a project board's own laid over it
+ * (THR-299). The workspace board, and anything shown with no board, reads the default.
  */
-export const boardSettingsSchema = z.object({
-  /** Name the priority zones in a column at rest. Off: they show only under a held card. */
-  zoneLabels: z.boolean().default(false),
-  /** Mark a card's priority on the card itself. */
-  cardPriority: z.boolean().default(false),
-  cardSize: z.boolean().default(false),
-  /** Zones and columns sit on a faint surface of their own. */
-  surfaces: z.boolean().default(true),
-  /**
-   * A column under a held card: `compact` folds every priority but one into rails, `full`
-   * keeps the column's layout and dims the other priorities.
-   */
-  heldColumn: z.enum(['compact', 'full']).default('compact'),
-  /**
-   * Each of the backlog and closed rails: `sticky` keeps it at the window's edge with the
-   * columns scrolling beneath, `bound` puts it at its end of the columns and scrolls it too.
-   */
-  backlogRail: z.enum(['sticky', 'bound']).default('sticky'),
-  closedRail: z.enum(['sticky', 'bound']).default('sticky'),
-  /**
-   * Draw Catch's overlay scrollbars, everywhere in the app. Off, a faded edge is all that says
-   * a list goes on.
-   */
-  scrollbars: z.boolean().default(true),
-  /** Subtasks as top-level cards in their own statuses, rather than with their parent. */
-  subtasksAsCards: z.boolean().default(false),
-});
-export type BoardSettings = z.infer<typeof boardSettingsSchema>;
-
-const BOARD_SETTINGS_KEY = 'throw-board-settings';
-
 export function useBoardSettings() {
-  return usePersistentState(BOARD_SETTINGS_KEY, boardSettingsSchema, boardSettingsSchema.parse({}));
+  return useBoardSettingsOf(useSettingsTarget()).settings;
+}
+
+/** The board whose own settings apply on screen, or null where the default does. */
+export function useSettingsTarget() {
+  return useSyncExternalStore(board.subscribe, () => settingsTarget(board.get()));
 }
 
 /**
  * Applies the Scrollbars setting to the whole document, for every overlay scrollbar: boards,
- * menus, pickers, dialogs and Settings alike.
+ * menus, pickers, dialogs and Settings alike. It is the default's alone; no board sets it.
  */
 export function useScrollbarSetting() {
-  const [{ scrollbars }] = useBoardSettings();
+  const { scrollbars } = useDefaultBoardSettings();
   useEffect(() => {
     document.documentElement.toggleAttribute('data-hide-scrollbars', !scrollbars);
     return () => document.documentElement.removeAttribute('data-hide-scrollbars');
   }, [scrollbars]);
 }
 
-function storedBoardSettings() {
-  return readPreference(BOARD_SETTINGS_KEY, boardSettingsSchema, boardSettingsSchema.parse({}));
+/**
+ * Shows subtasks as cards on every board that follows the default. The board state carries
+ * the shown board's value so its selections stay pure functions of that state.
+ */
+export function setSubtasksAsCards(value: boolean) {
+  setDefaultSetting('subtasksAsCards', value);
+}
+
+/** Shows subtasks as cards on the board on screen: its own setting, or the default's for the workspace board. */
+export function toggleSubtasksAsCards(value: boolean) {
+  const target = settingsTarget(board.get());
+  if (target === null) setDefaultSetting('subtasksAsCards', value);
+  else setBoardSetting(target, 'subtasksAsCards', value);
 }
 
 /**
- * Shows subtasks as cards on every board, and keeps the choice on the device. The board
- * state carries it so its selections stay pure functions of that state.
+ * Keeps the board state's `subtasksAsCards` on the shown board's setting as the default or
+ * the board's own changes, in this tab or another.
  */
-export function setSubtasksAsCards(value: boolean) {
-  writePreference(BOARD_SETTINGS_KEY, { ...storedBoardSettings(), subtasksAsCards: value });
-  update({ subtasksAsCards: value });
+function followSubtasksAsCards() {
+  const state = board.get();
+  const value = effectiveSettings(settingsTarget(state)).subtasksAsCards;
+  if (state.subtasksAsCards !== value) update({ subtasksAsCards: value });
 }
+watchPreferences(followSubtasksAsCards);
 
 /**
  * Columns folded to a strip, kept on the device as Catch keeps its deck's. A project board
@@ -544,7 +552,7 @@ export function initialBoard(boards: BoardData[] = []): BoardState {
     railPeek: null,
     backlogFilter: null,
     closedFilter: null,
-    subtasksAsCards: storedBoardSettings().subtasksAsCards,
+    subtasksAsCards: effectiveSettings(overrideTarget(boards[0]?.project)).subtasksAsCards,
     selection: [],
     openTaskId: null,
     taskTrail: [],

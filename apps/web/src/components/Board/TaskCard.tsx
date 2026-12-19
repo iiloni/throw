@@ -307,7 +307,7 @@ export function TaskCardFace({
    */
   parentMark?: 'link' | 'static' | 'none';
 }) {
-  const [settings] = useBoardSettings();
+  const settings = useBoardSettings();
   const state = board.use();
   const status = statusById(project, task.statusId);
   const blockers = useTaskBlockers(task.id);
