@@ -397,20 +397,36 @@ type CardFrame = {
   rows: { id: string; x: number; top: number; height: number; opacity: number }[];
 };
 
-/** Waits until the Unread cards have stood still for a few frames. */
+/**
+ * Waits until the Unread cards have stood still for a few frames, and returns where they rest,
+ * measured on the last of them. Sizes count as well as places: when the cards grow as late
+ * content renders, the card below starts its layout animation from where it was drawn, so on
+ * that frame only the heights tell that anything moved.
+ */
 async function settleCards(page: Page) {
-  await page.evaluate(
+  return page.evaluate(
     () =>
-      new Promise<void>((resolve) => {
+      new Promise<CardFrame['rows']>((resolve) => {
         let last = '';
         let still = 0;
         const check = () => {
-          const tops = [...document.querySelectorAll('[data-activity-row]')]
-            .map((row) => row.closest('li')!.getBoundingClientRect().top)
-            .join();
-          still = tops === last ? still + 1 : 0;
-          last = tops;
-          if (still >= 10) resolve();
+          const rows = [...document.querySelectorAll<HTMLElement>('[data-activity-row]')].map(
+            (row) => {
+              const item = row.closest('li')!;
+              const box = item.getBoundingClientRect();
+              return {
+                id: row.dataset.activityRow!,
+                x: row.getBoundingClientRect().left,
+                top: box.top,
+                height: box.height,
+                opacity: Number(getComputedStyle(item).opacity),
+              };
+            },
+          );
+          const places = JSON.stringify(rows);
+          still = places === last ? still + 1 : 0;
+          last = places;
+          if (still >= 10) resolve(rows);
           else requestAnimationFrame(check);
         };
         requestAnimationFrame(check);
@@ -460,7 +476,8 @@ async function stopCards(page: Page) {
   });
 }
 
-const rowIn = (frame: CardFrame, id: string) => frame.rows.find((row) => row.id === id);
+const rowIn = (frame: Pick<CardFrame, 'rows'>, id: string) =>
+  frame.rows.find((row) => row.id === id);
 
 test('a card read slides off before the list closes over it, and all of them in turn', async ({
   page,
@@ -484,9 +501,11 @@ test('a card read slides off before the list closes over it, and all of them in 
   await row(page, 'INB-2 Second thread').hover();
   await sampleCards(page);
   await page.getByRole('button', { name: 'Mark INB-2 read' }).click();
-  await expect(row(page, 'INB-2 Second thread')).toHaveCount(0);
+  // Gone from the page, not only from the accessibility tree, which leaves it (inert) as it
+  // sets off.
+  await expect(page.locator(`[data-activity-row="${middle}"]`)).toHaveCount(0);
   await expect.poll(f.unread, { timeout: APP_LOAD_TIMEOUT }).toHaveLength(2);
-  await settleCards(page);
+  const rest = await settleCards(page);
   let frames = await stopCards(page);
   const startX = rowIn(frames[0]!, middle)!.x;
   // It slid out sideways and faded, drawn on its way across…
@@ -498,9 +517,10 @@ test('a card read slides off before the list closes over it, and all of them in 
   const before = frames[frames.indexOf(sliding[0]!) - 1]!;
   // …while the card below held its place until it had mostly gone, then rose into its place.
   expect(Math.abs(rowIn(sliding[0]!, oldest)!.top - rowIn(before, oldest)!.top)).toBeLessThan(1);
-  // No gap is left: the card below meets the one above (which may have grown meanwhile, as
-  // its changes synced).
-  const end = frames.at(-1)!;
+  // No gap is left: the card below meets the one above once both rest (the one above may have
+  // grown meanwhile, as its changes synced, and the one below then follows it down).
+  const end = { rows: rest };
+  expect(rowIn(end, middle)).toBeUndefined();
   const above = rowIn(end, newest)!;
   expect(Math.abs(rowIn(end, oldest)!.top - (above.top + above.height))).toBeLessThan(1);
 
