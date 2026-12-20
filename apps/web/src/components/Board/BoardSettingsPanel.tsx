@@ -1,5 +1,5 @@
 import { RotateCcw, SlidersHorizontal } from 'lucide-react';
-import { motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Popover } from 'radix-ui';
 import { type ReactNode, useState } from 'react';
 import { IconButton } from '@/components/IconButton/IconButton';
@@ -23,21 +23,23 @@ import { useSettingsTarget } from './state';
 export function Row({
   label,
   hint,
-  caption,
+  after,
   children,
 }: {
   label: string;
   hint?: string;
-  /** A line under the hint, such as whether a board's setting follows the default. */
-  caption?: ReactNode;
+  /** Beside the label, such as the reset of a setting a board sets for itself. */
+  after?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <div className="flex min-h-12 items-center gap-4 py-1.5">
       <div className="min-w-0 flex-1">
-        <p className="font-medium text-sm">{label}</p>
+        <div className="flex min-h-5 items-center gap-1">
+          <p className="font-medium text-sm">{label}</p>
+          {after}
+        </div>
         {hint && <p className="text-muted-foreground text-xs">{hint}</p>}
-        {caption}
       </div>
       {children}
     </div>
@@ -198,8 +200,8 @@ export function BoardSettingsPanel({
  */
 export type SettingsScope = 'board' | 'default';
 
-/** Whether a setting follows the default, is set for the board, or (editing the default) is set by the board. */
-export type SettingSource = 'default' | 'board' | 'board-owns';
+/** Whether a board's setting follows the default or is set for the board. */
+export type SettingSource = 'default' | 'board';
 
 /**
  * Reads and writes board settings for a scope. `boardId` is the project board whose own
@@ -216,9 +218,8 @@ export function useSettingsEditor(boardId: string | null, scope: SettingsScope) 
     value: <K extends keyof BoardSettings>(key: K): BoardSettings[K] =>
       own ? settings[key] : defaults[key],
     source: (key: keyof BoardSettings): SettingSource | null => {
-      if (boardId === null || !isOverrideKey(key)) return null;
-      if (!(key in overrides)) return own ? 'default' : null;
-      return own ? 'board' : 'board-owns';
+      if (!own || !isOverrideKey(key)) return null;
+      return key in overrides ? 'board' : 'default';
     },
     set: <K extends keyof BoardSettings>(key: K, value: BoardSettings[K]) => {
       if (own && boardId !== null && isOverrideKey(key))
@@ -279,61 +280,51 @@ export function useBoardToggles(
 }
 
 /**
- * Whether a board's setting follows the default or is its own, with its reset; editing the
- * default, it marks the settings this board sets for itself, which a change here leaves alone.
+ * Puts a setting a board sets for itself back on the default. It shows only while the board
+ * sets it, so a row without one follows the default.
  */
-function SourceCaption({
-  source,
+function ResetSetting({
+  shown,
   label,
   onReset,
 }: {
-  source: SettingSource | null;
+  shown: boolean;
   label: string;
   onReset: () => void;
 }) {
   const reduced = useReducedMotion();
-  if (source === null) return null;
+  const hidden = reduced ? { opacity: 0 } : { opacity: 0, scale: 0.6 };
   return (
-    <motion.p
-      key={source}
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      transition={reduced ? curves.fade : curves.enter}
-      data-setting-source={source}
-      className="flex min-h-6 items-center gap-1.5 text-xs"
-    >
-      {source === 'default' && <span className="text-muted-foreground">Follows the default</span>}
-      {source === 'board-owns' && (
-        <span className="text-muted-foreground">This board sets its own</span>
-      )}
-      {source === 'board' && (
-        <>
-          <span className="font-medium text-[var(--brand-link)]">Set for this board</span>
-          <span aria-hidden className="text-muted-foreground">
-            ·
-          </span>
-          <button
-            type="button"
-            aria-label={`Reset ${label} to the default`}
+    <AnimatePresence initial={false}>
+      {shown && (
+        <motion.span
+          initial={hidden}
+          animate={{ opacity: 1, scale: 1 }}
+          exit={hidden}
+          transition={reduced ? curves.fade : springs.snappy}
+          className="-my-1 flex"
+        >
+          <IconButton
+            label={`Reset ${label} to the default`}
             onClick={() => {
               haptics.selection();
               onReset();
             }}
-            // A small word with a full finger's reach around it.
-            className="relative rounded-md px-1 font-medium text-foreground underline-offset-2 outline-none after:absolute after:-inset-x-2 after:-inset-y-3 after:content-[''] hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/60"
+            // A small mark with a full finger's reach around it.
+            className="relative size-7 text-muted-foreground after:absolute after:-inset-1.5 after:content-[''] hover:text-foreground [&_svg]:size-3.5"
           >
-            Reset
-          </button>
-        </>
+            <RotateCcw />
+          </IconButton>
+        </motion.span>
       )}
-    </motion.p>
+    </AnimatePresence>
   );
 }
 
 /**
- * Board settings. On a project board they open on the board's own (`This board`), where each
- * row says whether it follows the default and resets alone, and `Default` beside it edits the
- * default; on the workspace board and in Settings they edit the default.
+ * Board settings. On a project board they open on the board's own (`This board`), where a
+ * setting the board sets for itself has a reset beside its name, and `Default` beside it edits
+ * the default; on the workspace board and in Settings they edit the default.
  */
 export function BoardSettingsControls({
   includeTheme = true,
@@ -358,9 +349,9 @@ export function BoardSettingsControls({
   const toggles = useBoardToggles(editor);
   const row = (key: keyof BoardSettings, label: string) => ({
     label,
-    caption: (
-      <SourceCaption
-        source={editor.source(key)}
+    after: (
+      <ResetSetting
+        shown={editor.source(key) === 'board'}
         label={label}
         onReset={() => isOverrideKey(key) && editor.reset(key)}
       />

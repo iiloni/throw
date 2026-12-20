@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const media = vi.hoisted(() => ({ desktop: true, coarse: false }));
@@ -50,11 +50,8 @@ describe('on a project board', () => {
   });
   const boardId = () => board.get().projectId;
   const cards = () => screen.getByRole('switch', { name: 'Subtasks as cards' });
-  const caption = (label: string) =>
-    screen
-      .getByRole('switch', { name: label })
-      .parentElement?.querySelector('[data-setting-source]')
-      ?.getAttribute('data-setting-source');
+  const reset = (label: string) =>
+    screen.queryByRole('button', { name: `Reset ${label} to the default` });
 
   it('sets a setting for this board alone and resets it to the default', () => {
     render(<BoardSettingsControls includeTheme={false} />);
@@ -62,24 +59,24 @@ describe('on a project board', () => {
       'aria-pressed',
       'true',
     );
-    expect(caption('Subtasks as cards')).toBe('default');
-    expect(screen.getAllByText('Follows the default').length).toBeGreaterThan(1);
+    // A setting following the default offers no reset.
+    expect(screen.queryAllByRole('button', { name: /^Reset .* to the default$/ })).toHaveLength(0);
     // Scrollbars draws every scrollbar in the app, so only the default has it.
     expect(screen.queryByRole('switch', { name: 'Scrollbars' })).toBeNull();
 
     fireEvent.click(cards());
     expect(cards()).toHaveAttribute('aria-checked', 'true');
-    expect(caption('Subtasks as cards')).toBe('board');
+    expect(reset('Subtasks as cards')).toBeInTheDocument();
+    expect(reset('Priority labels')).toBeNull();
     expect(storedOverrides(boardId())).toEqual({ subtasksAsCards: true });
     expect(storedDefaults().subtasksAsCards).toBe(false);
 
     fireEvent.click(screen.getByRole('button', { name: 'Reset Subtasks as cards to the default' }));
     expect(cards()).toHaveAttribute('aria-checked', 'false');
-    expect(caption('Subtasks as cards')).toBe('default');
     expect(storedOverrides(boardId())).toEqual({});
   });
 
-  it('edits the default beside it, marking what this board sets for itself', () => {
+  it('edits the default beside it, leaving what this board sets for itself', async () => {
     setBoardSetting(boardId(), 'zoneLabels', true);
     render(<BoardSettingsControls includeTheme={false} />);
     fireEvent.click(screen.getByRole('button', { name: 'Default' }));
@@ -87,8 +84,8 @@ describe('on a project board', () => {
       'aria-checked',
       'false',
     );
-    expect(caption('Priority labels')).toBe('board-owns');
-    expect(caption('Subtasks as cards')).toBeUndefined();
+    // Resets belong to This board.
+    await waitFor(() => expect(reset('Priority labels')).toBeNull());
     expect(screen.getByRole('switch', { name: 'Scrollbars' })).toBeInTheDocument();
     fireEvent.click(cards());
     expect(storedDefaults().subtasksAsCards).toBe(true);

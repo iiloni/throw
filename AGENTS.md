@@ -459,8 +459,8 @@ override setting by setting (THR-299, `Board/boardSettings.ts`): only its overri
 `throw-board-settings:<project id>`, parsed field by field so a bad one drops alone. The workspace
 board never overrides (`overrideTarget`), and Scrollbars stays app-wide. `useBoardSettings` reads
 the board on screen's effective settings, and the store's `subtasksAsCards` follows them
-(`followSubtasksAsCards`). `BoardSettingsControls` opens on This board for a project board, each row
-captioned as following the default or set here with its Reset, beside a Default scope;
+(`followSubtasksAsCards`). `BoardSettingsControls` opens on This board for a project board, a reset
+beside the name of each setting it sets (`ResetSetting`), beside a Default scope;
 Settings → General passes `boardId={null}` and project settings' General page the project's id.
 With subtasks as cards (the shown board's setting), an open parent steps aside from both boards while its subtasks stand
 for it (`parentsAside` and `isCard` in `Board/model.ts`, read by `listTasks`, `countIn` and

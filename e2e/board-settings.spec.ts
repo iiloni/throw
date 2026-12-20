@@ -74,7 +74,9 @@ test('a project board sets subtasks as cards for itself while other boards follo
   // The default is left as it was.
   await settings.getByRole('button', { name: 'Default', exact: true }).click();
   await expect(cards).toHaveAttribute('aria-checked', 'false');
-  await expect(settings.getByText('This board sets its own', { exact: true })).toBeVisible();
+  await expect(reset).toHaveCount(0);
+  await settings.getByRole('button', { name: 'This board', exact: true }).click();
+  await expect(reset).toBeVisible();
   if (isMobile) {
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
