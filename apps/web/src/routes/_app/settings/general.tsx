@@ -24,9 +24,12 @@ function GeneralSettings() {
         <ClockPicker value={clock} onChange={setClock} />
       </SettingsSection>
       <AppIconPicker />
-      <SettingsSection title="Board">
+      <SettingsSection
+        title="Board"
+        description="The default for every board. A project board can set any of these for itself in its board settings."
+      >
         <div className="px-4 py-1.5">
-          <BoardSettingsControls includeTheme={false} />
+          <BoardSettingsControls includeTheme={false} boardId={null} />
         </div>
       </SettingsSection>
     </div>

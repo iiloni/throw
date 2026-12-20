@@ -4,6 +4,7 @@ import { Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { useShell } from '@/components/AppShell/shell';
+import { BoardSettingsControls } from '@/components/Board/BoardSettingsPanel';
 import { ColorPicker } from '@/components/ColorPicker/ColorPicker';
 import { GithubConnectionSettings } from '@/components/GithubConnection/GithubConnection';
 import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurface';
@@ -65,6 +66,14 @@ export function ProjectSettings({
       {section === 'general' && (
         <div className="flex flex-col gap-6">
           <ProjectAppearance project={project} />
+          <SettingsSection
+            title="Board"
+            description="How this project’s board looks on this device. Each setting follows the default until it is set for this board."
+          >
+            <div className="px-4 py-1.5">
+              <BoardSettingsControls includeTheme={false} boardId={project.id} />
+            </div>
+          </SettingsSection>
           <ProjectKey project={project} />
           <WorkflowInstructions
             value={project.instructions}

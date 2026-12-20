@@ -81,10 +81,10 @@ import {
   current,
   railResize,
   selectProject,
-  setSubtasksAsCards,
   setTaskPaneExpanded,
   setTaskPaneWidth,
   taskPaneResize,
+  toggleSubtasksAsCards,
   update,
   useBoardSettings,
   useCollapsedColumns,
@@ -218,7 +218,7 @@ export function DesktopBoard({ onReset }: { onReset?: () => void }) {
   const state = board.use();
   const held = drag.use();
   const { project } = current(state);
-  const [settings] = useBoardSettings();
+  const settings = useBoardSettings();
   // Bound rails sit at the two ends of the columns' scroller and scroll away with them.
   const backlogBound = settings.backlogRail === 'bound';
   const closedBound = settings.closedRail === 'bound';
@@ -350,7 +350,7 @@ export function DesktopBoard({ onReset }: { onReset?: () => void }) {
               state.subtasksAsCards ? 'Keep subtasks with their parent' : 'Show subtasks as cards'
             }
             aria-pressed={state.subtasksAsCards}
-            onClick={() => setSubtasksAsCards(!state.subtasksAsCards)}
+            onClick={() => toggleSubtasksAsCards(!state.subtasksAsCards)}
             className={cn('size-10', state.subtasksAsCards && 'bg-accent')}
           >
             <ListTree />

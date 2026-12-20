@@ -174,7 +174,7 @@ function LaneColumn({
   onCollapse?: () => void;
 }) {
   const state = board.use();
-  const [settings] = useBoardSettings();
+  const settings = useBoardSettings();
   const held = drag.use();
   const reduced = useReducedMotion();
   const { project, tasks } = current(state);

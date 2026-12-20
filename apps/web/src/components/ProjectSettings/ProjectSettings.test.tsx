@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import type { Project, Status, Task } from '@throw/shared';
 import type { ReactNode } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { storedDefaults, storedOverrides } from '@/components/Board/boardSettings';
 
 const project: Project = {
   id: 'project',
@@ -55,6 +56,7 @@ vi.mock('@/lib/projectIconImage', async (original) => ({
 }));
 vi.mock('@/components/AppShell/shell', () => ({ useShell: () => ({ selectWorkspace: vi.fn() }) }));
 vi.mock('@/components/TagManager/TagManager', () => ({ TagManager: () => null }));
+vi.mock('@/lib/media', () => ({ useDesktop: () => true, useMedia: () => false }));
 vi.mock('@/components/ManagementSurface/ManagementSurface', () => ({
   ManagementSurface: ({
     open,
@@ -230,6 +232,19 @@ it('saves appearance as it changes, and a name only once left with a real change
   expect(actions.updateProject).toHaveBeenLastCalledWith(project.id, { color: 'blue' });
   fireEvent.click(screen.getByRole('button', { name: 'Home icon' }));
   expect(actions.updateProject).toHaveBeenLastCalledWith(project.id, { icon: 'house' });
+});
+
+it('sets the project’s own board settings over the default', () => {
+  localStorage.clear();
+  render(<ProjectSettings project={project} section="general" />);
+  const section = screen.getByRole('region', { name: 'Board' });
+  expect(within(section).getByRole('button', { name: 'This board' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  fireEvent.click(within(section).getByRole('switch', { name: 'Subtasks as cards' }));
+  expect(storedOverrides(project.id)).toEqual({ subtasksAsCards: true });
+  expect(storedDefaults().subtasksAsCards).toBe(false);
 });
 
 it('uploads an image as the project’s icon where the server keeps them', async () => {

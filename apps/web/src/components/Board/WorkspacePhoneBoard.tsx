@@ -166,7 +166,7 @@ const LanePage = memo(function LanePage({ lane }: { lane: Lane }) {
   const state = board.use();
   const held = drag.use();
   const { project } = current(state);
-  const [settings] = useBoardSettings();
+  const settings = useBoardSettings();
   const target = lane.id;
   const bands = bandsOf(state, listTasks(state, target));
   const over = makingWay(held) && held.target?.kind === 'status';

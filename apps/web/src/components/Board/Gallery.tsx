@@ -98,7 +98,7 @@ export const ZoneGallery = memo(function ZoneGallery({
 }) {
   const state = board.use();
   const held = drag.use();
-  const [settings] = useBoardSettings();
+  const settings = useBoardSettings();
   const reducedMotion = useReducedMotion();
   const { project } = current(state);
   const tasks = listTasks(state, zone);

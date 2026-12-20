@@ -86,7 +86,7 @@ export function BoardColumn({
   className,
   children,
 }: Props) {
-  const [settings] = useBoardSettings();
+  const settings = useBoardSettings();
   const reduced = useReducedMotion();
   const [was, setWas] = useState(collapsed);
   const [toggled, setToggled] = useState(false);
