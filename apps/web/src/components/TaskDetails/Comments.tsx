@@ -276,9 +276,11 @@ function Swap({
         settle();
         stopRevealing.current?.();
       }}
+      // The content's own height is where a springing box comes to rest (`revealPosted`).
+      data-swap=""
       className={cn('relative', className)}
     >
-      <div ref={content} className="flow-root">
+      <div ref={content} data-swap-content="" className="flow-root">
         <motion.div
           key={swapKey}
           initial={swapKey === first && shown.current === first ? false : { opacity: 0 }}

@@ -95,6 +95,55 @@ async function sendAtFoot(scope: Locator) {
   await send.click();
 }
 
+/**
+ * Sends from the thread's end, then follows the comment above the composer on every painted
+ * frame until it has rested: how far it moved down at any step, which the reader sees as the
+ * thread bouncing. Sampled where a resize observer on a probe resized each frame is told, after
+ * every animation frame callback and layout, just before the paint.
+ */
+async function sendFromEnd(page: Page, scope: Locator) {
+  await scope.evaluate((section) => {
+    const panel = section.querySelector('[role="tabpanel"][id$="-comments"]')!;
+    const scroller = panel.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+    scroller.scrollTop = scroller.scrollHeight;
+  });
+  await page.waitForTimeout(300);
+  const drops = scope.evaluate(
+    (section) =>
+      new Promise<number>((resolve) => {
+        const panel = section.querySelector('[role="tabpanel"][id$="-comments"]')!;
+        const scroller = panel.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+        const items = panel.querySelectorAll<HTMLElement>(':scope > ol > li');
+        const above = items[items.length - 1]!;
+        const at = () => above.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+        const probe = document.createElement('div');
+        document.body.append(probe);
+        let last = at();
+        let drop = 0;
+        let flip = 0;
+        const started = performance.now();
+        const observer = new ResizeObserver(() => {
+          const now = at();
+          drop = Math.max(drop, now - last);
+          last = now;
+        });
+        observer.observe(probe);
+        const step = () => {
+          flip = 1 - flip;
+          probe.style.width = `${flip}px`;
+          if (performance.now() - started < 1800) return requestAnimationFrame(step);
+          observer.disconnect();
+          probe.remove();
+          resolve(drop);
+        };
+        requestAnimationFrame(step);
+      }),
+  );
+  await editorIn(scope).press('ControlOrMeta+Enter');
+  // Within the pixel that the prompt's room is rounded to as it takes its height over.
+  expect(await drops).toBeLessThanOrEqual(1.5);
+}
+
 /** Several lines, so the comment stands taller than the composer's room left in view. */
 async function writeLong(page: Page, editor: Locator, label: string) {
   await editor.fill(`${label} line 1`);
@@ -134,6 +183,20 @@ test('a comment posted in the task pane or on a phone comes into view', async ({
   await writeLong(page, editor, 'Again');
   await sendAtFoot(history);
   await expectPostedInView(page, history, 'Again line 8');
+});
+
+test('the comments above never drop as a comment posted at the end opens', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const f = await fixture(page);
+  await postComments(page, f.headers, f.ids['Board parent']!, [LONG, LONG, LONG]);
+  await card(page, 'Board parent').click();
+  const history = pane(page).getByRole('region', { name: 'Task history', exact: true });
+  await expect(commentsIn(history)).toHaveCount(3, { timeout: APP_LOAD_TIMEOUT });
+  await history.getByRole('button', { name: 'Write a comment…' }).click();
+  await expect(editorIn(history)).toBeFocused({ timeout: APP_LOAD_TIMEOUT });
+  await page.keyboard.type('The other comments stay put.');
+  await sendFromEnd(page, history);
+  await expectPostedInView(page, history, 'The other comments stay put.');
 });
 
 test.describe('in a workspace', () => {
@@ -176,6 +239,17 @@ test.describe('in a workspace', () => {
     await writeLong(page, editor, 'Pane');
     await sendAtFoot(thread(page));
     await expectPostedInView(page, thread(page), 'Pane line 8');
+  });
+
+  test('the thread never drops as a comment posted at its end opens', async ({ page }) => {
+    await openExpanded(page);
+    await thread(page)
+      .getByRole('button', { name: /Write a comment/ })
+      .click();
+    await expect(editorIn(thread(page))).toBeFocused({ timeout: APP_LOAD_TIMEOUT });
+    await page.keyboard.type('The other comments stay put.');
+    await sendFromEnd(page, thread(page));
+    await expectPostedInView(page, thread(page), 'The other comments stay put.');
   });
 
   test('a reply written beside the thread lands the thread on it', async ({ page }) => {

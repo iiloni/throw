@@ -1,5 +1,5 @@
 import { ArrowDown } from 'lucide-react';
-import { AnimatePresence, animate, useReducedMotion } from 'motion/react';
+import { AnimatePresence, animate, cancelFrame, frame, useReducedMotion } from 'motion/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FloatingToolbar } from '@/components/FloatingToolbar/FloatingToolbar';
 import { IconButton } from '@/components/IconButton/IconButton';
@@ -56,46 +56,66 @@ export function useScrollEdges(element: HTMLElement | null): ScrollEdges {
 /** Frames a followed goal must hold still for before the scroll lets it go. */
 const STILL_FRAMES = 6;
 /** Longest a scroll keeps following its goal once it has arrived (ms). */
-const FOLLOW_FOR = 1500;
+const FOLLOW_FOR = 3000;
 
 /**
  * Scrolls `element` to `goal()`, frame by frame toward wherever the goal is on each frame: the
  * browser's smooth scroll aims at the goal as it was asked, and stops short when what it passes
  * grows (comments taking their editors as they come into view). With `follow`, it then keeps
  * to the goal until it has held still for a few frames (a card still laying out, a dock or
- * keyboard going), and `instant` lands there without the spring, for reduced motion. The
- * reader's own scroll ends it. Returns a function that stops it.
+ * keyboard going) once `until` holds, and `instant` lands there without the spring, for reduced
+ * motion. The reader's own scroll ends it, and `onSettle` is told once it has ended either way.
+ * Returns a function that stops it.
+ *
+ * Each step is measured and written after motion has drawn the frame (`frame.postRender`): a
+ * scroll written while one spring in the content has moved and another has not would be
+ * clamped to the shorter content in between, and taken back on screen.
  */
 export function scrollToward(
   element: HTMLElement,
   goal: () => number,
-  { follow = false, instant = false }: { follow?: boolean; instant?: boolean } = {},
+  {
+    follow = false,
+    instant = false,
+    until,
+    onSettle,
+  }: { follow?: boolean; instant?: boolean; until?: () => boolean; onSettle?: () => void } = {},
 ) {
   const from = element.scrollTop;
   let controls: ReturnType<typeof animate> | null = null;
-  let following = 0;
+  let progress = 0;
+  let settled = false;
   const stop = () => {
     controls?.stop();
     settle();
   };
   const settle = () => {
-    cancelAnimationFrame(following);
+    cancelFrame(step);
+    cancelFrame(keepStep);
     element.removeEventListener('wheel', stop);
     element.removeEventListener('touchstart', stop);
+    if (settled) return;
+    settled = true;
+    onSettle?.();
   };
+  function step() {
+    element.scrollTop = from + (goal() - from) * Math.min(progress, 1);
+  }
+  let started = 0;
+  let last = Number.NaN;
+  let still = 0;
+  function keepStep() {
+    const to = goal();
+    still = Math.abs(to - last) < 0.5 ? still + 1 : 0;
+    last = to;
+    element.scrollTop = to;
+    if ((still >= STILL_FRAMES && (until?.() ?? true)) || performance.now() - started > FOLLOW_FOR)
+      settle();
+    else frame.postRender(keepStep);
+  }
   const keep = () => {
-    const started = performance.now();
-    let last = Number.NaN;
-    let still = 0;
-    const step = (now: number) => {
-      const to = goal();
-      still = Math.abs(to - last) < 0.5 ? still + 1 : 0;
-      last = to;
-      element.scrollTop = to;
-      if (still >= STILL_FRAMES || now - started > FOLLOW_FOR) settle();
-      else following = requestAnimationFrame(step);
-    };
-    step(started);
+    started = performance.now();
+    keepStep();
   };
   element.addEventListener('wheel', stop, { passive: true });
   element.addEventListener('touchstart', stop, { passive: true });
@@ -109,13 +129,18 @@ export function scrollToward(
   }
   controls = animate(0, 1, {
     ...springs.pane,
-    onUpdate: (progress) => {
-      element.scrollTop = from + (goal() - from) * Math.min(progress, 1);
+    onUpdate: (value) => {
+      progress = value;
+      frame.postRender(step);
     },
     onComplete: () => {
-      if (follow) return keep();
-      element.scrollTop = goal();
-      settle();
+      progress = 1;
+      frame.postRender(() => {
+        if (settled) return;
+        if (follow) return keep();
+        element.scrollTop = goal();
+        settle();
+      });
     },
   });
   return stop;

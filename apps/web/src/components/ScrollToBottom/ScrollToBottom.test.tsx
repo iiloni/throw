@@ -140,6 +140,22 @@ describe('scrollToward', () => {
     await waitFor(() => expect(element.scrollTop).toBe(650));
   });
 
+  it('keeps following until `until` holds, then settles', async () => {
+    const element = scroller({ height: 2000, client: 500, top: 0 });
+    let ready = false;
+    const settled = vi.fn();
+    scrollToward(element, () => 600, {
+      follow: true,
+      instant: true,
+      until: () => ready,
+      onSettle: settled,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(settled).not.toHaveBeenCalled();
+    ready = true;
+    await waitFor(() => expect(settled).toHaveBeenCalledOnce());
+  });
+
   it('lets the reader’s own scroll stop it while it follows', async () => {
     const element = scroller({ height: 2000, client: 500, top: 0 });
     let goal = 600;
