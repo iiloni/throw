@@ -329,14 +329,30 @@ test.describe('writing a comment beside the thread', () => {
     await openExpanded(page, 'Earlier position', false);
     await pane(page).getByRole('button', { name: 'Back to the board', exact: true }).click();
     await expect(pane(page)).toHaveCount(0);
+    // The comments are on the device before the task opens: their syncing in after it is the
+    // thread's own case above, and a slow first sync is not what this measures.
+    await expect
+      .poll(
+        () =>
+          page.evaluate(async (taskId) => {
+            const { commentsCollection } = await import('/src/lib/collections.ts');
+            return [...commentsCollection.values()].filter((comment) => comment.taskId === taskId)
+              .length;
+          }, f.ids['Board parent']!),
+        { timeout: APP_LOAD_TIMEOUT },
+      )
+      .toBe(4);
 
     // The thread through the opening, at each frame and between it and the next: a scroll
-    // clamped by a task's layout is painted unless it is taken back before the frame.
+    // clamped by a task's layout is painted unless it is taken back before the frame. Sampled
+    // until every comment has taken its editor and a few frames have settled after.
     const frames = page.evaluate(
-      () =>
-        new Promise<{ top: number; max: number }[]>((resolve) => {
+      ([comments, timeout]) =>
+        new Promise<{ samples: { top: number; max: number }[]; mounted: number }>((resolve) => {
           const samples: { top: number; max: number }[] = [];
           const started = performance.now();
+          let mounted = 0;
+          let doneAt = 0;
           const sample = () => {
             const scroller = document.querySelector<HTMLElement>(
               '[data-task-timeline="pane"] [data-slot="scroll-area-viewport"]',
@@ -350,14 +366,23 @@ test.describe('writing a comment beside the thread', () => {
           const step = () => {
             sample();
             setTimeout(sample, 0);
-            if (performance.now() - started > 3000) return resolve(samples);
+            const now = performance.now();
+            mounted = document.querySelectorAll(
+              '[data-task-timeline="pane"] .comment-body .bn-editor',
+            ).length;
+            if (!doneAt && mounted >= comments) doneAt = now;
+            if ((doneAt && now - doneAt > 500) || now - started > timeout)
+              return resolve({ samples, mounted });
             requestAnimationFrame(step);
           };
           requestAnimationFrame(step);
         }),
+      [4, APP_LOAD_TIMEOUT] as const,
     );
     await card(page, 'Board parent').click();
-    const painted = await frames;
+    const { samples: painted, mounted } = await frames;
+    // The window covers every comment's swap into its editor.
+    expect(mounted).toBe(4);
     const arrived = painted.findIndex(({ top, max }) => max > 100 && max - top < 2);
     expect(arrived).toBeGreaterThanOrEqual(0);
     // Its comment bodies swap in their editors once the pane has opened, which clamps the
