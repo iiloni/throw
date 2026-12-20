@@ -365,7 +365,7 @@ export function throwMcpServer(connection: McpActor | SharedCredential, instruct
   register(
     'link_github',
     mcpTools.link_github,
-    'Link an issue or pull request from an enabled repository the project follows. The task and GitHub URL suffice. With a repository token, Throw reads that PR once per call, without a task key in its title or branch. No status rules run.',
+    'Link an issue or pull request from an enabled repository the project follows. The task and GitHub URL suffice. With a repository token, Throw reads that PR or issue once per call (an issue needs the token’s Issues: Read), without a task key in its title or branch. No status rules run.',
     async (actor, input) => addGithubLink(actor, (await requireTask(actor, input.task)).id, input),
   );
   register(

@@ -19,7 +19,7 @@ import { decryptSecret } from '../webhooks/signing';
 import { GithubApi } from './api';
 import { githubSecretKey } from './config';
 import { activeTask, publicLink, recordLink, taskFields } from './linkData';
-import { itemMetadata, pullRequestSchema, writeLink } from './linkEvents';
+import { itemMetadata, itemSchema, pullRequestSchema, writeLink } from './linkEvents';
 
 const visible = (tx: Db | Transaction, actor: WriteActor, taskId: string) =>
   and(
@@ -58,9 +58,35 @@ const eligible = (tx: Db | Transaction, actor: LinkActor, taskId: string) =>
 const singlePull = pullRequestSchema.extend({
   base: z.object({ repo: z.object({ full_name: z.string() }) }).optional(),
 });
+// GitHub tells a pull request through the issues API too, marked by `pull_request`.
+const singleIssue = itemSchema.extend({
+  pull_request: z.unknown().optional(),
+  repository_url: z.string().optional(),
+});
+
+/** What GitHub says of the item now, or null when it cannot say. */
+async function itemSnapshot(api: GithubApi, repo: string, item: Item) {
+  if (item.kind === 'pr') {
+    const pull = singlePull.safeParse(await api.pull(item.number)).data;
+    return pull &&
+      pull.number === item.number &&
+      (!pull.base || sameGithubRepository(pull.base.repo.full_name, repo))
+      ? itemMetadata(pull, pull)
+      : null;
+  }
+  // Needs the token's Issues: Read, which is optional: without it the link keeps its defaults.
+  const issue = singleIssue.safeParse(await api.issue(item.number).catch(() => null)).data;
+  return issue &&
+    issue.number === item.number &&
+    issue.pull_request === undefined &&
+    (!issue.repository_url ||
+      issue.repository_url.toLowerCase() === `https://api.github.com/repos/${repo.toLowerCase()}`)
+    ? itemMetadata(issue)
+    : null;
+}
 
 /** Read only the bound repository, before taking any locks. A retry can refresh a placeholder. */
-async function readPull(actor: LinkActor, taskId: string, item: Item) {
+async function readItem(actor: LinkActor, taskId: string, item: Item) {
   const [connection] = await db
     .select({ ...connectionFields, projectId: tasks.projectId, linkId: links.id })
     .from(tasks)
@@ -88,14 +114,7 @@ async function readPull(actor: LinkActor, taskId: string, item: Item) {
   const token = decryptSecret(connection.encryptedToken, githubSecretKey);
   if (!token) return null;
   const api = new GithubApi(connection.repo, token, AbortSignal.timeout(5000));
-  const pull = singlePull.safeParse(await api.pull(item.number)).data;
-  const metadata =
-    pull &&
-    pull.number === item.number &&
-    (!pull.base || sameGithubRepository(pull.base.repo.full_name, connection.repo))
-      ? itemMetadata(pull, pull)
-      : null;
-  return { connection, metadata };
+  return { connection, metadata: await itemSnapshot(api, connection.repo, item) };
 }
 
 export async function addGithubLink(
@@ -107,7 +126,7 @@ export async function addGithubLink(
   if (!item) throw new LinkError('Invalid GitHub URL', 400);
   if (item.kind === 'issue' && (input.state === 'draft' || input.state === 'merged'))
     throw new LinkError('An issue must be open or closed', 400);
-  const snapshot = item.kind === 'pr' ? await readPull(actor, taskId, item) : null;
+  const snapshot = await readItem(actor, taskId, item);
   return db.transaction(async (tx) => {
     const find = () =>
       tx

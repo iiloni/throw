@@ -359,6 +359,53 @@ export const linkGithubRequestSchema = z.object({
   state: state.optional(),
 });
 
+/**
+ * A pull request or issue as GitHub tells it now, offered by the Link to GitHub picker before
+ * it is linked (THR-175). Never stored.
+ */
+export const githubItemSchema = z.object({
+  repo: z.string(),
+  kind,
+  number: z.int().positive(),
+  url: z.url(),
+  title: z.string(),
+  state,
+  updatedAt: timestampSchema,
+});
+export type GithubItem = z.infer<typeof githubItemSchema>;
+
+/** The longest search the picker sends. The server trims it further to fit GitHub’s 256 with the repository. */
+export const GITHUB_ITEM_QUERY_MAX = 200;
+
+/**
+ * `GET /api/integrations/github/projects/:projectId/items`: the recently updated items of the
+ * repositories the project follows and has on, or those that match `q`, or the item numbered
+ * `number` (in `repo` alone, when given).
+ */
+export const githubItemsQuerySchema = z.object({
+  q: z.string().max(GITHUB_ITEM_QUERY_MAX).optional(),
+  number: z.coerce.number().int().positive().max(2147483647).optional(),
+  repo: z.string().max(300).optional(),
+});
+export type GithubItemsQuery = z.input<typeof githubItemsQuerySchema>;
+
+/**
+ * Why GitHub did not answer fully for a repository: it has no token (`token`), its rate limit
+ * is used up (`limited`), it could not be read (`unavailable`), or the token cannot read its
+ * issues, so only pull requests are offered (`issues`). A reason a later server adds reads as
+ * `unavailable`.
+ */
+export const githubItemsGapSchema = z.object({
+  repo: z.string(),
+  reason: z.enum(['token', 'limited', 'unavailable', 'issues']).catch('unavailable'),
+});
+export type GithubItemsGap = z.infer<typeof githubItemsGapSchema>;
+export const githubItemsResponseSchema = z.object({
+  items: z.array(githubItemSchema),
+  gaps: z.array(githubItemsGapSchema),
+});
+export type GithubItemsResponse = z.infer<typeof githubItemsResponseSchema>;
+
 export const createGithubReleaseSchema = z.strictObject({
   repo: githubRepositorySchema,
   tagName: z.string().trim().min(1).max(1024),

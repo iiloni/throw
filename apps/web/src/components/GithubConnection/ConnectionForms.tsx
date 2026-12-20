@@ -159,7 +159,7 @@ function TokenField({
       hint={
         stored
           ? 'A token is stored. Leave this empty to keep it; Throw never shows it again.'
-          : 'A fine-grained token limited to this repository. Throw stores it encrypted and never shows it again.'
+          : 'A fine-grained, read-only token limited to this repository, with Contents and Pull requests. Adding Issues lets the link picker find issues too. Throw stores it encrypted and never shows it again.'
       }
     >
       {(id, hintId) => (

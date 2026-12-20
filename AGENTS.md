@@ -342,13 +342,18 @@ the task whose text it is; the editor decorates with `DescriptionEditor/taskRefe
 tasks after `#` (`DescriptionTaskMenu.tsx`) and shows `TaskReferenceCard` on desktop.
 A task's linked pull requests and issues show in its Links tab or side column
 (`components/TaskGithubLinks`). Link to GitHub (`GithubLinkPicker.tsx` there) is its own picker,
-apart from the relation picker: it links a pasted address, `owner/repo#123`, `repo#123` or `#123`
-from any repository the project follows and has on (`useGithubRepositories`, `pastedGithubItems`
-in `lib/githubLinks.ts`; with several, `#123` offers each repository) and binds the project's
-releases (`lib/releaseBindings.ts`), online only. The picker and MCP's `link_github` share
-`addGithubLink` in `github/manualLinks.ts` (THR-298). With a token it reads just the attached PR
-outside the transaction, rechecks the binding under lock and uses `writeLink` without running
-status rules. A repeat can refresh the snapshot quietly. Release pills, picker options and the boards'
+apart from the relation picker: it opens on the followed repositories' recently updated pull
+requests and issues above the releases, filters them as you type and adds GitHub's search
+(THR-175: `GET …/projects/:projectId/items` in `github/items.ts`, which reads GitHub with each
+connection's token, keeps answers a minute and reports what it could not read as `gaps`;
+`useGithubItems` and `githubItemQuestion` in `lib/githubLinks.ts`). It links a pasted address,
+`owner/repo#123`, `repo#123` or `#123` from any repository the project follows and has on
+(`useGithubRepositories`, `pastedGithubItems`), showing the item GitHub has for it, or, where
+GitHub cannot say (no token, no Issues: Read, its limit, an older server's 404), each kind in
+each repository, and binds the project's releases (`lib/releaseBindings.ts`), online only. The
+picker and MCP's `link_github` share `addGithubLink` in `github/manualLinks.ts` (THR-298). With a
+token it reads just the attached PR or issue outside the transaction, rechecks the binding under
+lock and uses `writeLink` without running status rules. A repeat can refresh the snapshot quietly. Release pills, picker options and the boards'
 Release filter name a release's repository only where one project's releases span several
 (`releaseRepoNames` in `lib/githubReleases.ts`).
 The web links in a task's description and comments preview after its GitHub links (ADR 0020):

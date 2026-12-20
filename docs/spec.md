@@ -107,8 +107,9 @@ integrations.
   webhooks. Task keys in pull requests and issues link them to
   tasks. Devices sync link metadata, review decisions and check counts for offline use.
   The task view lists linked pull requests and issues with their state, review and checks,
-  and takes a pasted address to link one by hand. With a repository token, pasting a pull
-  request or attaching it through MCP reads its details once, even without a task key in
+  and finds or takes a pasted address to link one by hand. With a repository token, the link
+  picker lists and searches the repository's pull requests and issues, and pasting a pull
+  request or issue or attaching it through MCP reads its details once, even without a task key in
   GitHub, a webhook or a history import. A card shows a quiet pull request mark, previewed
   on hover with a mouse.
   A project can opt into status rules: a linked pull request opened, reopened or converted
@@ -306,9 +307,13 @@ one (2026-11-22). A link is one of three kinds, and each task sees it from its o
   hand the search takes focus at once; a touch screen keeps its keyboard down until the
   field is tapped, so the suggestions stay in view.
 - “Link to GitHub” sits beside “Link a task” while the project follows a repository or
-  has releases ([ADR 0017](decisions/0017-github-integration.md)). Its picker links a pasted
-  pull request or issue from any repository the project follows (or `owner/repo#123`,
-  `repo#123`, or `#123`, which offers each repository when there are several), or puts the task in and takes it out of the project's
+  has releases ([ADR 0017](decisions/0017-github-integration.md)). Its picker opens on the
+  recently updated pull requests and issues of the repositories the project follows, open ones
+  first, above the releases, and searches them on GitHub as you type, marking those already
+  linked; this needs the repository's access token, and its issues need the token's optional
+  Issues: Read. It also links a pasted pull request or issue from any repository the project
+  follows (or `owner/repo#123`, `repo#123`, or `#123`, which shows the item it names, or offers
+  each repository when GitHub cannot say), or puts the task in and takes it out of the project's
   releases. It is kept apart from relations, which are between tasks. It works online only, and
   releases alone are offered while the project is disconnected.
 - A card whose blocker is still open (not closed, not in the trash, in any project) shows a

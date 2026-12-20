@@ -104,7 +104,11 @@ others you want to reconnect.
 ### Attach a pull request from a shared repository
 
 In **Settings → GitHub**, connect the repository with a personal access token that can
-read its pull requests. Keep the connection enabled and have the task's project follow it.
+read its pull requests: a fine-grained, read-only token for that one repository with
+**Contents: Read** and **Pull requests: Read** (Metadata comes with them). **Issues: Read** is
+optional: with it, the Link to GitHub picker also lists and finds the repository's issues and
+a linked issue takes its real title and state. Without it the picker offers pull requests
+alone, and an issue linked by its address or number keeps its default details. Keep the connection enabled and have the task's project follow it.
 You can skip installing the webhook on GitHub and skip History sync. An agent with
 Contributor or Full access to the project can then call
 `link_github({ task: "APP-42", url: "https://github.com/acme/shared/pull/17" })`.

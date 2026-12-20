@@ -30,6 +30,8 @@ const item = z.object({
   state: z.enum(['open', 'closed']),
   updated_at: z.iso.datetime(),
 });
+/** An issue, or what pull requests and issues share, as GitHub describes it. */
+export const itemSchema = item;
 /** A pull request as GitHub's webhooks and REST API describe it. */
 export const pullRequestSchema = item.extend({
   draft: z.boolean().optional(),
