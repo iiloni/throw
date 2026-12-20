@@ -20,7 +20,11 @@ import {
 } from 'react';
 import { z } from 'zod';
 import { Collapse } from '@/components/Collapse/Collapse';
-import { ScrollToBottom, useScrollToBottom } from '@/components/ScrollToBottom/ScrollToBottom';
+import {
+  ScrollToBottom,
+  scrollToward,
+  useScrollToBottom,
+} from '@/components/ScrollToBottom/ScrollToBottom';
 import { SegmentedTabs } from '@/components/SegmentedTabs/SegmentedTabs';
 import { useTabSwipe } from '@/components/SegmentedTabs/useTabSwipe';
 import { Button } from '@/components/ui/button';
@@ -259,6 +263,110 @@ function showInThread(section: HTMLElement, id: string, reducedMotion: boolean, 
 
 const threadScrolls = new WeakMap<HTMLElement, { stop: () => void }>();
 
+/** The height a box springing its height (a comment arriving, the prompt) comes to rest at. */
+function restingHeight(box: HTMLElement, content: Element | null | undefined) {
+  return content instanceof HTMLElement ? content.offsetHeight : box.offsetHeight;
+}
+
+/**
+ * Brings the comment `id`, just posted, into full view in `scroller` (the pane's thread, the
+ * desktop card, the phone's task), and the prompt below it as well when both fit (THR-300). It
+ * moves no further than it must from where the reader was, and a comment taller than the view
+ * is shown from its head.
+ *
+ * Called as the comment is posted, before the thread changes. The composer's surface keeps its
+ * height until its swap to the prompt takes it over: the arriving card measures itself in that
+ * same commit, and a thread laid out then with the composer already gone is shorter, so the
+ * browser would take the scroll back and drop the comments above. The scroller's anchoring is
+ * off until it ends, or Firefox moves the thread by itself as the composer gives way. The card
+ * opens its room as the composer folds back into the prompt, the two on springs that keep
+ * different time, so the goal is where they come to rest, not where they are: the scroll then
+ * travels once, never back. It is read again on every frame until it holds still
+ * (`scrollToward`), for what still changes: the card taking its editor, the dock and keyboard
+ * going. A scroll of the reader's own ends it. Returns a function that stops it.
+ */
+function revealPosted(
+  scroller: HTMLElement,
+  section: HTMLElement,
+  id: string,
+  { instant, onSettle }: { instant: boolean; onSettle: () => void },
+) {
+  const started = performance.now();
+  const from = scroller.scrollTop;
+  const anchoring = scroller.style.overflowAnchor;
+  scroller.style.overflowAnchor = 'none';
+  let stopScroll: (() => void) | null = null;
+  let ended = false;
+  const end = () => {
+    if (ended) return;
+    ended = true;
+    scroller.style.overflowAnchor = anchoring;
+    onSettle();
+  };
+  const prompt = section.querySelector<HTMLElement>(
+    '[role="tabpanel"][id$="-comments"] > [data-swap]',
+  );
+  if (prompt) {
+    // `Swap` takes the height over from here, or lets it go when nothing springs.
+    prompt.style.height = `${prompt.offsetHeight}px`;
+    prompt.style.overflow = 'clip';
+  }
+  threadScrolls.get(scroller)?.stop();
+  let waiting = requestAnimationFrame(function find(now) {
+    const item = section.querySelector<HTMLElement>(`[id="history-${id}"]`);
+    if (!item || !scroller.contains(item)) {
+      if (now - started < REVEAL_WITHIN) waiting = requestAnimationFrame(find);
+      else end();
+      return;
+    }
+    stopScroll = scrollToward(
+      scroller,
+      () => {
+        const style = getComputedStyle(scroller);
+        const view = scroller.getBoundingClientRect();
+        // A phone's scroll padding keeps clear of its floating toolbars and dock.
+        const above = Math.max(Number.parseFloat(style.scrollPaddingTop) || 0, REVEAL_MARGIN);
+        const below = Math.max(Number.parseFloat(style.scrollPaddingBottom) || 0, REVEAL_MARGIN);
+        const at = (y: number) => y - view.top + scroller.scrollTop;
+        const box = item.getBoundingClientRect();
+        const height = restingHeight(item, item.firstElementChild);
+        const grows = height - box.height;
+        const top = at(box.top);
+        const foot = top + height;
+        // The prompt, below the comment, moves down as the comment opens.
+        const promptHeight = prompt
+          ? restingHeight(prompt, prompt.querySelector(':scope > [data-swap-content]'))
+          : 0;
+        const shrinks = prompt ? prompt.offsetHeight - promptHeight : 0;
+        const promptFoot = prompt
+          ? at(prompt.getBoundingClientRect().top) + grows + promptHeight
+          : foot;
+        const furthest = scroller.scrollHeight - scroller.clientHeight + grows - shrinks;
+        // The furthest the view can be scrolled with the comment's head still in it.
+        const head = top - above;
+        const showing = (y: number) => y - (scroller.clientHeight - below);
+        const least = showing(promptFoot) <= head ? showing(promptFoot) : showing(foot);
+        const goal = least <= head ? Math.min(Math.max(from, least), head) : head;
+        // Never back past where the reader was: the card may not have laid out its text yet.
+        return Math.min(Math.max(goal, 0), Math.max(furthest, from));
+      },
+      {
+        follow: true,
+        instant,
+        // Its text takes its editor in its turn (THR-284), which can change its height after
+        // the scroll has otherwise come to rest.
+        until: () => item.querySelector('.bn-editor') !== null,
+        onSettle: end,
+      },
+    );
+  });
+  return () => {
+    cancelAnimationFrame(waiting);
+    stopScroll?.();
+    end();
+  };
+}
+
 /** A flag raised until the next frame is drawn. */
 function untilNextFrame() {
   let raised = false;
@@ -328,9 +436,13 @@ function holdAtEnd(scroller: HTMLElement, from: 'end' | 'here') {
       held = false;
       left = true;
     },
-    /** Holds the end again once a scroll that was not the reader's own reaches it. */
+    /**
+     * Holds the end again once a scroll that was not the reader's own reaches it, or at once if
+     * the thread is already there.
+     */
     resume: () => {
       left = false;
+      held = atEnd();
     },
     stop: () => {
       observer?.disconnect();
@@ -668,6 +780,27 @@ export function TaskTimeline({
     [task.id, setComposingFor, beside?.preferred],
   );
   const replyTargetId = replyTarget?.id ?? null;
+  // A comment posted, from below the thread or beside it, is brought into view in the thread
+  // (THR-300); in the pane, landing at the end holds the thread there again.
+  const stopPosted = useRef<(() => void) | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another task's comment is not followed.
+  useEffect(() => () => stopPosted.current?.(), [task.id]);
+  const showPosted = (id: string) => {
+    stopPosted.current?.();
+    stopPosted.current = null;
+    const scroller = pane
+      ? thread.current
+      : section.current?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
+    if (!section.current || !scroller) return;
+    // The end is not held meanwhile: the card and the prompt spring at their own pace, and
+    // following the end they make would move the thread back and forth.
+    const held = hold.current;
+    held?.leave();
+    stopPosted.current = revealPosted(scroller, section.current, id, {
+      instant: reducedMotion === true,
+      onSettle: () => held?.resume(),
+    });
+  };
   // Moving beside the thread brings the comment being answered into view there, to read.
   useEffect(() => {
     if (!besideOn || !replyTargetId || !section.current) return;
@@ -779,10 +912,12 @@ export function TaskTimeline({
       }
       beside={beside && { on: filling, toggle: () => toggleBeside(!filling) }}
       onSave={(body) => {
-        addComment(task.id, body, repliesSupported ? (replyTarget?.id ?? null) : null);
+        const id = addComment(task.id, body, repliesSupported ? (replyTarget?.id ?? null) : null);
         storeCommentReply(task.id, null);
         haptics.success();
         setComposingFor(null);
+        // Before the thread changes: React commits it once this has returned.
+        showPosted(id);
       }}
       onCancel={() => {
         storeCommentReply(task.id, null);
