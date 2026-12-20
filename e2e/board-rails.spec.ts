@@ -94,7 +94,9 @@ test.describe('desktop rails', () => {
     const close = rail(page, name).getByRole('button', { name: `Close ${name.toLowerCase()}` });
     await expect(close).toBeInViewport({ ratio: 1 });
     await close.click();
-    await expect.poll(() => widthOf(rail(page, name))).toBe(64);
+    // The spring closing it dips about a pixel and a half past the strip before it settles, and
+    // a rounded width reads 64 on its way down, so only a rail that has come to rest has closed.
+    await expect.poll(() => restingWidth(rail(page, name))).toBe(64);
   }
 
   const closeBacklog = (page: Page) => closeRail(page, 'Backlog');
