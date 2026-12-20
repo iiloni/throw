@@ -311,7 +311,7 @@ function ResetSetting({
               onReset();
             }}
             // A small mark with a full finger's reach around it.
-            className="relative size-7 text-muted-foreground after:absolute after:-inset-1.5 after:content-[''] hover:text-foreground [&_svg]:size-3.5"
+            className="relative size-7 text-[var(--brand-link)] after:absolute after:-inset-1.5 after:content-[''] hover:text-[var(--brand-link)] [&_svg]:size-3.5"
           >
             <RotateCcw />
           </IconButton>
