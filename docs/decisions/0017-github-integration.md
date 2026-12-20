@@ -214,7 +214,8 @@ project's workspace (404 otherwise), over the repositories the project follows w
 connection is on. With no query it lists each repository's most recently updated items
 (`…/issues?state=all&sort=updated`, 30 a repository); `q` searches with GitHub's
 `/search/issues`, `repo:` added by Throw after removing any `repo:`, `org:`, `user:` or
-`owner:` qualifier from the text, and every result outside the repository dropped; `number`
+`owner:` qualifier from the text (text that was only those asks nothing) and trimming it to
+GitHub's 256 characters, and every result outside the repository dropped; `number`
 reads `…/issues/{number}`, then `…/pulls/{number}`, optionally in one `repo`. Answers carry
 each item's repository, kind, number, address, title, state (draft and merged told apart) and
 last update, open ones first, and are never stored.
@@ -223,15 +224,17 @@ A repository GitHub does not fully answer for is a gap, never an error, so pasti
 working: `token` (webhook mode or no readable token), `limited` (its rate limit), `unavailable`
 (refused, unreachable or unreadable) or `issues`. Listing and reading issues need the token's
 Issues: Read, which the guidance makes optional: without it (403 or 404), recent items fall
-back to `…/pulls?state=all&sort=updated` and say `issues`, a number tries pull requests only,
+back to `…/pulls?state=all&sort=updated` and say `issues`, a number tries pull requests only
+(once the list was refused, an issue's 404 counts as the permission too),
 and search, which needs no permission but finds only what the token can read, says `issues`
 once the token has been found unable to. A client reads a reason a later server adds as
 `unavailable`.
 
 Search allows a token about thirty requests a minute, so the server keeps each answer a
-minute per connection, token and question (sharing one request among callers in flight), and
-after a rate limit asks nothing with that token's search or core API until GitHub's
-`Retry-After`, or a minute, has passed. Each request reads GitHub with the same limits,
+minute per connection, token and question (sharing one request among callers in flight;
+a number GitHub has nothing for is not kept, since it may be opened any moment), and after a
+rate limit asks nothing with that token's search or core API until GitHub's `Retry-After`, or
+a minute, has passed, still serving the answers it kept. Each request reads GitHub with the same limits,
 deadlines and refusals as the history import (`GithubApi`) and never follows a redirect. The
 route is additive on protocol 1: an older server answers 404, and the app goes on as before.
 
@@ -251,11 +254,13 @@ links tasks only. Since THR-175 it opens on the followed repositories' recently 
 requests and issues, open ones first and at most twelve, above the releases, each with its
 state icon, title, kind and number (and repository when there are several), one already linked
 to the task marked Linked and not offered. Typing filters those at once and then adds GitHub's
-search results, asked once typing pauses and kept a minute on the device. A number or address
+search results, asked once typing pauses and kept a minute on the device (a number GitHub has
+nothing for, five seconds). A number or address
 names one item, which shows as GitHub has it (while asking, the picker says so; an address is
 offered at once and filled in); where GitHub could not say (no token, the issues permission,
 its rate limit, an older server) the picker offers it as typed, as below, and where GitHub says
-there is none, says so. A note says when GitHub is not answering searches. It opens beside Link a task (in the Links tab, the side column and the dock's
+there is none, says so. A note says when no repository's GitHub is answering, and a search
+GitHub did not run says so rather than that nothing matches. It opens beside Link a task (in the Links tab, the side column and the dock's
 More panel) while the project follows a repository that is on (asked of `GET
 …/projects/:projectId` once a minute per project while a picker or pane is open) or has any
 recorded release. Its one field takes a pull request's or issue's address (any of its pages)

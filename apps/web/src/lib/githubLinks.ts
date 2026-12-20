@@ -412,6 +412,11 @@ export type GithubItemsState = {
 
 const ITEMS_FRESH_MS = 60_000;
 const FAILED_MS = 15_000;
+/** A number GitHub has nothing for may be opened any moment, so it is asked again soon. */
+const MISSING_FRESH_MS = 5_000;
+/** Answers kept past freshness to show while they are asked again, and at most how many. */
+const ITEMS_KEPT_MS = 10 * 60_000;
+const ITEMS_KEPT_MAX = 100;
 const UNSUPPORTED_MS = 10 * 60_000;
 const SEARCH_DELAY_MS = 300;
 const NONE: readonly never[] = [];
@@ -430,8 +435,17 @@ function askItems(projectId: string, question: GithubItemsQuestion, key: string)
       : question.mode === 'search'
         ? { q: question.text }
         : {};
-  const settle = (answer: KnownItems['answer']) =>
-    itemAnswers.set(new Map(itemAnswers.get()).set(key, { at: Date.now(), answer }));
+  const settle = (answer: KnownItems['answer']) => {
+    const now = Date.now();
+    const next = new Map(
+      [...itemAnswers.get()].filter(([known, { at }]) => known !== key && now - at < ITEMS_KEPT_MS),
+    );
+    for (const known of next.keys()) {
+      if (next.size < ITEMS_KEPT_MAX) break;
+      next.delete(known);
+    }
+    itemAnswers.set(next.set(key, { at: now, answer }));
+  };
   void api
     .githubItems(projectId, query, AbortSignal.timeout(20_000))
     .then(settle, (error: unknown) => {
@@ -461,9 +475,12 @@ export function useGithubItems(
   const known = key ? answers.get(key) : undefined;
   const now = Date.now();
   const refused = unsupported !== undefined && now - unsupported < UNSUPPORTED_MS;
+  const missing =
+    question?.mode === 'number' && known?.answer !== 'failed' && known?.answer.items.length === 0;
   const fresh =
     known !== undefined &&
-    now - known.at < (known.answer === 'failed' ? FAILED_MS : ITEMS_FRESH_MS);
+    now - known.at <
+      (known.answer === 'failed' ? FAILED_MS : missing ? MISSING_FRESH_MS : ITEMS_FRESH_MS);
   useEffect(() => {
     if (!key || fresh || offline || refused) return;
     const [project, asked] = JSON.parse(key) as [string, GithubItemsQuestion];
@@ -475,7 +492,8 @@ export function useGithubItems(
   }, [key, fresh, offline, refused]);
   if (!question || offline) return { status: 'idle', items: NONE, gaps: NONE };
   if (refused) return { status: 'unsupported', items: NONE, gaps: NONE };
-  if (known && known.answer !== 'failed')
+  // An older "not there" waits for GitHub's new answer rather than standing in for it.
+  if (known && known.answer !== 'failed' && (fresh || !missing))
     return { status: 'ready', items: known.answer.items, gaps: known.answer.gaps };
   if (known && fresh) return { status: 'failed', items: NONE, gaps: NONE };
   return { status: 'loading', items: NONE, gaps: NONE };

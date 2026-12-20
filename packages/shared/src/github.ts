@@ -374,7 +374,7 @@ export const githubItemSchema = z.object({
 });
 export type GithubItem = z.infer<typeof githubItemSchema>;
 
-/** The longest search GitHub accepts, less room for the repository Throw adds. */
+/** The longest search the picker sends. The server trims it further to fit GitHub’s 256 with the repository. */
 export const GITHUB_ITEM_QUERY_MAX = 200;
 
 /**

@@ -471,6 +471,25 @@ describe('finding pull requests and issues', () => {
     }
   });
 
+  it('asks again soon about a number GitHub had nothing for, rather than showing that answer', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      fake.items.mockResolvedValue({ items: [], gaps: [] });
+      const question = { mode: 'number', number: 43 } as const;
+      const first = renderHook(() => useGithubItems('p6', question));
+      await waitFor(() => expect(first.result.current.status).toBe('ready'));
+      first.unmount();
+      await act(async () => vi.advanceTimersByTime(5_000));
+      fake.items.mockResolvedValue(answer);
+      const later = renderHook(() => useGithubItems('p6', question));
+      expect(later.result.current.status).toBe('loading');
+      await waitFor(() => expect(later.result.current.items).toEqual(answer.items));
+      expect(fake.items).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('leaves an older server alone, says when GitHub could not be reached and asks nothing offline', async () => {
     fake.items.mockRejectedValueOnce(new ApiError(404, 'Not Found'));
     const older = renderHook(() => useGithubItems('p2', { mode: 'recent' }));

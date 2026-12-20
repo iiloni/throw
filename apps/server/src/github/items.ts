@@ -183,7 +183,9 @@ async function ask(
     return { items: item && item.number === question.number ? [item] : [], gap: null };
   } catch (error) {
     if (!denied(error)) throw error;
-    const refused = error instanceof GithubApiError && error.answered === 403;
+    // A 404 is a missing issue, unless the token has already been found unable to read issues.
+    const refused =
+      (error instanceof GithubApiError && error.answered === 403) || issuesDeniedAt.has(issuesKey);
     if (refused) denyIssues();
     try {
       const item = fromPull(repo, await api.pullRequest(question.number));
@@ -205,7 +207,6 @@ function answerFor(
   prune(now);
   const tokenKey = createHash('sha256').update(token).digest('base64url');
   const bucket = `${tokenKey}:${question.mode === 'search' ? 'search' : 'core'}`;
-  if ((limitedUntil.get(bucket) ?? 0) > now) return Promise.resolve({ items: [], gap: 'limited' });
   const key = [
     connectionId,
     tokenKey,
@@ -218,17 +219,30 @@ function answerFor(
   ].join('\u0000');
   const known = kept.get(key);
   if (known && now - known.at < ITEMS_FRESH_MS) return known.answer;
-  const answer = ask(repo, token, tokenKey, question).catch((error: unknown): Answer => {
-    kept.delete(key);
-    if (error instanceof GithubApiError && error.status === 429) {
-      limitedUntil.set(
-        bucket,
-        Date.now() + (error.retryAfter !== undefined ? error.retryAfter * 1000 : LIMITED_MS),
-      );
-      return { items: [], gap: 'limited' };
-    }
-    return { items: [], gap: 'unavailable' };
-  });
+  if ((limitedUntil.get(bucket) ?? 0) > now) return Promise.resolve({ items: [], gap: 'limited' });
+  const answer = ask(repo, token, tokenKey, question).then(
+    (found) => {
+      // A number not there yet may be opened any moment, so only what was found is kept.
+      if (
+        question.mode === 'number' &&
+        found.items.length === 0 &&
+        kept.get(key)?.answer === answer
+      )
+        kept.delete(key);
+      return found;
+    },
+    (error: unknown): Answer => {
+      kept.delete(key);
+      if (error instanceof GithubApiError && error.status === 429) {
+        limitedUntil.set(
+          bucket,
+          Date.now() + (error.retryAfter !== undefined ? error.retryAfter * 1000 : LIMITED_MS),
+        );
+        return { items: [], gap: 'limited' };
+      }
+      return { items: [], gap: 'unavailable' };
+    },
+  );
   kept.delete(key);
   kept.set(key, { at: now, answer });
   return answer;
@@ -264,6 +278,8 @@ export async function findGithubItems(
       ),
     );
   if (!project) throw new LinkError('Project not found', 404);
+  // Text that was only qualifiers reaching past the project's repositories asks for nothing.
+  if (question.mode === 'search' && !question.text) return { items: [], gaps: [] };
   const connections = await db
     .select({
       id: githubConnections.id,
@@ -311,6 +327,6 @@ export async function findGithubItems(
 /** The question a request asks: a number, a search, or the recent items. */
 export function itemsQuestion(input: { q?: string; number?: number }): ItemsQuestion {
   if (input.number !== undefined) return { mode: 'number', number: input.number };
-  const text = searchText(input.q ?? '');
-  return text ? { mode: 'search', text } : { mode: 'recent' };
+  const asked = input.q?.trim() ?? '';
+  return asked ? { mode: 'search', text: searchText(asked) } : { mode: 'recent' };
 }

@@ -163,7 +163,11 @@ export class GithubApi {
    * token may, so a token without Issues: Read finds pull requests alone.
    */
   async search(text: string, count: number): Promise<unknown> {
-    const q = encodeURIComponent(`${text} repo:${this.repo}`);
+    const scope = ` repo:${this.repo}`;
+    // GitHub refuses a search longer than 256 characters, qualifiers included.
+    const q = encodeURIComponent(
+      `${text.slice(0, Math.max(0, 256 - scope.length)).trim()}${scope}`,
+    );
     return (await this.read(`/search/issues?q=${q}&per_page=${count}`)).body;
   }
 

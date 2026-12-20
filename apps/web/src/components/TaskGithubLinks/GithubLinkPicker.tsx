@@ -1,5 +1,6 @@
 import {
   type GithubItem,
+  type GithubItemsGap,
   type GithubRelease,
   sameGithubRepository,
   type Task,
@@ -21,6 +22,7 @@ import {
 import {
   followedRepositoriesText,
   type GithubItemsQuestion,
+  type GithubItemsState,
   GithubLinkError,
   githubItemMatches,
   githubItemQuestion,
@@ -246,11 +248,20 @@ export function GithubLinkPicker({
           (gap) => sameGithubRepository(gap.repo, repository) && gap.reason !== 'issues',
         ),
     );
-  const githubQuiet =
-    canPaste &&
-    recent.status === 'ready' &&
-    recent.gaps.length > 0 &&
-    recent.gaps.every((gap) => gap.reason === 'limited' || gap.reason === 'unavailable');
+  /** Whether no repository answered, each for a reason in `reasons`. */
+  const unanswered = (state: GithubItemsState, reasons: readonly GithubItemsGap['reason'][]) =>
+    state.status === 'ready' &&
+    (repositories?.length ?? 0) > 0 &&
+    (repositories ?? []).every((repository) =>
+      state.gaps.some(
+        (gap) => sameGithubRepository(gap.repo, repository) && reasons.includes(gap.reason),
+      ),
+    );
+  const githubQuiet = canPaste && unanswered(recent, ['limited', 'unavailable']);
+  /** A search GitHub never ran, where saying nothing matches would mislead. */
+  const searchRefused =
+    question?.mode === 'search' && unanswered(typed, ['limited', 'unavailable', 'token']);
+  const searchWithoutToken = question?.mode === 'search' && unanswered(typed, ['token']);
 
   const options = [
     ...rows.map((item) => ({
@@ -335,11 +346,13 @@ export function GithubLinkPicker({
               : 'Only pull requests and issues can be linked.'
           : question?.mode === 'search' && typed.status === 'loading'
             ? 'Searching GitHub…'
-            : question?.mode === 'search' && typed.status === 'ready'
-              ? `Nothing on GitHub${projectReleases.length > 0 ? ' or in releases' : ''} matches “${query.trim()}”.`
-              : projectReleases.length > 0
-                ? `No releases match “${query.trim()}”.`
-                : 'Nothing to link by that name.'
+            : searchRefused && !searchWithoutToken
+              ? `GitHub could not be searched just now${projectReleases.length > 0 ? ', and no releases match' : ''}. Paste an address or a number instead.`
+              : question?.mode === 'search' && typed.status === 'ready' && !searchRefused
+                ? `Nothing on GitHub${projectReleases.length > 0 ? ' or in releases' : ''} matches “${query.trim()}”.`
+                : projectReleases.length > 0
+                  ? `No releases match “${query.trim()}”.`
+                  : 'Nothing to link by that name.'
     : recent.status === 'loading' && canPaste
       ? 'Loading recent pull requests and issues…'
       : repositories?.length === 1

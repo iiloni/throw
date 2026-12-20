@@ -470,6 +470,31 @@ describe('finding on GitHub', () => {
     expect(options()).toEqual(['Link issue #9org/repo']);
   });
 
+  it('says a search did not run rather than that nothing matches', () => {
+    fake.items = (question) =>
+      question.mode === 'recent'
+        ? ready(recent)
+        : ready([], [{ repo: 'org/repo', reason: 'limited' }]);
+    render(<GithubLinkPicker task={task} onPicked={vi.fn()} />);
+    type('login bug');
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'GitHub could not be searched just now, and no releases match. Paste an address or a number instead.',
+    );
+    // Without a token, search was never on offer, so only the releases are spoken of.
+    fake.items = (question) =>
+      ready([], question.mode === 'recent' ? [] : [{ repo: 'org/repo', reason: 'token' }]);
+    type('login bugs');
+    expect(screen.getByRole('status')).toHaveTextContent('No releases match “login bugs”.');
+  });
+
+  it('warns that GitHub is quiet only when no repository answered', () => {
+    fake.repositories = ['org/repo', 'team/app'];
+    fake.items = () => ready([item(2, 'Repo crash')], [{ repo: 'team/app', reason: 'limited' }]);
+    render(<GithubLinkPicker task={task} onPicked={vi.fn()} />);
+    expect(options()[0]).toBe('Repo crashPull request #2 · org/repo');
+    expect(screen.queryByText(/GitHub is not answering searches/)).not.toBeInTheDocument();
+  });
+
   it('names each item’s repository when the project follows several', () => {
     fake.repositories = ['org/repo', 'team/app'];
     fake.items = (question) =>

@@ -1171,6 +1171,10 @@ describe.skipIf(!testPostgres)('workspace GitHub connections', { timeout: 30_000
         items: [],
         gaps: [],
       });
+      // A number GitHub has nothing for yet is asked about again, not kept.
+      const asked = github.mock.calls.length;
+      await read(await items(p.id, '?number=13'));
+      expect(github.mock.calls.length).toBe(asked + 2);
       expect(await read(await items(p.id, '?number=12&repo=acme/other'))).toEqual({
         items: [],
         gaps: [],
@@ -1194,6 +1198,55 @@ describe.skipIf(!testPostgres)('workspace GitHub connections', { timeout: 30_000
         items: [],
         gaps: [{ repo, reason: 'unavailable' }],
       });
+    });
+
+    it('takes a 404 from issues as a missing permission once the list was refused', async () => {
+      const p = await project('ITE');
+      const repo = 'acme/hidden-issues';
+      await connectWorkspace(repo, [p.id], access);
+      const github = vi.fn(async (url: string) => {
+        if (url.includes('/pulls?')) return Response.json([]);
+        return new Response('{}', { status: 404 });
+      });
+      vi.stubGlobal('fetch', github);
+      expect((await read(await items(p.id))).gaps).toEqual([{ repo, reason: 'issues' }]);
+      expect(await read(await items(p.id, '?number=7'))).toEqual({
+        items: [],
+        gaps: [{ repo, reason: 'issues' }],
+      });
+    });
+
+    it('keeps answers through a limit, asks nothing for bare qualifiers and fits long searches', async () => {
+      const p = await project('ITF');
+      const repo = 'acme/a-repository-with-a-rather-long-name-for-searching';
+      await connectWorkspace(repo, [p.id], access);
+      let limited = false;
+      const github = vi.fn(async (url: string) => {
+        if (limited)
+          return new Response('{}', { status: 403, headers: { 'X-RateLimit-Remaining': '0' } });
+        if (url.includes('/search/')) return Response.json({ items: [] });
+        return Response.json([issue(repo, 1, 'Recent')]);
+      });
+      vi.stubGlobal('fetch', github);
+      expect((await read(await items(p.id))).items).toHaveLength(1);
+      limited = true;
+      expect((await read(await items(p.id, '?number=5'))).gaps).toEqual([
+        { repo, reason: 'limited' },
+      ]);
+      // The recent list read before the limit is still offered.
+      expect(await read(await items(p.id))).toMatchObject({ items: [{ number: 1 }], gaps: [] });
+      limited = false;
+      github.mockClear();
+      expect(await read(await items(p.id, '?q=org:acme%20-repo:x'))).toEqual({
+        items: [],
+        gaps: [],
+      });
+      expect(github).not.toHaveBeenCalled();
+      await read(await items(p.id, `?q=${'a'.repeat(200)}`));
+      const [searched] = urls(github);
+      const q = searched!.slice(searched!.indexOf('?q=') + 3, searched!.indexOf('&per_page='));
+      expect(q.length).toBeLessThanOrEqual(256);
+      expect(q.endsWith(` repo:${repo}`)).toBe(true);
     });
 
     it('reads a linked issue’s title and state, and keeps the defaults without Issues: Read', async () => {
