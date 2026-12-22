@@ -1,5 +1,11 @@
 import { isDeepStrictEqual } from 'node:util';
-import type { ActivityChange, WebhookEvent, WebhookPayload } from '@throw/shared';
+import type {
+  ActivityChange,
+  WebhookChangeType,
+  WebhookEvent,
+  WebhookPayload,
+} from '@throw/shared';
+import { foldTypes, inStatuses, statusIdsOf, typeOfField } from './filters';
 
 /**
  * Quiet windows (ADR 0015): how a webhook that waits for changes to pause folds them into one
@@ -27,7 +33,14 @@ export type WebhookFold = {
  */
 export type FoldOutcome = 'wait' | 'hold' | 'drop';
 
-export type Folded = { payload: WebhookPayload; fold: WebhookFold | null; outcome: FoldOutcome };
+export type Folded = {
+  payload: WebhookPayload;
+  fold: WebhookFold | null;
+  outcome: FoldOutcome;
+  /** What it announces, stored for a filter narrowed later (`dropUnfollowed`). */
+  changeTypes: WebhookChangeType[] | null;
+  taskStatusIds: string[] | null;
+};
 
 /** The title a board's `+` gives a task before anyone names it. */
 export const BLANK_TASK_TITLE = 'New task';
@@ -172,13 +185,20 @@ export function foldTask(
   waiting: { payload: WebhookPayload; fold: WebhookFold | null } | undefined,
   next: WebhookPayload,
   values: readonly FieldValue[] | undefined,
+  statusIds?: readonly string[] | null,
 ): Folded {
   const base = waiting ? mergePayload(waiting.payload, next) : next;
   const fold = foldValues(waiting?.fold ?? null, next, values);
+  // Keep the move's endpoints in the fold for later moves. Passing through a chosen status
+  // cancels only the move and its position. A creation always describes the whole new task.
+  const move = statusIdsOf(fold.values.statusId);
+  const showMove = base.event !== 'task.updated' || inStatuses(statusIds, move);
+  const changeTypes = foldTypes(base.event, fold).filter((type) => showMove || type !== 'moved');
+  const stored = { changeTypes, taskStatusIds: changeTypes.includes('moved') ? move : null };
   if (base.event === 'task.deleted')
-    return { payload: base, fold, outcome: fold.created ? 'drop' : 'wait' };
+    return { payload: base, fold, outcome: fold.created ? 'drop' : 'wait', ...stored };
 
-  const changed = netFields(fold);
+  const changed = netFields(fold).filter((field) => showMove || typeOfField(field) !== 'moved');
   // A device's reorders are not announced on their own, so neither is a position left over
   // from a move that was undone. An agent's reorder is.
   const counted =
@@ -187,11 +207,12 @@ export function foldTask(
   if (fold.created) {
     const fields = union(fold.created.fields, changed);
     const quiet = fold.values.trashed?.to === true || (fold.created.blank && !counted.length);
-    return {
-      payload: { ...rest, changedFields: fields, ...(statusTo === undefined ? {} : { statusTo }) },
-      fold,
-      outcome: quiet ? 'hold' : 'wait',
+    const payload = {
+      ...rest,
+      changedFields: fields,
+      ...(statusTo === undefined ? {} : { statusTo }),
     };
+    return { payload, fold, outcome: quiet ? 'hold' : 'wait', ...stored };
   }
   const trashed = fold.values.trashed;
   const kind = changed.includes('trashed')
@@ -203,16 +224,13 @@ export function foldTask(
     : changed.length && changed.every((field) => field === 'position')
       ? 'reordered'
       : 'updated';
-  return {
-    payload: {
-      ...rest,
-      kind,
-      ...(changed.length ? { changedFields: changed } : {}),
-      ...(changed.includes('statusId') && statusTo !== undefined ? { statusTo } : {}),
-    },
-    fold,
-    outcome: counted.length ? 'wait' : 'hold',
+  const payload = {
+    ...rest,
+    kind,
+    ...(changed.length ? { changedFields: changed } : {}),
+    ...(changed.includes('statusId') && statusTo !== undefined ? { statusTo } : {}),
   };
+  return { payload, fold, outcome: counted.length ? 'wait' : 'hold', ...stored };
 }
 
 /** Structure notices fold by project: every field listed, nothing cancelled. */
@@ -224,5 +242,7 @@ export function foldStructure(
     payload: waiting ? mergePayload(waiting.payload, next) : next,
     fold: null,
     outcome: 'wait',
+    changeTypes: ['structure'],
+    taskStatusIds: null,
   };
 }

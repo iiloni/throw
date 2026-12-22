@@ -1,7 +1,10 @@
 import type {
+  CreateAgent,
   CreateComment,
+  CreateCommentReaction,
   CreateGithubConnection,
   CreateGithubRelease,
+  CreateGithubRepositoryConnection,
   CreateMcpToken,
   CreateProject,
   CreateStatus,
@@ -10,12 +13,29 @@ import type {
   CreateTaskRelation,
   CreateWebhook,
   CreateWorkspace,
+  GithubItemsQuery,
+  GithubStatusRules,
+  MarkCommentReads,
+  MarkNotificationsRead,
   OauthApproval,
+  PushSubscriptionInput,
+  RefreshLinkPreview,
   ReleasesResponse,
+  ReportTimeZone,
+  RequestLinkPreviews,
+  SaveReminder,
+  SaveReminderSettings,
+  SetProjectIcon,
+  SetWebhookQuietMode,
   TagWriteResponse,
   TxidResponse,
+  UpdateAgent,
   UpdateComment,
   UpdateGithubConnection,
+  UpdateGithubRepositoryConnection,
+  UpdateMcpToken,
+  UpdateNotificationSettings,
+  UpdateOauthGrant,
   UpdateProject,
   UpdateStatus,
   UpdateTag,
@@ -26,19 +46,35 @@ import type {
   VersionInfo,
 } from '@throw/shared';
 import {
+  agentSchema,
+  agentsResponseSchema,
   createMcpTokenResponseSchema,
   githubBackfillResultSchema,
   githubConnectionResponseSchema,
   githubConnectionSecretResponseSchema,
+  githubConnectResponseSchema,
+  githubItemsResponseSchema,
   githubReleasesResponseSchema,
   githubReleaseWriteSchema,
+  githubRepositoryConnectionResponseSchema,
+  githubRepositoryConnectionSecretResponseSchema,
+  githubRepositoryConnectionsResponseSchema,
+  githubStatusRulesResponseSchema,
   type linkGithubRequestSchema,
+  mcpTokenSchema,
   mcpTokensResponseSchema,
+  mentionablesResponseSchema,
+  notificationSettingsResponseSchema,
   oauthCallbackSchema,
   oauthConsentSchema,
   oauthGrantsSchema,
+  pushKeySchema,
   releaseBindingResponseSchema,
+  reminderSettingsSchema,
+  testPushResponseSchema,
   txidResponseSchema,
+  webhookQueuedSchema,
+  webhookQuietModeSchema,
   webhookResponseSchema,
   webhookSecretResponseSchema,
   webhooksResponseSchema,
@@ -48,8 +84,15 @@ import type { z } from 'zod';
 import { getAuthToken } from './auth';
 import {
   compatibleFetch,
+  ensureCommentReactionsSupport,
+  ensureCommentReadsSupport,
+  ensureCommentRepliesSupport,
+  ensureCustomProjectIconsSupport,
   ensureGithubReleasesSupport,
   ensureInstructionsSupport,
+  ensureLinkPreviewsSupport,
+  ensureNotificationsSupport,
+  ensureRemindersSupport,
   ensureStatusColorSupport,
   ensureTaskSizeSupport,
 } from './compatibility';
@@ -98,6 +141,21 @@ async function request<T>(path: string, init: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+/** Another account signed in on this device, which push registers for as well (ADR 0016). */
+const asAccount = (token: string | undefined) =>
+  token ? { Authorization: `Bearer ${token}` } : undefined;
+
+/** Reminder and push routes exist only on a server that says it keeps reminders (ADR 0021). */
+async function reminderRequest<T>(path: string, init: RequestInit): Promise<T> {
+  await ensureRemindersSupport();
+  return request<T>(path, init);
+}
+
+async function notificationRequest<T>(path: string, init: RequestInit): Promise<T> {
+  await ensureNotificationsSupport();
+  return request<T>(path, init);
+}
+
 async function writeWithCapability<T>(
   path: string,
   method: string,
@@ -126,16 +184,35 @@ async function bootstrap<T>(path: string): Promise<T> {
   return response.json() as Promise<T>;
 }
 export const api = {
+  /** A heartbeat for a draft being typed in a task; see `lib/typingHeartbeat.ts`. */
+  taskTyping: (taskId: string) =>
+    apiResponse(`/tasks/${taskId}/typing`, {
+      method: 'POST',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(10_000),
+    }),
   mcpTokens: (signal?: AbortSignal) =>
     request<unknown>('/mcp-tokens', { cache: 'no-store', signal }).then(
       mcpTokensResponseSchema.parse,
     ),
+  mentionables: (workspaceId: string, signal?: AbortSignal) =>
+    request<unknown>(`/workspaces/${workspaceId}/mentionables`, {
+      cache: 'no-store',
+      signal,
+    }).then(mentionablesResponseSchema.parse),
   createMcpToken: (body: CreateMcpToken) =>
     request<unknown>('/mcp-tokens', {
       method: 'POST',
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(20_000),
     }).then(createMcpTokenResponseSchema.parse),
+  /** Renames a token, or changes the agents it acts as (THR-237). */
+  updateMcpToken: (id: string, body: UpdateMcpToken) =>
+    request<unknown>(`/mcp-tokens/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    }).then(mcpTokenSchema.parse),
   revokeMcpToken: (id: string) =>
     apiResponse(`/mcp-tokens/${id}`, {
       method: 'DELETE',
@@ -162,11 +239,68 @@ export const api = {
     request<unknown>('/mcp-oauth/grants', { cache: 'no-store', signal }).then(
       oauthGrantsSchema.parse,
     ),
+  /** The person's agents in a workspace (THR-201). An older server answers 404. */
+  agents: (workspaceId: string, signal?: AbortSignal) =>
+    request<unknown>(`/agents?workspaceId=${encodeURIComponent(workspaceId)}`, {
+      cache: 'no-store',
+      signal,
+    }).then(agentsResponseSchema.parse),
+  createAgent: (body: CreateAgent) =>
+    request<unknown>('/agents', {
+      method: 'POST',
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    }).then(agentSchema.parse),
+  updateAgent: (id: string, body: UpdateAgent) =>
+    request<unknown>(`/agents/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    }).then(agentSchema.parse),
+  deleteAgent: (id: string) =>
+    apiResponse(`/agents/${id}`, { method: 'DELETE', signal: AbortSignal.timeout(20_000) }),
+  mergeAgent: (id: string, intoId: string) =>
+    request<unknown>(`/agents/${id}/merge`, {
+      method: 'POST',
+      body: JSON.stringify({ intoId }),
+      signal: AbortSignal.timeout(20_000),
+    }).then(agentSchema.parse),
+  /** Moves a token or app to the agent; answers with the workspace's agents after the move. */
+  moveAgentConnection: (agentId: string, tokenId: string) =>
+    request<unknown>(`/agents/${agentId}/connections/${tokenId}`, {
+      method: 'PUT',
+      signal: AbortSignal.timeout(20_000),
+    }).then(agentsResponseSchema.parse),
+  /** Changes the agents an app acts as (THR-237); a server without shared tokens answers 404. */
+  updateOauthGrant: (id: string, body: UpdateOauthGrant) =>
+    apiResponse(`/mcp-oauth/grants/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    }),
   revokeOauthGrant: (id: string) =>
     apiResponse(`/mcp-oauth/grants/${id}`, {
       method: 'DELETE',
       signal: AbortSignal.timeout(20_000),
     }),
+  /** Quiet mode for the user's webhooks in a workspace (ADR 0015). An older server answers 404. */
+  webhookQuietMode: (workspaceId: string, signal?: AbortSignal) =>
+    request<unknown>(`/webhooks/quiet-mode?workspaceId=${encodeURIComponent(workspaceId)}`, {
+      cache: 'no-store',
+      signal,
+    }).then(webhookQuietModeSchema.parse),
+  /** What the user's webhooks there have waiting to send (THR-253). An older server answers 404. */
+  webhookQueued: (workspaceId: string, signal?: AbortSignal) =>
+    request<unknown>(`/webhooks/quiet-mode/queued?workspaceId=${encodeURIComponent(workspaceId)}`, {
+      cache: 'no-store',
+      signal,
+    }).then(webhookQueuedSchema.parse),
+  setWebhookQuietMode: (body: SetWebhookQuietMode) =>
+    request<unknown>('/webhooks/quiet-mode', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    }).then(webhookQuietModeSchema.parse),
   webhooks: (signal?: AbortSignal) =>
     request<unknown>('/webhooks', { cache: 'no-store', signal }).then(webhooksResponseSchema.parse),
   createWebhook: (body: CreateWebhook) =>
@@ -204,7 +338,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(20_000),
-    }).then(githubConnectionSecretResponseSchema.parse),
+    }).then(githubConnectResponseSchema.parse),
   updateGithubConnection: (projectId: string, body: UpdateGithubConnection) =>
     request<unknown>(`/integrations/github/projects/${projectId}`, {
       method: 'PATCH',
@@ -226,12 +360,66 @@ export const api = {
       method: 'POST',
       signal: AbortSignal.timeout(20_000),
     }).then(githubConnectionResponseSchema.parse),
-  // The server reads GitHub for up to a minute before it writes.
-  backfillGithub: (projectId: string) =>
-    request<unknown>(`/integrations/github/projects/${projectId}/backfill`, {
+  // The server reads GitHub for up to a minute before it writes. Without a connection, the
+  // repository the project followed first.
+  backfillGithub: (projectId: string, connectionId?: string) =>
+    request<unknown>(
+      `/integrations/github/projects/${projectId}${connectionId ? `/connections/${connectionId}` : ''}/backfill`,
+      { method: 'POST', signal: AbortSignal.timeout(120_000) },
+    ).then(githubBackfillResultSchema.parse),
+  // A project follows any of its workspace's repositories (ADR 0017, THR-233).
+  bindGithubRepository: (projectId: string, connectionId: string) =>
+    request<unknown>(`/integrations/github/projects/${projectId}/connections/${connectionId}`, {
+      method: 'PUT',
+      signal: AbortSignal.timeout(20_000),
+    }).then(githubConnectionResponseSchema.parse),
+  unbindGithubRepository: (projectId: string, connectionId: string) =>
+    request<unknown>(`/integrations/github/projects/${projectId}/connections/${connectionId}`, {
+      method: 'DELETE',
+      signal: AbortSignal.timeout(20_000),
+    }).then(githubConnectionResponseSchema.parse),
+  updateGithubStatusRules: (projectId: string, rules: Partial<GithubStatusRules>) =>
+    request<unknown>(`/integrations/github/projects/${projectId}/status-rules`, {
+      method: 'PATCH',
+      body: JSON.stringify(rules),
+      signal: AbortSignal.timeout(20_000),
+    }).then(githubStatusRulesResponseSchema.parse),
+  githubRepositories: (workspaceId: string, signal?: AbortSignal) =>
+    request<unknown>(`/integrations/github/workspaces/${workspaceId}/connections`, {
+      cache: 'no-store',
+      signal,
+    }).then(githubRepositoryConnectionsResponseSchema.parse),
+  createGithubRepository: (workspaceId: string, body: CreateGithubRepositoryConnection) =>
+    request<unknown>(`/integrations/github/workspaces/${workspaceId}/connections`, {
       method: 'POST',
-      signal: AbortSignal.timeout(120_000),
-    }).then(githubBackfillResultSchema.parse),
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    }).then(githubRepositoryConnectionSecretResponseSchema.parse),
+  updateGithubRepository: (
+    workspaceId: string,
+    connectionId: string,
+    body: UpdateGithubRepositoryConnection,
+  ) =>
+    request<unknown>(`/integrations/github/workspaces/${workspaceId}/connections/${connectionId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    }).then(githubRepositoryConnectionResponseSchema.parse),
+  deleteGithubRepository: (workspaceId: string, connectionId: string) =>
+    apiResponse(`/integrations/github/workspaces/${workspaceId}/connections/${connectionId}`, {
+      method: 'DELETE',
+      signal: AbortSignal.timeout(20_000),
+    }),
+  rotateGithubRepositorySecret: (workspaceId: string, connectionId: string) =>
+    request<unknown>(
+      `/integrations/github/workspaces/${workspaceId}/connections/${connectionId}/secret`,
+      { method: 'POST', signal: AbortSignal.timeout(20_000) },
+    ).then(githubRepositoryConnectionSecretResponseSchema.parse),
+  rotateGithubRepositoryUrl: (workspaceId: string, connectionId: string) =>
+    request<unknown>(
+      `/integrations/github/workspaces/${workspaceId}/connections/${connectionId}/url`,
+      { method: 'POST', signal: AbortSignal.timeout(20_000) },
+    ).then(githubRepositoryConnectionResponseSchema.parse),
   // A task's pull request and issue links (ADR 0017): online only, since a link needs the
   // connection the server holds. The new row arrives through the links shape.
   linkGithub: (taskId: string, body: LinkGithubRequest) =>
@@ -240,6 +428,20 @@ export const api = {
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(20_000),
     }).then(txidResponseSchema.parse),
+  /**
+   * Pull requests and issues GitHub offers to link (THR-175). A server older than it answers
+   * 404, as does a project the account cannot reach.
+   */
+  githubItems: (projectId: string, query: GithubItemsQuery, signal?: AbortSignal) => {
+    const params = new URLSearchParams();
+    for (const [name, value] of Object.entries(query))
+      if (value !== undefined) params.set(name, String(value));
+    const search = params.size ? `?${params}` : '';
+    return request<unknown>(`/integrations/github/projects/${projectId}/items${search}`, {
+      cache: 'no-store',
+      signal,
+    }).then(githubItemsResponseSchema.parse);
+  },
   unlinkGithub: (taskId: string, linkId: string) =>
     request<unknown>(`/integrations/github/tasks/${taskId}/links/${linkId}`, {
       method: 'DELETE',
@@ -293,6 +495,30 @@ export const api = {
       body.instructions !== undefined ? ensureInstructionsSupport : undefined,
     ),
   purgeProject: (id: string) => request<TxidResponse>(`/projects/${id}`, { method: 'DELETE' }),
+  /** Online only: the image is checked and stored by the server (THR-189). */
+  setProjectIcon: (id: string, body: SetProjectIcon) =>
+    writeWithCapability<TxidResponse>(
+      `/projects/${id}/icon`,
+      'PUT',
+      body,
+      ensureCustomProjectIconsSupport,
+    ),
+  /** A hint: asks the server to preview links in text not yet saved (ADR 0020). */
+  requestLinkPreviews: (body: RequestLinkPreviews) =>
+    writeWithCapability<{ queued: string[] }>(
+      '/link-previews',
+      'POST',
+      body,
+      ensureLinkPreviewsSupport,
+    ),
+  /** Online only: asks the server to fetch a link's preview again (ADR 0020). */
+  refreshLinkPreview: (body: RefreshLinkPreview) =>
+    writeWithCapability<TxidResponse>(
+      '/link-previews/refresh',
+      'POST',
+      body,
+      ensureLinkPreviewsSupport,
+    ),
   createStatus: (body: CreateStatus) =>
     writeWithCapability<TxidResponse>(
       '/statuses',
@@ -335,8 +561,119 @@ export const api = {
   deleteTaskRelation: (id: string) =>
     request<TxidResponse>(`/task-relations/${id}`, { method: 'DELETE' }),
   createComment: (body: CreateComment) =>
-    request<TxidResponse>('/comments', { method: 'POST', body: JSON.stringify(body) }),
+    writeWithCapability<TxidResponse>(
+      '/comments',
+      'POST',
+      body,
+      body.replyToId ? ensureCommentRepliesSupport : undefined,
+    ),
   updateComment: (id: string, body: UpdateComment) =>
     request<TxidResponse>(`/comments/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteComment: (id: string) => request<TxidResponse>(`/comments/${id}`, { method: 'DELETE' }),
+  addCommentReaction: (body: CreateCommentReaction) =>
+    writeWithCapability<TxidResponse>(
+      '/comment-reactions',
+      'POST',
+      body,
+      ensureCommentReactionsSupport,
+    ),
+  /** Tasks' comments read up to a time; each task keeps the later of its own and the sent one. */
+  async markCommentReads(body: MarkCommentReads) {
+    await ensureCommentReadsSupport();
+    try {
+      return await request<TxidResponse>('/comment-reads', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+    } catch (error) {
+      // An unreachable task is skipped. A missing route can mean the server was downgraded.
+      if (error instanceof ApiError && error.status === 404) await ensureCommentReadsSupport(true);
+      throw error;
+    }
+  },
+  /**
+   * Marks tasks' notifications read through times, or catches up a workspace or project
+   * through a cutoff (ADR 0023). Replays only ever move a read forward.
+   */
+  async markNotificationsRead(body: MarkNotificationsRead) {
+    await ensureNotificationsSupport();
+    try {
+      return await request<TxidResponse>('/notifications/read', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+    } catch (error) {
+      // A workspace the user left is a 404, and so is a server downgraded since bootstrap.
+      if (error instanceof ApiError && error.status === 404) await ensureNotificationsSupport(true);
+      throw error;
+    }
+  },
+  notificationSettings: () =>
+    notificationRequest<unknown>('/notifications/settings', {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(20_000),
+    }).then(notificationSettingsResponseSchema.parse),
+  updateNotificationSettings: (body: UpdateNotificationSettings) =>
+    notificationRequest<unknown>('/notifications/settings', {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    }).then(notificationSettingsResponseSchema.parse),
+  muteProjectNotifications: (projectId: string, muted: boolean) =>
+    notificationRequest<unknown>(`/notifications/muted-projects/${projectId}`, {
+      method: muted ? 'PUT' : 'DELETE',
+      signal: AbortSignal.timeout(20_000),
+    }).then(notificationSettingsResponseSchema.parse),
+  /** A reminder is saved whole, so replaying an insert or an update is the same request. */
+  saveReminder: (taskId: string, body: SaveReminder) =>
+    writeWithCapability<TxidResponse>(`/reminders/${taskId}`, 'PUT', body, ensureRemindersSupport),
+  deleteReminder: (taskId: string) =>
+    reminderRequest<TxidResponse>(`/reminders/${taskId}`, { method: 'DELETE' }),
+  reportTimeZone: (body: ReportTimeZone) =>
+    reminderRequest<{ timeZone: string }>('/reminders/time-zone', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    }),
+  reminderSettings: () =>
+    reminderRequest<unknown>('/reminders/settings', {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(20_000),
+    }).then(reminderSettingsSchema.parse),
+  saveReminderSettings: (body: SaveReminderSettings) =>
+    reminderRequest<{ ok: true }>('/reminders/settings', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    }),
+  pushKey: () =>
+    reminderRequest<unknown>('/push/key', {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(20_000),
+    }).then(pushKeySchema.parse),
+  /** `token` saves it for another account signed in here, too. */
+  savePushSubscription: (subscription: PushSubscriptionInput, token?: string) =>
+    reminderRequest<{ ok: true }>('/push/subscriptions', {
+      method: 'POST',
+      body: JSON.stringify(subscription),
+      headers: asAccount(token),
+      signal: AbortSignal.timeout(20_000),
+    }),
+  deletePushSubscription: (endpoint: string, token?: string, signal?: AbortSignal) =>
+    reminderRequest<{ ok: true }>('/push/subscriptions', {
+      method: 'DELETE',
+      body: JSON.stringify({ endpoint }),
+      headers: asAccount(token),
+      signal: signal ?? AbortSignal.timeout(20_000),
+    }),
+  testPush: (endpoint: string) =>
+    reminderRequest<unknown>('/push/test', {
+      method: 'POST',
+      body: JSON.stringify({ endpoint }),
+      signal: AbortSignal.timeout(30_000),
+    }).then(testPushResponseSchema.parse),
+  removeCommentReaction: async (id: string) => {
+    await ensureCommentReactionsSupport();
+    return request<TxidResponse>(`/comment-reactions/${id}`, { method: 'DELETE' });
+  },
 };

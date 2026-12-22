@@ -26,18 +26,13 @@ export function AccountSwitcher({ expanded }: { expanded: boolean }) {
             // Centred where the rail's icons are.
             avatarClassName="mx-1"
             className={cn(
-              'flex h-12 w-full shrink-0 items-center gap-3 rounded-2xl px-2 text-left text-muted-foreground text-sm outline-none transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring',
+              'flex h-11 w-full shrink-0 items-center gap-3 rounded-2xl px-2 text-left text-muted-foreground text-sm outline-none transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring',
               open && 'bg-accent/60',
             )}
           >
-            <span
-              aria-hidden
-              className={cn(
-                'min-w-0 truncate whitespace-nowrap transition-opacity duration-150',
-                !expanded && 'opacity-0',
-              )}
-            >
-              {label}
+            {/* Laid out for the open rail and faded with its width, as the rail's rows are. */}
+            <span aria-hidden className="flex min-w-0 flex-1 overflow-hidden">
+              <span className="rail-span rail-label truncate whitespace-nowrap">{label}</span>
             </span>
           </AccountSwipeButton>
         </PopoverTrigger>

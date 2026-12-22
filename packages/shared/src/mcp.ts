@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { activityChangeSchema } from './activity';
+import { agentAccessSchema } from './agents';
+import { reactionEmojiSchema } from './commentReactions';
 import {
   githubReleaseSchema,
   githubReleasesResponseSchema,
@@ -7,6 +9,8 @@ import {
   releaseBindingResponseSchema,
   taskGithubLinkSchema,
 } from './github';
+import { instructionsSchema } from './instructions';
+import { commentMentionSchema } from './mentions';
 import { positionSchema } from './position';
 import { prioritySchema } from './priorities';
 import { projectKeySchema, projectSchema, storedProjectKeySchema } from './projects';
@@ -44,24 +48,24 @@ const timelinePageInput = z
   .default({ limit: 10 });
 
 // Plain strings: a tool's output schema is published as JSON Schema, which has no transforms.
-// Read-only here, so an agent cannot rewrite the instructions it works under.
 const workspace = z.object({
   id: uuid,
   name: z.string(),
   instructions: z
     .string()
     .nullable()
-    .describe('The workflow instructions its people wrote for agents. Follow them.'),
+    .describe('Workspace workflow instructions. Follow them in every project.'),
 });
 const project = projectSchema
   .pick({ id: true, name: true, color: true, icon: true, position: true, priorityNames: true })
-  .extend({ key: storedProjectKeySchema, trashed: z.boolean() });
-const listedProject = project.extend({
-  instructions: z
-    .string()
-    .nullable()
-    .describe('Workflow instructions for this project, in addition to the workspace’s.'),
-});
+  .extend({
+    key: storedProjectKeySchema,
+    trashed: z.boolean(),
+    instructions: z
+      .string()
+      .nullable()
+      .describe('Workflow instructions for this project, in addition to the workspace’s.'),
+  });
 const taskReference = z.object({ id: uuid, key: z.string() });
 const task = taskReference.extend({
   projectId: uuid,
@@ -94,21 +98,87 @@ const textDocument = z.object({ markdown: z.string().nullable(), lossy: z.boolea
 const changeResult = activityChangeSchema.omit({ rejectedDocument: true }).extend({
   rejectedDescription: textDocument.optional(),
 });
+const agentRef = z
+  .object({ id: uuid, name: z.string() })
+  .nullable()
+  .default(null)
+  .describe('The agent the token acted as, with its name now; null for a change made in the app.');
 const activity = z.object({
   id: uuid,
   kind: z.enum(['created', 'updated']),
   userId: z.string().nullable(),
   viaTokenName: z.string().nullable(),
+  agent: agentRef,
   createdAt: timestampSchema,
   changes: z.array(changeResult),
 });
+const reactionGroup = z.object({
+  emoji: z.string(),
+  count: z.int(),
+  reactors: z.array(
+    z.object({
+      userId: z.string(),
+      viaTokenName: z
+        .string()
+        .nullable()
+        .describe('The token the person reacted through, or null for their own reaction.'),
+      agent: agentRef,
+    }),
+  ),
+  byYou: z
+    .boolean()
+    .describe(
+      'The agent this connection acts as has reacted with this emoji, through this connection’s token.',
+    ),
+});
+const commentMentions = z
+  .array(commentMentionSchema)
+  .default([])
+  .describe(
+    'The workspace members (person, by user id) and agents (agent, by agent id) the comment @mentions, with their names now, in the order first mentioned.',
+  );
 const comment = z.object({
   id: uuid,
   userId: z.string().nullable(),
   viaTokenName: z.string().nullable(),
+  agent: agentRef,
+  byYou: z
+    .boolean()
+    .default(false)
+    .describe('Written as the agent this connection acts as, through any of its tokens.'),
   createdAt: timestampSchema,
   editedAt: timestampSchema.nullable(),
   body: textDocument,
+  replyToId: uuid
+    .nullable()
+    .default(null)
+    .describe('The comment on this task this one replies to; null if none, or once it is deleted.'),
+  replyTo: z
+    .object({
+      id: uuid,
+      userId: z.string().nullable(),
+      viaTokenName: z.string().nullable(),
+      agent: agentRef,
+      excerpt: z.string().describe('The start of its text, on one line.'),
+    })
+    .nullable()
+    .default(null)
+    .describe('Who wrote the comment replied to and how it starts, wherever it is in the pages.'),
+  mentions: commentMentions,
+  mentionsYou: z
+    .boolean()
+    .default(false)
+    .describe('The comment @mentions the agent this connection’s token belongs to.'),
+  repliesToYou: z
+    .boolean()
+    .default(false)
+    .describe(
+      'Someone else wrote it in reply to a comment by the agent this connection’s token belongs to.',
+    ),
+  reactions: z
+    .array(reactionGroup)
+    .default([])
+    .describe('Emoji reactions, grouped by emoji in the order each was first used.'),
 });
 const status = statusSchema.omit({ projectId: true, workspaceId: true });
 const tag = tagSchema
@@ -132,6 +202,10 @@ const taskWriteResult = z.object({
   task: taskReference,
   operationId: z.uuidv7(),
   changes: z.array(changeResult),
+  notice: z
+    .string()
+    .optional()
+    .describe('Something to know about the result, such as a parent that is already closed.'),
 });
 
 const taskUpdateFields = z
@@ -140,6 +214,9 @@ const taskUpdateFields = z
     priority: change(prioritySchema),
     size: change(sizeSchema.nullable()),
     trashed: change(z.boolean()),
+    parentId: change(taskRef.nullable()).describe(
+      'The parent task, by key or UUID, or null for a top-level task. The parent must be a top-level task of the same project, and a task with subtasks cannot become one.',
+    ),
     description: z.strictObject({
       before: uuid.nullable().describe('The descriptionVersion returned with the task.'),
       after: markdown.nullable().describe('The full replacement Markdown, or null to clear it.'),
@@ -175,7 +252,10 @@ const structureResult = <T extends z.ZodType>(item: T) =>
       .array(z.string())
       .describe('Fields whose before values differ from the current values.'),
   });
-const projectResult = structureResult(project);
+// A stored result from before THR-281 has no instruction snapshot to replay.
+const projectResult = structureResult(project.partial({ instructions: true }));
+const instructionEdit = change(instructionsSchema).extend({ operationId: structureOperationId });
+const agentReference = z.string().trim().min(1).max(80);
 const statusResult = structureResult(status.extend({ defaultStatusId: uuid }));
 const tagResult = structureResult(tag);
 
@@ -210,6 +290,20 @@ const feedChange = z.object({
       reason: z.enum(['stale', 'invalid', 'replaced']).optional(),
     }),
   ),
+  comment: z
+    .object({
+      replyToId: uuid
+        .nullable()
+        .describe('The comment it replies to, while that comment still exists.'),
+      mentions: commentMentions,
+      mentionsYou: z.boolean().describe('After this change it @mentions your agent.'),
+      repliesToYou: z
+        .boolean()
+        .default(false)
+        .describe('Someone else wrote it in reply to a comment by your agent.'),
+    })
+    .optional()
+    .describe('For a comment created or updated: what it replies to and whom it mentions.'),
   createdAt: timestampSchema,
 });
 
@@ -230,6 +324,12 @@ export const mcpTools = {
     input: z.strictObject({
       since: z.union([feedCursor, z.strictObject({ after: changeFeedAfterSchema })]).optional(),
       includeOwn: z.boolean().default(false),
+      mentionedOnly: z
+        .boolean()
+        .default(false)
+        .describe(
+          'Only comments created or edited to @mention your agent (mentionsYou), and comments others create in reply to your agent’s comments (repliesToYou). The cursor still moves past every other change.',
+        ),
       limit: z.int().min(1).max(50).default(20),
     }),
     output: z.object({ changes: z.array(feedChange), cursor: feedCursor, hasMore: z.boolean() }),
@@ -240,7 +340,7 @@ export const mcpTools = {
   },
   list_projects: {
     input: pageInput.extend({ includeTrashed: z.boolean().default(false) }),
-    output: uuidPage(listedProject),
+    output: uuidPage(project),
   },
   list_statuses: {
     input: pageInput.extend({ projectId: uuid }),
@@ -249,6 +349,20 @@ export const mcpTools = {
   list_tags: {
     input: pageInput.extend({ projectId: uuid }),
     output: uuidPage(tagWithPath),
+  },
+  update_workspace_instructions: {
+    input: instructionEdit,
+    output: structureResult(workspace),
+  },
+  update_agent_instructions: {
+    input: instructionEdit.extend({
+      agent: agentReference
+        .optional()
+        .describe('Target name or UUID. Defaults to the acting agent.'),
+    }),
+    output: structureResult(
+      z.object({ id: uuid, name: z.string(), instructions: z.string().nullable() }),
+    ),
   },
   create_project: {
     input: z.strictObject({
@@ -261,6 +375,7 @@ export const mcpTools = {
         ),
       color: projectFields.color.optional(),
       icon: projectFields.icon.optional(),
+      instructions: instructionsSchema.optional(),
     }),
     output: projectResult,
   },
@@ -275,6 +390,7 @@ export const mcpTools = {
           color: change(projectFields.color),
           icon: change(projectFields.icon),
           priorityNames: change(projectFields.priorityNames),
+          instructions: change(instructionsSchema),
         })
         .partial()
         .refine(nonEmpty, 'Supply a change.'),
@@ -520,11 +636,84 @@ export const mcpTools = {
     }),
   },
   add_comment: {
-    input: z.strictObject({ operationId, task: taskRef, body: markdown }),
+    input: z.strictObject({
+      operationId,
+      task: taskRef,
+      body: markdown.describe(
+        'Markdown. Mention a workspace member or agent by writing @ and their name, such as @Throw Orchestrator; a name two participants share, or none, stays text.',
+      ),
+      replyToId: uuid
+        .optional()
+        .describe('A comment id on the same task, from get_task, to reply to it.'),
+    }),
     output: z.object({ task: taskReference, commentId: uuid, operationId: z.uuidv7() }),
+  },
+  add_comment_reaction: {
+    input: z.strictObject({
+      operationId,
+      commentId: uuid.describe('A comment id from get_task.'),
+      emoji: reactionEmojiSchema.describe('One emoji, such as 👀 or 👍.'),
+    }),
+    output: z.object({
+      operationId: z.uuidv7(),
+      outcome: z
+        .enum(['added', 'existing'])
+        .describe('existing: this token had already reacted with this emoji.'),
+      reactionId: uuid,
+      emoji: z.string(),
+    }),
+  },
+  remove_comment_reaction: {
+    input: z.strictObject({
+      operationId,
+      commentId: uuid.describe('A comment id from get_task.'),
+      emoji: reactionEmojiSchema,
+    }),
+    output: z.object({
+      operationId: z.uuidv7(),
+      outcome: z.enum(['removed', 'absent']),
+      reactionId: uuid.nullable(),
+    }),
+  },
+};
+
+/**
+ * The agent one call of a shared token acts as (THR-237): a name (any case) or id from
+ * list_agents. Tools take it only on a shared token's connection.
+ */
+export const asAgentSchema = agentReference;
+
+const listedAgent = z.object({
+  id: uuid,
+  name: z.string(),
+  subtitle: z.string().nullable(),
+  paused: z.boolean().describe('Calls as a paused agent are refused until its people resume it.'),
+  access: agentAccessSchema,
+  projectScope: z.enum(['all', 'selected']),
+  projectIds: z
+    .array(uuid)
+    .nullable()
+    .describe('The projects it reaches; null for every project in the workspace.'),
+  instructions: z
+    .string()
+    .nullable()
+    .describe('Its role instructions. Follow them when acting as it.'),
+});
+
+/** Tools only a shared token's connection lists (THR-237). */
+export const mcpAgentTools = {
+  list_agents: {
+    input: z.strictObject({}),
+    output: z.object({
+      defaultAgentId: uuid
+        .nullable()
+        .describe('The agent a call without asAgent acts as; null when every call names one.'),
+      agents: z.array(listedAgent),
+    }),
   },
 };
 
 export type McpToolName = keyof typeof mcpTools;
 export type McpInput<T extends McpToolName> = z.output<(typeof mcpTools)[T]['input']>;
 export type McpOutput<T extends McpToolName> = z.output<(typeof mcpTools)[T]['output']>;
+export type McpAgentToolOutput = z.output<(typeof mcpAgentTools)['list_agents']['output']>;

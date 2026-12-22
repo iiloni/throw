@@ -2,9 +2,10 @@ import type { ActivityChange, TaskGithubLink } from '@throw/shared';
 import { and, eq, isNull, notExists, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { uuidv7 } from 'uuidv7';
-import type { Transaction } from '../db/client';
+import type { Db, Transaction } from '../db/client';
 import { projects, taskActivity, type taskGithubLinks, tasks } from '../db/schema';
 import type { WriteActor } from '../lib/writeActor';
+import { notifyTask } from '../notifications/write';
 import { enqueueWebhooks } from '../webhooks/enqueue';
 import type { StatusMove } from './statusRules';
 
@@ -24,7 +25,7 @@ export const taskFields = {
   key: projects.key,
 };
 const parent = alias(tasks, 'github_parent');
-export const activeTask = (tx: Transaction) =>
+export const activeTask = (tx: Db | Transaction) =>
   and(
     isNull(tasks.deletedAt),
     isNull(projects.deletedAt),
@@ -41,6 +42,7 @@ export function publicLink(row: LinkRow): TaskGithubLink {
     reviews: _reviews,
     headSha: _head,
     sourceUpdatedAt: _source,
+    ruleState: _ruleState,
     createdAt,
     updatedAt,
     mergedAt,
@@ -109,6 +111,7 @@ export async function recordGithubChange(
     userId: actor?.userId ?? null,
     viaTokenName: actor ? actor.viaTokenName : 'GitHub',
     viaTokenId: actor?.tokenId,
+    viaAgentId: actor?.viaAgentId,
     kind: 'updated',
     changes,
     // The lane position a move took, for the change feed, without a reorder line in history.
@@ -129,4 +132,9 @@ export async function recordGithubChange(
     ...(move ? { statusTo: move.statusTo } : {}),
     values,
   });
+  if (move)
+    await notifyTask(tx, { kind: 'github' }, task.taskId, {
+      kind: 'status',
+      status: move.statusTo,
+    });
 }

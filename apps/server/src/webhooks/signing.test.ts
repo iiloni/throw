@@ -8,6 +8,15 @@ import {
   signWebhookBody,
 } from './signing';
 
+/** The stored value with one bit flipped in its sealed byte `at`, wrapping around (-1 is the tag's last). */
+function tamper(stored: string, at: number) {
+  const [version, iv, sealed] = stored.split('.');
+  const bytes = Buffer.from(sealed ?? '', 'base64url');
+  const index = ((at % bytes.length) + bytes.length) % bytes.length;
+  bytes[index] = (bytes[index] ?? 0) ^ 1;
+  return `${version}.${iv}.${bytes.toString('base64url')}`;
+}
+
 describe('webhook secrets', () => {
   it('have the Throw prefix and 32 random bytes', () => {
     const secret = newWebhookSecret();
@@ -24,8 +33,21 @@ describe('webhook secrets', () => {
     expect(encryptSecret(secret, key)).not.toBe(stored);
     expect(decryptSecret(stored, key)).toBe(secret);
     expect(decryptSecret(stored, secretKey('another-server-secret-another-secret'))).toBeNull();
-    expect(decryptSecret(`${stored.slice(0, -2)}AA`, key)).toBeNull();
+    expect(decryptSecret(tamper(stored, 0), key)).toBeNull();
+    expect(decryptSecret(tamper(stored, -1), key)).toBeNull();
     expect(decryptSecret('plain', key)).toBeNull();
+  });
+
+  it('reject a flipped bit in the ciphertext or tag every time', () => {
+    const key = secretKey('server-secret-server-secret-server-secret');
+    // Editing the base64url text instead could leave the bytes unchanged: the last character of
+    // 71 sealed bytes carries padding bits the decoder ignores.
+    for (let run = 0; run < 1000; run++) {
+      const secret = newWebhookSecret();
+      const stored = encryptSecret(secret, key);
+      expect(decryptSecret(stored, key)).toBe(secret);
+      expect(decryptSecret(tamper(stored, run), key)).toBeNull();
+    }
   });
 });
 

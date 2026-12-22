@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { finger } from './board-helpers';
+import { type APIRequestContext, expect, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, shapeRows, signUp } from './helpers';
 
 type Headers = Record<string, string>;

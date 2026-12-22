@@ -35,6 +35,17 @@ export function mcpEndpoint(
       console.error('Throw MCP credential lookup failed.');
       return c.json({ error: 'Throw could not verify the credential.' }, 500);
     }
+    if (actor && 'paused' in actor) {
+      // A paused agent's client is held to its token's limit as a working one is.
+      const pausedWait = limitToken(actor.tokenId);
+      if (pausedWait !== null) return limited(pausedWait);
+      return c.json(
+        {
+          error: `The agent “${actor.paused}” is paused. Resume it in Throw’s Settings, under the workspace’s Agents, to use this connection again.`,
+        },
+        403,
+      );
+    }
     if (!actor) {
       c.header(
         'WWW-Authenticate',

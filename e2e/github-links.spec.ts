@@ -1,6 +1,6 @@
 import { createHmac, randomUUID } from 'node:crypto';
-import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { card, fixture, taskRow } from './board-helpers';
+import { type APIRequestContext, expect, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, shapeRows } from './helpers';
 
 type Headers = Record<string, string>;
@@ -231,7 +231,8 @@ test('a pasted pull request or issue links from Link to GitHub, apart from task 
   await open().click();
   await field.fill('#81');
   await expect(option).toHaveCount(1);
-  await expect(option).toContainText('Already linked to this task.');
+  await expect(option).toContainText('Linked');
+  await expect(option).toBeDisabled();
   await field.fill(`https://github.com/${REPO}/pull/82/files`);
   await expect(option).toContainText('Link pull request #82');
   await field.press('Enter');
@@ -264,6 +265,148 @@ test('a pasted pull request or issue links from Link to GitHub, apart from task 
   await expect(pane.getByRole('region', { name: 'GitHub' })).toHaveCount(0);
   await expect(linkTask()).toBeVisible();
   await expect(open()).toHaveCount(0);
+});
+
+test('the picker browses and searches GitHub’s pull requests and issues, and links one', async ({
+  page,
+}) => {
+  const board = await fixture(page);
+  await connect(page.request, board.headers, board.projectId);
+  const at = (day: number) => new Date(Date.UTC(2026, 11, day)).toISOString();
+  const item = (kind: 'pr' | 'issue', number: number, title: string, state = 'open', day = 1) => ({
+    repo: REPO,
+    kind,
+    number,
+    url: `https://github.com/${REPO}/${kind === 'pr' ? 'pull' : 'issues'}/${number}`,
+    title,
+    state,
+    updatedAt: at(day),
+  });
+  const recent = [
+    item('issue', 40, 'Crash reporter', 'open', 9),
+    item('pr', 12, 'Fix the crash on start', 'draft', 8),
+    item('pr', 3, 'Old cleanup', 'merged', 2),
+  ];
+  const asked: string[] = [];
+  // GitHub stands behind the server, so its answers are stubbed at the app's own API.
+  await page.route('**/api/integrations/github/projects/*/items*', async (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    asked.push(query.toString());
+    const items = query.has('number')
+      ? recent.filter((row) => row.number === Number(query.get('number')))
+      : query.has('q')
+        ? [item('pr', 12, 'Fix the crash on start', 'draft', 8), item('issue', 77, 'Crash on save')]
+        : recent;
+    await route.fulfill({ json: { items, gaps: [] } });
+  });
+  await page.goto(
+    `/w/${board.workspaceId}/p/${board.projectId}?view=board&task=${board.ids['Low priority']}`,
+  );
+  let pane = await showLinks(page);
+  const open = () => pane.getByRole('button', { name: 'Link to GitHub', exact: true });
+  await open().click();
+  const field = page.getByRole('combobox', { name: 'Find on GitHub' });
+  const option = page.locator('[data-github-option]');
+  await expect(field).toHaveAttribute('placeholder', 'Search or paste a pull request or issue');
+  await expect(option).toHaveText([
+    /Crash reporter.*Issue #40/,
+    /Fix the crash on start.*Pull request #12/,
+    /Old cleanup.*Pull request #3/,
+  ]);
+  await page.screenshot({ path: test.info().outputPath('picker-recent.png') });
+
+  // Typing filters what is loaded, then adds what GitHub's search finds.
+  await field.fill('crash');
+  await expect(option).toHaveText([/Crash reporter/, /Fix the crash on start/, /Crash on save/]);
+  expect(asked).toContain('q=crash');
+  await page.screenshot({ path: test.info().outputPath('picker-search.png') });
+
+  // A number names the one item it is.
+  await field.fill('#40');
+  await expect(option).toHaveText([/Crash reporter.*Issue #40/]);
+  await field.press('Enter');
+  await expect(field).toHaveCount(0);
+  pane = await showLinks(page);
+  await expect(
+    pane
+      .getByRole('region', { name: 'GitHub' })
+      .getByRole('link', { name: new RegExp(`Issue ${REPO}#40`) }),
+  ).toBeVisible();
+
+  // Linked, it is marked among the recent items.
+  await open().click();
+  await expect(option.first()).toContainText('Linked');
+  await expect(option.first()).toBeDisabled();
+  await page.keyboard.press('Escape');
+
+  // A server older than search answers 404: pasting and numbers work as before.
+  await page.unroute('**/api/integrations/github/projects/*/items*');
+  await page.route('**/api/integrations/github/projects/*/items*', (route) =>
+    route.fulfill({ status: 404, body: 'Not Found' }),
+  );
+  await page.reload();
+  pane = await showLinks(page);
+  await open().click();
+  await expect(field).toHaveAttribute('placeholder', 'Paste a pull request or issue, or #123');
+  await field.fill('#81');
+  await expect(option).toHaveText([/Link pull request #81/, /Link issue #81/]);
+});
+
+test('a project following two repositories offers a number in each and links from either', async ({
+  page,
+}) => {
+  const board = await fixture(page);
+  const SECOND = 'octo-org/api';
+  await connect(page.request, board.headers, board.projectId);
+  const added = await page.request.post(
+    `/api/integrations/github/workspaces/${board.workspaceId}/connections`,
+    { headers: board.headers, data: { repository: SECOND, projectIds: [board.projectId] } },
+  );
+  expect(added.status(), await added.text()).toBe(201);
+  await page.goto(
+    `/w/${board.workspaceId}/p/${board.projectId}?view=board&task=${board.ids['Low priority']}`,
+  );
+  let pane = await showLinks(page);
+  const open = () => pane.getByRole('button', { name: 'Link to GitHub', exact: true });
+  await open().click();
+  const field = page.getByRole('combobox', { name: 'Find on GitHub' });
+  const option = page.locator('[data-github-option]');
+  await expect(page.getByRole('status')).toContainText(
+    `from ${REPO} or ${SECOND}, or its number, such as #123 or website#123.`,
+  );
+
+  // A bare number could be either kind in either repository, each named.
+  await field.fill('#7');
+  await expect(option).toHaveText([
+    new RegExp(`Link pull request #7${REPO}`),
+    new RegExp(`Link issue #7${REPO}`),
+    new RegExp(`Link pull request #7${SECOND}`),
+    new RegExp(`Link issue #7${SECOND}`),
+  ]);
+  await page.screenshot({ path: test.info().outputPath('picker-two-repositories.png') });
+  // The repository's name narrows it to that one; another repository's is explained.
+  await field.fill('api#7');
+  await expect(option).toHaveText([/Link pull request #7/, /Link issue #7/]);
+  await expect(option.first()).toContainText(SECOND);
+  await field.fill('someone/else#7');
+  await expect(option).toHaveCount(0);
+  await expect(page.getByRole('status')).toHaveText(`This project follows ${REPO} and ${SECOND}.`);
+
+  // An address from the second repository links.
+  await field.fill(`https://github.com/${SECOND}/pull/9/files`);
+  await expect(option).toHaveCount(1);
+  await expect(option).toContainText(SECOND);
+  await field.press('Enter');
+  await expect(field).toHaveCount(0);
+  pane = await showLinks(page);
+  await expect(
+    pane
+      .getByRole('region', { name: 'GitHub' })
+      .getByRole('link', { name: new RegExp(`Pull request ${SECOND}#9`) }),
+  ).toBeVisible();
+  await expect
+    .poll(async () => (await linkRows(page.request, board.headers)).map((row) => row.repo))
+    .toEqual([SECOND]);
 });
 
 test('a late cancelled CI suite leaves the replacement checks passing', async ({ page }) => {

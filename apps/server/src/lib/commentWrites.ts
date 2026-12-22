@@ -1,16 +1,28 @@
 import { isDeepStrictEqual } from 'node:util';
-import type { CommentBody, CreateComment } from '@throw/shared';
+import { type CommentBody, type CreateComment, commentMentions, mentionKey } from '@throw/shared';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import { db, type Transaction } from '../db/client';
 import { commentActivity, comments, tasks } from '../db/schema';
+import { trackLinks } from '../linkPreviews';
+import { notifyTask } from '../notifications/write';
 import { enqueueWebhooks } from '../webhooks/enqueue';
+import { mentionsIn } from './mentionables';
 import { currentTxid } from './txid';
 import { memberWorkspaces } from './workspaces';
 import type { WriteActor } from './writeActor';
 
-export function createComment(actor: WriteActor, body: CreateComment) {
-  const { userId, workspaceId, viaTokenName, tokenId } = actor;
+/**
+ * Writes a comment. A reply's comment must be on the same task (`reply-elsewhere`). One that
+ * is not there, deleted while the reply waited in an outbox, leaves a plain comment, as its
+ * deletion would have; `strictReply` (MCP, which is online) refuses it instead.
+ */
+export function createComment(
+  actor: WriteActor,
+  { replyToId, ...body }: CreateComment,
+  { strictReply = false } = {},
+) {
+  const { userId, workspaceId, viaTokenName, tokenId, viaAgentId } = actor;
   return db.transaction(async (tx) => {
     // A purge cannot remove the task between this read and the insert.
     const [task] = await tx
@@ -25,6 +37,41 @@ export function createComment(actor: WriteActor, body: CreateComment) {
       .for('key share', { of: tasks });
     if (!task) return 'not-found';
     const { number, ...scope } = task;
+    let reply: { id: string; agentId: string | null; userId: string | null } | null = null;
+    if (replyToId) {
+      // Held until the insert, so its deletion waits for the reply or clears it after.
+      const [target] = await tx
+        .select({
+          taskId: comments.taskId,
+          viaAgentId: comments.viaAgentId,
+          userId: comments.userId,
+          viaTokenId: comments.viaTokenId,
+        })
+        .from(comments)
+        .where(
+          and(
+            eq(comments.id, replyToId),
+            inArray(comments.workspaceId, memberWorkspaces(tx, userId, workspaceId)),
+          ),
+        )
+        .for('key share');
+      if (target && target.taskId !== body.taskId) return 'reply-elsewhere';
+      if (!target && strictReply) {
+        // A retry of a reply that was written, whose target has gone since, is a replay.
+        const [written] = await tx
+          .select({ taskId: comments.taskId })
+          .from(comments)
+          .where(eq(comments.id, body.id));
+        return written?.taskId === body.taskId ? 'replayed' : 'reply-not-found';
+      }
+      reply = target
+        ? {
+            id: replyToId,
+            agentId: target.viaAgentId,
+            userId: target.viaTokenId || target.viaAgentId ? null : target.userId,
+          }
+        : null;
+    }
     // Concurrent retries can both hold key-share on the task. The comment's id
     // arbitrates the insert, and a replay never changes its timestamp or author.
     const [inserted] = await tx
@@ -32,9 +79,11 @@ export function createComment(actor: WriteActor, body: CreateComment) {
       .values({
         ...body,
         ...scope,
+        replyToId: reply?.id ?? null,
         userId,
         viaTokenName,
         viaTokenId: tokenId,
+        viaAgentId,
         createdAt: sql`clock_timestamp()`,
       })
       .onConflictDoNothing({ target: comments.id })
@@ -51,10 +100,24 @@ export function createComment(actor: WriteActor, body: CreateComment) {
         userId,
         viaTokenName,
         viaTokenId: tokenId,
+        viaAgentId,
         txid: inserted.txid,
         createdAt: inserted.createdAt,
       });
-      await announceComment(tx, actor, 'created', { ...inserted, number });
+      await announceComment(
+        tx,
+        actor,
+        'created',
+        {
+          ...inserted,
+          number,
+          replyToAgentId: reply?.agentId ?? null,
+          replyToUserId: reply?.userId,
+        },
+        null,
+        inserted.body,
+      );
+      await trackLinks(tx, inserted.workspaceId, [inserted.body]);
       return currentTxid(tx);
     }
     const [existing] = await tx
@@ -71,13 +134,39 @@ export function createComment(actor: WriteActor, body: CreateComment) {
  */
 const appliedAt = sql`clock_timestamp()`;
 
-function announceComment(
+/** An edit only wakes people and agents newly named in the comment. */
+function newlyMentioned(before: CommentBody | null, after: CommentBody | null) {
+  const added: { person: string[]; agent: string[] } = { person: [], agent: [] };
+  if (!after) return added;
+  const earlier = new Set(before ? commentMentions(before).map(mentionKey) : []);
+  for (const mention of commentMentions(after)) {
+    if (!earlier.has(mentionKey(mention))) added[mention.kind].push(mention.id);
+  }
+  return added;
+}
+
+async function announceComment(
   tx: Transaction,
   actor: WriteActor,
   kind: 'created' | 'updated' | 'deleted',
-  comment: { workspaceId: string; projectId: string; taskId: string; number: number },
+  comment: {
+    id: string;
+    workspaceId: string;
+    projectId: string;
+    taskId: string;
+    number: number;
+    replyToId: string | null;
+    /** Who wrote the comment a new one replies to, read with it; read later for an edit. */
+    replyToAgentId?: string | null;
+    replyToUserId?: string | null;
+  },
+  /** The body before the change; none for a new comment. */
+  before: CommentBody | null,
+  /** The body after the change; none for a deletion. */
+  body: CommentBody | null,
 ) {
-  return enqueueWebhooks(tx, actor, {
+  const added = newlyMentioned(before, body);
+  await enqueueWebhooks(tx, actor, {
     event: `comment.${kind}`,
     workspaceId: comment.workspaceId,
     projectId: comment.projectId,
@@ -85,7 +174,45 @@ function announceComment(
     kind,
     taskId: comment.taskId,
     taskNumber: comment.number,
+    mentionedAgentIds: added.agent,
+    // Only a new reply wakes the agent it answers (THR-251): editing it later does not again.
+    repliedAgentId: kind === 'created' ? comment.replyToAgentId : null,
+    // Names only, never text (ADR 0015): enough for an agent to tell it is being asked.
+    comment: async () =>
+      body === null
+        ? { id: comment.id }
+        : {
+            id: comment.id,
+            replyToId: comment.replyToId,
+            replyToAgentId:
+              comment.replyToAgentId === undefined
+                ? await replyAgent(tx, comment)
+                : comment.replyToAgentId,
+            mentions: (await mentionsIn(tx, comment.workspaceId, [body])).mentions[0]!,
+          },
   });
+  if (kind === 'created' || added.person.length) {
+    await notifyTask(tx, actor, comment.taskId, {
+      kind: 'comment',
+      commentId: comment.id,
+      created: kind === 'created',
+      mentioned: added.person,
+      repliedTo: comment.replyToUserId,
+    });
+  }
+}
+
+/** The agent who wrote the comment this one replies to, while it exists. */
+async function replyAgent(
+  tx: Transaction,
+  comment: { workspaceId: string; replyToId: string | null },
+) {
+  if (!comment.replyToId) return null;
+  const [target] = await tx
+    .select({ viaAgentId: comments.viaAgentId })
+    .from(comments)
+    .where(and(eq(comments.id, comment.replyToId), eq(comments.workspaceId, comment.workspaceId)));
+  return target?.viaAgentId ?? null;
 }
 
 /** The comment, locked, if the user can reach it. */
@@ -124,7 +251,14 @@ async function recordCommentEdit(
   comment: typeof comments.$inferSelect & { number: number },
   body: CommentBody | null,
 ) {
-  await announceComment(tx, actor, body === null ? 'deleted' : 'updated', comment);
+  await announceComment(
+    tx,
+    actor,
+    body === null ? 'deleted' : 'updated',
+    comment,
+    comment.body,
+    body,
+  );
   return tx.insert(commentActivity).values({
     id: uuidv7(),
     workspaceId: comment.workspaceId,
@@ -137,6 +271,7 @@ async function recordCommentEdit(
     userId: actor.userId,
     viaTokenName: actor.viaTokenName,
     viaTokenId: actor.tokenId,
+    viaAgentId: actor.viaAgentId,
   });
 }
 
@@ -148,6 +283,7 @@ export function updateComment(actor: WriteActor, id: string, body: CommentBody) 
     if (isDeepStrictEqual(comment.body, body)) return null;
     await tx.update(comments).set({ body, editedAt: appliedAt }).where(eq(comments.id, id));
     await recordCommentEdit(tx, actor, comment, body);
+    await trackLinks(tx, comment.workspaceId, [body]);
     return currentTxid(tx);
   });
 }

@@ -94,7 +94,7 @@ describe.skipIf(!testPostgres)('parent completion against Postgres', { timeout: 
   const trash = async (id: string, after = true) =>
     ok(await update(id, { trashed: { before: !after, after } }));
   const log = (id: string) =>
-    sql`SELECT user_id, via_token_name, via_token_id, kind, changes FROM task_activity
+    sql`SELECT user_id, via_token_name, via_token_id, via_agent_id, kind, changes FROM task_activity
         WHERE task_id = ${id} AND kind = 'updated' ORDER BY feed_order`;
   async function receiver(ignoreTokenWrites = false) {
     await sql`INSERT INTO webhooks (id, user_id, workspace_id, project_id, name, url, encrypted_secret, ignore_token_writes)
@@ -235,20 +235,143 @@ describe.skipIf(!testPostgres)('parent completion against Postgres', { timeout: 
   it('completes the parent of an agent’s write, as that agent', async () => {
     const { moveTaskTool } = await import('../mcp/write');
     const tokenId = uuidv7();
-    const actor = { userId: owner.id, workspaceId, viaTokenName: 'Agent', tokenId };
+    const viaAgentId = uuidv7();
+    const actor = {
+      userId: owner.id,
+      workspaceId,
+      viaTokenName: 'Agent',
+      tokenId,
+      viaAgentId,
+      agentName: 'Agent',
+      access: 'full' as const,
+      projectIds: null,
+    };
     const { parent, children } = await family(active);
     await receiver(true);
-    await moveTaskTool(actor as Parameters<typeof moveTaskTool>[0], {
+    await moveTaskTool(actor, {
       task: children[0]!,
       before: { statusId: active, priority: 3, parentId: parent },
       statusId: done,
     });
     expect(await statusOf(parent)).toBe(done);
     expect(await log(parent)).toMatchObject([
-      { user_id: owner.id, via_token_name: 'Agent', via_token_id: tokenId },
+      {
+        user_id: owner.id,
+        via_token_name: 'Agent',
+        via_token_id: tokenId,
+        via_agent_id: viaAgentId,
+      },
     ]);
     // The webhook ignores agents' writes, and the completion is one.
     expect(await deliveries()).toEqual([]);
+  });
+
+  it('lets an agent change a parent in one write, as the app does (THR-288)', async () => {
+    const { updateTaskTool } = await import('../mcp/write');
+    const { mcpTools } = await import('@throw/shared');
+    const actor = {
+      userId: owner.id,
+      workspaceId,
+      viaTokenName: 'Agent',
+      tokenId: uuidv7(),
+      viaAgentId: uuidv7(),
+      agentName: 'Agent',
+      access: 'full' as const,
+      projectIds: null,
+    };
+    const keyOf = async (id: string) =>
+      `THR-${(await sql`SELECT number FROM tasks WHERE id = ${id}`)[0]!.number}`;
+    const reparent = (id: string, before: string | null, after: string | null) =>
+      updateTaskTool(
+        actor,
+        mcpTools.update_task.input.parse({ task: id, changes: { parentId: { before, after } } }),
+      );
+
+    // Moved out of its parent by key, the last open subtask completes the parent it leaves,
+    // and lands after the new parent's subtasks.
+    const { parent, children } = await family(done, active);
+    const other = await family(active);
+    const moved = await reparent(children[1]!, await keyOf(parent), await keyOf(other.parent));
+    expect(moved.changes).toEqual([
+      { field: 'parentId', previous: parent, requested: other.parent, applied: true },
+    ]);
+    expect(moved.notice).toBeUndefined();
+    expect(await statusOf(parent)).toBe(done);
+    expect((await row(children[1]!)).parent_id).toBe(other.parent);
+    expect((await row(children[1]!)).position > (await row(other.children[0]!)).position).toBe(
+      true,
+    );
+
+    // Made top-level, it goes to the top of its priority in its status.
+    const top = await task('Top');
+    await reparent(children[1]!, other.parent, null);
+    expect((await row(children[1]!)).parent_id).toBeNull();
+    expect((await row(children[1]!)).position < (await row(top)).position).toBe(true);
+
+    // A stale before is the conflict rule's, reported in changes.
+    const stale = await reparent(children[1]!, other.parent, parent);
+    expect(stale.changes).toEqual([expect.objectContaining({ applied: false, reason: 'stale' })]);
+
+    // Refusals say why.
+    await expect(reparent(top, null, other.children[0]!)).rejects.toThrow('is a subtask');
+    await expect(reparent(other.parent, null, top)).rejects.toThrow('has subtasks of its own');
+    await expect(reparent(top, null, top)).rejects.toThrow('its own parent');
+    const binned = await task('Binned');
+    await trash(binned);
+    await expect(reparent(top, null, binned)).rejects.toThrow('is in the trash');
+    await expect(reparent(top, null, 'THR-9999')).rejects.toThrow('not found');
+    expect((await row(top)).parent_id).toBeNull();
+
+    // A closed parent takes open work, and the result says it is closed.
+    const closed = await reparent(top, null, parent);
+    expect((await row(top)).parent_id).toBe(parent);
+    expect(closed.notice).toContain(`${await keyOf(parent)} is already closed (Done)`);
+
+    // A retry is answered as the first time, whatever happened to the parents since.
+    const operationId = uuidv7();
+    const nest = mcpTools.update_task.input.parse({
+      task: top,
+      operationId,
+      changes: { parentId: { before: parent, after: other.parent } },
+    });
+    const first = await updateTaskTool(actor, nest);
+    await trash(other.parent);
+    expect((await updateTaskTool(actor, nest)).changes).toEqual(first.changes);
+  });
+
+  it('refuses a parent in the trash, which would hide the task with it (THR-288)', async () => {
+    const binned = await task('Binned');
+    await trash(binned);
+    const loose = await task('Loose');
+    const response = await ok(await update(loose, { parentId: { before: null, after: binned } }));
+    expect(await response.json()).toMatchObject({
+      refused: [{ field: 'parentId', reason: 'invalid' }],
+    });
+    expect((await row(loose)).parent_id).toBeNull();
+  });
+
+  it('tells an agent creating a subtask that its parent is closed (THR-288)', async () => {
+    const { createTaskTool } = await import('../mcp/write');
+    const { mcpTools } = await import('@throw/shared');
+    const actor = {
+      userId: owner.id,
+      workspaceId,
+      viaTokenName: 'Agent',
+      tokenId: uuidv7(),
+      viaAgentId: uuidv7(),
+      agentName: 'Agent',
+      access: 'full' as const,
+      projectIds: null,
+    };
+    const create = (input: object) =>
+      createTaskTool(actor, mcpTools.create_task.input.parse({ projectId, ...input }));
+    const parent = await task('Shipped epic', { statusId: done });
+    const open = await create({ title: 'Follow-up', parent });
+    expect(open.notice).toMatch(/is already closed \(Done\)\. THR-\d+ is open/);
+    const finished = await create({ title: 'Also done', parent, statusId: done });
+    expect(finished.notice).toBeUndefined();
+    const live = await task('Live epic');
+    expect((await create({ title: 'Child', parent: live })).notice).toBeUndefined();
   });
 
   it('counts cancelled subtasks as finished, and needs one done', async () => {
@@ -312,6 +435,108 @@ describe.skipIf(!testPostgres)('parent completion against Postgres', { timeout: 
     );
     expect(await statusOf(finished.parent)).toBe(active);
     expect(await statusOf(other)).toBe(active);
+  });
+
+  it('promotes a subtask to a task with the place it was given, in one entry', async () => {
+    const { parent, children } = await family(active, active);
+    const response = await ok(
+      await update(children[0]!, {
+        parentId: { before: parent, after: null },
+        statusId: { before: active, after: backlog },
+        position: { after: 'Zz', statusId: backlog, priority: 3, parentId: null },
+      }),
+    );
+    expect(await response.json()).toMatchObject({ refused: [] });
+    expect(await row(children[0]!)).toMatchObject({
+      parent_id: null,
+      status_id: backlog,
+      position: 'Zz',
+    });
+    // Another subtask is still open under it.
+    expect(await statusOf(parent)).toBe(active);
+    const [entry] = await log(children[0]!);
+    expect(entry?.changes).toEqual(
+      expect.arrayContaining([
+        { field: 'parentId', previous: parent, requested: null, applied: true },
+      ]),
+    );
+  });
+
+  it('nests a task under another and moves a subtask between parents', async () => {
+    const parent = await task('Parent');
+    const loose = await task('Loose');
+    await ok(
+      await update(loose, {
+        parentId: { before: null, after: parent },
+        position: { after: 'b0', statusId: active, priority: 3, parentId: parent },
+      }),
+    );
+    expect(await row(loose)).toMatchObject({ parent_id: parent, position: 'b0' });
+    const other = await task('Other');
+    await ok(await update(loose, { parentId: { before: parent, after: other } }));
+    expect((await row(loose)).parent_id).toBe(other);
+    // A position computed for the old parent does not apply under the new one.
+    await ok(
+      await update(loose, {
+        parentId: { before: other, after: parent },
+        position: { after: 'c0', statusId: active, priority: 3, parentId: other },
+      }),
+    );
+    expect(await row(loose)).toMatchObject({ parent_id: parent, position: 'b0' });
+  });
+
+  it('refuses a parent that would break the one-level rule or leave the project', async () => {
+    const { parent, children } = await family(active);
+    const loose = await task('Loose');
+    const refusal = async (id: string, before: string | null, after: string) => {
+      const response = await ok(await update(id, { parentId: { before, after } }));
+      expect(await response.json()).toMatchObject({
+        refused: [{ field: 'parentId', reason: 'invalid' }],
+      });
+      expect((await row(id)).parent_id).toBe(before);
+    };
+    // Under a subtask, a parent under anything, a task under itself.
+    await refusal(loose, null, children[0]!);
+    await refusal(parent, null, loose);
+    await refusal(loose, null, loose);
+    // Under a task of another project of the workspace.
+    const elsewhere = uuidv7();
+    const statusIds = STARTER_STATUSES.map(() => uuidv7());
+    const statusId = statusIds[1]!;
+    await ok(
+      await request('projects', 'POST', {
+        id: elsewhere,
+        workspaceId,
+        key: 'ELS',
+        name: 'Elsewhere',
+        color: 'orange',
+        icon: null,
+        position: 'a1',
+        statuses: STARTER_STATUSES.map((starter, i) => ({
+          ...starter,
+          id: statusIds[i],
+          position: 'a0',
+          isDefault: true,
+        })),
+      }),
+      201,
+    );
+    const foreign = uuidv7();
+    await ok(
+      await request('tasks', 'POST', {
+        id: foreign,
+        projectId: elsewhere,
+        title: 'Foreign',
+        statusId,
+        description: null,
+        descriptionVersion: null,
+        position: 'a0',
+        parentId: null,
+      }),
+      201,
+    );
+    await sql`UPDATE projects SET key = ${`Y${retired}`} WHERE id = ${elsewhere}`;
+    await refusal(loose, null, foreign);
   });
 
   it('leaves a refused move, a closed parent and a trashed parent alone', async () => {
@@ -389,17 +614,21 @@ describe.skipIf(!testPostgres)('parent completion against Postgres', { timeout: 
     expect(await log(parent)).toMatchObject([{ user_id: owner.id }]);
   });
 
+  // Each test's project connects a repository of its own, so the workspace makes a new
+  // connection and shows its secret.
+  let repositories = 0;
   async function connect(statusRules: Record<string, string>) {
     const managed = `integrations/github/projects/${projectId}`;
+    const repository = `acme/app-${++repositories}`;
     const { secret, connection } = githubConnectionSecretResponseSchema.parse(
-      await (await ok(await request(managed, 'POST', { repository: 'acme/app' }), 201)).json(),
+      await (await ok(await request(managed, 'POST', { repository }), 201)).json(),
     );
     await ok(await request(managed, 'PATCH', { statusRules }));
     let at = Date.UTC(2026, 0, 1);
     return (title: string, number: number, merged: boolean) => {
       at += 1000;
       const body = JSON.stringify({
-        repository: { full_name: 'acme/app' },
+        repository: { full_name: repository },
         action: merged ? 'closed' : 'opened',
         pull_request: {
           number,

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   API_PROTOCOL_VERSION,
+  compatibilitySchema,
   protocolCompatibility,
   protocolRangeSchema,
   SUPPORTED_API_PROTOCOLS,
@@ -10,6 +11,9 @@ describe('API protocol compatibility', () => {
   it('accepts the current client and validates the advertised range', () => {
     expect(protocolRangeSchema.parse(SUPPORTED_API_PROTOCOLS)).toEqual(SUPPORTED_API_PROTOCOLS);
     expect(protocolCompatibility(API_PROTOCOL_VERSION, SUPPORTED_API_PROTOCOLS)).toBeNull();
+  });
+  it('treats a server without the reminders capability as protocol-compatible', () => {
+    expect(compatibilitySchema.parse(SUPPORTED_API_PROTOCOLS).reminders).toBe(false);
   });
   it('accepts both ends of a supported range and identifies which side needs updating', () => {
     const range = { min: 2, max: 4 };

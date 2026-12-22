@@ -1,20 +1,38 @@
-import { Check, ChevronDown, Columns3, Layers, Pencil, Plus, Settings, Trash2 } from 'lucide-react';
+import {
+  Bell,
+  Check,
+  ChevronDown,
+  Columns3,
+  Layers,
+  Pencil,
+  Plus,
+  Settings,
+  Trash2,
+  WebhookOff,
+} from 'lucide-react';
 import {
   AnimatePresence,
   motion,
+  Reorder,
   useMotionValueEvent,
   useReducedMotion,
   useTransform,
 } from 'motion/react';
 import { DropdownMenu } from 'radix-ui';
-import { type HTMLAttributes, type ReactNode, type Ref, useState } from 'react';
+import { type HTMLAttributes, type ReactNode, type Ref, useRef, useState } from 'react';
+import { unreadLabel } from '@/components/Activity/summary';
+import { useWorkspaceUnread } from '@/components/Activity/useWorkspaceUnread';
+import { RailReorderItem } from '@/components/AppShell/RailReorder';
 import { MAX_PULL, switcherPull } from '@/components/AppShell/SwitcherPull';
 import { useShell } from '@/components/AppShell/shell';
 import { Hint } from '@/components/Hint/Hint';
 import { ProjectIcon } from '@/components/ProjectIcon/ProjectIcon';
 import { ScrollBox } from '@/components/ui/scroll-area';
 import { springs } from '@/lib/motion';
+import { useHeldOrder } from '@/lib/reorder';
 import { cn } from '@/lib/utils';
+import { QUIET_MODE_DESCRIPTION, useWebhookQuietMode } from '@/lib/webhookQuietMode';
+import { moveWorkspace } from '@/lib/workspaces';
 
 const itemClass =
   'flex min-h-11 cursor-pointer items-center gap-3 rounded-xl px-3 text-sm outline-none focus:bg-accent data-[highlighted]:bg-accent';
@@ -29,12 +47,17 @@ export function ShellMenu({
   titleClassName?: string;
 }) {
   const shell = useShell();
+  // A mouse drags the menu's workspaces into a new order (THR-28).
+  const order = useHeldOrder(shell.workspaces, moveWorkspace);
+  const list = useRef<HTMLDivElement>(null);
   const title = phone
     ? shell.settings
       ? 'Settings'
       : shell.crossBoard
         ? 'All projects'
-        : (shell.project?.name ?? shell.workspace?.name ?? 'Throw')
+        : shell.activity
+          ? 'Activity'
+          : (shell.project?.name ?? shell.workspace?.name ?? 'Throw')
     : (shell.workspace?.name ?? 'Throw');
   // A phone switches in its drawer (the shell's ProjectSwitcher), low where a thumb reaches.
   if (phone)
@@ -48,17 +71,23 @@ export function ShellMenu({
       type="button"
       data-shell-menu
       aria-label="Switch workspace"
-      className="flex h-12 w-full items-center gap-3 rounded-2xl px-2 outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring"
+      className="flex h-12 w-full items-center rounded-2xl px-2 outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring"
     >
-      <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-foreground/[0.08]">
-        <Layers className="size-5" aria-hidden />
+      {/* Laid out for the open rail and faded with its width, as the rail's rows are. */}
+      <span className="flex min-w-0 flex-1 overflow-hidden">
+        <span className="rail-span flex items-center gap-3">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-foreground/[0.08]">
+            <Layers className="size-5" aria-hidden />
+          </span>
+          <span
+            aria-hidden={!expanded}
+            className="rail-label flex min-w-0 flex-1 items-center gap-3"
+          >
+            <span className="min-w-0 flex-1 truncate text-left font-semibold text-sm">{title}</span>
+            <ChevronDown aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+          </span>
+        </span>
       </span>
-      {expanded && (
-        <>
-          <span className="min-w-0 flex-1 truncate text-left font-semibold text-sm">{title}</span>
-          <ChevronDown aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-        </>
-      )}
     </button>
   );
   return (
@@ -89,13 +118,33 @@ export function ShellMenu({
             <DropdownMenu.Label className="px-3 pt-2 pb-1 text-xs text-muted-foreground">
               Workspaces
             </DropdownMenu.Label>
-            {shell.workspaces.map((workspace) => (
-              <MenuItem key={workspace.id} onSelect={() => shell.selectWorkspace(workspace.id)}>
-                <Layers aria-hidden className="size-4 shrink-0" />
-                <span className="min-w-0 flex-1 truncate">{workspace.name}</span>
-                {shell.workspace?.id === workspace.id && <Check aria-hidden className="size-4" />}
-              </MenuItem>
-            ))}
+            <Reorder.Group
+              ref={list}
+              as="div"
+              axis="y"
+              values={order.rows}
+              onReorder={order.reorder}
+              data-workspace-order=""
+            >
+              {order.rows.map((workspace) => (
+                <RailReorderItem
+                  key={workspace.id}
+                  value={workspace}
+                  enabled={order.rows.length > 1}
+                  within={list}
+                  onDrop={() => order.drop(workspace.id)}
+                  className="rounded-xl"
+                >
+                  <MenuItem onSelect={() => shell.selectWorkspace(workspace.id)}>
+                    <Layers aria-hidden className="size-4 shrink-0" />
+                    <span className="min-w-0 flex-1 truncate">{workspace.name}</span>
+                    {shell.workspace?.id === workspace.id && (
+                      <Check aria-hidden className="size-4" />
+                    )}
+                  </MenuItem>
+                </RailReorderItem>
+              ))}
+            </Reorder.Group>
             <MenuItem onSelect={() => shell.openForm({ kind: 'new-workspace' })}>
               <Plus aria-hidden className="size-4" />
               New workspace
@@ -157,8 +206,27 @@ function PhoneTitle({
   // Mounted only while drawn, so the heading's text stays the title alone.
   const [pulling, setPulling] = useState(() => travel.get() > 0);
   useMotionValueEvent(travel, 'change', (at) => setPulling(at > 0));
-  const project = !shell.settings && !shell.crossBoard ? shell.project : undefined;
-  const Icon = shell.settings ? Settings : shell.crossBoard ? Columns3 : Layers;
+  const project =
+    !shell.settings && !shell.crossBoard && !shell.activity ? shell.project : undefined;
+  const Icon = shell.settings
+    ? Settings
+    : shell.crossBoard
+      ? Columns3
+      : shell.activity
+        ? Bell
+        : Layers;
+  // A reminder that webhooks are paused, so quiet mode is not left on by mistake.
+  const quiet = useWebhookQuietMode(shell.workspace?.id)?.quiet ?? false;
+  // Unread activity in the workspace, marked on the chevron rather than beside quiet mode's mark
+  // on the icon, so each reads alone; left off on Activity itself, which shows it.
+  const workspaceUnread = useWorkspaceUnread(shell.workspace?.id);
+  const unread = shell.activity ? 0 : workspaceUnread;
+  const description = [
+    quiet ? QUIET_MODE_DESCRIPTION : null,
+    unread > 0 ? unreadLabel(unread) : null,
+  ]
+    .filter(Boolean)
+    .join('. ');
   return (
     <motion.span className="relative z-20 flex min-w-0 max-w-full" style={{ y }}>
       <button
@@ -171,6 +239,7 @@ function PhoneTitle({
         aria-label="Switch project or workspace"
         aria-haspopup="dialog"
         aria-expanded={shell.switcher?.open ?? false}
+        aria-description={description || undefined}
         onClick={() => shell.switcher?.show()}
         className={cn(
           'relative -left-1 flex min-h-11 min-w-0 max-w-full items-center gap-2.5 rounded-2xl py-1 pr-1.5 pl-1 text-left outline-none transition-[background-color,box-shadow] duration-200 active:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring',
@@ -181,29 +250,51 @@ function PhoneTitle({
         <span
           data-color={project?.color}
           className={cn(
-            'flex size-9 shrink-0 items-center justify-center rounded-xl shadow-[inset_0_1px_0_var(--glass-highlight)]',
+            'relative flex size-9 shrink-0 items-center justify-center rounded-xl shadow-[inset_0_1px_0_var(--glass-highlight)]',
             project ? 'bg-tint text-tint-accent' : 'bg-foreground/[0.08]',
+            // An uploaded app icon is its own tile, so it fills the chip with nothing behind it.
+            'has-[>[data-project-icon=custom]]:bg-transparent has-[>[data-project-icon=custom]]:shadow-none',
           )}
         >
           {project ? (
-            <ProjectIcon name={project.icon} className="size-[1.125rem]" />
+            <ProjectIcon name={project.icon} className="size-[1.125rem]" customClassName="size-9" />
           ) : (
             <Icon aria-hidden className="size-[1.125rem]" />
+          )}
+          {quiet && (
+            <span
+              aria-hidden
+              data-color="amber"
+              data-quiet-mode-mark=""
+              className="absolute -right-1 -bottom-1 flex size-[1.125rem] items-center justify-center rounded-full bg-tint text-tint-accent ring-2 ring-background"
+            >
+              <WebhookOff className="size-3" strokeWidth={2.5} />
+            </span>
           )}
         </span>
         <span className="truncate font-display font-extrabold text-[1.5rem] leading-tight tracking-[-0.03em]">
           {title}
         </span>
-        <motion.span
-          aria-hidden
-          className={cn(
-            'flex size-6 shrink-0 items-center justify-center rounded-full transition-colors duration-200',
-            armed ? 'bg-foreground text-background' : 'bg-foreground/[0.07] text-muted-foreground',
+        {/* Unread activity waits in the switcher, so the chevron that opens it carries the dot. */}
+        <span aria-hidden className="relative flex shrink-0">
+          <motion.span
+            className={cn(
+              'flex size-6 items-center justify-center rounded-full transition-colors duration-200',
+              armed
+                ? 'bg-foreground text-background'
+                : 'bg-foreground/[0.07] text-muted-foreground',
+            )}
+            style={{ rotate: reduced ? 0 : turn }}
+          >
+            <ChevronDown className="size-3.5" strokeWidth={2.5} />
+          </motion.span>
+          {unread > 0 && (
+            <span
+              data-unread-dot=""
+              className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-brand ring-2 ring-background"
+            />
           )}
-          style={{ rotate: reduced ? 0 : turn }}
-        >
-          <ChevronDown className="size-3.5" strokeWidth={2.5} />
-        </motion.span>
+        </span>
       </button>
       {/* What letting go does, under the chip it came from. On the glass, as it overlaps the board. */}
       {pulling && (

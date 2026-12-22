@@ -4,16 +4,14 @@ import { type ControlProps, DockControl } from '@/components/DockControl/DockCon
 import { feelStatusChange } from '@/lib/haptics';
 import {
   byCategory,
-  CATEGORIES,
-  categoryTarget,
+  columnCategory,
   type Project,
   projectOf,
   type Status,
   statusById,
   type Task,
-  targetCategory,
+  workspaceLanes,
 } from './model';
-import { CATEGORY_NAMES } from './StatusMenu';
 import { StatusTile } from './StatusTile';
 import { type BoardState, board, current, leaveTask, sendTasks, update } from './state';
 import { type SelectionContent, SelectionContentContext, type SelectionPanel } from './taskContent';
@@ -38,19 +36,15 @@ export function selectedTasks(state: BoardState): Task[] {
 
 /**
  * The statuses cards can be sent to: their project's. On the workspace board, cards from
- * several projects share no status, so they are sent to a category, and each lands in its
- * own project's default status there.
+ * several projects are sent to those projects' columns: a lane lands each in its own project's
+ * status of that name, and a category where their statuses differ, in its project's default
+ * there.
  */
 export function moveTargets(project: Project, moving: Task[]): Status[] {
   if (!project.members) return project.statuses;
-  const owners = new Set(moving.map((task) => task.projectId));
-  if (owners.size === 1) return projectOf(project, moving[0]!).statuses;
-  return CATEGORIES.map((category) => ({
-    id: categoryTarget(category),
-    name: CATEGORY_NAMES[category],
-    category,
-    isDefault: true,
-  }));
+  const owners = [...new Set(moving.map((task) => task.projectId ?? ''))];
+  if (owners.length === 1) return projectOf(project, moving[0]!).statuses;
+  return workspaceLanes(project, owners);
 }
 
 /** The one project every selected card belongs to, or null when they span several. */
@@ -86,13 +80,13 @@ export function shared<T>(values: T[]): T | undefined {
   return rest.every((value) => value === first) ? first : undefined;
 }
 
-/** Sends the selection to a status, or a category on the workspace board, and lets it go. */
+/** Sends the selection to a status, or a lane on the workspace board, and lets it go. */
 export function sendSelection(statusId: string) {
   const { project } = current();
   sendTasks(board.get().selection, statusId);
   update({ selection: [] });
   // As every status change is felt: finishing lands as success, anything else as a choice.
-  const category = targetCategory(statusId) ?? statusById(project, statusId)?.category;
+  const category = columnCategory(statusId) ?? statusById(project, statusId)?.category;
   if (category) feelStatusChange(category);
 }
 

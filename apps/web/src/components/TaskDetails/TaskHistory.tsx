@@ -22,11 +22,13 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion, PresenceContext, useReducedMotion } from 'motion/react';
 import { memo, type ReactNode, useEffect, useId, useState } from 'react';
+import { AgentAvatar } from '@/components/AgentAvatar/AgentAvatar';
 import { hasPriorityIcon, PriorityIcon, StatusGlyph } from '@/components/Board/glyphs';
 import { Hint } from '@/components/Hint/Hint';
 import { Button } from '@/components/ui/button';
 import { signedInUserId } from '@/lib/collections';
 import { haptics } from '@/lib/haptics';
+import { useAgent } from '@/lib/mentionables';
 import { curves, springs } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import {
@@ -70,7 +72,13 @@ function GithubMark() {
 }
 
 /** A write's mark on the rail: what it changed, or that it was not all applied. */
-function Node({ line, context }: { line: HistoryLine | undefined; context: HistoryContext }) {
+export function HistoryNode({
+  line,
+  context,
+}: {
+  line: HistoryLine | undefined;
+  context: HistoryContext;
+}) {
   const kind = line?.kind ?? 'field';
   const status = line?.statusId && kind === 'status' ? context.status(line.statusId) : undefined;
   const Icon = line?.refused ? CircleAlert : icons[kind];
@@ -97,6 +105,21 @@ function Node({ line, context }: { line: HistoryLine | undefined; context: Histo
       ) : (
         <Icon />
       )}
+    </span>
+  );
+}
+
+/**
+ * The mark of what is not a write of the task's own fields: a comment, or a project's setup. As
+ * a History node, so the two sit in one rail.
+ */
+export function PlainHistoryNode({ icon: Icon }: { icon: LucideIcon }) {
+  return (
+    <span
+      aria-hidden
+      className="flex size-6 shrink-0 items-center justify-center rounded-full bg-foreground/[0.07] text-muted-foreground [&_svg]:size-3.5"
+    >
+      <Icon />
     </span>
   );
 }
@@ -131,10 +154,11 @@ function Value({
   );
 }
 
-function Line({ line }: { line: HistoryLine }) {
+/** A line of a history entry: its label and values. Also tells what quiet mode holds. */
+export function HistoryLineText({ line, as: Tag = 'p' }: { line: HistoryLine; as?: 'p' | 'span' }) {
   const { label, subject, from, to, items, note, refused } = line;
   return (
-    <p>
+    <Tag>
       {label && <span>{label} </span>}
       {subject && <span className="font-medium text-foreground/85">{subject} </span>}
       {refused && (
@@ -173,7 +197,7 @@ function Line({ line }: { line: HistoryLine }) {
           {refused.reason}
         </span>
       )}
-    </p>
+    </Tag>
   );
 }
 
@@ -191,7 +215,8 @@ export const HistoryRow = memo(function HistoryRow({
   onRecoverDescription: (entry: ActivityEntry) => void;
 }) {
   const lines = entryLines(entry, context);
-  const source = entrySource(entry);
+  const agent = useAgent(entry.workspaceId, entry.viaAgentId);
+  const source = entrySource(entry, agent?.name);
   const [named, setNamed] = useState(false);
   const reducedMotion = useReducedMotion();
   const nameId = useId();
@@ -203,7 +228,7 @@ export const HistoryRow = memo(function HistoryRow({
     <div className="flex gap-3 px-2 text-muted-foreground text-sm leading-6">
       <span className="flex shrink-0 flex-col items-center">
         <span className="py-0.5">
-          <Node line={leadLine(lines)} context={context} />
+          <HistoryNode line={leadLine(lines)} context={context} />
         </span>
         <span aria-hidden data-history-rail="" className="w-px flex-1 bg-foreground/15" />
       </span>
@@ -211,7 +236,7 @@ export const HistoryRow = memo(function HistoryRow({
         {lines.map((line, index) => (
           // Lines are the entry's own changes, in the order it holds them, which never changes.
           // biome-ignore lint/suspicious/noArrayIndexKey: see above
-          <Line key={index} line={line} />
+          <HistoryLineText key={index} line={line} />
         ))}
         {who && <p className="text-xs leading-5">{who}</p>}
         <AnimatePresence initial={false}>
@@ -259,7 +284,14 @@ export const HistoryRow = memo(function HistoryRow({
               }}
               className="relative flex size-6 items-center justify-center rounded-full outline-none transition-colors after:absolute after:-inset-2 hover:bg-foreground/[0.07] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 pointer-fine:after:hidden [&_svg]:size-3.5"
             >
-              {source.kind === 'github' ? <GithubMark /> : <Bot aria-hidden />}
+              {source.kind === 'github' ? (
+                <GithubMark />
+              ) : agent?.color || agent?.icon ? (
+                // The agent's own mark, in its color (THR-201).
+                <AgentAvatar agent={agent} className="size-5 [&_svg]:size-3" />
+              ) : (
+                <Bot aria-hidden />
+              )}
             </button>
           </Hint>
         )}

@@ -99,8 +99,10 @@ pickers as pages under the dock, as an open task's do, and the card rides above 
 card is the drawer's: it draws it, dims the board behind it, and closes it on Back, Escape
 or a tap outside. It is not a second sheet; nothing else floats above the drawer.
 
-**One material.** The drawer is `glass-thick` at every height and for every content. The
-closed sheet's opaque background goes.
+**One material.** The drawer is one glass at every height and for every content
+(`glass-drawer`): Catch's light dock glass at rest, thickening as it rises over the board so a
+page's text stays crisp while the board still shows through, frosted. The floating move target
+and the compact board's dock are Catch's dock glass. The closed sheet's opaque background goes.
 
 **Desktop has no drawer.** At 768 CSS pixels and wider, the rail, the backlog and closed
 rails and the split task pane stay as they are. Board settings opens as a panel from the
@@ -157,6 +159,14 @@ and the tag manager are centred dialogs.
     changes closes into the new dock as any page does.
   - The drawer's content is drawn in the shell, outside the screen's tree, so it reads the
     shell's contexts. A board boundary carries its own to it (`BoardDrawerBridge`), and a
-    context it adds for drawer content must join that bridge. The board stops painting under a
-    drawer page by a mark of its own (`data-board-cover`), since the drawer is no longer its
-    sibling.
+    context it adds for drawer content must join that bridge.
+- **The board under a full page (2026-12-13).** The board stays painted under a page at full
+  height, seen through the glass as it is under the backlog at full height. Hiding it while
+  search rested there (`data-board-cover`) left the glass flat at rest and brought the board
+  back on every nudge. What that kept from the GPU was the board's cards moving behind the
+  drawer as the search narrowed it, which starved Android's WebView of the drawer's own
+  layers; while search rests over the whole board (`useCoverBoard`, `isBoardCovered`) the
+  board changes in place instead, its cards (`Board/rearrange.tsx`) and the narrowed bar
+  above them included. The scrim shades only what a page leaves uncovered, darkening as it
+  rests or is dragged lower (`SCRIM_SHADES_OVER`), so a full page shows the board as the
+  backlog does; a modal page keeps it for taps outside.

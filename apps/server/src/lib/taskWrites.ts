@@ -12,6 +12,8 @@ import type { PgUpdateSetSource } from 'drizzle-orm/pg-core';
 import type { z } from 'zod';
 import { db, type Transaction } from '../db/client';
 import { projects, statuses, taskActivity, tasks, taskTags } from '../db/schema';
+import { trackLinks } from '../linkPreviews';
+import { notifyTask } from '../notifications/write';
 import { enqueueWebhooks } from '../webhooks/enqueue';
 import {
   completeParent,
@@ -88,7 +90,7 @@ function changedFields(changes: ActivityChange[]) {
 
 /** Creates a task and assigns its number in the same transaction. */
 export function createTask(actor: WriteActor, input: z.output<typeof createTaskSchema>) {
-  const { userId, workspaceId, viaTokenName, tokenId } = actor;
+  const { userId, workspaceId, viaTokenName, tokenId, viaAgentId } = actor;
   const {
     statusId: requestedStatusId,
     primaryTagId: requestedPrimary,
@@ -234,6 +236,7 @@ export function createTask(actor: WriteActor, input: z.output<typeof createTaskS
       userId,
       viaTokenName,
       viaTokenId: tokenId,
+      viaAgentId,
       kind: 'created',
       changes,
       createdAt: appliedAt,
@@ -250,6 +253,8 @@ export function createTask(actor: WriteActor, input: z.output<typeof createTaskS
       statusTo: { id: status.id, name: status.name, category: status.category },
       values: changes,
     });
+    await notifyTask(tx, actor, body.id, { kind: 'created' });
+    await trackLinks(tx, project.workspaceId, [body.description]);
     const txid = await currentTxid(tx);
     return { txid, changes, ...(validSecondary.length ? { secondaryTagsTxid: txid } : {}) };
   });
@@ -262,7 +267,7 @@ type MovePosition = {
 };
 
 export function updateTask(actor: WriteActor, id: string, input: UpdateTask, move?: MovePosition) {
-  const { userId, workspaceId, viaTokenName, tokenId } = actor;
+  const { userId, workspaceId, viaTokenName, tokenId, viaAgentId } = actor;
   const { changeId, changes } = input;
   return db.transaction(async (tx) => {
     const [scope] = await tx
@@ -338,6 +343,8 @@ export function updateTask(actor: WriteActor, id: string, input: UpdateTask, mov
         parent.id !== id &&
         parent.projectId === task.projectId &&
         parent.parentId === null &&
+        // A parent in the trash would take the task there with it, unseen.
+        parent.deletedAt === null &&
         child === undefined;
     }
 
@@ -390,6 +397,23 @@ export function updateTask(actor: WriteActor, id: string, input: UpdateTask, mov
             : {}),
         };
       }
+    }
+
+    // An agent names no place for a task changing parent, so it takes the app's: after its new
+    // parent's subtasks, or at the top of its priority as a task of its own.
+    if (viaTokenName !== undefined && plan.set.parentId !== undefined && !plan.set.position) {
+      const position = await positionInLane(
+        tx,
+        actor,
+        {
+          projectId: task.projectId,
+          statusId: plan.set.statusId ?? task.statusId,
+          priority: plan.set.priority ?? task.priority,
+          parentId: plan.set.parentId,
+        },
+        id,
+      );
+      if (position !== null) plan.set.position = position;
     }
 
     const set: PgUpdateSetSource<typeof tasks> = { ...plan.set };
@@ -480,6 +504,7 @@ export function updateTask(actor: WriteActor, id: string, input: UpdateTask, mov
       userId,
       viaTokenName,
       viaTokenId: tokenId,
+      viaAgentId,
       kind,
       feedPosition,
       changes: plan.items,
@@ -526,8 +551,10 @@ export function updateTask(actor: WriteActor, id: string, input: UpdateTask, mov
               ]),
         ],
       });
+      if (nextStatus) await notifyTask(tx, actor, id, { kind: 'status', status: nextStatus });
     }
     if (completion) await recordParentCompletion(tx, actor, completion);
+    if (plan.set.description) await trackLinks(tx, task.workspaceId, [plan.set.description]);
     return {
       txid,
       refused: plan.refused,

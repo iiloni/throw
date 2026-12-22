@@ -1,17 +1,24 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { GithubRelease, Task, TaskGithubLink } from '@throw/shared';
+import type { GithubItem, GithubRelease, Task, TaskGithubLink } from '@throw/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { GithubItemsQuestion, GithubItemsState } from '@/lib/githubLinks';
 import { updateSyncStatus } from '@/lib/syncStatus';
 import { GithubLinkPicker } from './GithubLinkPicker';
 
 const fake = vi.hoisted(() => ({
-  repository: 'org/repo' as string | null | undefined,
+  repositories: ['org/repo'] as readonly string[] | undefined,
   links: [] as TaskGithubLink[],
   releases: [] as GithubRelease[],
   bindings: [] as { taskId: string; releaseId: string }[],
   linkGithub: vi.fn(async () => {}),
   setRelease: vi.fn(async () => ({ bound: true, txid: null as number | null })),
   focusLinks: vi.fn(),
+  // What GitHub answers each question with; a server older than search by default.
+  items: (_question: GithubItemsQuestion): GithubItemsState => ({
+    status: 'unsupported',
+    items: [],
+    gaps: [],
+  }),
 }));
 vi.mock('@/lib/haptics', () => ({ haptics: { selection: vi.fn(), success: vi.fn() } }));
 vi.mock('@/components/TaskDetails/TaskTimeline', () => ({ focusLinks: fake.focusLinks }));
@@ -28,7 +35,9 @@ vi.mock('@/lib/collections', () => ({
 }));
 vi.mock('@/lib/githubLinks', async (original) => ({
   ...(await original<typeof import('@/lib/githubLinks')>()),
-  useGithubRepository: () => fake.repository,
+  useGithubRepositories: () => fake.repositories,
+  useGithubItems: (_projectId: string, question: GithubItemsQuestion | null) =>
+    question ? fake.items(question) : { status: 'idle', items: [], gaps: [] },
   linkGithub: fake.linkGithub,
 }));
 vi.mock('@/lib/api', async (original) => ({
@@ -79,7 +88,7 @@ beforeEach(() => {
     deletedAt: null,
     createdAt: '2026-11-01T00:00:00.000Z',
   };
-  fake.repository = 'org/repo';
+  fake.repositories = ['org/repo'];
   fake.links = [];
   fake.releases = [
     release('r1', 'v1.0.0', { name: 'First light' }),
@@ -92,6 +101,7 @@ beforeEach(() => {
     release('r5', 'v9.0.0', { projectId: 'other' }),
   ];
   fake.bindings = [];
+  fake.items = () => ({ status: 'unsupported', items: [], gaps: [] });
 });
 afterEach(() => {
   cleanup();
@@ -144,7 +154,8 @@ describe('pull requests and issues', () => {
     expect(screen.getByRole('option')).toBeDisabled();
     expect(screen.getByText('This project follows org/repo.')).toBeInTheDocument();
     type('#5');
-    expect(options()).toEqual(['Link pull request #5Already linked to this task.']);
+    expect(options()).toEqual(['Link pull request #5FiveLinked']);
+    expect(screen.getByRole('option')).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('option')).toBeDisabled();
     fireEvent.keyDown(field(), { key: 'Enter' });
     expect(fake.linkGithub).not.toHaveBeenCalled();
@@ -170,6 +181,72 @@ describe('pull requests and issues', () => {
     render(<GithubLinkPicker task={task} onPicked={vi.fn()} />);
     expect(screen.getByRole('status')).toHaveTextContent(/from org\/repo, or its number/);
     expect(field()).toHaveAttribute('placeholder', 'Paste a pull request or issue, or #123');
+  });
+});
+
+describe('a project following several repositories', () => {
+  beforeEach(() => {
+    fake.repositories = ['org/repo', 'team/app'];
+  });
+
+  it('offers a number in each, naming the repository, and links the one picked', async () => {
+    fake.links = [
+      {
+        taskId: 'elsewhere',
+        projectId: 'p',
+        repo: 'team/app',
+        kind: 'issue',
+        number: 12,
+        title: 'Crash on start',
+      },
+    ].map((link) => ({ ...link, id: 'l1' }) as TaskGithubLink);
+    const onPicked = vi.fn();
+    render(<GithubLinkPicker task={task} onPicked={onPicked} />);
+    type('#12');
+    // Known as an issue of team/app, it leads; org/repo has never seen it.
+    expect(options()).toEqual([
+      'Link issue #12team/app · Crash on start',
+      'Link pull request #12org/repo',
+      'Link issue #12org/repo',
+    ]);
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    expect(fake.linkGithub).toHaveBeenCalledWith(
+      task.id,
+      'p',
+      'https://github.com/team/app/issues/12',
+    );
+    await waitFor(() => expect(onPicked).toHaveBeenCalled());
+  });
+
+  it('takes repo#12 and an address from either, and explains other repositories', () => {
+    render(<GithubLinkPicker task={task} onPicked={vi.fn()} />);
+    type('app#3');
+    expect(options()).toEqual(['Link pull request #3team/app', 'Link issue #3team/app']);
+    type('https://github.com/team/app/pull/4');
+    expect(options()).toEqual(['Link pull request #4team/app']);
+    type('https://github.com/a/b/pull/4');
+    expect(options()).toEqual(['Link pull request #4This project follows org/repo and team/app.']);
+    type('other#3');
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'This project follows org/repo and team/app.',
+    );
+    type('someone/app#3');
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'This project follows org/repo and team/app.',
+    );
+  });
+
+  it('says where to paste from, and names the repositories of releases', () => {
+    fake.releases = [release('r1', 'v1.0.0'), release('r2', 'v2.0.0', { repo: 'team/app' })];
+    render(<GithubLinkPicker task={task} onPicked={vi.fn()} />);
+    expect(screen.getByRole('option', { name: /v2\.0\.0/ })).toHaveTextContent(/app$/);
+    expect(screen.getByRole('option', { name: /v1\.0\.0/ })).toHaveTextContent(/repo$/);
+    cleanup();
+    fake.releases = [];
+    render(<GithubLinkPicker task={task} onPicked={vi.fn()} />);
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Paste the address of a pull request or issue from org/repo or team/app, or its number, such as #123 or repo#123.',
+    );
   });
 });
 
@@ -246,7 +323,7 @@ describe('releases', () => {
 
 describe('without a connection', () => {
   it('takes releases only while the project is disconnected, and says why', async () => {
-    fake.repository = null;
+    fake.repositories = [];
     render(<GithubLinkPicker task={task} onPicked={vi.fn()} />);
     expect(screen.getByText(/Connect the project to a repository/)).toBeInTheDocument();
     expect(field()).toHaveAttribute('placeholder', 'Search releases');
@@ -268,5 +345,166 @@ describe('without a connection', () => {
     act(() => updateSyncStatus({ offline: false }));
     expect(screen.getByRole('option', { name: /Link pull request #5/ })).toBeEnabled();
     expect(screen.queryByText(/You are offline/)).toBeNull();
+  });
+});
+
+function item(number: number, title: string, extra: Partial<GithubItem> = {}): GithubItem {
+  const kind = extra.kind ?? 'pr';
+  const repo = extra.repo ?? 'org/repo';
+  return {
+    repo,
+    kind,
+    number,
+    url: `https://github.com/${repo}/${kind === 'pr' ? 'pull' : 'issues'}/${number}`,
+    title,
+    state: 'open',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+    ...extra,
+  };
+}
+const ready = (items: GithubItem[], gaps: GithubItemsState['gaps'] = []): GithubItemsState => ({
+  status: 'ready',
+  items,
+  gaps,
+});
+
+describe('finding on GitHub', () => {
+  const recent = [
+    item(14, 'Crash on start', { kind: 'issue' }),
+    item(12, 'Fix the crash', { state: 'draft' }),
+    item(5, 'Speed up sync'),
+    item(3, 'Old cleanup', { state: 'merged' }),
+  ];
+
+  it('opens on recent items above the releases, marking those already linked', async () => {
+    fake.links = [
+      { id: 'l1', taskId: task.id, projectId: 'p', repo: 'org/repo', kind: 'pr', number: 5 },
+    ].map((link) => ({ ...link, title: 'Speed up sync' }) as TaskGithubLink);
+    fake.items = (question) => (question.mode === 'recent' ? ready(recent) : ready([]));
+    const onPicked = vi.fn();
+    render(<GithubLinkPicker task={task} onPicked={onPicked} />);
+    expect(screen.getByRole('heading')).toHaveTextContent('Recently updated');
+    expect(options().slice(0, 4)).toEqual([
+      'Crash on startIssue #14',
+      'Fix the crashPull request #12',
+      'Speed up syncPull request #5Linked',
+      'Old cleanupPull request #3',
+    ]);
+    expect(screen.getByText('Releases')).toBeInTheDocument();
+    expect(screen.getAllByRole('option')[4]).toHaveAttribute('data-release-option', 'v1.1.0-rc.1');
+    expect(screen.getByRole('option', { name: /Speed up sync/ })).toBeDisabled();
+    expect(field()).toHaveAttribute('placeholder', 'Search pull requests, issues and releases');
+    fireEvent.keyDown(field(), { key: 'ArrowDown' });
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    expect(fake.linkGithub).toHaveBeenCalledWith(
+      task.id,
+      'p',
+      'https://github.com/org/repo/pull/12',
+    );
+    await waitFor(() => expect(onPicked).toHaveBeenCalled());
+  });
+
+  it('filters the loaded items at once, then adds what GitHub finds', () => {
+    let found: GithubItemsState = { status: 'loading', items: [], gaps: [] };
+    fake.items = (question) => (question.mode === 'recent' ? ready(recent) : found);
+    const view = render(<GithubLinkPicker task={task} onPicked={vi.fn()} />);
+    type('crash');
+    expect(screen.getByRole('heading')).toHaveTextContent('Matching on GitHub');
+    expect(options()).toEqual(['Crash on startIssue #14', 'Fix the crashPull request #12']);
+    found = ready([item(12, 'Fix the crash'), item(40, 'Crash reporter', { kind: 'issue' })]);
+    view.rerender(<GithubLinkPicker task={task} onPicked={vi.fn()} />);
+    expect(options()).toEqual([
+      'Crash on startIssue #14',
+      'Fix the crashPull request #12',
+      'Crash reporterIssue #40',
+    ]);
+    found = ready([]);
+    type('nothing like it');
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Nothing on GitHub or in releases matches “nothing like it”.',
+    );
+  });
+
+  it('shows the item a number names instead of offering both kinds', async () => {
+    let answer: GithubItemsState = { status: 'loading', items: [], gaps: [] };
+    fake.items = (question) => (question.mode === 'number' ? answer : ready([]));
+    const view = render(<GithubLinkPicker task={task} onPicked={vi.fn()} />);
+    type('#40');
+    expect(screen.getByRole('status')).toHaveTextContent('Looking for #40 on GitHub…');
+    answer = ready([item(40, 'Crash reporter', { kind: 'issue', state: 'closed' })]);
+    view.rerender(<GithubLinkPicker task={task} onPicked={vi.fn()} />);
+    expect(options()).toEqual(['Crash reporterIssue #40']);
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    expect(fake.linkGithub).toHaveBeenCalledWith(
+      task.id,
+      'p',
+      'https://github.com/org/repo/issues/40',
+    );
+    await waitFor(() => expect(fake.focusLinks).toHaveBeenCalled());
+    answer = ready([]);
+    type('#41');
+    expect(screen.getByRole('status')).toHaveTextContent('GitHub has no #41 in org/repo.');
+    // Where GitHub could not say, both kinds are offered as before.
+    answer = ready([], [{ repo: 'org/repo', reason: 'issues' }]);
+    type('#42');
+    expect(options()).toEqual(['Link pull request #42org/repo', 'Link issue #42org/repo']);
+  });
+
+  it('fills in a pasted address from GitHub, and keeps it while GitHub is asked', () => {
+    let answer: GithubItemsState = { status: 'loading', items: [], gaps: [] };
+    fake.items = (question) => (question.mode === 'number' ? answer : ready([]));
+    const view = render(<GithubLinkPicker task={task} onPicked={vi.fn()} />);
+    type('https://github.com/org/repo/pull/12');
+    expect(options()).toEqual(['Link pull request #12org/repo']);
+    answer = ready([item(12, 'Fix the crash', { state: 'merged' })]);
+    view.rerender(<GithubLinkPicker task={task} onPicked={vi.fn()} />);
+    expect(options()).toEqual(['Fix the crashPull request #12']);
+  });
+
+  it('says when GitHub is not answering, and still takes a pasted address', () => {
+    fake.items = () => ready([], [{ repo: 'org/repo', reason: 'limited' }]);
+    render(<GithubLinkPicker task={task} onPicked={vi.fn()} />);
+    expect(screen.getByText(/GitHub is not answering searches/)).toBeInTheDocument();
+    expect(field()).toHaveAttribute('placeholder', 'Paste a PR or issue, or search releases');
+    type('https://github.com/org/repo/issues/9');
+    expect(options()).toEqual(['Link issue #9org/repo']);
+  });
+
+  it('says a search did not run rather than that nothing matches', () => {
+    fake.items = (question) =>
+      question.mode === 'recent'
+        ? ready(recent)
+        : ready([], [{ repo: 'org/repo', reason: 'limited' }]);
+    render(<GithubLinkPicker task={task} onPicked={vi.fn()} />);
+    type('login bug');
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'GitHub could not be searched just now, and no releases match. Paste an address or a number instead.',
+    );
+    // Without a token, search was never on offer, so only the releases are spoken of.
+    fake.items = (question) =>
+      ready([], question.mode === 'recent' ? [] : [{ repo: 'org/repo', reason: 'token' }]);
+    type('login bugs');
+    expect(screen.getByRole('status')).toHaveTextContent('No releases match “login bugs”.');
+  });
+
+  it('warns that GitHub is quiet only when no repository answered', () => {
+    fake.repositories = ['org/repo', 'team/app'];
+    fake.items = () => ready([item(2, 'Repo crash')], [{ repo: 'team/app', reason: 'limited' }]);
+    render(<GithubLinkPicker task={task} onPicked={vi.fn()} />);
+    expect(options()[0]).toBe('Repo crashPull request #2 · org/repo');
+    expect(screen.queryByText(/GitHub is not answering searches/)).not.toBeInTheDocument();
+  });
+
+  it('names each item’s repository when the project follows several', () => {
+    fake.repositories = ['org/repo', 'team/app'];
+    fake.items = (question) =>
+      question.mode === 'recent'
+        ? ready([item(3, 'App crash', { repo: 'team/app' }), item(2, 'Repo crash')])
+        : ready([]);
+    render(<GithubLinkPicker task={task} onPicked={vi.fn()} />);
+    expect(options().slice(0, 2)).toEqual([
+      'App crashPull request #3 · team/app',
+      'Repo crashPull request #2 · org/repo',
+    ]);
   });
 });

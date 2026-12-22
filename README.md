@@ -71,8 +71,8 @@ Throw runs with Docker Compose on any machine that can stay on, such as a home s
 small VPS, and it can share a machine and a Postgres container with Catch.
 
 **[Deployment guide](docs/deployment.md)** covers installation, HTTPS, settings, backups
-and updates. The first account becomes the admin, and later accounts require an invite by default. Set
-`REGISTRATION=open` for public signup or `REGISTRATION=closed` to block further signups.
+and updates. The first account becomes the admin. Registration is closed after it, so later
+accounts need an invite from an admin. Set `REGISTRATION=open` for public signup.
 
 ## Work on Throw
 

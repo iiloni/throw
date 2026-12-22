@@ -23,18 +23,19 @@ import {
 import { useShell } from '@/components/AppShell/shell';
 import { Row, Switch } from '@/components/Board/BoardSettingsPanel';
 import { type TaskBlocker, TaskBlockersContext } from '@/components/Board/blockers';
-import { OpenTaskPane, useWidth } from '@/components/Board/DesktopBoard';
+import {
+  BoardUnderPane,
+  OpenTaskPane,
+  usePaneCover,
+  useWidth,
+} from '@/components/Board/DesktopBoard';
 import { isFiltering, matchingIds } from '@/components/Board/filter';
 import { dockButton } from '@/components/Board/PhoneBoard';
 import { board, current, update } from '@/components/Board/state';
 import { TaskContentContext } from '@/components/Board/taskContent';
 import { useTaskSurfaceShown } from '@/components/Board/taskTransition';
 import { NarrowedBar } from '@/components/BoardSearch/BoardFilters';
-import {
-  BoardSearch,
-  BoardSearchSidebar,
-  SEARCH_SIDEBAR_MIN,
-} from '@/components/BoardSearch/BoardSearch';
+import { BoardSearch, BoardSearchSidebar, searchDocks } from '@/components/BoardSearch/BoardSearch';
 import { DockFace } from '@/components/Drawer/DockFace';
 import type { DrawerPage } from '@/components/Drawer/Drawer';
 import { useDrawerSlot } from '@/components/Drawer/DrawerHost';
@@ -47,7 +48,7 @@ import { cn } from '@/lib/utils';
 import { criticalPath, waitingOn } from './analysis';
 import { type GraphAnalysis, GraphCanvas } from './GraphCanvas';
 import { NODE_HEIGHT, NODE_WIDTH } from './GraphNodeCard';
-import { dependencyGraph, externalTasks, type GraphNode } from './graphModel';
+import { dependencyGraph, externalTasks, type GraphNode, isGroup } from './graphModel';
 import { layoutGraph } from './layout';
 import { type GraphHighlight, type GraphSettings, useGraphSettings } from './settings';
 import { fitView, type Insets, useViewport, type Viewport, zoomAround } from './viewport';
@@ -96,6 +97,7 @@ function useDependencyGraph(settings: GraphSettings) {
         graph.nodes.map((node) => node.id),
         graph.edges,
         { nodeWidth: NODE_WIDTH, nodeHeight: NODE_HEIGHT },
+        graph.groups,
       ),
     [graph],
   );
@@ -242,20 +244,26 @@ export function DependencyGraph({
   );
 }
 
-/** The desktop frame: the board's search beside or over the graph, the task pane after it. */
+/**
+ * The desktop frame: the board's search beside or over the graph, the task pane after it. An
+ * expanded task covers them both, as it does a board.
+ */
 function DesktopGraph({ children }: { children: ReactNode }) {
   const [frame, frameWidth] = useWidth();
-  const docked = frameWidth >= SEARCH_SIDEBAR_MIN;
+  const docked = searchDocks(frameWidth);
+  const paneCover = usePaneCover(board.use());
   return (
     <div className="flex h-full overflow-hidden">
       <div ref={frame} className="flex min-w-0 flex-1 flex-col">
         <div className="flex min-h-0 flex-1">
-          {docked && <BoardSearchSidebar />}
-          <div className="relative flex min-w-0 flex-1">
-            {children}
-            {!docked && <BoardSearch />}
-          </div>
-          <OpenTaskPane frameWidth={frameWidth} />
+          <BoardUnderPane {...paneCover}>
+            {docked && <BoardSearchSidebar />}
+            <div className="relative flex min-w-0 flex-1">
+              {children}
+              {!docked && <BoardSearch />}
+            </div>
+          </BoardUnderPane>
+          <OpenTaskPane frameWidth={frameWidth} cover={paneCover.cover} />
         </div>
       </div>
     </div>
@@ -281,8 +289,10 @@ function GraphSummary({
   compact?: boolean;
 }) {
   const extra = compact ? 'hidden @5xl/graph:inline' : undefined;
-  const ready = nodes.filter((node) => node.state === 'ready').length;
-  const blocked = nodes.filter((node) => node.state === 'blocked').length;
+  // A parent drawn as a group is counted through its subtasks, not as work of its own.
+  const work = nodes.filter((node) => !isGroup(node));
+  const ready = work.filter((node) => node.state === 'ready').length;
+  const blocked = work.filter((node) => node.state === 'blocked').length;
   if (nodes.length === 0) return null;
   return (
     <p
@@ -614,7 +624,7 @@ function PhoneGraph({
         <div className="px-4 pb-1">{summary}</div>
         <NarrowedBar />
       </header>
-      <div className="relative flex min-h-0 flex-1" data-board-cover="" inert={covered}>
+      <div className="relative flex min-h-0 flex-1" inert={covered}>
         {children}
       </div>
     </div>

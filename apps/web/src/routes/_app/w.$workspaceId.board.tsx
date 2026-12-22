@@ -21,7 +21,10 @@ function CrossProjectBoard() {
   const shell = useShell();
   const { openPalette } = shell;
   const onCreate = useCallback(() => openPalette('capture'), [openPalette]);
-  const onSearch = useCallback(() => openPalette('search'), [openPalette]);
+  const onCaptureTitle = useCallback(
+    (title: string) => openPalette('capture', title),
+    [openPalette],
+  );
   const localReady = useLocalRowsReady('workspaces', 'projects');
   const waiting = shell.awaitingWorkspaces || shell.awaitingProjects;
   useLaunchScreenReady(localReady && !waiting && (!shell.workspace || shell.projects.length === 0));
@@ -50,7 +53,7 @@ function CrossProjectBoard() {
       projects={shell.projects}
       task={task}
       onCreate={onCreate}
-      onSearch={onSearch}
+      onCaptureTitle={onCaptureTitle}
     />
   );
 }

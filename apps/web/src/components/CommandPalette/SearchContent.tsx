@@ -1,5 +1,6 @@
 import { sizeLabel, type Tag, taskTagColor } from '@throw/shared';
 import {
+  Bell,
   ChevronRight,
   Plus,
   Search,
@@ -92,9 +93,13 @@ export function useSearch({
   const [chosenFilter, setChosenFilter] = useState('');
   const onBoard = useBoardOnScreen(shell);
   // On the cross-project board the scope is the board's own, so it narrows the board as well.
-  const projectFilter = board?.id ?? (onBoard ? (onBoard.filter.projectId ?? '') : chosenFilter);
+  // The palette chooses one project; several chosen on the board read as none here, while the
+  // board's own filter (`allowed`) still keeps the results to them.
+  const boardScope = onBoard?.filter.projectIds ?? [];
+  const projectFilter =
+    board?.id ?? (onBoard ? (boardScope.length === 1 ? boardScope[0]! : '') : chosenFilter);
   const setProjectFilter = (value: string) =>
-    onBoard ? setFilter({ projectId: value || null }) : setChosenFilter(value);
+    onBoard ? setFilter({ projectIds: value ? [value] : [] }) : setChosenFilter(value);
   const boardData = onBoard && current(onBoard);
   const boardFilter = onBoard?.filter;
   // The board's sizes and tags narrow the results as they narrow its cards; the words are
@@ -161,6 +166,11 @@ export function useSearch({
     () => (board ? [] : searchProjects(shell.projects, query)),
     [board, shell.projects, query],
   );
+  // Pages are places to go from anywhere in the workspace: Activity, by its name or what it holds.
+  const places = useMemo(
+    () => (shell.workspace && matchesPlace(query, ACTIVITY_WORDS) ? [ACTIVITY_PLACE] : []),
+    [shell.workspace, query],
+  );
   // Projects are jump targets too, until a board narrows search to its own.
   const awaiting = useAwaitingSync(isLoading, indexed.length) || (!board && shell.awaitingProjects);
   const scope = board ? undefined : shell.projects.find((p) => p.id === projectFilter);
@@ -201,6 +211,7 @@ export function useSearch({
           key: row.task.id,
           choose: () => actions.openTask(row.project.id, row.task.id),
         })),
+        ...places.map((place) => ({ key: place, choose: actions.goActivity })),
         ...projects.map((project) => ({ key: project.id, choose: () => actions.jump(project) })),
       ];
   if (title && !awaiting) options.push({ key: 'create', choose: create });
@@ -241,6 +252,7 @@ export function useSearch({
     tagsByProject,
     secondaryTags,
     projects,
+    places,
     awaiting,
     scope,
     /** Searching one project's board, with no other project to choose. */
@@ -301,6 +313,15 @@ export function useSearch({
       };
     },
   };
+}
+
+const ACTIVITY_PLACE = 'place:activity';
+const ACTIVITY_WORDS = ['activity', 'notifications', 'inbox', 'unread', 'mentions'];
+
+/** Whether every word typed starts one of a place's words. */
+export function matchesPlace(query: string, words: readonly string[]) {
+  const typed = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return typed.length > 0 && typed.every((part) => words.some((word) => word.startsWith(part)));
 }
 
 /** The option that shows or hides closed tasks. */
@@ -459,7 +480,7 @@ const NO_IDS: readonly string[] = [];
  * uncolored, as on the cross-project board. The words searched for are highlighted.
  */
 function ResultCard({ search, row }: { search: SearchState; row: SearchState['results'][number] }) {
-  const [settings] = useBoardSettings();
+  const settings = useBoardSettings();
   const { task, project, status } = row;
   const { query } = search;
   const tags = search.tagsByProject.get(project.id) ?? NO_TAGS;
@@ -715,7 +736,8 @@ export function SearchResults({ search }: { search: SearchState }) {
             )}
           </section>
         ) : (
-          projects.length === 0 && (
+          projects.length === 0 &&
+          search.places.length === 0 && (
             <div className="pb-6">
               <EmptyState icon={SearchX} title="No matching tasks">
                 {search.browsing
@@ -726,6 +748,23 @@ export function SearchResults({ search }: { search: SearchState }) {
               </EmptyState>
             </div>
           )
+        )}
+        {search.places.length > 0 && (
+          <section aria-label="Go to" className="flex flex-col gap-1 pb-5">
+            <h2 className="px-1 font-medium text-muted-foreground text-sm">Go to</h2>
+            <button
+              type="button"
+              {...search.optionProps(ACTIVITY_PLACE)}
+              onClick={actions.goActivity}
+              className="flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left outline-none transition-colors duration-150 data-active:bg-foreground/[0.07]"
+            >
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.07]">
+                <Bell className="size-4" aria-hidden />
+              </span>
+              <span className="min-w-0 flex-1 truncate">Activity</span>
+              <span className="text-muted-foreground text-xs">Unread and all</span>
+            </button>
+          </section>
         )}
         {projects.length > 0 && (
           <section aria-label="Projects" className="flex flex-col gap-1 pb-5">

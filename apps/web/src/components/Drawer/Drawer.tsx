@@ -26,10 +26,33 @@ import { useBackHandler } from '@/lib/backButton';
 import { haptics } from '@/lib/haptics';
 import { animateSteadySpring, springs, stopSteady } from '@/lib/motion';
 import { cn } from '@/lib/utils';
+import type { DrawerLift, DrawerPullHandlers } from './lift';
 import { trackDrawerTravel } from './travel';
 import { useDrawerGesture } from './useDrawerGesture';
 
 export type Detent = 'closed' | 'half' | 'full';
+
+/**
+ * How far the drawer rises above its dock before its glass is as thick as it gets
+ * (`glass-drawer`): the dock keeps Catch's light glass, and a page or list risen over the
+ * board thickens enough to read.
+ */
+const GLASS_THICKENS_OVER = 160;
+
+/**
+ * How far below the top of the screen a page rests before the scrim behind it is at its full
+ * shade. A page at full height leaves nothing beside it to dim or tap, only the board seen
+ * through its glass, which it then shows as the backlog at full height does; a lower page, a
+ * card or a page dragged down dims what it leaves uncovered, darkening by how far it leaves.
+ */
+const SCRIM_SHADES_OVER = 160;
+
+/**
+ * Glass the floating move target carries on below the screen's edge, out of sight. Its spring's
+ * overshoot and the drawer's offset and counter-offset rounding apart on a dense screen would
+ * otherwise each open a sliver under it, with the list showing through unblurred.
+ */
+const FOOTER_SKIRT = 32;
 
 /** Content that takes the drawer over until it is closed (ADR 0009). */
 export type DrawerPage = {
@@ -58,6 +81,8 @@ export type DrawerPage = {
    * Without one, focus goes to the drawer itself.
    */
   focus?: RefObject<HTMLElement | null>;
+  /** Buttons in the page's header, before Close. */
+  actions?: ReactNode;
 };
 
 /**
@@ -113,6 +138,7 @@ export function Drawer({
   floatMove = false,
   onSettle,
   screen = null,
+  lift = null,
 }: {
   label: string;
   /** The header at rest: the dock when collapsed. */
@@ -151,6 +177,11 @@ export function Drawer({
    * than sliding it: it comes and goes with its page, as each screen's own drawer did.
    */
   screen?: string | null;
+  /**
+   * A pull from outside the drawer, such as a swipe up from the board: it raises the drawer
+   * from its dock as a pull on the dock would, while nothing else holds the drawer.
+   */
+  lift?: DrawerLift | null;
 }) {
   const surface = useRef<HTMLElement>(null);
   const head = useRef<HTMLDivElement>(null);
@@ -189,6 +220,10 @@ export function Drawer({
   // room, unless the page has a field of its own being typed in, which needs both.
   const closedAt = useRef(0);
   const reveal = useTransform(y, (at) => `${closedAt.current - at}px`);
+  const thickness = useTransform(y, (at) =>
+    Math.min(1, Math.max(0, (closedAt.current - at) / GLASS_THICKENS_OVER)),
+  );
+  const scrimShade = useTransform(y, (at) => Math.min(1, Math.max(0, at / SCRIM_SHADES_OVER)));
   // Holds the floating move target at the foot of the screen, wherever the drawer rests.
   const onScreen = useTransform(y, (at) => -at);
   const [typingInPage, setTypingInPage] = useState(false);
@@ -279,9 +314,9 @@ export function Drawer({
     pulled.current ??= offsets();
     return pulled.current;
   };
-  useDrawerGesture(surface, {
-    disabled: sunk || moving || gesturesDisabled,
-    onMove: (dy) => {
+  const pullDisabled = sunk || moving || gesturesDisabled;
+  const pull = {
+    onMove: (dy: number) => {
       halt();
       // Pulled before it settled, the drawer shows what is beneath again.
       if (leaving) setLeaving(null);
@@ -290,7 +325,7 @@ export function Drawer({
       const top = paged && !halfPage ? at.page : 0;
       y.set(Math.min(at.closed, Math.max(top, y.get() + dy)));
     },
-    onEnd: (offset, velocity) => {
+    onEnd: (offset: number, velocity: number) => {
       const at = pullOffsets();
       pulled.current = null;
       if (page && halfPage) {
@@ -327,7 +362,27 @@ export function Drawer({
       pulled.current = null;
       slide(restingAt(offsets()));
     },
-  });
+  };
+  useDrawerGesture(surface, { disabled: pullDisabled, ...pull });
+
+  // A lift raises the drawer only from its dock at rest, and only to heights it has.
+  const lifting = useRef<DrawerPullHandlers | null>(null);
+  lifting.current = {
+    ready: () =>
+      !pullDisabled && !modal && detent === 'closed' && detents.some((at) => at !== 'closed'),
+    move: pull.onMove,
+    end: pull.onEnd,
+    cancel: pull.onCancel,
+  };
+  useEffect(() => {
+    if (!lift) return;
+    return lift.connect({
+      ready: () => lifting.current?.ready() ?? false,
+      move: (dy) => lifting.current?.move(dy),
+      end: (offset, velocity) => lifting.current?.end(offset, velocity),
+      cancel: () => lifting.current?.cancel(),
+    });
+  }, [lift]);
 
   useEffect(() => {
     const element = surface.current;
@@ -550,13 +605,16 @@ export function Drawer({
           <motion.div
             key="scrim"
             aria-hidden
-            className={cn('fixed inset-0 bg-black/30', raised ? 'z-[45]' : 'z-30')}
+            data-drawer-scrim=""
+            className={cn('fixed inset-0', raised ? 'z-[45]' : 'z-30')}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: reduced ? 0 : 0.25 }}
             onClick={closeTop}
-          />
+          >
+            <motion.div className="absolute inset-0 bg-black/30" style={{ opacity: scrimShade }} />
+          </motion.div>
         )}
       </AnimatePresence>
       <motion.section
@@ -594,10 +652,11 @@ export function Drawer({
         )}
       >
         {/* The glass continues behind the keyboard's corners while the form stays above it. */}
-        <div
+        <motion.div
           aria-hidden
+          style={{ '--drawer-glass': thickness } as MotionStyle}
           className={cn(
-            'glass-thick pointer-events-none absolute -inset-x-px -top-px -z-10 rounded-[inherit]',
+            'glass-drawer pointer-events-none absolute -inset-x-px -top-px -z-10 rounded-[inherit]',
             pageAboveKeyboard && !page.fit
               ? 'bottom-[calc(-1px-min(var(--keyboard),1.25rem))]'
               : '-bottom-px',
@@ -665,6 +724,7 @@ export function Drawer({
               <h2 className="flex-1 truncate font-bold font-display text-xl tracking-[-0.01em]">
                 {page.title}
               </h2>
+              {page.actions}
               <IconButton label="Close" className="size-11" onClick={onClosePage}>
                 <X />
               </IconButton>
@@ -721,9 +781,10 @@ export function Drawer({
           ) : (
             children
           )}
+          {/* Out over the drawer's transparent border, as its glass is, to the screen's edges. */}
           <motion.div
-            className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col justify-end"
-            style={{ y: onScreen }}
+            className="pointer-events-none absolute -inset-x-px flex flex-col justify-end"
+            style={{ y: onScreen, bottom: -1 - FOOTER_SKIRT }}
           >
             <AnimatePresence initial={false}>
               {grooming && (
@@ -803,16 +864,23 @@ function MoveFooter({
     <motion.div
       aria-hidden={!present || undefined}
       inert={!present}
-      initial={reduced ? false : { y: 24, opacity: 0 }}
-      animate={{ y: 0, opacity: 1 }}
-      exit={{ y: reduced ? 0 : 24, opacity: 0 }}
+      // It rises from below the screen's edge rather than fading: glass under a fading ancestor
+      // has nothing behind it to blur, and fading itself it is thin, so either way the list
+      // would read through it until the fade ended. Snappy, as the desktop selection bar: its
+      // overshoot lifts the panel a little, into the skirt below the screen's edge.
+      initial={reduced ? false : { y: '100%' }}
+      animate={{ y: 0 }}
+      exit={{ y: reduced ? 0 : '100%' }}
       transition={reduced ? { duration: 0 } : springs.snappy}
     >
+      {/* The height is the content's: the top border and the skirt lie outside it, and no
+          border runs along the foot to draw a seam at the screen's edge. */}
       <motion.div
         data-drop-expand={present ? '' : undefined}
-        style={{ height }}
+        // Inline: `glass` sets the whole border after a `border-b-0` utility.
+        style={{ height, paddingBottom: FOOTER_SKIRT, borderBottomWidth: 0 }}
         className={cn(
-          'glass-thick overflow-hidden rounded-t-[1.75rem] shadow-[0_-8px_24px_-12px_oklch(0_0_0/0.25)]',
+          'glass box-content overflow-hidden rounded-t-[1.75rem] shadow-[0_-8px_24px_-12px_oklch(0_0_0/0.25)]',
           present && 'pointer-events-auto',
         )}
       >

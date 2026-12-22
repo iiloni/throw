@@ -1,8 +1,9 @@
-import type { GithubConnection } from '@throw/shared';
 import { ArrowUpRight, Check, Copy } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurface';
 import { Button } from '@/components/ui/button';
+import type { GithubSetup } from '@/lib/githubSettings';
 import { haptics } from '@/lib/haptics';
 import { springs } from '@/lib/motion';
 
@@ -119,7 +120,7 @@ export function WebhookSetup({
   secret,
   onDone,
 }: {
-  connection: GithubConnection;
+  connection: Pick<GithubSetup, 'repository' | 'webhookUrl'>;
   secret: string;
   onDone: () => void;
 }) {
@@ -164,7 +165,7 @@ export function NewSecret({
   secret,
   onDone,
 }: {
-  connection: GithubConnection;
+  connection: Pick<GithubSetup, 'repository' | 'webhookUrl'>;
   secret: string;
   onDone: () => void;
 }) {
@@ -182,5 +183,26 @@ export function NewSecret({
         </Button>
       </div>
     </div>
+  );
+}
+
+/**
+ * A secret made just now, shown once: the whole webhook to add on GitHub for a new repository,
+ * or only the secret to paste for a replaced one.
+ */
+export function SecretSurface({ setup, onDone }: { setup: GithubSetup; onDone: () => void }) {
+  return (
+    <ManagementSurface
+      open
+      title={setup.rotated ? 'Copy the new secret' : 'Add the webhook on GitHub'}
+      onClose={onDone}
+      fit
+    >
+      {setup.rotated ? (
+        <NewSecret connection={setup} secret={setup.secret} onDone={onDone} />
+      ) : (
+        <WebhookSetup connection={setup} secret={setup.secret} onDone={onDone} />
+      )}
+    </ManagementSurface>
   );
 }

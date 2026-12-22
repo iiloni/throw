@@ -64,18 +64,30 @@ type RowProps = {
   description?: ReactNode;
   /** The row's control, at its end. */
   children?: ReactNode;
+  /**
+   * A line under the row, as wide as its label and control together, for what a narrow
+   * description column beside the controls would wrap, such as a token's agents badge.
+   */
+  below?: ReactNode;
 };
 
 /** One setting: its name (and a line about it) with its control at the end. */
-export function SettingsRow({ icon: Icon, label, description, children }: RowProps) {
-  return (
-    <div className="flex min-h-14 items-center gap-3 px-4 py-3">
+export function SettingsRow({ icon: Icon, label, description, children, below }: RowProps) {
+  const row = (
+    <div className={cn('flex items-center gap-3', below ? 'min-h-8' : 'min-h-14 px-4 py-3')}>
       {Icon && <Icon className="size-5 shrink-0 text-muted-foreground" aria-hidden />}
       <div className="min-w-0 flex-1">
         <p className="font-medium">{label}</p>
         {description && <p className="truncate text-muted-foreground text-sm">{description}</p>}
       </div>
       {children}
+    </div>
+  );
+  if (!below) return row;
+  return (
+    <div className="flex min-h-14 flex-col gap-1 px-4 py-3">
+      {row}
+      <div className={cn('flex min-w-0', Icon && 'pl-8')}>{below}</div>
     </div>
   );
 }

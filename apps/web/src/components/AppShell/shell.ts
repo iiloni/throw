@@ -21,6 +21,8 @@ export type ShellState = {
   remembered: z.infer<typeof navigationSchema>;
   view: ProjectView;
   crossBoard: boolean;
+  /** The workspace's Activity page (THR-267). */
+  activity: boolean;
   /** A project board or the cross-project board fills the page. */
   board: boolean;
   settings: boolean;
@@ -45,6 +47,8 @@ export type ShellState = {
   /** Opens a task in its project's board, moving to that project first if needed. */
   openTask: (projectId: string, taskId: string, created?: boolean) => void;
   goBoard: () => void;
+  /** The workspace's Activity: what is unread, and everything that happened. */
+  goActivity: () => void;
   /**
    * Shows the board on screen as its columns or as the dependency graph, in place: the view
    * is in the address, so a reload or a link keeps it, and changing it adds no history.
@@ -56,6 +60,11 @@ export type ShellState = {
   /** The open workspace's settings. */
   goWorkspaceSettings: () => void;
   goTrash: (project?: Project) => void;
+  /**
+   * Deletes a workspace for good and leaves it for the next one in the list, or for the
+   * create-workspace prompt when it was the last (THR-28).
+   */
+  deleteWorkspace: (id: string) => void;
 };
 export const ShellContext = createContext<ShellState | null>(null);
 export function useShell() {

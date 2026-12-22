@@ -6,6 +6,16 @@ import {
   precacheAndRoute,
 } from 'workbox-precaching';
 import { NavigationRoute, registerRoute } from 'workbox-routing';
+import {
+  isOutsideApp,
+  notificationIconUrl,
+  notificationPath,
+  OPEN_TASK_MESSAGE,
+  readPushMessage,
+  rememberedNotificationIcon,
+  type ShownNotification,
+  WHICH_ACCOUNT_MESSAGE,
+} from './lib/notifications';
 
 declare const self: ServiceWorkerGlobalScope & {
   __WB_MANIFEST: { url: string; revision: string | null }[];
@@ -17,7 +27,108 @@ self.addEventListener('message', (event) => {
 });
 clientsClaim();
 cleanupOutdatedCaches();
-precacheAndRoute(self.__WB_MANIFEST);
+const precached = self.__WB_MANIFEST;
+precacheAndRoute(precached);
 registerRoute(
   new NavigationRoute(createHandlerBoundToURL('/index.html'), { denylist: [/^\/api\//] }),
 );
+
+// Reminders (ADR 0021) and activity (ADR 0023) arrive as Web Push messages from the server.
+const precachedUrls = precached.map((entry) => (typeof entry === 'string' ? entry : entry.url));
+
+self.addEventListener('push', (event) => {
+  let data: unknown = null;
+  try {
+    data = event.data?.json();
+  } catch {
+    // Not ours, or not JSON; a notification still shows (see `readPushMessage`).
+  }
+  event.waitUntil(showNotification(readPushMessage(data)));
+});
+
+async function showNotification({
+  title,
+  body,
+  taskId,
+  userId,
+  commentId,
+  tag,
+}: ShownNotification) {
+  // The icon the device chose in Settings → General, read at each push so a change applies
+  // to the next notification without updating the worker.
+  const chosen = await rememberedNotificationIcon();
+  // `renotify` is in browsers but not yet in TypeScript's types.
+  const options: NotificationOptions & { renotify: boolean } = {
+    body,
+    icon: notificationIconUrl(precachedUrls, chosen, import.meta.env.THROW_CHANNEL),
+    // A reminder that rings again, or a task's newer activity, replaces the last notification
+    // instead of stacking.
+    tag,
+    // And alerts again when it does, which a replaced notification otherwise would not.
+    renotify: true,
+    // Whose task it is: the browser may be signed in to several accounts (ADR 0016).
+    data: { taskId, userId, commentId },
+  };
+  await self.registration.showNotification(title, options);
+}
+
+/**
+ * The window showing an account, when several are open: tabs can show different accounts
+ * (ADR 0016), and a reminder is best opened where its account already is.
+ */
+async function windowShowing(windows: readonly WindowClient[], userId: string) {
+  const answers = await Promise.all(
+    windows.map(
+      (client) =>
+        new Promise<WindowClient | null>((resolve) => {
+          const channel = new MessageChannel();
+          // A page still loading, or from before it could answer, says nothing.
+          const timer = setTimeout(() => resolve(null), 300);
+          channel.port1.onmessage = (message) => {
+            clearTimeout(timer);
+            resolve(message.data === userId ? client : null);
+          };
+          client.postMessage({ type: WHICH_ACCOUNT_MESSAGE }, [channel.port2]);
+        }),
+    ),
+  );
+  return answers.find((client) => client !== null) ?? null;
+}
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const taskId: unknown = event.notification.data?.taskId;
+  const userId: unknown = event.notification.data?.userId;
+  const commentId: unknown = event.notification.data?.commentId;
+  const path = notificationPath(taskId, userId, commentId);
+  event.waitUntil(
+    (async () => {
+      const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      const outside = (client: WindowClient) => isOutsideApp(new URL(client.url).pathname);
+      const inside = windows.filter((client) => !outside(client));
+      const showing =
+        typeof userId === 'string' && inside.length > 1
+          ? await windowShowing(inside, userId).catch(() => null)
+          : null;
+      const open = showing ?? inside[0] ?? windows[0];
+      if (!open) {
+        await self.clients.openWindow(path);
+        return;
+      }
+      await open.focus();
+      if (outside(open)) {
+        await open.navigate(path).catch(() => self.clients.openWindow(path));
+        return;
+      }
+      // Navigating would reload the app; the app opens the task itself.
+      if (typeof taskId === 'string') {
+        open.postMessage({
+          type: OPEN_TASK_MESSAGE,
+          taskId,
+          userId,
+          commentId: typeof commentId === 'string' ? commentId : null,
+        });
+      }
+    })(),
+  );
+});

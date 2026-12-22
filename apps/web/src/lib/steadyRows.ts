@@ -43,11 +43,15 @@ export function steadyRows<T>(
     : { rows, emptySince: null };
 }
 
-/** `steadyRows` for a live query's result. */
-export function useSteadyRows<T>(rows: T[]): T[] {
-  const last = useRef<Steady<T>>({ rows, emptySince: null });
+/**
+ * `steadyRows` for a live query's result. A query for one thing (a task's comments) passes
+ * what it is for as `key`: rows of another task are never held for this one.
+ */
+export function useSteadyRows<T>(rows: T[], key?: string): T[] {
+  const last = useRef<Steady<T> & { key?: string }>({ rows, emptySince: null, key });
   const [, recheck] = useReducer((count: number) => count + 1, 0);
-  last.current = steadyRows(last.current, rows, performance.now());
+  const held = last.current.key === key ? last.current : { rows, emptySince: null };
+  last.current = { ...steadyRows(held, rows, performance.now()), key };
   const { emptySince } = last.current;
   useEffect(() => {
     if (emptySince === null) return;

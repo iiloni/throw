@@ -16,6 +16,7 @@ export function ManagementSurface({
   initialFocusRef,
   fit = false,
   dismiss,
+  actions,
 }: {
   open: boolean;
   title: string;
@@ -27,6 +28,8 @@ export function ManagementSurface({
   initialFocusRef?: RefObject<HTMLElement | null>;
   /** On a phone, steps back within the surface before Back or Escape closes it. */
   dismiss?: () => boolean;
+  /** On a phone, buttons in the page's header before Close. */
+  actions?: ReactNode;
 }) {
   const desktop = useDesktop();
   const hosted = useLentDrawerPage(
@@ -36,6 +39,7 @@ export function ManagementSurface({
           title,
           fit,
           dismiss,
+          actions,
           focus: initialFocusRef,
           content: (
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-[calc(var(--safe-bottom)+1.5rem)]">

@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { expect, type Page, test } from '@playwright/test';
 import {
   card,
   cardIds,
@@ -11,6 +10,7 @@ import {
   taskRow,
   workspaceFixture,
 } from './board-helpers';
+import { expect, type Page, test } from './fixtures';
 import { newTag, taggedTask } from './tag-helpers';
 
 const bar = (page: Page) => page.getByRole('search', { name: 'Search the board', exact: true });
@@ -525,7 +525,7 @@ test.describe('desktop', () => {
     await expect(chips(page)).toContainText('Recently updated first');
   });
 
-  test('the workspace board scopes to a project and sizes, and captures through the capture window', async ({
+  test('the workspace board scopes to projects and sizes, and captures through the capture window', async ({
     page,
   }) => {
     const board = await workspaceFixture(page);
@@ -534,22 +534,27 @@ test.describe('desktop', () => {
     // Tags are per project, so the workspace board offers its projects instead.
     await expect(page.getByRole('tab', { name: 'Tags', exact: true })).toHaveCount(0);
     await section(page, 'Projects');
-    await filters(page).getByRole('button', { name: 'Garden', exact: true }).click();
+    await filters(page).getByRole('button', { name: 'Garden, 4 tasks', exact: true }).click();
     await expect
-      .poll(() => cardIds(page, 'Active'))
+      .poll(() => cardIds(page, 'Doing'))
       .toEqual([board.ids['Water tomatoes'], board.ids['Prune roses']]);
+    // Garden alone mirrors its own statuses: Kitchen's Tasting goes with Kitchen.
+    await expect(page.getByRole('region', { name: 'Tasting', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Active', exact: true })).toHaveCount(0);
     await expect(chips(page).getByRole('button', { name: 'Remove Garden filter' })).toBeVisible();
     await section(page, 'Size');
     await filters(page)
       .getByRole('button', { name: /^Unsized,/ })
       .click();
     await expect(
-      page.getByRole('region', { name: 'Active', exact: true }).getByRole('article'),
+      page.getByRole('region', { name: 'Doing', exact: true }).getByRole('article'),
     ).toHaveCount(2);
+    // Both projects again: their active statuses differ, so they share one Active column.
     await chips(page).getByRole('button', { name: 'Remove Garden filter' }).click();
     await expect(
       page.getByRole('region', { name: 'Active', exact: true }).getByRole('article'),
     ).toHaveCount(5);
+    await expect(page.getByRole('region', { name: 'Doing', exact: true })).toHaveCount(0);
     // With no project chosen, Ctrl/⌘Enter hands the words to the capture window.
     await field(page).fill('Capture from the bar');
     await field(page).press('ControlOrMeta+Enter');
@@ -572,11 +577,32 @@ test.describe('desktop', () => {
     await expect(docked.getByRole('region', { name: 'Tags', exact: true })).toHaveCount(0);
     const projectsSection = docked.getByRole('region', { name: 'Projects', exact: true });
     await expect(projectsSection).toBeVisible();
-    await projectsSection.getByRole('button', { name: /^Garden\b/ }).click();
+    await projectsSection.getByRole('button', { name: /^Garden,/ }).click();
     await expect
-      .poll(() => cardIds(page, 'Active'))
+      .poll(() => cardIds(page, 'Doing'))
       .toEqual([board.ids['Water tomatoes'], board.ids['Prune roses']]);
     await expect(chips(page).getByRole('button', { name: 'Remove Garden filter' })).toBeVisible();
+    // Several projects can be chosen together, and the device keeps them for the workspace.
+    await projectsSection.getByRole('button', { name: /^Kitchen,/ }).click();
+    await expect(projectsSection.getByRole('button', { name: /^Kitchen,/ })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await expect(chips(page).getByRole('button', { name: 'Remove Kitchen filter' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Active', exact: true })).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole('region', { name: 'Active', exact: true })).toBeVisible({
+      timeout: 30_000,
+    });
+    await openBar(page);
+    await expect(
+      bar(page)
+        .getByRole('region', { name: 'Projects', exact: true })
+        .getByRole('button', {
+          name: /^Garden,/,
+        }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    await expect(chips(page).getByRole('button', { name: 'Remove Kitchen filter' })).toBeVisible();
   });
 
   test('the docked search sidebar feathers its overflowing top and bottom edges', async ({
@@ -646,7 +672,10 @@ test.describe('desktop', () => {
 
     // Navigating away from the board and returning clears the board's search and filter state.
     await page.getByRole('link', { name: 'Settings', exact: true }).click();
-    await expect(page).toHaveURL(/\/settings/);
+    // The address changes as soon as navigation starts; the board's search clears only once
+    // Settings has committed, so wait for its page before going back.
+    await expect(page).toHaveURL(/\/settings\/general$/);
+    await expect(page.getByRole('heading', { name: 'General', exact: true })).toBeVisible();
     await page.getByRole('link', { name: 'Real board', exact: true }).click();
     await expect(
       page.getByRole('region', { name: 'Build', exact: true }).getByRole('article'),
@@ -778,8 +807,10 @@ test.describe('desktop', () => {
     await expect.poll(() => cardIds(page, 'Active')).toEqual([board.ids['Bake bread']]);
     // Scoped to Garden, the blocker in Kitchen is out of sight.
     await section(page, 'Projects');
-    await filters(page).getByRole('button', { name: 'Garden', exact: true }).click();
-    await expect.poll(() => cardIds(page, 'Active')).toEqual([]);
+    await filters(page)
+      .getByRole('button', { name: /^Garden,/ })
+      .click();
+    await expect.poll(() => cardIds(page, 'Doing')).toEqual([]);
   });
 });
 
@@ -888,6 +919,71 @@ test.describe('phone', () => {
         board.ids['Earlier position'],
         board.ids['Low priority'],
       ]);
+  });
+
+  test('the board stays painted under the resting search drawer, and changes in place as the search narrows it', async ({
+    page,
+  }) => {
+    const board = await sizedBoard(page);
+    await page.getByRole('button', { name: 'Search', exact: true }).click();
+    const drawer = page.locator('[data-drawer][data-page]');
+    await expect(drawer).toHaveAttribute('data-covers', '');
+    // Seen through the glass as under the backlog at full height: painted, and not shaded.
+    const painted = () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll('[data-drop-list] [data-card-id]')].some(
+          (card) => getComputedStyle(card).visibility === 'visible',
+        ),
+      );
+    expect(await painted()).toBe(true);
+    await expect(page.locator('[data-drawer-scrim] > div')).toHaveCSS('opacity', '0');
+    // Anything the board moves under the drawer from here on: a card shifted or flown.
+    await page.evaluate(() => {
+      const moved: string[] = [];
+      (window as unknown as { boardMoved: string[] }).boardMoved = moved;
+      new MutationObserver((records) => {
+        for (const record of records) {
+          const target = record.target as HTMLElement;
+          if (target.dataset.rearrange !== undefined && target.style.translate)
+            moved.push(target.dataset.rearrange);
+          for (const node of record.addedNodes)
+            if (node instanceof HTMLElement && node.dataset.rearrangeCopy !== undefined)
+              moved.push('copy');
+        }
+      }).observe(document.body, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ['style'],
+      });
+    });
+    await page.getByRole('button', { name: 'Filter and sort', exact: true }).click();
+    await section(page, 'Sort');
+    await page.getByRole('button', { name: 'Size', exact: true }).click();
+    await page.getByRole('button', { name: 'Largest', exact: true }).click();
+    await section(page, 'Size');
+    await page.getByRole('button', { name: /^Size XL,/ }).click();
+    const order = () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll('[data-card-id]')]
+          .filter((card) => card.closest('[data-drop-list]'))
+          .map((card) => card.getAttribute('data-card-id')),
+      );
+    await expect.poll(order).toEqual([board.ids['Low priority']]);
+    expect(
+      await page.evaluate(() => (window as unknown as { boardMoved: string[] }).boardMoved),
+    ).toEqual([]);
+    expect(await painted()).toBe(true);
+    // Dragged a little, the drawer stops covering, and the board under it is as it was.
+    const title = drawer.getByRole('heading').first();
+    const box = (await title.boundingBox())!;
+    const touch = await finger(page);
+    await touch.press({ x: box.x + box.width / 2, y: box.y + box.height / 2 }, 0);
+    await touch.move({ x: box.x + box.width / 2, y: box.y + box.height / 2 + 30 }, 150);
+    await expect(drawer).not.toHaveAttribute('data-covers');
+    expect(await painted()).toBe(true);
+    await touch.lift();
+    await expect(drawer).toHaveAttribute('data-covers', '');
   });
 
   test('the search drawer feathers overflowing results and still dismisses on pull from the top', async ({

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { z } from 'zod';
-import { APP_LOAD_TIMEOUT, createAccount, signUp } from './helpers';
+import { type APIRequestContext, expect, type Page, test } from './fixtures';
+import { APP_LOAD_TIMEOUT, createAccount, postMcp, signUp } from './helpers';
 
 const CALLBACK = 'https://connector.example/callback';
 const verifier = 'v'.repeat(43);
@@ -151,6 +151,9 @@ test('approves one workspace under a chosen name and returns the code to the app
   await page.goto(connection.consent);
 
   await expect(form(page)).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  await expect(form(page)).toContainText(
+    'Agents with Full access can also edit workflow and role instructions',
+  );
   await expect(page.getByText('This app chose its own name.')).toBeVisible();
   await expect(page.getByText('connector.example', { exact: true })).toBeVisible();
   await expect(page.getByText(/\/api\/mcp$/)).toBeVisible();
@@ -158,12 +161,18 @@ test('approves one workspace under a chosen name and returns the code to the app
   const name = page.getByLabel('Connection name');
   await expect(name).toHaveValue('Claude');
   await name.fill('Claude on my laptop');
-  await expect(page.getByText('via Claude on my laptop.')).toBeVisible();
+  await expect(page.getByText('through its agent.')).toBeVisible();
 
   // With two workspaces, neither is shared until it is chosen.
   const approve = page.getByRole('button', { name: 'Approve' });
   await expect(approve).toBeDisabled();
   await page.getByRole('radio', { name: 'Studio' }).check();
+  // It acts as an agent of its own (THR-201), named like the connection unless named here.
+  await expect(page.getByLabel('Agent', { exact: true })).toHaveValue('new');
+  await expect(
+    page.getByText('Comments and mentions will name it “Claude on my laptop”.'),
+  ).toBeVisible();
+  await page.getByLabel('New agent’s name').fill('Researcher');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
@@ -178,8 +187,24 @@ test('approves one workspace under a chosen name and returns the code to the app
   const [grant, ...others] = await connectedApps(page.request, account);
   expect(others).toEqual([]);
   expect(grant?.name).toBe('Claude on my laptop');
+  const studio = z
+    .object({ workspaces: z.array(z.object({ id: z.string(), name: z.string() })) })
+    .parse(await (await page.request.get('/api/mcp-tokens', { headers: account.headers })).json())
+    .workspaces.find(({ name }) => name === 'Studio')!;
+  const agents = z
+    .object({
+      agents: z.array(
+        z.object({ name: z.string(), connections: z.array(z.object({ name: z.string() })) }),
+      ),
+    })
+    .parse(
+      await (
+        await page.request.get(`/api/agents?workspaceId=${studio.id}`, { headers: account.headers })
+      ).json(),
+    ).agents;
+  expect(agents).toEqual([{ name: 'Researcher', connections: [{ name: 'Claude on my laptop' }] }]);
   const { access_token } = z.object({ access_token: z.string() }).parse(await issued.json());
-  const workspaces = await page.request.post('/api/mcp', {
+  const workspaces = await postMcp(page.request, {
     headers: {
       Authorization: `Bearer ${access_token}`,
       Accept: 'application/json, text/event-stream',
@@ -200,6 +225,28 @@ test('approves one workspace under a chosen name and returns the code to the app
   await expect(page.getByRole('heading', { name: 'This request is not valid' })).toBeVisible({
     timeout: APP_LOAD_TIMEOUT,
   });
+});
+
+test('omits instruction edits from consent on a server with instructions in Settings only', async ({
+  page,
+}) => {
+  await page.route('**/api/compatibility', (route) =>
+    route.fulfill({
+      json: {
+        min: 1,
+        max: 1,
+        mcpOauth: true,
+        workflowInstructions: true,
+        agentAccess: true,
+        multiAgentTokens: true,
+      },
+    }),
+  );
+  await signUp(page);
+  const { consent } = await startConnection(page);
+  await page.goto(consent);
+  await expect(form(page)).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  await expect(form(page)).not.toContainText('edit workflow and role instructions');
 });
 
 test('denies a request and connects nothing', async ({ page }) => {
@@ -333,14 +380,17 @@ test('lists a connected app with its workspace and revokes it', async ({ page, i
   if (isMobile) await page.getByRole('button', { name: 'Settings page: General' }).click();
   await page.getByRole('link', { name: 'MCP access' }).click({ timeout: APP_LOAD_TIMEOUT });
   const apps = page.getByRole('region', { name: 'Connected apps' });
-  await expect(apps.getByText('Claude', { exact: true })).toBeVisible();
+  await expect(apps.getByRole('button', { name: 'Revoke Claude' })).toBeVisible();
   await expect(apps.getByText('Claude · unverified · Personal')).toBeVisible();
+  await expect(
+    apps.getByRole('button', { name: 'Change agents for Claude: Claude' }),
+  ).toBeVisible();
   await expect(apps.getByText('No changes yet')).toBeVisible();
   await expect(apps.getByText(/^Signed in until /)).toBeVisible();
   await expect(page.getByText('No MCP tokens')).toBeVisible();
 
   // A write through the grant is what its row dates.
-  const created = await page.request.post('/api/mcp', {
+  const created = await postMcp(page.request, {
     headers: {
       Authorization: `Bearer ${access_token}`,
       Accept: 'application/json, text/event-stream',
@@ -367,9 +417,108 @@ test('lists a connected app with its workspace and revokes it', async ({ page, i
   await expect(confirm).toBeHidden();
   await expect(apps.getByText('No connected apps')).toBeVisible();
   expect(await connectedApps(page.request, account)).toEqual([]);
-  const refused = await page.request.post('/api/mcp', {
+  const refused = await postMcp(page.request, {
     headers: { Authorization: `Bearer ${access_token}` },
     data: {},
   });
   expect(refused.status()).toBe(401);
+});
+
+test('an app approved for every agent names one per call, and changes agents in place (THR-238)', async ({
+  page,
+  isMobile,
+}) => {
+  const account = await signUp(page);
+  const tokens = z
+    .object({ workspaces: z.array(z.object({ id: z.string() })) })
+    .parse(await (await page.request.get('/api/mcp-tokens', { headers: account.headers })).json());
+  const workspaceId = tokens.workspaces[0]!.id;
+  const agentIds = new Map<string, string>();
+  for (const name of ['Reviewer', 'Builder']) {
+    const made = await page.request.post('/api/agents', {
+      headers: account.headers,
+      data: { workspaceId, name },
+    });
+    expect(made.status(), await made.text()).toBe(201);
+    agentIds.set(name, z.object({ id: z.string() }).parse(await made.json()).id);
+  }
+  const connection = await startConnection(page);
+  const { arrivals } = await watchCallback(page);
+  await page.goto(connection.consent);
+  await expect(form(page)).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  await page.getByRole('button', { name: 'All agents', exact: true }).click();
+  await expect(page.getByLabel('Agent', { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('Default agent')).toHaveValue('');
+  await expect(page.getByText(/give each agent its own token/)).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page.getByRole('button', { name: 'Approve' }).click();
+  const code = (await arriveAtCallback(page, arrivals)).get('code') ?? '';
+  const issued = await exchange(page.request, connection, code);
+  const { access_token } = z.object({ access_token: z.string() }).parse(await issued.json());
+  const listAgents = () =>
+    postMcp(page.request, {
+      headers: {
+        Authorization: `Bearer ${access_token}`,
+        Accept: 'application/json, text/event-stream',
+      },
+      data: {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'list_agents', arguments: {} },
+      },
+    });
+  const roster = await (await listAgents()).text();
+  expect(roster).toContain('Reviewer');
+  expect(roster).toContain('Builder');
+
+  await page.goto('/settings/general');
+  if (isMobile) await page.getByRole('button', { name: 'Settings page: General' }).click();
+  await page.getByRole('link', { name: 'MCP access' }).click({ timeout: APP_LOAD_TIMEOUT });
+  const apps = page.getByRole('region', { name: 'Connected apps' });
+  const badge = apps.getByRole('button', { name: /^Change agents for Claude: / });
+  await expect(badge).toHaveAccessibleName(
+    'Change agents for Claude: All agents · asAgent required',
+  );
+
+  // Pinned to one agent again without signing in anew: its token keeps working, as that agent.
+  await badge.click();
+  const change = page.getByRole('dialog', { name: 'Agents for Claude' });
+  await change.getByRole('button', { name: 'One agent', exact: true }).click();
+  await change.getByLabel('Agent', { exact: true }).selectOption({ label: 'Reviewer' });
+  await change.getByRole('button', { name: 'Save' }).click();
+  await expect(change).toBeHidden();
+  await expect(badge).toHaveAccessibleName('Change agents for Claude: Reviewer');
+  const grants = z
+    .object({
+      agentGrants: z.array(
+        z.object({
+          agentScope: z.string(),
+          agentId: z.string().nullable(),
+          allowedAgentIds: z.array(z.string()),
+        }),
+      ),
+    })
+    .parse(
+      await (await page.request.get('/api/mcp-oauth/grants', { headers: account.headers })).json(),
+    );
+  expect(grants.agentGrants).toEqual([
+    { agentScope: 'pinned', agentId: agentIds.get('Reviewer'), allowedAgentIds: [] },
+  ]);
+  const pinned = await postMcp(page.request, {
+    headers: {
+      Authorization: `Bearer ${access_token}`,
+      Accept: 'application/json, text/event-stream',
+    },
+    data: {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'list_workspaces', arguments: {} },
+    },
+  });
+  expect(pinned.status()).toBe(200);
+  expect(await pinned.text()).not.toContain('"isError":true');
 });

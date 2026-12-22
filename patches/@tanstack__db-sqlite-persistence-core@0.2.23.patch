@@ -1,8 +1,210 @@
 diff --git a/dist/cjs/sqlite-core-adapter.cjs b/dist/cjs/sqlite-core-adapter.cjs
-index 5717d6a87740a4e6bcde8be73ce6a9c7cb0d4f40..8282f8e52434ead685dfdbaf2121c176b849e5c7 100644
+index 5717d6a87740a4e6bcde8be73ce6a9c7cb0d4f40..e766359ce92dec4455e65410be6c0925c51c0f19 100644
 --- a/dist/cjs/sqlite-core-adapter.cjs
 +++ b/dist/cjs/sqlite-core-adapter.cjs
-@@ -1464,6 +1464,11 @@ class SQLiteCorePersistenceAdapter {
+@@ -709,6 +709,131 @@ function mergeObjectRows(existing, incoming) {
+   }
+   return incoming;
+ }
++
++// Applies a transaction's row mutations in a few batched statements rather than three per row:
++// each key's net effect is computed in mutation order, against the stored rows it reads, and
++// written at once. Four values a row keeps every statement under SQLite's 999-variable floor.
++const ROW_MUTATION_BATCH_SIZE = 200;
++function sqlPlaceholders(count, width) {
++  const row = width === 1 ? `?` : `(${Array.from({ length: width }, () => `?`).join(`, `)})`;
++  return Array.from({ length: count }, () => row).join(`, `);
++}
++function chunkRows(items, size) {
++  const chunks = [];
++  for (let index = 0; index < items.length; index += size) {
++    chunks.push(items.slice(index, index + size));
++  }
++  return chunks;
++}
++async function applyRowMutations(transactionDriver, collectionTableSql, tombstoneTableSql, mutations, truncated, nextRowVersion) {
++  if (mutations.length === 0) {
++    return;
++  }
++  const storedKeys = [];
++  if (!truncated) {
++    const seenKeys = /* @__PURE__ */ new Set();
++    for (const mutation of mutations) {
++      const encodedKey = persisted.encodePersistedStorageKey(mutation.key);
++      if (seenKeys.has(encodedKey)) continue;
++      seenKeys.add(encodedKey);
++      if (mutation.type === `delete`) continue;
++      if (mutation.type === `update` || mutation.metadataChanged !== true) {
++        storedKeys.push(encodedKey);
++      }
++    }
++  }
++  const states = /* @__PURE__ */ new Map();
++  for (const chunk of chunkRows(storedKeys, ROW_MUTATION_BATCH_SIZE)) {
++    const storedRows = await transactionDriver.query(
++      `SELECT key, value, metadata
++       FROM ${collectionTableSql}
++       WHERE key IN (${sqlPlaceholders(chunk.length, 1)})`,
++      chunk
++    );
++    for (const storedRow of storedRows) {
++      states.set(storedRow.key, {
++        present: true,
++        value: storedRow.value ? deserializePersistedRowValue(storedRow.value) : void 0,
++        metadata: storedRow.metadata != null ? deserializePersistedRowValue(storedRow.metadata) : void 0
++      });
++    }
++  }
++  for (const mutation of mutations) {
++    const encodedKey = persisted.encodePersistedStorageKey(mutation.key);
++    if (mutation.type === `delete`) {
++      states.set(encodedKey, { present: false, value: mutation.value });
++      continue;
++    }
++    const existing = states.get(encodedKey);
++    const existingValue = existing?.present ? existing.value : void 0;
++    const existingMetadata = existing?.present ? existing.metadata : void 0;
++    states.set(encodedKey, {
++      present: true,
++      value: mutation.type === `update` ? mergeObjectRows(existingValue, mutation.value) : mutation.value,
++      metadata: mutation.metadataChanged === true ? mutation.metadata : existingMetadata
++    });
++  }
++  const deletedAt = (/* @__PURE__ */ new Date()).toISOString();
++  const deletedRows = [];
++  const writtenRows = [];
++  for (const mutation of mutations) {
++    const encodedKey = persisted.encodePersistedStorageKey(mutation.key);
++    const state = states.get(encodedKey);
++    if (!state || state.written) continue;
++    state.written = true;
++    if (state.present) {
++      writtenRows.push([
++        encodedKey,
++        serializePersistedRowValue(state.value),
++        state.metadata === void 0 ? null : serializePersistedRowValue(state.metadata),
++        nextRowVersion
++      ]);
++    } else {
++      deletedRows.push([
++        encodedKey,
++        serializePersistedRowValue(state.value),
++        nextRowVersion,
++        deletedAt
++      ]);
++    }
++  }
++  for (const chunk of chunkRows(deletedRows, ROW_MUTATION_BATCH_SIZE)) {
++    if (!truncated) {
++      await transactionDriver.run(
++        `DELETE FROM ${collectionTableSql}
++         WHERE key IN (${sqlPlaceholders(chunk.length, 1)})`,
++        chunk.map((row) => row[0])
++      );
++    }
++    await transactionDriver.run(
++      `INSERT INTO ${tombstoneTableSql} (key, value, row_version, deleted_at)
++       VALUES ${sqlPlaceholders(chunk.length, 4)}
++       ON CONFLICT(key) DO UPDATE SET
++         value = excluded.value,
++         row_version = excluded.row_version,
++         deleted_at = excluded.deleted_at`,
++      chunk.flat()
++    );
++  }
++  for (const chunk of chunkRows(writtenRows, ROW_MUTATION_BATCH_SIZE)) {
++    await transactionDriver.run(
++      `INSERT INTO ${collectionTableSql} (key, value, metadata, row_version)
++       VALUES ${sqlPlaceholders(chunk.length, 4)}
++       ON CONFLICT(key) DO UPDATE SET
++         value = excluded.value,
++         metadata = excluded.metadata,
++         row_version = excluded.row_version`,
++      chunk.flat()
++    );
++    if (!truncated) {
++      await transactionDriver.run(
++        `DELETE FROM ${tombstoneTableSql}
++         WHERE key IN (${sqlPlaceholders(chunk.length, 1)})`,
++        chunk.map((row) => row[0])
++      );
++    }
++  }
++}
+ function buildIndexName(collectionId, signature) {
+   const sanitizedSignature = signature.toLowerCase().replace(/[^a-z0-9]+/g, `_`).replace(/^_+|_+$/g, ``).slice(0, 24);
+   const hashSource = `${collectionId}:${signature}`;
+@@ -833,61 +958,14 @@ class SQLiteCorePersistenceAdapter {
+         await transactionDriver.run(`DELETE FROM ${collectionTableSql}`);
+         await transactionDriver.run(`DELETE FROM ${tombstoneTableSql}`);
+       }
+-      for (const mutation of tx.mutations) {
+-        const encodedKey = persisted.encodePersistedStorageKey(mutation.key);
+-        if (mutation.type === `delete`) {
+-          await transactionDriver.run(
+-            `DELETE FROM ${collectionTableSql}
+-             WHERE key = ?`,
+-            [encodedKey]
+-          );
+-          await transactionDriver.run(
+-            `INSERT INTO ${tombstoneTableSql} (key, value, row_version, deleted_at)
+-             VALUES (?, ?, ?, ?)
+-             ON CONFLICT(key) DO UPDATE SET
+-               value = excluded.value,
+-               row_version = excluded.row_version,
+-               deleted_at = excluded.deleted_at`,
+-            [
+-              encodedKey,
+-              serializePersistedRowValue(mutation.value),
+-              nextRowVersion,
+-              (/* @__PURE__ */ new Date()).toISOString()
+-            ]
+-          );
+-          continue;
+-        }
+-        const existingRows = await transactionDriver.query(
+-          `SELECT value, metadata
+-           FROM ${collectionTableSql}
+-           WHERE key = ?
+-           LIMIT 1`,
+-          [encodedKey]
+-        );
+-        const existingValue = existingRows[0]?.value ? deserializePersistedRowValue(existingRows[0].value) : void 0;
+-        const existingMetadata = existingRows[0]?.metadata != null ? deserializePersistedRowValue(existingRows[0].metadata) : void 0;
+-        const mergedValue = mutation.type === `update` ? mergeObjectRows(existingValue, mutation.value) : mutation.value;
+-        const nextMetadata = mutation.metadataChanged === true ? mutation.metadata : existingMetadata;
+-        await transactionDriver.run(
+-          `INSERT INTO ${collectionTableSql} (key, value, metadata, row_version)
+-           VALUES (?, ?, ?, ?)
+-           ON CONFLICT(key) DO UPDATE SET
+-             value = excluded.value,
+-             metadata = excluded.metadata,
+-             row_version = excluded.row_version`,
+-          [
+-            encodedKey,
+-            serializePersistedRowValue(mergedValue),
+-            nextMetadata === void 0 ? null : serializePersistedRowValue(nextMetadata),
+-            nextRowVersion
+-          ]
+-        );
+-        await transactionDriver.run(
+-          `DELETE FROM ${tombstoneTableSql}
+-           WHERE key = ?`,
+-          [encodedKey]
+-        );
+-      }
++      await applyRowMutations(
++        transactionDriver,
++        collectionTableSql,
++        tombstoneTableSql,
++        tx.mutations,
++        tx.truncate === true,
++        nextRowVersion
++      );
+       for (const rowMetadataMutation of tx.rowMetadataMutations ?? []) {
+         const encodedKey = persisted.encodePersistedStorageKey(rowMetadataMutation.key);
+         if (rowMetadataMutation.type === `delete`) {
+@@ -1464,6 +1542,11 @@ class SQLiteCorePersistenceAdapter {
           WHERE collection_id = ?`,
          [collectionId]
        );
@@ -15,10 +217,212 @@ index 5717d6a87740a4e6bcde8be73ce6a9c7cb0d4f40..8282f8e52434ead685dfdbaf2121c176
          `DELETE FROM persisted_index_registry
           WHERE collection_id = ?`,
 diff --git a/dist/esm/sqlite-core-adapter.js b/dist/esm/sqlite-core-adapter.js
-index 35150d1c77417400fc6a267f4d6076736cfa6aeb..65dcfde2b6d87ba318df69ff6401f9f17e4f79f0 100644
+index 35150d1c77417400fc6a267f4d6076736cfa6aeb..53b4de15ac3223bf11bc9dfbf1321779a33c76dc 100644
 --- a/dist/esm/sqlite-core-adapter.js
 +++ b/dist/esm/sqlite-core-adapter.js
-@@ -1462,6 +1462,11 @@ class SQLiteCorePersistenceAdapter {
+@@ -707,6 +707,131 @@ function mergeObjectRows(existing, incoming) {
+   }
+   return incoming;
+ }
++
++// Applies a transaction's row mutations in a few batched statements rather than three per row:
++// each key's net effect is computed in mutation order, against the stored rows it reads, and
++// written at once. Four values a row keeps every statement under SQLite's 999-variable floor.
++const ROW_MUTATION_BATCH_SIZE = 200;
++function sqlPlaceholders(count, width) {
++  const row = width === 1 ? `?` : `(${Array.from({ length: width }, () => `?`).join(`, `)})`;
++  return Array.from({ length: count }, () => row).join(`, `);
++}
++function chunkRows(items, size) {
++  const chunks = [];
++  for (let index = 0; index < items.length; index += size) {
++    chunks.push(items.slice(index, index + size));
++  }
++  return chunks;
++}
++async function applyRowMutations(transactionDriver, collectionTableSql, tombstoneTableSql, mutations, truncated, nextRowVersion) {
++  if (mutations.length === 0) {
++    return;
++  }
++  const storedKeys = [];
++  if (!truncated) {
++    const seenKeys = /* @__PURE__ */ new Set();
++    for (const mutation of mutations) {
++      const encodedKey = encodePersistedStorageKey(mutation.key);
++      if (seenKeys.has(encodedKey)) continue;
++      seenKeys.add(encodedKey);
++      if (mutation.type === `delete`) continue;
++      if (mutation.type === `update` || mutation.metadataChanged !== true) {
++        storedKeys.push(encodedKey);
++      }
++    }
++  }
++  const states = /* @__PURE__ */ new Map();
++  for (const chunk of chunkRows(storedKeys, ROW_MUTATION_BATCH_SIZE)) {
++    const storedRows = await transactionDriver.query(
++      `SELECT key, value, metadata
++       FROM ${collectionTableSql}
++       WHERE key IN (${sqlPlaceholders(chunk.length, 1)})`,
++      chunk
++    );
++    for (const storedRow of storedRows) {
++      states.set(storedRow.key, {
++        present: true,
++        value: storedRow.value ? deserializePersistedRowValue(storedRow.value) : void 0,
++        metadata: storedRow.metadata != null ? deserializePersistedRowValue(storedRow.metadata) : void 0
++      });
++    }
++  }
++  for (const mutation of mutations) {
++    const encodedKey = encodePersistedStorageKey(mutation.key);
++    if (mutation.type === `delete`) {
++      states.set(encodedKey, { present: false, value: mutation.value });
++      continue;
++    }
++    const existing = states.get(encodedKey);
++    const existingValue = existing?.present ? existing.value : void 0;
++    const existingMetadata = existing?.present ? existing.metadata : void 0;
++    states.set(encodedKey, {
++      present: true,
++      value: mutation.type === `update` ? mergeObjectRows(existingValue, mutation.value) : mutation.value,
++      metadata: mutation.metadataChanged === true ? mutation.metadata : existingMetadata
++    });
++  }
++  const deletedAt = (/* @__PURE__ */ new Date()).toISOString();
++  const deletedRows = [];
++  const writtenRows = [];
++  for (const mutation of mutations) {
++    const encodedKey = encodePersistedStorageKey(mutation.key);
++    const state = states.get(encodedKey);
++    if (!state || state.written) continue;
++    state.written = true;
++    if (state.present) {
++      writtenRows.push([
++        encodedKey,
++        serializePersistedRowValue(state.value),
++        state.metadata === void 0 ? null : serializePersistedRowValue(state.metadata),
++        nextRowVersion
++      ]);
++    } else {
++      deletedRows.push([
++        encodedKey,
++        serializePersistedRowValue(state.value),
++        nextRowVersion,
++        deletedAt
++      ]);
++    }
++  }
++  for (const chunk of chunkRows(deletedRows, ROW_MUTATION_BATCH_SIZE)) {
++    if (!truncated) {
++      await transactionDriver.run(
++        `DELETE FROM ${collectionTableSql}
++         WHERE key IN (${sqlPlaceholders(chunk.length, 1)})`,
++        chunk.map((row) => row[0])
++      );
++    }
++    await transactionDriver.run(
++      `INSERT INTO ${tombstoneTableSql} (key, value, row_version, deleted_at)
++       VALUES ${sqlPlaceholders(chunk.length, 4)}
++       ON CONFLICT(key) DO UPDATE SET
++         value = excluded.value,
++         row_version = excluded.row_version,
++         deleted_at = excluded.deleted_at`,
++      chunk.flat()
++    );
++  }
++  for (const chunk of chunkRows(writtenRows, ROW_MUTATION_BATCH_SIZE)) {
++    await transactionDriver.run(
++      `INSERT INTO ${collectionTableSql} (key, value, metadata, row_version)
++       VALUES ${sqlPlaceholders(chunk.length, 4)}
++       ON CONFLICT(key) DO UPDATE SET
++         value = excluded.value,
++         metadata = excluded.metadata,
++         row_version = excluded.row_version`,
++      chunk.flat()
++    );
++    if (!truncated) {
++      await transactionDriver.run(
++        `DELETE FROM ${tombstoneTableSql}
++         WHERE key IN (${sqlPlaceholders(chunk.length, 1)})`,
++        chunk.map((row) => row[0])
++      );
++    }
++  }
++}
+ function buildIndexName(collectionId, signature) {
+   const sanitizedSignature = signature.toLowerCase().replace(/[^a-z0-9]+/g, `_`).replace(/^_+|_+$/g, ``).slice(0, 24);
+   const hashSource = `${collectionId}:${signature}`;
+@@ -831,61 +956,14 @@ class SQLiteCorePersistenceAdapter {
+         await transactionDriver.run(`DELETE FROM ${collectionTableSql}`);
+         await transactionDriver.run(`DELETE FROM ${tombstoneTableSql}`);
+       }
+-      for (const mutation of tx.mutations) {
+-        const encodedKey = encodePersistedStorageKey(mutation.key);
+-        if (mutation.type === `delete`) {
+-          await transactionDriver.run(
+-            `DELETE FROM ${collectionTableSql}
+-             WHERE key = ?`,
+-            [encodedKey]
+-          );
+-          await transactionDriver.run(
+-            `INSERT INTO ${tombstoneTableSql} (key, value, row_version, deleted_at)
+-             VALUES (?, ?, ?, ?)
+-             ON CONFLICT(key) DO UPDATE SET
+-               value = excluded.value,
+-               row_version = excluded.row_version,
+-               deleted_at = excluded.deleted_at`,
+-            [
+-              encodedKey,
+-              serializePersistedRowValue(mutation.value),
+-              nextRowVersion,
+-              (/* @__PURE__ */ new Date()).toISOString()
+-            ]
+-          );
+-          continue;
+-        }
+-        const existingRows = await transactionDriver.query(
+-          `SELECT value, metadata
+-           FROM ${collectionTableSql}
+-           WHERE key = ?
+-           LIMIT 1`,
+-          [encodedKey]
+-        );
+-        const existingValue = existingRows[0]?.value ? deserializePersistedRowValue(existingRows[0].value) : void 0;
+-        const existingMetadata = existingRows[0]?.metadata != null ? deserializePersistedRowValue(existingRows[0].metadata) : void 0;
+-        const mergedValue = mutation.type === `update` ? mergeObjectRows(existingValue, mutation.value) : mutation.value;
+-        const nextMetadata = mutation.metadataChanged === true ? mutation.metadata : existingMetadata;
+-        await transactionDriver.run(
+-          `INSERT INTO ${collectionTableSql} (key, value, metadata, row_version)
+-           VALUES (?, ?, ?, ?)
+-           ON CONFLICT(key) DO UPDATE SET
+-             value = excluded.value,
+-             metadata = excluded.metadata,
+-             row_version = excluded.row_version`,
+-          [
+-            encodedKey,
+-            serializePersistedRowValue(mergedValue),
+-            nextMetadata === void 0 ? null : serializePersistedRowValue(nextMetadata),
+-            nextRowVersion
+-          ]
+-        );
+-        await transactionDriver.run(
+-          `DELETE FROM ${tombstoneTableSql}
+-           WHERE key = ?`,
+-          [encodedKey]
+-        );
+-      }
++      await applyRowMutations(
++        transactionDriver,
++        collectionTableSql,
++        tombstoneTableSql,
++        tx.mutations,
++        tx.truncate === true,
++        nextRowVersion
++      );
+       for (const rowMetadataMutation of tx.rowMetadataMutations ?? []) {
+         const encodedKey = encodePersistedStorageKey(rowMetadataMutation.key);
+         if (rowMetadataMutation.type === `delete`) {
+@@ -1462,6 +1540,11 @@ class SQLiteCorePersistenceAdapter {
           WHERE collection_id = ?`,
          [collectionId]
        );
@@ -31,10 +435,267 @@ index 35150d1c77417400fc6a267f4d6076736cfa6aeb..65dcfde2b6d87ba318df69ff6401f9f1
          `DELETE FROM persisted_index_registry
           WHERE collection_id = ?`,
 diff --git a/src/sqlite-core-adapter.ts b/src/sqlite-core-adapter.ts
-index 69f29fc604aad9c4968a8fbaf029e7dab7bd09e5..90e7d031e3eac00fe9c6e2b56f36e1462332c5fd 100644
+index 69f29fc604aad9c4968a8fbaf029e7dab7bd09e5..e8e57a6e30443007cd777208eb4bcbc5fe246b02 100644
 --- a/src/sqlite-core-adapter.ts
 +++ b/src/sqlite-core-adapter.ts
-@@ -2018,6 +2018,11 @@ export class SQLiteCorePersistenceAdapter implements PersistenceAdapter {
+@@ -1009,6 +1009,168 @@ function mergeObjectRows<T extends object>(existing: unknown, incoming: T): T {
+   return incoming
+ }
+ 
++// Applies a transaction's row mutations in a few batched statements rather than three per row:
++// each key's net effect is computed in mutation order, against the stored rows it reads, and
++// written at once. Four values a row keeps every statement under SQLite's 999-variable floor.
++const ROW_MUTATION_BATCH_SIZE = 200
++
++type RowMutationState =
++  | { present: true; value: unknown; metadata: unknown; written?: boolean }
++  | { present: false; value: unknown; written?: boolean }
++
++function sqlPlaceholders(count: number, width: number): string {
++  const row =
++    width === 1 ? `?` : `(${Array.from({ length: width }, () => `?`).join(`, `)})`
++  return Array.from({ length: count }, () => row).join(`, `)
++}
++
++function chunkRows<T>(items: ReadonlyArray<T>, size: number): Array<Array<T>> {
++  const chunks: Array<Array<T>> = []
++  for (let index = 0; index < items.length; index += size) {
++    chunks.push(items.slice(index, index + size))
++  }
++  return chunks
++}
++
++async function applyRowMutations(
++  transactionDriver: SQLiteDriver,
++  collectionTableSql: string,
++  tombstoneTableSql: string,
++  mutations: PersistedTx[`mutations`],
++  truncated: boolean,
++  nextRowVersion: number,
++): Promise<void> {
++  if (mutations.length === 0) {
++    return
++  }
++
++  // Only a key whose first mutation merges into, or keeps the metadata of, a stored row reads it.
++  const storedKeys: Array<string> = []
++  if (!truncated) {
++    const seenKeys = new Set<string>()
++    for (const mutation of mutations) {
++      const encodedKey = encodePersistedStorageKey(mutation.key)
++      if (seenKeys.has(encodedKey)) continue
++      seenKeys.add(encodedKey)
++      if (mutation.type === `delete`) continue
++      if (mutation.type === `update` || mutation.metadataChanged !== true) {
++        storedKeys.push(encodedKey)
++      }
++    }
++  }
++
++  const states = new Map<string, RowMutationState>()
++  for (const chunk of chunkRows(storedKeys, ROW_MUTATION_BATCH_SIZE)) {
++    const storedRows = await transactionDriver.query<{
++      key: string
++      value: string
++      metadata: string | null
++    }>(
++      `SELECT key, value, metadata
++       FROM ${collectionTableSql}
++       WHERE key IN (${sqlPlaceholders(chunk.length, 1)})`,
++      chunk,
++    )
++    for (const storedRow of storedRows) {
++      states.set(storedRow.key, {
++        present: true,
++        value: storedRow.value
++          ? deserializePersistedRowValue(storedRow.value)
++          : undefined,
++        metadata:
++          storedRow.metadata != null
++            ? deserializePersistedRowValue(storedRow.metadata)
++            : undefined,
++      })
++    }
++  }
++
++  for (const mutation of mutations) {
++    const encodedKey = encodePersistedStorageKey(mutation.key)
++    if (mutation.type === `delete`) {
++      states.set(encodedKey, { present: false, value: mutation.value })
++      continue
++    }
++    const existing = states.get(encodedKey)
++    const existingValue = existing?.present ? existing.value : undefined
++    const existingMetadata = existing?.present ? existing.metadata : undefined
++    states.set(encodedKey, {
++      present: true,
++      value:
++        mutation.type === `update`
++          ? mergeObjectRows(existingValue, mutation.value)
++          : mutation.value,
++      metadata:
++        mutation.metadataChanged === true ? mutation.metadata : existingMetadata,
++    })
++  }
++
++  const deletedAt = new Date().toISOString()
++  const deletedRows: Array<[string, string, number, string]> = []
++  const writtenRows: Array<[string, string, string | null, number]> = []
++  for (const mutation of mutations) {
++    const encodedKey = encodePersistedStorageKey(mutation.key)
++    const state = states.get(encodedKey)
++    if (!state || state.written) continue
++    state.written = true
++    if (state.present) {
++      writtenRows.push([
++        encodedKey,
++        serializePersistedRowValue(state.value),
++        state.metadata === undefined
++          ? null
++          : serializePersistedRowValue(state.metadata),
++        nextRowVersion,
++      ])
++    } else {
++      deletedRows.push([
++        encodedKey,
++        serializePersistedRowValue(state.value),
++        nextRowVersion,
++        deletedAt,
++      ])
++    }
++  }
++
++  // After a truncate both tables are empty, so there is nothing to delete.
++  for (const chunk of chunkRows(deletedRows, ROW_MUTATION_BATCH_SIZE)) {
++    if (!truncated) {
++      await transactionDriver.run(
++        `DELETE FROM ${collectionTableSql}
++         WHERE key IN (${sqlPlaceholders(chunk.length, 1)})`,
++        chunk.map((row) => row[0]),
++      )
++    }
++    await transactionDriver.run(
++      `INSERT INTO ${tombstoneTableSql} (key, value, row_version, deleted_at)
++       VALUES ${sqlPlaceholders(chunk.length, 4)}
++       ON CONFLICT(key) DO UPDATE SET
++         value = excluded.value,
++         row_version = excluded.row_version,
++         deleted_at = excluded.deleted_at`,
++      chunk.flat(),
++    )
++  }
++  for (const chunk of chunkRows(writtenRows, ROW_MUTATION_BATCH_SIZE)) {
++    await transactionDriver.run(
++      `INSERT INTO ${collectionTableSql} (key, value, metadata, row_version)
++       VALUES ${sqlPlaceholders(chunk.length, 4)}
++       ON CONFLICT(key) DO UPDATE SET
++         value = excluded.value,
++         metadata = excluded.metadata,
++         row_version = excluded.row_version`,
++      chunk.flat(),
++    )
++    if (!truncated) {
++      await transactionDriver.run(
++        `DELETE FROM ${tombstoneTableSql}
++         WHERE key IN (${sqlPlaceholders(chunk.length, 1)})`,
++        chunk.map((row) => row[0]),
++      )
++    }
++  }
++}
++
+ function buildIndexName(collectionId: string, signature: string): string {
+   const sanitizedSignature = signature
+     .toLowerCase()
+@@ -1211,79 +1373,14 @@ export class SQLiteCorePersistenceAdapter implements PersistenceAdapter {
+         await transactionDriver.run(`DELETE FROM ${tombstoneTableSql}`)
+       }
+ 
+-      for (const mutation of tx.mutations) {
+-        const encodedKey = encodePersistedStorageKey(mutation.key)
+-        if (mutation.type === `delete`) {
+-          await transactionDriver.run(
+-            `DELETE FROM ${collectionTableSql}
+-             WHERE key = ?`,
+-            [encodedKey],
+-          )
+-          await transactionDriver.run(
+-            `INSERT INTO ${tombstoneTableSql} (key, value, row_version, deleted_at)
+-             VALUES (?, ?, ?, ?)
+-             ON CONFLICT(key) DO UPDATE SET
+-               value = excluded.value,
+-               row_version = excluded.row_version,
+-               deleted_at = excluded.deleted_at`,
+-            [
+-              encodedKey,
+-              serializePersistedRowValue(mutation.value),
+-              nextRowVersion,
+-              new Date().toISOString(),
+-            ],
+-          )
+-          continue
+-        }
+-
+-        const existingRows = await transactionDriver.query<{
+-          value: string
+-          metadata: string | null
+-        }>(
+-          `SELECT value, metadata
+-           FROM ${collectionTableSql}
+-           WHERE key = ?
+-           LIMIT 1`,
+-          [encodedKey],
+-        )
+-        const existingValue = existingRows[0]?.value
+-          ? deserializePersistedRowValue(existingRows[0].value)
+-          : undefined
+-        const existingMetadata =
+-          existingRows[0]?.metadata != null
+-            ? deserializePersistedRowValue(existingRows[0].metadata)
+-            : undefined
+-        const mergedValue =
+-          mutation.type === `update`
+-            ? mergeObjectRows(existingValue, mutation.value)
+-            : mutation.value
+-        const nextMetadata =
+-          mutation.metadataChanged === true
+-            ? mutation.metadata
+-            : existingMetadata
+-
+-        await transactionDriver.run(
+-          `INSERT INTO ${collectionTableSql} (key, value, metadata, row_version)
+-           VALUES (?, ?, ?, ?)
+-           ON CONFLICT(key) DO UPDATE SET
+-             value = excluded.value,
+-             metadata = excluded.metadata,
+-             row_version = excluded.row_version`,
+-          [
+-            encodedKey,
+-            serializePersistedRowValue(mergedValue),
+-            nextMetadata === undefined
+-              ? null
+-              : serializePersistedRowValue(nextMetadata),
+-            nextRowVersion,
+-          ],
+-        )
+-        await transactionDriver.run(
+-          `DELETE FROM ${tombstoneTableSql}
+-           WHERE key = ?`,
+-          [encodedKey],
+-        )
+-      }
++      await applyRowMutations(
++        transactionDriver,
++        collectionTableSql,
++        tombstoneTableSql,
++        tx.mutations,
++        tx.truncate === true,
++        nextRowVersion,
++      )
+ 
+       for (const rowMetadataMutation of tx.rowMetadataMutations ?? []) {
+         const encodedKey = encodePersistedStorageKey(rowMetadataMutation.key)
+@@ -2018,6 +2115,11 @@ export class SQLiteCorePersistenceAdapter implements PersistenceAdapter {
           WHERE collection_id = ?`,
          [collectionId],
        )

@@ -1,4 +1,4 @@
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, shapeRows, signUp, switcherItem } from './helpers';
 
 const field = (page: Page) => page.getByRole('textbox', { name: 'Instructions for AI agents' });

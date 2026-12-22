@@ -10,14 +10,14 @@ import {
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { PgUpdateSetSource } from 'drizzle-orm/pg-core';
 import type { Transaction } from '../db/client';
-import { githubConnections, statuses, tasks } from '../db/schema';
+import { projectGithubSettings, statuses, tasks } from '../db/schema';
 import { parentLosingOpenSubtask } from '../lib/parentAutoComplete';
 import { positionInLane } from '../lib/taskPlacement';
 
-type Row = typeof githubConnections.$inferSelect;
+type Row = typeof projectGithubSettings.$inferSelect;
 type LinkState = TaskGithubLink['state'];
 
-/** Each rule's column on `github_connections`. */
+/** Each rule's column on `project_github_settings`. */
 export const statusRuleColumns = {
   prDraftOpened: 'prDraftOpenedStatusId',
   prReadyForReview: 'prReadyForReviewStatusId',
@@ -26,9 +26,12 @@ export const statusRuleColumns = {
   issueClosed: 'issueClosedStatusId',
 } as const satisfies Record<GithubStatusTrigger, keyof Row>;
 
-export function statusRulesOf(row: Pick<Row, (typeof statusRuleColumns)[GithubStatusTrigger]>) {
+/** A project's rules; a project without settings has every rule off. */
+export function statusRulesOf(
+  row: Pick<Row, (typeof statusRuleColumns)[GithubStatusTrigger]> | undefined,
+) {
   return Object.fromEntries(
-    GITHUB_STATUS_TRIGGERS.map((trigger) => [trigger, row[statusRuleColumns[trigger]]]),
+    GITHUB_STATUS_TRIGGERS.map((trigger) => [trigger, row?.[statusRuleColumns[trigger]] ?? null]),
   ) as GithubStatusRules;
 }
 
@@ -42,22 +45,18 @@ export function statusRuleSet(rules: Partial<GithubStatusRules>) {
   ) as Partial<Pick<Row, (typeof statusRuleColumns)[GithubStatusTrigger]>>;
 }
 
-export async function loadStatusRules(tx: Transaction, connectionId: string) {
+/** The project's rules, shared by every repository it follows (ADR 0017). */
+export async function loadStatusRules(tx: Transaction, projectId: string) {
   const [row] = await tx
-    .select({
-      prDraftOpenedStatusId: githubConnections.prDraftOpenedStatusId,
-      prReadyForReviewStatusId: githubConnections.prReadyForReviewStatusId,
-      prMergedStatusId: githubConnections.prMergedStatusId,
-      prClosedStatusId: githubConnections.prClosedStatusId,
-      issueClosedStatusId: githubConnections.issueClosedStatusId,
-    })
-    .from(githubConnections)
-    .where(eq(githubConnections.id, connectionId));
-  return row ? statusRulesOf(row) : null;
+    .select()
+    .from(projectGithubSettings)
+    .where(eq(projectGithubSettings.projectId, projectId));
+  return statusRulesOf(row);
 }
 
-// The actions that change a pull request's or issue's state. Others (`edited`, `synchronize`,
-// `labeled`…) refresh a link without moving its task, even when they first link it.
+// The actions that change a pull request's or issue's state, and the states each can leave it
+// in. Others (`edited`, `synchronize`, `labeled`…) refresh a link without moving its task, even
+// when they first link it. GitHub does not order its deliveries, so they may come first.
 const PR_ACTIONS: Record<string, readonly LinkState[]> = {
   opened: ['draft', 'open'],
   reopened: ['draft', 'open'],
@@ -65,14 +64,38 @@ const PR_ACTIONS: Record<string, readonly LinkState[]> = {
   converted_to_draft: ['draft'],
   closed: ['merged', 'closed'],
 };
-const ISSUE_ACTIONS: Record<string, readonly LinkState[]> = { closed: ['closed'] };
+const ISSUE_ACTIONS: Record<string, readonly LinkState[]> = {
+  reopened: ['open'],
+  closed: ['closed'],
+};
 
 /**
- * Which rule a delivery fires for one task, or null (ADR 0017). A rule fires only when the
- * delivery's action changed the item's state, or first linked it in that state. With several
- * linked pull requests, the task follows them together: a draft does not pull it back while
- * another is ready for review, and it moves on a close only when the last open one closes,
- * as merged when any of them merged. Issues follow the same rule for closing.
+ * Whether a delivery reports a change of state that the link's rules answer: an action that
+ * changes state and agrees with the item's. `answered` is the link's `ruleState`, the state the
+ * last such delivery left it in. An `opened` is only ever the first, so once another state is
+ * answered a late one is history that must not pull the task back.
+ */
+export function changesState(input: {
+  kind: TaskGithubLink['kind'];
+  action: string | undefined;
+  state: LinkState;
+  answered: LinkState | null;
+}) {
+  const { kind, action, state, answered } = input;
+  if (action === undefined) return false;
+  const actions = kind === 'pr' ? PR_ACTIONS : ISSUE_ACTIONS;
+  if (!Object.hasOwn(actions, action) || !actions[action]!.includes(state)) return false;
+  return action !== 'opened' || answered === null;
+}
+
+/**
+ * Which rule a delivery fires for one task, or null (ADR 0017). A rule fires for the first
+ * delivery whose action put the item in a state, whether or not another delivery linked it
+ * first. A notice of the state already answered fires again only when the link had meanwhile
+ * shown another, as when an issue's `reopened` comes after its next `closed`. With several linked pull
+ * requests, the task follows them together: a draft does not pull it back while another is
+ * ready for review, and it moves on a close only when the last open one closes, as merged when
+ * any of them merged. Issues follow the same rule for closing.
  *
  * `others` holds the states of the task's other links of the same kind.
  */
@@ -80,15 +103,15 @@ export function statusTrigger(input: {
   kind: TaskGithubLink['kind'];
   action: string | undefined;
   state: LinkState;
+  /** The state the link showed before this delivery, null when it makes the link. */
   previous: LinkState | null;
+  answered: LinkState | null;
   others: readonly LinkState[];
 }): GithubStatusTrigger | null {
-  const { kind, action, state, previous, others } = input;
-  if (previous === state || action === undefined) return null;
-  const actions = kind === 'pr' ? PR_ACTIONS : ISSUE_ACTIONS;
-  if (!Object.hasOwn(actions, action) || !actions[action]!.includes(state)) return null;
+  const { kind, state, previous, answered, others } = input;
+  if (!changesState(input) || (previous === state && answered === state)) return null;
   const stillOpen = others.some((other) => other === 'open' || other === 'draft');
-  if (kind === 'issue') return stillOpen ? null : 'issueClosed';
+  if (kind === 'issue') return state === 'closed' && !stillOpen ? 'issueClosed' : null;
   if (state === 'draft') return others.includes('open') ? null : 'prDraftOpened';
   if (state === 'open') return 'prReadyForReview';
   if (stillOpen) return null;

@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { ciToReuse, passedCi, waitForCi } from './wait-for-ci.ts';
 
@@ -156,7 +160,7 @@ test('an overall green run must include successful checks, native builds and bot
   }
 });
 
-test('a documentation-only push that skipped E2E is tested on the release tag', async () => {
+test('a documentation-only push without PR evidence is tested on the release tag', async () => {
   let time = 0;
   let requests = 0;
   const tagged = { ...run, id: 2, event: 'workflow_dispatch', head_branch: 'v0.2.2-preview' };
@@ -186,6 +190,7 @@ test('a documentation-only push that skipped E2E is tested on the release tag', 
 test('a requested run that fails blocks the release instead of being requested again', async () => {
   let time = 0;
   let requests = 0;
+  let attempts = 0;
   await assert.rejects(
     waitForCi(sha, {
       runs: async () => ({
@@ -197,6 +202,7 @@ test('a requested run that fails blocks the release instead of being requested a
         ],
       }),
       jobs: async () => ({ jobs: jobs.slice(0, 1) }),
+      verifyPr: async () => (++attempts === 1 ? null : 'unexpected PR pass'),
       start: async () => {
         requests++;
       },
@@ -208,6 +214,7 @@ test('a requested run that fails blocks the release instead of being requested a
     /CI did not pass/,
   );
   assert.equal(requests, 1);
+  assert.equal(attempts, 1);
 });
 
 test('CI that never finishes times out without starting replacement checks', async () => {
@@ -240,4 +247,150 @@ test('a queued duplicate does not retry failed CI, but an explicit rerun can', a
   };
   await assert.rejects(ciToReuse(sha, input, readJobs, 2, 1), /Rerun the failed CI explicitly/);
   assert.equal(await ciToReuse(sha, input, readJobs, 2, 2), null);
+});
+
+test('a green summary without verifiable PR evidence dispatches full CI only once', async (t) => {
+  const log = t.mock.method(console, 'log', () => {});
+  const pr = { ...run, id: 2, event: 'pull_request' };
+  const release = { ...run, id: 3, event: 'workflow_dispatch', head_branch: 'v1.0.0' };
+  const reused = [
+    ...jobs.map((job) => ({ ...job, conclusion: 'skipped' })),
+    { name: 'validation', status: 'completed', conclusion: 'success' },
+  ];
+  let dispatched = 0;
+  const input = { workflow_runs: [pr, run] };
+  const read = async (id: number) => ({ jobs: id === run.id ? reused : jobs });
+  assert.equal(await ciToReuse(sha, input, read, 3, 1), null);
+  assert.equal(
+    await waitForCi(sha, {
+      runs: async () => (dispatched ? { workflow_runs: [release, pr, run] } : input),
+      jobs: read,
+      verifyPr: async () => {
+        throw new Error('PR lookup unavailable');
+      },
+      start: async () => {
+        dispatched++;
+      },
+      sleep: async () => {},
+    }),
+    release.html_url,
+  );
+  assert.equal(dispatched, 1);
+  assert.match(log.mock.calls[0].arguments[0], /PR lookup unavailable/);
+});
+
+test('PR evidence cannot bypass pending or failed exact CI, and a full retry takes precedence', async () => {
+  const retry = {
+    ...run,
+    id: 2,
+    event: 'workflow_dispatch',
+    html_url: 'https://example.com/retry',
+  };
+  let attempts = 0;
+  for (const conclusion of ['failure', 'cancelled', 'success']) {
+    let polls = 0;
+    const result = waitForCi(sha, {
+      runs: async () => ({
+        workflow_runs: [
+          run,
+          polls++ === 0
+            ? { ...retry, status: 'in_progress', conclusion: null }
+            : { ...retry, conclusion },
+        ],
+      }),
+      jobs: async (id) => ({ jobs: id === retry.id ? jobs : [] }),
+      verifyPr: async () => {
+        attempts++;
+        return 'PR pass';
+      },
+      start: async () => assert.fail('No automatic retries'),
+      sleep: async () => {},
+    });
+    if (conclusion === 'success') assert.equal(await result, retry.html_url);
+    else await assert.rejects(result, /CI did not pass/);
+    assert.equal(polls, 2);
+  }
+  assert.equal(attempts, 0);
+});
+
+test('stable and preview verify the tagged squash against full or scoped PR jobs', (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'throw-release-ci-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  git('init', '-q');
+  git('config', 'user.name', 'Test');
+  git('config', 'user.email', 'test@example.com');
+  git('commit', '-qm', 'base', '--allow-empty');
+  const parent = git('rev-parse', 'HEAD');
+  mkdirSync(join(cwd, 'e2e'));
+  writeFileSync(join(cwd, 'e2e/first.spec.ts'), '');
+  git('add', 'e2e');
+  git('commit', '-qm', 'squash');
+  const commit = git('rev-parse', 'HEAD');
+  const tree = git('rev-parse', 'HEAD^{tree}');
+  const head = 'b'.repeat(40);
+  const merge = 'c'.repeat(40);
+  const pr = {
+    number: 7,
+    base: { ref: 'main' },
+    head: { sha: head },
+    merged_at: 'today',
+    merge_commit_sha: commit,
+  };
+  const approval = { ...run, id: 2, event: 'pull_request', head_sha: head };
+  const passed = (name: string) => ({ name, status: 'completed', conclusion: 'success' });
+  // The CLI reads paginated exact-commit results, then individual PR endpoints.
+  writeFileSync(
+    join(cwd, 'gh'),
+    `#!/bin/sh
+case "$*" in
+  *"runs?head_sha=${commit}"*) echo '[{"workflow_runs":[${JSON.stringify({ ...run, head_sha: commit })}]}]' ;;
+  *runs/1/jobs*) echo '[{"jobs":[]}]' ;;
+  *commits/${commit}/pulls) echo '[${JSON.stringify(pr)}]' ;;
+  *"runs?event=pull_request&head_sha=${head}"*) echo '{"workflow_runs":[${JSON.stringify(approval)}]}' ;;
+  *runs/2/jobs*) cat jobs.json ;;
+  *"POST repos/example/throw/actions/workflows/ci.yml/dispatches -f ref=$GITHUB_REF_NAME") echo 'Requested full CI' >&2; exit 1 ;;
+  *) echo "Unexpected request $*" >&2; exit 1 ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+  const release = (tag: string) =>
+    spawnSync(process.execPath, [new URL('./wait-for-ci.ts', import.meta.url).pathname], {
+      cwd,
+      encoding: 'utf8',
+      env: {
+        PATH: `${cwd}:${process.env.PATH}`,
+        GITHUB_SERVER_URL: 'https://github.com',
+        GITHUB_REPOSITORY: 'example/throw',
+        GITHUB_REF_NAME: tag,
+        GITHUB_SHA: commit,
+      },
+    });
+  for (const scope of ['specs', 'full']) {
+    const marker = passed(
+      `Validated PR 7 on ${parent} with tree ${tree} using ${scope} at ${merge}`,
+    );
+    const gate = { ...passed('validation'), steps: [marker] };
+    const selected =
+      scope === 'specs'
+        ? [passed('check'), passed('changed E2E specs')]
+        : [
+            { ...passed('check'), steps: [passed(`Full CI for PR 7 at ${merge}`)] },
+            ...jobs.slice(1),
+          ];
+    writeFileSync(join(cwd, 'jobs.json'), JSON.stringify({ jobs: [gate, ...selected] }));
+    for (const tag of ['v1.2.3', 'v1.2.3-preview']) {
+      const output = release(tag);
+      assert.equal(output.status, 0, output.stderr);
+      assert.match(
+        output.stdout,
+        /Reusing successful CI: https:\/\/github.com\/example\/throw\/actions\/runs\/2/,
+      );
+    }
+    // The stub stops at dispatch. Even successful jobs cannot cover a different base.
+    const wrongBase = { ...gate, steps: [passed(marker.name.replace(parent, head))] };
+    writeFileSync(join(cwd, 'jobs.json'), JSON.stringify({ jobs: [wrongBase, ...selected] }));
+    assert.match(release('v1.2.3').stderr, /Requested full CI/);
+  }
 });

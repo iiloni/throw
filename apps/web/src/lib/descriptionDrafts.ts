@@ -1,5 +1,5 @@
 import { type Description, descriptionSchema } from '@throw/shared';
-import { useSyncExternalStore } from 'react';
+import { useMemo, useSyncExternalStore } from 'react';
 import { z } from 'zod';
 import { getSignedInUser } from './auth';
 import { getServerUrl } from './serverUrl';
@@ -25,13 +25,26 @@ export function clearDescriptionDrafts(userId?: string) {
   for (const listener of listeners) listener();
 }
 
-export function readDescriptionDraft(taskId: string): DescriptionDraft | null {
+function parseDraft(raw: string | null): DescriptionDraft | null {
   try {
-    const parsed = draftSchema.safeParse(JSON.parse(localStorage.getItem(key(taskId)) ?? 'null'));
+    const parsed = draftSchema.safeParse(JSON.parse(raw ?? 'null'));
     return parsed.success ? parsed.data : null;
   } catch {
     return null;
   }
+}
+
+/** The raw stored draft, or null where the browser denies storage. */
+function storedDraft(taskId: string) {
+  try {
+    return localStorage.getItem(key(taskId));
+  } catch {
+    return null;
+  }
+}
+
+export function readDescriptionDraft(taskId: string): DescriptionDraft | null {
+  return parseDraft(storedDraft(taskId));
 }
 
 /** Drafts survive closing the pane, reloads and refused offline writes. */
@@ -50,9 +63,15 @@ function subscribe(listener: () => void) {
   };
 }
 
+/** The stored draft's document, the same object until the draft changes. */
+export function useDescriptionDraftDocument(taskId: string) {
+  const raw = useSyncExternalStore(subscribe, () => storedDraft(taskId));
+  return useMemo(() => parseDraft(raw)?.document, [raw]);
+}
+
 export function useDescriptionDraft(taskId: string) {
   // The raw string is a stable snapshot; parsing in getSnapshot would loop React renders.
-  useSyncExternalStore(subscribe, () => localStorage.getItem(key(taskId)));
+  useSyncExternalStore(subscribe, () => storedDraft(taskId));
   return readDescriptionDraft(taskId);
 }
 

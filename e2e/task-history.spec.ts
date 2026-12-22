@@ -1,12 +1,13 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { expect, type Locator, type Page, test } from '@playwright/test';
+import { expect, type Locator, type Page, test } from './fixtures';
 import {
   APP_LOAD_TIMEOUT,
   createAccount,
   shapeRows,
   signUp,
   waitForCachedProject,
+  waitForQueuedWrites,
 } from './helpers';
 
 const body = (text: string) => [{ type: 'paragraph', content: [{ type: 'text', text }] }];
@@ -167,9 +168,9 @@ test('history tells every field newest first, with comments under their own tab'
   const parentId = randomUUID();
   await f.createTask(parentId, 'Parent');
   await f.update({ parentId: { before: null, after: parentId } });
-  await expect(f.history).toContainText('Parent LOG-2');
+  await expect(f.history).toContainText('Made a subtask of LOG-2');
   await f.update({ parentId: { before: parentId, after: null } });
-  await expect(f.history).toContainText('Parent LOG-2 to None');
+  await expect(f.history).toContainText('Promoted from a subtask of LOG-2');
   const tagId = randomUUID();
   expect(
     (
@@ -293,7 +294,8 @@ test('comments add, edit and delete; another workspace member has no editing con
   ).toBe(201);
   const other = f.history.getByRole('article', { name: 'Another member commented' });
   await expect(other).toContainText('A second member’s comment');
-  await expect(other.getByRole('button')).toHaveCount(0);
+  // Anyone may react to it; only its author edits or deletes it.
+  await expect(other.getByRole('button', { name: /comment/ })).toHaveCount(0);
   await expect(other.locator('[contenteditable="true"]')).toHaveCount(0);
   await own.getByRole('button', { name: 'Delete comment', exact: true }).click();
   await own.getByRole('button', { name: 'Keep comment', exact: true }).click();
@@ -301,6 +303,71 @@ test('comments add, edit and delete; another workspace member has no editing con
   await own.getByRole('button', { name: 'Delete comment', exact: true }).click();
   await own.getByRole('button', { name: 'Delete comment', exact: true }).click();
   await expect(own).toHaveCount(0);
+});
+
+test('a right click on a long comment offers its actions where it is read', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'A finger always sees the actions, and holds to select text');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const f = await fixture(page);
+  const id = randomUUID();
+  const lines = Array.from({ length: 30 }, (_, index) => `Line ${index + 1} of a long comment.`);
+  expect(
+    (
+      await page.request.post('/api/comments', {
+        headers: f.headers,
+        data: {
+          id,
+          taskId: f.taskId,
+          body: lines.map((text) => ({ type: 'paragraph', content: [{ type: 'text', text }] })),
+        },
+      })
+    ).status(),
+  ).toBe(201);
+  const card = f.history.locator(`[id="history-${id}"]`).getByRole('article');
+  const line = card.getByText('Line 28 of a long comment.', { exact: true });
+  // The comment's preview gives way to its editor in its turn (THR-284); act on the editor.
+  await expect(card.locator('.comment-body .bn-editor')).toBeAttached({
+    timeout: APP_LOAD_TIMEOUT,
+  });
+  await expect(line).toBeAttached({ timeout: APP_LOAD_TIMEOUT });
+  // Read down to near its end, its header's actions scrolled away above.
+  await line.scrollIntoViewIfNeeded();
+  await expect(card.getByRole('button', { name: 'Reply', exact: true })).not.toBeInViewport();
+
+  const menu = page.getByRole('menu', { name: 'Comment actions' });
+  await line.click({ button: 'right' });
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('menuitem')).toHaveText([
+    'Reply',
+    'Add reaction',
+    'Edit comment',
+    'Delete comment',
+  ]);
+  await menu.getByRole('menuitem', { name: 'Add reaction' }).click();
+  await expect(page.getByRole('dialog', { name: 'Add reaction' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'Add reaction' })).toHaveCount(0);
+
+  await line.click({ button: 'right' });
+  await menu.getByRole('menuitem', { name: 'Reply' }).click();
+  await expect(editor(page)).toBeFocused({ timeout: APP_LOAD_TIMEOUT });
+  await expect(f.history.locator('[data-reply-banner]')).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+
+  // Text selected in it keeps the browser's own menu, to copy it.
+  await line.scrollIntoViewIfNeeded();
+  await line.click({ clickCount: 3 });
+  await line.click({ button: 'right' });
+  await expect(menu).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => window.getSelection()?.removeAllRanges());
+
+  await line.click({ button: 'right' });
+  await menu.getByRole('menuitem', { name: 'Edit comment' }).click();
+  await expect(card.getByRole('region', { name: 'Comment editor' })).toBeVisible();
 });
 
 test('offline comments survive reload, sync in server order, and refused changes have a quiet exact-entry notice on both devices', async ({
@@ -311,7 +378,7 @@ test('offline comments survive reload, sync in server order, and refused changes
   const f = await fixture(page);
   const editId = await f.comment('Edit offline');
   const deleteId = await f.comment('Delete offline');
-  await expect(f.history).toContainText('Delete offline');
+  await expect(f.history).toContainText('Delete offline', { timeout: APP_LOAD_TIMEOUT });
   await waitForCachedProject(
     page,
     f.projectId,
@@ -346,11 +413,13 @@ test('offline comments survive reload, sync in server order, and refused changes
     const title = f.pane.getByRole('textbox', { name: 'Task title' });
     await title.fill('Offline title');
     await title.press('Enter');
+    await waitForQueuedWrites(page);
     await f.update({ title: { before: 'Prepare the release', after: 'Server title' } });
     await page.reload();
     await expect(f.history).toContainText('Written and edited offline', {
       timeout: APP_LOAD_TIMEOUT,
     });
+    await expect(title).toHaveValue('Offline title');
     await expect(f.history).toContainText('Pending sync');
     await expect(f.history).not.toContainText('Delete offline');
     await page.unroute('**/api/**');
@@ -478,12 +547,22 @@ test('comment composition stays clear of the phone keyboard and dock in both the
 });
 
 type Sample = { height: number; opacity: number; tabs: number; scrollTop: number };
-/** Records the timeline's layout every frame until `stop` resolves. */
+type Sampling = { samples: Sample[]; stopSampling: () => void };
+/**
+ * Records the timeline's layout as each frame paints it, while `act` runs. A sample taken in
+ * the sampler's own animation frame callback could run before motion's in that frame and
+ * catch a value it is about to replace: a reveal's scroll that the browser's scroll anchoring
+ * moved partway on the click, before the reveal's first step takes it on (THR-274). Resize
+ * observers are told after every animation frame callback and layout, just before the paint,
+ * so a probe resized each frame samples what that frame shows.
+ */
 async function sampleFrames(page: Page, act: () => Promise<void>) {
   await page.evaluate(() => {
     const samples: Sample[] = [];
-    (window as unknown as { samples: Sample[] }).samples = samples;
-    const tick = () => {
+    const probe = document.createElement('div');
+    probe.style.cssText = 'position: fixed; height: 0; visibility: hidden; pointer-events: none';
+    document.body.append(probe);
+    const observer = new ResizeObserver(() => {
       const box = document.querySelector<HTMLElement>('[data-task-timeline] [data-collapse]');
       const tabs = document.querySelector('[data-task-timeline] [role="tablist"]');
       const scroller = tabs?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
@@ -494,14 +573,30 @@ async function sampleFrames(page: Page, act: () => Promise<void>) {
           tabs: tabs.getBoundingClientRect().top,
           scrollTop: scroller?.scrollTop ?? 0,
         });
-      (window as unknown as { sampling: number }).sampling = requestAnimationFrame(tick);
+    });
+    let wide = false;
+    let request = 0;
+    const tick = () => {
+      wide = !wide;
+      probe.style.width = wide ? '1px' : '0px';
+      request = requestAnimationFrame(tick);
     };
+    observer.observe(probe);
     tick();
+    (window as unknown as { sampling: Sampling }).sampling = {
+      samples,
+      stopSampling: () => {
+        cancelAnimationFrame(request);
+        observer.disconnect();
+        probe.remove();
+      },
+    };
   });
   await act();
   return page.evaluate(() => {
-    cancelAnimationFrame((window as unknown as { sampling: number }).sampling);
-    return (window as unknown as { samples: Sample[] }).samples;
+    const { samples, stopSampling } = (window as unknown as { sampling: Sampling }).sampling;
+    stopSampling();
+    return samples;
   });
 }
 
@@ -633,12 +728,15 @@ test('a sideways swipe turns between comments and history on a phone', async ({
   const pill = f.history.locator('[data-tab-indicator]');
   await comments.scrollIntoViewIfNeeded();
   const session = await page.context().newCDPSession(page);
-  const touch = (type: string, x = 0, y = 0) =>
+  const touch = (type: string, x = 0, y = 0, timestamp?: number) =>
     session.send('Input.dispatchTouchEvent', {
       type,
       touchPoints: type === 'touchEnd' || type === 'touchCancel' ? [] : [{ x, y }],
+      timestamp,
     });
-  // Drags from one share of the timeline's width to another, a frame at a time.
+  // Drags from one share of the timeline's width to another, a frame at a time. Each touch
+  // carries the time it is meant for: a flick is judged by its speed, and the time a round trip
+  // to the browser takes on a busy machine would otherwise slow it below a flick's.
   const swipe = async (
     from: number,
     to: number,
@@ -647,16 +745,19 @@ test('a sideways swipe turns between comments and history on a phone', async ({
     const area = (await f.history.boundingBox())!;
     const box = (await on.boundingBox())!;
     const y = box.y + Math.min(box.height / 2, 40);
-    await touch('touchStart', area.x + area.width * from, y);
+    const start = Date.now() / 1000;
+    const at = (frame: number) => start + (frame * gap) / 1000;
+    await touch('touchStart', area.x + area.width * from, y, at(0));
     for (let frame = 1; frame <= frames; frame++) {
       await touch(
         'touchMove',
         area.x + area.width * (from + ((to - from) * frame) / frames),
         y + (dy * frame) / frames,
+        at(frame),
       );
       await page.waitForTimeout(gap);
     }
-    if (lift) await touch('touchEnd');
+    if (lift) await touch('touchEnd', 0, 0, at(frames + 1));
   };
   const shift = (locator: Locator) =>
     locator.evaluate((element) => new DOMMatrix(getComputedStyle(element).transform).m41);

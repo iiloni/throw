@@ -32,7 +32,7 @@ export function BoardPrototype() {
   const reset = () => board.set(initialBoard(mockBoards()));
   const phone = !useDesktop();
   const state = board.use();
-  const [settings] = useBoardSettings();
+  const settings = useBoardSettings();
   configureDrag({ heldColumn: settings.heldColumn });
 
   useScrollbarSetting();

@@ -1,14 +1,11 @@
+import { Check, CheckCheck, ChevronDown, Plus, Search, SlidersHorizontal, X } from 'lucide-react';
 import {
-  Check,
-  CheckCheck,
-  ChevronDown,
-  ChevronsRightLeft,
-  Plus,
-  Search,
-  SlidersHorizontal,
-  X,
-} from 'lucide-react';
-import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react';
+  AnimatePresence,
+  motion,
+  useIsPresent,
+  useReducedMotion,
+  useTransform,
+} from 'motion/react';
 import { DropdownMenu } from 'radix-ui';
 import {
   type ReactNode,
@@ -24,6 +21,7 @@ import { type PhoneCapture, usePhonePalette } from '@/components/CommandPalette/
 import { DockFace } from '@/components/Drawer/DockFace';
 import type { Detent, DrawerPage } from '@/components/Drawer/Drawer';
 import { useDrawerSlot } from '@/components/Drawer/DrawerHost';
+import { createDrawerLift, type DrawerLift } from '@/components/Drawer/lift';
 import { IconButton } from '@/components/IconButton/IconButton';
 import { ProjectIcon } from '@/components/ProjectIcon/ProjectIcon';
 import { ScrollArea, ScrollAreaViewport, ScrollBar } from '@/components/ui/scroll-area';
@@ -32,10 +30,14 @@ import { haptics } from '@/lib/haptics';
 import { curves, springs } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { BoardSettingsContent } from './BoardSettingsPanel';
+import { useBacklogPull } from './backlogPull';
+import type { PullCue } from './boardPull';
 import { CardList } from './CardList';
+import { ColumnFold } from './ColumnFold';
+import { MAX_PEEK, useClosedPull } from './closedPull';
 import { drag, holding, makingWay } from './drag';
 import { StatusGlyph } from './glyphs';
-import { isClosed, type Status, type Task } from './model';
+import type { Status, Task } from './model';
 import {
   moveTargets,
   SelectionControls,
@@ -71,7 +73,7 @@ const DAY = 86_400_000;
 /**
  * The board on a phone. The columns are the board, one page at a time; the backlog lives in
  * the drawer, whose collapsed header is the dock, and the closed tasks are a history behind
- * the header's done count. Neither is a column, so moving work in and out of them is its own
+ * the header's closed count. Neither is a column, so moving work in and out of them is its own
  * gesture: pull a card up out of the drawer, or finish it into the done pocket past the last
  * column.
  */
@@ -83,6 +85,9 @@ export function PhoneBoard({
   onReset,
   onBacklogChange,
   onReturnBoard,
+  onCreate,
+  onCaptureTitle,
+  search,
 }: {
   projectMenu?: ReactNode;
   syncIndicator?: ReactNode;
@@ -92,6 +97,17 @@ export function PhoneBoard({
   onReset?: () => void;
   onBacklogChange?: (open: boolean) => void;
   onReturnBoard?: () => void;
+  /**
+   * Capture through the shell's palette, which asks which project a task belongs to, as the
+   * workspace board's does; search still opens in the drawer.
+   */
+  onCreate?: () => void;
+  onCaptureTitle?: (title: string) => void;
+  /**
+   * Whether search is open, kept by the boundary: the workspace board keeps it open while a
+   * project chosen from it swaps this board for its mirrored one, and back.
+   */
+  search?: { open: boolean; onOpen: (open: boolean) => void };
 }) {
   const state = board.use();
   const { project } = current(state);
@@ -99,16 +115,25 @@ export function PhoneBoard({
   const done =
     project.statuses.find((status) => status.category === 'done' && status.isDefault) ??
     project.statuses.find((status) => status.category === 'done');
-  const { isCollapsed, setCollapsed } = useCollapsedColumns(project);
-  const { pagerRef, pages, page, pager, turnTo, folding } = useColumnPager(active, {
-    isCollapsed,
-    setCollapsed,
-  });
-  const [drawerPage, setDrawerPage] = useState<BoardPage | null>(null);
-  const closePage = useCallback(() => setDrawerPage(null), []);
+  const { pagerRef, pages, page, pager, turnTo, folding } = useColumnPager(
+    active,
+    useCollapsedColumns(project),
+  );
+  const [ownPage, setOwnPage] = useState<BoardPage | null>(null);
+  const drawerPage: BoardPage | null = search?.open ? 'search' : ownPage;
+  const onSearchOpen = search?.onOpen;
+  const setDrawerPage = useCallback(
+    (next: BoardPage | null) => {
+      onSearchOpen?.(next === 'search');
+      setOwnPage(onSearchOpen && next === 'search' ? null : next);
+    },
+    [onSearchOpen],
+  );
+  const closePage = useCallback(() => setDrawerPage(null), [setDrawerPage]);
   const phonePalette = usePhonePalette({
     project,
     onSearchPage: (open) => setDrawerPage(open ? 'search' : null),
+    onCaptureTitle,
   });
   const capture = phonePalette.capture;
   // A page, the capture card or an open task covers the board; the drawer above it is theirs
@@ -116,9 +141,21 @@ export function PhoneBoard({
   const covered = drawerPage !== null || capture.card !== null || state.openTaskId !== null;
   // Back lets go of selected cards before it closes anything else.
   useBackHandler(state.selection.length > 0, () => update({ selection: [] }));
+  // A swipe up from the columns raises the backlog, as a pull on the dock does.
+  const columnsRef = useRef<HTMLDivElement>(null);
+  const [lift] = useState(createDrawerLift);
+  useBacklogPull(columnsRef, lift, !covered);
+  // Pulled on past the last column, the board runs on into its closed tasks.
+  const closedPull = useClosedPull(columnsRef, pagerRef, {
+    enabled: !covered && page === pages.length - 1,
+    onOpen: () => setDrawerPage('closed'),
+  });
+  const reduced = useReducedMotion() ?? false;
+  // The columns give a little to the pull, as an overscroll would; reduced motion keeps them still.
+  const pagerX = useTransform(closedPull.travel, (at) => (reduced ? 0 : at * -0.5));
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
+    <div className="flex h-full flex-col overflow-clip">
       <header className="shrink-0 pt-[var(--safe-top)]" inert={covered}>
         <div className="flex h-14 items-center gap-2 pr-3 pl-5">
           {projectMenu ?? (
@@ -159,7 +196,7 @@ export function PhoneBoard({
             </DropdownMenu.Root>
           )}
           <span className="flex-1" />
-          <DoneCount onOpen={() => setDrawerPage('closed')} />
+          <ClosedCount onOpen={() => setDrawerPage('closed')} />
           {onReset && (
             <IconButton
               label="Board settings"
@@ -177,11 +214,12 @@ export function PhoneBoard({
         <NarrowedBar />
       </header>
 
-      <div className="relative flex min-h-0 flex-1" data-board-cover="" inert={covered}>
-        <div
+      <div ref={columnsRef} className="relative flex min-h-0 flex-1" inert={covered}>
+        <motion.div
           ref={pagerRef}
           data-pager=""
           {...pager}
+          style={{ x: pagerX }}
           className="phone-pager flex min-h-0 flex-1 snap-x snap-mandatory overflow-x-auto overflow-y-hidden [scrollbar-width:none]"
         >
           {pages.map((status) => (
@@ -194,10 +232,11 @@ export function PhoneBoard({
               />
             </div>
           ))}
-        </div>
+        </motion.div>
         <PeekEdge side={-1} shown={page > 0} />
         <PeekEdge side={1} shown={page < pages.length - 1} />
         {done && <DonePocket status={done} shown={page === pages.length - 1} />}
+        <ClosedPeek cue={closedPull} />
       </div>
 
       <BoardDrawer
@@ -209,7 +248,9 @@ export function PhoneBoard({
         capture={capture}
         onSearch={palette ? () => setDrawerPage('search') : undefined}
         onChange={onBacklogChange}
+        lift={lift}
         onCreate={(inBacklog) => {
+          if (onCreate) return onCreate();
           // Capture lands where a new card would: the backlog while it is open, else this column.
           if (palette) return capture.open(inBacklog ? undefined : pages[page]?.id);
           onReturnBoard?.();
@@ -228,8 +269,9 @@ export const pageClass = 'flex w-full shrink-0 snap-center flex-col px-[var(--pa
  * The current column by name, and the active columns as one track in the order work moves
  * through them: the ones behind are filled in, so the header says how far along the board
  * the page is, and each carries its column's count. On a board whose columns fold, the current
- * one folds from the end of its name's row, and a folded one is a short handle on the track
- * that the pager skips; tapping the handle opens the column and turns to it.
+ * one folds from the end of its name's row (`ColumnFold`, which also sets it to fold while
+ * empty), and a folded one is a short handle on the track that the pager skips; tapping the
+ * handle opens the column and turns to it.
  */
 export function FlowTrack({
   statuses,
@@ -308,18 +350,11 @@ export function FlowTrack({
                 exit={{ opacity: 0, scale: 0.6 }}
                 transition={reduced ? { duration: 0 } : springs.snappy}
               >
-                <IconButton
-                  label={`Collapse ${status.name} column`}
-                  aria-expanded
-                  tooltip={false}
-                  className="size-9 text-muted-foreground active:bg-foreground/[0.06]"
-                  onClick={() => {
-                    setFocusing(status.id);
-                    folding.onCollapse(status.id);
-                  }}
-                >
-                  <ChevronsRightLeft />
-                </IconButton>
+                <ColumnFold
+                  status={status}
+                  folding={folding}
+                  onFolded={() => setFocusing(status.id)}
+                />
               </motion.span>
             )}
           </AnimatePresence>
@@ -390,7 +425,7 @@ export function FlowTrack({
 
 /**
  * A column's count, a bead on its segment of the track: filled in the column's colour on the
- * current one. It bumps when the count changes, as the done count does, but not as it mounts.
+ * current one. It bumps when the count changes, as the closed count does, but not as it mounts.
  */
 function FlowCount({ count, current }: { count: number; current: boolean }) {
   const reduced = useReducedMotion();
@@ -423,24 +458,18 @@ function FlowCount({ count, current }: { count: number; current: boolean }) {
 }
 
 /**
- * What was finished this week, and the way into everything closed. A card sent to a closed
- * status flies into it, and the count bumps as it arrives.
+ * Everything closed, counted as the desktop Closed rail counts it (filters and subtasks as
+ * cards included), and the way into it. A card sent to a closed status flies into it, and
+ * the count bumps as it arrives.
  */
-function DoneCount({ onOpen }: { onOpen: () => void }) {
-  const state = board.use();
-  const { project, tasks } = current(state);
-  const closedIds = project.statuses.filter((status) => isClosed(status.category));
-  const doneIds = closedIds.filter((status) => status.category === 'done').map(({ id }) => id);
-  const since = Date.now() - 7 * DAY;
-  const count = tasks.filter(
-    (task) => doneIds.includes(task.statusId) && (task.closedAt ?? 0) > since,
-  ).length;
+function ClosedCount({ onOpen }: { onOpen: () => void }) {
+  const { closedStatuses, count } = useClosedCount();
   return (
     <button
       type="button"
       data-closed-trigger=""
-      data-status-home={closedIds.map(({ id }) => id).join(' ')}
-      aria-label={`${count} done this week. Show closed tasks`}
+      data-status-home={closedStatuses.map(({ id }) => id).join(' ')}
+      aria-label={`${count} closed. Show closed tasks`}
       onClick={onOpen}
       className="flex h-11 shrink-0 items-center gap-1.5 rounded-full bg-foreground/[0.06] pr-3.5 pl-3 font-semibold text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/60"
     >
@@ -455,6 +484,52 @@ function DoneCount({ onOpen }: { onOpen: () => void }) {
         {count}
       </motion.span>
     </button>
+  );
+}
+
+function useClosedCount() {
+  const state = board.use();
+  const closedStatuses = zoneStatuses('closed', current(state).project.statuses);
+  const count = closedStatuses.reduce((sum, status) => sum + countIn(state, status.id), 0);
+  return { closedStatuses, count };
+}
+
+/**
+ * The cue of a pull past the last column (`closedPull.ts`): the closed count as a pill that
+ * peeks in at the screen's edge with the finger, where the done pocket stands for a held card,
+ * and fills in brand once letting go would open the closed tasks. With reduced motion it does
+ * not slide but fades in where it stands.
+ */
+function ClosedPeek({ cue }: { cue: PullCue }) {
+  const reduced = useReducedMotion() ?? false;
+  const { count } = useClosedCount();
+  const armed = cue.armed.use();
+  const x = useTransform(cue.travel, (at) => (reduced ? -MAX_PEEK : -at));
+  const opacity = useTransform(cue.travel, reduced ? [12, 40] : [0, 8], [0, 1]);
+  return (
+    <motion.div
+      aria-hidden
+      data-closed-peek=""
+      data-armed={armed ? '' : undefined}
+      style={{ x, opacity, width: MAX_PEEK, right: -MAX_PEEK }}
+      className={cn(
+        'pointer-events-none absolute top-1/2 z-10 -mt-7 flex h-14 items-center gap-1.5 rounded-l-full pl-4 font-semibold text-sm transition-colors',
+        armed ? 'bg-brand text-brand-foreground' : 'bg-foreground/[0.07] text-foreground',
+      )}
+    >
+      <motion.span
+        className="flex"
+        animate={{ scale: armed ? 1.2 : 1 }}
+        transition={reduced ? { duration: 0 } : springs.snappy}
+      >
+        <CheckCheck
+          aria-hidden
+          className={cn('size-4', !armed && 'text-brand-link')}
+          strokeWidth={2.5}
+        />
+      </motion.span>
+      <span className="tabular-nums">{count}</span>
+    </motion.div>
   );
 }
 
@@ -487,7 +562,7 @@ export function PeekEdge({ side, shown }: { side: -1 | 1; shown: boolean }) {
 /**
  * Past the last column there is no page, but a pocket: dropping a card there finishes it.
  * It is a status target for the drag engine, and only one while a card is held, so the
- * landing copy flies on to the done count instead.
+ * landing copy flies on to the closed count instead.
  */
 function DonePocket({ status, shown }: { status: Status; shown: boolean }) {
   const held = drag.use();
@@ -539,6 +614,7 @@ function BoardDrawer({
   capture,
   onSearch,
   onChange,
+  lift,
 }: {
   page: BoardPage | null;
   onClosePage: () => void;
@@ -549,6 +625,8 @@ function BoardDrawer({
   capture: PhoneCapture;
   onSearch?: () => void;
   onChange?: (open: boolean) => void;
+  /** A swipe up from the board, raising the backlog (`backlogPull.ts`). */
+  lift: DrawerLift;
 }) {
   const state = board.use();
   const held = drag.use();
@@ -722,6 +800,7 @@ function BoardDrawer({
     card: task ? null : capture.card,
     raised: !!task || raised,
     onSettle: saveDetent,
+    lift: task || capturing ? null : lift,
     children: (
       <div
         className="flex min-h-0 flex-1 flex-col"

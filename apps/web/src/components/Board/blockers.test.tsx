@@ -143,6 +143,8 @@ const dummyDrag: DragState = {
   touch: false,
   over: false,
   page: 0,
+  nest: null,
+  promote: false,
   moved: false,
 };
 

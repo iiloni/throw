@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import {
   type Account,
   accountPath,
@@ -17,6 +18,7 @@ import { clearCommentDrafts } from './commentDrafts';
 import { clearDescriptionDrafts } from './descriptionDrafts';
 import { countQueuedWrites, deleteLocalDatabase, deleteOutbox } from './localStore';
 import { loadPage, reloadPage } from './pageLoad';
+import { stopRinging } from './push';
 import { getServerUrl } from './serverUrl';
 import { getSyncStatus } from './syncStatus';
 import { isUpdateReloadBlocked, watchUpdateReloadBlocked } from './useUpdateReloadBlocked';
@@ -28,17 +30,35 @@ import { isUpdateReloadBlocked, watchUpdateReloadBlocked } from './useUpdateRelo
  * data until it is switched to.
  */
 
+// A second tap while the phone clears its alarms must not load another account.
+let switching = false;
+
 /** Changes the account this tab shows and loads `path` as it. A full load, so the collections
  * open that account's data. */
-export function switchAccount(userId: string, path = '/') {
-  if (userId === getSignedInUser()?.id || !activateAccount(userId)) return;
-  sessionStorage.setItem(SWITCHED_KEY, 'true');
-  const target = new URL(accountPath(userId, path), window.location.href);
-  // The phone's addresses carry no number, and a change of fragment alone loads nothing.
-  if (target.pathname + target.search === window.location.pathname + window.location.search) {
-    window.history.replaceState(window.history.state, '', target);
-    reloadPage();
-  } else loadPage(target);
+export async function switchAccount(userId: string, path = '/') {
+  const previous = getSignedInUser()?.id;
+  if (switching || userId === previous || !getAccounts().some(({ user }) => user.id === userId))
+    return;
+  switching = true;
+  try {
+    if (previous && Capacitor.isNativePlatform()) {
+      const { nativeReminders } = await import('./nativeReminders');
+      // Best-effort: the bridge failing must never keep the previous account on screen.
+      await nativeReminders.clear(previous, true).catch((error: unknown) => {
+        console.error('Could not clear Android reminders', error);
+      });
+    }
+    if (!activateAccount(userId)) return;
+    sessionStorage.setItem(SWITCHED_KEY, 'true');
+    const target = new URL(accountPath(userId, path), window.location.href);
+    // The phone's addresses carry no number, and a change of fragment alone loads nothing.
+    if (target.pathname + target.search === window.location.pathname + window.location.search) {
+      window.history.replaceState(window.history.state, '', target);
+      reloadPage();
+    } else loadPage(target);
+  } finally {
+    switching = false;
+  }
 }
 
 // Who this page was loaded for, still known after the account has been signed out.
@@ -108,6 +128,16 @@ function forgetAccountPreferences(userId: string) {
   clearCommentDrafts(userId);
   clearDescriptionDrafts(userId);
   localStorage.removeItem(`throw-navigation-${userId}`);
+  for (const key of [
+    `throw-reminder-times:${userId}`,
+    `throw-reminder-times:${userId}:unsent`,
+    `throw-snooze:${userId}`,
+    `throw-snooze:${userId}:unsent`,
+    `throw-time-zone:${userId}`,
+    `throw-reminder-zone:${userId}`,
+    `throw-notification-settings:${getServerUrl()}:${userId}`,
+  ])
+    localStorage.removeItem(key);
   const refusals = `throw-refusals:${getServerUrl()}:${userId}:`;
   for (const name of Object.keys(localStorage)) {
     if (name.startsWith(refusals)) localStorage.removeItem(name);
@@ -119,6 +149,9 @@ export async function signOutAccount(account: Account) {
   if (account.user.id === getSignedInUser()?.id) return signOutCurrentAccount();
   const { id } = account.user;
   localStorage.setItem(removedKey(id), 'true');
+  // While the session still stands, so the server stops sending this browser its reminders
+  // (ADR 0021). The accounts that stay keep ringing.
+  await stopRinging(account);
   // Offline the server keeps the session until it expires; the device forgets it either way.
   await fetch(`${getServerUrl()}/api/auth/sign-out`, {
     method: 'POST',
@@ -145,6 +178,7 @@ export async function signOutAccount(account: Account) {
 export async function signOutCurrentAccount() {
   const user = getSignedInUser();
   if (user) localStorage.setItem(removedKey(user.id), 'true');
+  await stopRinging(getAccounts().find((account) => account.user.id === user?.id) ?? null);
   // Offline the server keeps the session until it expires; the device forgets it either way.
   await authClient.signOut().catch(() => undefined);
   const clean = async () => {

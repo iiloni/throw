@@ -42,21 +42,26 @@ function withDatabase(url: string, name: string, login?: { user: string; passwor
  * Tables whose data stays out of archives and out of the data restored from imported
  * archives. Restore truncates the tables, so it also clears any active credentials on the
  * server. Webhooks hold signing secrets, and their delivery queue only means anything to the
- * server that queued it (ADR 0015). GitHub connections hold a webhook secret and perhaps an
- * access token, and their delivery IDs belong with them (ADR 0017). Invite hashes and their
+ * server that queued it, as does quiet mode, which pauses it (ADR 0015). GitHub connections hold a webhook secret and perhaps an
+ * access token, and their delivery IDs, the projects that follow them and the projects' status
+ * rules belong with them (ADR 0017). Invite hashes and their
  * claim history are backed up with accounts (ADR 0018).
  */
 export const CREDENTIAL_TABLES = [
   'session',
   'mcp_tokens',
+  'mcp_token_agents',
   'oauth_clients',
   'oauth_requests',
   'oauth_tickets',
   'mcp_structure_operations',
   'webhooks',
   'webhook_deliveries',
+  'webhook_quiet_modes',
   'github_connections',
   'github_deliveries',
+  'project_github_connections',
+  'project_github_settings',
 ] as const;
 
 const WITHOUT_CREDENTIALS = CREDENTIAL_TABLES.map(

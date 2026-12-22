@@ -36,6 +36,17 @@ describe('description recovery drafts', () => {
     expect(readDescriptionDraft('task')).toBeNull();
   });
 
+  it('reads no draft where the browser denies storage', () => {
+    const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new DOMException('denied', 'SecurityError');
+    });
+    try {
+      expect(readDescriptionDraft('task')).toBeNull();
+    } finally {
+      getItem.mockRestore();
+    }
+  });
+
   it('detects a remote version without mistaking its own pending save for a remote change', () => {
     expect(descriptionIsStale(draft, 'remote')).toBe(true);
     expect(descriptionIsStale(draft, 'base')).toBe(false);

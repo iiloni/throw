@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { expect, type Page, test } from '@playwright/test';
-
 import { card, cardIds, carry, centre, finger, fixture, settled, taskRow } from './board-helpers';
+import { expect, type Page, test } from './fixtures';
 
 test.describe('desktop', () => {
   test.skip(({ isMobile }) => isMobile, 'Phone moves have their own tests');
@@ -57,6 +56,84 @@ test.describe('desktop', () => {
         return [row?.status_id, row?.priority];
       })
       .toEqual([board.status('Review'), '3']);
+  });
+
+  test('a selection dropped on another column fans out, each card flying to where it landed', async ({
+    page,
+  }) => {
+    const board = await fixture(page);
+    const titles = ['Earlier position', 'Later position', 'Low priority'];
+    for (const title of titles) await card(page, title).click({ modifiers: ['ControlOrMeta'] });
+    await expect(page.getByText('3 selected', { exact: true })).toBeVisible();
+    const review = page.getByRole('region', { name: 'Review', exact: true });
+    await carry(page, card(page, 'Earlier position'), [review], { drop: false });
+    await expect(review.getByText('Move 3 here')).toBeVisible();
+    const ids = titles.map((title) => board.ids[title]!);
+    // Every frame of the landing: whether a card ever shows beside its own copy. The watch
+    // starts before the release, which a browser could otherwise run only once a landing this
+    // short is over. Each copy is noted where it leaves the stack as it is added, before any frame
+    // moves it: a long frame at the release would leave the first one the watch sees part way.
+    type Landing = { doubled: string[]; starts: Record<string, { x: number; y: number }> };
+    await page.evaluate(() => {
+      const started = performance.now();
+      const starts: Landing['starts'] = {};
+      const doubled = new Set<string>();
+      const added = new MutationObserver((records) => {
+        for (const record of records)
+          for (const node of record.addedNodes) {
+            if (!(node instanceof Element)) continue;
+            const copies = [node, ...node.querySelectorAll('[data-landing-copy]')].filter(
+              (element): element is HTMLElement => element.matches('[data-landing-copy]'),
+            );
+            for (const copy of copies) {
+              const id = copy.dataset.landingCopy!;
+              const { x, y } = copy.getBoundingClientRect();
+              starts[id] ??= { x, y };
+            }
+          }
+      });
+      added.observe(document.body, { childList: true, subtree: true });
+      (window as unknown as { landing: Promise<Landing> }).landing = new Promise((resolve) => {
+        requestAnimationFrame(function sample(now) {
+          for (const copy of document.querySelectorAll<HTMLElement>('[data-landing-copy]')) {
+            const id = copy.dataset.landingCopy!;
+            const real = document.querySelector(`[data-card-id="${id}"]:not([data-overlay])`);
+            if (real && getComputedStyle(real).visibility !== 'hidden') doubled.add(id);
+          }
+          if (now - started < 1400) requestAnimationFrame(sample);
+          else {
+            added.disconnect();
+            resolve({ doubled: [...doubled], starts });
+          }
+        });
+      });
+    });
+    await page.mouse.up();
+    const landing = await page.evaluate(
+      () => (window as unknown as { landing: Promise<Landing> }).landing,
+    );
+    // The lead flies as the held copy; each of the others gets a copy of its own.
+    expect(Object.keys(landing.starts).sort()).toEqual(ids.slice(1).sort());
+    expect(landing.doubled).toEqual([]);
+    await expect(page.locator('[data-landing-copy]')).toHaveCount(0);
+    for (const title of titles)
+      await expect(review.getByRole('article', { name: new RegExp(`${title}$`) })).toBeVisible();
+    // Each copy flew from the stack to its card, rather than showing where the card landed.
+    for (const id of ids.slice(1)) {
+      const from = landing.starts[id]!;
+      const to = (await page.locator(`[data-card-id="${id}"]:not([data-overlay])`).boundingBox())!;
+      expect(Math.hypot(to.x - from.x, to.y - from.y)).toBeGreaterThan(40);
+    }
+    // Each copy came to rest on its card.
+    await expect
+      .poll(async () => (await cardIds(page, 'Review')).filter((id) => ids.includes(id!)).length)
+      .toBe(3);
+    await expect
+      .poll(async () => {
+        const rows = await Promise.all(ids.map((id) => taskRow(page, board.headers, id)));
+        return rows.map((row) => row?.status_id);
+      })
+      .toEqual(ids.map(() => board.status('Review')));
   });
 
   test('a card just picked up leaves its column as it was until it moves, and a drop then puts it back', async ({
@@ -470,7 +547,7 @@ test.describe('phone', () => {
       .getByRole('navigation', { name: 'Columns' })
       .getByRole('button', { name: 'Review' })
       .click();
-    const count = page.getByRole('button', { name: /done this week/ });
+    const count = page.getByRole('button', { name: / closed\. Show closed tasks$/ });
     const before = Number((await count.getAttribute('aria-label'))?.match(/^\d+/)?.[0]);
     const start = await centre(await settled(card(page, 'Review this')));
     await touch.press(start);
@@ -479,7 +556,7 @@ test.describe('phone', () => {
     await expect(tile(page, board.status('Done'))).toBeVisible();
     await touch.hold(300);
     await touch.lift();
-    await expect(count).toHaveAttribute('aria-label', new RegExp(`^${before + 1} done this week`));
+    await expect(count).toHaveAttribute('aria-label', new RegExp(`^${before + 1} closed\\.`));
     await expect
       .poll(() => statusOf(page, board.headers, board.ids['Review this']!))
       .toBe(board.status('Done'));

@@ -1,5 +1,5 @@
 import { type ActivityEntry, descriptionSchema, type Task } from '@throw/shared';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { uuidv7 } from 'uuidv7';
 import type { EditorControls } from '@/components/DescriptionEditor/editorControls';
@@ -14,6 +14,7 @@ import {
 } from '@/lib/descriptionDrafts';
 import { commitDescriptionDraft, registerDescriptionEditor } from '@/lib/descriptionEditing';
 import { getTask } from '@/lib/tasks';
+import { createTypingHeartbeat } from '@/lib/typingHeartbeat';
 
 export function TaskDescription({
   task,
@@ -36,6 +37,8 @@ export function TaskDescription({
   const [reviewing, setReviewing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const unstored = useRef<DescriptionDraft | null>(null);
+  // Keeps webhooks' quiet windows open while the draft is written, before it is saved on close.
+  const heartbeat = useMemo(() => createTypingHeartbeat(task.id), [task.id]);
   const stale =
     draft && (draft.status === 'conflict' || descriptionIsStale(draft, task.descriptionVersion));
 
@@ -198,6 +201,7 @@ export function TaskDescription({
         editable
         onControls={onControls}
         onChange={(document) => {
+          heartbeat.typed();
           const existing = readDescriptionDraft(task.id);
           const next: DescriptionDraft = {
             document,

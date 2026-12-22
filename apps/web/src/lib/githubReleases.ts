@@ -39,13 +39,58 @@ export function releaseQualifier(
   return null;
 }
 
+/**
+ * Short names for repositories told apart: the name alone where no other of them shares it,
+ * else `owner/repo`. Keyed by the repository in lower case, as GitHub compares them.
+ */
+export function shortRepositoryNames(repositories: Iterable<string>): ReadonlyMap<string, string> {
+  const spelled = new Map<string, string>();
+  for (const repository of repositories)
+    if (!spelled.has(repository.toLowerCase())) spelled.set(repository.toLowerCase(), repository);
+  const name = (repository: string) => repository.slice(repository.indexOf('/') + 1);
+  const sharing = new Map<string, number>();
+  for (const key of spelled.keys()) sharing.set(name(key), (sharing.get(name(key)) ?? 0) + 1);
+  return new Map(
+    [...spelled].map(([key, repository]) => [
+      key,
+      sharing.get(name(key)) === 1 ? name(repository) : repository,
+    ]),
+  );
+}
+
+/** The short name of a release's repository, beside its tag. */
+export type ReleaseRepoName = (repo: string) => string;
+
+/**
+ * How releases name their repository, or null when they need not: only where a project's
+ * releases (and, in the link picker, the repositories it follows) span more than one
+ * repository, since the same tag can then mean two releases. Projects tell themselves apart by
+ * their icons, so releases of several projects from one repository each stay quiet.
+ */
+export function releaseRepoNames(
+  releases: readonly Pick<GithubRelease, 'projectId' | 'repo'>[],
+  followed: readonly string[] = [],
+): ReleaseRepoName | null {
+  const byProject = new Map<string, Set<string>>();
+  for (const release of releases) {
+    const repos =
+      byProject.get(release.projectId) ?? new Set(followed.map((repo) => repo.toLowerCase()));
+    repos.add(release.repo.toLowerCase());
+    byProject.set(release.projectId, repos);
+  }
+  if (![...byProject.values()].some((repos) => repos.size > 1)) return null;
+  const names = shortRepositoryNames([...releases.map((release) => release.repo), ...followed]);
+  return (repo) => names.get(repo.toLowerCase()) ?? repo;
+}
+
 /** Whether a task has a pull request that merged, which is what the next release ships. */
 export const hasMergedPull = (links: readonly Pick<TaskGithubLink, 'kind' | 'state'>[]) =>
   links.some((link) => link.kind === 'pr' && link.state === 'merged');
 
 /**
  * A task's releases, newest first, and whether its merged work still waits for one: a merged
- * pull request and no binding to a shipped release, as MCP's `list_tasks` `unreleased` asks.
+ * pull request and no binding to a shipped release, as MCP's `list_tasks` `unreleased` asks;
+ * and how its releases name their repository, if they must (`releaseRepoNames`).
  */
 export function taskReleases(
   taskId: string,
@@ -58,7 +103,13 @@ export function taskReleases(
   );
   const own = releases.filter((release) => bound.has(release.id)).sort(compareReleases);
   const merged = hasMergedPull(links.filter((link) => link.taskId === taskId));
-  return { releases: own, unreleased: merged && !own.some(releaseShipped) };
+  const projectId = own[0]?.projectId;
+  return {
+    releases: own,
+    unreleased: merged && !own.some(releaseShipped),
+    // Named as the project's releases are, wherever they are listed.
+    repoName: releaseRepoNames(releases.filter((release) => release.projectId === projectId)),
+  };
 }
 
 /** Releases offered before anything is typed; older ones are found by searching. */
@@ -91,7 +142,15 @@ export function pickableReleases(
 
 export type BoardRelease = Pick<
   GithubRelease,
-  'id' | 'projectId' | 'tagName' | 'name' | 'isDraft' | 'isPrerelease' | 'publishedAt' | 'source'
+  | 'id'
+  | 'projectId'
+  | 'repo'
+  | 'tagName'
+  | 'name'
+  | 'isDraft'
+  | 'isPrerelease'
+  | 'publishedAt'
+  | 'source'
 >;
 
 /**

@@ -1,5 +1,5 @@
-import { render, screen } from '@testing-library/react';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const media = vi.hoisted(() => ({ desktop: true, coarse: false }));
 
@@ -12,6 +12,9 @@ vi.mock('@/lib/theme', () => ({
 }));
 
 import { BoardSettingsControls } from './BoardSettingsPanel';
+import { setBoardSetting, storedDefaults, storedOverrides } from './boardSettings';
+import { mockBoards } from './mockData';
+import { type BoardActions, board, initialBoard } from './state';
 
 beforeEach(() => {
   media.desktop = true;
@@ -38,4 +41,74 @@ it('hides desktop-only column and rail settings on phone viewports', () => {
   expect(screen.queryByRole('switch', { name: 'Column backgrounds' })).not.toBeInTheDocument();
   expect(screen.queryByRole('group', { name: 'Backlog' })).not.toBeInTheDocument();
   expect(screen.getByRole('switch', { name: 'Subtasks as cards' })).toBeInTheDocument();
+});
+
+describe('on a project board', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    board.set({ ...initialBoard(mockBoards()), actions: {} as BoardActions });
+  });
+  const boardId = () => board.get().projectId;
+  const cards = () => screen.getByRole('switch', { name: 'Subtasks as cards' });
+  const reset = (label: string) =>
+    screen.queryByRole('button', { name: `Reset ${label} to the default` });
+
+  it('sets a setting for this board alone and resets it to the default', () => {
+    render(<BoardSettingsControls includeTheme={false} />);
+    expect(screen.getByRole('button', { name: 'This board' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    // A setting following the default offers no reset.
+    expect(screen.queryAllByRole('button', { name: /^Reset .* to the default$/ })).toHaveLength(0);
+    // Scrollbars draws every scrollbar in the app, so only the default has it.
+    expect(screen.queryByRole('switch', { name: 'Scrollbars' })).toBeNull();
+
+    fireEvent.click(cards());
+    expect(cards()).toHaveAttribute('aria-checked', 'true');
+    expect(reset('Subtasks as cards')).toBeInTheDocument();
+    expect(reset('Priority labels')).toBeNull();
+    expect(storedOverrides(boardId())).toEqual({ subtasksAsCards: true });
+    expect(storedDefaults().subtasksAsCards).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reset Subtasks as cards to the default' }));
+    expect(cards()).toHaveAttribute('aria-checked', 'false');
+    expect(storedOverrides(boardId())).toEqual({});
+  });
+
+  it('edits the default beside it, leaving what this board sets for itself', async () => {
+    setBoardSetting(boardId(), 'zoneLabels', true);
+    render(<BoardSettingsControls includeTheme={false} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Default' }));
+    expect(screen.getByRole('switch', { name: 'Priority labels' })).toHaveAttribute(
+      'aria-checked',
+      'false',
+    );
+    // Resets belong to This board.
+    await waitFor(() => expect(reset('Priority labels')).toBeNull());
+    expect(screen.getByRole('switch', { name: 'Scrollbars' })).toBeInTheDocument();
+    fireEvent.click(cards());
+    expect(storedDefaults().subtasksAsCards).toBe(true);
+    expect(storedOverrides(boardId())).toEqual({ zoneLabels: true });
+    expect(screen.queryByRole('button', { name: 'Reset this board to the default' })).toBeNull();
+  });
+
+  it('resets every setting of this board at once, offered only while it sets one', () => {
+    render(<BoardSettingsControls includeTheme={false} />);
+    expect(screen.queryByRole('button', { name: 'Reset this board to the default' })).toBeNull();
+    fireEvent.click(cards());
+    fireEvent.click(screen.getByRole('button', { name: 'Full' }));
+    expect(storedOverrides(boardId())).toEqual({ subtasksAsCards: true, heldColumn: 'full' });
+    fireEvent.click(screen.getByRole('button', { name: 'Reset this board to the default' }));
+    expect(storedOverrides(boardId())).toEqual({});
+    expect(screen.queryByRole('button', { name: 'Reset this board to the default' })).toBeNull();
+  });
+
+  it('edits only the default where given no board, as Settings does', () => {
+    render(<BoardSettingsControls includeTheme={false} boardId={null} />);
+    expect(screen.queryByRole('button', { name: 'This board' })).toBeNull();
+    fireEvent.click(cards());
+    expect(storedDefaults().subtasksAsCards).toBe(true);
+    expect(storedOverrides(boardId())).toEqual({});
+  });
 });

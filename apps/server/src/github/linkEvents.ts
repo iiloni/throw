@@ -1,5 +1,5 @@
 import { type ActivityChange, githubItemUrl } from '@throw/shared';
-import { and, eq, inArray, not, or } from 'drizzle-orm';
+import { and, eq, inArray, not, or, sql } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import { z } from 'zod';
 import type { Transaction } from '../db/client';
@@ -16,7 +16,13 @@ import {
   taskFields,
 } from './linkData';
 import { reconcileSignals } from './linkSignals';
-import { loadStatusRules, moveForRule, type StatusMove, statusTrigger } from './statusRules';
+import {
+  changesState,
+  loadStatusRules,
+  moveForRule,
+  type StatusMove,
+  statusTrigger,
+} from './statusRules';
 
 const item = z.object({
   number: z.int().positive().max(2147483647),
@@ -24,7 +30,9 @@ const item = z.object({
   state: z.enum(['open', 'closed']),
   updated_at: z.iso.datetime(),
 });
-/** A pull request as GitHub's webhooks and its list endpoint both describe it. */
+/** An issue, or what pull requests and issues share, as GitHub describes it. */
+export const itemSchema = item;
+/** A pull request as GitHub's webhooks and REST API describe it. */
 export const pullRequestSchema = item.extend({
   draft: z.boolean().optional(),
   merged: z.boolean().optional(),
@@ -74,7 +82,10 @@ export async function writeLink(
     repo: string;
     kind: LinkRow['kind'];
     number: number;
-    metadata: ReturnType<typeof itemMetadata>;
+    // A manual link can lack a GitHub update time until the first successful read.
+    metadata: Pick<LinkRow, keyof ReturnType<typeof itemMetadata>> & {
+      ruleState?: LinkRow['ruleState'];
+    };
     /** Any link to the same item, whose reviews and checks a new one takes. */
     known?: LinkRow;
   },
@@ -85,7 +96,7 @@ export async function writeLink(
   const head = metadata.headSha;
   const sameHead = known?.headSha === head;
   const signals =
-    head && (!link || link.headSha !== head)
+    kind === 'pr' && (!link || link.headSha !== head)
       ? await reconcileSignals(tx, connectionId, repo, number, head, {
           ...(link ?? known),
           runs: sameHead ? known?.runs : null,
@@ -93,11 +104,12 @@ export async function writeLink(
         })
       : {};
   if (link) {
-    await tx
+    const [updated] = await tx
       .update(links)
       .set({ ...metadata, ...signals })
-      .where(eq(links.id, link.id));
-    return link;
+      .where(eq(links.id, link.id))
+      .returning();
+    return updated ?? link;
   }
   const [created] = await tx
     .insert(links)
@@ -138,8 +150,9 @@ export const handleItem: GithubEventHandler = async (tx, { connection, event, pa
     eq(links.repo, repo),
     eq(links.number, data.number),
   );
-  const rules = await loadStatusRules(tx, connection.id);
-  const ruling = !!rules && Object.values(rules).some((statusId) => statusId !== null);
+  // The project's rules, whichever of its repositories the delivery is for.
+  const rules = await loadStatusRules(tx, projectId);
+  const ruling = Object.values(rules).some((statusId) => statusId !== null);
   const named = or(
     inArray(tasks.number, numbers),
     inArray(tasks.id, tx.select({ id: links.taskId }).from(links).where(matching)),
@@ -172,8 +185,18 @@ export const handleItem: GithubEventHandler = async (tx, { connection, event, pa
     .for('no key update', { of: tasks });
   const metadata = itemMetadata(data, pull);
   const { state, sourceUpdatedAt } = metadata;
-  if (rows.some(({ link }) => link?.sourceUpdatedAt && link.sourceUpdatedAt > sourceUpdatedAt))
-    return { status: 'ok' };
+  // A delivery older than the newest report of the item, on any task's link, writes nothing
+  // and links no other task. GitHub does not order deliveries, so an `opened` may follow a
+  // `labeled` that reported a later update: while the newest report still shows its state, that
+  // change of state is answered on the links that show it.
+  const [newest] = await tx
+    .select({ state: links.state, at: links.sourceUpdatedAt })
+    .from(links)
+    .where(matching)
+    .orderBy(sql`${links.sourceUpdatedAt} DESC NULLS LAST`)
+    .limit(1);
+  const stale = !!newest?.at && newest.at > sourceUpdatedAt;
+  if (stale && newest.state !== state) return { status: 'ok' };
   const source = {
     connectionId: connection.id,
     repo,
@@ -202,9 +225,30 @@ export const handleItem: GithubEventHandler = async (tx, { connection, event, pa
   const deliveryAction = action.safeParse(payload).data?.action;
   const changed: { task: LinkTask; link?: ActivityChange; move: StatusMove | null }[] = [];
   for (const { task, link } of rows) {
+    if (stale && link?.state !== state) continue;
+    const answered = link ? link.ruleState : null;
+    const answers = changesState({ kind, action: deliveryAction, state, answered });
+    const ruleState = answers ? state : answered;
+    // A late pull request `opened` is older than the state already answered: the link keeps
+    // what it shows, including a merge it may already report.
+    const superseded = link && kind === 'pr' && deliveryAction === 'opened' && !answers;
     let linkItem: ActivityChange | undefined;
-    const written = await writeLink(tx, source, task, link);
-    if (link?.state !== state) linkItem = linkChange(written, link?.state ?? null, state);
+    if (stale || superseded) {
+      // Only the server's marker changes, so the synced `updatedAt` is left as it was.
+      if (link && ruleState !== answered)
+        await tx
+          .update(links)
+          .set({ ruleState, updatedAt: link.updatedAt })
+          .where(eq(links.id, link.id));
+    } else {
+      const written = await writeLink(
+        tx,
+        { ...source, metadata: { ...metadata, ruleState } },
+        task,
+        link,
+      );
+      if (link?.state !== state) linkItem = linkChange(written, link?.state ?? null, state);
+    }
     const trigger =
       ruled &&
       statusTrigger({
@@ -212,9 +256,10 @@ export const handleItem: GithubEventHandler = async (tx, { connection, event, pa
         action: deliveryAction,
         state,
         previous: link?.state ?? null,
+        answered,
         others: others.filter((other) => other.taskId === task.taskId).map((o) => o.state),
       });
-    const target = trigger ? (rules?.[trigger] ?? null) : null;
+    const target = trigger ? rules[trigger] : null;
     const move = target ? await moveForRule(tx, task, target) : null;
     changed.push({ task, link: linkItem, move });
   }

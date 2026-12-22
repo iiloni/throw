@@ -12,6 +12,47 @@ const MEMBER_WORKSPACES = 'SELECT workspace_id FROM workspace_members WHERE user
  * shape to rows in the user's workspaces. Server-only columns stay out.
  */
 export const SHAPES: Record<string, { table: string; columns: string[]; where: string }> = {
+  notifications: {
+    table: 'task_notifications',
+    columns: [
+      'user_id',
+      'task_id',
+      'workspace_id',
+      'project_id',
+      'last_event_at',
+      'read_at',
+      'event_count',
+      'kinds',
+      'has_mention',
+      'latest_kind',
+      'latest_actor',
+      'latest_summary',
+    ],
+    where: 'user_id = $1',
+  },
+  reminders: {
+    table: 'reminders',
+    columns: [
+      'user_id',
+      'task_id',
+      'workspace_id',
+      'kind',
+      'starts_at',
+      'next_at',
+      'time_zone',
+      'recurrence',
+      'snoozed_until',
+      'last_fired_at',
+    ],
+    // The membership FK deletes these private rows when their owner leaves the workspace.
+    where: 'user_id = $1',
+  },
+  // How far the user has read each task's comments (THR-240): private, as reminders are.
+  'comment-reads': {
+    table: 'task_comment_reads',
+    columns: ['user_id', 'task_id', 'workspace_id', 'read_at'],
+    where: 'user_id = $1',
+  },
   workspaces: {
     table: 'workspaces',
     columns: ['id', 'name', 'position', 'instructions'],
@@ -32,6 +73,12 @@ export const SHAPES: Record<string, { table: string; columns: string[]; where: s
       'instructions',
       'deleted_at',
     ],
+    where: `workspace_id IN (${MEMBER_WORKSPACES})`,
+  },
+  // Uploaded project icons, small enough to sync whole so they show offline (THR-189).
+  'project-icons': {
+    table: 'project_icons',
+    columns: ['project_id', 'workspace_id', 'hash', 'content_type', 'data'],
     where: `workspace_id IN (${MEMBER_WORKSPACES})`,
   },
   statuses: {
@@ -155,6 +202,7 @@ export const SHAPES: Record<string, { table: string; columns: string[]; where: s
       'task_id',
       'user_id',
       'via_token_name',
+      'via_agent_id',
       'kind',
       'changes',
       'created_at',
@@ -170,9 +218,47 @@ export const SHAPES: Record<string, { table: string; columns: string[]; where: s
       'task_id',
       'user_id',
       'via_token_name',
+      'via_agent_id',
+      'reply_to_id',
       'body',
       'created_at',
       'edited_at',
+    ],
+    where: `workspace_id IN (${MEMBER_WORKSPACES})`,
+  },
+  // Who reacted to those comments with what. The token id stays on the server.
+  'comment-reactions': {
+    table: 'comment_reactions',
+    columns: [
+      'id',
+      'workspace_id',
+      'project_id',
+      'task_id',
+      'comment_id',
+      'user_id',
+      'via_token_name',
+      'via_agent_id',
+      'emoji',
+      'created_at',
+    ],
+    where: `workspace_id IN (${MEMBER_WORKSPACES})`,
+  },
+  // What the server found at the web links in those tasks' text (ADR 0020).
+  'link-previews': {
+    table: 'link_previews',
+    columns: [
+      'workspace_id',
+      'url',
+      'status',
+      'title',
+      'description',
+      'site_name',
+      'image_hash',
+      'image_width',
+      'image_height',
+      'icon_hash',
+      'hue',
+      'fetched_at',
     ],
     where: `workspace_id IN (${MEMBER_WORKSPACES})`,
   },
@@ -212,6 +298,34 @@ export async function openInTurn<T>(key: string, open: () => Promise<T>) {
   }
 }
 
+/** What a pooled keep-alive socket that Electric already closed fails with. */
+const STALE_SOCKET_CODES = new Set(['ECONNRESET', 'EPIPE', 'UND_ERR_SOCKET']);
+
+function isStaleSocket(error: unknown) {
+  // undici's `fetch failed` keeps the socket's error in its cause, sometimes one level down.
+  for (let cause = error, depth = 0; cause instanceof Error && depth < 4; depth++) {
+    if ('code' in cause && STALE_SOCKET_CODES.has(String(cause.code))) return true;
+    cause = cause.cause;
+  }
+  return false;
+}
+
+/**
+ * Reads a shape from Electric, once more if the pooled connection it went out on had been
+ * closed. Electric closes idle keep-alive sockets on its own schedule, and a read sent as it
+ * does fails at once (THR-262). A shape read is an idempotent GET, so it is safe to send again.
+ * The broken socket leaves undici's pool, and one whose close is still in flight is all that
+ * could fail the second read the same way.
+ */
+export async function fetchShape(url: URL, fetcher: typeof fetch = fetch) {
+  try {
+    return await fetcher(url);
+  } catch (error) {
+    if (!isStaleSocket(error)) throw error;
+    return fetcher(url);
+  }
+}
+
 /**
  * Auth proxy in front of Electric. Clients never talk to Electric directly;
  * the server decides which table and rows each user can sync.
@@ -248,8 +362,8 @@ export const shapeRoutes = new Hono<AppEnv>()
     // Only a read from the start can build a shape, for the first of the user's devices and
     // tabs to open it.
     const response = await (upstream.searchParams.get('offset') === '-1'
-      ? openInTurn(`${user.id}/${name}`, () => fetch(upstream))
-      : fetch(upstream));
+      ? openInTurn(`${user.id}/${name}`, () => fetchShape(upstream))
+      : fetchShape(upstream));
     const headers = new Headers(response.headers);
     // fetch already decoded the body, so these no longer describe it.
     headers.delete('content-encoding');

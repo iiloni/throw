@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, shapeRows, signUp } from './helpers';
 
 test('tag workshop manages a real tree and both task roles with touch and keyboard controls', async ({

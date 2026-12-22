@@ -23,26 +23,42 @@ import {
   type ActivityEntry,
   activityEntrySchema,
   type Comment,
+  type CommentReaction,
+  type CommentRead,
+  commentReactionSchema,
+  commentReadSchema,
   commentSchema,
   createStatusSchema,
   createWorkspaceSchema,
   type GithubRelease,
   githubReleaseSchema,
+  type LinkPreview,
+  linkPreviewKey,
+  linkPreviewSchema,
   type Project,
   parseTimestamptz,
+  projectIconSchema,
   projectSchema,
+  type Reminder,
+  type ReminderAlarm,
+  reminderAlarm,
+  reminderSchema,
   type Status,
+  type StoredProjectIcon,
+  saveReminderSchema,
   statusSchema,
   type Tag,
   type TagWriteResponse,
   type Task,
   type TaskGithubLink,
   type TaskGithubRelease,
+  type TaskNotification,
   type TaskRelation,
   type TaskTag,
   tagSchema,
   taskGithubLinkSchema,
   taskGithubReleaseSchema,
+  taskNotificationSchema,
   taskRelationSchema,
   taskSchema,
   taskTagKey,
@@ -51,7 +67,7 @@ import {
   updateWorkspaceSchema,
   workspaceSchema,
 } from '@throw/shared';
-import { useSyncExternalStore } from 'react';
+import { useMemo, useSyncExternalStore } from 'react';
 import { toast } from 'sonner';
 import { uuidv7 } from 'uuidv7';
 import { z } from 'zod';
@@ -69,8 +85,25 @@ import {
 import { orderQueuedWrites } from './orderQueuedWrites';
 import { reportRefusedChanges } from './refusedChanges';
 import { getServerUrl } from './serverUrl';
-import { githubLinksShapeFetch, githubReleasesShapeFetch, shapeFetch } from './shapeFetch';
-import { noteLocalWrite, useSteadyRows } from './steadyRows';
+import {
+  commentReactionsShapeFetch,
+  commentReadsShapeFetch,
+  githubLinksShapeFetch,
+  githubReleasesShapeFetch,
+  linkPreviewsShapeFetch,
+  notificationsShapeFetch,
+  projectIconsShapeFetch,
+  remindersShapeFetch,
+  shapeFetch,
+} from './shapeFetch';
+import { CRITICAL_COLLECTIONS, startupPhases } from './startupPhases';
+import {
+  noteLocalWrite,
+  RESET_HOLD_MS,
+  type Steady,
+  steadyRows,
+  useSteadyRows,
+} from './steadyRows';
 import {
   addPendingWrite,
   getPendingWriteIds,
@@ -83,7 +116,10 @@ import { writeRefusalMessage } from './writeRefusal';
 import {
   changeIdFor,
   commentCreateRequest,
+  commentReactionCreateRequest,
   commentUpdateRequest,
+  type NotificationCatchUp,
+  notificationReadsRequest,
   projectCreateRequest,
   projectUpdateRequest,
   statusUpdateRequest,
@@ -97,6 +133,7 @@ import {
 // shows and edits its data without a connection (ADR 0002).
 const user = await resolveSignedInUser();
 const database = user ? await openLocalDatabase(user.id) : null;
+if (database) startupPhases.beginStartup();
 
 /** Who this device's writes come from, as the server will record it. */
 export const signedInUserId = user?.id ?? null;
@@ -109,22 +146,14 @@ const memoryOnly: PersistedCollectionPersistence = {
     ensureIndex: async () => {},
   },
 };
-const persistence = database?.persistence ?? memoryOnly;
 
 const trackLocalRows = database !== null && Capacitor.getPlatform() === 'android';
-const localRowsReady = new Set<string>();
-const localRowsListeners = new Set<() => void>();
-
-function subscribeToLocalRows(listener: () => void) {
-  localRowsListeners.add(listener);
-  return () => localRowsListeners.delete(listener);
-}
 
 /** For cold start, wait for SQLite even if the device was already offline or the table is empty. */
 export function useLocalRowsReady(...collections: string[]) {
   return useSyncExternalStore(
-    subscribeToLocalRows,
-    () => !trackLocalRows || collections.every((id) => localRowsReady.has(id)),
+    startupPhases.subscribe,
+    () => !trackLocalRows || startupPhases.isReady(collections),
   );
 }
 
@@ -138,36 +167,22 @@ export function useLocalRowsReady(...collections: string[]) {
  * collection and sync it again, rather than reading rows of the old shape.
  */
 function persisted<TOptions extends object>(options: TOptions, schemaVersion: number): TOptions {
+  const id = (options as { id?: string }).id ?? '';
   const wrapped = persistedCollectionOptions({
     ...(options as PersistedSyncWrappedOptions<object, string | number>),
-    persistence,
+    // Collections outside the critical set touch the device only once its rows are in.
+    persistence: database
+      ? startupPhases.persistenceFor(
+          database.persistence,
+          id,
+          !(CRITICAL_COLLECTIONS as readonly string[]).includes(id),
+        )
+      : memoryOnly,
     schemaVersion,
   });
-  if (trackLocalRows) {
-    const sync = wrapped.sync.sync;
-    // Eager persistence publishes its baseline in a commit, including for empty tables.
-    // The collection's normal ready state also waits for Electric to catch up.
-    wrapped.sync = {
-      ...wrapped.sync,
-      sync: (params) => {
-        const id = params.collection.id;
-        const ready = () => {
-          if (localRowsReady.has(id)) return;
-          localRowsReady.add(id);
-          for (const listener of localRowsListeners) listener();
-        };
-        return sync({
-          ...params,
-          commit: (signal) => {
-            const committed = params.commit(signal);
-            if (committed === true) ready();
-            else void committed.then(ready, () => {});
-            return committed;
-          },
-        });
-      },
-    };
-  }
+  // Eager persistence publishes its baseline in a commit, including for empty tables.
+  // The collection's normal ready state also waits for Electric to catch up.
+  if (database) wrapped.sync = startupPhases.trackSync(wrapped.sync);
   return wrapped as unknown as TOptions;
 }
 
@@ -181,12 +196,27 @@ const shapeOptions = (shape: string) => ({
 });
 
 /**
+ * Keeps a collection syncing whether or not anything on screen reads it, so its rows are on
+ * the device before the user goes offline, and a write's hand-over (`awaitTxId`) always has a
+ * stream to wait on.
+ */
+const alwaysSynced = { startSync: true, gcTime: 0 } as const;
+
+/**
+ * Collections outside a board's first paint: kept syncing like `alwaysSynced`, but started
+ * once the critical collections have read the device (`startBackgroundCollections`).
+ */
+const syncedLater = { gcTime: 0 } as const;
+
+/**
  * The workspaces the signed-in user belongs to, synced from Postgres through Electric.
- * Change them through `write`, never directly.
+ * Change them through `write`, never directly. Workspaces and projects start first, so a cold
+ * start reads them from the device ahead of every other collection (THR-214).
  */
 export const workspacesCollection = createCollection(
   persisted(
     electricCollectionOptions({
+      ...alwaysSynced,
       id: 'workspaces',
       schema: workspaceSchema,
       getKey: (workspace) => workspace.id,
@@ -200,6 +230,7 @@ export const workspacesCollection = createCollection(
 export const projectsCollection = createCollection(
   persisted(
     electricCollectionOptions({
+      ...alwaysSynced,
       id: 'projects',
       schema: projectSchema,
       getKey: (project) => project.id,
@@ -210,11 +241,39 @@ export const projectsCollection = createCollection(
 );
 
 /**
- * Keeps a collection syncing whether or not anything on screen reads it, so its rows are on
- * the device before the user goes offline, and a write's hand-over (`awaitTxId`) always has a
- * stream to wait on. Workspaces and projects need none: the shell always reads them.
+ * Images uploaded as project icons (THR-189), synced whole so the rail shows them offline. The
+ * server writes them; devices only read.
  */
-const alwaysSynced = { startSync: true, gcTime: 0 } as const;
+export const projectIconsCollection = createCollection(
+  persisted(
+    electricCollectionOptions({
+      ...syncedLater,
+      id: 'project-icons',
+      schema: projectIconSchema,
+      getKey: (icon) => icon.projectId,
+      shapeOptions: { ...shapeOptions('project-icons'), fetchClient: projectIconsShapeFetch },
+    }),
+    1,
+  ),
+);
+
+const emptyProjectIcons: StoredProjectIcon[] = [];
+/** Every uploaded project icon in the user's workspaces. */
+export function useProjectIconRows() {
+  const { data = emptyProjectIcons } = useLiveQuery((q) =>
+    q.from({ icon: projectIconsCollection }),
+  );
+  return useSteadyRows(data);
+}
+
+/** Waits for an icon upload, written straight through the API, to reach this device. */
+export function awaitProjectIconTxid(txid: number) {
+  return Promise.all(
+    [projectsCollection, projectIconsCollection].map((collection) =>
+      collection.utils.awaitTxId(txid, SYNC_WAIT_MS).catch(() => false),
+    ),
+  );
+}
 
 /** The statuses of those projects. */
 export const statusesCollection = createCollection(
@@ -275,7 +334,7 @@ export const taskTagsCollection = createCollection(
 export const taskGithubLinksCollection = createCollection(
   persisted(
     electricCollectionOptions({
-      ...alwaysSynced,
+      ...syncedLater,
       id: 'task-github-links',
       schema: taskGithubLinkSchema,
       getKey: (link) => link.id,
@@ -287,7 +346,7 @@ export const taskGithubLinksCollection = createCollection(
 export const githubReleasesCollection = createCollection(
   persisted(
     electricCollectionOptions({
-      ...alwaysSynced,
+      ...syncedLater,
       id: 'github-releases',
       schema: githubReleaseSchema,
       getKey: (link) => link.id,
@@ -299,7 +358,7 @@ export const githubReleasesCollection = createCollection(
 export const taskGithubReleasesCollection = createCollection(
   persisted(
     electricCollectionOptions({
-      ...alwaysSynced,
+      ...syncedLater,
       id: 'task-github-releases',
       schema: taskGithubReleaseSchema,
       getKey: (link) => link.id,
@@ -387,13 +446,13 @@ export const taskRelationsCollection = createCollection(
 export const activityCollection = createCollection(
   persisted(
     electricCollectionOptions({
-      ...alwaysSynced,
+      ...syncedLater,
       id: 'task_activity',
       schema: activityEntrySchema,
       getKey: (entry) => entry.id,
       shapeOptions: shapeOptions('task_activity'),
     }),
-    2,
+    3,
   ),
 );
 
@@ -401,15 +460,135 @@ export const activityCollection = createCollection(
 export const commentsCollection = createCollection(
   persisted(
     electricCollectionOptions({
-      ...alwaysSynced,
+      ...syncedLater,
       id: 'comments',
       schema: commentSchema,
       getKey: (comment) => comment.id,
       shapeOptions: shapeOptions('comments'),
     }),
+    4,
+  ),
+);
+
+/**
+ * Emoji reactions on those comments. Always synced, so a task's comments show theirs offline,
+ * and only from a server that has them (ADR 0003).
+ */
+export const commentReactionsCollection = createCollection(
+  persisted(
+    electricCollectionOptions({
+      ...syncedLater,
+      id: 'comment-reactions',
+      schema: commentReactionSchema,
+      getKey: (reaction) => reaction.id,
+      shapeOptions: {
+        ...shapeOptions('comment-reactions'),
+        fetchClient: commentReactionsShapeFetch,
+      },
+    }),
+    // 2: `via_agent_id` (THR-238).
     2,
   ),
 );
+
+/**
+ * What the server found at the web links in the workspaces' tasks (ADR 0020). The server
+ * writes them; devices only read. Started with the other background collections, so a cold
+ * start never waits on them.
+ */
+export const linkPreviewsCollection = createCollection(
+  persisted(
+    electricCollectionOptions({
+      ...syncedLater,
+      id: 'link-previews',
+      schema: linkPreviewSchema,
+      getKey: linkPreviewKey,
+      shapeOptions: { ...shapeOptions('link-previews'), fetchClient: linkPreviewsShapeFetch },
+    }),
+    1,
+  ),
+);
+
+/**
+ * The signed-in user's own reminders (ADR 0021), keyed by task: the shape holds only their
+ * rows, at most one per task. Only from a server that keeps them, and started with the other
+ * background collections, so a cold start never waits on them.
+ */
+export const remindersCollection = createCollection(
+  persisted(
+    electricCollectionOptions({
+      ...syncedLater,
+      id: 'reminders',
+      schema: reminderSchema,
+      getKey: (reminder) => reminder.taskId,
+      shapeOptions: {
+        ...shapeOptions('reminders'),
+        fetchClient: remindersShapeFetch,
+        // A snooze and a ring are instants, which the reminder arithmetic reads as dates.
+        parser: { timestamptz: (value: string) => new Date(parseTimestamptz(value)) },
+      },
+    }),
+    1,
+  ),
+);
+
+/**
+ * How far the signed-in user has read each task's comments, on any of their devices (THR-240),
+ * keyed by task: the shape holds only their rows. Only from a server that keeps them.
+ */
+export const commentReadsCollection = createCollection(
+  persisted(
+    electricCollectionOptions({
+      ...syncedLater,
+      id: 'comment-reads',
+      schema: commentReadSchema,
+      getKey: (read) => read.taskId,
+      shapeOptions: { ...shapeOptions('comment-reads'), fetchClient: commentReadsShapeFetch },
+    }),
+    1,
+  ),
+);
+
+/**
+ * The signed-in user's activity notifications (ADR 0023), one row per task, keyed by task: the
+ * shape holds only their rows. Devices only move a row's `readAt` forward (`notificationsState.ts`).
+ * Only from a server that keeps them, and started with the other background collections.
+ */
+export const notificationsCollection = createCollection(
+  persisted(
+    electricCollectionOptions({
+      ...syncedLater,
+      id: 'notifications',
+      schema: taskNotificationSchema,
+      getKey: (notification) => notification.taskId,
+      shapeOptions: { ...shapeOptions('notifications'), fetchClient: notificationsShapeFetch },
+    }),
+    1,
+  ),
+);
+
+const backgroundCollections = [
+  projectIconsCollection,
+  taskGithubLinksCollection,
+  githubReleasesCollection,
+  taskGithubReleasesCollection,
+  activityCollection,
+  commentsCollection,
+  commentReactionsCollection,
+  linkPreviewsCollection,
+  remindersCollection,
+  commentReadsCollection,
+  notificationsCollection,
+];
+
+/** Starts the collections a board's first paint does not need, and lets Electric catch up. */
+function startBackgroundCollections() {
+  startupPhases.releaseRemoteSync();
+  for (const collection of backgroundCollections) collection.startSyncImmediate();
+}
+// Without a database there is nothing local to read first.
+if (database) void startupPhases.criticalRows.then(startBackgroundCollections);
+else startBackgroundCollections();
 
 const writableCollections = {
   workspaces: workspacesCollection,
@@ -417,9 +596,13 @@ const writableCollections = {
   statuses: statusesCollection,
   tasks: tasksCollection,
   comments: commentsCollection,
+  commentReactions: commentReactionsCollection,
   tags: tagsCollection,
   taskTags: taskTagsCollection,
   taskRelations: taskRelationsCollection,
+  reminders: remindersCollection,
+  commentReads: commentReadsCollection,
+  notifications: notificationsCollection,
 };
 
 type WritableCollection = (typeof writableCollections)[keyof typeof writableCollections];
@@ -441,7 +624,7 @@ async function pushWrites({
     // A workspace must exist before its projects. Preserve mutation order, also during a
     // retry after only the first requests reached the server.
     for (const mutation of transaction.mutations) {
-      const sent = send(mutation, transaction.mutations, idempotencyKey);
+      const sent = send(mutation, transaction.mutations, idempotencyKey, transaction.metadata);
       if (!sent) continue;
       const response = await sent.request;
       if (response.txid !== null) waits.push({ collections: sent.waitOn, txid: response.txid });
@@ -451,7 +634,7 @@ async function pushWrites({
         waits.push({ collections: [taskTagsCollection], txid: response.secondaryTagsTxid });
     }
   } catch (error) {
-    const classified = classifyWriteError(error);
+    const classified = classifyWriteError(error, transaction.metadata.quiet === true);
     if (classified instanceof NonRetriableError) settlePendingWrite(transaction.id);
     throw classified;
   }
@@ -492,6 +675,7 @@ function send(
   mutation: PendingMutation,
   mutations: readonly PendingMutation[],
   idempotencyKey: string,
+  metadata: Record<string, unknown> = {},
 ): Sent | null {
   const key = String(mutation.key);
   const deletedTags = new Set(
@@ -741,6 +925,74 @@ function send(
         return sending(api.deleteComment(key), commentsCollection);
     }
   }
+  if (mutation.collection.id === commentReactionsCollection.id) {
+    switch (mutation.type) {
+      case 'insert':
+        return sending(
+          api.addCommentReaction(
+            commentReactionCreateRequest(mutation.modified as CommentReaction),
+          ),
+          commentReactionsCollection,
+        );
+      case 'update':
+        // A reaction is added or removed, never edited.
+        return null;
+      case 'delete': {
+        const reaction = mutation.original as CommentReaction;
+        // Gone with a comment deleted in the same write.
+        if (deletedInWrite(mutations, commentsCollection.id, reaction.commentId)) return null;
+        return sending(api.removeCommentReaction(key), commentReactionsCollection);
+      }
+    }
+  }
+  if (mutation.collection.id === remindersCollection.id) {
+    // A reminder is saved whole, so replaying an insert or an update is the same request. A
+    // server without reminders holds the write back as a compatibility wait (ADR 0021).
+    return mutation.type === 'delete'
+      ? sending(api.deleteReminder(key), remindersCollection)
+      : sending(
+          api.saveReminder(key, saveReminderSchema.parse(mutation.modified)),
+          remindersCollection,
+        );
+  }
+  if (mutation.collection.id === commentReadsCollection.id) {
+    // Read with notifications, the server advances comment reads itself (ADR 0023).
+    if (mutations.some((other) => other.collection.id === notificationsCollection.id)) return null;
+    // Every task a write marks goes in one request, sent with the first; rows are never deleted.
+    const reads = mutations.filter(
+      (other) => other.collection.id === commentReadsCollection.id && other.type !== 'delete',
+    );
+    if (reads[0] !== mutation) return null;
+    return sending(
+      api.markCommentReads({
+        reads: reads.map((read) => ({
+          taskId: String(read.key),
+          readAt: (read.modified as CommentRead).readAt,
+        })),
+      }),
+      commentReadsCollection,
+    );
+  }
+  if (mutation.collection.id === notificationsCollection.id) {
+    // A device only marks rows read. One request carries the write: a catch-up's cutoff, or
+    // every task it marks, through the time each was read up to (ADR 0023).
+    const reads = mutations.filter(
+      (other) => other.collection.id === notificationsCollection.id && other.type === 'update',
+    );
+    if (reads[0] !== mutation) return null;
+    return sending(
+      api.markNotificationsRead(
+        notificationReadsRequest(
+          reads.map((read) => ({
+            taskId: String(read.key),
+            readAt: (read.modified as TaskNotification).readAt,
+          })),
+          metadata.notificationCatchUp,
+        ),
+      ),
+      notificationsCollection,
+    );
+  }
   throw new NonRetriableError(`Writes to ${mutation.collection.id} are not supported`);
 }
 
@@ -749,11 +1001,11 @@ function send(
  * the user may sign in again) and one that will never succeed. Retried errors get fixed
  * messages: the outbox gives up on any whose message mentions some 4xx status codes.
  */
-function classifyWriteError(error: unknown): Error {
+function classifyWriteError(error: unknown, quiet: boolean): Error {
   // A protocol mismatch must never become a permanent rejection that discards local edits.
   if (error instanceof CompatibilityError) return new Error(error.message);
-  if (error instanceof NonRetriableError) return reject(error.message);
-  if (error instanceof z.ZodError) return reject('Invalid change');
+  if (error instanceof NonRetriableError) return reject(error.message, quiet);
+  if (error instanceof z.ZodError) return reject('Invalid change', quiet);
   if (error instanceof ApiError) {
     if (error.status === 401) {
       // A replaced token says nothing about the current session; the retry sends the new one.
@@ -765,16 +1017,16 @@ function classifyWriteError(error: unknown): Error {
       return new Error('Server unavailable');
     }
     // A 404 is an edit to something deleted on another device before it arrived.
-    if (error.status === 404) return reject('It was deleted on another device.');
-    return reject(writeRefusalMessage(error.message) ?? 'The server turned it down.');
+    if (error.status === 404) return reject('It was deleted on another device.', quiet);
+    return reject(writeRefusalMessage(error.message) ?? 'The server turned it down.', quiet);
   }
   // `fetch` rejects when the server cannot be reached.
   updateSyncStatus({ offline: true });
   return new Error('Server unreachable');
 }
 
-function reject(reason: string) {
-  reportUnsaved(reason);
+function reject(reason: string, quiet: boolean) {
+  if (!quiet) reportUnsaved(reason);
   return new NonRetriableError(reason);
 }
 
@@ -822,15 +1074,27 @@ for (const queued of await executor.peekOutbox()) {
  * the server. The returned transaction's `isPersisted.promise` settles once the server has
  * them, which offline can be much later.
  */
-export function write(mutate: () => void): Transaction {
+export function write(
+  mutate: () => void,
+  {
+    quiet = false,
+    notificationCatchUp,
+  }: {
+    /** For a write the user did not ask for, such as a read mark: failures stay silent. */
+    quiet?: boolean;
+    /** Sends the write's notification reads as one catch-up (`notificationsState.ts`). */
+    notificationCatchUp?: NotificationCatchUp;
+  } = {},
+): Transaction {
   if (user && localStorage.getItem(removedKey(user.id)) === 'true') {
     const reason = 'This account is signing out. Changes cannot be saved.';
-    reportUnsaved(reason);
+    if (!quiet) reportUnsaved(reason);
     throw new Error(reason);
   }
   const offline = executor.createOfflineTransaction({
     mutationFnName: 'push',
     autoCommit: false,
+    metadata: notificationCatchUp ? { quiet, notificationCatchUp } : { quiet },
     // Ordered within a millisecond, unlike the outbox's own times (see `orderQueuedWrites`).
     idempotencyKey: uuidv7(),
   });
@@ -843,7 +1107,7 @@ export function write(mutate: () => void): Transaction {
       settlePendingWrite(transaction.id);
       // `pushWrites` reports the changes the server refused. Anything else failed on the
       // device: in a tab without the outbox, a write that could not be sent straight away.
-      if (!(error instanceof NonRetriableError)) {
+      if (!(error instanceof NonRetriableError) && !quiet) {
         reportUnsaved(
           getSyncStatus().sharedTab
             ? 'Throw is open in another tab, and only that tab can save changes offline.'
@@ -871,7 +1135,8 @@ export async function clearLocalData() {
 /** The signed-in user's workspaces, unordered, and whether they are still loading. */
 export function useWorkspaces() {
   const { data = [], isLoading } = useLiveQuery((q) => q.from({ workspace: workspacesCollection }));
-  return { workspaces: data, isLoading };
+  // A must-refetch on resume empties workspaces a moment, which would drop the shell to Loading.
+  return { workspaces: useSteadyRows(data), isLoading };
 }
 
 /**
@@ -956,6 +1221,13 @@ export function useActivity() {
 }
 const emptyActivity: ActivityEntry[] = [];
 
+/** Every synced comment, for the boards' comment counts. Comments always sync. */
+export function useComments() {
+  const { data } = useLiveQuery((q) => q.from({ comment: commentsCollection }));
+  return useSteadyRows(data ?? emptyComments);
+}
+const emptyComments: Comment[] = [];
+
 /** One project's secondary tag assignments, for its board's cards. */
 export function useProjectTaskTags(projectId: string) {
   const { data } = useLiveQuery(
@@ -977,6 +1249,186 @@ export function useTaskTags(taskId: string) {
     [taskId],
   );
   return { taskTags: data ?? emptyTaskTags, isLoading };
+}
+
+const emptyReactions: CommentReaction[] = [];
+
+/** The reactions on one task's comments, for its comment cards. */
+export function useTaskCommentReactions(taskId: string) {
+  const { data = emptyReactions } = useLiveQuery(
+    (q) =>
+      q
+        .from({ reaction: commentReactionsCollection })
+        .where(({ reaction }) => eq(reaction.taskId, taskId)),
+    [taskId],
+  );
+  return useSteadyRows(data);
+}
+
+const emptyTaskComments: Comment[] = [];
+
+/** One task's comments, for the links in them. */
+export function useTaskComments(taskId: string) {
+  const { data = emptyTaskComments, isLoading } = useLiveQuery(
+    (q) =>
+      q.from({ comment: commentsCollection }).where(({ comment }) => eq(comment.taskId, taskId)),
+    [taskId],
+  );
+  return { comments: useSteadyRows(data, taskId), isLoading };
+}
+
+const emptyLinkPreviews: LinkPreview[] = [];
+
+/** One workspace's link previews, by normalized URL. */
+export function useLinkPreviews(workspaceId: string) {
+  const { data = emptyLinkPreviews } = useLiveQuery(
+    (q) =>
+      q
+        .from({ preview: linkPreviewsCollection })
+        .where(({ preview }) => eq(preview.workspaceId, workspaceId)),
+    [workspaceId],
+  );
+  const rows = useSteadyRows(data, workspaceId);
+  return useMemo(() => new Map(rows.map((row) => [row.url, row])), [rows]);
+}
+
+const emptyReminders: Reminder[] = [];
+const noReminders: ReadonlyMap<string, Reminder> = new Map();
+
+/** Publish a hydrated local snapshot, including changes to effective trash or notification titles. */
+export function watchReminderAlarms(listener: (alarms: ReminderAlarm[]) => void) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let recheck: ReturnType<typeof setTimeout> | undefined;
+  let steady: Steady<ReminderAlarm> = { rows: [], emptySince: null };
+  const changed = () => {
+    if (trackLocalRows && !startupPhases.isReady(['reminders', 'tasks', 'projects'])) return;
+    if (timer !== undefined) return;
+    timer = setTimeout(() => {
+      timer = undefined;
+      const alarms = [...remindersCollection.values()].flatMap((reminder) => {
+        const task = tasksCollection.get(reminder.taskId);
+        if (!task || task.deletedAt || projectsCollection.get(task.projectId)?.deletedAt !== null)
+          return [];
+        if (task.parentId && tasksCollection.get(task.parentId)?.deletedAt !== null) return [];
+        // A spent reminder can still be snoozed from its outstanding notification.
+        return reminderAlarm(reminder, task.title, true) ?? [];
+      });
+      // A reconnect that fetches a shape again empties it a moment before its rows return.
+      // Android would drop every timer in between, so keep the last alarms as the board does.
+      steady = steadyRows(steady, alarms, performance.now());
+      clearTimeout(recheck);
+      if (steady.emptySince === null) listener(alarms);
+      else recheck = setTimeout(changed, RESET_HOLD_MS - (performance.now() - steady.emptySince));
+    }, 250);
+  };
+  const stopReady = startupPhases.subscribe(changed);
+  const subscriptions = [remindersCollection, tasksCollection, projectsCollection].map(
+    (collection) => collection.subscribeChanges(changed),
+  );
+  changed();
+  return () => {
+    clearTimeout(timer);
+    clearTimeout(recheck);
+    stopReady();
+    for (const subscription of subscriptions) subscription.unsubscribe();
+  };
+}
+
+/**
+ * The user's reminders by task, for board cards. Most tasks have none, and the collection
+ * arrives after the board has drawn: while it holds none, every card keeps the same value, so
+ * its arrival redraws no card, least of all one in motion.
+ */
+export function useReminders(): ReadonlyMap<string, Reminder> {
+  const { data = emptyReminders } = useLiveQuery((q) => q.from({ reminder: remindersCollection }));
+  const rows = useSteadyRows(data);
+  return useMemo(
+    () => (rows.length === 0 ? noReminders : new Map(rows.map((row) => [row.taskId, row]))),
+    [rows],
+  );
+}
+
+const emptyCommentReads: CommentRead[] = [];
+const noCommentReads: ReadonlyMap<string, number> = new Map();
+
+/**
+ * How far the signed-in user has read each task's comments on any device (THR-240), as epoch
+ * milliseconds by task. Empty from a server without them, and steady as `useReminders` is.
+ */
+export function useCommentReads(): ReadonlyMap<string, number> {
+  const { data = emptyCommentReads } = useLiveQuery((q) =>
+    q.from({ read: commentReadsCollection }),
+  );
+  const rows = useSteadyRows(data);
+  return useMemo(
+    () =>
+      rows.length === 0
+        ? noCommentReads
+        : new Map(rows.map((row) => [row.taskId, Date.parse(row.readAt)])),
+    [rows],
+  );
+}
+
+const emptyNotifications: TaskNotification[] = [];
+
+/**
+ * The signed-in user's activity notifications (ADR 0023), one per task, read or not. Empty from
+ * a server without them, and steady through a shape's reload as `useReminders` is.
+ */
+export function useNotifications(): readonly TaskNotification[] {
+  const { data = emptyNotifications } = useLiveQuery((q) =>
+    q.from({ notification: notificationsCollection }),
+  );
+  return useSteadyRows(data);
+}
+
+/** One task's notification for the signed-in user, if it has one. */
+export function useTaskNotification(taskId: string): TaskNotification | undefined {
+  const { data } = useLiveQuery(
+    (q) =>
+      q
+        .from({ notification: notificationsCollection })
+        .where(({ notification }) => eq(notification.taskId, taskId)),
+    [taskId],
+  );
+  return data?.[0];
+}
+
+/** One task's reminder for the signed-in user, if they set one. */
+export function useTaskReminder(taskId: string): Reminder | undefined {
+  const { data } = useLiveQuery(
+    (q) =>
+      q
+        .from({ reminder: remindersCollection })
+        .where(({ reminder }) => eq(reminder.taskId, taskId)),
+    [taskId],
+  );
+  return data?.[0];
+}
+
+/**
+ * Calls `found` with a task once this device has it, which a task just tapped in a reminder
+ * may not yet, or gives up after `timeoutMs`.
+ */
+export function whenTaskSynced(taskId: string, found: (task: Task) => void, timeoutMs: number) {
+  const task = tasksCollection.get(taskId);
+  if (task) {
+    found(task);
+    return;
+  }
+  let done = false;
+  const finish = () => {
+    done = true;
+    clearTimeout(timer);
+    subscription.unsubscribe();
+  };
+  const subscription = tasksCollection.subscribeChanges(() => {
+    const arrived = tasksCollection.get(taskId);
+    if (done || !arrived) return;
+    finish();
+    found(arrived);
+  });
+  const timer = setTimeout(finish, timeoutMs);
 }
 
 const emptyRelations: TaskRelation[] = [];

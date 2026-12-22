@@ -30,6 +30,20 @@ let lastRestore: BackupOverview['lastRestore'] = null;
 export const isRestoring = () => running?.kind === 'restore';
 export const isBusy = () => running !== null;
 
+// A restore replaces the whole database, including the recipients of a pending push.
+const liveOperations = new Set<Promise<unknown>>();
+
+export async function withLiveDatabase<T>(action: () => Promise<T>) {
+  if (isRestoring()) return;
+  const operation = action();
+  liveOperations.add(operation);
+  try {
+    return await operation;
+  } finally {
+    liveOperations.delete(operation);
+  }
+}
+
 export const BUSY = 'A backup or restore is already running.';
 
 function begin(kind: 'backup' | 'restore') {
@@ -73,6 +87,7 @@ export async function runBackup(
 export async function runRestore(name: string, session: AuthSession['session'] | null) {
   begin('restore');
   try {
+    await Promise.allSettled(liveOperations);
     const outcome = await restoreBackup(backupConfig, backupPath(backupConfig.backupsDir, name));
     if (session) await keepSession(session);
     lastRestore = {

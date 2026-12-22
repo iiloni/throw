@@ -1,4 +1,4 @@
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, shapeRows, signUp, switcherItem, waitForShapeRow } from './helpers';
 
 async function openMenu(page: Page, isMobile: boolean) {
@@ -158,6 +158,8 @@ test('switch projects and workspaces; restore the last project on reload and fir
   page,
   isMobile,
 }) => {
+  // Four full loads of the app as well as the switches; a phone takes most of a minute alone.
+  test.setTimeout(120_000);
   const { headers } = await signUp(page);
   await addProject(page, 'Kitchen', isMobile);
   const kitchenUrl = page.url();
@@ -196,16 +198,22 @@ test('switch projects and workspaces; restore the last project on reload and fir
       ),
     )
     .toEqual([new URL(launchUrl).pathname.split('/')[2]]);
+  // Each `goto` loads the whole app again, which then redirects to the remembered project.
   await page.goto('/');
-  await expect(page).toHaveURL(launchUrl);
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Launch');
+  await expect(page).toHaveURL(launchUrl, { timeout: APP_LOAD_TIMEOUT });
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Launch', {
+    timeout: APP_LOAD_TIMEOUT,
+  });
+  // Right after a full load, the other workspace's board can still be loading its data.
   await selectWorkspace(page, 'Personal', isMobile);
-  await expect(page).toHaveURL(gardenUrl);
+  await expect(page).toHaveURL(gardenUrl, { timeout: APP_LOAD_TIMEOUT });
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Garden');
   await page.goto('/');
-  await expect(page).toHaveURL(gardenUrl);
+  await expect(page).toHaveURL(gardenUrl, { timeout: APP_LOAD_TIMEOUT });
   // Let the redirected board finish its lazy imports before loading another document.
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Garden');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Garden', {
+    timeout: APP_LOAD_TIMEOUT,
+  });
   // A new device has no preference: it opens the first project by position. The storage is
   // cleared from a static file on the same origin, so no running app can write it back.
   await page.goto('/icon.svg');
@@ -214,7 +222,7 @@ test('switch projects and workspaces; restore the last project on reload and fir
       if (key.startsWith('throw-navigation-')) localStorage.removeItem(key);
   });
   await page.goto('/');
-  await expect(page).toHaveURL(kitchenUrl);
+  await expect(page).toHaveURL(kitchenUrl, { timeout: APP_LOAD_TIMEOUT });
   const rows = await shapeRows(page.request, 'projects', headers);
   expect(rows.find((row) => row.name === 'Kitchen')?.position).toBeTruthy();
 });
@@ -255,15 +263,16 @@ test('cross-project board and settings are reachable from the shell', async ({
     await openMenu(page, true);
     await (await switcherItem(page, 'All projects')).click();
   } else await page.getByRole('link', { name: 'All projects', exact: true }).click();
-  await expect(page.getByRole('region', { name: 'Active', exact: true })).toBeVisible({
+  // Both projects keep the default statuses, so All projects lays them out as one project board.
+  await expect(page.getByRole('region', { name: 'In progress', exact: true })).toBeVisible({
     timeout: APP_LOAD_TIMEOUT,
   });
   await expect(page).toHaveURL(/\/w\/[^/]+\/board(?:\?view=board)?$/);
   if (isMobile) {
-    await page.getByRole('button', { name: 'Search all projects' }).click();
+    await page.getByRole('button', { name: 'Search', exact: true }).click();
     await expect(page.getByRole('dialog', { name: 'Search', exact: true })).toBeVisible();
     await expect(page).toHaveURL(/\/board(?:\?view=board)?$/);
-    await page.getByRole('button', { name: 'Close search' }).click();
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
   }
   if (isMobile) {
     await openMenu(page, true);

@@ -7,8 +7,10 @@ import {
   positionBetween,
   STARTER_STATUSES,
 } from '@throw/shared';
+import { and, eq, inArray } from 'drizzle-orm';
 import type { Transaction } from '../db/client';
-import type { McpActor } from '../lib/mcpTokens';
+import { agents, workspaces } from '../db/schema';
+import { type McpActor, namedAgent, type TokenAgent } from '../lib/mcpCredential';
 import {
   createProject,
   findProject,
@@ -24,6 +26,8 @@ import {
 } from '../lib/structureOrder';
 import { lockTagTree, projectTags } from '../lib/tagTree';
 import { createTag, findTag, setTagPositions, updateTag } from '../lib/tagWrites';
+import { memberWorkspaces } from '../lib/workspaces';
+import { notFoundMessage, reaches } from './grant';
 import { ToolError } from './read';
 import { structureOperation } from './structureOperations';
 import { writeId } from './writeId';
@@ -61,11 +65,93 @@ function outcome<T>(operationId: string, current: T, conflicts: string[] = []) {
   };
 }
 
+async function editInstructions(
+  tx: Transaction,
+  actor: McpActor,
+  { operationId, before, after }: McpInput<'update_workspace_instructions'>,
+  agentId: string | null,
+) {
+  const memberships = memberWorkspaces(tx, actor.userId, actor.workspaceId);
+  const table = agentId === null ? workspaces : agents;
+  const target =
+    agentId === null
+      ? inArray(workspaces.id, memberships)
+      : and(
+          eq(agents.id, agentId),
+          eq(agents.userId, actor.userId),
+          inArray(agents.workspaceId, memberships),
+        );
+  const [current] = await tx
+    .select({ id: table.id, name: table.name, instructions: table.instructions })
+    .from(table)
+    .where(target)
+    .for('no key update');
+  const missing = agentId === null ? 'Workspace not found.' : 'Agent not found.';
+  if (!current) throw new ToolError(missing);
+  if (current.instructions !== before) return outcome(operationId, current, ['instructions']);
+  if (before !== after) {
+    const [updated] = await tx
+      .update(table)
+      .set({ instructions: after })
+      .where(target)
+      .returning({ id: table.id });
+    if (!updated) throw new ToolError(missing);
+  }
+  return outcome(operationId, { ...current, instructions: after });
+}
+
+export function updateWorkspaceInstructionsTool(
+  actor: McpActor,
+  input: McpInput<'update_workspace_instructions'>,
+) {
+  return structureOperation(
+    actor,
+    'update_workspace_instructions',
+    input,
+    mcpTools.update_workspace_instructions.output,
+    (tx) => editInstructions(tx, actor, input, null),
+  );
+}
+
+export function updateAgentInstructionsTool(
+  actor: McpActor,
+  input: McpInput<'update_agent_instructions'>,
+  roster?: readonly TokenAgent[],
+) {
+  let targetId = actor.viaAgentId;
+  if (input.agent !== undefined) {
+    if (roster) {
+      const target = namedAgent(roster, input.agent);
+      if ('refusal' in target) throw new ToolError(target.refusal);
+      targetId = target.id;
+      if (targetId !== actor.viaAgentId && actor.projectIds !== null)
+        throw new ToolError('Editing another agent’s role instructions needs every project.');
+    } else {
+      const wanted = input.agent.toLowerCase();
+      if (wanted !== actor.viaAgentId && wanted !== actor.agentName.toLowerCase())
+        throw new ToolError('A pinned token can edit only its own agent’s role instructions.');
+    }
+  }
+  // Bind even an implicit or renamed target to its id before looking up a saved result.
+  const request = { ...input, targetId, actorId: actor.viaAgentId };
+  return structureOperation(
+    actor,
+    'update_agent_instructions',
+    request,
+    mcpTools.update_agent_instructions.output,
+    (tx) => editInstructions(tx, actor, input, targetId),
+  );
+}
+
 async function projectView(tx: Transaction, actor: McpActor, id: string) {
   const project = await findProject(tx, actor, id);
-  if (!project || project.deletedAt) throw new ToolError('Project not found.');
+  if (!project || project.deletedAt || !reaches(actor, project.id))
+    throw new ToolError(notFoundMessage(actor, 'Project'));
   return { ...project, trashed: false };
 }
+
+const CUSTOM_ICON_REFUSED =
+  'A custom: icon names an image uploaded in Throw’s project settings. Use a bundled icon name or null.';
 
 export function createProjectTool(actor: McpActor, input: McpInput<'create_project'>) {
   const { operationId, name, key, color, icon } = input;
@@ -90,6 +176,7 @@ export function createProjectTool(actor: McpActor, input: McpInput<'create_proje
         color:
           color ?? COLORS.find((color) => !used.has(color)) ?? COLORS[rows.length % COLORS.length]!,
         icon: icon ?? null,
+        instructions: input.instructions ?? null,
         position,
         statuses: STARTER_STATUSES.map((status) => ({
           ...status,
@@ -101,6 +188,7 @@ export function createProjectTool(actor: McpActor, input: McpInput<'create_proje
       if (result === 'no-workspace') throw new ToolError('Workspace not found.');
       if (result === 'taken' || result === null)
         throw new ToolError('Project ID is already in use.');
+      if (result === 'invalid-icon') throw new ToolError(CUSTOM_ICON_REFUSED);
       return outcome(operationId, await projectView(tx, actor, id));
     },
   );
@@ -108,6 +196,8 @@ export function createProjectTool(actor: McpActor, input: McpInput<'create_proje
 
 export function updateProjectTool(actor: McpActor, input: McpInput<'update_project'>) {
   const { operationId, projectId, changes } = input;
+  // Check reach before a replay can return the project's saved instructions.
+  if (!reaches(actor, projectId)) throw new ToolError(notFoundMessage(actor, 'Project'));
   return structureOperation(
     actor,
     'update_project',
@@ -119,6 +209,7 @@ export function updateProjectTool(actor: McpActor, input: McpInput<'update_proje
       if (conflicts.length) return outcome(operationId, current, conflicts);
       const result = await updateProject(tx, actor, projectId, patch);
       if (result === 'key-taken') throw new ToolError('Another project has this key.');
+      if (result === 'invalid-icon') throw new ToolError(CUSTOM_ICON_REFUSED);
       return outcome(operationId, await projectView(tx, actor, projectId));
     },
   );
@@ -148,13 +239,16 @@ export function moveProjectTool(actor: McpActor, input: McpInput<'move_project'>
 }
 
 async function activeProject(tx: Transaction, actor: McpActor, id: string) {
+  // An agent's projects are checked before the lock, so one it cannot reach is never locked.
+  if (!reaches(actor, id)) throw new ToolError(notFoundMessage(actor, 'Project'));
   const project = await lockBoardProject(tx, actor, id);
-  if (!project || project.deletedAt) throw new ToolError('Project not found.');
+  if (!project || project.deletedAt) throw new ToolError(notFoundMessage(actor, 'Project'));
 }
 
 async function lockedStatus(tx: Transaction, actor: McpActor, id: string) {
   const found = await findStatus(tx, actor, id);
-  if (!found) throw new ToolError('Status not found.');
+  if (!found || !reaches(actor, found.projectId))
+    throw new ToolError(notFoundMessage(actor, 'Status'));
   await activeProject(tx, actor, found.projectId);
   return statusView(tx, actor, id);
 }
@@ -251,7 +345,7 @@ export function moveStatusTool(actor: McpActor, input: McpInput<'move_status'>) 
 
 async function tagView(tx: Transaction, actor: McpActor, id: string) {
   const tag = await findTag(tx, actor, id);
-  if (!tag) throw new ToolError('Tag not found.');
+  if (!tag || !reaches(actor, tag.projectId)) throw new ToolError(notFoundMessage(actor, 'Tag'));
   return tag;
 }
 

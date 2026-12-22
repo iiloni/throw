@@ -4,8 +4,10 @@ import { normalizeSearch, type PreparedQuery, prepareQuery, rankMatch } from '@/
 import {
   type BoardData,
   type BoardRelations,
+  cardIdOf,
   compareTasks,
   identifier,
+  isCard,
   type Project,
   projectOf,
   type Tag,
@@ -57,8 +59,11 @@ export type BoardFilter = {
   releaseIds: string[];
   /** Merged work no shipped release holds yet, as MCP's `unreleased` reads it. */
   unreleased: boolean;
-  /** The workspace board's project scope. */
-  projectId: string | null;
+  /**
+   * The workspace board's project scope: any of these projects, or every one when empty. Kept
+   * on the device per workspace, unlike the rest (spec, "The cross-project board").
+   */
+  projectIds: string[];
 };
 
 export const EMPTY_FILTER: BoardFilter = {
@@ -71,7 +76,7 @@ export const EMPTY_FILTER: BoardFilter = {
   relations: [],
   releaseIds: [],
   unreleased: false,
-  projectId: null,
+  projectIds: [],
 };
 
 /** Anything beyond the query: what the filter button marks and the chips list. */
@@ -84,7 +89,7 @@ export function chosenFilters(filter: BoardFilter) {
     filter.relations.length +
     filter.releaseIds.length +
     Number(filter.unreleased) +
-    Number(filter.projectId !== null)
+    filter.projectIds.length
   );
 }
 
@@ -209,7 +214,8 @@ export function matchesFilter(
   query: PreparedQuery | null = prepareQuery(filter.query),
   links: BoardLinks = {},
 ) {
-  if (filter.projectId !== null && task.projectId !== filter.projectId) return false;
+  if (filter.projectIds.length > 0 && !filter.projectIds.includes(task.projectId ?? ''))
+    return false;
   if (!matchesSize(task, filter)) return false;
   if (!matchesRelations(task, filter, links.relations)) return false;
   if (!matchesReleases(task, filter, links.releases)) return false;
@@ -222,7 +228,7 @@ const matched = new WeakMap<BoardData, Matching>();
 
 /**
  * The tasks a filtered board shows: those that match and, while subtasks stay with their
- * parent, a parent one of whose subtasks matches, since the card stands for them. Null when
+ * parent, a parent one of whose tucked subtasks matches, since the card stands for them. Null when
  * nothing is filtered, so the board shows everything.
  */
 export function matchingIds(
@@ -239,7 +245,7 @@ export function matchingIds(
   for (const task of data.tasks) {
     if (!matchesFilter(data.project, task, filter, query, data)) continue;
     ids.add(task.id);
-    if (!subtasksAsCards && task.parentId !== null) ids.add(task.parentId);
+    ids.add(cardIdOf(data, task, subtasksAsCards));
   }
   matched.set(data, { filter, subtasksAsCards, ids });
   return ids;
@@ -314,13 +320,13 @@ export function facetCounts(
   const unreleased = new Set<string>();
   const anyTag = { ...filter, tagIds: [], untagged: false };
   const anySize = { ...filter, sizes: [], unsized: false };
-  const anyProject = { ...filter, projectId: null };
+  const anyProject = { ...filter, projectIds: [] };
   const anyRelation = { ...filter, relations: [] };
   const anyRelease = { ...filter, releaseIds: [], unreleased: false };
   const linked = data.relations;
   const shipped = data.releases;
   const cards = new Set(
-    data.tasks.filter((task) => subtasksAsCards || task.parentId === null).map((task) => task.id),
+    data.tasks.filter((task) => isCard(data, task, subtasksAsCards)).map((task) => task.id),
   );
   const add = <K>(counts: Map<K, Set<string>>, key: K, card: string) => {
     let set = counts.get(key);
@@ -331,7 +337,7 @@ export function facetCounts(
     set.add(card);
   };
   for (const task of data.tasks) {
-    const card = subtasksAsCards || task.parentId === null ? task.id : task.parentId;
+    const card = cardIdOf(data, task, subtasksAsCards);
     if (!cards.has(card)) continue;
     if (matchesFilter(data.project, task, anyTag, query, data)) {
       const assigned = cardTags(data.project, task);

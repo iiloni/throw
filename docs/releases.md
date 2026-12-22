@@ -97,10 +97,17 @@ the corresponding stable tag at that commit, and dispatches Release. Both share 
 `throw-tag-release` queue; neither overwrites a tag.
 
 `release.yml` accepts a pushed `v*` tag or dispatch on an existing release tag. It rejects
-branch refs before checkout, validates version/signing inputs, and waits for successful
-**check, android build, e2e (desktop), e2e (android)** jobs for that exact commit. It requests
-manual CI on the tag if no full pass exists, with a 30-minute wait. Failed CI requires an
-explicit rerun. PR merge-commit CI is not substituted for tagged-commit CI.
+branch refs before checkout and validates version and signing inputs. Stable and preview
+use the same CI gate. A full pass on the exact tagged commit qualifies immediately.
+Otherwise Release waits for active CI and checks the [approved PR](ci.md#what-gets-merged)
+that introduced the commit on `main`. It compares the tagged tree and parent, computes the
+required scope from their diff and verifies every job for that scope or a full suite.
+For example, a spec-only squash can ship after `check` and `changed E2E specs` pass on
+the approved PR. A green push with skipped jobs alone proves nothing.
+
+If Release cannot verify either pass, it requests full CI on the tag once. The gate waits
+up to 30 minutes. Without a full pass on the commit, failed or cancelled CI on that commit
+blocks release until explicitly rerun. Rerun the failed CI before retrying Release.
 
 The signed APK and multi-platform image build in parallel. Only after both succeed does
 publication upload APK/checksum to a draft, advance eligible channel aliases, then publish

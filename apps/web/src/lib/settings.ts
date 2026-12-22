@@ -2,10 +2,13 @@ import { linkOptions } from '@tanstack/react-router';
 import type { Project, Workspace } from '@throw/shared';
 import {
   ArrowUpDown,
+  Bell,
+  Bot,
   CircleUser,
   Columns3,
   DatabaseBackup,
   Download,
+  FolderGit2,
   GitPullRequest,
   Keyboard,
   KeyRound,
@@ -28,6 +31,7 @@ import { type SettingsSection as ProjectSection, settingsSectionSchema } from '.
 export const SETTINGS_TABS = [
   { path: '/settings/general', label: 'General', icon: SlidersHorizontal, section: 'User' },
   { path: '/settings/account', label: 'Account', icon: CircleUser, section: 'User' },
+  { path: '/settings/notifications', label: 'Notifications', icon: Bell, section: 'User' },
   { path: '/settings/shortcuts', label: 'Keyboard shortcuts', icon: Keyboard, section: 'User' },
   { path: '/settings/mcp', label: 'MCP access', icon: KeyRound, section: 'User' },
   { path: '/settings/webhooks', label: 'Webhooks', icon: Webhook, section: 'User' },
@@ -98,10 +102,39 @@ export function workspaceSettingsPage(workspace: Workspace) {
   };
 }
 
+/** A workspace's agents (THR-201), listed once the server answers that it has them. */
+export function workspaceAgentsPage(workspace: Workspace) {
+  return {
+    key: `workspace:${workspace.id}:agents`,
+    label: 'Agents',
+    icon: Bot,
+    link: linkOptions({
+      to: '/w/$workspaceId/agents',
+      params: { workspaceId: workspace.id },
+    }),
+  };
+}
+
+/** A workspace's GitHub repositories (ADR 0017), listed once the server answers that it has them. */
+export function workspaceGithubPage(workspace: Workspace) {
+  return {
+    key: `workspace:${workspace.id}:github`,
+    label: 'GitHub',
+    icon: FolderGit2,
+    link: linkOptions({
+      to: '/w/$workspaceId/github',
+      params: { workspaceId: workspace.id },
+    }),
+  };
+}
+
 const pageOf = (tab: SettingsTab) => ({ ...tab, key: tab.path, link: { to: tab.path } });
 
 /** Pages listed only once the server answers that it has their API. */
-export type OptionalSettingsPath = '/settings/mcp' | '/settings/webhooks';
+export type OptionalSettingsPath =
+  | '/settings/mcp'
+  | '/settings/webhooks'
+  | '/settings/notifications';
 
 /** The pages this account can open, grouped as the settings list shows them. */
 export function settingsGroupsFor(
@@ -109,7 +142,7 @@ export function settingsGroupsFor(
   available: Partial<Record<OptionalSettingsPath, boolean>> = {},
 ) {
   const optional = (path: string): path is OptionalSettingsPath =>
-    path === '/settings/mcp' || path === '/settings/webhooks';
+    path === '/settings/mcp' || path === '/settings/webhooks' || path === '/settings/notifications';
   return (['User', 'Admin'] as const)
     .filter((section) => section === 'User' || isAdmin)
     .map((label) => ({

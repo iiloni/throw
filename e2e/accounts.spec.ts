@@ -1,5 +1,5 @@
-import { expect, type Page, test } from '@playwright/test';
 import { finger, settled } from './board-helpers';
+import { expect, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, createAccount, shapeRows, signUp } from './helpers';
 
 type Account = Awaited<ReturnType<typeof createAccount>>;

@@ -1,5 +1,5 @@
-import { expect, type Page, test } from '@playwright/test';
 import { card, fixture } from './board-helpers';
+import { expect, type Page, test } from './fixtures';
 
 const sheet = (page: Page) => page.getByRole('dialog', { name: 'Keyboard shortcuts' });
 

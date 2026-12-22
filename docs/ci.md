@@ -1,29 +1,35 @@
 # Pull requests and CI
 
-Throw's [CI workflow](../.github/workflows/ci.yml) separates PR iteration from full
-validation. Every PR update targeting `main` runs lint, type checks, unit tests and builds.
-The `run e2e` label requests the full suite on a draft without merge approval. The
-`merge on pass` label means functionality and design are approved and the agent may
-merge once all required checks pass. Either label requests the Docker-backed test suite with
-two desktop shards, two mobile shards, the API tests and the unit tests run beside a real
-Postgres. Each shard gets its own stack and one Playwright worker. The API and container unit
-tests run once on the first mobile shard. Playwright logs each test's result and duration.
+Throw's [CI workflow](../.github/workflows/ci.yml) runs brand checks, lint, type checking
+and script tests on PR updates. The [change classifier](../scripts/change-scope.ts) compares
+the entire PR merge tree with its first parent. It selects package tests, builds and the
+Docker-backed tests to run when approved. The required **`validation`** check enforces this
+plan and requires `merge on pass`. A draft without approval deliberately fails the gate even
+if all its tests pass. Adding `run e2e` forces the full plan, including native builds, without
+granting approval.
+
+| PR changes, ignoring documentation | Package tests and builds | Native Android | Docker tests on approval |
+| --- | --- | --- | --- |
+| Documentation alone | All | No | None |
+| Only added or modified `e2e/*.spec.ts` files | None | No | Those files in all applicable projects on one runner |
+| `apps/web/src/` | Web | Yes | Desktop and mobile, plus API if specs also changed |
+| `apps/server/src/` | Server | No | Desktop, mobile, API and Postgres |
+| `apps/web/android/app/src/` alone | None | Yes | None |
+| Everything else | All | Yes | Desktop, mobile, API and Postgres |
+
+Web or server source changes may include specs. Shared code, dependencies, migrations,
+CI tooling, E2E helpers, mixed application areas, deletions of code, ambiguous paths and
+unreadable diffs take the full plan. The spec filter accepts simple filenames only.
+The check runner runs ordinary unit tests once. The first mobile shard runs the server's
+`*.integration.test.ts` files beside Postgres and the API project when required. Each of
+the three desktop and three mobile shards gets its own stack and one Playwright worker.
 Mobile E2E emulates Android in Chromium.
 
-The required check is **`validation`**. For a code PR, it requires `merge on pass`, passing
-checks and a native Android build, and passing results for both E2E projects. On a label change,
-CI can reuse those results from a completed run on the same PR and exact merge commit.
-The gate verifies current approval when it reuses results. A PR with only `run e2e` still
-has a failing `validation` check after successful E2E, with a message that approval is
-required. A PR with neither label also has a failing `validation` check; its ordinary
-`check` job still reports whether development checks passed. Skipped E2E jobs do not satisfy
-the gate. Main pushes and manual CI requests request the full suite. Release waits for a verified full pass at its exact tagged commit
-(`scripts/wait-for-ci.ts`); see [release setup](releases.md) for signing, publication permissions
-and the opt-in `RELEASES_ENABLED` variable.
-
-A change confined to documentation is the exception: it runs `check` and skips E2E, on
-its PR and on the push to `main` that follows. See
-[Documentation-only changes](#documentation-only-changes).
+Approving a PR can reuse an earlier full suite on the same PR and exact merge commit.
+CI checks current approval for the tested head before passing the gate. Only a verified
+full suite can satisfy a full test request. See [What gets merged](#what-gets-merged)
+for post-merge reuse and
+[release setup](releases.md) for validation of tagged commits.
 
 Optional [AI code review](ai-reviews.md) is requested separately with the `ai review`
 label. It can run while a PR is a draft, is advisory, and does not authorize merging.
@@ -60,7 +66,7 @@ require pull requests with squash as the only merge method and zero approving re
 require `validation`, and block force pushes and deletions. Leave **Require branches
 to be up to date before merging** off.
 
-`validation` covers `check`, `e2e (desktop)` and `e2e (android)`. Requiring only E2E jobs
+`validation` covers `check` and every job required by the plan. Requiring only E2E jobs
 is insufficient because GitHub accepts conditionally skipped jobs as successful checks.
 See [required-check behavior](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)
 and [rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets).
@@ -108,10 +114,9 @@ matches the change:
 | `accessibility` | Accessibility improvements or fixes |
 | `maintenance` | CI, build tooling, dependencies, refactoring or test infrastructure |
 
-These labels describe scope. `run e2e` requests tests; `merge on pass` records approval
-and merge authorization and also requests tests.
-Set descriptive labels before requesting full validation, since later label edits also
-trigger CI. Ordinary PR work does not require inventing new labels or adding unrelated
+Only adding or removing `run e2e` or `merge on pass` changes the test plan.
+Other label events skip CI jobs in a separate concurrency group, leaving any active
+run and its required check alone. Ordinary PR work does not require inventing new labels or adding unrelated
 labels such as `duplicate`, `invalid` or `wontfix`.
 
 1. Work on a branch and open a draft PR targeting `main`. Push iterations while reviewing
@@ -141,10 +146,10 @@ labels such as `duplicate`, `invalid` or `wontfix`.
 
    Keep it while fixing E2E failures or iterating on sweeping changes that still warrant
    full coverage. Reapply it when another full run is justified. Wait until the run
-   finishes before removing it, since label changes cancel superseded CI runs. Removing
+   finishes before removing it, since changing a CI label cancels superseded runs. Removing
    it triggers ordinary checks and skips E2E when `merge on pass` is absent.
    Ordinary changes use targeted local tests
-   and rely on the mandatory full suite before merge; do not run full local E2E as a
+   and rely on the required tests before merge; do not run full local E2E as a
    routine finishing check. An explicit user request can also justify an early full run.
 2. Once functionality and design are approved for merging after tests pass, mark the PR
    ready and add `merge on pass` (for a documentation-only change this runs no E2E):
@@ -155,8 +160,8 @@ labels such as `duplicate`, `invalid` or `wontfix`.
    gh pr checks <number> --watch
    ```
 
-3. Keep the label while fixing test failures. Each subsequent commit reruns checks and
-   E2E. New PR events cancel older runs, including older label state. Download screenshots
+3. Keep the label while fixing test failures. Each subsequent commit reruns the
+   selected checks. Pushes and CI label edits cancel older runs. Download screenshots
    and retry traces from the failed workflow's artifacts to investigate. A flaky Playwright
    retry still fails CI, matching the local configuration.
    If fixing a failure changes approved functionality or design, disable pending auto-merge,
@@ -171,7 +176,7 @@ labels such as `duplicate`, `invalid` or `wontfix`.
    gh pr merge <number> --squash
    ```
 
-   A branch behind `main` still merges, and every update reruns the full suite, so leave
+   A branch behind `main` still merges, and every update reruns the selected tests, so leave
    the branch alone when the new commits touch neither the files nor the behavior the PR
    changes. When they do, or the branch conflicts, merge `main` into the branch, review
    how the two changes combine, fix what does not fit, run targeted checks and push, then
@@ -182,10 +187,10 @@ To return to feature iteration, disable any pending auto-merge, make the PR a dr
 remove `merge on pass`. Removing the label withdraws merge authorization and triggers a
 new run that fails the gate. E2E continues if `run e2e` remains; remove both labels to
 stop requesting the full suite.
-To rerun full E2E for the same commit, use **Re-run all jobs** on the latest CI run that
-requested E2E. A manual rerun runs fresh checks using the original event's label state.
+To repeat the same test plan, use **Re-run all jobs** on the latest CI run that
+ran the tests. A manual rerun runs fresh checks using the original event's label state.
 Applying `merge on pass` after a passing draft run can reuse those test results for the
-same merge commit. Unrelated label edits can do the same while full E2E is requested.
+same merge commit.
 If the merge commit changed or evidence is unavailable, CI runs the suite again.
 
 ## Targeted Firefox testing
@@ -251,8 +256,7 @@ For such a change:
 - The push to `main` skips E2E as well. That run is green without being a full pass.
   Manual CI requests and merge groups always run everything.
 
-The change is read from GitHub's merge commit for a PR (against its base) and from the
-pushed range for `main`, so a PR is judged on everything it changes, not its last commit.
+A batch push or missing base on `main` always takes the full plan.
 
 ## What gets merged
 
@@ -264,8 +268,26 @@ merge invalidate the passing result of every other approved PR, so several ready
 each waited for a rebase and another full suite per merge ahead of them. A PR's result
 therefore covers `main` as it stood when its run started, and two PRs that each pass can
 still break `main` together. The agent's look at what landed since (step 4 above) is
-there for the changes that overlap; the full suite on every `main` push catches the rest
-after the merge.
+there for the changes that overlap.
+
+A squash changes the commit id even when its files are identical. After approval,
+`validation` records the PR number, tested merge commit, first parent, Git tree and test
+scope. On a single squash, `main` independently determines which PR tests the diff
+requires. [The reuse helper](../scripts/pr-ci-reuse.ts) verifies the merged PR and its
+latest successful gate against that parent and tree. It checks the jobs for exactly
+that scope or a full suite, following an approval back to the draft's full test run
+when needed. For example, a spec-only pass can cover the same spec-only squash.
+A changed base, tree mismatch, failed latest run or missing evidence triggers full CI.
+An explicit rerun bypasses PR tree reuse.
+
+For both release channels, [Release](../scripts/wait-for-ci.ts) first looks for a full
+pass on the exact tagged commit. Otherwise it waits for pending CI and independently
+checks the approved PR using the same verifier. The tag must point to the squash, with
+the tested tree and single parent. Release recomputes the PR scope from that diff,
+including documentation-only changes, and checks the actual jobs. Skipped jobs on
+`main` alone never qualify. Missing or mismatched evidence triggers full CI on the tag.
+Failed CI on the commit still requires an explicit retry. Manual CI (including that
+fallback) and merge groups never use PR tree evidence.
 
 A red `main` only blocks releasing that commit. Agents finish with their own PR merged
 and do not watch `main` afterwards; when `main` needs to be green again, the maintainer
@@ -279,12 +301,11 @@ GitHub plan. The queue tests the proposed combination with current `main` and pr
 queued PRs. See [merge queues](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue).
 
 Local work still must pass `./scripts/dev.sh check` before finishing. Local E2E should be
-targeted; full E2E runs on GitHub through `run e2e` when early coverage is justified,
-or through `merge on pass` before merging.
+targeted. Use `run e2e` on GitHub when early full coverage is justified.
 
 ## Native Android build
 
-For code changes, `android build` syncs and compiles dev, stable and preview debug APKs
+For native, web and full plans, `android build` syncs and compiles dev, stable and preview debug APKs
 on one runner with JDK 21 and SDK 36, and runs each flavor's Robolectric unit tests
 (`test<Flavor>DebugUnitTest`, such as `AppIconsTest` for the launcher aliases). It uses Gradle caching, no emulator or signing secrets.
 `validation` requires this job as well as `check` and the requested E2E jobs. Documentation

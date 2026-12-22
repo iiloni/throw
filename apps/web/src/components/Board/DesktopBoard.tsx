@@ -30,15 +30,18 @@ import { flushSync } from 'react-dom';
 import {
   BoardSearch,
   BoardSearchSidebar,
+  dockedFrameWidth,
   SEARCH_SIDEBAR_MIN,
   SEARCH_SPACE,
   SIDEBAR_WIDTH,
+  searchDocks,
 } from '@/components/BoardSearch/BoardSearch';
 import { IconButton } from '@/components/IconButton/IconButton';
 import { ProjectIcon } from '@/components/ProjectIcon/ProjectIcon';
 import { ScrollArea, ScrollAreaViewport, ScrollBar } from '@/components/ui/scroll-area';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { afterPaint, animateSteadySpring, springs, stopSteady } from '@/lib/motion';
+import { pageSlide, subscribePageSlide } from '@/lib/navRail';
 import { useMotionCheck } from '@/lib/useMotionCheck';
 import { cn } from '@/lib/utils';
 import { BoardColumn, ColumnHeader } from './BoardColumn';
@@ -62,7 +65,14 @@ import {
   selectionTabs,
   selectionTabTitle,
 } from './SelectionActions';
-import { type RailGeometry, railGeometry, SideZone, useRailSpring, ZONE_GAP } from './SideZone';
+import {
+  type RailGeometry,
+  railGeometry,
+  SideZone,
+  useDrawnWidth,
+  useRailSpring,
+  ZONE_GAP,
+} from './SideZone';
 import {
   type BoardState,
   board,
@@ -71,10 +81,10 @@ import {
   current,
   railResize,
   selectProject,
-  setSubtasksAsCards,
   setTaskPaneExpanded,
   setTaskPaneWidth,
   taskPaneResize,
+  toggleSubtasksAsCards,
   update,
   useBoardSettings,
   useCollapsedColumns,
@@ -97,6 +107,10 @@ const PANE_MARGIN = 24;
 /**
  * An element's width, followed as it changes. `hold` stops following it while nothing drawn
  * reads it, and takes it up again where it has got to: each change renders the board.
+ *
+ * While the navigation rail or the docked Activity sidebar springs open or shut (`pageSlide`),
+ * it is the width the element will rest at, taken once: the board is laid out for it at once,
+ * clipped or uncovered as the rail moves, rather than rendered on every frame of the spring.
  */
 export function useWidth() {
   const ref = useRef<HTMLDivElement>(null);
@@ -108,18 +122,29 @@ export function useWidth() {
     // Rendered before the frame is painted, so what is laid out from the width (a gallery
     // beside the task pane sliding open) keeps up with it instead of trailing a frame behind.
     const observer = new ResizeObserver(([entry]) => {
-      if (!held.current) flushSync(() => setWidth(entry!.contentRect.width));
+      if (!held.current && pageSlide() === null)
+        flushSync(() => setWidth(entry!.contentRect.width));
     });
     observer.observe(element);
-    return () => observer.disconnect();
+    const unsubscribe = subscribePageSlide(() => {
+      if (!held.current) setWidth(restingWidth(element));
+    });
+    return () => {
+      observer.disconnect();
+      unsubscribe();
+    };
   }, []);
   const hold = useCallback((holding: boolean) => {
     if (held.current === holding) return;
     held.current = holding;
-    if (!holding && ref.current) setWidth(ref.current.getBoundingClientRect().width);
+    if (!holding && ref.current) setWidth(restingWidth(ref.current));
   }, []);
   return [ref, width, hold] as const;
 }
+
+/** An element beside the navigation rail as wide as it will be once the rail rests. */
+const restingWidth = (element: Element) =>
+  element.getBoundingClientRect().width + (pageSlide() ?? 0);
 
 /** The columns' own gap, which follows each of the scroller's end spacers. */
 const COLUMN_GAP = 12;
@@ -146,15 +171,11 @@ function ColumnsEdge({
 
 const EDGE = ZONE_GAP - COLUMN_GAP;
 
-function EdgeSpacer({
-  rail,
-  trailing,
-}: {
-  rail: ReturnType<typeof useRailSpring>;
-  trailing: boolean;
-}) {
-  const spring = useTransform(() => rail.value.get() + EDGE);
+function EdgeSpacer({ rail, trailing }: { rail: MotionValue<number>; trailing: boolean }) {
+  const spring = useTransform(() => rail.get() + EDGE);
   const element = useRef<HTMLSpanElement>(null);
+  // Before `follow`, which measures what it draws.
+  useDrawnWidth(element, spring);
   const drawn = useRef<number | null>(null);
   // Measured once the new width is drawn: a scroller cannot scroll past what is laid out yet.
   const follow = useCallback(() => {
@@ -167,22 +188,20 @@ function EdgeSpacer({
   }, [trailing]);
   useLayoutEffect(follow);
   useMotionValueEvent(spring, 'change', () => motionFrame.postRender(follow));
-  // A sticky rail lies over its end of the scroller, so the columns are cut at its edge rather
-  // than at the scroller's: the board's side fade (styles.css) stands there, moving with it.
-  useLayoutEffect(() => {
-    const viewport = element.current?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
-    if (!viewport) return;
-    const property = trailing ? '--inset-right' : '--inset-left';
-    const inset = (width: number) => viewport.style.setProperty(property, `${width}px`);
-    inset(rail.value.get());
-    const stop = rail.value.on('change', inset);
-    return () => {
-      stop();
-      viewport.style.removeProperty(property);
-    };
-  }, [trailing, rail.value]);
-  const width = typeof rail.width === 'number' ? rail.width + EDGE : spring;
-  return <motion.span ref={element} aria-hidden className="shrink-0" style={{ width }} />;
+  return <motion.span ref={element} aria-hidden className="shrink-0" style={{ width: spring }} />;
+}
+
+/**
+ * The fades at the ends of a board's scroller (styles.css, `[data-side-fade]`), shown while
+ * columns run on past that end. A sticky rail lies over its end and carries its own.
+ */
+export function SeamFades() {
+  return (
+    <>
+      <span aria-hidden data-side-fade="left" />
+      <span aria-hidden data-side-fade="right" />
+    </>
+  );
 }
 
 /** With the columns' own gap, the space between a bound rail and the column beside it. */
@@ -199,13 +218,14 @@ export function DesktopBoard({ onReset }: { onReset?: () => void }) {
   const state = board.use();
   const held = drag.use();
   const { project } = current(state);
-  const [settings] = useBoardSettings();
+  const settings = useBoardSettings();
   // Bound rails sit at the two ends of the columns' scroller and scroll away with them.
   const backlogBound = settings.backlogRail === 'bound';
   const closedBound = settings.closedRail === 'bound';
   const [frame, frameWidth] = useWidth();
   const [row, rowWidth, holdRow] = useWidth();
-  const docked = frameWidth >= SEARCH_SIDEBAR_MIN;
+  const searchFrame = dockedFrameWidth(frameWidth, state.searching);
+  const docked = searchDocks(frameWidth);
   const paneSpace = usePaneSpace(state, frameWidth);
   const [railWidths] = useRailWidths();
   const resizing = railResize.use();
@@ -214,7 +234,12 @@ export function DesktopBoard({ onReset }: { onReset?: () => void }) {
   // A gallery covers the columns. A held card still needs somewhere to go, so their statuses
   // join the dropzones of the rail beside it (`SideZone`), which leaves the gallery its width.
   const covered = state.backlog === 'full' || state.closed === 'full';
-  const restWidth = boardRestWidth({ frameWidth, rowWidth, searching: state.searching, paneSpace });
+  const restWidth = boardRestWidth({
+    frameWidth: searchFrame,
+    rowWidth,
+    searching: state.searching,
+    paneSpace,
+  });
   // Beside a task on a narrow window or an unfolded foldable, the board takes a phone's layout.
   const compact = useCompactBoard(restWidth, state.openTaskId !== null && paneSpace === 0);
   const handoff = useBoardHandoff(row, compact, project.id);
@@ -325,7 +350,7 @@ export function DesktopBoard({ onReset }: { onReset?: () => void }) {
               state.subtasksAsCards ? 'Keep subtasks with their parent' : 'Show subtasks as cards'
             }
             aria-pressed={state.subtasksAsCards}
-            onClick={() => setSubtasksAsCards(!state.subtasksAsCards)}
+            onClick={() => toggleSubtasksAsCards(!state.subtasksAsCards)}
             className={cn('size-10', state.subtasksAsCards && 'bg-accent')}
           >
             <ListTree />
@@ -341,6 +366,7 @@ export function DesktopBoard({ onReset }: { onReset?: () => void }) {
             {docked && <BoardSearchSidebar />}
             <div
               ref={row}
+              data-board-row=""
               className={cn(
                 'relative flex min-w-0 flex-1',
                 (compact || widening !== null) && 'overflow-hidden',
@@ -363,6 +389,7 @@ export function DesktopBoard({ onReset }: { onReset?: () => void }) {
                         data-autoscroll-x=""
                         data-inset-start={backlogBound ? 0 : rails.backlog.drawn}
                         data-inset-end={closedBound ? 0 : rails.closed.drawn}
+                        sideways
                         className="[&>div]:!flex-row [&>div]:h-full [&>div]:gap-3"
                       >
                         {backlogBound ? (
@@ -386,6 +413,7 @@ export function DesktopBoard({ onReset }: { onReset?: () => void }) {
                           <ColumnsEdge geometry={rails.closed} trailing />
                         )}
                       </ScrollAreaViewport>
+                      <SeamFades />
                       <ScrollBar orientation="horizontal" />
                     </ScrollArea>
                   </div>
@@ -730,11 +758,11 @@ function OpenTaskPaneFrame({
       remove.current?.();
     };
     // Gone once it is shut, rather than once the spring's tail has come to rest: each step is
-    // a painted frame, and a busy page paints few.
+    // a painted frame, and a busy page paints few. Opening settles only once it has landed:
+    // an expanded pane's last hundredth is still tens of pixels, and the editors mounting
+    // there made that tail stutter (THR-284).
     const unsubscribe = open.on('change', (value) => {
-      if (!present) {
-        if (value < 0.002) leave();
-      } else if (value > 0.99) setSettled(true);
+      if (!present && value < 0.002) leave();
     });
     void animateSteadySpring(open, present ? 1 : 0, springs.pane).then(() => {
       if (present) setSettled(true);
@@ -803,9 +831,12 @@ export function SelectionBar() {
         <motion.div
           key="selection"
           className="pointer-events-none absolute inset-x-0 bottom-[calc(var(--board-search-space,0px)+max(1.25rem,calc(var(--safe-bottom)+0.75rem)))] z-30 flex justify-center px-6"
-          initial={{ y: reduced ? 0 : 24, opacity: 0 }}
-          animate={{ y: 0, opacity: 1 }}
-          exit={{ y: reduced ? 0 : 24, opacity: 0 }}
+          // Only the glass fades: a fading ancestor would leave it nothing behind to blur, so
+          // the board would read sharply through it until the fade ended.
+          variants={{ away: { y: reduced ? 0 : 24 }, shown: { y: 0 } }}
+          initial="away"
+          animate="shown"
+          exit="away"
           transition={reduced ? { duration: 0 } : springs.snappy}
         >
           <SelectionDock reduced={!!reduced} />
@@ -852,9 +883,11 @@ function SelectionDock({ reduced }: { reduced: boolean }) {
     };
   }, [tab, collapse]);
   return (
-    <div
+    <motion.div
       ref={root}
-      className="glass-thick pointer-events-auto flex w-full max-w-md flex-col overflow-hidden rounded-[var(--dock-radius)]"
+      className="glass pointer-events-auto flex w-full max-w-md flex-col overflow-hidden rounded-[var(--dock-radius)]"
+      variants={{ away: { opacity: 0 }, shown: { opacity: 1 } }}
+      transition={reduced ? { duration: 0 } : springs.snappy}
     >
       {/* After the panel in the flow, so Tab reaches the panel from the control that opened it. */}
       <div className="order-last flex h-[var(--dock-height)] items-center gap-1 pr-1.5 pl-4">
@@ -905,7 +938,7 @@ function SelectionDock({ reduced }: { reduced: boolean }) {
           </SelectionPanelFrame>
         )}
       </AnimatePresence>
-    </div>
+    </motion.div>
   );
 }
 

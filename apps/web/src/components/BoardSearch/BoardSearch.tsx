@@ -1,5 +1,5 @@
 import { Search, SlidersHorizontal, X } from 'lucide-react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion, type Variants } from 'motion/react';
 import {
   type KeyboardEvent,
   memo,
@@ -11,6 +11,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { activityColumn, activitySidebarOpen } from '@/components/Activity/sidebarState';
 import { ShellContext } from '@/components/AppShell/shell';
 import { bestMatch, chosenFilters } from '@/components/Board/filter';
 import { identifier, isClosed, statusById } from '@/components/Board/model';
@@ -28,7 +29,7 @@ import {
 import { Hint } from '@/components/Hint/Hint';
 import { ScrollArea, ScrollAreaViewport, ScrollBar } from '@/components/ui/scroll-area';
 import { haptics } from '@/lib/haptics';
-import { springs } from '@/lib/motion';
+import { curves, springs } from '@/lib/motion';
 import { createStore } from '@/lib/store';
 import { createTask } from '@/lib/tasks';
 import { cn } from '@/lib/utils';
@@ -44,6 +45,21 @@ export const SEARCH_SPACE = 'var(--board-search-space, 0.25rem)';
  * and a few columns.
  */
 export const SEARCH_SIDEBAR_MIN = 1320;
+
+/**
+ * Search and the Activity sidebar take turns in one column beside the rail (THR-280), so search
+ * docks by the board's frame with Activity's column counted in: it stays docked (and mounted,
+ * so it can fade in where Activity stood) while Activity is open, and in the renders before
+ * Activity has made way for it.
+ */
+export function searchDocks(frameWidth: number) {
+  return frameWidth + activityColumn.get() >= SEARCH_SIDEBAR_MIN;
+}
+
+/** The board's frame as it will rest once search has taken Activity's column, while searching. */
+export function dockedFrameWidth(frameWidth: number, searching: boolean) {
+  return searching ? frameWidth + activityColumn.get() : frameWidth;
+}
 export const SIDEBAR_WIDTH = 376;
 
 /** Whether the docked desktop search sidebar is open beside the navigation rail. */
@@ -69,11 +85,18 @@ function useDismiss(root: RefObject<HTMLElement | null>, searching: boolean) {
 }
 
 /**
+ * The filter card's open state. The workspace board changes layout as its projects are chosen
+ * (`alignedBoard`), which mounts the search afresh, so the card keeps it outside.
+ */
+const filterCardOpen = createStore(false);
+
+/**
  * The filter card's open state, as Catch's: it closes with the search, and when the board is
  * used, by a press anywhere outside the search.
  */
 function useFilterCard(root: RefObject<HTMLElement | null>, searching: boolean) {
-  const [open, setOpen] = useState(false);
+  const open = filterCardOpen.use();
+  const setOpen = filterCardOpen.set;
   useEffect(() => {
     if (!searching) setOpen(false);
   }, [searching]);
@@ -86,6 +109,31 @@ function useFilterCard(root: RefObject<HTMLElement | null>, searching: boolean) 
     return () => document.removeEventListener('pointerdown', away, true);
   }, [open, root]);
   return [open, setOpen] as const;
+}
+
+/** The search control focused as the search last went away under it, to focus again. */
+let keptFocus: string | null = null;
+
+/**
+ * Keeps focus on the same control when the search mounts again in place, as it does when the
+ * workspace board changes layout under a project chosen from it.
+ */
+function useKeptFocus(root: RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    const key = keptFocus;
+    keptFocus = null;
+    if (key)
+      root.current
+        ?.querySelector<HTMLElement>(`[data-keep-focus="${key}"]`)
+        ?.focus({ preventScroll: true });
+    return () => {
+      // An unmounting tree is still in the document here, with focus where it was.
+      const element = root.current;
+      const active = document.activeElement;
+      if (element && active instanceof HTMLElement && element.contains(active))
+        keptFocus = active.closest('[data-keep-focus]')?.getAttribute('data-keep-focus') ?? null;
+    };
+  }, [root]);
 }
 
 /**
@@ -103,6 +151,7 @@ export function BoardSearch() {
   const [panel, setPanel] = useFilterCard(root, searching);
   const capture = useCapture();
   const dismiss = useDismiss(root, searching);
+  useKeptFocus(root);
 
   // The columns pad their ends by the bar's height, so nothing is left beneath it for good.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the bar mounts and unmounts with `searching`
@@ -198,6 +247,7 @@ export const BoardSearchSidebar = memo(function BoardSearchSidebar() {
   const searching = state.searching;
   const capture = useCapture();
   const dismiss = useDismiss(root, searching);
+  useKeptFocus(root);
 
   useLayoutEffect(() => {
     searchSidebarOpen.set(searching);
@@ -220,55 +270,82 @@ export const BoardSearchSidebar = memo(function BoardSearchSidebar() {
     else dismiss();
   }
 
+  // Trading places with the Activity sidebar (THR-280), the column stays where it stands and
+  // only its content changes: read as search opens (Activity is still open) and as it shuts
+  // (Activity has opened), through the presence's `custom` once it has gone.
+  const swap = activitySidebarOpen.get();
   return (
-    <AnimatePresence initial={false}>
+    <AnimatePresence initial={false} custom={swap}>
       {searching && (
         <motion.div
           key="sidebar"
-          className="relative z-10 flex h-full shrink-0 flex-col overflow-hidden"
-          initial={{ width: 0, opacity: 0 }}
-          animate={{ width: SIDEBAR_WIDTH, opacity: 1 }}
-          exit={{ width: 0, opacity: 0 }}
+          className="relative z-10 flex h-full shrink-0 flex-col overflow-hidden bg-[var(--search-surface)]"
+          custom={swap}
+          variants={sidebarFrame}
+          initial={swap ? 'swapped' : 'shut'}
+          animate="open"
+          exit="shut"
           transition={reduced ? { duration: 0 } : springs.smooth}
         >
-          <search
-            ref={root}
-            aria-label="Search the board"
-            data-docked=""
-            onKeyDown={onKeyDown}
-            style={{ width: SIDEBAR_WIDTH }}
-            // The field ends above an overlaying soft keyboard, and the filters above it give
-            // up the room; with no keyboard (`--keyboard: 0px`) the foot is as it was.
-            className="flex min-h-0 flex-1 flex-col bg-[var(--search-surface)] px-4 pt-[calc(var(--safe-top)+1.25rem)] pb-[max(1.5rem,calc(var(--safe-bottom)+0.75rem),calc(var(--keyboard)+0.75rem))]"
+          <motion.div
+            className="flex min-h-0 flex-1 flex-col"
+            custom={swap}
+            variants={sidebarContent}
+            transition={reduced ? { duration: 0 } : springs.smooth}
           >
-            <ScrollArea edges className="-mx-1 flex-1 [--scrollbar-inset:0.5rem]">
-              <ScrollAreaViewport>
-                {/* Choosing a filter keeps the field's keyboard up, as the filter card does, so
-                    the column does not grow under the finger as the keyboard falls. */}
-                <div {...keepFocus} className="px-1 pt-0.5 pb-4">
-                  <SidebarFilters />
-                </div>
-              </ScrollAreaViewport>
-              <ScrollBar />
-            </ScrollArea>
-            <div className="relative pt-2">
-              <Chips onClear={clearAndFocus} />
-              {capture.error && (
-                <p
-                  role="alert"
-                  className="glass mb-3 rounded-[1.25rem] px-4 py-2.5 text-destructive text-sm"
-                >
-                  {capture.error}
-                </p>
-              )}
-              <SearchField onClose={dismiss} onCapture={capture.create} placeholder="Search" />
-            </div>
-          </search>
+            <search
+              ref={root}
+              aria-label="Search the board"
+              data-docked=""
+              onKeyDown={onKeyDown}
+              style={{ width: SIDEBAR_WIDTH }}
+              // The field ends above an overlaying soft keyboard, and the filters above it give
+              // up the room; with no keyboard (`--keyboard: 0px`) the foot is as it was.
+              className="flex min-h-0 flex-1 flex-col bg-[var(--search-surface)] px-4 pt-[calc(var(--safe-top)+1.25rem)] pb-[max(1.5rem,calc(var(--safe-bottom)+0.75rem),calc(var(--keyboard)+0.75rem))]"
+            >
+              <ScrollArea edges className="-mx-1 flex-1 [--scrollbar-inset:0.5rem]">
+                <ScrollAreaViewport>
+                  {/* Choosing a filter keeps the field's keyboard up, as the filter card does, so
+                      the column does not grow under the finger as the keyboard falls. */}
+                  <div {...keepFocus} className="px-1 pt-0.5 pb-4">
+                    <SidebarFilters />
+                  </div>
+                </ScrollAreaViewport>
+                <ScrollBar />
+              </ScrollArea>
+              <div className="relative pt-2">
+                <Chips onClear={clearAndFocus} />
+                {capture.error && (
+                  <p
+                    role="alert"
+                    className="glass mb-3 rounded-[1.25rem] px-4 py-2.5 text-destructive text-sm"
+                  >
+                    {capture.error}
+                  </p>
+                )}
+                <SearchField onClose={dismiss} onCapture={capture.create} placeholder="Search" />
+              </div>
+            </search>
+          </motion.div>
         </motion.div>
       )}
     </AnimatePresence>
   );
 });
+
+/** How the docked search's column opens: out of the rail, or in place of Activity (`swapped`). */
+const sidebarFrame: Variants = {
+  shut: (swap: boolean) => (swap ? { width: 0, transition: { duration: 0 } } : { width: 0 }),
+  swapped: { width: SIDEBAR_WIDTH },
+  open: { width: SIDEBAR_WIDTH },
+};
+
+/** Its content fades with the column's slide, or on its own where Activity's stood. */
+const sidebarContent: Variants = {
+  shut: (swap: boolean) => (swap ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0 }),
+  swapped: { opacity: 0 },
+  open: (swap: boolean) => (swap ? { opacity: 1, transition: curves.enter } : { opacity: 1 }),
+};
 
 /**
  * Lifts the floating bar above an overlaying soft keyboard to 0.75rem over it. Its resting
@@ -378,6 +455,7 @@ function SearchField({
       <Search className="size-6 shrink-0" aria-hidden />
       <input
         data-board-search-input=""
+        data-keep-focus="field"
         type="search"
         aria-label="Search tasks"
         aria-describedby="board-search-summary"
@@ -478,7 +556,9 @@ function useCapture() {
       createBoardTask();
       return;
     }
-    const projectId = project.members ? state.filter.projectId : project.id;
+    // On the workspace board, words become a task where one project alone is chosen.
+    const scope = state.filter.projectIds;
+    const projectId = project.members ? (scope.length === 1 ? scope[0] : null) : project.id;
     if (!projectId) {
       shell.openPalette('capture', words);
       return;

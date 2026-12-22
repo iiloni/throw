@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import type { Project, Status, Tag, Task } from '@throw/shared';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { activityColumn } from '@/components/Activity/sidebarState';
 import {
   projectBoardData,
   secondaryTagsByTask,
@@ -15,7 +16,14 @@ import {
 } from '@/components/Board/state';
 import { TagTree } from '@/components/TagTree/TagTree';
 import { COLLAPSED_TAGS_KEY } from '@/components/TagTree/useCollapsedTags';
-import { BoardSearch, BoardSearchSidebar, searchSidebarOpen } from './BoardSearch';
+import {
+  BoardSearch,
+  BoardSearchSidebar,
+  dockedFrameWidth,
+  SEARCH_SIDEBAR_MIN,
+  searchDocks,
+  searchSidebarOpen,
+} from './BoardSearch';
 
 const project: Project = {
   id: 'project',
@@ -358,7 +366,15 @@ describe('the docked search sidebar', () => {
     const kitchen = within(projectsRegion).getByRole('button', { name: /Kitchen/ });
     expect(kitchen).toHaveTextContent('1');
     fireEvent.click(kitchen);
-    expect(board.get().filter.projectId).toBe('project-2');
+    expect(board.get().filter.projectIds).toEqual(['project-2']);
+    const garden = within(projectsRegion).getByRole('button', { name: new RegExp(project.name) });
+    fireEvent.click(garden);
+    expect(board.get().filter.projectIds).toEqual(['project-2', project.id]);
+    expect(
+      JSON.parse(localStorage.getItem(`throw-board-projects:workspace:${project.workspaceId}`)!),
+    ).toEqual(['project-2', project.id]);
+    fireEvent.click(kitchen);
+    expect(board.get().filter.projectIds).toEqual([project.id]);
   });
 
   it('tracks docked open state and collapses without clearing active filters', () => {
@@ -464,9 +480,14 @@ describe('relation filters', () => {
 });
 
 describe('release filters', () => {
-  const release = (id: string, tagName: string, extra: { isDraft?: boolean } = {}) => ({
+  const release = (
+    id: string,
+    tagName: string,
+    extra: { isDraft?: boolean; repo?: string } = {},
+  ) => ({
     id,
     projectId: project.id,
+    repo: extra.repo ?? 'org/garden',
     tagName,
     name: null,
     isDraft: extra.isDraft ?? false,
@@ -548,6 +569,33 @@ describe('release filters', () => {
     expect(screen.getByRole('group', { name: 'Active filters' })).toHaveTextContent(/Unreleased/);
   });
 
+  it('names the repository once the releases come from more than one', () => {
+    receiveBoard(
+      {
+        ...projectBoardData(project, statuses, [task('Weed beds', 2)], [], secondaryTagsByTask([])),
+        releases: {
+          releases: [release('r2', 'v1.0.0', { repo: 'org/shed' }), release('r1', 'v1.0.0')],
+          byTask: new Map([['Weed beds', new Set(['r1', 'r2'])]]),
+          unreleased: new Set(),
+        },
+      },
+      { rename: () => {}, place: () => true, send: () => true },
+    );
+    render(<BoardSearchSidebar />);
+    const section = screen.getByRole('region', { name: 'Release' });
+    const chips = within(section).getAllByRole('button', { name: /^Release / });
+    expect(chips.map((chip) => chip.getAttribute('aria-label'))).toEqual([
+      'Release v1.0.0 in shed, 1 task',
+      'Release v1.0.0 in garden, 1 task',
+    ]);
+    expect(chips[0]).toHaveTextContent(/^shedv1\.0\.01$/);
+    fireEvent.click(chips[0]!);
+    const active = screen.getByRole('group', { name: 'Active filters' });
+    expect(
+      within(active).getByRole('button', { name: 'Remove release v1.0.0 in shed filter' }),
+    ).toHaveTextContent('shedv1.0.0');
+  });
+
   it('folds a long release history behind a count until it is asked for', () => {
     const many = Array.from({ length: 11 }, (_, index) =>
       release(`r${index}`, `v1.${10 - index}.0`),
@@ -619,5 +667,22 @@ describe('search over a soft keyboard', () => {
       false,
     );
     expect(fireEvent.pointerDown(field())).toBe(true);
+  });
+});
+
+describe('docking beside the Activity sidebar (THR-280)', () => {
+  it('counts Activity’s column as search’s own, since the two take turns in it', () => {
+    const narrowed = SEARCH_SIDEBAR_MIN - 376;
+    expect(searchDocks(narrowed)).toBe(false);
+    activityColumn.set(376);
+    try {
+      expect(searchDocks(narrowed)).toBe(true);
+      // The board rests at the width it will have once search has Activity's column…
+      expect(dockedFrameWidth(narrowed, true)).toBe(SEARCH_SIDEBAR_MIN);
+      // …and, not searching, beside Activity as it is.
+      expect(dockedFrameWidth(narrowed, false)).toBe(narrowed);
+    } finally {
+      activityColumn.set(0);
+    }
   });
 });

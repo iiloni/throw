@@ -8,7 +8,16 @@ import { createContext, useContext, useEffect, useSyncExternalStore } from 'reac
 import { isDesktop } from '@/lib/media';
 import { createStore } from '@/lib/store';
 import { drag, LONG_PRESS_MS } from './drag';
-import { type BoardRelations, type Category, type Project, targetCategory } from './model';
+import {
+  type BoardRelations,
+  type Category,
+  isAligned,
+  isClosed,
+  type Project,
+  statusLane,
+  targetCategory,
+  targetLane,
+} from './model';
 import { board } from './state';
 
 /** An open, untrashed task blocking another task, as the board needs it. */
@@ -287,7 +296,9 @@ function makeSpotlight(
   const blockerParentIds = new Set<string>();
   for (const blocker of blockers) {
     blockerIds.add(blocker.id);
-    if (blocker.parentId) blockerParentIds.add(blocker.parentId);
+    // Under a closed parent, a blocker is a card of its own and lights only itself.
+    if (blocker.parentId && !(blocker.parentCategory && isClosed(blocker.parentCategory)))
+      blockerParentIds.add(blocker.parentId);
   }
   return {
     blockedTaskId,
@@ -490,8 +501,19 @@ export function cancelBlockerSpotlight(taskId?: string) {
   }
 }
 
+/**
+ * The card a blocker is shown on. A blocking subtask is tucked under its parent's card, unless
+ * subtasks are cards or the parent is closed: blockers are open, and under a closed parent one
+ * stands as a card of its own (`subtasksAlone`).
+ */
 function blockerLocation(blocker: TaskBlocker, subtasksAsCards: boolean) {
-  if (!subtasksAsCards && blocker.parentId && blocker.parentStatusId && blocker.parentCategory) {
+  if (
+    !subtasksAsCards &&
+    blocker.parentId &&
+    blocker.parentStatusId &&
+    blocker.parentCategory &&
+    !isClosed(blocker.parentCategory)
+  ) {
     return {
       cardId: blocker.parentId,
       statusId: blocker.parentStatusId,
@@ -521,10 +543,12 @@ export function blockerMatchesColumn(
 ) {
   if (!spotlight || !project) return false;
   const category = targetCategory(columnId);
+  const lane = targetLane(columnId) !== null;
   return spotlight.blockers.some((blocker) => {
     if (!blockerOnBoard(blocker, project)) return false;
     const place = blockerLocation(blocker, subtasksAsCards);
     if (visible && !visible.has(place.cardId)) return false;
+    if (lane) return statusLane(project, place.statusId) === columnId;
     return category ? place.category === category : place.statusId === columnId;
   });
 }
@@ -536,9 +560,9 @@ export function blockerMatchesBacklog(
   subtasksAsCards: boolean,
   visible: ReadonlySet<string> | null,
 ) {
-  if (!spotlight || project.members !== undefined) return false;
+  if (!spotlight || (project.members !== undefined && !isAligned(project))) return false;
   return spotlight.blockers.some((blocker) => {
-    if (blocker.projectId !== project.id) return false;
+    if (!blockerOnBoard(blocker, project)) return false;
     const place = blockerLocation(blocker, subtasksAsCards);
     if (visible && !visible.has(place.cardId)) return false;
     return place.category === 'backlog';
@@ -558,7 +582,8 @@ export function blockerMatchesStatus(
     if (!blockerOnBoard(blocker, project)) return false;
     const place = blockerLocation(blocker, subtasksAsCards);
     if (visible && !visible.has(place.cardId)) return false;
-    return place.statusId === statusId;
+    // On the workspace board as one project's, statuses are its lanes.
+    return (isAligned(project) ? statusLane(project, place.statusId) : place.statusId) === statusId;
   });
 }
 

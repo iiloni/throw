@@ -1,5 +1,5 @@
 import type { Color } from '@throw/shared';
-import { ChevronsLeftRight, ChevronsRightLeft, Pencil, Plus } from 'lucide-react';
+import { ChevronsLeftRight, ChevronsRightLeft, FoldHorizontal, Pencil, Plus } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
 import {
   createContext,
@@ -13,6 +13,7 @@ import { ShellContext } from '@/components/AppShell/shell';
 import { Hint } from '@/components/Hint/Hint';
 import {
   ContextMenu,
+  ContextMenuCheckboxItem,
   ContextMenuContent,
   ContextMenuGroup,
   ContextMenuItem,
@@ -25,7 +26,7 @@ import { cn } from '@/lib/utils';
 import { useColumnSpotlightBlocker } from './blockers';
 import { drag, makingWay } from './drag';
 import { StatusGlyph } from './glyphs';
-import { CATEGORIES, type Category, categoryTarget, type Project, targetCategory } from './model';
+import { type Category, columnCategory, isAligned, type Project, workspaceLanes } from './model';
 import {
   board,
   createTask,
@@ -40,8 +41,13 @@ const CONTENT_FADE = { duration: 0.25, delay: 0.15, ease: 'easeOut' } as const;
 
 type Props = {
   color?: Color | null;
-  /** The status id, or the category target on the workspace board, that a strip sends to. */
+  /** The status id, or the lane on the workspace board, that a strip sends to. */
   columnId: string;
+  /**
+   * The statuses whose cards the folded strip stands for, where they are not `columnId` itself:
+   * a lane's, so a card sent into it lands on the strip.
+   */
+  homes?: string[];
   name: string;
   category: Category;
   count: number;
@@ -70,6 +76,7 @@ type Props = {
 export function BoardColumn({
   color,
   columnId,
+  homes,
   name,
   category,
   count,
@@ -79,7 +86,7 @@ export function BoardColumn({
   className,
   children,
 }: Props) {
-  const [settings] = useBoardSettings();
+  const settings = useBoardSettings();
   const reduced = useReducedMotion();
   const [was, setWas] = useState(collapsed);
   const [toggled, setToggled] = useState(false);
@@ -137,6 +144,7 @@ export function BoardColumn({
           {collapsed ? (
             <ColumnStrip
               columnId={columnId}
+              homes={homes}
               name={name}
               category={category}
               count={count}
@@ -165,8 +173,7 @@ const ColumnMenuContext = createContext<ColumnMenu | null>(null);
 
 /**
  * A right click on a desktop column's header or folded strip: add a task to it, fold it or the
- * others, and edit its status. The workspace board's category columns span projects, so they
- * only fold. Off while a card is held, when the header is only a header.
+ * others, have it fold while empty, and edit its status. The workspace board's lanes span projects, so they only fold. Off while a card is held, when the header is only a header.
  */
 function ColumnContextMenu({ children }: { children: ReactNode }) {
   const menu = useContext(ColumnMenuContext);
@@ -192,7 +199,7 @@ function ColumnMenuItems({ menu }: { menu: ColumnMenu }) {
   const { columnId, name, collapsed, onToggle } = menu;
   const state = board.use();
   const shell = useContext(ShellContext);
-  const status = targetCategory(columnId) === null;
+  const status = columnCategory(columnId) === null;
   // The prototype makes mock tasks without actions; the workspace board captures elsewhere.
   const canAdd = status && (!state.actions || state.actions.create !== undefined);
   // Only a real project's own board has a status to edit in its settings.
@@ -212,6 +219,9 @@ function ColumnMenuItems({ menu }: { menu: ColumnMenu }) {
           {collapsed ? 'Expand column' : 'Collapse column'}
         </ContextMenuItem>
         {state.boards.length > 0 && <FoldAllItems menu={menu} project={current(state).project} />}
+        {state.boards.length > 0 && (
+          <AutoFoldItem columnId={columnId} project={current(state).project} />
+        )}
       </ContextMenuGroup>
       {status && settingsProject && (
         <>
@@ -235,9 +245,10 @@ function FoldAllItems({
   project: Project;
 }) {
   const { isCollapsed, setCollapsed } = useCollapsedColumns(project);
+  const state = board.use();
   const columns =
-    project.members !== undefined
-      ? CATEGORIES.map(categoryTarget)
+    project.members !== undefined && !isAligned(project)
+      ? workspaceLanes(project, state.filter.projectIds).map((lane) => lane.id)
       : project.statuses.filter((item) => item.category === 'active').map((item) => item.id);
   const others = columns.filter((id) => id !== columnId);
   return (
@@ -266,12 +277,27 @@ function FoldAllItems({
   );
 }
 
+/** Folds the column by itself while it holds no cards, and opens it when one arrives. */
+function AutoFoldItem({ columnId, project }: { columnId: string; project: Project }) {
+  const { foldsWhenEmpty, setFoldsWhenEmpty } = useCollapsedColumns(project);
+  return (
+    <ContextMenuCheckboxItem
+      checked={foldsWhenEmpty(columnId)}
+      onCheckedChange={(checked) => setFoldsWhenEmpty(columnId, checked === true)}
+    >
+      <FoldHorizontal aria-hidden />
+      Auto-collapse when empty
+    </ContextMenuCheckboxItem>
+  );
+}
+
 /**
  * A folded column: its status rotated as Catch's deck draws it, with its glyph and count. The
  * whole strip opens it, and under a held card it is the status's dropzone.
  */
 function ColumnStrip({
   columnId,
+  homes = [],
   name,
   category,
   count,
@@ -280,6 +306,7 @@ function ColumnStrip({
   onExpand,
 }: {
   columnId: string;
+  homes?: string[];
   name: string;
   category: Category;
   count: number;
@@ -312,7 +339,7 @@ function ColumnStrip({
             aria-expanded={false}
             data-column-toggle=""
             data-drop-status={columnId}
-            data-status-home={columnId}
+            data-status-home={[columnId, ...homes].join(' ')}
             data-over={over ? '' : undefined}
             data-spotlight={hasBlocker ? 'blocker' : undefined}
             data-spotlight-instant={reduced ? '' : undefined}

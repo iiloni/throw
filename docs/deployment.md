@@ -32,8 +32,14 @@ Electric are private to the Docker network; expose only the app through HTTP/2 H
    ```
 
 5. Create the first account before opening access generally: it becomes the server admin.
-   Later signups require a seven-day admin invite by default. Set `REGISTRATION=closed`
-   to block them all or `REGISTRATION=open` for unrestricted signup. Catch and Throw accounts are independent.
+   Registration is then closed (`REGISTRATION=closed`, the default): later accounts need a
+   seven-day, single-use invite, which admins make in Settings → Users.
+   `REGISTRATION=open` lets anyone make an account. `REGISTRATION=invite`, an older name for
+   `closed`, still works. Catch and Throw accounts are independent.
+
+   Earlier versions refused invites on a server set to `closed`; such a server now honors
+   those still outstanding. To let nobody join, revoke them in Settings → Users or wait for
+   them to expire, and make no new ones.
 6. Make a backup, export it off the host and verify a restore in a disposable deployment
    before relying on it. Enable daily backups in Settings. Use `./update.sh` for updates.
 
@@ -81,7 +87,11 @@ gain the structure tools when the server is upgraded.
 
 Write how you run your boards under **Settings → Workspace → AI workflow instructions**, and
 what is particular to one project in that project's settings. Connected clients
-[read both](decisions/0014-mcp-server.md#workflow-instructions) and cannot change them.
+[read both](decisions/0014-mcp-server.md#workflow-instructions). On upgrade, existing agents
+with **Full** access can edit their own role instructions and instructions for projects they
+reach. With access to every project, they can also edit workspace instructions and the role
+instructions of other agents sharing their token. Choose **Contributor** or **Read & comment**
+in **Settings → Agents** for clients that should never edit instructions.
 
 Use the existing HTTPS proxy and preserve the configured Host and the Authorization
 header. Disable caching on this path and keep credentials and request bodies out of proxy
@@ -90,6 +100,25 @@ configured trusted proxies. To disable access from outside the server for every 
 block `/api/mcp` at the proxy. To disable one credential, revoke it in Settings. After a
 server restore, reconnect OAuth clients from the client and create fresh tokens for the
 others you want to reconnect.
+
+### Attach a pull request from a shared repository
+
+In **Settings → GitHub**, connect the repository with a personal access token that can
+read its pull requests: a fine-grained, read-only token for that one repository with
+**Contents: Read** and **Pull requests: Read** (Metadata comes with them). **Issues: Read** is
+optional: with it, the Link to GitHub picker also lists and finds the repository's issues and
+a linked issue takes its real title and state. Without it the picker offers pull requests
+alone, and an issue linked by its address or number keeps its default details. Keep the connection enabled and have the task's project follow it.
+You can skip installing the webhook on GitHub and skip History sync. An agent with
+Contributor or Full access to the project can then call
+`link_github({ task: "APP-42", url: "https://github.com/acme/shared/pull/17" })`.
+Keep the task key in Throw. The GitHub title and branch can use the team's usual wording.
+
+Throw reads the PR once and returns its snapshot in `link`. Pasting the URL in the app
+works the same way. Without a usable token or if the read fails, the link still works
+with known or default details. Repeat the call to refresh it. Without a webhook, later
+changes do not arrive automatically. The lookup does not fetch reviews or checks, move
+tasks or make changes on GitHub. The agent never receives the repository token.
 
 ## Webhooks
 

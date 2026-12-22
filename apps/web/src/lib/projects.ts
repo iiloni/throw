@@ -80,6 +80,17 @@ export function updateProject(
   write(() => projectsCollection.update(id, (project) => Object.assign(project, valid)));
 }
 
+/** Puts a project between two others of its workspace in navigation; null is either end. */
+export function moveProject(id: string, before: Project | null, after: Project | null) {
+  if (!projectsCollection.has(id)) return;
+  const position = positionBetween(before?.position ?? null, after?.position ?? null);
+  write(() =>
+    projectsCollection.update(id, (project) => {
+      project.position = position;
+    }),
+  );
+}
+
 /**
  * Changes the prefix of the project's task identifiers. Only a project whose key has synced
  * can change it, and the server refuses a key another project in the workspace has.

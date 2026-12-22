@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { WebhookQueued } from '@throw/shared';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -9,16 +10,19 @@ vi.mock('@/components/ManagementSurface/ManagementSurface', () => ({
     title,
     children,
     dismiss,
+    actions,
   }: {
     open: boolean;
     title: string;
     children: ReactNode;
     dismiss?: () => boolean;
+    actions?: ReactNode;
   }) => {
     surface.dismiss = dismiss;
     return (
       open && (
         <section role="dialog" aria-label={title}>
+          {actions}
           {children}
         </section>
       )
@@ -70,14 +74,70 @@ vi.mock('@/lib/updateReady', async (actual) => ({
   useUpdateReady: () => updates.ready,
 }));
 
+const quiet = vi.hoisted(() => ({
+  mode: null as null | {
+    quiet: boolean;
+    since: string | null;
+    saving: boolean;
+    usable: boolean;
+    toggle: () => void;
+  },
+  queue: {
+    queued: null as WebhookQueued | null,
+    loading: false,
+    failed: false,
+    unsupported: false,
+    offline: false,
+  },
+  reads: [] as [string | undefined, boolean][],
+}));
+vi.mock('@/lib/webhookQuietMode', async (actual) => ({
+  ...(await actual<typeof import('@/lib/webhookQuietMode')>()),
+  useWebhookQuietMode: () => quiet.mode,
+  useQuietModeQueue: (workspaceId: string | undefined, open: boolean) => {
+    quiet.reads.push([workspaceId, open]);
+    return quiet.queue;
+  },
+}));
+// The queue's tiles name values from what the device has synced; none is needed here.
+vi.mock('@/lib/collections', () => ({
+  signedInUserId: () => 'ada',
+  useProjects: () => ({ projects: [], isLoading: false }),
+  useStatuses: () => ({ statuses: [], isLoading: false }),
+  useTasks: () => ({ tasks: [], isLoading: false }),
+}));
+
+const unread = vi.hoisted(() => ({ byWorkspace: new Map<string, number>(), supported: true }));
+vi.mock('@/lib/compatibility', async (actual) => ({
+  ...(await actual<typeof import('@/lib/compatibility')>()),
+  useNotificationsSupport: () => unread.supported,
+}));
+vi.mock('@/lib/notificationsState', () => ({
+  useUnreadNotificationCounts: () => ({
+    total: 0,
+    byWorkspace: unread.byWorkspace,
+    byProject: new Map(),
+  }),
+}));
+
+// A phone with a touch screen, where the switcher lives.
+vi.mock('@/lib/media', () => ({ useDesktop: () => false, useMedia: () => true }));
+vi.mock('@/lib/theme', () => ({ useThemePreference: () => ['system', vi.fn()] as const }));
+
+import { setSubtasksAsCards } from '@/components/Board/state';
+import { ProjectIconImagesContext } from '@/components/ProjectIcon/ProjectIcon';
 import { ProjectSwitcher } from './ProjectSwitcher';
 
-function setup(overrides: Record<string, unknown> = {}) {
+function setup(
+  overrides: Record<string, unknown> = {},
+  iconImages: ReadonlyMap<string, string> = new Map(),
+) {
   const actions = {
     selectProject: vi.fn(),
     selectWorkspace: vi.fn(),
     openForm: vi.fn(),
     goBoard: vi.fn(),
+    goActivity: vi.fn(),
     showView: vi.fn(),
     goSettings: vi.fn(),
     goProjectSettings: vi.fn(),
@@ -94,24 +154,153 @@ function setup(overrides: Record<string, unknown> = {}) {
     ...overrides,
   };
   const onClose = vi.fn();
-  const view = render(<ProjectSwitcher open onClose={onClose} />);
+  const switcher = () => (
+    <ProjectIconImagesContext value={iconImages}>
+      <ProjectSwitcher open onClose={onClose} />
+    </ProjectIconImagesContext>
+  );
+  const view = render(switcher());
   /** The router resolving the next page, inside its view transition. */
   const arrive = (pathname: string) => {
     router.pathname = pathname;
-    view.rerender(<ProjectSwitcher open onClose={onClose} />);
+    view.rerender(switcher());
   };
-  return { ...actions, onClose, arrive };
+  return { ...actions, onClose, arrive, rerender: () => view.rerender(switcher()) };
 }
 
 const button = (name: string) => screen.getByRole('button', { name });
 
+const queuedTask: WebhookQueued = {
+  workspaceId: 'w1',
+  quiet: true,
+  deliveries: 1,
+  webhooks: [
+    {
+      id: 'h1',
+      name: 'Agent',
+      deliveries: 1,
+      retrying: 0,
+      moreSubjects: 0,
+      subjects: [
+        {
+          kind: 'task',
+          taskId: 't1',
+          taskKey: 'KIT-4',
+          deliveries: 1,
+          comments: 0,
+          retrying: 0,
+          changeTypes: ['created'],
+          created: { statusName: null },
+          deleted: false,
+          changes: [],
+          moreChanges: 0,
+        },
+      ],
+    },
+  ],
+};
+
 beforeEach(() => {
+  unread.byWorkspace = new Map();
+  unread.supported = true;
   surface.dismiss = undefined;
   router.pathname = '/w/w1/p/p1';
   updates.ready = false;
+  quiet.mode = null;
+  quiet.queue = { queued: null, loading: false, failed: false, unsupported: false, offline: false };
+  quiet.reads = [];
+  setSubtasksAsCards(false);
 });
 
 describe('project switcher', () => {
+  it('offers quiet mode only while the workspace has a webhook to pause', () => {
+    setup();
+    expect(screen.queryByRole('button', { name: 'Quiet mode' })).toBeNull();
+  });
+
+  it('toggles quiet mode from its button, pressed while webhooks are paused', () => {
+    const toggle = vi.fn();
+    quiet.mode = { quiet: false, since: null, saving: false, usable: true, toggle };
+    const { onClose } = setup();
+    const control = button('Quiet mode');
+    expect(control).toHaveAttribute('aria-pressed', 'false');
+    // Nothing waits while it is off, so there is nothing to open.
+    expect(screen.queryByRole('button', { name: 'Queued webhooks' })).toBeNull();
+    fireEvent.click(screen.getByText('Webhooks sending'));
+    expect(toggle).toHaveBeenCalledOnce();
+    // It stays open, so the change shows where it was made.
+    expect(onClose).not.toHaveBeenCalled();
+    cleanup();
+    quiet.mode = { quiet: true, since: null, saving: false, usable: true, toggle };
+    setup();
+    expect(button('Quiet mode')).toHaveAttribute('aria-pressed', 'true');
+    expect(button('Quiet mode')).toHaveAttribute('data-color', 'amber');
+    expect(screen.getByText('Webhooks paused')).toBeInTheDocument();
+  });
+
+  it('keeps quiet mode in view offline, without letting it change', () => {
+    const toggle = vi.fn();
+    quiet.mode = { quiet: true, since: null, saving: false, usable: false, toggle };
+    setup();
+    const control = button('Quiet mode');
+    expect(control).toBeDisabled();
+    expect(control).toHaveAttribute(
+      'aria-description',
+      'Quiet mode on: webhooks are paused. Reconnect to turn it off.',
+    );
+    fireEvent.click(control);
+    expect(toggle).not.toHaveBeenCalled();
+    // What waited when last seen can still be looked at.
+    expect(button('Queued webhooks')).toBeEnabled();
+  });
+
+  it('opens what quiet mode holds in its own view, and steps back from it', () => {
+    quiet.mode = { quiet: true, since: null, saving: false, usable: true, toggle: vi.fn() };
+    quiet.queue = { ...quiet.queue, queued: queuedTask };
+    const { onClose } = setup();
+    // Nothing is read until the view opens, and then each time it does.
+    expect(quiet.reads).toEqual([]);
+    fireEvent.click(button('Queued webhooks'));
+    expect(quiet.reads).toContainEqual(['w1', true]);
+    const page = screen.getByRole('dialog', { name: 'Queued webhooks' });
+    expect(page).toHaveTextContent('Quiet mode on');
+    expect(page).toHaveTextContent('These send when you turn it off.');
+    expect(screen.getByRole('region', { name: 'Agent' })).toBeInTheDocument();
+    expect(screen.getByRole('listitem', { name: 'KIT-4' })).toHaveTextContent('Created');
+
+    // Back steps to the projects before it closes the switcher.
+    act(() => {
+      expect(surface.dismiss?.()).toBe(true);
+    });
+    expect(screen.getByRole('dialog', { name: 'Projects' })).toBeInTheDocument();
+    fireEvent.click(button('Queued webhooks'));
+    fireEvent.click(button('Projects'));
+    expect(screen.getByRole('dialog', { name: 'Projects' })).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('leaves what quiet mode held once it ends', () => {
+    const toggle = vi.fn();
+    quiet.mode = { quiet: true, since: null, saving: false, usable: true, toggle };
+    quiet.queue = { ...quiet.queue, queued: queuedTask };
+    const { rerender } = setup();
+    fireEvent.click(button('Queued webhooks'));
+    expect(screen.getByRole('dialog', { name: 'Queued webhooks' })).toBeInTheDocument();
+    quiet.mode = { ...quiet.mode, quiet: false };
+    rerender();
+    expect(screen.getByRole('dialog', { name: 'Projects' })).toBeInTheDocument();
+  });
+
+  it('falls back to the hint on a server that cannot tell what waits', () => {
+    quiet.mode = { quiet: true, since: null, saving: false, usable: true, toggle: vi.fn() };
+    quiet.queue = { ...quiet.queue, unsupported: true };
+    setup();
+    fireEvent.click(button('Queued webhooks'));
+    expect(screen.getByRole('dialog', { name: 'Queued webhooks' })).toHaveTextContent(
+      'Quiet mode on: webhooks are paused. Turn it off to send what changed.',
+    );
+  });
+
   it('marks Settings while an update is waiting', () => {
     updates.ready = true;
     setup();
@@ -135,6 +324,38 @@ describe('project switcher', () => {
     expect(button('Kitchen')).toHaveAttribute('data-color', 'amber');
     expect(button('Garden')).not.toHaveAttribute('aria-current');
     expect(button('All projects')).not.toHaveAttribute('aria-current');
+  });
+
+  it('fills a tile’s icon slot with an uploaded icon, and sets a line icon on its squircle', () => {
+    const hash = 'a'.repeat(32);
+    const missing = 'b'.repeat(32);
+    setup(
+      {
+        projects: [
+          { ...projects[0], icon: `custom:${hash}` },
+          { ...projects[1], icon: `custom:${missing}` },
+          { id: 'p3', workspaceId: 'w1', name: 'Shed', color: 'blue', icon: 'house', key: null },
+        ],
+      },
+      new Map([[hash, 'data:image/png;base64,iVBORw0KGgo=']]),
+    );
+    const squircle = ['bg-background/55', 'shadow-[inset_0_1px_0_var(--glass-highlight)]'];
+    const image = button('Kitchen').querySelector('img[data-project-icon="custom"]')!;
+    expect(image).toHaveClass('size-10');
+    // The slot drops its squircle only while it holds the image itself.
+    expect(image.parentElement).toHaveClass(
+      'size-10',
+      'has-[>[data-project-icon=custom]]:bg-transparent',
+      'has-[>[data-project-icon=custom]]:shadow-none',
+    );
+    // An image not yet synced stands in the folder, small on the squircle as a line icon is.
+    const fallback = button('Garden').querySelector('svg.lucide-folder')!;
+    expect(button('Garden').querySelector('img')).toBeNull();
+    expect(fallback).toHaveClass('size-5');
+    expect(fallback.parentElement).toHaveClass('size-10', ...squircle);
+    const bundled = button('Shed').querySelector('svg.lucide-house')!;
+    expect(bundled).toHaveClass('size-5');
+    expect(bundled.parentElement).toHaveClass('size-10', ...squircle);
   });
 
   it('switches project, closing as the board arrives, or just closes on the open one', () => {
@@ -178,6 +399,24 @@ describe('project switcher', () => {
     const shown = setup({ board: true, view: 'graph' });
     fireEvent.click(button('Show the board'));
     expect(shown.showView).toHaveBeenCalledWith('board');
+  });
+
+  it('names the footer’s settings briefly, with Settings before the trash', () => {
+    setup({ board: true, view: 'board' });
+    const footer = button('Settings').parentElement as HTMLElement;
+    expect(
+      [...footer.querySelectorAll('button')].map(
+        (item) => item.getAttribute('aria-label') ?? item.textContent,
+      ),
+    ).toEqual([
+      'Dependency graph',
+      'Board settings',
+      'Project settings',
+      'Settings',
+      'Workspace trash',
+    ]);
+    expect(button('Board settings')).toHaveTextContent(/^Board$/);
+    expect(button('Project settings')).toHaveTextContent(/^Project$/);
   });
 
   it('offers no graph away from a board', () => {
@@ -241,5 +480,117 @@ describe('project switcher', () => {
       surface.dismiss?.();
     });
     expect(screen.getByRole('dialog', { name: 'Projects' })).toBeInTheDocument();
+  });
+
+  it('puts the account and the workspace side by side, either alone across the row', () => {
+    setup();
+    const account = button('Account: Ada');
+    const workspace = button('Workspace: Personal');
+    expect(account.parentElement).toBe(workspace.parentElement);
+    expect(account).not.toHaveClass('col-span-2');
+    expect(workspace).not.toHaveClass('col-span-2');
+    cleanup();
+    const signedIn = device.accounts;
+    device.accounts = [];
+    try {
+      setup();
+      expect(screen.queryByRole('button', { name: /^Account: / })).toBeNull();
+      expect(button('Workspace: Personal')).toHaveClass('col-span-2');
+    } finally {
+      device.accounts = signedIn;
+    }
+  });
+
+  it('reads from where it stands to where it goes, the tiles only projects', () => {
+    quiet.mode = { quiet: false, since: null, saving: false, usable: true, toggle: vi.fn() };
+    setup();
+    const dialog = screen.getByRole('dialog', { name: 'Projects' });
+    // The account, the workspace and quiet mode share one group.
+    const context = dialog.querySelector('[data-switcher-context]')!;
+    expect(context).toContainElement(button('Account: Ada'));
+    expect(context).toContainElement(button('Workspace: Personal'));
+    expect(context).toContainElement(button('Quiet mode'));
+    // Activity and All projects are the workspace's places, a pair apart from its projects.
+    const places = screen.getByRole('navigation', { name: 'Workspace' });
+    expect([...places.querySelectorAll('button')].map((item) => item.ariaLabel)).toEqual([
+      'Activity',
+      'All projects',
+    ]);
+    expect(places.compareDocumentPosition(button('New project'))).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    const tiles = screen.getByRole('navigation', { name: 'Projects in this workspace' });
+    expect(tiles).not.toContainElement(button('New project'));
+    expect([...tiles.querySelectorAll('button')].map((item) => item.ariaLabel)).toEqual(
+      projects.map((item) => item.name),
+    );
+    // Counted over their tiles, beside the way to a new one.
+    expect(dialog).toHaveTextContent(`${projects.length} projects`);
+  });
+
+  it('opens the board’s settings in place on a board, where a toggle applies at once', () => {
+    const { onClose } = setup({ board: true, view: 'board' });
+    fireEvent.click(button('Board settings'));
+    expect(screen.getByRole('dialog', { name: 'Board settings' })).toBeInTheDocument();
+    const cards = screen.getByRole('switch', { name: 'Subtasks as cards' });
+    expect(cards).toHaveAttribute('aria-checked', 'false');
+    fireEvent.click(cards);
+    expect(screen.getByRole('switch', { name: 'Subtasks as cards' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    expect(screen.getByRole('group', { name: 'Holding a card' })).toBeInTheDocument();
+    // Desktop's column settings and the theme stay away.
+    expect(screen.queryByRole('switch', { name: 'Column backgrounds' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Theme' })).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    act(() => {
+      surface.dismiss?.();
+    });
+    expect(screen.getByRole('dialog', { name: 'Projects' })).toBeInTheDocument();
+  });
+
+  it('leaves the status columns’ settings off the cross-project board’s', () => {
+    setup({ board: true, view: 'board', crossBoard: true, project: undefined });
+    fireEvent.click(button('Board settings'));
+    expect(screen.getByRole('switch', { name: 'Subtasks as cards' })).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Holding a card' })).toBeNull();
+  });
+
+  it('offers board settings only on a board', () => {
+    setup({ board: false });
+    expect(screen.queryByRole('button', { name: 'Board settings' })).toBeNull();
+  });
+
+  it('goes to Activity from its place beside All projects, counting the workspace’s unread tasks', () => {
+    unread.byWorkspace = new Map([['w1', 3]]);
+    const { goActivity, arrive, onClose } = setup();
+    const activity = button('Activity');
+    expect(activity).toHaveAttribute('aria-description', '3 tasks with unread activity');
+    expect(activity).toHaveTextContent('3');
+    fireEvent.click(activity);
+    expect(goActivity).toHaveBeenCalled();
+    arrive('/w/w1/activity');
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('counts nothing while the server has no notifications, though rows are kept', () => {
+    unread.byWorkspace = new Map([['w1', 3]]);
+    unread.supported = false;
+    setup();
+    const activity = button('Activity');
+    expect(activity).not.toHaveAttribute('aria-description');
+    expect(activity.querySelector('[data-unread-count]')).toBeNull();
+  });
+
+  it('marks Activity while it is open, and no project with it', () => {
+    unread.byWorkspace = new Map([['w1', 2]]);
+    const { goActivity } = setup({ activity: true });
+    const activity = button('Activity');
+    expect(activity).toHaveAttribute('aria-current', 'page');
+    expect(activity.querySelector('[data-unread-count]')).toBeNull();
+    expect(button('Kitchen')).not.toHaveAttribute('aria-current');
+    fireEvent.click(activity);
+    expect(goActivity).not.toHaveBeenCalled();
   });
 });

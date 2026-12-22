@@ -10,15 +10,26 @@ type Props = {
   channel?: 'stable' | 'preview' | 'dev';
   /** Use only when the surrounding surface differs from the application theme. */
   surface?: 'light' | 'dark';
+  /** The mark alone, as the lockup falls back to where it is too narrow. */
+  mark?: boolean;
+  /** Drawn beside another lockup that names the app, as the rail cross-fades the two. */
+  decorative?: boolean;
 };
 
-export function BrandLockup({ orientation, iconSize, channel = 'stable', surface }: Props) {
+export function BrandLockup({
+  orientation,
+  iconSize,
+  channel = 'stable',
+  surface,
+  mark = false,
+  decorative = false,
+}: Props) {
   const theme = useResolvedTheme();
   const container = useRef<HTMLDivElement>(null);
   const canvas = tokens.layouts[orientation].canvas;
   const ratio = canvas[0]! / brand.canvas.width;
   const clearSpace = tokens.clearSpace / brand.canvas.width;
-  const preferredWidth = iconSize * (ratio + 2 * clearSpace);
+  const preferredWidth = iconSize * ((mark ? 1 : ratio) + 2 * clearSpace);
   const [width, setWidth] = useState(preferredWidth);
 
   useLayoutEffect(() => {
@@ -39,7 +50,7 @@ export function BrandLockup({ orientation, iconSize, channel = 'stable', surface
     orientation === 'horizontal'
       ? tokens.minimumDisplay.horizontalWidthCssPx
       : tokens.minimumDisplay.stackedWidthCssPx;
-  const iconOnly = fitted(ratio) * ratio < minimum;
+  const iconOnly = mark || fitted(ratio) * ratio < minimum;
   const displayedIcon = fitted(iconOnly ? 1 : ratio);
   const tier =
     displayedIcon >= brand.variantRules.primary.minDisplayedPx
@@ -65,7 +76,7 @@ export function BrandLockup({ orientation, iconSize, channel = 'stable', surface
       <div style={{ padding: displayedIcon * clearSpace }}>
         <img
           src={source}
-          alt="Throw"
+          alt={decorative ? '' : 'Throw'}
           width={iconOnly ? brand.canvas.width : canvas[0]}
           height={iconOnly ? brand.canvas.height : canvas[1]}
           style={{

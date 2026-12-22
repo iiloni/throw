@@ -8,7 +8,13 @@ import {
   type SettingsPage,
   type SettingsPageGroup,
 } from '@/components/SettingsLayout/SettingsLayout';
-import { GithubConnectionContext, useGithubConnection } from '@/lib/githubSettings';
+import { useNotificationsSupport, useRemindersSupport } from '@/lib/compatibility';
+import {
+  GithubConnectionContext,
+  useGithubConnection,
+  useWorkspaceGithub,
+  WorkspaceGithubContext,
+} from '@/lib/githubSettings';
 import { McpSettingsContext, useMcpSettings } from '@/lib/mcpSettings';
 import { useDesktop } from '@/lib/media';
 import { settingsSectionSchema } from '@/lib/projectSettings';
@@ -18,6 +24,8 @@ import {
   settingsGroupsFor,
   settingsPageFor,
   useAdminAccess,
+  workspaceAgentsPage,
+  workspaceGithubPage,
   workspaceSettingsPage,
 } from '@/lib/settings';
 import { useWebhookSettings, WebhookSettingsContext } from '@/lib/webhookSettings';
@@ -47,18 +55,33 @@ export function SettingsHub({
   const admin = useAdminAccess();
   const mcp = useMcpSettings();
   const webhooks = useWebhookSettings();
-  const github = useGithubConnection(project?.id);
+  const github = useGithubConnection(project);
+  const workspaceGithub = useWorkspaceGithub(workspace?.id);
   const wide = useDesktop();
 
   const appPage = settingsPageFor(pathname);
   const showMcp = listed(mcp.state.status, appPage?.path === '/settings/mcp');
   const showWebhooks = listed(webhooks.state.status, appPage?.path === '/settings/webhooks');
+  // Reminders and activity come with a server that keeps them (ADR 0021, ADR 0023).
+  const reminders = useRemindersSupport();
+  const activity = useNotificationsSupport();
+  const showNotifications = reminders || activity;
+  // Agents come with a server whose token list offers them (THR-201).
+  const agentsOpen = routeId === '/_app/w/$workspaceId/agents';
+  const showAgents =
+    mcp.state.status === 'ready'
+      ? mcp.state.inventory.agents !== undefined
+      : listed(mcp.state.status, agentsOpen);
+  // Workspace repositories come with a server that connects them per workspace (THR-233).
+  const githubOpen = routeId === '/_app/w/$workspaceId/github';
+  const showGithub = listed(workspaceGithub.state.status, githubOpen);
   // An admin page opened before the server confirms the role is not listed, so it is not shown
   // as the open one either.
   const appHidden =
     (appPage?.section === 'Admin' && !admin) ||
     (appPage?.path === '/settings/mcp' && !showMcp) ||
-    (appPage?.path === '/settings/webhooks' && !showWebhooks);
+    (appPage?.path === '/settings/webhooks' && !showWebhooks) ||
+    (appPage?.path === '/settings/notifications' && !showNotifications);
 
   const projectSection =
     routeId === '/_app/w/$workspaceId/p/$projectId_/settings'
@@ -99,13 +122,18 @@ export function SettingsHub({
             key: `workspace:${workspace.id}`,
             label: workspace.name,
             badge: <Layers aria-hidden className="size-4 shrink-0" />,
-            pages: [workspaceSettingsPage(workspace)],
+            pages: [
+              workspaceSettingsPage(workspace),
+              ...(showAgents ? [workspaceAgentsPage(workspace)] : []),
+              ...(showGithub ? [workspaceGithubPage(workspace)] : []),
+            ],
           },
         ]
       : []),
     ...settingsGroupsFor(admin, {
       '/settings/mcp': showMcp,
       '/settings/webhooks': showWebhooks,
+      '/settings/notifications': showNotifications,
     }),
   ];
 
@@ -118,6 +146,10 @@ export function SettingsHub({
     current = projectPages.find((page) => page.key === key) ?? null;
   } else if (routeId === '/_app/w/$workspaceId/settings' && workspace) {
     current = workspaceSettingsPage(workspace);
+  } else if (agentsOpen && workspace && showAgents) {
+    current = workspaceAgentsPage(workspace);
+  } else if (githubOpen && workspace && showGithub) {
+    current = workspaceGithubPage(workspace);
   } else if (!appHidden) {
     current = appPage;
   }
@@ -137,16 +169,18 @@ export function SettingsHub({
     <McpSettingsContext value={mcp}>
       <WebhookSettingsContext value={webhooks}>
         <GithubConnectionContext value={github}>
-          <SettingsLayout
-            title="Settings"
-            groups={groups}
-            current={current}
-            wide={wide}
-            back={back}
-            roomy={!appHidden && appPage?.section === 'Admin'}
-          >
-            {children}
-          </SettingsLayout>
+          <WorkspaceGithubContext value={workspaceGithub}>
+            <SettingsLayout
+              title="Settings"
+              groups={groups}
+              current={current}
+              wide={wide}
+              back={back}
+              roomy={!appHidden && appPage?.section === 'Admin'}
+            >
+              {children}
+            </SettingsLayout>
+          </WorkspaceGithubContext>
         </GithubConnectionContext>
       </WebhookSettingsContext>
     </McpSettingsContext>

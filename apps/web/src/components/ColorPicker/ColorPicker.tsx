@@ -10,17 +10,18 @@ export function colorName(color: Color) {
   return color === 'dark-blue' ? 'Indigo' : color.charAt(0).toUpperCase() + color.slice(1);
 }
 
-type Props =
+type Props = { legend?: string } & (
   | { allowNone?: false; value: Color; onChange: (color: Color) => void }
-  | { allowNone: true; value: Color | null; onChange: (color: Color | null) => void };
+  | { allowNone: true; value: Color | null; onChange: (color: Color | null) => void }
+);
 
 export function ColorPicker(props: Props) {
-  const { value, onChange, allowNone } = props;
+  const { value, onChange, allowNone, legend } = props;
   const reduced = useReducedMotion();
   return (
     <fieldset className="grid grid-cols-6 justify-items-center gap-2">
       <legend className="mb-2 text-sm font-medium">
-        {allowNone ? 'Status color' : 'Project color'}
+        {legend ?? (allowNone ? 'Status color' : 'Project color')}
       </legend>
       {(allowNone ? [null, ...COLORS] : COLORS).map((color) => {
         const label = color === null ? 'No color' : colorName(color);

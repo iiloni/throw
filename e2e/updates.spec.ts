@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 import { signUp } from './helpers';
 
 const current = '00000000-0000-4000-8000-000000000001';
@@ -60,7 +60,16 @@ test('web update prompt only appears for a different deployed build and stays av
       ];
   for (const control of marked) {
     await expect(control).toHaveAttribute('aria-description', 'Update available');
-    await expect(control.locator('[data-update-dot]')).toBeVisible();
+    // The rail's Settings also keeps the dot its shut state shows on the icon (`rail-shut`),
+    // faded out while it is open, so the two can cross-fade as it springs.
+    await expect(control.locator('[data-update-dot]:not(.rail-shut)')).toBeVisible();
+  }
+  if (!isMobile) {
+    await page.getByRole('button', { name: 'Collapse navigation', exact: true }).click();
+    const shut = page
+      .getByRole('link', { name: 'Settings', exact: true })
+      .locator('[data-update-dot].rail-shut');
+    await expect(shut).toHaveCSS('opacity', '1');
   }
 });
 

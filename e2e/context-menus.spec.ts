@@ -1,10 +1,12 @@
-import { expect, type Page, test } from '@playwright/test';
-import { card, finger, fixture, workspaceFixture } from './board-helpers';
+import { boardAtRest, card, finger, fixture, workspaceFixture } from './board-helpers';
+import { expect, type Locator, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT } from './helpers';
 
 const rail = (page: Page) => page.getByRole('complementary', { name: 'Navigation rail' });
 const menu = (page: Page) => page.getByRole('menu');
 const item = (page: Page, name: string) => menu(page).getByRole('menuitem', { name, exact: true });
+/** `ContextMenuTrigger`'s hold for a menu (`LONG_PRESS_MS` in `components/ui/context-menu.tsx`). */
+const LONG_PRESS_MS = 500;
 
 test.describe('desktop context menus', () => {
   test.skip(({ isMobile }) => isMobile, 'Right-click menus are on the desktop rail and columns');
@@ -119,7 +121,7 @@ test.describe('desktop context menus', () => {
     });
   });
 
-  test('category columns on the workspace board only fold', async ({ page }) => {
+  test('columns on the workspace board only fold', async ({ page }) => {
     await workspaceFixture(page);
     await page.getByRole('button', { name: 'Collapse Active column', exact: true }).click({
       button: 'right',
@@ -151,13 +153,23 @@ test.describe('a touch screen with the desktop layout', () => {
     page,
   }) => {
     const board = await fixture(page);
+    // Pressed only once the board's first, busiest moments are over: the hold is the page's own
+    // timer, and a main thread stalled past it would take the lift first and cancel the press.
+    await boardAtRest(page);
     const touch = await finger(page);
     const boardUrl = page.url();
+    // Held past the hold until the menu shows, as a finger waits for it, then lifted: the menu
+    // stays open and the lift acts on nothing beneath it.
+    const longPress = async (target: Locator, opened: Locator) => {
+      await touch.press(target, LONG_PRESS_MS);
+      await expect(opened).toBeVisible();
+      await touch.lift();
+      await expect(opened).toBeVisible();
+    };
 
     // A column header: held, it opens the menu and does not fold the column on the lift.
     const review = page.locator(`[data-column="${board.status('Review')}"]`);
-    await touch.press(page.getByRole('button', { name: 'Collapse Review column' }), 650);
-    await touch.lift();
+    await longPress(page.getByRole('button', { name: 'Collapse Review column' }), menu(page));
     await expect(menu(page)).toHaveAttribute('aria-label', 'Review column actions');
     await expect(review).not.toHaveAttribute('data-collapsed');
     await page.keyboard.press('Escape');
@@ -167,16 +179,18 @@ test.describe('a touch screen with the desktop layout', () => {
     await expect(review).toHaveAttribute('data-collapsed', '');
 
     // A project in the rail: the menu, and the board stays where it is.
-    await touch.press(rail(page).getByRole('link', { name: 'Real board', exact: true }), 650);
-    await touch.lift();
-    await expect(item(page, 'Project settings')).toBeVisible();
+    await longPress(
+      rail(page).getByRole('link', { name: 'Real board', exact: true }),
+      item(page, 'Project settings'),
+    );
     expect(page.url()).toBe(boardUrl);
     await page.keyboard.press('Escape');
 
     // Settings: the quick menu rather than the Settings page, then a tap on one of its pages.
-    await touch.press(rail(page).getByRole('link', { name: 'Settings', exact: true }), 650);
-    await touch.lift();
-    await expect(menu(page).getByRole('menuitemcheckbox').first()).toBeVisible();
+    await longPress(
+      rail(page).getByRole('link', { name: 'Settings', exact: true }),
+      menu(page).getByRole('menuitemcheckbox').first(),
+    );
     await page.waitForTimeout(400);
     expect(page.url()).toBe(boardUrl);
     await touch.tap(item(page, 'Account'));

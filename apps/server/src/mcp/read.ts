@@ -1,5 +1,6 @@
 import {
   type ActivityChange,
+  commentExcerpt,
   descriptionSchema,
   type McpInput,
   type McpOutput,
@@ -26,6 +27,8 @@ import {
 import { alias } from 'drizzle-orm/pg-core';
 import { db } from '../db/client';
 import {
+  agents,
+  commentReactions,
   comments,
   githubReleases,
   projects,
@@ -42,12 +45,100 @@ import {
 import { publicLink } from '../github/linkData';
 import { publicRelease } from '../github/releases';
 import type { McpActor } from '../lib/mcpTokens';
+import { mentionsIn, mentionsYou } from '../lib/mentionables';
 import { memberWorkspaces } from '../lib/workspaces';
+import { inScope, notFoundMessage, reaches } from './grant';
 import { blocksToMarkdown } from './markdown';
 
 export class ToolError extends Error {}
 
-const workspacesFor = (actor: McpActor) => memberWorkspaces(db, actor.userId, actor.workspaceId);
+type RepliedComment = NonNullable<McpOutput<'get_task'>['comments']['items'][number]['replyTo']>;
+
+/** Each comment the page's replies answer, wherever it is. */
+async function repliedComments(actor: McpActor, page: readonly { replyToId: string | null }[]) {
+  const ids = [...new Set(page.flatMap(({ replyToId }) => (replyToId ? [replyToId] : [])))];
+  if (ids.length === 0) return [];
+  return db
+    .select({
+      id: comments.id,
+      userId: comments.userId,
+      viaTokenName: comments.viaTokenName,
+      viaAgentId: comments.viaAgentId,
+      body: comments.body,
+    })
+    .from(comments)
+    .where(and(inArray(comments.id, ids), inArray(comments.workspaceId, workspacesFor(actor))));
+}
+
+/**
+ * The names the agents behind a page's comments and changes have now, so an agent that was
+ * renamed or merged reads as it is. An agent since deleted reads as no agent.
+ */
+async function agentNames(actor: McpActor, ids: readonly (string | null)[]) {
+  const wanted = [...new Set(ids.filter((id): id is string => id !== null))];
+  if (wanted.length === 0) return () => null;
+  const rows = await db
+    .select({ id: agents.id, name: agents.name })
+    .from(agents)
+    .where(and(inArray(agents.id, wanted), inArray(agents.workspaceId, workspacesFor(actor))));
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  return (id: string | null) => (id && byId.get(id)) || null;
+}
+
+type ReactionGroup = McpOutput<'get_task'>['comments']['items'][number]['reactions'][number];
+
+/** The reactions on a page of comments, grouped by emoji in the order each was first used. */
+async function reactionsOn(actor: McpActor, commentIds: string[]) {
+  const byComment = new Map<string, ReactionGroup[]>();
+  if (commentIds.length === 0) return byComment;
+  const rows = await db
+    .select({
+      commentId: commentReactions.commentId,
+      emoji: commentReactions.emoji,
+      userId: commentReactions.userId,
+      viaTokenId: commentReactions.viaTokenId,
+      viaTokenName: commentReactions.viaTokenName,
+      viaAgentId: commentReactions.viaAgentId,
+    })
+    .from(commentReactions)
+    .where(
+      and(
+        inArray(commentReactions.commentId, commentIds),
+        inArray(commentReactions.workspaceId, workspacesFor(actor)),
+      ),
+    )
+    .orderBy(asc(commentReactions.createdAt), asc(commentReactions.id));
+  const agentOf = await agentNames(
+    actor,
+    rows.map(({ viaAgentId }) => viaAgentId),
+  );
+  for (const row of rows) {
+    const groups = byComment.get(row.commentId) ?? [];
+    byComment.set(row.commentId, groups);
+    let group = groups.find(({ emoji }) => emoji === row.emoji);
+    if (!group) {
+      group = { emoji: row.emoji, count: 0, reactors: [], byYou: false };
+      groups.push(group);
+    }
+    group.count += 1;
+    group.reactors.push({
+      userId: row.userId,
+      viaTokenName: row.viaTokenName,
+      agent: agentOf(row.viaAgentId),
+    });
+    // The agent this call acts as, through this token: on a shared token each agent its own.
+    if (
+      row.userId === actor.userId &&
+      row.viaTokenId === actor.tokenId &&
+      row.viaAgentId === actor.viaAgentId
+    )
+      group.byYou = true;
+  }
+  return byComment;
+}
+
+const workspacesFor = (actor: { userId: string; workspaceId: string }) =>
+  memberWorkspaces(db, actor.userId, actor.workspaceId);
 
 function uuidPage<T extends { id: string }>(rows: T[], { limit }: McpPageInput) {
   const items = rows.slice(0, limit);
@@ -60,7 +151,10 @@ function timelinePage<T extends { id: string; createdAt: string }>(rows: T[], li
   return { items, nextCursor: cursor ? { id: cursor.id, createdAt: cursor.createdAt } : null };
 }
 
-export async function listWorkspaces(actor: McpActor): Promise<McpOutput<'list_workspaces'>> {
+export async function listWorkspaces(actor: {
+  userId: string;
+  workspaceId: string;
+}): Promise<McpOutput<'list_workspaces'>> {
   const items = await db
     .select({
       id: workspaces.id,
@@ -70,6 +164,46 @@ export async function listWorkspaces(actor: McpActor): Promise<McpOutput<'list_w
     .from(workspaces)
     .where(inArray(workspaces.id, workspacesFor(actor)));
   return { items };
+}
+
+/** The agent the connection acts as, for its role in `initialize` (THR-201). */
+export async function connectionAgent(actor: McpActor) {
+  const [agent] = await db
+    .select({ name: agents.name, subtitle: agents.subtitle, instructions: agents.instructions })
+    .from(agents)
+    .where(and(eq(agents.id, actor.viaAgentId), eq(agents.workspaceId, actor.workspaceId)));
+  return agent ?? null;
+}
+
+/**
+ * The projects an agent limited to some reaches, by key, trashed ones included since its
+ * tools still reach them; null when it reaches all.
+ */
+export async function scopeProjects(actor: McpActor) {
+  if (actor.projectIds === null) return null;
+  return db
+    .select({
+      key: projects.key,
+      name: projects.name,
+      trashed: sql<boolean>`${projects.deletedAt} IS NOT NULL`,
+    })
+    .from(projects)
+    .where(and(inArray(projects.workspaceId, workspacesFor(actor)), inScope(actor, projects.id)))
+    .orderBy(asc(projects.key));
+}
+
+/** Every project of a shared token's workspace (THR-237), to name its agents' projects. */
+export function workspaceProjects(credential: { userId: string; workspaceId: string }) {
+  return db
+    .select({
+      id: projects.id,
+      key: projects.key,
+      name: projects.name,
+      trashed: sql<boolean>`${projects.deletedAt} IS NOT NULL`,
+    })
+    .from(projects)
+    .where(inArray(projects.workspaceId, workspacesFor(credential)))
+    .orderBy(asc(projects.key));
 }
 
 export async function listProjects(
@@ -92,6 +226,7 @@ export async function listProjects(
     .where(
       and(
         inArray(projects.workspaceId, workspacesFor(actor)),
+        inScope(actor, projects.id),
         input.includeTrashed ? undefined : isNull(projects.deletedAt),
         input.cursor ? gt(projects.id, input.cursor) : undefined,
       ),
@@ -105,8 +240,14 @@ export async function requireProject(actor: McpActor, id: string) {
   const [project] = await db
     .select({ id: projects.id })
     .from(projects)
-    .where(and(eq(projects.id, id), inArray(projects.workspaceId, workspacesFor(actor))));
-  if (!project) throw new ToolError('Project not found.');
+    .where(
+      and(
+        eq(projects.id, id),
+        inArray(projects.workspaceId, workspacesFor(actor)),
+        inScope(actor, projects.id),
+      ),
+    );
+  if (!project) throw new ToolError(notFoundMessage(actor, 'Project'));
 }
 
 export async function listStatuses(
@@ -228,6 +369,7 @@ function taskPage(actor: McpActor, input: McpPageInput, ...filters: (SQL | undef
     .where(
       and(
         inArray(tasks.workspaceId, workspacesFor(actor)),
+        inScope(actor, tasks.projectId),
         input.cursor ? gt(tasks.id, input.cursor) : undefined,
         ...filters,
       ),
@@ -250,15 +392,103 @@ export async function findTask(actor: McpActor, reference: string) {
     .select({ id: tasks.id, key })
     .from(tasks)
     .innerJoin(projects, eq(tasks.projectId, projects.id))
-    .where(and(inArray(tasks.workspaceId, workspacesFor(actor)), taskFilter(reference)))
+    .where(
+      and(
+        inArray(tasks.workspaceId, workspacesFor(actor)),
+        inScope(actor, tasks.projectId),
+        taskFilter(reference),
+      ),
+    )
     .limit(1);
   return task;
 }
 
+/**
+ * A task as a parent change weighs it: where it stands in its family, its status and whether
+ * it is in the trash, its parent's or its project's included.
+ */
+export async function findFamily(actor: McpActor, reference: string) {
+  const [task] = await db
+    .select({
+      id: tasks.id,
+      key,
+      projectId: tasks.projectId,
+      parentId: tasks.parentId,
+      statusName: statuses.name,
+      category: statuses.category,
+      effectivelyTrashed: sql<boolean>`${trashed}`,
+      hasSubtasks: sql<boolean>`exists (select 1 from ${tasks} as child where child.parent_id = ${tasks.id})`,
+    })
+    .from(tasks)
+    .innerJoin(projects, eq(tasks.projectId, projects.id))
+    .innerJoin(statuses, eq(tasks.statusId, statuses.id))
+    .leftJoin(parent, eq(tasks.parentId, parent.id))
+    .where(
+      and(
+        inArray(tasks.workspaceId, workspacesFor(actor)),
+        inScope(actor, tasks.projectId),
+        taskFilter(reference),
+      ),
+    )
+    .limit(1);
+  return task;
+}
+
+/** Whether a task's change is already recorded: a retried write the server answers as before. */
+export async function isRecorded(actor: McpActor, taskId: string, changeId: string) {
+  const [entry] = await db
+    .select({ id: taskActivity.id })
+    .from(taskActivity)
+    .where(
+      and(
+        eq(taskActivity.id, changeId),
+        eq(taskActivity.taskId, taskId),
+        inArray(taskActivity.workspaceId, workspacesFor(actor)),
+      ),
+    );
+  return entry !== undefined;
+}
+
 export async function requireTask(actor: McpActor, reference: string) {
   const task = await findTask(actor, reference);
-  if (!task) throw new ToolError('Task not found.');
+  if (!task) throw new ToolError(notFoundMessage(actor, 'Task'));
   return task;
+}
+
+/**
+ * A comment on a task in the agent's projects, for a reaction to it. Absent, or out of reach,
+ * it is refused as not found.
+ */
+export async function requireComment(actor: McpActor, id: string) {
+  const [comment] = await db
+    .select({ id: comments.id })
+    .from(comments)
+    .where(
+      and(
+        eq(comments.id, id),
+        inArray(comments.workspaceId, workspacesFor(actor)),
+        inScope(actor, comments.projectId),
+      ),
+    );
+  if (!comment) throw new ToolError(notFoundMessage(actor, 'Comment'));
+}
+
+/**
+ * Refuses a relation the agent may not change: one with an end in a project it does not
+ * reach. A relation that is gone is left to the write, which answers it as absent.
+ */
+export async function requireRelationInScope(actor: McpActor, id: string) {
+  if (actor.projectIds === null) return;
+  const ends = await db
+    .select({ projectId: tasks.projectId })
+    .from(taskRelations)
+    .innerJoin(
+      tasks,
+      or(eq(tasks.id, taskRelations.sourceTaskId), eq(tasks.id, taskRelations.targetTaskId)),
+    )
+    .where(and(eq(taskRelations.id, id), inArray(taskRelations.workspaceId, workspacesFor(actor))));
+  if (ends.some(({ projectId }) => !reaches(actor, projectId)))
+    throw new ToolError(notFoundMessage(actor, 'Relation'));
 }
 
 export async function listTasks(
@@ -394,13 +624,24 @@ export async function relationTargetOf(actor: McpActor, taskId: string) {
     .innerJoin(projects, eq(tasks.projectId, projects.id))
     .innerJoin(statuses, eq(tasks.statusId, statuses.id))
     .leftJoin(parent, eq(tasks.parentId, parent.id))
-    .where(and(eq(tasks.id, taskId), inArray(tasks.workspaceId, workspacesFor(actor))))
+    .where(
+      and(
+        eq(tasks.id, taskId),
+        inArray(tasks.workspaceId, workspacesFor(actor)),
+        inScope(actor, tasks.projectId),
+      ),
+    )
     .limit(1);
-  if (!target) throw new ToolError('Task not found.');
+  if (!target) throw new ToolError(notFoundMessage(actor, 'Task'));
   return target;
 }
 
-/** A task's relations, as it sees them, with the tasks on their other ends. */
+/**
+ * A task's relations, as it sees them, with the tasks on their other ends. An agent limited
+ * to some projects sees only the relations whose other end it reaches, while `blocked` still
+ * counts every open blocker, as the app's blocked mark does, so it does not pick up work
+ * that waits on something it cannot see.
+ */
 export async function taskRelationsOf(actor: McpActor, taskId: string) {
   const rows = await db
     .select()
@@ -440,7 +681,7 @@ export async function taskRelationsOf(actor: McpActor, taskId: string) {
   const relations = seen
     .flatMap(({ row, role, otherTaskId }) => {
       const task = byId.get(otherTaskId);
-      return task ? [{ id: row.id, relation: role, task }] : [];
+      return task && reaches(actor, task.projectId) ? [{ id: row.id, relation: role, task }] : [];
     })
     .sort(
       (a, b) =>
@@ -469,9 +710,15 @@ export async function getTask(
     .innerJoin(projects, eq(tasks.projectId, projects.id))
     .innerJoin(statuses, eq(tasks.statusId, statuses.id))
     .leftJoin(parent, eq(tasks.parentId, parent.id))
-    .where(and(inArray(tasks.workspaceId, workspacesFor(actor)), taskFilter(input.task)))
+    .where(
+      and(
+        inArray(tasks.workspaceId, workspacesFor(actor)),
+        inScope(actor, tasks.projectId),
+        taskFilter(input.task),
+      ),
+    )
     .limit(1);
-  if (!task) throw new ToolError('Task not found.');
+  if (!task) throw new ToolError(notFoundMessage(actor, 'Task'));
 
   const [subtaskRows, commentRows, historyRows, assignments, linked, githubRows, releases] =
     await Promise.all([
@@ -481,9 +728,11 @@ export async function getTask(
           id: comments.id,
           userId: comments.userId,
           viaTokenName: comments.viaTokenName,
+          viaAgentId: comments.viaAgentId,
           createdAt: timeForCursor(comments.createdAt),
           editedAt: comments.editedAt,
           body: comments.body,
+          replyToId: comments.replyToId,
         })
         .from(comments)
         .where(
@@ -501,6 +750,7 @@ export async function getTask(
           kind: sql<'created' | 'updated'>`${taskActivity.kind}`,
           userId: taskActivity.userId,
           viaTokenName: taskActivity.viaTokenName,
+          viaAgentId: taskActivity.viaAgentId,
           createdAt: timeForCursor(taskActivity.createdAt),
           changes: taskActivity.changes,
         })
@@ -548,7 +798,34 @@ export async function getTask(
     ]);
 
   const commentPage = timelinePage(commentRows, input.comments.limit);
+  const [reactions, replied] = await Promise.all([
+    reactionsOn(
+      actor,
+      commentPage.items.map(({ id }) => id),
+    ),
+    repliedComments(actor, commentPage.items),
+  ]);
+  // One read of the participants' names serves the page's mentions and its replies' quotes.
+  const { mentions, names } = await mentionsIn(db, actor.workspaceId, [
+    ...commentPage.items.map(({ body }) => body),
+    ...replied.map(({ body }) => body),
+  ]);
   const historyPage = timelinePage(historyRows, input.history.limit);
+  const agentOf = await agentNames(actor, [
+    ...commentPage.items.map(({ viaAgentId }) => viaAgentId),
+    ...replied.map(({ viaAgentId }) => viaAgentId),
+    ...historyPage.items.map(({ viaAgentId }) => viaAgentId),
+  ]);
+  const repliedTo = new Map<string, RepliedComment>(
+    replied.map(({ body, viaAgentId, ...comment }) => [
+      comment.id,
+      { ...comment, agent: agentOf(viaAgentId), excerpt: commentExcerpt(body, 140, names) },
+    ]),
+  );
+  const repliedToYou = new Set(
+    replied.filter(({ viaAgentId }) => viaAgentId === actor.viaAgentId).map(({ id }) => id),
+  );
+  const you = mentionsYou(actor);
   const { description, ...row } = task;
   return {
     task: {
@@ -563,16 +840,27 @@ export async function getTask(
     subtasks: uuidPage(subtaskRows.map(summarize), input.subtasks),
     comments: {
       ...commentPage,
-      items: commentPage.items.map(({ body, editedAt, ...item }) => ({
+      items: commentPage.items.map(({ body, editedAt, viaAgentId, ...item }, index) => ({
         ...item,
-        body: blocksToMarkdown(body),
+        agent: agentOf(viaAgentId),
+        byYou: viaAgentId !== null && viaAgentId === actor.viaAgentId,
+        body: blocksToMarkdown(body, names),
         editedAt: editedAt?.toISOString() ?? null,
+        reactions: reactions.get(item.id) ?? [],
+        replyTo: (item.replyToId && repliedTo.get(item.replyToId)) || null,
+        mentions: mentions[index]!,
+        mentionsYou: you(mentions[index]!),
+        repliesToYou:
+          item.replyToId !== null &&
+          repliedToYou.has(item.replyToId) &&
+          viaAgentId !== actor.viaAgentId,
       })),
     },
     history: {
       ...historyPage,
-      items: historyPage.items.map(({ changes, ...item }) => ({
+      items: historyPage.items.map(({ changes, viaAgentId, ...item }) => ({
         ...item,
+        agent: agentOf(viaAgentId),
         changes: exposeChanges(changes),
       })),
     },

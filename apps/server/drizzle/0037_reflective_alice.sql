@@ -1,0 +1,3 @@
+ALTER TABLE "webhooks" ADD COLUMN "agent_trigger" text DEFAULT 'mentions' NOT NULL;--> statement-breakpoint
+ALTER TABLE "webhooks" ADD CONSTRAINT "webhooks_agent_trigger_check" CHECK ("webhooks"."agent_trigger" IN ('mentions', 'project_and_mentions'));--> statement-breakpoint
+ALTER TABLE "webhooks" ADD CONSTRAINT "webhooks_agent_trigger_target" CHECK ("webhooks"."agent_trigger" = 'mentions' OR ("webhooks"."mention_agent_id" IS NOT NULL AND "webhooks"."project_id" IS NOT NULL));

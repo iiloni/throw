@@ -1,14 +1,33 @@
 import { uuidv7 } from 'uuidv7';
-import { compatibleShapeFetch, waitForGithubLinks, waitForGithubReleases } from './compatibility';
+import {
+  checkCompatibility,
+  commentReadsSupported,
+  compatibleShapeFetch,
+  notificationsSupported,
+  waitForCommentReactions,
+  waitForCommentReads,
+  waitForCustomProjectIcons,
+  waitForGithubLinks,
+  waitForGithubReleases,
+  waitForLinkPreviews,
+  waitForNotifications,
+  waitForReminders,
+} from './compatibility';
+import { startupPhases } from './startupPhases';
+
+const signalOf = (input: Parameters<typeof fetch>[0], init?: RequestInit) =>
+  init?.signal ?? (input instanceof Request ? input.signal : undefined);
 
 /** Keep HTTP development sync from occupying every browser connection (ADR 0007). */
 export const shapeFetch: typeof fetch = async (input, init) => {
+  // A cold start reads the device's rows before Electric's catch-up competes for its SQLite.
+  await startupPhases.waitForRemoteSync(signalOf(input, init));
   if (!import.meta.env.DEV) return compatibleShapeFetch(input, init);
   const url = new URL(input instanceof Request ? input.url : input.toString(), location.href);
   if (url.protocol !== 'http:' || url.searchParams.get('live') !== 'true')
     return compatibleShapeFetch(input, init);
 
-  const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+  const signal = signalOf(input, init);
   // Wait on the device, where the delay consumes no connection. Throw-up requests stay fast.
   await new Promise<void>((resolve, reject) => {
     const finish = () => {
@@ -45,13 +64,63 @@ export const shapeFetch: typeof fetch = async (input, init) => {
 };
 
 export const githubLinksShapeFetch: typeof fetch = async (input, init) => {
-  await waitForGithubLinks(init?.signal ?? (input instanceof Request ? input.signal : undefined));
+  await waitForGithubLinks(signalOf(input, init));
   return shapeFetch(input, init);
 };
 
 export const githubReleasesShapeFetch: typeof fetch = async (input, init) => {
-  await waitForGithubReleases(
-    init?.signal ?? (input instanceof Request ? input.signal : undefined),
-  );
+  await waitForGithubReleases(signalOf(input, init));
   return shapeFetch(input, init);
 };
+
+/** An older server has no reactions shape: wait for one that does rather than fail the stream. */
+export const commentReactionsShapeFetch: typeof fetch = async (input, init) => {
+  await waitForCommentReactions(signalOf(input, init));
+  return shapeFetch(input, init);
+};
+
+/** Uploaded project icons, held back the same way until the server says it keeps them. */
+export const projectIconsShapeFetch: typeof fetch = async (input, init) => {
+  await waitForCustomProjectIcons(signalOf(input, init));
+  return shapeFetch(input, init);
+};
+
+/** Link previews (ADR 0020), held back until the server says it keeps them. */
+export const linkPreviewsShapeFetch: typeof fetch = async (input, init) => {
+  await waitForLinkPreviews(signalOf(input, init));
+  return shapeFetch(input, init);
+};
+
+/** The user's own reminders (ADR 0021), held back until the server says it keeps them. */
+export const remindersShapeFetch: typeof fetch = async (input, init) => {
+  await waitForReminders(signalOf(input, init));
+  return shapeFetch(input, init);
+};
+
+/** The user's own comment read state (THR-240), held back until the server says it keeps it. */
+export const commentReadsShapeFetch: typeof fetch = (input, init) =>
+  heldUntilSupported(input, init, waitForCommentReads, commentReadsSupported);
+
+/** The user's activity notifications (ADR 0023), held back until the server keeps them. */
+export const notificationsShapeFetch: typeof fetch = (input, init) =>
+  heldUntilSupported(input, init, waitForNotifications, notificationsSupported);
+
+/**
+ * A shape behind a capability. A cached capability can outlive a downgrade, so a 404 checks
+ * again and, while the server no longer has it, keeps Electric waiting through the gap.
+ */
+async function heldUntilSupported(
+  input: Parameters<typeof fetch>[0],
+  init: RequestInit | undefined,
+  wait: (signal?: AbortSignal | null) => Promise<void>,
+  supported: () => boolean,
+) {
+  for (;;) {
+    await wait(signalOf(input, init));
+    const response = await shapeFetch(input, init);
+    if (response.status !== 404) return response;
+    await checkCompatibility(true);
+    if (supported()) return response;
+    await response.body?.cancel();
+  }
+}

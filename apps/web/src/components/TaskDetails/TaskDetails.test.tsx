@@ -1,7 +1,7 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { Project, Status, Task } from '@throw/shared';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { TaskPaneExpandContext } from '@/components/Board/taskMotionContext';
+import { TaskPaneExpandContext, TaskPaneWidthContext } from '@/components/Board/taskMotionContext';
 import { TaskDetails } from './TaskDetails';
 
 vi.stubGlobal(
@@ -20,6 +20,12 @@ const fake = vi.hoisted(() => ({
   hapticsWarning: vi.fn(),
   hapticsSuccess: vi.fn(),
   toast: vi.fn(),
+  autoClear: vi.fn(),
+}));
+const synced = vi.hoisted(() => ({
+  githubLinks: [] as unknown[],
+  comments: [] as unknown[],
+  previews: new Map<string, unknown>(),
 }));
 
 vi.mock('sonner', () => ({ toast: fake.toast }));
@@ -30,18 +36,27 @@ vi.mock('@/lib/tasks', () => ({
   trashTask: fake.trashTask,
 }));
 vi.mock('@/lib/haptics', () => ({
-  haptics: { warning: fake.hapticsWarning, success: fake.hapticsSuccess, toggle: vi.fn() },
+  haptics: {
+    warning: fake.hapticsWarning,
+    success: fake.hapticsSuccess,
+    toggle: vi.fn(),
+    selection: vi.fn(),
+  },
 }));
 vi.mock('@/lib/collections', () => ({
   useTags: () => ({ tags: [], isLoading: false }),
   useTaskTags: () => ({ taskTags: [], isLoading: false }),
-  useTaskGithubLinksOf: () => ({ links: [], isLoading: false }),
+  useTaskGithubLinksOf: () => ({ links: synced.githubLinks, isLoading: false }),
+  useTaskComments: () => ({ comments: synced.comments, isLoading: false }),
+  useLinkPreviews: () => synced.previews,
   useGithubReleases: () => ({ releases: [], isLoading: false }),
   useTaskGithubReleasesOf: () => ({ bindings: [], isLoading: false }),
+  useTaskReminder: () => undefined,
 }));
+vi.mock('@/lib/notificationsState', () => ({ useAutoClearNotification: fake.autoClear }));
 vi.mock('@/lib/githubLinks', async (original) => ({
   ...(await original<typeof import('@/lib/githubLinks')>()),
-  useGithubRepository: () => null,
+  useGithubRepositories: () => [],
 }));
 vi.mock('@/components/Board/state', () => ({
   board: { use: () => ({ taskTrail: [], openTaskId: 'task-1' }) },
@@ -64,7 +79,12 @@ vi.mock('./TaskDescription', () => ({ TaskDescription: () => null }));
 vi.mock('./TaskDrawer', () => ({ TaskDrawer: () => null }));
 vi.mock('./TaskTimeline', () => ({
   TaskRefusalNotice: () => null,
-  TaskTimeline: () => null,
+  // The Links tab, where narrow panes and phones list a task's links.
+  TaskTimeline: ({
+    links,
+  }: {
+    links?: { inTabs: boolean; count: number; content: import('react').ReactNode };
+  }) => (links?.inTabs ? <div data-links-tab={links.count}>{links.content}</div> : null),
 }));
 
 const project: Project = {
@@ -112,6 +132,9 @@ const baseTask: Task = {
 
 beforeEach(() => {
   for (const mock of Object.values(fake)) mock.mockReset();
+  synced.githubLinks = [];
+  synced.comments = [];
+  synced.previews = new Map();
 });
 
 afterEach(() => {
@@ -137,6 +160,17 @@ it('trashes the task, closes the view, and offers an Undo toast', () => {
   options.action.onClick();
   expect(fake.restoreTask).toHaveBeenCalledWith('task-1');
   expect(fake.hapticsSuccess).toHaveBeenCalledTimes(1);
+});
+
+it('reads the task’s activity notification while it is open', () => {
+  render(<TaskDetails task={baseTask} project={project} statuses={statuses} tasks={[baseTask]} />);
+  expect(fake.autoClear).toHaveBeenCalledWith('task-1', true);
+});
+
+it('leaves a task’s activity unread while another task is the open one', () => {
+  const parent = { ...baseTask, id: 'task-0' };
+  render(<TaskDetails task={parent} project={project} statuses={statuses} tasks={[parent]} />);
+  expect(fake.autoClear).toHaveBeenCalledWith('task-0', false);
 });
 
 it('uses a generic toast label when the task has no identifier yet', () => {
@@ -210,6 +244,39 @@ it('keeps the desktop pane’s toolbars above its card, with no edge blurs', () 
   expect(container.querySelector('[data-task-bottom-blur]')).toBeNull();
 });
 
+it('offers a long desktop task the jump to its end, in its card, until it is there', async () => {
+  const { container } = render(
+    <TaskDetails task={baseTask} project={project} statuses={statuses} tasks={[baseTask]} />,
+  );
+  const card = container.querySelector<HTMLElement>('[data-task-card]')!;
+  const viewport = card.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+  const scrollAt = (scrollTop: number) =>
+    act(() => {
+      Object.defineProperty(viewport, 'scrollHeight', { configurable: true, value: 2000 });
+      Object.defineProperty(viewport, 'clientHeight', { configurable: true, value: 500 });
+      viewport.scrollTop = scrollTop;
+      viewport.dispatchEvent(new Event('scroll'));
+    });
+  // A short task, or one read to its end, offers nothing.
+  expect(screen.queryByRole('button', { name: 'Scroll to bottom' })).toBeNull();
+  scrollAt(1500);
+  expect(screen.queryByRole('button', { name: 'Scroll to bottom' })).toBeNull();
+
+  scrollAt(200);
+  const jump = screen.getByRole('button', { name: 'Scroll to bottom' });
+  expect(card).toContainElement(jump);
+  // The caret stays clear of it.
+  expect(viewport).toHaveClass('scroll-pb-20');
+  fireEvent.click(jump);
+  await waitFor(() => expect(viewport.scrollTop).toBe(1500));
+
+  scrollAt(1500);
+  await waitFor(() =>
+    expect(screen.queryByRole('button', { name: 'Scroll to bottom' })).toBeNull(),
+  );
+  expect(viewport).not.toHaveClass('scroll-pb-20');
+});
+
 it('expands the desktop task from beside Back, and from its shortcut', () => {
   const toggle = vi.fn();
   const { rerender } = render(
@@ -251,4 +318,130 @@ it('offers no expansion on a phone, or with no board to expand over', () => {
   unmount();
   render(<TaskDetails task={baseTask} project={project} statuses={statuses} tasks={[baseTask]} />);
   expect(screen.queryByRole('button', { name: 'Expand task' })).toBeNull();
+});
+
+const paragraph = (...content: object[]) => [{ type: 'paragraph', content, children: [] }];
+const linkTo = (href: string) => ({
+  type: 'link',
+  href,
+  content: [{ type: 'text', text: href, styles: {} }],
+});
+const linkedTask: Task = {
+  ...baseTask,
+  description: paragraph(
+    linkTo('https://example.com/spec'),
+    linkTo('https://github.com/iiloni/throw/pull/9'),
+  ),
+};
+
+it('puts the web links of a task’s text in a wide pane’s side column, past its GitHub links', () => {
+  synced.githubLinks = [linkedGithub()];
+  synced.comments = [
+    {
+      id: 'comment-1',
+      workspaceId: 'workspace-1',
+      projectId: 'project-1',
+      taskId: 'task-1',
+      userId: 'user-1',
+      viaTokenName: null,
+      replyToId: null,
+      body: paragraph({ type: 'text', text: 'Also https://docs.example.org/guide', styles: {} }),
+      createdAt: '2026-10-16T00:00:00Z',
+      editedAt: null,
+    },
+  ];
+  synced.previews = new Map([
+    [
+      'https://example.com/spec',
+      {
+        workspaceId: 'workspace-1',
+        url: 'https://example.com/spec',
+        status: 'ready',
+        title: 'The spec',
+        description: null,
+        siteName: 'Example',
+        imageHash: null,
+        imageWidth: null,
+        imageHeight: null,
+        iconHash: null,
+        hue: 140,
+        fetchedAt: '2026-10-15T00:00:00Z',
+      },
+    ],
+  ]);
+  const { container } = render(
+    <TaskPaneWidthContext.Provider value={800}>
+      <TaskDetails task={linkedTask} project={project} statuses={statuses} tasks={[linkedTask]} />
+    </TaskPaneWidthContext.Provider>,
+  );
+  const column = container.querySelector<HTMLElement>('[data-task-column]')!;
+  expect(column.getAttribute('aria-hidden')).toBeNull();
+  // In document order: the GitHub link first, then the web links in reading order.
+  const items = [
+    ...column.querySelectorAll<HTMLElement>('[data-github-link], [data-link-card]'),
+  ].map((item) => item.dataset.linkCard ?? 'github');
+  expect(items).toEqual(['github', 'https://example.com/spec', 'https://docs.example.org/guide']);
+  expect(screen.getByRole('article', { name: 'The spec' }).dataset.linkHue).toBe('140');
+});
+
+it('keeps the side column shut for a task whose only link is its own pull request', () => {
+  synced.githubLinks = [];
+  const task: Task = {
+    ...baseTask,
+    description: paragraph(linkTo('https://github.com/iiloni/throw/pull/9')),
+  };
+  const { container, rerender } = render(
+    <TaskPaneWidthContext.Provider value={800}>
+      <TaskDetails task={task} project={project} statuses={statuses} tasks={[task]} />
+    </TaskPaneWidthContext.Provider>,
+  );
+  // Before the pull request is linked its address is a web link and opens the column.
+  expect(container.querySelector('[data-task-column]')?.getAttribute('aria-hidden')).toBeNull();
+  synced.githubLinks = [linkedGithub()];
+  rerender(
+    <TaskPaneWidthContext.Provider value={800}>
+      <TaskDetails task={task} project={project} statuses={statuses} tasks={[task]} />
+    </TaskPaneWidthContext.Provider>,
+  );
+  expect(container.querySelectorAll('[data-link-card]')).toHaveLength(0);
+});
+
+function linkedGithub() {
+  return {
+    id: 'link-2',
+    workspaceId: 'workspace-1',
+    projectId: 'project-1',
+    taskId: 'task-1',
+    repo: 'iiloni/throw',
+    kind: 'pr',
+    number: 9,
+    url: 'https://github.com/iiloni/throw/pull/9',
+    title: 'The fix',
+    state: 'open',
+    reviewDecision: null,
+    checksSummary: null,
+    branch: null,
+    mergeCommitSha: null,
+    mergedAt: null,
+    createdAt: '2026-10-15T00:00:00Z',
+    updatedAt: '2026-10-15T00:00:00Z',
+  };
+}
+
+it('lists a phone task’s web links in its Links tab', () => {
+  const { container } = render(
+    <TaskDetails
+      task={linkedTask}
+      project={project}
+      statuses={statuses}
+      tasks={[linkedTask]}
+      phone
+    />,
+  );
+  const tab = container.querySelector<HTMLElement>('[data-links-tab]')!;
+  expect(tab.dataset.linksTab).toBe('2');
+  expect(
+    [...tab.querySelectorAll<HTMLElement>('[data-link-card]')].map((card) => card.dataset.linkCard),
+  ).toEqual(['https://example.com/spec', 'https://github.com/iiloni/throw/pull/9']);
+  expect(container.querySelector('[data-task-column]')).toBeNull();
 });

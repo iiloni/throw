@@ -1,19 +1,32 @@
 import type {
   ActivityChange,
   ActivityKind,
+  AgentAccess,
+  AgentScope,
   Color,
   CommentBody,
   Description,
   GithubAuthMode,
   GithubDeliveryStatus,
+  LinkPreviewStatus,
+  NotificationActor,
+  NotificationKind,
+  NotificationSettings,
+  NotificationSummary,
   Priority,
   PriorityNames,
+  ProjectIconContentType,
+  Recurrence,
+  ReminderTimes,
   Size,
   StatusCategory,
   TagIconName,
   TaskGithubLink,
   TaskRelationKind,
+  WebhookAgentTrigger,
+  WebhookChangeType,
   WebhookPayload,
+  WebhookSource,
   WorkspaceRole,
 } from '@throw/shared';
 import { sql } from 'drizzle-orm';
@@ -23,6 +36,7 @@ import {
   boolean,
   check,
   customType,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -31,6 +45,7 @@ import {
   smallint,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
@@ -38,6 +53,7 @@ import type { WebhookFold } from '../webhooks/fold';
 
 const createdAt = () => timestamp({ withTimezone: true }).notNull().defaultNow();
 const xid8 = customType<{ data: string }>({ dataType: () => 'xid8' });
+const bytea = customType<{ data: Buffer }>({ dataType: () => 'bytea' });
 const writingTxid = () => xid8().notNull().default(sql`pg_current_xact_id()`);
 // Preserve the order of older events when migration or restore gives them a shared xid.
 const feedOrder = () => bigint({ mode: 'bigint' }).notNull().default(sql`0`);
@@ -146,7 +162,70 @@ export const workspaces = pgTable('workspaces', {
   updatedAt: updatedAt(),
 });
 
-/** Workspace-scoped credentials used only by the external MCP endpoint. */
+/**
+ * An agent someone connects to a workspace through MCP (docs/data-model.md, "Agent"): a role,
+ * named apart from the tokens it connects with (THR-201). Its tokens come and go as it moves
+ * between machines, while comments mention, quote and badge the agent itself.
+ */
+export const agents = pgTable(
+  'agents',
+  {
+    id: uuid().primaryKey(),
+    userId: text()
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    workspaceId: uuid()
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    name: text().notNull(),
+    /** A short role line shown under its name. */
+    subtitle: text(),
+    /** A project color key and bundled icon name, for its pills and badges. */
+    color: text().$type<Color>(),
+    icon: text(),
+    /** Role instructions, read over MCP after the workspace's (ADR 0014). */
+    instructions: text(),
+    /** Refuses its clients' requests until resumed, keeping their tokens. */
+    paused: boolean().notNull().default(false),
+    /** What its clients may do over MCP (THR-215). Agents from before tiers keep full access. */
+    access: text().$type<AgentAccess>().notNull().default('full'),
+    /** `all` reaches every project in the workspace; `selected` only `agent_project_scopes`. */
+    projectScope: text().$type<'all' | 'selected'>().notNull().default('all'),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex().on(table.workspaceId, table.userId, table.name),
+    check('agents_access_check', sql`${table.access} IN ('read_comment', 'contributor', 'full')`),
+    check('agents_project_scope_check', sql`${table.projectScope} IN ('all', 'selected')`),
+  ],
+);
+
+/**
+ * The projects an agent with a `selected` scope reaches. A project purged for good leaves its
+ * agents' allowlists with it; one in the trash stays on them, for when it is restored.
+ */
+export const agentProjectScopes = pgTable(
+  'agent_project_scopes',
+  {
+    agentId: uuid()
+      .notNull()
+      .references(() => agents.id, { onDelete: 'cascade' }),
+    projectId: uuid()
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.agentId, table.projectId] }),
+    index().on(table.projectId),
+  ],
+);
+
+/**
+ * Workspace-scoped credentials used only by the external MCP endpoint. A `pinned` token acts
+ * as its one agent; a `selected` or `all` token (THR-237) acts per call as one of the
+ * owner's agents in its workspace (`mcp_token_agents` lists a `selected` token's), with
+ * `agent_id` as the default (null: every call names its agent).
+ */
 export const mcpTokens = pgTable(
   'mcp_tokens',
   {
@@ -157,14 +236,48 @@ export const mcpTokens = pgTable(
     workspaceId: uuid()
       .notNull()
       .references(() => workspaces.id, { onDelete: 'cascade' }),
+    /**
+     * Set null when the agent goes, which only a shared token's default can be: a pinned
+     * token's agent is deleted with the token first (`deleteAgent`), as the check requires.
+     */
+    agentId: uuid().references(() => agents.id, { onDelete: 'set null' }),
+    agentScope: text().$type<AgentScope>().notNull().default('pinned'),
     name: text().notNull(),
     digest: text().unique(),
     clientId: text(),
     clientName: text(),
     resource: text(),
     createdAt: createdAt(),
+    /** When it last reached the MCP endpoint, written at most once a minute. */
+    lastUsedAt: timestamp({ withTimezone: true }),
   },
-  (table) => [index().on(table.userId), index().on(table.workspaceId)],
+  (table) => [
+    index().on(table.userId),
+    index().on(table.workspaceId),
+    index().on(table.agentId),
+    check(
+      'mcp_tokens_agent_scope_check',
+      sql`${table.agentScope} IN ('pinned', 'selected', 'all')`,
+    ),
+    check(
+      'mcp_tokens_pinned_agent_check',
+      sql`${table.agentScope} <> 'pinned' OR ${table.agentId} IS NOT NULL`,
+    ),
+  ],
+);
+
+/** The agents a `selected` token may act as (THR-237). Server-only, as its token is. */
+export const mcpTokenAgents = pgTable(
+  'mcp_token_agents',
+  {
+    tokenId: uuid()
+      .notNull()
+      .references(() => mcpTokens.id, { onDelete: 'cascade' }),
+    agentId: uuid()
+      .notNull()
+      .references(() => agents.id, { onDelete: 'cascade' }),
+  },
+  (table) => [primaryKey({ columns: [table.tokenId, table.agentId] }), index().on(table.agentId)],
 );
 
 export const oauthClients = pgTable('oauth_clients', {
@@ -256,7 +369,39 @@ export const projects = pgTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (table) => [index().on(table.workspaceId), uniqueIndex().on(table.workspaceId, table.key)],
+  (table) => [
+    index().on(table.workspaceId),
+    uniqueIndex().on(table.workspaceId, table.key),
+    // The target of composite keys that keep a row's project inside the row's workspace.
+    uniqueIndex().on(table.id, table.workspaceId),
+  ],
+);
+
+/**
+ * A project's uploaded icon (THR-189): one small square PNG or WebP, base64 in `data`, synced
+ * to devices so it shows offline. `hash` is what `projects.icon` names as `custom:<hash>`; the
+ * row goes when the project picks a built-in icon or is purged.
+ */
+export const projectIcons = pgTable(
+  'project_icons',
+  {
+    projectId: uuid()
+      .primaryKey()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    workspaceId: uuid()
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    hash: text().notNull(),
+    contentType: text().$type<ProjectIconContentType>().notNull(),
+    data: text().notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    index().on(table.workspaceId),
+    check('project_icons_content_type', sql`${table.contentType} IN ('image/png', 'image/webp')`),
+    check('project_icons_data_length', sql`char_length(${table.data}) <= 90000`),
+  ],
 );
 
 // Rows below a project carry its workspace for membership filters (ADR 0004) and its project
@@ -380,6 +525,8 @@ export const taskActivity = pgTable(
     userId: text().references(() => user.id, { onDelete: 'set null' }),
     viaTokenName: text(),
     viaTokenId: uuid(),
+    /** The agent the token acted as. Not a foreign key, as the token id is not. */
+    viaAgentId: uuid(),
     txid: writingTxid(),
     feedOrder: feedOrder(),
     kind: text().$type<ActivityKind>().notNull(),
@@ -414,13 +561,73 @@ export const comments = pgTable(
     userId: text().references(() => user.id, { onDelete: 'set null' }),
     viaTokenName: text(),
     viaTokenId: uuid(),
+    /** The agent the token acted as, which a merge of agents repoints. */
+    viaAgentId: uuid(),
+    /**
+     * The comment on the same task this one replies to, checked when it is written and never
+     * changed. A reply outlives it as a plain comment.
+     */
+    replyToId: uuid().references((): AnyPgColumn => comments.id, { onDelete: 'set null' }),
     txid: writingTxid(),
     /** A BlockNote document. */
     body: jsonb().$type<CommentBody>().notNull(),
     createdAt: createdAt(),
     editedAt: timestamp({ withTimezone: true }),
   },
-  (table) => [index().on(table.workspaceId, table.txid, table.id), index().on(table.taskId)],
+  (table) => [
+    index().on(table.workspaceId, table.txid, table.id),
+    index().on(table.taskId),
+    // Deleting a comment finds its replies to clear them.
+    index().on(table.replyToId),
+  ],
+);
+
+/**
+ * Emoji reactions on comments (docs/data-model.md, "Comment reaction"). A reactor is a person
+ * on a device (`viaTokenId` null) or that person through one MCP token as one agent, so agents
+ * sharing a token react apart (THR-237), and holds each emoji on a comment once. Reactions go
+ * with their comment, and with the account that made them.
+ */
+export const commentReactions = pgTable(
+  'comment_reactions',
+  {
+    /** UUIDv7 generated by the client so reactions can be added offline. */
+    id: uuid().primaryKey(),
+    workspaceId: uuid()
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    projectId: uuid()
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    taskId: uuid()
+      .notNull()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
+    commentId: uuid()
+      .notNull()
+      .references(() => comments.id, { onDelete: 'cascade' }),
+    userId: text()
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    /** Not a foreign key: a revoked token's reactions stay, named as they were made. */
+    viaTokenId: uuid(),
+    viaTokenName: text(),
+    /** The agent the token acted as. Server-only for now; a merge repoints it. */
+    viaAgentId: uuid(),
+    emoji: text().notNull(),
+    createdAt: timestamp({ withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  },
+  (table) => [
+    index().on(table.workspaceId),
+    index().on(table.taskId),
+    unique('comment_reactions_reactor_emoji')
+      .on(table.commentId, table.userId, table.viaTokenId, table.viaAgentId, table.emoji)
+      .nullsNotDistinct(),
+    check('comment_reactions_emoji_length', sql`char_length(${table.emoji}) BETWEEN 1 AND 32`),
+    check(
+      'comment_reactions_token_named',
+      sql`(${table.viaTokenId} IS NULL) = (${table.viaTokenName} IS NULL)`,
+    ),
+  ],
 );
 
 // Cursor generations change when a restore replaces the live database's history.
@@ -450,6 +657,8 @@ export const structureActivity = pgTable(
     userId: text().references(() => user.id, { onDelete: 'set null' }),
     viaTokenName: text(),
     viaTokenId: uuid(),
+    /** The agent the token acted as, so a shared token's agents tell their writes apart. */
+    viaAgentId: uuid(),
     txid: writingTxid(),
     feedOrder: feedOrder(),
     createdAt: timestamp({ withTimezone: true }).notNull().default(sql`clock_timestamp()`),
@@ -476,6 +685,8 @@ export const commentActivity = pgTable(
     userId: text().references(() => user.id, { onDelete: 'set null' }),
     viaTokenName: text(),
     viaTokenId: uuid(),
+    /** The agent the token acted as, so a shared token's agents tell their writes apart. */
+    viaAgentId: uuid(),
     txid: writingTxid(),
     feedOrder: feedOrder(),
     createdAt: timestamp({ withTimezone: true }).notNull().default(sql`clock_timestamp()`),
@@ -574,6 +785,33 @@ export const webhooks = pgTable(
     enabled: boolean().notNull().default(true),
     /** Waits this long after the last change before sending; 0 sends at once. */
     quietWindowSeconds: integer().notNull().default(0),
+    /**
+     * Follows only comments that `@mention` this agent of the owner's (THR-216); null follows
+     * every change in scope. A merge repoints it, and deleting the agent deletes the webhook
+     * rather than widening it to every change.
+     */
+    mentionAgentId: uuid().references(() => agents.id, { onDelete: 'cascade' }),
+    /**
+     * What a webhook linked to an agent wakes it for (THR-252): `mentions` alone, in its project
+     * or every project the agent reaches, or `project_and_mentions`, every change in its project
+     * and the agent's mentions and replies in any project it reaches, as one webhook. Either way
+     * it follows the agent's pause and project scope, and never the agent's own writes.
+     */
+    agentTrigger: text().$type<WebhookAgentTrigger>().notNull().default('mentions'),
+    /**
+     * The kinds of change it follows (THR-165, `WEBHOOK_CHANGE_TYPES`); null follows all. Linked
+     * to an agent with `project_and_mentions`, these narrow the project's changes, never the
+     * agent's mentions and replies.
+     */
+    changeTypes: text().array().$type<WebhookChangeType[]>(),
+    /**
+     * Statuses of its project whose tasks it follows: a task change is sent while the task is in
+     * one before or after it. Not a foreign key: a deleted status leaves it, which narrows the
+     * webhook rather than widening it, and the list answers only statuses that still exist.
+     */
+    statusIds: uuid().array(),
+    /** Skips GitHub's own changes, such as its status rules' moves (ADR 0017). */
+    ignoreIntegrationWrites: boolean().notNull().default(false),
     lastDeliveryAt: timestamp({ withTimezone: true }),
     lastDeliveryStatus: text().$type<'ok' | 'error'>(),
     lastResponseStatus: smallint(),
@@ -584,11 +822,57 @@ export const webhooks = pgTable(
     index().on(table.userId),
     index().on(table.workspaceId),
     index().on(table.projectId),
+    index().on(table.mentionAgentId),
     check(
       'webhooks_quiet_window_range',
       // MAX_WEBHOOK_QUIET_WINDOW_SECONDS in @throw/shared.
       sql`${table.quietWindowSeconds} BETWEEN 0 AND 600`,
     ),
+    check(
+      'webhooks_agent_trigger_check',
+      sql`${table.agentTrigger} IN ('mentions', 'project_and_mentions')`,
+    ),
+    // Every change in a project, and the agent's mentions: both an agent and a project.
+    check(
+      'webhooks_agent_trigger_target',
+      sql`${table.agentTrigger} = 'mentions' OR (${table.mentionAgentId} IS NOT NULL AND ${table.projectId} IS NOT NULL)`,
+    ),
+    // WEBHOOK_CHANGE_TYPES in @throw/shared.
+    check(
+      'webhooks_change_types_check',
+      sql`${table.changeTypes} IS NULL OR (cardinality(${table.changeTypes}) > 0 AND ${table.changeTypes} <@ ARRAY['created', 'moved', 'edited', 'github', 'deleted', 'comments', 'structure']::text[])`,
+    ),
+    check(
+      'webhooks_status_ids_project',
+      sql`${table.statusIds} IS NULL OR (${table.projectId} IS NOT NULL AND cardinality(${table.statusIds}) > 0)`,
+    ),
+    // An agent's mentions alone are never filtered.
+    check(
+      'webhooks_filters_target',
+      sql`${table.mentionAgentId} IS NULL OR ${table.agentTrigger} = 'project_and_mentions' OR (${table.changeTypes} IS NULL AND ${table.statusIds} IS NULL)`,
+    ),
+  ],
+);
+
+/**
+ * Quiet mode (ADR 0015): a user has paused their webhooks in a workspace while they make a
+ * batch of changes. While the row exists the worker sends none of those webhooks' deliveries,
+ * and every change they follow folds as in a quiet window. Server-only like webhooks.
+ */
+export const webhookQuietModes = pgTable(
+  'webhook_quiet_modes',
+  {
+    userId: text()
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    workspaceId: uuid()
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    since: createdAt(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.workspaceId] }),
+    index().on(table.workspaceId),
   ],
 );
 
@@ -623,6 +907,24 @@ export const webhookDeliveries = pgTable(
      * field values, such as titles, so it is cleared when the worker claims the delivery.
      */
     fold: jsonb().$type<WebhookFold>(),
+    /**
+     * Kinds announced, for narrowing. Null when unknown or no kind applies to a direct
+     * delivery. A fold with no remaining changes stores an empty array.
+     */
+    changeTypes: text().array().$type<WebhookChangeType[]>(),
+    /** Both endpoints of an announced status change, or null when none is announced (THR-293). */
+    taskStatusIds: uuid().array(),
+    /**
+     * Who wrote what it announces (`user`, `token`, `github`), every source folded into it, so
+     * narrowing by source keeps a delivery while any of its writers still counts. Null for
+     * deliveries from before, which narrowing reads from the payload's actor.
+     */
+    sources: text().array().$type<WebhookSource[]>(),
+    /**
+     * For a comment notice, the agents it newly mentions or (a new reply) answers, which the
+     * payload's full `mentions` cannot tell apart from mentions an edit kept.
+     */
+    addressedAgentIds: uuid().array(),
   },
   (table) => [
     index().on(table.nextAttemptAt).where(sql`${table.status} = 'pending'`),
@@ -636,10 +938,11 @@ export const webhookDeliveries = pgTable(
 );
 
 /**
- * A project's connection to one GitHub repository (ADR 0017). Server-only like webhooks:
- * never synced, excluded from backups and cleared by a restore, because it holds the inbound
- * webhook secret and an optional access token, both encrypted under the server's auth secret.
- * It belongs to the project, so any member of its workspace manages it (ADR 0004).
+ * A workspace's connection to one GitHub repository (ADR 0017), at most one per repository
+ * compared without regard to case. Server-only like webhooks: never synced, excluded from
+ * backups and cleared by a restore, because it holds the inbound webhook secret and an optional
+ * access token, both encrypted under the server's auth secret. Any member of the workspace
+ * manages it (ADR 0004); projects follow it through `project_github_connections`.
  */
 export const githubConnections = pgTable(
   'github_connections',
@@ -648,10 +951,6 @@ export const githubConnections = pgTable(
     workspaceId: uuid()
       .notNull()
       .references(() => workspaces.id, { onDelete: 'cascade' }),
-    projectId: uuid()
-      .notNull()
-      .unique()
-      .references(() => projects.id, { onDelete: 'cascade' }),
     /** `owner/repo` as it was entered; deliveries compare it without regard to case. */
     repository: text().notNull(),
     authMode: text().$type<GithubAuthMode>().notNull().default('webhook'),
@@ -666,18 +965,15 @@ export const githubConnections = pgTable(
     lastDeliveryEvent: text(),
     lastDeliveryStatus: text().$type<GithubDeliveryStatus>(),
     lastDeliveryDetail: text(),
-    // Status rules (ADR 0017): the status each event moves linked tasks to, or null when off.
-    // Routes check a status is the project's own; deleting one turns its rules off.
-    prDraftOpenedStatusId: uuid().references(() => statuses.id, { onDelete: 'set null' }),
-    prReadyForReviewStatusId: uuid().references(() => statuses.id, { onDelete: 'set null' }),
-    prMergedStatusId: uuid().references(() => statuses.id, { onDelete: 'set null' }),
-    prClosedStatusId: uuid().references(() => statuses.id, { onDelete: 'set null' }),
-    issueClosedStatusId: uuid().references(() => statuses.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (table) => [
-    index().on(table.workspaceId),
+    uniqueIndex('github_connections_repository').on(
+      table.workspaceId,
+      sql`lower(${table.repository})`,
+    ),
+    uniqueIndex().on(table.id, table.workspaceId),
     check('github_connections_auth_mode', sql`${table.authMode} IN ('webhook', 'token')`),
     check(
       'github_connections_token_mode',
@@ -685,6 +981,56 @@ export const githubConnections = pgTable(
     ),
   ],
 );
+
+/**
+ * Which of its workspace's repositories a project follows (ADR 0017): a delivery for the
+ * repository reaches every bound project. Both keys carry the workspace, so a project can only
+ * follow its own workspace's connections. Purging either side removes the binding.
+ * Server-only with the connection.
+ */
+export const projectGithubConnections = pgTable(
+  'project_github_connections',
+  {
+    projectId: uuid().notNull(),
+    connectionId: uuid().notNull(),
+    workspaceId: uuid().notNull(),
+    createdBy: text().references(() => user.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.projectId, table.connectionId] }),
+    foreignKey({
+      name: 'project_github_connections_project_fk',
+      columns: [table.projectId, table.workspaceId],
+      foreignColumns: [projects.id, projects.workspaceId],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'project_github_connections_connection_fk',
+      columns: [table.connectionId, table.workspaceId],
+      foreignColumns: [githubConnections.id, githubConnections.workspaceId],
+    }).onDelete('cascade'),
+    index().on(table.connectionId),
+  ],
+);
+
+/**
+ * A project's GitHub settings, shared by every repository it follows: the status rules (ADR
+ * 0017), each the status an event moves linked tasks to, or null when off. Routes check a
+ * status is the project's own; deleting one turns its rules off. Server-only with the
+ * connections, so a restore clears it.
+ */
+export const projectGithubSettings = pgTable('project_github_settings', {
+  projectId: uuid()
+    .primaryKey()
+    .references(() => projects.id, { onDelete: 'cascade' }),
+  prDraftOpenedStatusId: uuid().references(() => statuses.id, { onDelete: 'set null' }),
+  prReadyForReviewStatusId: uuid().references(() => statuses.id, { onDelete: 'set null' }),
+  prMergedStatusId: uuid().references(() => statuses.id, { onDelete: 'set null' }),
+  prClosedStatusId: uuid().references(() => statuses.id, { onDelete: 'set null' }),
+  issueClosedStatusId: uuid().references(() => statuses.id, { onDelete: 'set null' }),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
 
 /**
  * The `X-GitHub-Delivery` IDs a connection has accepted, so a redelivery is answered without
@@ -747,6 +1093,10 @@ export const taskGithubLinks = pgTable(
     >(),
     reviews:
       jsonb().$type<Record<string, { state: TaskGithubLink['reviewDecision']; id: number }>>(),
+    // The state the last state-changing delivery (`opened`, `closed`…) put the item in, which
+    // its status rules have answered. Null until one arrives: a delivery such as `labeled` can
+    // link an item before its `opened` does (ADR 0017).
+    ruleState: text().$type<TaskGithubLink['state']>(),
   },
   (t) => [
     index().on(t.workspaceId),
@@ -817,4 +1167,215 @@ export const githubTagPushes = pgTable(
     pushedAt: timestamp({ withTimezone: true }),
   },
   (t) => [primaryKey({ columns: [t.projectId, t.repo, t.tagName] })],
+);
+
+/**
+ * What the server found at a web link in a workspace's task descriptions and comments (ADR
+ * 0020), one row per workspace and normalized URL. Writes that add a link add a `pending` row
+ * in their own transaction; the link preview worker (src/linkPreviews) fetches the page and
+ * fills the row, which Electric streams to the workspace's devices.
+ */
+export const linkPreviews = pgTable(
+  'link_previews',
+  {
+    workspaceId: uuid()
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    url: text().notNull(),
+    status: text().$type<LinkPreviewStatus>().notNull().default('pending'),
+    title: text(),
+    description: text(),
+    siteName: text(),
+    imageHash: text(),
+    imageWidth: integer(),
+    imageHeight: integer(),
+    iconHash: text(),
+    /** The site's color as an OKLCH hue, or null when it has no clear one. */
+    hue: integer(),
+    fetchedAt: timestamp({ withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.url] }),
+    // The worker finds what is left to fetch.
+    index().on(t.url).where(sql`${t.status} = 'pending'`),
+    check('link_previews_status', sql`${t.status} IN ('pending', 'ready', 'failed')`),
+  ],
+);
+
+/**
+ * Thumbnails (WebP) and site icons (PNG), resized on the server and named by the SHA-256 of
+ * their bytes. They are copies of public web content shared by every workspace that links to
+ * them, and are served without auth so plain `<img>` tags load them (ADR 0020).
+ */
+export const linkPreviewAssets = pgTable('link_preview_assets', {
+  hash: text().primaryKey(),
+  contentType: text().notNull(),
+  data: bytea().notNull(),
+  createdAt: createdAt(),
+});
+
+/** Personal schedules. Leaving the workspace also removes the user's synced rows. */
+export const reminders = pgTable(
+  'reminders',
+  {
+    userId: text().notNull(),
+    taskId: uuid()
+      .notNull()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
+    workspaceId: uuid().notNull(),
+    kind: text({ enum: ['time'] })
+      .notNull()
+      .default('time'),
+    startsAt: text().notNull(),
+    nextAt: text(),
+    timeZone: text(),
+    recurrence: jsonb().$type<Recurrence>(),
+    snoozedUntil: timestamp({ withTimezone: true }),
+    lastFiredAt: timestamp({ withTimezone: true }),
+    fireAt: timestamp({ withTimezone: true }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.taskId] }),
+    foreignKey({
+      columns: [table.workspaceId, table.userId],
+      foreignColumns: [workspaceMembers.workspaceId, workspaceMembers.userId],
+    }).onDelete('cascade'),
+    index().on(table.taskId),
+    index().on(table.workspaceId, table.userId),
+    index().on(table.fireAt).where(sql`${table.fireAt} IS NOT NULL`),
+  ],
+);
+
+/**
+ * How far each person has read each task's comments, across their devices (THR-240). Private
+ * to the reader, as reminders are: leaving the workspace or purging the task removes it.
+ */
+export const taskCommentReads = pgTable(
+  'task_comment_reads',
+  {
+    userId: text().notNull(),
+    taskId: uuid()
+      .notNull()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
+    workspaceId: uuid().notNull(),
+    readAt: timestamp({ withTimezone: true }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.taskId] }),
+    foreignKey({
+      columns: [table.workspaceId, table.userId],
+      foreignColumns: [workspaceMembers.workspaceId, workspaceMembers.userId],
+    }).onDelete('cascade'),
+    index().on(table.taskId),
+    index().on(table.workspaceId, table.userId),
+  ],
+);
+
+export const taskNotifications = pgTable(
+  'task_notifications',
+  {
+    userId: text().notNull(),
+    taskId: uuid()
+      .notNull()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
+    workspaceId: uuid().notNull(),
+    projectId: uuid()
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    lastEventAt: timestamp({ withTimezone: true }).notNull(),
+    readAt: timestamp({ withTimezone: true }),
+    eventCount: integer().notNull().default(1),
+    kinds: jsonb().$type<NotificationKind[]>().notNull(),
+    hasMention: boolean().notNull().default(false),
+    latestKind: text().$type<NotificationKind>().notNull(),
+    latestActor: jsonb().$type<NotificationActor>().notNull(),
+    latestSummary: jsonb().$type<NotificationSummary>().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.taskId] }),
+    foreignKey({
+      name: 'task_notifications_membership_fk',
+      columns: [table.workspaceId, table.userId],
+      foreignColumns: [workspaceMembers.workspaceId, workspaceMembers.userId],
+    }).onDelete('cascade'),
+    index().on(table.workspaceId, table.userId, table.lastEventAt.desc()),
+    index().on(table.taskId),
+    index().on(table.projectId),
+    index()
+      .on(table.readAt)
+      .where(sql`${table.readAt} IS NOT NULL AND ${table.lastEventAt} <= ${table.readAt}`),
+  ],
+);
+
+export const notificationSettings = pgTable(
+  'notification_settings',
+  {
+    userId: text()
+      .primaryKey()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    mentionsAndReplies: boolean().notNull().default(true),
+    comments: boolean().notNull().default(true),
+    statusChanges: boolean().notNull().default(true),
+    newTasks: boolean().notNull().default(false),
+    pushMode: text().$type<NotificationSettings['pushMode']>().notNull().default('off'),
+    markCommentsReadOnNotificationRead: boolean().notNull().default(false),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    check('notification_push_mode', sql`${table.pushMode} IN ('off', 'mentions', 'all')`),
+  ],
+);
+
+export const notificationMutedProjects = pgTable(
+  'notification_muted_projects',
+  {
+    userId: text().notNull(),
+    projectId: uuid()
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    workspaceId: uuid().notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.projectId] }),
+    foreignKey({
+      name: 'notification_muted_projects_membership_fk',
+      columns: [table.workspaceId, table.userId],
+      foreignColumns: [workspaceMembers.workspaceId, workspaceMembers.userId],
+    }).onDelete('cascade'),
+    index().on(table.projectId),
+    index().on(table.workspaceId, table.userId),
+  ],
+);
+
+export const reminderSettings = pgTable('reminder_settings', {
+  userId: text()
+    .primaryKey()
+    .references(() => user.id, { onDelete: 'cascade' }),
+  timeZone: text(),
+  times: jsonb().$type<ReminderTimes>(),
+  snoozeMinutes: integer().notNull().default(30),
+});
+
+export const pushKeys = pgTable('push_keys', {
+  id: text().primaryKey(),
+  publicKey: text().notNull(),
+  privateKey: text().notNull(),
+  createdAt: createdAt(),
+});
+
+export const pushSubscriptions = pgTable(
+  'push_subscriptions',
+  {
+    userId: text()
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    endpoint: text().notNull(),
+    p256dh: text().notNull(),
+    auth: text().notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.endpoint] })],
 );

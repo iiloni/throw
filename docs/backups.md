@@ -17,12 +17,16 @@ and `manifest.json` (format/version, creating release, newest migration, display
 secret fingerprint and SHA-256/size of every file). ZIP64 and streaming avoid memory/4 GiB
 limits. Verification rejects unexpected members, damaged checksums, and Catch archives.
 Any unzip tool can read it; `pg_restore` can read the dump independently of Throw.
-Sessions, MCP tokens, OAuth grants, codes, access and refresh tokens, pending consent requests,
-registered OAuth clients, MCP structure replay records, webhooks and their delivery queue, and
-GitHub connections and their delivery IDs are excluded, including when restoring a dump that
-contains them. After a restore, reconnect OAuth clients, issue fresh MCP tokens, recreate webhooks for the clients you
-want to reconnect, and connect projects to GitHub again (updating the webhook's URL and secret
-on GitHub).
+Sessions, MCP tokens and the agents each shared token may act as, OAuth grants, codes, access and refresh tokens, pending consent requests,
+registered OAuth clients, MCP structure replay records, webhooks with their delivery queue and quiet mode, and
+GitHub connections with their delivery IDs, the projects bound to them and the projects' GitHub
+status rules are excluded, including when restoring a dump that contains them. After a restore,
+reconnect OAuth clients, issue fresh MCP tokens, recreate webhooks for the clients you want to
+reconnect, and connect the workspace's repositories to GitHub again, bind their projects and
+choose their status rules (updating each webhook's URL and secret on GitHub). Task links,
+releases and release bindings are kept.
+Backups also retain personal reminders, reminder settings, the server VAPID key and browser
+subscriptions. A holder of the archive can use those keys to send notifications to subscribed browsers.
 Invite hashes and claim history are restored as of backup time. An unexpired link used or
 revoked since the backup may work again. Revoke it after restore if needed.
 Task, comment and board structure history retain their attribution. Restore invalidates

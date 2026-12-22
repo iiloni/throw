@@ -1,5 +1,5 @@
-import { sizeLabel } from '@throw/shared';
-import { Ban, Check, CornerDownRight } from 'lucide-react';
+import { type Reminder, sizeLabel } from '@throw/shared';
+import { Ban, Bell, BellRing, Check, CornerDownRight, MessageCircle } from 'lucide-react';
 import { animate, motion, useMotionValue, useReducedMotion } from 'motion/react';
 import {
   type KeyboardEvent,
@@ -14,9 +14,11 @@ import {
 import { Hint } from '@/components/Hint/Hint';
 import { GithubPullMark } from '@/components/TaskGithubLinks/GithubPullMark';
 import { TaskTags } from '@/components/TaskTags/TaskTags';
+import { useHour12 } from '@/lib/clock';
 import { haptics } from '@/lib/haptics';
 import { isDesktop } from '@/lib/media';
 import { afterPaint, animateSteadySpring, springs, stopSteady } from '@/lib/motion';
+import { isReminderPast, reminderLabel, useReminderClock } from '@/lib/reminderFormat';
 import { cn } from '@/lib/utils';
 import { CARD_HELP_ID } from './BoardAnnouncer';
 import {
@@ -32,6 +34,7 @@ import {
 } from './blockers';
 import { ARROW_DIRECTIONS, focusNextCard } from './cardFocus';
 import { carryAcross, carryVertically, pickUp, putBack, setDown } from './carry';
+import { commentMarkLabel, type TaskCommentCount, useTaskComments } from './comments';
 import { consumeDragClick, drag, isPrimed, pressCard } from './drag';
 import { useTaskPullRequests } from './githubLinks';
 import { PriorityGlyph, StatusGlyph } from './glyphs';
@@ -41,10 +44,12 @@ import {
   priorityName,
   projectOf,
   statusById,
+  subtasksAlone,
   subtasksOf,
   type Task,
   taskColor,
 } from './model';
+import { useTaskReminderMark } from './reminders';
 import { SubtaskUnderlay } from './SubtaskUnderlay';
 import { board, current, toggleSelected, update, useBoardSettings } from './state';
 import { useTaskCardHidden, useTaskCardLanding } from './taskTransition';
@@ -150,6 +155,125 @@ function closedAgo(closedAt: number) {
 /** A card's status control: its tap target reaches beyond the line without growing it much. */
 export const CARD_STATUS_CONTROL = '-my-2 flex min-h-10 min-w-0 items-center gap-1 rounded-lg px-1';
 
+/**
+ * A subtask card's parent, named in its footer: with subtasks as cards an open parent leaves
+ * the columns (`parentsAside`), and a subtask standing alone (`subtasksAlone`) is apart from its
+ * closed parent, so this is where the card says what it belongs to and how to reach it. On a board card it opens the parent, dissolving out of the pill as a relation row's
+ * task does, or in a selection adds or removes the card as tapping it would.
+ */
+function ParentMark({
+  project,
+  task,
+  parent,
+  link,
+}: {
+  project: Project;
+  task: Task;
+  parent: Task;
+  link: boolean;
+}) {
+  const key = identifier(project, parent);
+  const name = parent.title || 'Untitled task';
+  const label = `Subtask of ${key ? `${key} ` : ''}${name}`;
+  const body = (
+    <>
+      <CornerDownRight aria-hidden className="size-3 shrink-0" />
+      <span className="min-w-0 truncate">{name}</span>
+    </>
+  );
+  const pill = 'flex min-w-0 max-w-[60%] items-center gap-1 rounded-md bg-foreground/[0.06] px-1.5';
+  if (!link)
+    return (
+      <span role="img" aria-label={label} data-parent-mark="" className={pill}>
+        {body}
+      </span>
+    );
+  return (
+    <Hint label={`Open ${key ?? 'parent'} · ${name}`}>
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label={`${label}. Open parent`}
+        data-parent-mark=""
+        data-no-drag=""
+        data-task-origin={parent.id}
+        onClick={(event) => {
+          event.stopPropagation();
+          cancelBlockerSpotlight();
+          if (board.get().selection.length > 0) {
+            haptics.selection();
+            toggleSelected(task.id);
+            return;
+          }
+          haptics.selection();
+          update({ openTaskId: parent.id }, event.currentTarget);
+        }}
+        className={cn(
+          pill,
+          // The tap target reaches past the footer line without growing it.
+          'relative cursor-pointer outline-none transition-colors before:absolute before:-inset-x-1 before:-inset-y-2.5 hover:bg-foreground/[0.1] hover:text-foreground/80 focus-visible:ring-2 focus-visible:ring-ring/60',
+        )}
+      >
+        {body}
+      </button>
+    </Hint>
+  );
+}
+
+/**
+ * A card's comment count, as quiet as its identifier: shown only once there is a comment, and
+ * no wider for being unread. Comments from others, or from an agent, since the task's comments
+ * were last read on this device fill the bubble in the brand's jade.
+ */
+export function CommentMark({ count, hint }: { count: TaskCommentCount; hint: boolean }) {
+  const unread = count.unread > 0;
+  const label = commentMarkLabel(count);
+  const mark = (
+    <span
+      role="img"
+      aria-label={label}
+      data-comment-mark={unread ? 'unread' : 'read'}
+      data-color={unread ? 'mint' : undefined}
+      className={cn(
+        '-m-1 flex shrink-0 items-center gap-0.5 rounded-md p-1 font-medium tabular-nums',
+        unread && 'text-tint-accent',
+      )}
+    >
+      <MessageCircle
+        aria-hidden
+        className="size-3 shrink-0"
+        fill={unread ? 'currentColor' : 'none'}
+      />
+      <span aria-hidden>{count.total}</span>
+    </span>
+  );
+  return hint ? <Hint label={label.charAt(0).toUpperCase() + label.slice(1)}>{mark}</Hint> : mark;
+}
+
+/**
+ * The signed-in user's reminder on a card (ADR 0021): a bell, as quiet as the identifier, while
+ * it still has a time to ring. A past one leaves the card; the task itself still shows it.
+ */
+export function ReminderMark({ reminder, hint }: { reminder: Reminder; hint: boolean }) {
+  // Redraws as the clock and the clock setting move on: a passed reminder leaves the card.
+  useReminderClock();
+  useHour12();
+  if (isReminderPast(reminder)) return null;
+  const label = reminderLabel(reminder);
+  const Icon = reminder.recurrence ? BellRing : Bell;
+  const mark = (
+    <span
+      role="img"
+      aria-label={label}
+      data-reminder-mark=""
+      className="-m-1 flex shrink-0 items-center rounded-md p-1"
+    >
+      <Icon aria-hidden className="size-3 shrink-0" />
+    </span>
+  );
+  return hint ? <Hint label={label}>{mark}</Hint> : mark;
+}
+
 /** What a card says: the title, then one quiet line of everything else. */
 export function TaskCardFace({
   project,
@@ -160,6 +284,7 @@ export function TaskCardFace({
   spotlight = false,
   spotlightOwner,
   links = false,
+  parentMark = 'static',
 }: {
   project: Project;
   task: Task;
@@ -176,13 +301,20 @@ export function TaskCardFace({
   spotlightOwner?: string;
   /** True where the pull request mark can link and preview: not on a copy of a card. */
   links?: boolean;
+  /**
+   * A subtask's parent: a pill that opens it on a board card (`link`), drawn alone on a copy of
+   * one (`static`), or left out where the parent is already in view, as in its own pane.
+   */
+  parentMark?: 'link' | 'static' | 'none';
 }) {
-  const [settings] = useBoardSettings();
+  const settings = useBoardSettings();
   const state = board.use();
   const status = statusById(project, task.statusId);
   const blockers = useTaskBlockers(task.id);
   const blocked = blockers.length > 0 && task.closedAt === null;
   const pulls = useTaskPullRequests(task.id);
+  const comments = useTaskComments(task.id);
+  const reminder = useTaskReminderMark(task.id);
   const spotlightActive = useSpotlightActiveFor(task.id, spotlight);
   const scope = useMemo(
     () => (spotlightOwner ? { owner: spotlightOwner, blocked: [task.id] } : undefined),
@@ -200,12 +332,6 @@ export function TaskCardFace({
 
   return (
     <div className="px-4 pt-3.5 pb-3" {...(spotlight && blocked ? holdHandlers(hold) : {})}>
-      {parent && !state.actions && (
-        <p className="mb-1.5 flex items-center gap-1 text-foreground/55 text-xs">
-          <CornerDownRight className="size-3 shrink-0" aria-hidden />
-          <span className="truncate">{parent.title}</span>
-        </p>
-      )}
       <p className="line-clamp-4 font-medium text-[0.9375rem] leading-snug [overflow-wrap:anywhere] max-md:text-base">
         {task.title || 'Untitled task'}
       </p>
@@ -244,12 +370,10 @@ export function TaskCardFace({
           </Hint>
         )}
         {pulls.length > 0 && <GithubPullMark pulls={pulls} interactive={links} />}
-        {parent && state.actions && (
-          <Hint label={`Subtask of ${parent.title}`}>
-            <span role="img" aria-label={`Subtask of ${parent.title}`}>
-              <CornerDownRight aria-hidden className="size-3" />
-            </span>
-          </Hint>
+        {comments && comments.total > 0 && <CommentMark count={comments} hint={links} />}
+        {reminder && <ReminderMark reminder={reminder} hint={links} />}
+        {parent && parentMark !== 'none' && (
+          <ParentMark project={project} task={task} parent={parent} link={parentMark === 'link'} />
         )}
         <span className="flex-1" />
         {statusControl ??
@@ -292,9 +416,13 @@ export function TaskCard({
   const state = board.use();
   const dragState = drag.use();
   const reduced = useReducedMotion();
-  const { project, tasks } = current(state);
+  const data = current(state);
+  const { project, tasks } = data;
   const color = taskColor(project, task);
-  const subtasks = state.subtasksAsCards ? [] : subtasksOf(tasks, task.id);
+  // A subtask standing as a card of its own is shown there, not here as well.
+  const subtasks = state.subtasksAsCards
+    ? []
+    : subtasksOf(tasks, task.id).filter((subtask) => !subtasksAlone(data).has(subtask.id));
   const selected = !onOpen && state.selection.includes(task.id);
   const carried = state.carrying?.taskId === task.id;
   const open = state.openTaskId === task.id;
@@ -311,6 +439,8 @@ export function TaskCard({
   const landing = !overlay && dragState?.phase === 'landing' && dragState.ids.includes(task.id);
   // Where a list cannot close up around a held card, its place stays, faded.
   const away = !overlay && dragState?.phase === 'dragging' && dragState.ids.includes(task.id);
+  // A held card over this one's middle: a drop makes it a subtask here.
+  const nestTarget = !overlay && dragState?.phase === 'dragging' && dragState.nest === task.id;
   const ref = useRef<HTMLElement>(null);
   /** The pointer that last pressed the card, which tells a right click from a held finger. */
   const pressedBy = useRef<string | null>(null);
@@ -407,6 +537,7 @@ export function TaskCard({
       data-show-status={showStatus ? '' : undefined}
       data-status-control={statusControl ? '' : undefined}
       data-overlay={overlay ? '' : undefined}
+      data-nest-target={nestTarget ? '' : undefined}
       data-color={color ?? undefined}
       data-spotlight={spotlightRole !== 'none' ? spotlightRole : undefined}
       data-spotlight-instant={reduced ? '' : undefined}
@@ -427,7 +558,7 @@ export function TaskCard({
       onKeyDown={overlay ? undefined : onKeyDown}
       onContextMenu={overlay || onOpen ? undefined : onContextMenu}
       whileTap={overlay || carried ? undefined : { scale: 0.97 }}
-      animate={{ scale: carried ? 1.03 : 1 }}
+      animate={{ scale: carried || nestTarget ? 1.03 : 1 }}
       transition={springs.snappy}
       className={cn(
         'board-card group relative flex cursor-pointer select-none flex-col rounded-2xl border border-transparent text-card-foreground outline-none [-webkit-touch-callout:none]',
@@ -435,7 +566,7 @@ export function TaskCard({
         color ? 'bg-tint' : 'border-border bg-card',
         open && 'ring-2 ring-brand ring-inset',
         (carried || overlay) && 'shadow-xl hover:shadow-xl',
-        carried && 'ring-2 ring-brand',
+        (carried || nestTarget) && 'ring-2 ring-brand',
         (landing || lifted) && 'invisible',
         away && 'opacity-30',
         className,
@@ -449,6 +580,7 @@ export function TaskCard({
         spotlight={!overlay}
         spotlightOwner={onOpen ? (task.parentId ?? undefined) : undefined}
         links={!overlay}
+        parentMark={onOpen ? 'none' : overlay ? 'static' : 'link'}
       />
       <motion.span
         aria-hidden

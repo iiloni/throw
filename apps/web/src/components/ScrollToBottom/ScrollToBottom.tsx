@@ -1,9 +1,10 @@
 import { ArrowDown } from 'lucide-react';
-import { AnimatePresence, useReducedMotion } from 'motion/react';
-import { useCallback, useEffect, useState } from 'react';
+import { AnimatePresence, animate, cancelFrame, frame, useReducedMotion } from 'motion/react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { FloatingToolbar } from '@/components/FloatingToolbar/FloatingToolbar';
 import { IconButton } from '@/components/IconButton/IconButton';
 import { haptics } from '@/lib/haptics';
+import { springs } from '@/lib/motion';
 
 /** How far the end must be out of view before the jump is offered, as in Catch. */
 export const END_FAR = 160;
@@ -52,6 +53,103 @@ export function useScrollEdges(element: HTMLElement | null): ScrollEdges {
   return edges;
 }
 
+/** Frames a followed goal must hold still for before the scroll lets it go. */
+const STILL_FRAMES = 6;
+/** Longest a scroll keeps following its goal once it has arrived (ms). */
+const FOLLOW_FOR = 3000;
+
+/**
+ * Scrolls `element` to `goal()`, frame by frame toward wherever the goal is on each frame: the
+ * browser's smooth scroll aims at the goal as it was asked, and stops short when what it passes
+ * grows (comments taking their editors as they come into view). With `follow`, it then keeps
+ * to the goal until it has held still for a few frames (a card still laying out, a dock or
+ * keyboard going) once `until` holds, and `instant` lands there without the spring, for reduced
+ * motion. The reader's own scroll ends it, and `onSettle` is told once it has ended either way.
+ * Returns a function that stops it.
+ *
+ * Each step is measured and written after motion has drawn the frame (`frame.postRender`): a
+ * scroll written while one spring in the content has moved and another has not would be
+ * clamped to the shorter content in between, and taken back on screen.
+ */
+export function scrollToward(
+  element: HTMLElement,
+  goal: () => number,
+  {
+    follow = false,
+    instant = false,
+    until,
+    onSettle,
+  }: { follow?: boolean; instant?: boolean; until?: () => boolean; onSettle?: () => void } = {},
+) {
+  const from = element.scrollTop;
+  let controls: ReturnType<typeof animate> | null = null;
+  let progress = 0;
+  let settled = false;
+  const stop = () => {
+    controls?.stop();
+    settle();
+  };
+  const settle = () => {
+    cancelFrame(step);
+    cancelFrame(keepStep);
+    element.removeEventListener('wheel', stop);
+    element.removeEventListener('touchstart', stop);
+    if (settled) return;
+    settled = true;
+    onSettle?.();
+  };
+  function step() {
+    element.scrollTop = from + (goal() - from) * Math.min(progress, 1);
+  }
+  let started = 0;
+  let last = Number.NaN;
+  let still = 0;
+  function keepStep() {
+    const to = goal();
+    still = Math.abs(to - last) < 0.5 ? still + 1 : 0;
+    last = to;
+    element.scrollTop = to;
+    if ((still >= STILL_FRAMES && (until?.() ?? true)) || performance.now() - started > FOLLOW_FOR)
+      settle();
+    else frame.postRender(keepStep);
+  }
+  const keep = () => {
+    started = performance.now();
+    keepStep();
+  };
+  element.addEventListener('wheel', stop, { passive: true });
+  element.addEventListener('touchstart', stop, { passive: true });
+  if (instant) {
+    if (follow) keep();
+    else {
+      element.scrollTop = goal();
+      settle();
+    }
+    return stop;
+  }
+  controls = animate(0, 1, {
+    ...springs.pane,
+    onUpdate: (value) => {
+      progress = value;
+      frame.postRender(step);
+    },
+    onComplete: () => {
+      progress = 1;
+      frame.postRender(() => {
+        if (settled) return;
+        if (follow) return keep();
+        element.scrollTop = goal();
+        settle();
+      });
+    },
+  });
+  return stop;
+}
+
+/** The furthest `element` scrolls. */
+const endOf = (element: HTMLElement) => () =>
+  Math.max(element.scrollHeight - element.clientHeight, 0);
+
 /**
  * A jump to the end of `element`, offered while its end is well out of view, or null. Pass
  * the `edges` already followed for the element to share them.
@@ -60,18 +158,29 @@ export function useScrollToBottom(element: HTMLElement | null, edges?: ScrollEdg
   const own = useScrollEdges(edges ? null : element);
   const far = (edges ?? own).far;
   const reducedMotion = useReducedMotion();
+  const stop = useRef<(() => void) | null>(null);
+  // A jump under way ends with its scroller.
+  useEffect(() => {
+    if (!element) return;
+    return () => {
+      stop.current?.();
+      stop.current = null;
+    };
+  }, [element]);
   const jump = useCallback(() => {
-    element?.scrollTo({
-      top: element.scrollHeight,
-      behavior: reducedMotion ? 'instant' : 'smooth',
-    });
+    if (!element) return;
+    stop.current?.();
+    stop.current = null;
+    if (reducedMotion) element.scrollTop = element.scrollHeight;
+    else stop.current = scrollToward(element, endOf(element));
   }, [element, reducedMotion]);
   return far && element ? jump : null;
 }
 
 /**
- * Catch's jump to the end of the open task, floating above a phone's dock while `onJump` is
- * offered. `hidden` slides it away for something that takes its place.
+ * Catch's jump to the end of the open task, floating above a phone's dock, or in the corner of
+ * a desktop task's card or activity pane, while `onJump` is offered. `hidden` slides it away
+ * for something that takes its place.
  */
 export function ScrollToBottom({
   onJump,

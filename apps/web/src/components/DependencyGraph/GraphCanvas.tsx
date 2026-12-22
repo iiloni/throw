@@ -14,9 +14,9 @@ import {
 import { entryDelay, useEntryMotion } from '@/lib/entryMotion';
 import { springs } from '@/lib/motion';
 import { reachable } from './analysis';
-import { GraphNodeCard, NODE_HEIGHT, NODE_WIDTH, type NodeEmphasis } from './GraphNodeCard';
-import type { GraphEdge, GraphNode } from './graphModel';
-import { edgePath, type GraphLayout } from './layout';
+import { GraphGroupFrame, GraphNodeCard, type NodeEmphasis } from './GraphNodeCard';
+import { type GraphEdge, type GraphNode, isGroup } from './graphModel';
+import { DEFAULT_LAYOUT, edgePath, type GraphLayout } from './layout';
 import type { GraphHighlight } from './settings';
 import { fitView, type Insets, revealRect, type Viewport, zoomAround } from './viewport';
 
@@ -148,7 +148,7 @@ export function GraphCanvas({
     (id: string) => {
       const place = layout.nodes.get(id);
       return (
-        place && { x: place.x + PAD, y: place.y + PAD, width: NODE_WIDTH, height: NODE_HEIGHT }
+        place && { x: place.x + PAD, y: place.y + PAD, width: place.width, height: place.height }
       );
     },
     [layout],
@@ -199,14 +199,28 @@ export function GraphCanvas({
   }, [analysis.critical]);
   const marking = highlight === 'critical' ? critical.size > 0 : highlight === 'ready';
 
-  const emphasisOf = (node: GraphNode): NodeEmphasis => {
+  const ownEmphasis = (node: GraphNode): NodeEmphasis => {
     if (chain && active) {
       if (node.id === active) return 'focus';
       return chain.up.has(node.id) || chain.down.has(node.id) ? 'chain' : 'dimmed';
     }
     if (!marking) return 'normal';
-    const marked = highlight === 'critical' ? critical.has(node.id) : node.state === 'ready';
+    // A parent stands for its subtasks, so Ready marks them rather than it.
+    const marked =
+      highlight === 'critical' ? critical.has(node.id) : node.state === 'ready' && !isGroup(node);
     return marked ? 'marked' : 'dimmed';
+  };
+  // A group holding anything still lit stays lit around it.
+  const emphasisOf = (node: GraphNode): NodeEmphasis => {
+    const own = ownEmphasis(node);
+    if (own !== 'dimmed' || !isGroup(node)) return own;
+    const held = membersOf.get(node.id) ?? [];
+    return held.some((id) => {
+      const member = byId.get(id);
+      return member !== undefined && ownEmphasis(member) !== 'dimmed';
+    })
+      ? 'normal'
+      : 'dimmed';
   };
   const edgeLook = (edge: GraphEdge): EdgeLook => {
     if (chain && active) {
@@ -221,7 +235,8 @@ export function GraphCanvas({
     return 'normal';
   };
 
-  // Tab order follows the drawing: component by component, layer by layer, top to bottom.
+  // Tab order follows the drawing: component by component, layer by layer, top to bottom, and
+  // within a group its title first, then its subtasks the same way.
   const ordered = useMemo(
     () =>
       [...nodes].sort((a, b) => {
@@ -230,10 +245,26 @@ export function GraphCanvas({
         if (!pa || !pb) return 0;
         const ca = pa.component < 0 ? Number.MAX_SAFE_INTEGER : pa.component;
         const cb = pb.component < 0 ? Number.MAX_SAFE_INTEGER : pb.component;
-        return ca - cb || pa.layer - pb.layer || pa.order - pb.order;
+        return (
+          ca - cb ||
+          pa.layer - pb.layer ||
+          pa.order - pb.order ||
+          (pa.inner?.layer ?? -1) - (pb.inner?.layer ?? -1) ||
+          (pa.inner?.order ?? -1) - (pb.inner?.order ?? -1)
+        );
       }),
     [nodes, layout],
   );
+  const membersOf = useMemo(() => {
+    const groups = new Map<string, string[]>();
+    for (const place of layout.nodes.values()) {
+      if (!place.group) continue;
+      const list = groups.get(place.group);
+      if (list) list.push(place.id);
+      else groups.set(place.group, [place.id]);
+    }
+    return groups;
+  }, [layout]);
 
   const focusNode = useCallback(
     (id: string) => {
@@ -337,6 +368,37 @@ export function GraphCanvas({
           height: content.height,
         }}
       >
+        <AnimatePresence initial={false}>
+          {ordered.filter(isGroup).map((node) => {
+            const place = layout.nodes.get(node.id);
+            if (!place) return null;
+            return (
+              <NodeEntry
+                key={node.id}
+                id={node.id}
+                layer={place.layer}
+                late={!arrived.current.has(node.id)}
+              >
+                <GraphGroupFrame
+                  node={node}
+                  x={place.x + PAD}
+                  y={place.y + PAD}
+                  width={place.width}
+                  height={place.height}
+                  header={DEFAULT_LAYOUT.groupHeader}
+                  open={node.id === openTaskId}
+                  emphasis={emphasisOf(node)}
+                  critical={highlight === 'critical' && critical.has(node.id)}
+                  reduced={reduced}
+                  onOpen={onOpen}
+                  onPoint={setPointed}
+                  onFocusNode={setFocused}
+                  onKeyDown={onNodeKey}
+                />
+              </NodeEntry>
+            );
+          })}
+        </AnimatePresence>
         <Entry
           scope={`graph-edges:${label}`}
           delay={entryDelay(1)}
@@ -404,12 +466,12 @@ export function GraphCanvas({
         <AnimatePresence initial={false}>
           {ordered.map((node) => {
             const place = layout.nodes.get(node.id);
-            if (!place) return null;
+            if (!place || isGroup(node)) return null;
             return (
               <NodeEntry
                 key={node.id}
                 id={node.id}
-                layer={place.layer}
+                layer={place.layer + (place.inner?.layer ?? 0)}
                 late={!arrived.current.has(node.id)}
               >
                 <GraphNodeCard

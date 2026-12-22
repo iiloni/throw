@@ -22,6 +22,7 @@ import { Route as AppSettingsAccountRouteImport } from './routes/_app/settings/a
 import { Route as AppSettingsAdminRouteImport } from './routes/_app/settings/admin'
 import { Route as AppSettingsGeneralRouteImport } from './routes/_app/settings/general'
 import { Route as AppSettingsMcpRouteImport } from './routes/_app/settings/mcp'
+import { Route as AppSettingsNotificationsRouteImport } from './routes/_app/settings/notifications'
 import { Route as AppSettingsShortcutsRouteImport } from './routes/_app/settings/shortcuts'
 import { Route as AppSettingsUpdateRouteImport } from './routes/_app/settings/update'
 import { Route as AppSettingsWebhooksRouteImport } from './routes/_app/settings/webhooks'
@@ -29,7 +30,10 @@ import { Route as AppSettingsAdminIndexRouteImport } from './routes/_app/setting
 import { Route as AppSettingsAdminBackupsRouteImport } from './routes/_app/settings/admin/backups'
 import { Route as AppSettingsAdminUsersRouteImport } from './routes/_app/settings/admin/users'
 import { Route as AppWWorkspaceIdIndexRouteImport } from './routes/_app/w.$workspaceId.index'
+import { Route as AppWWorkspaceIdActivityRouteImport } from './routes/_app/w.$workspaceId.activity'
+import { Route as AppWWorkspaceIdAgentsRouteImport } from './routes/_app/w.$workspaceId.agents'
 import { Route as AppWWorkspaceIdBoardRouteImport } from './routes/_app/w.$workspaceId.board'
+import { Route as AppWWorkspaceIdGithubRouteImport } from './routes/_app/w.$workspaceId.github'
 import { Route as AppWWorkspaceIdSettingsRouteImport } from './routes/_app/w.$workspaceId.settings'
 import { Route as AppWWorkspaceIdTrashRouteImport } from './routes/_app/w.$workspaceId.trash'
 import { Route as AppWWorkspaceIdPProjectIdRouteImport } from './routes/_app/w.$workspaceId.p.$projectId'
@@ -100,6 +104,12 @@ const AppSettingsMcpRoute = AppSettingsMcpRouteImport.update({
   path: '/mcp',
   getParentRoute: () => AppSettingsRoute,
 } as any)
+const AppSettingsNotificationsRoute =
+  AppSettingsNotificationsRouteImport.update({
+    id: '/notifications',
+    path: '/notifications',
+    getParentRoute: () => AppSettingsRoute,
+  } as any)
 const AppSettingsShortcutsRoute = AppSettingsShortcutsRouteImport.update({
   id: '/shortcuts',
   path: '/shortcuts',
@@ -135,9 +145,24 @@ const AppWWorkspaceIdIndexRoute = AppWWorkspaceIdIndexRouteImport.update({
   path: '/w/$workspaceId/',
   getParentRoute: () => AppRoute,
 } as any)
+const AppWWorkspaceIdActivityRoute = AppWWorkspaceIdActivityRouteImport.update({
+  id: '/w/$workspaceId/activity',
+  path: '/w/$workspaceId/activity',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppWWorkspaceIdAgentsRoute = AppWWorkspaceIdAgentsRouteImport.update({
+  id: '/w/$workspaceId/agents',
+  path: '/w/$workspaceId/agents',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppWWorkspaceIdBoardRoute = AppWWorkspaceIdBoardRouteImport.update({
   id: '/w/$workspaceId/board',
   path: '/w/$workspaceId/board',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppWWorkspaceIdGithubRoute = AppWWorkspaceIdGithubRouteImport.update({
+  id: '/w/$workspaceId/github',
+  path: '/w/$workspaceId/github',
   getParentRoute: () => AppRoute,
 } as any)
 const AppWWorkspaceIdSettingsRoute = AppWWorkspaceIdSettingsRouteImport.update({
@@ -181,13 +206,17 @@ export interface FileRoutesByFullPath {
   '/settings/admin': typeof AppSettingsAdminRouteWithChildren
   '/settings/general': typeof AppSettingsGeneralRoute
   '/settings/mcp': typeof AppSettingsMcpRoute
+  '/settings/notifications': typeof AppSettingsNotificationsRoute
   '/settings/shortcuts': typeof AppSettingsShortcutsRoute
   '/settings/update': typeof AppSettingsUpdateRoute
   '/settings/webhooks': typeof AppSettingsWebhooksRoute
   '/settings/': typeof AppSettingsIndexRoute
   '/settings/admin/backups': typeof AppSettingsAdminBackupsRoute
   '/settings/admin/users': typeof AppSettingsAdminUsersRoute
+  '/w/$workspaceId/activity': typeof AppWWorkspaceIdActivityRoute
+  '/w/$workspaceId/agents': typeof AppWWorkspaceIdAgentsRoute
   '/w/$workspaceId/board': typeof AppWWorkspaceIdBoardRoute
+  '/w/$workspaceId/github': typeof AppWWorkspaceIdGithubRoute
   '/w/$workspaceId/settings': typeof AppWWorkspaceIdSettingsRoute
   '/w/$workspaceId/trash': typeof AppWWorkspaceIdTrashRoute
   '/settings/admin/': typeof AppSettingsAdminIndexRoute
@@ -206,13 +235,17 @@ export interface FileRoutesByTo {
   '/settings/account': typeof AppSettingsAccountRoute
   '/settings/general': typeof AppSettingsGeneralRoute
   '/settings/mcp': typeof AppSettingsMcpRoute
+  '/settings/notifications': typeof AppSettingsNotificationsRoute
   '/settings/shortcuts': typeof AppSettingsShortcutsRoute
   '/settings/update': typeof AppSettingsUpdateRoute
   '/settings/webhooks': typeof AppSettingsWebhooksRoute
   '/settings': typeof AppSettingsIndexRoute
   '/settings/admin/backups': typeof AppSettingsAdminBackupsRoute
   '/settings/admin/users': typeof AppSettingsAdminUsersRoute
+  '/w/$workspaceId/activity': typeof AppWWorkspaceIdActivityRoute
+  '/w/$workspaceId/agents': typeof AppWWorkspaceIdAgentsRoute
   '/w/$workspaceId/board': typeof AppWWorkspaceIdBoardRoute
+  '/w/$workspaceId/github': typeof AppWWorkspaceIdGithubRoute
   '/w/$workspaceId/settings': typeof AppWWorkspaceIdSettingsRoute
   '/w/$workspaceId/trash': typeof AppWWorkspaceIdTrashRoute
   '/settings/admin': typeof AppSettingsAdminIndexRoute
@@ -235,13 +268,17 @@ export interface FileRoutesById {
   '/_app/settings/admin': typeof AppSettingsAdminRouteWithChildren
   '/_app/settings/general': typeof AppSettingsGeneralRoute
   '/_app/settings/mcp': typeof AppSettingsMcpRoute
+  '/_app/settings/notifications': typeof AppSettingsNotificationsRoute
   '/_app/settings/shortcuts': typeof AppSettingsShortcutsRoute
   '/_app/settings/update': typeof AppSettingsUpdateRoute
   '/_app/settings/webhooks': typeof AppSettingsWebhooksRoute
   '/_app/settings/': typeof AppSettingsIndexRoute
   '/_app/settings/admin/backups': typeof AppSettingsAdminBackupsRoute
   '/_app/settings/admin/users': typeof AppSettingsAdminUsersRoute
+  '/_app/w/$workspaceId/activity': typeof AppWWorkspaceIdActivityRoute
+  '/_app/w/$workspaceId/agents': typeof AppWWorkspaceIdAgentsRoute
   '/_app/w/$workspaceId/board': typeof AppWWorkspaceIdBoardRoute
+  '/_app/w/$workspaceId/github': typeof AppWWorkspaceIdGithubRoute
   '/_app/w/$workspaceId/settings': typeof AppWWorkspaceIdSettingsRoute
   '/_app/w/$workspaceId/trash': typeof AppWWorkspaceIdTrashRoute
   '/_app/settings/admin/': typeof AppSettingsAdminIndexRoute
@@ -264,13 +301,17 @@ export interface FileRouteTypes {
     | '/settings/admin'
     | '/settings/general'
     | '/settings/mcp'
+    | '/settings/notifications'
     | '/settings/shortcuts'
     | '/settings/update'
     | '/settings/webhooks'
     | '/settings/'
     | '/settings/admin/backups'
     | '/settings/admin/users'
+    | '/w/$workspaceId/activity'
+    | '/w/$workspaceId/agents'
     | '/w/$workspaceId/board'
+    | '/w/$workspaceId/github'
     | '/w/$workspaceId/settings'
     | '/w/$workspaceId/trash'
     | '/settings/admin/'
@@ -289,13 +330,17 @@ export interface FileRouteTypes {
     | '/settings/account'
     | '/settings/general'
     | '/settings/mcp'
+    | '/settings/notifications'
     | '/settings/shortcuts'
     | '/settings/update'
     | '/settings/webhooks'
     | '/settings'
     | '/settings/admin/backups'
     | '/settings/admin/users'
+    | '/w/$workspaceId/activity'
+    | '/w/$workspaceId/agents'
     | '/w/$workspaceId/board'
+    | '/w/$workspaceId/github'
     | '/w/$workspaceId/settings'
     | '/w/$workspaceId/trash'
     | '/settings/admin'
@@ -317,13 +362,17 @@ export interface FileRouteTypes {
     | '/_app/settings/admin'
     | '/_app/settings/general'
     | '/_app/settings/mcp'
+    | '/_app/settings/notifications'
     | '/_app/settings/shortcuts'
     | '/_app/settings/update'
     | '/_app/settings/webhooks'
     | '/_app/settings/'
     | '/_app/settings/admin/backups'
     | '/_app/settings/admin/users'
+    | '/_app/w/$workspaceId/activity'
+    | '/_app/w/$workspaceId/agents'
     | '/_app/w/$workspaceId/board'
+    | '/_app/w/$workspaceId/github'
     | '/_app/w/$workspaceId/settings'
     | '/_app/w/$workspaceId/trash'
     | '/_app/settings/admin/'
@@ -435,6 +484,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsMcpRouteImport
       parentRoute: typeof AppSettingsRoute
     }
+    '/_app/settings/notifications': {
+      id: '/_app/settings/notifications'
+      path: '/notifications'
+      fullPath: '/settings/notifications'
+      preLoaderRoute: typeof AppSettingsNotificationsRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
     '/_app/settings/shortcuts': {
       id: '/_app/settings/shortcuts'
       path: '/shortcuts'
@@ -484,11 +540,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppWWorkspaceIdIndexRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/w/$workspaceId/activity': {
+      id: '/_app/w/$workspaceId/activity'
+      path: '/w/$workspaceId/activity'
+      fullPath: '/w/$workspaceId/activity'
+      preLoaderRoute: typeof AppWWorkspaceIdActivityRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/w/$workspaceId/agents': {
+      id: '/_app/w/$workspaceId/agents'
+      path: '/w/$workspaceId/agents'
+      fullPath: '/w/$workspaceId/agents'
+      preLoaderRoute: typeof AppWWorkspaceIdAgentsRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/w/$workspaceId/board': {
       id: '/_app/w/$workspaceId/board'
       path: '/w/$workspaceId/board'
       fullPath: '/w/$workspaceId/board'
       preLoaderRoute: typeof AppWWorkspaceIdBoardRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/w/$workspaceId/github': {
+      id: '/_app/w/$workspaceId/github'
+      path: '/w/$workspaceId/github'
+      fullPath: '/w/$workspaceId/github'
+      preLoaderRoute: typeof AppWWorkspaceIdGithubRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/w/$workspaceId/settings': {
@@ -549,6 +626,7 @@ interface AppSettingsRouteChildren {
   AppSettingsAdminRoute: typeof AppSettingsAdminRouteWithChildren
   AppSettingsGeneralRoute: typeof AppSettingsGeneralRoute
   AppSettingsMcpRoute: typeof AppSettingsMcpRoute
+  AppSettingsNotificationsRoute: typeof AppSettingsNotificationsRoute
   AppSettingsShortcutsRoute: typeof AppSettingsShortcutsRoute
   AppSettingsUpdateRoute: typeof AppSettingsUpdateRoute
   AppSettingsWebhooksRoute: typeof AppSettingsWebhooksRoute
@@ -560,6 +638,7 @@ const AppSettingsRouteChildren: AppSettingsRouteChildren = {
   AppSettingsAdminRoute: AppSettingsAdminRouteWithChildren,
   AppSettingsGeneralRoute: AppSettingsGeneralRoute,
   AppSettingsMcpRoute: AppSettingsMcpRoute,
+  AppSettingsNotificationsRoute: AppSettingsNotificationsRoute,
   AppSettingsShortcutsRoute: AppSettingsShortcutsRoute,
   AppSettingsUpdateRoute: AppSettingsUpdateRoute,
   AppSettingsWebhooksRoute: AppSettingsWebhooksRoute,
@@ -573,7 +652,10 @@ const AppSettingsRouteWithChildren = AppSettingsRoute._addFileChildren(
 interface AppRouteChildren {
   AppSettingsRoute: typeof AppSettingsRouteWithChildren
   AppIndexRoute: typeof AppIndexRoute
+  AppWWorkspaceIdActivityRoute: typeof AppWWorkspaceIdActivityRoute
+  AppWWorkspaceIdAgentsRoute: typeof AppWWorkspaceIdAgentsRoute
   AppWWorkspaceIdBoardRoute: typeof AppWWorkspaceIdBoardRoute
+  AppWWorkspaceIdGithubRoute: typeof AppWWorkspaceIdGithubRoute
   AppWWorkspaceIdSettingsRoute: typeof AppWWorkspaceIdSettingsRoute
   AppWWorkspaceIdTrashRoute: typeof AppWWorkspaceIdTrashRoute
   AppWWorkspaceIdIndexRoute: typeof AppWWorkspaceIdIndexRoute
@@ -585,7 +667,10 @@ interface AppRouteChildren {
 const AppRouteChildren: AppRouteChildren = {
   AppSettingsRoute: AppSettingsRouteWithChildren,
   AppIndexRoute: AppIndexRoute,
+  AppWWorkspaceIdActivityRoute: AppWWorkspaceIdActivityRoute,
+  AppWWorkspaceIdAgentsRoute: AppWWorkspaceIdAgentsRoute,
   AppWWorkspaceIdBoardRoute: AppWWorkspaceIdBoardRoute,
+  AppWWorkspaceIdGithubRoute: AppWWorkspaceIdGithubRoute,
   AppWWorkspaceIdSettingsRoute: AppWWorkspaceIdSettingsRoute,
   AppWWorkspaceIdTrashRoute: AppWWorkspaceIdTrashRoute,
   AppWWorkspaceIdIndexRoute: AppWWorkspaceIdIndexRoute,

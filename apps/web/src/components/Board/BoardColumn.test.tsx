@@ -4,6 +4,8 @@ import * as React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BoardColumn, ColumnHeader } from './BoardColumn';
 import { type DragState, drag } from './drag';
+import { mockBoards } from './mockData';
+import { board, current, initialBoard } from './state';
 
 function Column({
   collapsed,
@@ -52,6 +54,8 @@ const heldCard: DragState = {
   touch: false,
   over: false,
   page: 0,
+  nest: null,
+  promote: false,
   moved: true,
 };
 
@@ -141,6 +145,26 @@ describe('a board column', () => {
     fireEvent.contextMenu(screen.getByRole('button', { name: 'Expand Review column' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Expand column' }));
     expect(onToggle).toHaveBeenLastCalledWith(false);
+  });
+
+  it('turns its auto-collapse on and off from the menu, for this board', async () => {
+    localStorage.clear();
+    board.set(initialBoard(mockBoards()));
+    const key = `throw-board-auto-fold:${current().project.id}`;
+    render(<Column collapsed={false} />);
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'Collapse Review column' }));
+    const item = await screen.findByRole('menuitemcheckbox', { name: 'Auto-collapse when empty' });
+    expect(item).toHaveAttribute('aria-checked', 'false');
+    fireEvent.click(item);
+    expect(Object.keys(JSON.parse(localStorage.getItem(key) ?? '{}'))).toEqual(['status-review']);
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'Collapse Review column' }));
+    const checked = await screen.findByRole('menuitemcheckbox', {
+      name: 'Auto-collapse when empty',
+    });
+    expect(checked).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(checked);
+    expect(JSON.parse(localStorage.getItem(key) ?? '{}')).toEqual({});
+    board.set(initialBoard());
   });
 
   it('keeps its menu shut while a card is held', () => {

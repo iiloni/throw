@@ -8,12 +8,26 @@ export type TaskDrawerContent = {
   closePage(): void;
 };
 
-/** The real task's content enters at the same boundary as its synced board data. */
-export const TaskContentContext = createContext<{
+/**
+ * A page other than a board that opens tasks (Activity): what Back returns to, and a way to
+ * the task on its own project's board.
+ */
+export type TaskHost = {
+  /** What Back is named for, as `Back to Activity`. */
+  name: string;
+  showOnBoard(projectId: string, taskId: string): void;
+};
+
+export type TaskContent = {
   body(taskId: string): ReactNode;
   /** Set while a task is open on a phone; the shell's drawer shows it in place of the board's own dock. */
   drawer?: TaskDrawerContent | null;
-} | null>(null);
+  /** Set where the task opens over a page that is not its board. */
+  host?: TaskHost;
+};
+
+/** The real task's content enters at the same boundary as its synced board data. */
+export const TaskContentContext = createContext<TaskContent | null>(null);
 
 /** A selection's panels beyond moving it, which the boundary fills with real data. */
 export type SelectionPanel = 'priority' | 'size' | 'tags';

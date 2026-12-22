@@ -97,8 +97,10 @@ export const cardIds = (page: Page, region: string) =>
     .evaluateAll((cards) => cards.map((card) => card.getAttribute('data-card-id')));
 
 /**
- * A fresh account whose workspace has two projects with differently named statuses, for the
- * cross-project board: Kitchen (teal) and Garden (orange).
+ * A fresh account whose workspace has two projects for the cross-project board: Kitchen (teal)
+ * and Garden (orange). They share Ideas, Done and Cancelled, which the board mirrors as lanes, and
+ * Kitchen's active statuses (Doing and Tasting) differ from Garden's (Doing), so together they
+ * show one Active column. `statusIds` names each status by its project: `Kitchen/Done`.
  */
 export async function workspaceFixture(page: Page) {
   const account = await signUp(page);
@@ -114,19 +116,19 @@ export async function workspaceFixture(page: Page) {
       color: 'teal',
       position: 'a0',
       statuses: [
-        ['Kitchen ideas', 'backlog', 'a0', true],
-        ['Cooking', 'active', 'a0', true],
+        ['Ideas', 'backlog', 'a0', true],
+        ['Doing', 'active', 'a0', true],
         ['Tasting', 'active', 'a1', false],
-        ['Served', 'done', 'a0', true],
-        ['Binned', 'cancelled', 'a0', true],
+        ['Done', 'done', 'a0', true],
+        ['Cancelled', 'cancelled', 'a0', true],
       ],
       tasks: [
-        ['Sharpen knives', 'Kitchen ideas', 3],
-        ['Bake bread', 'Cooking', 1],
-        ['Simmer stock', 'Cooking', 3],
+        ['Sharpen knives', 'Ideas', 3],
+        ['Bake bread', 'Doing', 1],
+        ['Simmer stock', 'Doing', 3],
         ['Taste the soup', 'Tasting', 3],
-        ['Wash up', 'Served', 3],
-        ['Flambé', 'Binned', 3],
+        ['Wash up', 'Done', 3],
+        ['Flambé', 'Cancelled', 3],
       ],
     },
     {
@@ -135,16 +137,16 @@ export async function workspaceFixture(page: Page) {
       color: 'orange',
       position: 'a1',
       statuses: [
-        ['Garden ideas', 'backlog', 'a0', true],
-        ['Growing', 'active', 'a0', true],
-        ['Harvested', 'done', 'a0', true],
-        ['Gave up', 'cancelled', 'a0', true],
+        ['Ideas', 'backlog', 'a0', true],
+        ['Doing', 'active', 'a0', true],
+        ['Done', 'done', 'a0', true],
+        ['Cancelled', 'cancelled', 'a0', true],
       ],
       tasks: [
-        ['Plan the beds', 'Garden ideas', 2],
-        ['Water tomatoes', 'Growing', 1],
-        ['Prune roses', 'Growing', 4],
-        ['Pick apples', 'Harvested', 3],
+        ['Plan the beds', 'Ideas', 2],
+        ['Water tomatoes', 'Doing', 1],
+        ['Prune roses', 'Doing', 4],
+        ['Pick apples', 'Done', 3],
       ],
     },
   ] as const;
@@ -153,7 +155,7 @@ export async function workspaceFixture(page: Page) {
     projectIds[seed.name] = projectId;
     const statuses = seed.statuses.map(([name, category, position, isDefault]) => {
       const id = randomUUID();
-      statusIds[name] = id;
+      statusIds[`${seed.name}/${name}`] = id;
       return { id, name, category, position, isDefault };
     });
     const created = await page.request.post('/api/projects', {
@@ -178,7 +180,7 @@ export async function workspaceFixture(page: Page) {
           id,
           projectId,
           title,
-          statusId: statusIds[status],
+          statusId: statusIds[`${seed.name}/${status}`],
           priority,
           position: 'a0',
           parentId: null,
@@ -207,6 +209,41 @@ export async function centre(target: Locator | Point): Promise<Point> {
 }
 
 /**
+ * Waits, in the page, until every rearranging place has sat unshifted and still, with no copy
+ * in flight, for 300 ms of painted frames.
+ */
+export const boardAtRest = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        const started = performance.now();
+        let quiet = started;
+        let last = '';
+        const tick = (now: number) => {
+          const places = [...document.querySelectorAll<HTMLElement>('[data-rearrange]')];
+          const moving =
+            document.querySelector('[data-rearrange-copy], [data-landing-copy]') !== null ||
+            places.some(
+              (element) =>
+                element.style.translate || element.style.clipPath || element.style.zIndex,
+            );
+          const layout = places
+            .map((element) => {
+              const box = element.getBoundingClientRect();
+              return `${element.dataset.rearrange}:${box.left.toFixed(1)},${box.top.toFixed(1)}`;
+            })
+            .join('|');
+          if (moving || layout !== last) quiet = now;
+          last = layout;
+          if (now - quiet >= 300) resolve();
+          else if (now - started > 15_000) reject(new Error('The board never came to rest'));
+          else requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      }),
+  );
+
+/**
  * Carries a card with the mouse through `path`, pausing at each point so the board can
  * respond (a rail's dwell, a column folding), then drops it unless told to keep holding.
  */
@@ -216,11 +253,17 @@ export async function carry(
   path: (Locator | Point)[],
   { pause = 120, drop = true }: { pause?: number; drop?: boolean } = {},
 ) {
-  const start = await centre(card);
+  // Pressed only once the board and the card stand still. The board's first moments are its
+  // busiest (entry, sync landing, the collections that start after it), and a press then could
+  // miss the card or never lift it, leaving the rest of the carry to move an empty pointer.
+  await boardAtRest(page);
+  const start = await centre(await settled(card));
   await page.mouse.move(start.x, start.y);
   await page.mouse.down();
   // Past the slop, so the press becomes a drag.
   await page.mouse.move(start.x + 4, start.y + 8, { steps: 4 });
+  // Lifted: a carry that never took fails here, not later at whatever it was meant to open.
+  await expect(page.locator('[data-overlay]').first()).toBeVisible();
   for (const point of path) {
     const { x, y } = await centre(point);
     await page.mouse.move(x, y, { steps: 14 });
@@ -247,12 +290,28 @@ export async function settled(target: Locator) {
   }
 }
 
-/** A finger on the screen, through Chromium's touch input, so long presses are real touches. */
+/**
+ * A finger on the screen, through Chromium's touch input, so long presses are real touches.
+ *
+ * Each touch is stamped with when the finger did it. Dispatching one waits until the page has
+ * handled it, and on a loaded runner that wait can run past a long press (`HOLD_MS`): an
+ * unstamped touch would then say the finger held still for it, and a pull would never start. The
+ * time spent waiting on the page is left out of the stamps; every other wait still counts.
+ */
 export async function finger(page: Page) {
   const session = await page.context().newCDPSession(page);
   let at: Point = { x: 0, y: 0 };
-  const send = (type: string, point?: Point) =>
-    session.send('Input.dispatchTouchEvent', { type, touchPoints: point ? [point] : [] });
+  const epoch = Date.now() - performance.now();
+  let waited = 0;
+  const send = async (type: string, point?: Point) => {
+    const sent = performance.now();
+    await session.send('Input.dispatchTouchEvent', {
+      type,
+      touchPoints: point ? [point] : [],
+      timestamp: (epoch + sent - waited) / 1000,
+    });
+    waited += performance.now() - sent;
+  };
   return {
     async press(target: Locator | Point, ms = 500) {
       at = await centre('boundingBox' in target ? await settled(target) : target);

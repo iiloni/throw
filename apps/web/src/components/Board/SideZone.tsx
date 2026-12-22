@@ -7,7 +7,15 @@ import {
   PanelRightClose,
   Plus,
 } from 'lucide-react';
-import { AnimatePresence, animate, motion, useMotionValue, useReducedMotion } from 'motion/react';
+import {
+  AnimatePresence,
+  animate,
+  type MotionValue,
+  motion,
+  useMotionValue,
+  useReducedMotion,
+  type Variants,
+} from 'motion/react';
 import {
   Fragment,
   type MouseEvent,
@@ -228,9 +236,9 @@ export function settleRail(width: number, max: number): { view: ZoneState; width
  * sidebar or task pane slides open or a window or the rail's own edge is dragged. Re-firing a
  * spring at a target that moves every frame made those changes lag and bounce.
  *
- * `width` is what to draw: the motion value while it springs, and the plain number otherwise,
- * so React writes it in the same commit as the row's new width rather than a frame later.
- * `value` follows either way, for whatever tracks the rail as it moves.
+ * It is drawn with `useDrawnWidth`, always from the motion value: handing a motion element a
+ * plain number at rest and the value once it springs cleared the inline width in the commit
+ * that started the spring, until Motion's next frame wrote it again.
  */
 export function useRailSpring(target: number, mode: string, tracking: boolean) {
   const reducedMotion = useReducedMotion();
@@ -249,8 +257,18 @@ export function useRailSpring(target: number, mode: string, tracking: boolean) {
     last.current = { target, mode };
     if (before.target !== target && springing) animate(value, target, springs.smooth);
   }, [target, mode, springing, value]);
-  const moving = springing || value.isAnimating();
-  return { value, width: moving ? value : target };
+  return value;
+}
+
+/**
+ * Draws `width` on a motion element given it as `style.width`. Motion writes a change on its
+ * next frame, so a width that follows its target exactly is also written here, in the commit
+ * that changes it, alongside the row's new width.
+ */
+export function useDrawnWidth(element: RefObject<HTMLElement | null>, width: MotionValue<number>) {
+  useLayoutEffect(() => {
+    if (element.current) element.current.style.width = `${width.get()}px`;
+  });
 }
 
 /** How long a strip is held to open straight into the gallery. */
@@ -488,6 +506,19 @@ function DwellRing({ active }: { active: boolean }) {
  * a gallery goes back to a column from its header, and Escape returns it to the state it
  * came from (panel or strip).
  */
+/**
+ * A rail's views (a held card's dropzones, its strip, its cards) cross-fade as it opens and closes,
+ * the strip at its own edge. The fade runs on a variable the view's opacity reads, so Motion steps
+ * it on the main thread rather than as a compositor animation: an animation lends the view a layer
+ * for its run and drops it as it ends, and an Android WebView drew that hand-over blank for a frame
+ * (THR-244). Coming in from nothing also covers the first frame of a view not yet drawn.
+ */
+const railFade: Variants = {
+  hidden: { '--rail-fade': 0 },
+  shown: { '--rail-fade': 1 },
+};
+const RAIL_FADE_STYLE = { opacity: 'var(--rail-fade, 1)' };
+
 export function SideZone({ zone, geometry }: { zone: Zone; geometry: RailGeometry }) {
   const state = board.use();
   const held = drag.use();
@@ -522,13 +553,22 @@ export function SideZone({ zone, geometry }: { zone: Zone; geometry: RailGeometr
     visibleIds(state),
     zone === 'backlog' && view === 'strip' && !geometry.tracking && !tiles,
   );
-  const { width } = useRailSpring(geometry.drawn, geometry.mode, geometry.tracking);
+  const width = useRailSpring(geometry.drawn, geometry.mode, geometry.tracking);
   const start = zone === 'backlog';
+  const fade = {
+    style: RAIL_FADE_STYLE,
+    variants: railFade,
+    initial: 'hidden',
+    animate: 'shown',
+    exit: 'hidden',
+    transition: curves.fade,
+  } as const;
   // A gallery takes the board, remembering where it came from so Escape can return it there.
   const setView = (next: ZoneState) => setZoneView(zone, next);
   // The snap the held edge would make if let go now, to mark crossing into another.
   const snap = useRef<ZoneState>(view);
   const railRef = useRef<HTMLElement>(null);
+  useDrawnWidth(railRef, width);
   const stripButton = useRef<HTMLButtonElement>(null);
   const galleryToggle = useRef<HTMLButtonElement>(null);
   const restoreFocusTo = useRef<CollapsedZoneState | null>(null);
@@ -685,10 +725,7 @@ export function SideZone({ zone, geometry }: { zone: Zone; geometry: RailGeometr
                 'absolute inset-0 flex flex-col pt-[calc(var(--safe-top)+1.25rem)] pb-6',
                 view === 'strip' ? 'gap-2 px-1' : 'gap-2.5 px-3.5',
               )}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.16 }}
+              {...fade}
             >
               {groups.map((group) => (
                 <Fragment key={group.title}>
@@ -742,11 +779,11 @@ export function SideZone({ zone, geometry }: { zone: Zone; geometry: RailGeometr
                   peek.cancelDwell();
                   stripPress.onPointerLeave();
                 }}
-                className="spotlight-strip group absolute inset-0 flex select-none flex-col items-center gap-4 pt-[calc(var(--safe-top)+2.375rem)] text-muted-foreground outline-none [-webkit-touch-callout:none] hover:bg-foreground/[0.04] hover:text-foreground active:bg-foreground/[0.07] focus-visible:ring-[3px] focus-visible:ring-ring/60 focus-visible:ring-inset"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.16 }}
+                className="spotlight-strip group absolute inset-y-0 flex select-none flex-col items-center gap-4 pt-[calc(var(--safe-top)+2.375rem)] text-muted-foreground outline-none [-webkit-touch-callout:none] hover:bg-foreground/[0.04] hover:text-foreground active:bg-foreground/[0.07] focus-visible:ring-[3px] focus-visible:ring-ring/60 focus-visible:ring-inset"
+                // A strip's width at its edge, whatever the rail's: crossing a panel opening or
+                // closing, its label stays where the strip is rather than floating over the cards.
+                {...fade}
+                style={{ ...fade.style, width: STRIP_WIDTH, [start ? 'left' : 'right']: 0 }}
               >
                 <span className="relative flex">
                   <Icon className="size-5" aria-hidden />
@@ -764,16 +801,17 @@ export function SideZone({ zone, geometry }: { zone: Zone; geometry: RailGeometr
               className="absolute inset-y-0 flex min-h-0 flex-col pt-[calc(var(--safe-top)+1.25rem)]"
               // The header follows the rail's live width down to a single column, so its
               // actions stay at the rail's edge while the search sidebar or task pane slides.
-              style={{ width: `max(100%, ${PANEL_WIDTH}px)`, [start ? 'left' : 'right']: 0 }}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.2 }}
+              {...fade}
+              style={{
+                ...fade.style,
+                width: `max(100%, ${PANEL_WIDTH}px)`,
+                [start ? 'left' : 'right']: 0,
+              }}
             >
               <div className="column-head flex h-14 shrink-0 items-center gap-2 pr-2.5 pl-5">
                 <h2 className="font-display font-semibold text-lg tracking-[-0.01em]">{title}</h2>
                 <span className="flex-1 text-muted-foreground text-sm tabular-nums">{count}</span>
-                {zone === 'backlog' && state.actions && (
+                {zone === 'backlog' && state.actions?.create && (
                   <IconButton label="New task in the backlog" onClick={() => createTask()}>
                     <Plus />
                   </IconButton>
@@ -817,6 +855,8 @@ export function SideZone({ zone, geometry }: { zone: Zone; geometry: RailGeometr
           )}
         </AnimatePresence>
       </div>
+      {/* Where a sticky rail lies over the columns' scroller, they fade at its edge (styles.css). */}
+      <span aria-hidden data-side-fade={start ? 'left' : 'right'} />
       {showsRailEdge(view, geometry.tracking, tiles) && (
         <SplitHandle
           width={geometry.drawn}

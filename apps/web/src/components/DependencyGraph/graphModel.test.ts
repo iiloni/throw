@@ -214,6 +214,69 @@ describe('dependencyGraph', () => {
   });
 });
 
+describe('parents in the graph', () => {
+  // Epic holds Design (done), Build and Ship; Build blocks Ship, and Review blocks Epic.
+  const tasks = [
+    task('epic', 1, 'doing'),
+    task('design', 2, 'done', { parentId: 'epic' }),
+    task('build', 3, 'doing', { parentId: 'epic' }),
+    task('ship', 4, 'todo', { parentId: 'epic' }),
+    task('review', 5, 'doing'),
+    task('loner', 6, 'doing'),
+    task('quiet', 7, 'doing'),
+    task('quiet-child', 8, 'doing', { parentId: 'quiet' }),
+  ];
+  const graphOf = (
+    relations: ReturnType<typeof blocks>[],
+    toggles = { showClosed: false, showIsolated: false },
+    visible: ReadonlySet<string> | null = null,
+  ) =>
+    dependencyGraph({
+      data: data(tasks),
+      relations,
+      blockers: new Map(),
+      visible,
+      external: none,
+      toggles,
+    });
+
+  it('draws a parent as the group its linked subtasks stand in, with their progress', () => {
+    const graph = graphOf([blocks('build', 'ship')]);
+    expect(ids(graph)).toEqual(['epic', 'build', 'ship']);
+    expect(graph.groups).toEqual(new Map([['epic', ['build', 'ship']]]));
+    expect(graph.nodes[0]!.subtasks).toEqual({ done: 1, total: 3 });
+    expect(graph.nodes[1]!.subtasks).toBeUndefined();
+  });
+
+  it('leaves out a parent with nothing linked, rather than a dud of its own', () => {
+    const graph = graphOf([blocks('build', 'ship')]);
+    expect(ids(graph)).not.toContain('quiet');
+    expect(ids(graph)).not.toContain('loner');
+    // Shown when unlinked work is, as an empty group, its subtask inside.
+    const all = graphOf([blocks('build', 'ship')], { showClosed: false, showIsolated: true });
+    expect(all.groups.get('quiet')).toEqual(['quiet-child']);
+    expect(ids(all)).toContain('loner');
+  });
+
+  it('keeps a parent’s own edges, drawing it as a group even with no subtask linked', () => {
+    const graph = graphOf([blocks('review', 'epic')]);
+    expect(ids(graph)).toEqual(['epic', 'review']);
+    expect(graph.groups).toEqual(new Map([['epic', []]]));
+    expect(graph.edges).toEqual([{ from: 'review', to: 'epic', settled: false }]);
+  });
+
+  it('names a filtered-out parent around the subtasks that match', () => {
+    const graph = graphOf([blocks('build', 'ship')], undefined, new Set(['build', 'ship']));
+    expect(ids(graph)).toEqual(['epic', 'build', 'ship']);
+    expect(graph.groups.get('epic')).toEqual(['build', 'ship']);
+  });
+
+  it('says a parent stands for its subtasks rather than being ready itself', () => {
+    const [epic] = graphOf([blocks('build', 'ship')]).nodes;
+    expect(nodeLabel(epic!)).toBe('APP-1 Task 1, 1 of 3 subtasks done, Doing');
+  });
+});
+
 describe('externalTasks', () => {
   const project = (id: string, extra: Partial<ProjectRow> = {}) =>
     ({

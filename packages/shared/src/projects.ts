@@ -25,7 +25,10 @@ export const projectSchema = z.object({
   name: z.string().trim().min(1).max(80),
   /** Identifies the project's cards on the cross-project board. */
   color: colorSchema,
-  /** The name of a bundled icon, shown in the navigation rail. */
+  /**
+   * The name of a bundled icon, shown in the navigation rail, or `custom:<hash>` for the image
+   * uploaded for the project (`projectIcons.ts`), which only the server sets.
+   */
   icon: z.string().min(1).max(40).nullable(),
   position: positionSchema,
   /**
@@ -52,7 +55,15 @@ export type Project = z.infer<typeof projectSchema>;
  * workspace has it, the key with the smallest number from 2 up that is free.
  */
 export const createProjectSchema = projectSchema
-  .pick({ id: true, workspaceId: true, name: true, color: true, icon: true, position: true })
+  .pick({
+    id: true,
+    workspaceId: true,
+    name: true,
+    color: true,
+    icon: true,
+    position: true,
+    instructions: true,
+  })
   .extend({
     key: projectKeySchema,
     priorityNames: priorityNamesSchema.optional(),

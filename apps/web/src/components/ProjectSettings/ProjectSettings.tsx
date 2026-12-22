@@ -4,6 +4,7 @@ import { Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { useShell } from '@/components/AppShell/shell';
+import { BoardSettingsControls } from '@/components/Board/BoardSettingsPanel';
 import { ColorPicker } from '@/components/ColorPicker/ColorPicker';
 import { GithubConnectionSettings } from '@/components/GithubConnection/GithubConnection';
 import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurface';
@@ -14,11 +15,14 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { WorkflowInstructions } from '@/components/WorkflowInstructions/WorkflowInstructions';
 import { useLocalRowsReady, useProjects, useStatuses, useTasks } from '@/lib/collections';
+import { useCustomProjectIconsSupport, useMcpInstructionWritesSupport } from '@/lib/compatibility';
 import { haptics } from '@/lib/haptics';
 import { useLaunchScreenReady } from '@/lib/launchScreen';
+import { uploadProjectIcon } from '@/lib/projectIcons';
 import { type SettingsSection as ProjectSection, projectKeyIssue } from '@/lib/projectSettings';
 import {
   changeProjectKey,
+  projectsIn,
   restoreProject,
   setPriorityNames,
   setProjectInstructions,
@@ -26,7 +30,7 @@ import {
   updateProject,
 } from '@/lib/projects';
 import { statusesOf } from '@/lib/statuses';
-import { useAwaitingSync } from '@/lib/syncStatus';
+import { useAwaitingSync, useSyncStatus } from '@/lib/syncStatus';
 import { holdUpdateReload } from '@/lib/useUpdateReloadBlocked';
 import { StatusSettings } from './StatusSettings';
 
@@ -37,8 +41,10 @@ export function ProjectSettings({
   project: Project;
   section: ProjectSection;
 }) {
+  const instructionWrites = useMcpInstructionWritesSupport();
   const { statuses, isLoading } = useStatuses();
   const { tasks, isLoading: loadingTasks } = useTasks();
+  const { projects } = useProjects();
   const ownStatuses = statusesOf(statuses, project.id);
   const awaitingStatuses = useAwaitingSync(isLoading, ownStatuses.length);
   const awaitingTasks = useAwaitingSync(loadingTasks, tasks.length);
@@ -60,6 +66,14 @@ export function ProjectSettings({
       {section === 'general' && (
         <div className="flex flex-col gap-6">
           <ProjectAppearance project={project} />
+          <SettingsSection
+            title="Board"
+            description="How this project’s board looks on this device. Each setting follows the default until it is set for this board."
+          >
+            <div className="px-4 py-1.5">
+              <BoardSettingsControls includeTheme={false} boardId={project.id} />
+            </div>
+          </SettingsSection>
           <ProjectKey project={project} />
           <WorkflowInstructions
             value={project.instructions}
@@ -74,8 +88,9 @@ export function ProjectSettings({
                 >
                   workspace’s instructions
                 </Link>
-                , so write only what is particular to this project. Agents connected over MCP read
-                both and cannot change them.
+                , so write only what is particular to this project.
+                {instructionWrites &&
+                  ' Agents with Full access to this project can edit these instructions.'}
               </>
             }
             onSave={(text) => setProjectInstructions(project.id, text)}
@@ -93,7 +108,8 @@ export function ProjectSettings({
       {section === 'tags' && <TagManager projectId={project.id} titled={false} />}
       {section === 'github' && (
         <GithubConnectionSettings
-          projectId={project.id}
+          project={project}
+          projects={projectsIn(projects, project.workspaceId)}
           statuses={awaitingStatuses ? null : ownStatuses}
         />
       )}
@@ -107,6 +123,8 @@ export function ProjectSettings({
  */
 function ProjectAppearance({ project }: { project: Project }) {
   const [draft, setDraft] = useState<string | null>(null);
+  const customIcons = useCustomProjectIconsSupport();
+  const { offline } = useSyncStatus();
   const unsaved = draft !== null && draft.trim() !== project.name;
   useEffect(() => (unsaved ? holdUpdateReload() : undefined), [unsaved]);
   const commit = () => {
@@ -159,6 +177,11 @@ function ProjectAppearance({ project }: { project: Project }) {
           onChange={(icon) => {
             if (icon !== project.icon) updateProject(project.id, { icon });
           }}
+          upload={
+            customIcons
+              ? { offline, onUpload: (image) => uploadProjectIcon(project.id, image) }
+              : undefined
+          }
         />
       </div>
     </SettingsSection>

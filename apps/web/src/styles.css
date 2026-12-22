@@ -23,25 +23,154 @@
 .bn-container.task-editor .bn-block-outer {
   line-height: inherit;
 }
-/* Match BlockNote's .bn-block-content padding directly on each preview block (including code blocks). */
+/*
+ * The preview a task opens with (DescriptionPreview) is laid out as BlockNote lays out the
+ * editor that replaces it, so nothing beneath the description moves at the swap. Each block
+ * keeps its margins inside it, as .bn-block-content does, and takes its padding. The root
+ * takes what Tiptap sets on .ProseMirror, which decides where a long line wraps.
+ */
+.description-preview {
+  overflow-wrap: break-word;
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0;
+}
+.description-preview-block {
+  display: flow-root;
+}
 .description-preview-block > :first-child {
   padding-block: 3px;
 }
+/* BlockNote's nested group: 24 px in, with a guide 4 px in beside it. */
+.description-preview-children {
+  margin-left: 4px;
+  padding-left: 19px;
+  border-left: 1px solid light-dark(#cfcfcf, #7f7f7f);
+}
+/* An empty line keeps BlockNote's 2 px, which its placeholder follows. */
+.description-preview-block p {
+  min-width: 2px;
+}
+/* BlockNote's placeholder, the ::after of an editor's only, empty block. */
+.description-placeholder {
+  max-width: 100%;
+  margin-inline: -2px;
+  /* BlockNote's --bn-colors-side-menu in each scheme. */
+  color: light-dark(#cfcfcf, #7f7f7f);
+  font-style: italic;
+  pointer-events: none;
+}
+/* The room an editable description leaves below its last block to click into. */
+.description-trailing-block,
+.bn-container.task-editor .bn-trailing-block {
+  height: 30px;
+}
+/* BlockNote's list markers (a block's ::before) and its checkbox, quote and divider. */
+.description-list {
+  display: flex;
+}
+.description-list-marker {
+  display: flex;
+  flex-shrink: 0;
+  justify-content: center;
+  min-width: 24px;
+  padding-right: 4px;
+}
+.description-checklist {
+  display: flex;
+}
+/* Catch's checkbox, drawn the same way in the editor and the preview in every engine. */
+.description-checklist > div,
+.bn-container.task-editor [data-content-type="checkListItem"] > div:has(> input) {
+  display: flex;
+  align-items: center;
+  height: 24px;
+}
+.description-checkbox,
+.bn-container.task-editor [data-content-type="checkListItem"] > div > input {
+  --checkbox-size: 1.25rem;
+  appearance: none;
+  position: relative;
+  display: block;
+  flex-shrink: 0;
+  width: var(--checkbox-size);
+  height: var(--checkbox-size);
+  margin: 0 8px 0 4px;
+  border: calc(var(--checkbox-size) / 12) solid var(--muted-foreground);
+  border-radius: calc(var(--checkbox-size) / 6);
+  background: transparent;
+}
+.description-checkbox.is-checked,
+.bn-container.task-editor [data-content-type="checkListItem"] > div > input:checked {
+  border-color: var(--brand);
+  background: var(--brand);
+}
+.description-checkbox.is-checked::after,
+.bn-container.task-editor [data-content-type="checkListItem"] > div > input:checked::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--brand-foreground);
+  mask:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m5 12 4 4L19 6' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+.bn-container.task-editor [data-content-type="checkListItem"] > div > input:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+}
+.description-quote {
+  margin: 0;
+  padding-left: 1em;
+  border-left: 2px solid #7d797a;
+  color: #7d797a;
+}
+.description-divider {
+  flex: 1;
+  margin: 0.5em 0;
+  border: none;
+  border-top: 1px solid #7d797a;
+}
+/* BlockNote's table, with the room its handles take around it. */
+.description-table {
+  width: 100%;
+  padding: 9px 22px 22px 9px;
+  overflow: hidden;
+}
+.description-table table {
+  border-collapse: collapse;
+  table-layout: fixed;
+  overflow: hidden;
+  word-break: break-word;
+}
+.description-table :is(td, th) {
+  position: relative;
+  padding: 5px 10px;
+  border: 1px solid #ddd;
+  vertical-align: top;
+}
+.description-table :is(td, th):not([data-colwidth]) {
+  min-width: 120px;
+}
+.description-table th {
+  font-weight: 700;
+  text-align: left;
+}
+.description-table :is(td, th) > p {
+  min-height: 1.5rem;
+  white-space: break-spaces;
+}
 /* A posted comment is as tall as its text; only an editor keeps room to write in. */
+.comment-body .description-preview,
 .comment-body .bn-container.task-editor .bn-editor {
   min-height: 0;
 }
 /* BlockNote greys its placeholder for a white page; a comment's card may be tinted. */
+.comment-composer .description-placeholder,
 .comment-composer .bn-block-content:has(.ProseMirror-trailingBreak:only-child)::after {
   color: var(--muted-foreground);
 }
 .bn-container.task-editor [data-content-type="heading"] {
   font-family: var(--font-display);
-}
-.bn-container.task-editor [data-content-type="checkListItem"] input {
-  width: 1.25rem;
-  height: 1.25rem;
-  accent-color: var(--brand);
 }
 /*
  * Inline code is set as the preview sets it (DescriptionPreview), so it holds through the swap.
@@ -241,6 +370,29 @@
   text-decoration-color: color-mix(in oklab, var(--foreground) 35%, transparent);
 }
 /*
+ * An @mention of a workspace member or agent, drawn over its own text in comments
+ * (mentionPlugin) and their preview. Quieter than a task reference: it names someone and
+ * goes nowhere. One naming the person signed in stands out, as it is addressed to them.
+ */
+.mention {
+  border-radius: 0.375em;
+  padding: 0.05em 0.3em;
+  background: color-mix(in oklab, var(--foreground) 8%, transparent);
+  color: var(--foreground);
+  font-weight: 500;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.mention[data-self] {
+  background: color-mix(in oklab, var(--brand) 18%, transparent);
+  color: var(--brand-link);
+}
+/* An agent's mention in its own color (THR-201). */
+.mention[data-color] {
+  background: var(--tint);
+  color: var(--tint-accent);
+}
+/*
  * The block handle sits in the card's padding beside the text (DescriptionSideMenu), so it
  * is narrower than BlockNote's: its grip, not its box, should take the gutter's middle.
  */
@@ -306,6 +458,13 @@
    * mode leaves it to the shadow.
    */
   --raise: light-dark(transparent, oklch(1 0 0 / 0.05));
+  /*
+   * The chosen segment of a segmented control (`segment-chosen`). Light mode keeps a white pill
+   * lifted by its shadow; in dark mode the card colour would sit darker than the track and the
+   * shadow vanishes, so the pill is lighter than any surface it rests on and lit along its top.
+   */
+  --segment: light-dark(oklch(1 0 0), oklch(0.375 0.012 70));
+  --segment-highlight: light-dark(transparent, oklch(1 0 0 / 0.07));
   --ring: light-dark(#0b7765, #70ddc6);
 
   /* Explicit UI palette, independent of icon/channel tokens and their transforms. */
@@ -330,10 +489,18 @@
 
   /* Frosted material for the dock, the navigation rail and sheets. */
   --glass: light-dark(oklch(0.99 0.005 85 / 0.66), oklch(0.29 0.012 70 / 0.6));
-  /* Opaque surface shared by the docked search sidebar and its connected nav-rail button. */
+  /* Opaque surface shared by the docked search and Activity sidebars and their rail buttons. */
   --search-surface: light-dark(oklch(0.935 0.009 85), oklch(0.3 0.012 70));
+  /* Activity's cards: a board card's fill, and a touch of accent under a resting pointer. */
+  --activity-card: var(--card);
+  --activity-card-hover: color-mix(in srgb, var(--accent) 40%, var(--activity-card));
   /* Menus, dialogs and sheets hold text over content, so they need to be thicker. */
   --glass-thick: light-dark(oklch(0.99 0.005 85 / 0.9), oklch(0.27 0.012 70 / 0.92));
+  /*
+   * The phone drawer's glass once it opens over the board: thicker than the dock it rests as,
+   * so a page's text stays crisp, but still showing the frosted board through it.
+   */
+  --glass-open: light-dark(oklch(0.99 0.005 85 / 0.8), oklch(0.27 0.012 70 / 0.82));
   --glass-border: light-dark(oklch(0 0 0 / 0.07), oklch(1 0 0 / 0.1));
   --glass-highlight: light-dark(oklch(1 0 0 / 0.9), oklch(1 0 0 / 0.08));
   --glass-shadow: light-dark(oklch(0.3 0.025 70 / 0.18), oklch(0.08 0.01 70 / 0.55));
@@ -393,6 +560,21 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
+}
+
+/*
+ * Link preview cards (ADR 0020), as Catch draws them: a site's color is only an OKLCH hue
+ * (set inline as --link-hue, with data-link-hue), given one lightness and chroma per theme,
+ * so a loud brand and a quiet one read alike and text contrast holds. Sites without a clear
+ * color stay neutral.
+ */
+[data-link-tint] {
+  --link-bg: light-dark(oklch(0.975 0.004 85), oklch(0.3 0.01 70));
+  --link-accent: var(--muted-foreground);
+}
+[data-link-tint][data-link-hue] {
+  --link-bg: light-dark(oklch(0.955 0.04 var(--link-hue)), oklch(0.33 0.05 var(--link-hue)));
+  --link-accent: light-dark(oklch(0.5 0.13 var(--link-hue)), oklch(0.8 0.1 var(--link-hue)));
 }
 
 /*
@@ -457,6 +639,17 @@
 }
 [data-color="gray"] {
   --tint: light-dark(oklch(0.915 0.006 255), oklch(0.33 0.008 255));
+}
+
+/*
+ * A surface whose chosen options take its color, as Catch's take a note's: a task's reminder
+ * panel in its primary tag's color. The clock's hand is drawn in the accent, its number on it
+ * in the page's background.
+ */
+[data-color][data-chosen-tint] {
+  --chosen-bg: var(--tint);
+  --chosen-accent: var(--tint-accent);
+  --chosen-on-accent: var(--background);
 }
 
 /* Status accents use Catch's deck colors, with the remaining hues from the tag palette. */
@@ -555,8 +748,11 @@
   --color-ring: var(--ring);
   --color-tint: var(--tint);
   --color-tint-accent: var(--tint-accent);
+  --color-link: var(--link-bg);
+  --color-link-accent: var(--link-accent);
   --color-brand: var(--brand);
   --color-brand-foreground: var(--brand-foreground);
+  --color-segment: var(--segment);
 }
 
 @utility glass {
@@ -587,20 +783,59 @@
   }
 }
 
-/* Catch's chosen option in a list: a raised pane of the card under the glass. */
+/*
+ * The phone drawer: Catch's dock glass at rest, thickening toward `--glass-open` as it opens
+ * (`--drawer-glass`, 0 to 1, set by the drawer on the glass layer itself).
+ */
+@property --drawer-glass {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+@utility glass-drawer {
+  background-color: color-mix(
+    in oklab,
+    var(--glass-open) calc(var(--drawer-glass) * 100%),
+    var(--glass)
+  );
+  backdrop-filter: blur(24px) saturate(180%);
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    inset 0 1px 0 var(--glass-highlight),
+    0 10px 30px -10px var(--glass-shadow);
+
+  @media (prefers-reduced-transparency: reduce) {
+    background-color: var(--popover);
+    backdrop-filter: none;
+  }
+}
+
+/*
+ * Catch's chosen option in a list: a raised pane of the card under the glass, or of the
+ * surface's tint where one sets `data-chosen-tint` (see below).
+ */
 @utility glass-chosen {
-  background-color: color-mix(in oklab, var(--card) 72%, transparent);
+  background-color: color-mix(in oklab, var(--chosen-bg, var(--card)) 72%, transparent);
   backdrop-filter: blur(24px) saturate(180%);
   color: var(--foreground);
   box-shadow:
-    inset 0 0 0 1px color-mix(in oklab, var(--foreground) 45%, transparent),
+    inset 0 0 0 1px color-mix(in oklab, var(--chosen-accent, var(--foreground)) 45%, transparent),
     inset 0 1px 0 var(--glass-highlight),
     0 1px 2px color-mix(in oklab, var(--glass-shadow) 50%, transparent);
 
   @media (prefers-reduced-transparency: reduce) {
-    background-color: var(--card);
+    background-color: var(--chosen-bg, var(--card));
     backdrop-filter: none;
   }
+}
+
+/*
+ * The chosen segment's pill. Tailwind's shadows compose with its focus rings, so a focused
+ * segment keeps its lift; the inset top highlight only draws in dark mode.
+ */
+@utility segment-chosen {
+  @apply bg-segment shadow-sm inset-shadow-[0_1px_0_var(--segment-highlight)];
 }
 
 /* Catch's filter chips and tag badges. A tag's color sets `--badge-glass`/`--badge-solid`. */
@@ -639,6 +874,24 @@
 
 .page-bottom-blur {
   mask-image: linear-gradient(to top, black 0%, black 35%, transparent 100%);
+}
+
+/*
+ * A sticky day heading's glass: solid behind its label, feathered into the list below and at its
+ * sides. Its top turns into the page colour itself, so it joins the header above the scroller
+ * without a seam where the list is cut off.
+ */
+.day-heading-blur {
+  background-color: transparent;
+  background-image: linear-gradient(
+    to bottom,
+    var(--background),
+    color-mix(in oklab, var(--background) 80%, transparent) 1rem
+  );
+  mask-image:
+    linear-gradient(to bottom, black calc(100% - 1.5rem), transparent),
+    linear-gradient(to right, transparent, black 0.75rem, black calc(100% - 0.75rem), transparent);
+  mask-composite: intersect;
 }
 
 /*
@@ -988,15 +1241,45 @@ body:has(section.board-column[data-column-color]) .column-strip {
 }
 
 /*
- * Joins the active Search button in the navigation rail seamlessly into the docked search
- * sidebar at the same opaque elevation, with concave fillets curving into the seam.
+ * The desktop navigation rail's contents, as it springs open or shut (`useNavRail`). A row's
+ * label and badge are laid out at the open rail's width (`rail-span`, overhanging the row by
+ * `--rail-slack`) and clipped by the row, so their text never re-truncates on the way, and
+ * they fade by how open the rail is (`--rail-open`, 0 to 1) rather than by its state, which
+ * flips at the click: gone before the rail is too narrow for them, back once there is room.
+ * What only the shut rail shows (`rail-shut`) fades the other way. Outside the rail, nothing
+ * sets either property, and labels simply show.
  */
-.search-rail-connected {
+.rail-span {
+  flex-shrink: 0;
+  width: calc(100% + var(--rail-slack, 0px));
+}
+.rail-label {
+  opacity: clamp(0, calc((var(--rail-open, 1) - 0.4) * 2), 1);
+}
+.rail-shut {
+  opacity: clamp(0, calc((0.6 - var(--rail-open, 1)) * 2), 1);
+}
+
+/*
+ * Activity's cards in its sidebar (THR-289). In dark mode the search surface is lighter than a
+ * card, so there they lift off it instead of sinking in.
+ */
+[data-activity-sidebar] {
+  --activity-card: light-dark(var(--card), oklch(0.35 0.012 70));
+  --activity-card-hover: color-mix(in srgb, var(--accent) 40%, var(--activity-card));
+}
+
+/*
+ * Joins the rail's Search or Activity button seamlessly into the docked sidebar it opened (the
+ * board's search, or Activity's, THR-280) at the same opaque elevation, with concave fillets
+ * curving into the seam.
+ */
+.sidebar-rail-connected {
   background-color: var(--search-surface);
   border-radius: 1rem 0 0 1rem;
 }
-.search-rail-connected::before,
-.search-rail-connected::after {
+.sidebar-rail-connected::before,
+.sidebar-rail-connected::after {
   position: absolute;
   right: 0;
   width: 0.75rem;
@@ -1004,7 +1287,7 @@ body:has(section.board-column[data-column-color]) .column-strip {
   pointer-events: none;
   content: "";
 }
-.search-rail-connected::before {
+.sidebar-rail-connected::before {
   bottom: 100%;
   background: radial-gradient(
     circle at 0 0,
@@ -1012,7 +1295,7 @@ body:has(section.board-column[data-column-color]) .column-strip {
     var(--search-surface) 0.75rem
   );
 }
-.search-rail-connected::after {
+.sidebar-rail-connected::after {
   top: 100%;
   background: radial-gradient(
     circle at 0 100%,
@@ -1108,50 +1391,49 @@ body:has(section.board-column[data-column-color]) .column-strip {
  * fade where they go rather than being cut down a straight line. On the left that is the
  * board's start or a sticky backlog rail; on the right, a sticky closed rail, the split view's
  * seam beside an open task, or the window's edge. As at a column's ends, a fade and no shadow,
- * so it reads the same on light and dark. The mask stays and only its widths change, so a fade
- * eases in and out as columns come to run on (as the pane opens) instead of popping. Not
- * inherited: the board's cards are not restyled on every frame of it. A mask leaves hit
- * testing alone, so the faded cards still take clicks and drags.
+ * so it reads the same on light and dark.
+ *
+ * A scrim of the page's own colour, not a mask: a mask over the whole board, moved with a
+ * sticky rail on every frame of its spring, re-rendered every column under it (each masked
+ * itself) and ran an Android WebView out of tiles. The scroller's own scrims stand at its ends
+ * (`SeamFades`), under a sticky rail; a sticky rail carries one at its inner edge, so it moves
+ * with the rail as laid out. Each eases in and out by opacity alone as columns come to run on
+ * (as the pane opens) instead of popping, and takes no pointer, so the cards under it still
+ * take clicks and drags. Over the columns and under the scroller's bar.
  */
-@property --edge-left {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
+[data-side-fade] {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 10;
+  width: 1rem;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 160ms ease;
 }
-@property --edge-right {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
+[data-side-fade="left"] {
+  left: 0;
+  background-image: linear-gradient(to right, var(--background), transparent);
 }
-/* What of the scroller's ends a sticky rail lies over: the columns end at its edge. */
-@property --inset-left {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
+[data-side-fade="right"] {
+  right: 0;
+  background-image: linear-gradient(to left, var(--background), transparent);
 }
-@property --inset-right {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
+.board-rail[data-side="start"] > [data-side-fade] {
+  left: 100%;
 }
-[data-slot="scroll-area"][data-seam] > [data-slot="scroll-area-viewport"] {
-  --side-fade: 1rem;
-  transition:
-    --edge-left 160ms ease,
-    --edge-right 160ms ease;
-  mask-image: linear-gradient(
-    to right,
-    #0000 var(--inset-left),
-    #000 calc(var(--inset-left) + var(--edge-left)),
-    #000 calc(100% - var(--inset-right) - var(--edge-right)),
-    #0000 calc(100% - var(--inset-right))
-  );
+.board-rail[data-side="end"] > [data-side-fade] {
+  right: 100%;
 }
-[data-slot="scroll-area"][data-seam][data-more-left] > [data-slot="scroll-area-viewport"] {
-  --edge-left: var(--side-fade);
-}
-[data-slot="scroll-area"][data-seam][data-more-right] > [data-slot="scroll-area-viewport"] {
-  --edge-right: var(--side-fade);
+[data-seam][data-more-left] > [data-side-fade="left"],
+[data-seam][data-more-right] > [data-side-fade="right"],
+[data-board-row]:has(> [data-board-layout] > [data-seam][data-more-left])
+  > .board-rail[data-side="start"]:not([data-peek])
+  > [data-side-fade],
+[data-board-row]:has(> [data-board-layout] > [data-seam][data-more-right])
+  > .board-rail[data-side="end"]:not([data-peek])
+  > [data-side-fade] {
+  opacity: 1;
 }
 :root[data-hide-scrollbars] [data-slot="scroll-area-scrollbar"] {
   display: none;
@@ -1264,16 +1546,17 @@ html:active-view-transition-type(enter)::view-transition-old(root) {
  * header, column frames, the page colour) holds steady instead of dipping toward the
  * background half way. Nothing moves, so the fade is the whole transition: it takes the
  * content entry's length and gentle curve (curves.enter), not the quick fades that ride under
- * a slide, and the arriving board's cards settle in alongside it (useEntryMotion).
+ * a slide, and the arriving board's cards settle in alongside it (useEntryMotion). A board
+ * changing layout (`layout`) dissolves the same way, its cards already in place.
  */
-html:active-view-transition-type(fade)::view-transition-image-pair(root) {
+html:active-view-transition-type(fade, layout)::view-transition-image-pair(root) {
   isolation: isolate;
 }
-html:active-view-transition-type(fade)::view-transition-old(root) {
+html:active-view-transition-type(fade, layout)::view-transition-old(root) {
   mix-blend-mode: plus-lighter;
   animation: 420ms cubic-bezier(0.25, 0.1, 0.25, 1) both page-fade-out;
 }
-html:active-view-transition-type(fade)::view-transition-new(root) {
+html:active-view-transition-type(fade, layout)::view-transition-new(root) {
   mix-blend-mode: plus-lighter;
   animation: 420ms cubic-bezier(0.25, 0.1, 0.25, 1) both page-fade-in;
 }
@@ -1287,7 +1570,9 @@ html:active-view-transition-type(enter)::view-transition-new(root) {
  * The desktop rail stays put, so the moving page is clipped where the page column starts
  * (measured as the transition begins) rather than passing under the rail's glass.
  */
-html:active-view-transition-type(forward, back, fade, enter)::view-transition-image-pair(root) {
+html:active-view-transition-type(forward, back, fade, enter, layout)::view-transition-image-pair(
+  root
+) {
   clip-path: inset(0 0 0 var(--page-inset, 0px));
 }
 
@@ -1328,15 +1613,27 @@ html:active-view-transition-type(inner)::view-transition-new(root) {
 html:active-view-transition [data-rail] {
   view-transition-name: rail;
 }
+/*
+ * The Activity sidebar beside the rail stays live with it while the page beside them moves.
+ * Only while open: one shutting as it grows into the Activity page (`expand`) hands its name
+ * to the page.
+ */
+html:active-view-transition [data-activity-sidebar][data-open] {
+  view-transition-name: activity-sidebar;
+}
 html:active-view-transition [data-drawer]:not([data-sunk]) {
   view-transition-name: dock;
 }
 /* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
 ::view-transition-group(rail),
 /* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+::view-transition-group(activity-sidebar),
+/* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
 ::view-transition-group(dock),
 /* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
 ::view-transition-new(rail),
+/* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+::view-transition-new(activity-sidebar),
 /* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
 ::view-transition-new(dock) {
   animation: none;
@@ -1344,6 +1641,8 @@ html:active-view-transition [data-drawer]:not([data-sunk]) {
 /* Hide the outgoing copy once the incoming live one is available. */
 /* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
 ::view-transition-old(rail),
+/* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+::view-transition-old(activity-sidebar),
 /* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
 ::view-transition-old(dock) {
   display: none;
@@ -1360,7 +1659,7 @@ html:active-view-transition [data-drawer]:not([data-sunk]) {
 /* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
 html:active-view-transition-type(docked)::view-transition-group(dock) {
   border-radius: 1.75rem 1.75rem 0 0;
-  backdrop-filter: blur(32px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
 
   @media (prefers-reduced-transparency: reduce) {
     backdrop-filter: none;
@@ -1377,11 +1676,76 @@ html:active-view-transition-type(docked)::view-transition-group(dock) {
   animation: 260ms ease-out 60ms both page-fade-in;
 }
 
+/*
+ * Open full page (THR-280): the Activity sidebar's surface widens over the board into the page,
+ * while its content fades out where it stands and the page's fades in, each at its own size, so
+ * nothing stretches. The board stays still under it, and the rest of the new page (nothing but
+ * the background beside the rail) waits for the live page.
+ */
+html:active-view-transition-type(expand) [data-activity-page] {
+  view-transition-name: activity-sidebar;
+  background: var(--background);
+}
+html:active-view-transition-type(expand)::view-transition-old(root) {
+  animation: none;
+}
+html:active-view-transition-type(expand)::view-transition-new(root) {
+  animation: none;
+  opacity: 0;
+}
+/* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+html:active-view-transition-type(expand)::view-transition-group(activity-sidebar) {
+  overflow: clip;
+  animation: 550ms var(--ease-emphasized) both activity-expand;
+}
+/* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+html:active-view-transition-type(expand)::view-transition-image-pair(activity-sidebar) {
+  isolation: isolate;
+}
+/* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+html:active-view-transition-type(expand)::view-transition-old(activity-sidebar),
+/* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+html:active-view-transition-type(expand)::view-transition-new(activity-sidebar) {
+  display: block;
+  inset: 0 auto auto 0;
+  width: auto;
+  height: auto;
+}
+/* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+html:active-view-transition-type(expand)::view-transition-old(activity-sidebar) {
+  animation: 180ms ease-out both page-fade-out;
+}
+/* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+html:active-view-transition-type(expand)::view-transition-new(activity-sidebar) {
+  animation: 420ms cubic-bezier(0.25, 0.1, 0.25, 1) 80ms both page-fade-in;
+}
+@keyframes activity-expand {
+  from {
+    width: 376px;
+    background-color: var(--search-surface);
+  }
+  to {
+    background-color: var(--background);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  html:active-view-transition-type(forward, back, fade, enter)::view-transition-old(root) {
+  /* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+  html:active-view-transition-type(expand)::view-transition-group(activity-sidebar) {
+    animation: none;
+  }
+  /* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+  html:active-view-transition-type(expand)::view-transition-old(activity-sidebar) {
     animation: 150ms ease-out both page-fade-out;
   }
-  html:active-view-transition-type(forward, back, fade, enter)::view-transition-new(root) {
+  /* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+  html:active-view-transition-type(expand)::view-transition-new(activity-sidebar) {
+    animation: 150ms ease-out both page-fade-in;
+  }
+  html:active-view-transition-type(forward, back, fade, enter, layout)::view-transition-old(root) {
+    animation: 150ms ease-out both page-fade-out;
+  }
+  html:active-view-transition-type(forward, back, fade, enter, layout)::view-transition-new(root) {
     animation: 150ms ease-out both page-fade-in;
   }
   /* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
@@ -1428,15 +1792,4 @@ html:active-view-transition-type(docked)::view-transition-group(dock) {
   from {
     opacity: 0;
   }
-}
-
-/*
- * A phone's board is not painted while a drawer page rests over all of it (`useCoverBoard`):
- * narrowing the search repainted the board on every frame behind the drawer, which took the
- * GPU memory the drawer's own layers needed. A drawer page that closes loses `data-page` at
- * once, so the board is back before the drawer starts down. The drawer is the shell's, so the
- * board marks what it lets go (`data-board-cover`) while it is covered.
- */
-:root:has([data-drawer][data-page][data-covers]) [data-board-cover][inert] {
-  visibility: hidden;
 }

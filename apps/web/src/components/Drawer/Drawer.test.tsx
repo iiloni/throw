@@ -10,7 +10,8 @@ vi.mock('motion/react', async (original) => ({
   useReducedMotion: () => motionPreference.reduced,
 }));
 
-import { Drawer, type DrawerPage } from './Drawer';
+import { type Detent, Drawer, type DrawerPage } from './Drawer';
+import { createDrawerLift } from './lift';
 
 const HEIGHT = 800;
 const HALF = Math.round(HEIGHT * 0.42);
@@ -219,6 +220,45 @@ describe('Drawer full pages', () => {
   });
 });
 
+describe('Drawer scrim', () => {
+  const shade = () =>
+    Number(
+      document.querySelector<HTMLElement>('[data-drawer-scrim] > div')?.style.opacity ?? Number.NaN,
+    );
+
+  it('leaves a full page clear, as the backlog at full height is, and shades it as it is dragged down', async () => {
+    setup(settings);
+    await settled();
+    expect(document.querySelector('[data-drawer-scrim]')).not.toBeNull();
+    expect(shade()).toBe(0);
+    const title = screen.getByRole('heading');
+    act(() => {
+      touch(title, 'start', 400);
+      for (let step = 1; step <= 4; step++) {
+        now += 16;
+        touch(title, 'move', 400 + step * 10);
+      }
+    });
+    await settled();
+    expect(offset()).toBeGreaterThan(0);
+    // Only as dark as how far the page leaves the screen: no step at the first pixel.
+    expect(shade()).toBeGreaterThan(0);
+    expect(shade()).toBeLessThan(0.5);
+    act(() => {
+      now += 200;
+      touch(title, 'end', 440);
+    });
+    await settled();
+    expect(shade()).toBe(0);
+  });
+
+  it('shades what a half page leaves uncovered', async () => {
+    setup();
+    await settled();
+    expect(shade()).toBe(1);
+  });
+});
+
 describe('Drawer motion', () => {
   it('measures its heights once per pull rather than on every move', async () => {
     setup(settings);
@@ -371,6 +411,14 @@ describe('Drawer motion', () => {
     const { rerender } = render(view(true, 'half'));
     // The list and its dock stay in view, the selection at their foot.
     expect(inFooter()).toBe(true);
+    // Its glass carries on past the screen's foot, with no border there to draw a seam
+    // (THR-213), and spans the drawer's transparent border to its edges.
+    const glass = selection().closest<HTMLElement>('[data-drop-expand]')!;
+    expect(glass.style.borderBottomWidth).toBe('0px');
+    expect(Number.parseFloat(glass.style.paddingBottom)).toBeGreaterThan(0);
+    const foot = glass.parentElement!.parentElement!;
+    expect(Number.parseFloat(foot.style.bottom)).toBeLessThan(-1);
+    expect(foot.className).toContain('-inset-x-px');
     expect(screen.getByText('Dock').closest('[hidden]')).toBeNull();
     await settled();
     expect(offset()).toBe(HALF);
@@ -421,5 +469,76 @@ describe('Drawer motion', () => {
     }
     expect(onSettle).toHaveBeenCalledTimes(1);
     expect(offset()).toBe(0);
+  });
+});
+
+describe('Drawer lift', () => {
+  function lifted({
+    detent = 'closed',
+    page = null,
+    detents,
+    gesturesDisabled,
+  }: {
+    detent?: Detent;
+    page?: DrawerPage | null;
+    detents?: Detent[];
+    gesturesDisabled?: boolean;
+  } = {}) {
+    const lift = createDrawerLift();
+    const onDetent = vi.fn();
+    render(
+      <Drawer
+        label="Backlog"
+        dock={<p>Dock</p>}
+        detent={detent}
+        detents={detents}
+        onDetent={onDetent}
+        page={page}
+        onClosePage={() => {}}
+        gesturesDisabled={gesturesDisabled}
+        lift={lift}
+      >
+        <p>Backlog list</p>
+      </Drawer>,
+    );
+    return { lift, onDetent };
+  }
+
+  it('follows the finger up from the dock and settles at the height a dock pull would', async () => {
+    const { lift, onDetent } = lifted();
+    await settled();
+    expect(lift.ready()).toBe(true);
+    act(() => {
+      for (let step = 0; step < 6; step++) lift.move(-50);
+    });
+    now += 16;
+    await settled();
+    expect(offset()).toBe(HEIGHT - 300);
+    act(() => lift.end(-300, 0));
+    expect(onDetent).toHaveBeenCalledWith('half');
+  });
+
+  it('springs back to the dock from a short lift, and goes higher when flung', async () => {
+    const { lift, onDetent } = lifted();
+    await settled();
+    act(() => lift.move(-60));
+    act(() => lift.end(-60, 0));
+    await settled();
+    expect(onDetent).not.toHaveBeenCalled();
+    expect(offset()).toBe(HEIGHT);
+    act(() => lift.move(-60));
+    act(() => lift.end(-60, -3000));
+    expect(onDetent).toHaveBeenCalledWith('half');
+  });
+
+  it('is not ready while open, paged, held or without heights to rise to', async () => {
+    expect(lifted({ detent: 'half' }).lift.ready()).toBe(false);
+    expect(lifted({ page: settings }).lift.ready()).toBe(false);
+    expect(lifted({ gesturesDisabled: true }).lift.ready()).toBe(false);
+    expect(lifted({ detents: ['closed'] }).lift.ready()).toBe(false);
+    // Unconnected, a lift does nothing.
+    const orphan = createDrawerLift();
+    expect(orphan.ready()).toBe(false);
+    expect(() => orphan.move(-40)).not.toThrow();
   });
 });

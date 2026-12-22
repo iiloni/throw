@@ -1,15 +1,20 @@
 import {
   type Comment,
+  type CommentReaction,
   type CreateComment,
+  type CreateCommentReaction,
   type CreateProject,
   type CreateTask,
   type CreateTaskRelation,
+  createCommentReactionSchema,
   createCommentSchema,
   createProjectSchema,
   createTagSchema,
   createTaskRelationSchema,
   createTaskSchema,
   deriveProjectKey,
+  type MarkNotificationsRead,
+  markNotificationsReadSchema,
   type Project,
   positionBetween,
   STARTER_STATUSES,
@@ -108,8 +113,23 @@ export function statusUpdateRequest(changes: Partial<Status>): UpdateStatus | nu
   return Object.keys(body).length === 0 ? null : updateStatusSchema.parse(body);
 }
 
+/** A reply names its comment; a plain comment leaves the field out for older servers. */
 export function commentCreateRequest(comment: Comment): CreateComment {
-  return createCommentSchema.parse({ id: comment.id, taskId: comment.taskId, body: comment.body });
+  return createCommentSchema.parse({
+    id: comment.id,
+    taskId: comment.taskId,
+    body: comment.body,
+    ...(comment.replyToId ? { replyToId: comment.replyToId } : {}),
+  });
+}
+
+/** Adding a reaction. The server sets its scope from the comment and its reactor. */
+export function commentReactionCreateRequest(reaction: CommentReaction): CreateCommentReaction {
+  return createCommentReactionSchema.parse({
+    id: reaction.id,
+    commentId: reaction.commentId,
+    emoji: reaction.emoji,
+  });
 }
 
 /** A comment edit, or null when the body did not change. The server stamps `editedAt`. */
@@ -255,4 +275,19 @@ export function taskRelationCreateRequest(relation: TaskRelation): CreateTaskRel
     targetTaskId: relation.targetTaskId,
     kind: relation.kind,
   });
+}
+
+/** A workspace or project caught up through a cutoff (ADR 0023), kept with its write. */
+export type NotificationCatchUp = Exclude<MarkNotificationsRead, readonly unknown[]>;
+
+/**
+ * The request for a write's notification reads: its catch-up, when it is one, or each task
+ * through the time the device marked it read. Checked here, so a bad row is refused, not retried.
+ */
+export function notificationReadsRequest(
+  reads: readonly { taskId: string; readAt: string | null }[],
+  catchUp: unknown,
+): MarkNotificationsRead {
+  if (catchUp !== undefined) return markNotificationsReadSchema.parse(catchUp);
+  return markNotificationsReadSchema.parse(reads);
 }

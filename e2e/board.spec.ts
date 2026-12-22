@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { expect, type Locator, type Page, test } from '@playwright/test';
 import { cardIds, fixture } from './board-helpers';
+import { expect, type Locator, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, shapeRows, switcherItem, waitForCachedProject } from './helpers';
 import { newTag, tagTaskUpdate } from './tag-helpers';
 
@@ -14,7 +14,7 @@ async function openBacklog(page: Page, isMobile: boolean) {
 
 async function openClosed(page: Page, isMobile: boolean) {
   await page
-    .getByRole('button', { name: isMobile ? /done this week. Show closed tasks/ : /^Open closed,/ })
+    .getByRole('button', { name: isMobile ? / closed\. Show closed tasks$/ : /^Open closed,/ })
     .click();
 }
 
@@ -625,13 +625,17 @@ test('creating from a filtered backlog uses its default status and reveals the n
     'aria-pressed',
     'true',
   );
-  await expect(backlog.getByRole('article', { name: /New backlog task$/ })).toBeVisible();
+  const card = backlog.getByRole('article', { name: /New backlog task$/ });
+  await expect(card).toBeVisible();
+  // The status is the create's own. The typed title follows in a later write, which the outbox
+  // sends only once the create has streamed back, and a fresh load holds that stream while it
+  // reads the device (THR-214), so find the row by the card's id rather than its title.
+  const taskId = await card.getAttribute('data-card-id');
   await expect
     .poll(
       async () =>
-        (await shapeRows(page.request, 'tasks', account.headers)).find(
-          (task) => task.title === 'New backlog task',
-        )?.status_id,
+        (await shapeRows(page.request, 'tasks', account.headers)).find((task) => task.id === taskId)
+          ?.status_id,
     )
     .toBe(account.status('Ideas'));
 });

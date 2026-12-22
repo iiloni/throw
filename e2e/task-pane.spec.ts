@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { type Browser, expect, type Locator, type Page, test } from '@playwright/test';
+import { type Browser, expect, type Locator, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, shapeRows, signUp, switcherItem, waitForCachedProject } from './helpers';
 import { newTag, taggedTask, tagTaskUpdate } from './tag-helpers';
 
@@ -645,7 +645,7 @@ test('a finger formats the description from the dock while typing, as in Catch',
   await expect(formatting).toHaveCount(0);
 });
 
-test('undo and redo float beside Back or above the dock, and a long phone task offers a jump to its end', async ({
+test('undo and redo float beside Back or above the dock, and a long task offers a jump to its end', async ({
   page,
   isMobile,
 }, testInfo) => {
@@ -700,25 +700,50 @@ test('undo and redo float beside Back or above the dock, and a long phone task o
     );
   }
 
-  // A long description: on a phone the jump shows once its end is well out of view. A desktop
-  // pane has its scrollbar and never offers it.
+  // A long description: the jump shows once its end is well out of view.
   for (let line = 0; line < 40; line++) {
     await page.keyboard.press('Enter');
     await page.keyboard.type(`Step ${line + 1}`);
   }
   await viewport.evaluate((element) => element.scrollTo({ top: 0, behavior: 'instant' }));
+  const below = () =>
+    viewport.evaluate((element) => element.scrollHeight - element.scrollTop - element.clientHeight);
+  await expect(jump).toBeVisible();
   if (!isMobile) {
+    // In the card's corner (THR-283), clear of its scrollbar and above the dock below it.
+    await expect.poll(below).toBeGreaterThan(400);
+    const card = await box(pane.locator('[data-task-card]'));
     await expect
-      .poll(() =>
-        viewport.evaluate(
-          (element) => element.scrollHeight - element.scrollTop - element.clientHeight,
-        ),
-      )
-      .toBeGreaterThan(400);
+      .poll(async () => {
+        const pill = await box(jump);
+        return Math.round(card.x + card.width - (pill.x + pill.width));
+      })
+      .toBeGreaterThanOrEqual(16);
+    const pill = await box(jump);
+    expect(pill.y + pill.height).toBeLessThanOrEqual(card.y + card.height - 8);
+    expect(pill.x).toBeGreaterThan(card.x + card.width / 2);
+    expect(pill.y + pill.height).toBeLessThanOrEqual(
+      (await box(page.locator('[data-task-drawer]'))).y,
+    );
+    const path = testInfo.outputPath('desktop-scroll-to-bottom.png');
+    await page.screenshot({ path });
+    await testInfo.attach('desktop jump to the end', { path, contentType: 'image/png' });
+    await press(jump);
+    // Keeps the caret where it was.
+    await expect(editor).toBeFocused();
+    await expect.poll(below).toBeLessThanOrEqual(1);
+    await expect(jump).toHaveCount(0);
+    // A scroll back to near the end leaves it hidden.
+    await viewport.evaluate((element) =>
+      element.scrollTo({
+        top: element.scrollHeight - element.clientHeight - 80,
+        behavior: 'instant',
+      }),
+    );
+    await expect.poll(below).toBeGreaterThan(40);
     await expect(jump).toHaveCount(0);
     return;
   }
-  await expect(jump).toBeVisible();
   const pill = await box(jump);
   const drawer = await box(page.locator('[data-drawer]'));
   expect(pill.y + pill.height).toBeLessThanOrEqual(drawer.y);
@@ -1356,19 +1381,26 @@ test('the open task lives in the URL: reload keeps it, Back closes it, a stale l
 
 /**
  * The room the card leaves for the side column on every frame from the one before `act` until
- * `ms` after it. It does not depend on the pane's width, which a resize changes meanwhile.
+ * `ms` after it, and on until the room rests at `settle` when given: a spring the app starts
+ * late, on a busy machine, is still recorded to its end. It does not depend on the pane's
+ * width, which a resize changes meanwhile.
  */
 async function columnRoom(
   page: Page,
   act: () => Promise<void>,
-  { ms = 900, leaving = false }: { ms?: number; leaving?: boolean } = {},
+  { ms = 900, leaving = false, settle }: { ms?: number; leaving?: boolean; settle?: number } = {},
 ) {
   await page.evaluate(
-    ({ leaving }) => {
+    ({ leaving, settle }) => {
       const room: number[] = [];
-      const state = window as unknown as { room: number[]; until: number };
+      const state = window as unknown as {
+        room: number[];
+        until: number;
+        roomDone: boolean;
+      };
       state.room = room;
       state.until = Number.POSITIVE_INFINITY;
+      state.roomDone = false;
       requestAnimationFrame(function sample(now) {
         // Looked up each frame: switching tasks mounts a new card. The one sliding away is
         // hidden, and counts only when asked for: then the frame's widest room is recorded.
@@ -1379,17 +1411,22 @@ async function columnRoom(
           Math.round(Number.parseFloat(getComputedStyle(card.parentElement!).paddingRight)),
         );
         if (values.length) room.push(Math.max(...values));
-        if (now < state.until) requestAnimationFrame(sample);
+        const resting = settle === undefined || room.at(-1) === settle;
+        if (now < state.until || (!resting && now < state.until + 10_000))
+          requestAnimationFrame(sample);
+        else state.roomDone = true;
       });
     },
-    { leaving },
+    { leaving, settle },
   );
   await act();
   // Timed from the end of `act`, which can take a while on a busy machine.
   await page.evaluate((ms) => {
     (window as unknown as { until: number }).until = performance.now() + ms;
   }, ms);
-  await page.waitForTimeout(ms + 100);
+  await page.waitForFunction(() => (window as unknown as { roomDone: boolean }).roomDone, null, {
+    timeout: 15_000,
+  });
   return page.evaluate(() => (window as unknown as { room: number[] }).room);
 }
 
@@ -1434,8 +1471,10 @@ test('a wide desktop pane keeps tags and subtasks in a column that opens and shu
   const full = await width();
   await controls(page).getByRole('button', { name: 'Tags: none. Change', exact: true }).click();
   const tagsPanel = page.getByRole('region', { name: 'Tags', exact: true });
-  let room = await columnRoom(page, () =>
-    tagsPanel.getByRole('button', { name: 'Amber: Launch', exact: true }).click(),
+  let room = await columnRoom(
+    page,
+    () => tagsPanel.getByRole('button', { name: 'Amber: Launch', exact: true }).click(),
+    { settle: 268 },
   );
   await expect(column).toBeVisible();
   await expect.poll(width).toBe(full - 268);
@@ -1452,8 +1491,10 @@ test('a wide desktop pane keeps tags and subtasks in a column that opens and shu
 
   // Removing the last tag springs it shut, and the slot comes back inline.
   await controls(page).getByRole('button', { name: 'Tags: Launch. Change', exact: true }).click();
-  room = await columnRoom(page, () =>
-    tagsPanel.getByRole('button', { name: 'No color tag', exact: true }).click(),
+  room = await columnRoom(
+    page,
+    () => tagsPanel.getByRole('button', { name: 'No color tag', exact: true }).click(),
+    { settle: 0 },
   );
   await expect(column).toHaveCount(0);
   await expect.poll(width).toBe(full);
@@ -1489,7 +1530,8 @@ test('a wide desktop pane keeps tags and subtasks in a column that opens and shu
   await expect(title).toHaveValue('Write the launch plan');
   const subtask = pane.getByRole('article', { name: /^TASK-\d+ Draft the announcement$/ });
   await expect(column).toBeVisible();
-  await expect(subtask).toHaveCount(1);
+  // Its key comes with the server's number, a round trip through sync.
+  await expect(subtask).toHaveCount(1, { timeout: APP_LOAD_TIMEOUT });
   await expect(column.getByRole('article')).toHaveCount(1);
   await expect(subtask).not.toHaveClass(/border-foreground\/20/);
   await expect(subtask).toBeFocused();
@@ -1507,9 +1549,13 @@ test('a wide desktop pane keeps tags and subtasks in a column that opens and shu
   // Narrowed past the breakpoint, the layout springs back to stacked: the card widens on the
   // spring while the subtasks unfold below the description, and only one copy is reachable.
   await handle.focus();
-  room = await columnRoom(page, async () => {
-    while ((await paneWidth()) >= 620) await handle.press('ArrowRight');
-  });
+  room = await columnRoom(
+    page,
+    async () => {
+      while ((await paneWidth()) >= 620) await handle.press('ArrowRight');
+    },
+    { settle: 0 },
+  );
   await expect(column).toHaveCount(0);
   await expect.poll(width).toBe(await paneWidth());
   expect(sprung(room)).toBeGreaterThanOrEqual(3);
@@ -1523,7 +1569,8 @@ test('task size picker and optional card badge work on both boards', async ({ pa
   await newTag(page.request, account, account.projectId, { name: 'Design', color: 'teal' });
   const dock = controls(page);
   await expect(dock.getByRole('button', { name: 'Tags: none. Change' })).toBeVisible();
-  await expect(dock.getByRole('button')).toHaveCount(5);
+  await expect(dock.getByRole('button', { name: 'Set a reminder', exact: true })).toBeVisible();
+  await expect(dock.getByRole('button')).toHaveCount(6);
   const sizeButton = (size: string) => dock.getByRole('button', { name: `Size: ${size}. Change` });
   const picker = page.getByRole('radiogroup', { name: 'Size', exact: true });
   const sizeOption = (size: string) => picker.getByRole('radio', { name: size, exact: true });

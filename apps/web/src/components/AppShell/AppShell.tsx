@@ -1,6 +1,6 @@
 import { Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
-import { comparePositions } from '@throw/shared';
 import {
+  Bell,
   Columns3,
   MoreHorizontal,
   Network,
@@ -9,8 +9,10 @@ import {
   Plus,
   Search,
   Settings,
+  Webhook,
+  WebhookOff,
 } from 'lucide-react';
-import { motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, type MotionStyle, motion, Reorder, useReducedMotion } from 'motion/react';
 import { DropdownMenu } from 'radix-ui';
 import {
   type HTMLAttributes,
@@ -19,18 +21,30 @@ import {
   type Ref,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
 import { z } from 'zod';
 import { AccountSwitcher } from '@/components/AccountSwitcher/AccountSwitcher';
 import { SignOutAccountHost } from '@/components/AccountSwitcher/SignOutAccountHost';
+import { ActivitySidebar } from '@/components/Activity/ActivitySidebar';
+import {
+  ACTIVITY_SIDEBAR_MIN,
+  activitySidebarOpen,
+  closeActivitySidebar,
+  toggleActivitySidebar,
+} from '@/components/Activity/sidebarState';
+import { unreadLabel } from '@/components/Activity/summary';
+import { useWorkspaceUnread } from '@/components/Activity/useWorkspaceUnread';
 import {
   ProjectContextMenu,
   ProjectDropdownItems,
   projectBoardPath,
 } from '@/components/AppShell/ProjectMenu';
 import { ProjectSwitcher } from '@/components/AppShell/ProjectSwitcher';
+import { QuietModeHoverCard } from '@/components/AppShell/QuietModeHoverCard';
+import { RailReorderItem } from '@/components/AppShell/RailReorder';
 import { SettingsContextMenu } from '@/components/AppShell/SettingsMenu';
 import { ShellMenu } from '@/components/AppShell/ShellMenu';
 import { useSwitcherPull } from '@/components/AppShell/SwitcherPull';
@@ -71,7 +85,9 @@ import { getSignedInUser, pagePath } from '@/lib/auth';
 import { useProjects, useWorkspaces } from '@/lib/collections';
 import { useDesktop, useMedia } from '@/lib/media';
 import { springs } from '@/lib/motion';
-import { projectsIn } from '@/lib/projects';
+import { RAIL_OPEN, RAIL_SHUT, useNavRail } from '@/lib/navRail';
+import { moveProject, projectsIn } from '@/lib/projects';
+import { useHeldOrder } from '@/lib/reorder';
 import { pageBounceY } from '@/lib/scrollBounce';
 import { type ShortcutId, useShortcut } from '@/lib/shortcuts';
 import { usePersistentState } from '@/lib/storage';
@@ -80,6 +96,8 @@ import { UPDATE_READY_DESCRIPTION, useUpdateReady } from '@/lib/updateReady';
 import { watchUpdates } from '@/lib/updates';
 import { holdUpdateReload } from '@/lib/useUpdateReloadBlocked';
 import { cn } from '@/lib/utils';
+import { quietModeHint, useWebhookQuietMode } from '@/lib/webhookQuietMode';
+import { deleteWorkspace, workspacesInOrder } from '@/lib/workspaces';
 
 const railSchema = z.boolean().nullable();
 const paramsSchema = z.object({
@@ -112,6 +130,8 @@ export function AppShell() {
   const desktop = useDesktop();
   const expanded = railChoice ?? wide;
   const reduced = useReducedMotion();
+  const railRef = useRef<HTMLElement>(null);
+  const rail = useNavRail(railRef, expanded, reduced ?? false);
   const [palette, setPalette] = useState<{ mode: PaletteMode; seed: string } | null>(null);
   const [pendingTask, setPendingTask] = useState<{
     projectId: string;
@@ -125,13 +145,18 @@ export function AppShell() {
   const mainRef = useRef<HTMLElement>(null);
   const formOpen = form !== null;
   useEffect(() => (formOpen ? holdUpdateReload() : undefined), [formOpen]);
-  const workspaces = [...allWorkspaces].sort((a, b) => comparePositions(a.position, b.position));
+  const workspaces = workspacesInOrder(allWorkspaces);
   const preferredWorkspace = workspaces.find((item) => item.id === remembered.workspaceId);
   const workspace = params.workspaceId
     ? workspaces.find((item) => item.id === params.workspaceId)
     : (preferredWorkspace ?? (remembered.workspaceId ? undefined : workspaces[0]));
   const projects = workspace ? projectsIn(allProjects, workspace.id) : [];
   const project = projects.find((item) => item.id === params.projectId);
+  // The rail's rows, dragged into a new order with a mouse (THR-28).
+  const railProjects = useHeldOrder(projects, moveProject);
+  const railList = useRef<HTMLDivElement>(null);
+  // A workspace being deleted, which must not be remembered again while its row is going.
+  const deleting = useRef<string | null>(null);
   const preferredProjectId = params.projectId ?? remembered.projects[workspace?.id ?? ''];
   const awaitingWorkspaces = useAwaitingSync(loadingWorkspaces, workspace ? 1 : 0);
   const awaitingProjects = useAwaitingSync(
@@ -144,17 +169,32 @@ export function AppShell() {
     .catch('board')
     .parse((routeSearch as { view?: unknown } | undefined)?.view);
   const crossBoard = routeId === '/_app/w/$workspaceId/board';
+  const activity = routeId === '/_app/w/$workspaceId/activity';
   const projectBoard = !!project && routeId === '/_app/w/$workspaceId/p/$projectId';
   // Both boards fill the window under their own header and dock.
   const fullBoard = projectBoard || (crossBoard && !!workspace && projects.length > 0);
+  // So does Activity, whose list keeps its open task beside it as a board does.
+  const fullPage = fullBoard || (activity && !!workspace);
+  const unread = useWorkspaceUnread(workspace?.id);
+  // Where the page beside the rail has room for it and a board, the rail's Activity opens as a
+  // sidebar out of the rail (THR-280); narrower, on a phone and on Activity itself, the page.
+  const activityFits = useMedia(
+    `(min-width: ${ACTIVITY_SIDEBAR_MIN + (expanded ? RAIL_OPEN : RAIL_SHUT)}px)`,
+  );
+  const activityDocks = desktop && !!workspace && activityFits && !activity;
+  const activityWanted = activitySidebarOpen.use();
+  const activityOpen = activityDocks && activityWanted;
+  useEffect(() => {
+    if (activityWanted && !activityDocks) closeActivitySidebar();
+  }, [activityWanted, activityDocks]);
   const openPalette = useCallback(
     (mode: PaletteMode = 'search', seed = '') => setPalette({ mode, seed }),
     [],
   );
-  // A pull from the top of a phone board opens the switcher, as the title does.
+  // A pull from the top of a phone board (or Activity) opens the switcher, as the title does.
   useSwitcherPull(
     mainRef,
-    !desktop && fullBoard && !navigating && !switcherOpen && !form && !palette,
+    !desktop && fullPage && !navigating && !switcherOpen && !form && !palette,
     openSwitcher,
   );
   // A desktop switches from the rail; a phone that grows into one puts its switcher away.
@@ -176,12 +216,21 @@ export function AppShell() {
     else openSearch();
   }, [boardSearch]);
   const boardState = board.use();
+  // Search and the Activity sidebar take turns beside the rail: opening search shuts Activity,
+  // as opening Activity folds search away (`openActivitySidebar`).
+  const searching = boardState.searching;
+  // Before paint, so the two never stand side by side for a frame: search takes the column as
+  // Activity leaves it, and only the content changes.
+  useLayoutEffect(() => {
+    if (searching) closeActivitySidebar('search');
+  }, [searching]);
   const dockedSearch = searchSidebarOpen.use();
   const sidebarConnected = boardSearch && boardState.searching && dockedSearch;
   const searchActive = boardSearch && boardState.searching;
   const searchFilterCount = boardSearch ? activeFilterCount(boardState) : 0;
   const searchFiltered = searchFilterCount > 0;
   const updateReady = useUpdateReady();
+  const quietMode = useWebhookQuietMode(workspace?.id);
   const searchHint = searchFiltered
     ? `Search (${searchFilterCount} ${searchFilterCount === 1 ? 'active filter' : 'active filters'})`
     : undefined;
@@ -189,7 +238,10 @@ export function AppShell() {
   const isProjectSettings =
     routeId === '/_app/w/$workspaceId/p/$projectId_/settings' ||
     routeId === '/_app/w/$workspaceId/p/$projectId_/trash';
-  const isWorkspaceSettings = routeId === '/_app/w/$workspaceId/settings';
+  const isWorkspaceSettings =
+    routeId === '/_app/w/$workspaceId/settings' ||
+    routeId === '/_app/w/$workspaceId/agents' ||
+    routeId === '/_app/w/$workspaceId/github';
   const settings = isAppSettings || isProjectSettings || isWorkspaceSettings;
   const inSettingsHub =
     isAppSettings || (isProjectSettings && !!project) || (isWorkspaceSettings && !!workspace);
@@ -199,7 +251,8 @@ export function AppShell() {
     projects[0];
 
   useEffect(() => {
-    if (navigating || !workspace || !params.workspaceId) return;
+    if (navigating || !workspace || !params.workspaceId || workspace.id === deleting.current)
+      return;
     if (
       remembered.workspaceId === workspace.id &&
       (!project || remembered.projects[workspace.id] === project.id)
@@ -247,6 +300,10 @@ export function AppShell() {
         params: { workspaceId: workspace.id },
         search: { view: boardView },
       });
+  }
+  function goActivity() {
+    if (workspace)
+      void navigate({ to: '/w/$workspaceId/activity', params: { workspaceId: workspace.id } });
   }
   function showView(next: 'board' | 'graph') {
     if (!workspace || next === boardView) return;
@@ -337,6 +394,7 @@ export function AppShell() {
     remembered,
     view,
     crossBoard,
+    activity,
     board: fullBoard,
     settings,
     selectProject,
@@ -344,6 +402,7 @@ export function AppShell() {
     openForm: setForm,
     switcher: desktop ? null : { open: switcherOpen, show: openSwitcher },
     goBoard,
+    goActivity,
     showView,
     openPalette,
     search,
@@ -379,6 +438,31 @@ export function AppShell() {
     goSettings: () => {
       void navigate({ to: '/settings' });
     },
+    deleteWorkspace: (id) => {
+      const index = workspaces.findIndex((item) => item.id === id);
+      const next = workspaces[index + 1] ?? workspaces[index - 1];
+      const { [id]: _gone, ...kept } = remembered.projects;
+      // Gone before the page changes, so `/` cannot send the user back to it.
+      deleting.current = id;
+      deleteWorkspace(id);
+      const inNext = next ? projectsIn(allProjects, next.id) : [];
+      const landing = inNext.find((item) => item.id === kept[next?.id ?? '']) ?? inNext[0];
+      remember({
+        workspaceId: next?.id ?? null,
+        projects: next && landing ? { ...kept, [next.id]: landing.id } : kept,
+      });
+      // Replaced, so Back does not return to the settings of a workspace that is gone.
+      if (!next) void navigate({ to: '/', replace: true });
+      else if (landing)
+        void navigate({
+          to: '/w/$workspaceId/p/$projectId',
+          params: { workspaceId: next.id, projectId: landing.id },
+          search: { view: 'board' },
+          replace: true,
+        });
+      else
+        void navigate({ to: '/w/$workspaceId', params: { workspaceId: next.id }, replace: true });
+    },
   };
 
   return (
@@ -394,104 +478,212 @@ export function AppShell() {
         <div className="flex min-h-dvh">
           {desktop && (
             <motion.aside
+              ref={railRef}
               aria-label="Navigation rail"
               data-rail=""
               data-expanded={expanded}
-              initial={false}
-              animate={{ width: expanded ? 248 : 80 }}
-              transition={reduced ? { duration: 0 } : { ...springs.smooth, bounce: 0 }}
-              className="glass sticky top-0 flex h-dvh shrink-0 flex-col overflow-visible border-y-0 border-l-0 pt-[calc(var(--safe-top)+0.75rem)] pb-[calc(var(--safe-bottom)+0.75rem)] pl-[var(--safe-left)]"
+              style={
+                {
+                  width: rail.width,
+                  '--rail-open': rail.open,
+                  '--rail-slack': rail.slack,
+                } as MotionStyle
+              }
+              className="glass sticky top-0 flex h-dvh shrink-0 flex-col overflow-visible border-y-0! border-l-0! pt-[calc(var(--safe-top)+0.75rem)] pb-[calc(var(--safe-bottom)+0.75rem)] pl-[var(--safe-left)]"
             >
               {/*
-              Inset so the mark sits on the rail's icon column. The lockup measures this box
-              and falls back to the mark alone once the collapsed rail is too narrow for it.
+              Inset so the mark sits on the rail's icon column. The lockup is laid out for the
+              open rail and fades over the mark as the rail shuts, so neither changes its
+              artwork or size on the way: the mark stands where the lockup's own icon does.
             */}
-              <div className="mb-2 overflow-hidden pr-3 pl-[1.125rem]">
-                <BrandLockup orientation="horizontal" iconSize={32} />
+              <div className="relative mb-2 overflow-hidden pr-3 pl-[1.125rem]">
+                <div className="absolute top-0 left-[1.125rem]">
+                  <BrandLockup orientation="horizontal" iconSize={32} mark decorative={expanded} />
+                </div>
+                <div className="rail-span rail-label relative">
+                  <BrandLockup orientation="horizontal" iconSize={32} decorative={!expanded} />
+                </div>
               </div>
               <div className="overflow-hidden px-3">
                 <ShellMenu expanded={expanded} />
               </div>
+              {/*
+                The workspace's own places stand above its projects and never scroll with them,
+                so Activity and All projects stay in reach however many projects there are.
+              */}
               {workspace && (
-                <div className={cn('mt-3 pl-3', sidebarConnected ? 'relative z-20 pr-0' : 'pr-3')}>
-                  <RailButton
-                    label="Search"
-                    hintLabel={searchHint}
-                    shortcut="search"
-                    expanded={expanded}
-                    expandedControl={boardSearch ? searchActive : undefined}
-                    connected={sidebarConnected}
-                    active={searchActive && !sidebarConnected}
-                    className={cn(
-                      !searchActive &&
-                        searchFiltered &&
-                        'bg-accent/60 font-medium text-brand-link hover:bg-accent',
-                    )}
-                    badge={
-                      searchFiltered ? (
-                        <span
-                          aria-hidden
-                          data-search-filter-badge=""
-                          className="ml-auto flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-brand px-1.5 font-semibold text-[0.6875rem] text-brand-foreground tabular-nums"
-                        >
-                          {searchFilterCount}
-                        </span>
-                      ) : undefined
-                    }
-                    onClick={toggleRailSearch}
-                  >
-                    <span className="relative flex items-center justify-center">
-                      <Search className="size-5" aria-hidden />
-                      {searchFiltered && !expanded && (
-                        <span
-                          aria-hidden
-                          data-search-filter-dot=""
-                          className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-brand"
-                        />
+                <nav aria-label="Workspace" className="mt-3 flex flex-col gap-0.5">
+                  <div className={cn('pl-3', sidebarConnected ? 'relative z-20 pr-0' : 'pr-3')}>
+                    <RailButton
+                      label="Search"
+                      hintLabel={searchHint}
+                      shortcut="search"
+                      expanded={expanded}
+                      expandedControl={boardSearch ? searchActive : undefined}
+                      connected={sidebarConnected}
+                      active={searchActive && !sidebarConnected}
+                      className={cn(
+                        !searchActive &&
+                          searchFiltered &&
+                          'bg-accent/60 font-medium text-brand-link hover:bg-accent',
                       )}
-                    </span>
-                  </RailButton>
-                </div>
-              )}
-              {fullBoard && (
-                <div className="mt-1 px-3">
-                  <RailButton
-                    label="Dependency graph"
-                    expanded={expanded}
-                    pressed={view === 'graph'}
-                    active={view === 'graph'}
-                    onClick={() => showView(view === 'graph' ? 'board' : 'graph')}
-                  >
-                    <Network aria-hidden className="size-5" />
-                  </RailButton>
-                </div>
-              )}
-              <ScrollBox edges className="mt-5 flex-1 [--scrollbar-inset:0.5rem]">
-                <nav aria-label="Projects" className="flex flex-col gap-1 px-3">
-                  {projects.map((item) => (
-                    <ProjectContextMenu key={item.id} project={item}>
-                      <div
-                        data-rail-project={item.id}
-                        className="group/project relative shrink-0 rounded-2xl data-[state=open]:bg-accent/60"
-                      >
-                        <RailButton
-                          label={item.name}
-                          href={projectBoardPath(item)}
-                          expanded={expanded}
-                          active={projectBoard && project?.id === item.id}
-                          tint={item.color}
-                          className={expanded ? 'pr-11' : undefined}
-                          onClick={() => selectProject(item.workspaceId, item.id)}
+                      badge={
+                        searchFiltered ? (
+                          <span
+                            aria-hidden
+                            data-search-filter-badge=""
+                            className="ml-auto flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-brand px-1.5 font-semibold text-[0.6875rem] text-brand-foreground tabular-nums"
+                          >
+                            {searchFilterCount}
+                          </span>
+                        ) : undefined
+                      }
+                      onClick={toggleRailSearch}
+                    >
+                      <span className="relative flex items-center justify-center">
+                        <Search className="size-5" aria-hidden />
+                        {searchFiltered && (
+                          <span
+                            aria-hidden
+                            data-search-filter-dot=""
+                            className="rail-shut absolute -top-0.5 -right-0.5 size-2 rounded-full bg-brand"
+                          />
+                        )}
+                      </span>
+                    </RailButton>
+                  </div>
+                  <div className={cn('pl-3', activityOpen ? 'relative z-20 pr-0' : 'pr-3')}>
+                    <RailButton
+                      label="Activity"
+                      // A toggle where it opens the sidebar; a link to the page where it cannot.
+                      href={activityDocks ? undefined : `/w/${workspace.id}/activity`}
+                      expanded={expanded}
+                      active={activity}
+                      expandedControl={activityDocks ? activityOpen : undefined}
+                      connected={activityOpen}
+                      aria-controls={activityOpen ? 'activity-sidebar' : undefined}
+                      aria-description={unread > 0 ? unreadLabel(unread) : undefined}
+                      data-rail-activity=""
+                      badge={
+                        unread > 0 ? (
+                          <span
+                            data-unread-count=""
+                            className="mr-1.5 ml-auto flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-brand px-1.5 font-semibold text-[0.6875rem] text-brand-foreground tabular-nums"
+                          >
+                            {unread > 99 ? '99+' : unread}
+                          </span>
+                        ) : undefined
+                      }
+                      onClick={activityDocks ? toggleActivitySidebar : goActivity}
+                    >
+                      <span className="relative flex items-center justify-center">
+                        <Bell aria-hidden className="size-5" />
+                        {unread > 0 && (
+                          <span
+                            aria-hidden
+                            data-unread-dot=""
+                            className="rail-shut absolute -top-0.5 -right-0.5 size-2 rounded-full bg-brand"
+                          />
+                        )}
+                      </span>
+                    </RailButton>
+                  </div>
+                  <div className="flex flex-col gap-0.5 px-3">
+                    <RailButton
+                      label="All projects"
+                      href={`/w/${workspace.id}/board`}
+                      expanded={expanded}
+                      active={crossBoard}
+                      onClick={goBoard}
+                    >
+                      <Columns3 aria-hidden className="size-5" />
+                    </RailButton>
+                    {/*
+                      Last, so the places above it keep their rows as boards come and go. It
+                      folds in and out, so the projects below glide rather than jump; the rail's
+                      live copy carries the fold through a page's view transition.
+                    */}
+                    <AnimatePresence initial={false}>
+                      {fullBoard && (
+                        <motion.div
+                          key="graph"
+                          data-rail-graph=""
+                          className="overflow-hidden"
+                          initial={{ height: 0, marginTop: -2, opacity: 0 }}
+                          animate={{ height: 'auto', marginTop: 0, opacity: 1 }}
+                          exit={{ height: 0, marginTop: -2, opacity: 0 }}
+                          transition={reduced ? { duration: 0 } : springs.pane}
                         >
-                          <ProjectIcon name={item.icon} className="size-5 text-tint-accent" />
-                        </RailButton>
-                        {expanded && (
+                          <RailButton
+                            label="Dependency graph"
+                            expanded={expanded}
+                            pressed={view === 'graph'}
+                            active={view === 'graph'}
+                            onClick={() => showView(view === 'graph' ? 'board' : 'graph')}
+                          >
+                            <Network aria-hidden className="size-5" />
+                          </RailButton>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
+                </nav>
+              )}
+              {workspace && <RailHeading label="Projects" />}
+              <ScrollBox edges className="flex-1 [--scrollbar-inset:0.5rem]">
+                <nav aria-label="Projects" className="flex flex-col gap-1 px-3 pb-1">
+                  <Reorder.Group
+                    ref={railList}
+                    as="div"
+                    axis="y"
+                    values={railProjects.rows}
+                    onReorder={railProjects.reorder}
+                    className="flex flex-col gap-1"
+                  >
+                    {railProjects.rows.map((item) => (
+                      <ProjectContextMenu key={item.id} project={item}>
+                        <RailReorderItem
+                          value={item}
+                          enabled={railProjects.rows.length > 1}
+                          within={railList}
+                          onDrop={() => railProjects.drop(item.id)}
+                          data-rail-project={item.id}
+                          className="group/project shrink-0 rounded-2xl data-[state=open]:bg-accent/60"
+                          // A link pressed and moved would start the browser's drag of its address.
+                          onDragStartCapture={(event) => event.preventDefault()}
+                        >
+                          <RailButton
+                            label={item.name}
+                            href={projectBoardPath(item)}
+                            expanded={expanded}
+                            active={projectBoard && project?.id === item.id}
+                            tint={item.color}
+                            menuRoom
+                            tall
+                            onClick={() => selectProject(item.workspaceId, item.id)}
+                          >
+                            {/* An app icon fills more of the row than a line icon: at 28 px
+                                it stands 10 px inside the 48 px row's top and bottom, so its
+                                6 px corners sit concentric with the open row's 16 px ones. */}
+                            <ProjectIcon
+                              name={item.icon}
+                              className="size-5 text-tint-accent"
+                              customClassName="size-7"
+                            />
+                          </RailButton>
+                          {/* Kept as the rail shuts, fading with the labels; out of reach once it has. */}
                           <DropdownMenu.Root>
                             <DropdownMenu.Trigger asChild>
                               <button
                                 type="button"
                                 aria-label={`Project menu for ${item.name}`}
-                                className="absolute top-2 right-1 flex size-8 items-center justify-center rounded-full bg-background/80 text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                                inert={!expanded}
+                                aria-hidden={!expanded || undefined}
+                                tabIndex={expanded ? undefined : -1}
+                                className={cn(
+                                  'rail-label absolute top-2 right-1 flex size-8 items-center justify-center rounded-full bg-background/80 text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring',
+                                  !expanded && 'pointer-events-none',
+                                )}
                               >
                                 <MoreHorizontal aria-hidden className="size-4" />
                               </button>
@@ -508,42 +700,61 @@ export function AppShell() {
                               </DropdownMenu.Content>
                             </DropdownMenu.Portal>
                           </DropdownMenu.Root>
-                        )}
-                      </div>
-                    </ProjectContextMenu>
-                  ))}
+                        </RailReorderItem>
+                      </ProjectContextMenu>
+                    ))}
+                  </Reorder.Group>
                   {workspace && (
                     <RailButton
                       label="New project"
                       expanded={expanded}
+                      tall
                       onClick={() => setForm({ kind: 'new-project', workspace })}
                     >
                       <Plus aria-hidden className="size-5" />
                     </RailButton>
                   )}
-                  {workspace && (
-                    <div className="mt-3 border-t pt-3">
-                      <RailButton
-                        label="All projects"
-                        href={`/w/${workspace.id}/board`}
-                        expanded={expanded}
-                        active={crossBoard}
-                        onClick={goBoard}
-                      >
-                        <Columns3 aria-hidden className="size-5" />
-                      </RailButton>
-                    </div>
-                  )}
                 </nav>
               </ScrollBox>
-              <div className="mt-3 flex flex-col gap-2 overflow-hidden px-3">
+              {/*
+                The rail's foot: what the device and its account are doing, then the way to
+                settings, the account and the rail's own width, under a hairline of their own.
+              */}
+              <div className="mx-3 mt-2 flex flex-col gap-0.5 overflow-hidden border-t pt-2">
                 {fullBoard && (
-                  <div className="px-2">
+                  <div className="px-2 py-1.5 empty:hidden">
                     <SyncIndicator />
                   </div>
                 )}
-
-                <AccountSwitcher expanded={expanded} />
+                {quietMode && (
+                  <QuietModeHoverCard workspaceId={workspace?.id} mode={quietMode}>
+                    <RailButton
+                      label="Quiet mode"
+                      hintLabel={quietModeHint(quietMode.quiet, quietMode.usable)}
+                      // While on, the preview of what waits stands in for the hint.
+                      hint={!quietMode.quiet}
+                      expanded={expanded}
+                      disabled={!quietMode.usable}
+                      pressed={quietMode.quiet}
+                      active={quietMode.quiet}
+                      tint={quietMode.quiet ? 'amber' : undefined}
+                      badge={
+                        quietMode.quiet ? (
+                          <span className="mr-1.5 ml-auto shrink-0 font-medium text-tint-accent text-xs">
+                            On
+                          </span>
+                        ) : undefined
+                      }
+                      onClick={quietMode.toggle}
+                    >
+                      {quietMode.quiet ? (
+                        <WebhookOff aria-hidden className="size-5 text-tint-accent" />
+                      ) : (
+                        <Webhook aria-hidden className="size-5" />
+                      )}
+                    </RailButton>
+                  </QuietModeHoverCard>
+                )}
                 <SettingsContextMenu>
                   <RailButton
                     label="Settings"
@@ -556,10 +767,11 @@ export function AppShell() {
                   >
                     <span className="relative flex items-center justify-center">
                       <Settings aria-hidden className="size-5" />
-                      {!expanded && <UpdateDot className="absolute -top-0.5 -right-0.5" />}
+                      <UpdateDot className="rail-shut absolute -top-0.5 -right-0.5" />
                     </span>
                   </RailButton>
                 </SettingsContextMenu>
+                <AccountSwitcher expanded={expanded} />
                 <RailButton
                   label={expanded ? 'Collapse navigation' : 'Expand navigation'}
                   shortcut="toggleRail"
@@ -575,6 +787,7 @@ export function AppShell() {
               </div>
             </motion.aside>
           )}
+          {desktop && workspace && <ActivitySidebar open={activityOpen} />}
           {/*
             A scrolled page bounces off its ends by `top`, which leaves its fixed docks and glass
             on the viewport where a transform would carry them. Boards scroll inside their own
@@ -583,16 +796,16 @@ export function AppShell() {
           <motion.div
             data-page-column=""
             className="flex min-w-0 flex-1 flex-col pr-[var(--safe-right)]"
-            style={fullBoard ? undefined : { position: 'relative', top: pageBounceY }}
+            style={fullPage ? undefined : { position: 'relative', top: pageBounceY }}
           >
-            {!fullBoard && <PageHeader desktop={desktop} />}
+            {!fullPage && <PageHeader desktop={desktop} />}
             <main
               ref={mainRef}
               id="main-content"
               tabIndex={-1}
               className={cn(
                 'min-h-0 flex-1 outline-none',
-                fullBoard ? 'h-dvh flex-none' : 'pb-[var(--dock-space)] md:pb-8',
+                fullPage ? 'h-dvh flex-none' : 'pb-[var(--dock-space)] md:pb-8',
               )}
             >
               {inSettingsHub ? (
@@ -628,16 +841,36 @@ export function AppShell() {
   );
 }
 
+/**
+ * A section's name in the open rail, and a short rule on the icon column in the shut one: both
+ * laid out at once and faded by how open the rail is, never swapped.
+ */
+function RailHeading({ label }: { label: string }) {
+  return (
+    <div aria-hidden className="relative h-7 shrink-0 overflow-hidden">
+      <span className="rail-label absolute inset-y-0 left-5 flex items-center whitespace-nowrap font-medium text-muted-foreground text-xs">
+        {label}
+      </span>
+      {/* Centred on the icon column: the rail's 12 px inset, the row's 8 px and half its 40 px box. */}
+      <span className="rail-shut absolute top-1/2 left-7 h-px w-6 bg-border" />
+    </div>
+  );
+}
+
 function RailButton({
   label,
   hintLabel,
+  hint: showHint = true,
   shortcut,
   expanded,
   active,
   expandedControl,
   pressed,
+  disabled,
   connected,
   badge,
+  menuRoom = false,
+  tall = false,
   children,
   onClick,
   href,
@@ -651,6 +884,8 @@ function RailButton({
   label: string;
   /** Extra tooltip and accessible description when status adds beyond `label` (e.g. active filters). */
   hintLabel?: string;
+  /** False leaves the hint out, for a control whose own popover (or a wrapper's) says more. */
+  hint?: boolean;
   /** A keyboard shortcut for the same action: the hint shows its keys, in either rail. */
   shortcut?: ShortcutId;
   expanded: boolean;
@@ -659,9 +894,21 @@ function RailButton({
   expandedControl?: boolean;
   /** A view toggle (e.g. the dependency graph): sets `aria-pressed` instead of `aria-current`. */
   pressed?: boolean;
-  /** Extends flush into the docked search sidebar at the same elevation with concave fillets. */
+  /** Shown for its state but not usable now, such as quiet mode while offline. */
+  disabled?: boolean;
+  /**
+   * Extends flush into the docked sidebar it opened (search, or Activity's) at the same
+   * elevation, with concave fillets.
+   */
   connected?: boolean;
   badge?: ReactNode;
+  /** Leaves room at the end of the open row for a menu button laid over it. */
+  menuRoom?: boolean;
+  /**
+   * A project's height: its app icon needs the taller row to sit concentric in it. The rail's
+   * other rows are a little shorter, so the places, projects and foot read as their own groups.
+   */
+  tall?: boolean;
   /** A project's color: its icon takes it, and so does the row while it is the open one. */
   tint?: string | null;
   children: ReactNode;
@@ -677,34 +924,42 @@ function RailButton({
         : undefined,
     'aria-expanded': expandedControl,
     'aria-pressed': pressed,
+    'aria-disabled': disabled || undefined,
     'data-connected': connected ? '' : undefined,
     'data-color': tint ?? undefined,
     className: cn(
-      'relative flex h-12 shrink-0 items-center px-2 text-left text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
+      'relative flex shrink-0 items-center px-2 text-left text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
+      tall ? 'h-12' : 'h-11',
       connected
-        ? 'search-rail-connected -mr-px w-[calc(100%+1px)] pr-5 font-semibold text-foreground'
+        ? 'sidebar-rail-connected -mr-px w-[calc(100%+1px)] pr-5 font-semibold text-foreground'
         : cn(
             'w-full rounded-2xl',
             active
               ? cn('font-semibold', tint ? 'bg-tint' : 'bg-accent')
               : 'text-muted-foreground hover:bg-accent/60',
           ),
+      disabled && 'cursor-default',
       className,
     ),
   };
+  // Laid out for the open rail and clipped by the row, so the label and badge fade with the
+  // rail's width instead of re-truncating or appearing in a row too narrow for them.
   const content = (
-    <span className="flex min-w-0 flex-1 items-center gap-3 overflow-hidden">
-      <span className="flex size-10 shrink-0 items-center justify-center">{children}</span>
-      <span
-        aria-hidden={!expanded}
-        className={cn(
-          'min-w-0 truncate whitespace-nowrap transition-opacity duration-150',
-          !expanded && 'opacity-0',
+    <span className="flex min-w-0 flex-1 overflow-hidden">
+      <span className="rail-span flex items-center gap-3">
+        <span className="flex size-10 shrink-0 items-center justify-center">{children}</span>
+        <span
+          aria-hidden={!expanded}
+          className={cn('rail-label min-w-0 truncate whitespace-nowrap', menuRoom && 'mr-9')}
+        >
+          {label}
+        </span>
+        {badge && (
+          <span aria-hidden={!expanded} className="rail-label ml-auto flex shrink-0 items-center">
+            {badge}
+          </span>
         )}
-      >
-        {label}
       </span>
-      {expanded && badge}
     </span>
   );
   // A collapsed rail shows only icons, so each names itself beside the rail; extra status hints
@@ -715,8 +970,8 @@ function RailButton({
       ref={ref}
       label={hintLabel ?? label}
       side="right"
-      disabled={expanded && !hintLabel && !shortcut}
-      describe={Boolean(hintLabel)}
+      disabled={!showHint || (expanded && !hintLabel && !shortcut)}
+      describe={showHint && Boolean(hintLabel)}
       shortcut={shortcut}
     >
       {control}
@@ -745,7 +1000,13 @@ function RailButton({
       </a>,
     );
   return hint(
-    <button {...props} type="button" onClick={onClick}>
+    <button
+      {...props}
+      type="button"
+      onClick={() => {
+        if (!disabled) onClick();
+      }}
+    >
       {content}
     </button>,
   );

@@ -17,6 +17,24 @@ export const compatibilitySchema = protocolRangeSchema.safeExtend({
   mcpOauth: z.boolean().default(false),
   githubReleases: z.boolean().default(false),
   workflowInstructions: z.boolean().default(false),
+  /** Full agents can edit workflow and role instructions over MCP (THR-281). */
+  mcpInstructionWrites: z.boolean().default(false),
+  commentReactions: z.boolean().default(false),
+  customProjectIcons: z.boolean().default(false),
+  reminders: z.boolean().default(false),
+  commentReplies: z.boolean().default(false),
+  /** Per-agent access tiers and project scopes (THR-215). */
+  agentAccess: z.boolean().default(false),
+  /** The `link-previews` shape and `/api/link-previews` (ADR 0020). */
+  linkPreviews: z.boolean().default(false),
+  /**
+   * Tokens and apps shared by several agents (THR-237): `agentScope`, `allowedAgentIds` and a
+   * nullable `agent` on creation, approval and `PATCH`, and `agentGrants` beside the lists.
+   */
+  multiAgentTokens: z.boolean().default(false),
+  /** The `comment-reads` shape and `/api/comment-reads`, read state across devices (THR-240). */
+  commentReads: z.boolean().default(false),
+  notifications: z.boolean().default(false),
 });
 
 export const SUPPORTED_API_PROTOCOLS: ProtocolRange = { min: 1, max: API_PROTOCOL_VERSION };

@@ -1,7 +1,9 @@
 import { act, render, renderHook, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { resetBoardSetting, setBoardSetting } from './boardSettings';
 import { mockBoards } from './mockData';
 import {
+  type BoardActions,
   board,
   clampTaskPaneWidth,
   collapseZoneGallery,
@@ -10,10 +12,12 @@ import {
   foldingColumnOf,
   initialBoard,
   openSubtask,
+  receiveBoard,
   setSubtasksAsCards,
   setTaskPaneWidth,
   setZoneView,
   update,
+  useBoardSettings,
   useCollapsedColumns,
   useTaskPaneWidth,
 } from './state';
@@ -41,6 +45,50 @@ describe('subtasks as cards', () => {
     expect(initialBoard().subtasksAsCards).toBe(false);
     localStorage.setItem('throw-board-settings', '{');
     expect(initialBoard().subtasksAsCards).toBe(false);
+  });
+
+  it('follows each project board’s own setting over the default', () => {
+    const [first, second] = mockBoards();
+    const actions = { place: () => true, send: () => true } as unknown as BoardActions;
+    act(() => receiveBoard(first!, actions));
+    act(() => setBoardSetting(first!.project.id, 'subtasksAsCards', true));
+    expect(board.get().subtasksAsCards).toBe(true);
+    // The default leaves a board that sets its own alone.
+    act(() => setSubtasksAsCards(false));
+    expect(board.get().subtasksAsCards).toBe(true);
+    act(() => receiveBoard(second!, actions));
+    expect(board.get().subtasksAsCards).toBe(false);
+    act(() => receiveBoard(first!, actions));
+    expect(board.get().subtasksAsCards).toBe(true);
+    act(() => resetBoardSetting(first!.project.id));
+    expect(board.get().subtasksAsCards).toBe(false);
+  });
+
+  it('keeps the workspace board on the default', () => {
+    const [first] = mockBoards();
+    const workspace = {
+      ...first!,
+      project: { ...first!.project, id: 'workspace:w1', members: [first!.project] },
+    };
+    localStorage.setItem(
+      'throw-board-settings:workspace:w1',
+      JSON.stringify({ subtasksAsCards: true }),
+    );
+    act(() => receiveBoard(workspace, { place: () => true } as unknown as BoardActions));
+    expect(board.get().subtasksAsCards).toBe(false);
+    act(() => setSubtasksAsCards(true));
+    expect(board.get().subtasksAsCards).toBe(true);
+  });
+
+  it('shows the board on screen’s settings to its components', () => {
+    const [first, second] = mockBoards();
+    const actions = { place: () => true } as unknown as BoardActions;
+    act(() => receiveBoard(first!, actions));
+    setBoardSetting(first!.project.id, 'zoneLabels', true);
+    const { result } = renderHook(() => useBoardSettings());
+    expect(result.current.zoneLabels).toBe(true);
+    act(() => receiveBoard(second!, actions));
+    expect(result.current.zoneLabels).toBe(false);
   });
 });
 
@@ -89,6 +137,55 @@ describe('folded columns', () => {
     expect(screen.getByText('open')).toBeInTheDocument();
   });
 
+  const actions = { rename() {}, place: () => true, send: () => true };
+
+  /** The board shown, given to it as sync would, with its tasks landing before its statuses. */
+  function tasksBeforeStatuses() {
+    const data = current();
+    board.set(initialBoard());
+    const early = { ...data, project: { ...data.project, statuses: [] } };
+    act(() => receiveBoard(early, actions));
+    return data;
+  }
+
+  it('opens the folded column of a task opened before its status synced, once it syncs', () => {
+    const { task, column } = activeCard();
+    const { result } = renderHook(() => useCollapsedColumns(current().project));
+    act(() => result.current.setCollapsed(column, true));
+    const data = tasksBeforeStatuses();
+    render(<Folded columnId={column} />);
+    act(() => update({ openTaskId: task.id }));
+    expect(screen.getByText('folded')).toBeInTheDocument();
+    act(() => receiveBoard(data, actions));
+    expect(board.get().openTaskId).toBe(task.id);
+    expect(screen.getByText('open')).toBeInTheDocument();
+  });
+
+  it('keeps a column folded after its task opened, as sync goes on', () => {
+    const { task, column } = activeCard();
+    const data = tasksBeforeStatuses();
+    act(() => update({ openTaskId: task.id }));
+    act(() => receiveBoard(data, actions));
+    render(<Folded columnId={column} />);
+    const { result } = renderHook(() => useCollapsedColumns(current().project));
+    act(() => result.current.setCollapsed(column, true));
+    act(() => receiveBoard({ ...data, tasks: [...data.tasks] }, actions));
+    expect(board.get().openTaskId).toBe(task.id);
+    expect(screen.getByText('folded')).toBeInTheDocument();
+  });
+
+  it('forgets a column waiting to open when its task is left first', () => {
+    const { task, column } = activeCard();
+    const { result } = renderHook(() => useCollapsedColumns(current().project));
+    act(() => result.current.setCollapsed(column, true));
+    const data = tasksBeforeStatuses();
+    render(<Folded columnId={column} />);
+    act(() => update({ openTaskId: task.id }));
+    act(() => update({ openTaskId: null }));
+    act(() => receiveBoard(data, actions));
+    expect(screen.getByText('folded')).toBeInTheDocument();
+  });
+
   it('leaves the desktop’s folded columns alone on a phone', () => {
     vi.stubGlobal('matchMedia', (query: string) => ({ matches: false, media: query }));
     const { task, column } = activeCard();
@@ -99,17 +196,29 @@ describe('folded columns', () => {
     expect(screen.getByText('folded')).toBeInTheDocument();
   });
 
-  it('keeps one flag per category on the workspace board, Cancelled folded at first', () => {
+  it('keeps a flag per lane on the workspace board, cancelled lanes folded at first', () => {
     const workspace = { ...current().project, members: [] };
     const { result } = renderHook(() => useCollapsedColumns(workspace));
-    expect(result.current.isCollapsed('category:cancelled')).toBe(true);
-    expect(result.current.isCollapsed('category:active')).toBe(false);
-    act(() => result.current.setCollapsed('category:active', true));
-    expect(result.current.isCollapsed('category:active')).toBe(true);
-    expect(JSON.parse(localStorage.getItem('throw-workspace-board-folded')!)).toMatchObject({
-      active: true,
-      cancelled: true,
+    expect(result.current.isCollapsed('lane:cancelled:cancelled')).toBe(true);
+    expect(result.current.isCollapsed('lane:active:review')).toBe(false);
+    act(() => result.current.setCollapsed('lane:active:review', true));
+    expect(result.current.isCollapsed('lane:active:review')).toBe(true);
+    expect(result.current.isCollapsed('lane:active:next')).toBe(false);
+    act(() => result.current.setCollapsed('lane:cancelled:cancelled', false));
+    expect(result.current.isCollapsed('lane:cancelled:cancelled')).toBe(false);
+    expect(JSON.parse(localStorage.getItem('throw-workspace-board-lanes-folded')!)).toEqual({
+      'lane:active:review': true,
+      'lane:cancelled:cancelled': false,
     });
+  });
+
+  it('follows the category a workspace board folded before it had lanes', () => {
+    localStorage.setItem('throw-workspace-board-folded', JSON.stringify({ done: true }));
+    const workspace = { ...current().project, members: [] };
+    const { result } = renderHook(() => useCollapsedColumns(workspace));
+    expect(result.current.isCollapsed('lane:done:done')).toBe(true);
+    expect(result.current.isCollapsed('lane:done:shipped')).toBe(true);
+    expect(result.current.isCollapsed('lane:active:review')).toBe(false);
   });
 });
 
@@ -230,5 +339,49 @@ describe('side rail gallery state', () => {
     expect(board.get().railBeforeFull.backlog).toBe('panel');
     expect(collapseZoneGallery('backlog')).toBe('panel');
     expect(board.get().backlog).toBe('panel');
+  });
+});
+
+describe('side rails across boards', () => {
+  const actions = { rename() {}, place: () => true, send: () => true };
+
+  beforeEach(() => {
+    localStorage.clear();
+    vi.stubGlobal('innerWidth', 1280);
+    board.set(initialBoard());
+  });
+
+  it('starts the first board of a load from the window’s width', () => {
+    const [first] = mockBoards();
+    act(() => receiveBoard(first!, actions));
+    expect(board.get().backlog).toBe('panel');
+    expect(board.get().closed).toBe('strip');
+  });
+
+  it('keeps the rails as they were on another project or the workspace board', () => {
+    const [first, second, third] = mockBoards();
+    const workspace = { ...third!, project: { ...third!.project, id: 'workspace', members: [] } };
+    act(() => receiveBoard(first!, actions));
+    setZoneView('closed', 'panel');
+    setZoneView('backlog', 'strip');
+    setZoneView('backlog', 'full');
+    update({ railPeek: 'closed', openTaskId: first!.tasks[0]!.id, backlogFilter: 'x' });
+
+    act(() => receiveBoard(second!, actions));
+    expect(board.get()).toMatchObject({
+      backlog: 'full',
+      closed: 'strip',
+      railBeforeFull: { backlog: 'strip' },
+      // A peek belongs to the pointer, and the rest is the project's own view.
+      railPeek: null,
+      openTaskId: null,
+      backlogFilter: null,
+    });
+
+    expect(collapseZoneGallery('backlog')).toBe('strip');
+    act(() => receiveBoard(workspace, actions));
+    expect(board.get()).toMatchObject({ backlog: 'strip', closed: 'strip' });
+    act(() => receiveBoard(first!, actions));
+    expect(board.get()).toMatchObject({ backlog: 'strip', closed: 'strip' });
   });
 });

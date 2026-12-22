@@ -91,6 +91,7 @@ async function recordRelation(
       userId: actor.userId,
       viaTokenName: actor.viaTokenName,
       viaTokenId: actor.tokenId,
+      viaAgentId: actor.viaAgentId,
       kind: 'updated',
       changes: [item],
       createdAt: appliedAt,

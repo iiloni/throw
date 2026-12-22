@@ -1,9 +1,23 @@
 import { positionBetween } from '@throw/shared';
-import { useEffect } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import { z } from 'zod';
 import { isDesktop } from '@/lib/media';
-import { readPreference, usePersistentState, writePreference } from '@/lib/storage';
+import { crossFadeLayout } from '@/lib/pageTransition';
+import {
+  readPreference,
+  usePersistentState,
+  watchPreferences,
+  writePreference,
+} from '@/lib/storage';
 import { createStore } from '@/lib/store';
+import {
+  effectiveSettings,
+  overrideTarget,
+  setBoardSetting,
+  setDefaultSetting,
+  useBoardSettingsOf,
+  useDefaultBoardSettings,
+} from './boardSettings';
 import {
   type BoardFilter,
   type BoardSort,
@@ -16,14 +30,15 @@ import {
 } from './filter';
 import type { BoardData } from './model';
 import {
-  CATEGORIES,
   type Category,
-  categoryTarget,
+  canNest,
   compareClosed,
   compareTasks,
   DEFAULT_PRIORITY,
   groupByPriority,
+  isCard,
   isClosed,
+  type LaneTarget,
   movedElsewhere,
   moveTo,
   type Place,
@@ -34,79 +49,80 @@ import {
   resolveSend,
   sendToStatus,
   statusById,
+  statusColumn,
+  statusLane,
+  subtasksOf,
   type Task,
   targetCategory,
+  targetLane,
+  workspaceLanes,
 } from './model';
 import { rememberTaskOrigin } from './taskTransition';
 
+export { type BoardSettings, boardSettingsSchema } from './boardSettings';
+
+/** The board whose own settings apply now, or null where boards follow the default. */
+function settingsTarget(state: BoardState) {
+  return state.boards.length === 0 ? null : overrideTarget(shown(state).project);
+}
+
 /**
- * How the board looks and behaves, as the person using it prefers. Kept on the device.
+ * The settings of the board on screen: the default, with a project board's own laid over it
+ * (THR-299). The workspace board, and anything shown with no board, reads the default.
  */
-export const boardSettingsSchema = z.object({
-  /** Name the priority zones in a column at rest. Off: they show only under a held card. */
-  zoneLabels: z.boolean().default(false),
-  /** Mark a card's priority on the card itself. */
-  cardPriority: z.boolean().default(false),
-  cardSize: z.boolean().default(false),
-  /** Zones and columns sit on a faint surface of their own. */
-  surfaces: z.boolean().default(true),
-  /**
-   * A column under a held card: `compact` folds every priority but one into rails, `full`
-   * keeps the column's layout and dims the other priorities.
-   */
-  heldColumn: z.enum(['compact', 'full']).default('compact'),
-  /**
-   * Each of the backlog and closed rails: `sticky` keeps it at the window's edge with the
-   * columns scrolling beneath, `bound` puts it at its end of the columns and scrolls it too.
-   */
-  backlogRail: z.enum(['sticky', 'bound']).default('sticky'),
-  closedRail: z.enum(['sticky', 'bound']).default('sticky'),
-  /**
-   * Draw Catch's overlay scrollbars, everywhere in the app. Off, a faded edge is all that says
-   * a list goes on.
-   */
-  scrollbars: z.boolean().default(true),
-  /** Subtasks as top-level cards in their own statuses, rather than with their parent. */
-  subtasksAsCards: z.boolean().default(false),
-});
-export type BoardSettings = z.infer<typeof boardSettingsSchema>;
-
-const BOARD_SETTINGS_KEY = 'throw-board-settings';
-
 export function useBoardSettings() {
-  return usePersistentState(BOARD_SETTINGS_KEY, boardSettingsSchema, boardSettingsSchema.parse({}));
+  return useBoardSettingsOf(useSettingsTarget()).settings;
+}
+
+/** The board whose own settings apply on screen, or null where the default does. */
+export function useSettingsTarget() {
+  return useSyncExternalStore(board.subscribe, () => settingsTarget(board.get()));
 }
 
 /**
  * Applies the Scrollbars setting to the whole document, for every overlay scrollbar: boards,
- * menus, pickers, dialogs and Settings alike.
+ * menus, pickers, dialogs and Settings alike. It is the default's alone; no board sets it.
  */
 export function useScrollbarSetting() {
-  const [{ scrollbars }] = useBoardSettings();
+  const { scrollbars } = useDefaultBoardSettings();
   useEffect(() => {
     document.documentElement.toggleAttribute('data-hide-scrollbars', !scrollbars);
     return () => document.documentElement.removeAttribute('data-hide-scrollbars');
   }, [scrollbars]);
 }
 
-function storedBoardSettings() {
-  return readPreference(BOARD_SETTINGS_KEY, boardSettingsSchema, boardSettingsSchema.parse({}));
-}
-
 /**
- * Shows subtasks as cards on every board, and keeps the choice on the device. The board
- * state carries it so its selections stay pure functions of that state.
+ * Shows subtasks as cards on every board that follows the default. The board state carries
+ * the shown board's value so its selections stay pure functions of that state.
  */
 export function setSubtasksAsCards(value: boolean) {
-  writePreference(BOARD_SETTINGS_KEY, { ...storedBoardSettings(), subtasksAsCards: value });
-  update({ subtasksAsCards: value });
+  setDefaultSetting('subtasksAsCards', value);
+}
+
+/** Shows subtasks as cards on the board on screen: its own setting, or the default's for the workspace board. */
+export function toggleSubtasksAsCards(value: boolean) {
+  const target = settingsTarget(board.get());
+  if (target === null) setDefaultSetting('subtasksAsCards', value);
+  else setBoardSetting(target, 'subtasksAsCards', value);
 }
 
 /**
- * Desktop columns folded to a strip, kept on the device as Catch keeps its deck's. A project
- * board keeps the ids of its folded active statuses under its own key, which a phone's pager
- * also skips. The workspace board keeps one flag per category, which its phone pages share
- * for Done and Cancelled only.
+ * Keeps the board state's `subtasksAsCards` on the shown board's setting as the default or
+ * the board's own changes, in this tab or another.
+ */
+function followSubtasksAsCards() {
+  const state = board.get();
+  const value = effectiveSettings(settingsTarget(state)).subtasksAsCards;
+  if (state.subtasksAsCards !== value) update({ subtasksAsCards: value });
+}
+watchPreferences(followSubtasksAsCards);
+
+/**
+ * Columns folded to a strip, kept on the device as Catch keeps its deck's. A project board
+ * keeps the ids of its folded active statuses under its own key, which a phone's pager also
+ * skips. The workspace board keeps a flag per lane, by its id (a category and a status name),
+ * so a lane stays folded across workspaces and filters; a lane never folded or opened follows
+ * the flag its category had before lanes, which leaves Cancelled folded at first.
  */
 const collapsedSchema = z.array(z.string());
 const foldedSchema = z.object({
@@ -116,37 +132,80 @@ const foldedSchema = z.object({
   cancelled: z.boolean().default(true),
 });
 const FOLDED_KEY = 'throw-workspace-board-folded';
+const lanesFoldedSchema = z.record(z.string(), z.boolean());
+const LANES_FOLDED_KEY = 'throw-workspace-board-lanes-folded';
 const collapsedKey = (projectId: string) => `throw-board-collapsed:${projectId}`;
 const storedFolded = () => readPreference(FOLDED_KEY, foldedSchema, foldedSchema.parse({}));
 
-/** Done starts open and Cancelled folded; a choice to fold or open either stays on the device. */
-export function useFoldedColumns() {
-  return usePersistentState(FOLDED_KEY, foldedSchema, foldedSchema.parse({}));
+const storedLanesFolded = () => readPreference(LANES_FOLDED_KEY, lanesFoldedSchema, {});
+
+/** Whether a workspace board column is folded: its own choice, or its category's from before. */
+function laneFolded(
+  columnId: string,
+  lanes: Record<string, boolean>,
+  folded: z.infer<typeof foldedSchema>,
+) {
+  const category = targetCategory(columnId) ?? targetLane(columnId)?.category ?? null;
+  if (category === null) return false;
+  return lanes[columnId] ?? folded[category];
 }
 
 /**
+ * Columns that fold themselves while they hold no cards and open when one arrives (THR-291),
+ * kept on the device per board and column. Each remembers whether it was empty when last
+ * seen and how it is folded now: the column emptying or filling sets the fold to match, and
+ * folding or opening it by hand holds until it next does. Empty counts every card in the
+ * column, whatever the search or filters leave, so nothing folds as a search is typed. The
+ * workspace board counts what the projects it shows put in the column.
+ */
+const autoFoldSchema = z.record(z.string(), z.object({ empty: z.boolean(), folded: z.boolean() }));
+type AutoFolds = z.infer<typeof autoFoldSchema>;
+const autoFoldKey = (boardId: string) => `throw-board-auto-fold:${boardId}`;
+const storedAutoFolds = (boardId: string): AutoFolds =>
+  readPreference(autoFoldKey(boardId), autoFoldSchema, {});
+
+/**
  * Which columns of the board shown are folded. A column is an active status's id on a project
- * board, or a category target (`category:done`) on the workspace board.
+ * board, or a lane (`lane:active:review`) on the workspace board.
  */
 export function useCollapsedColumns(project: Project) {
   const [ids] = usePersistentState(collapsedKey(project.id), collapsedSchema, []);
-  const [folded] = useFoldedColumns();
+  const [folded] = usePersistentState(FOLDED_KEY, foldedSchema, foldedSchema.parse({}));
+  const [lanes] = usePersistentState(LANES_FOLDED_KEY, lanesFoldedSchema, {});
+  const [auto] = usePersistentState(autoFoldKey(project.id), autoFoldSchema, {});
   const workspace = project.members !== undefined;
   return {
-    isCollapsed: (columnId: string) => {
-      const category = targetCategory(columnId);
-      return workspace ? category !== null && folded[category] : ids.includes(columnId);
-    },
+    isCollapsed: (columnId: string) =>
+      auto[columnId]?.folded ??
+      (workspace ? laneFolded(columnId, lanes, folded) : ids.includes(columnId)),
     setCollapsed: (columnId: string, value: boolean) => setCollapsed(project, columnId, value),
+    /** Whether the column folds itself while empty. */
+    foldsWhenEmpty: (columnId: string) => auto[columnId] !== undefined,
+    setFoldsWhenEmpty: (columnId: string, value: boolean) =>
+      setFoldsWhenEmpty(project, columnId, value),
   };
 }
 
 function setCollapsed(project: Project, columnId: string, value: boolean) {
+  const auto = storedAutoFolds(project.id);
+  const entry = auto[columnId];
+  if (entry) {
+    if (entry.folded !== value)
+      writePreference(autoFoldKey(project.id), {
+        ...auto,
+        [columnId]: { ...entry, folded: value },
+      });
+    return;
+  }
+  setFolded(project, columnId, value);
+}
+
+/** The fold a column keeps while it does not fold itself. */
+function setFolded(project: Project, columnId: string, value: boolean) {
   if (project.members !== undefined) {
-    const category = targetCategory(columnId);
-    const folded = storedFolded();
-    if (category && folded[category] !== value)
-      writePreference(FOLDED_KEY, { ...folded, [category]: value });
+    const lanes = storedLanesFolded();
+    if (laneFolded(columnId, lanes, storedFolded()) !== value)
+      writePreference(LANES_FOLDED_KEY, { ...lanes, [columnId]: value });
     return;
   }
   const ids = readPreference(collapsedKey(project.id), collapsedSchema, []);
@@ -157,14 +216,147 @@ function setCollapsed(project: Project, columnId: string, value: boolean) {
   );
 }
 
+function storedCollapsed(project: Project, columnId: string) {
+  return project.members !== undefined
+    ? laneFolded(columnId, storedLanesFolded(), storedFolded())
+    : readPreference(collapsedKey(project.id), collapsedSchema, []).includes(columnId);
+}
+
+/**
+ * Turns a column's auto fold on, folding it at once if it is empty, or off, leaving it as it
+ * is shown: turning the setting off never moves the board.
+ */
+export function setFoldsWhenEmpty(project: Project, columnId: string, value: boolean) {
+  const auto = storedAutoFolds(project.id);
+  const entry = auto[columnId];
+  if (value === (entry !== undefined)) return;
+  if (entry) {
+    writePreference(
+      autoFoldKey(project.id),
+      Object.fromEntries(Object.entries(auto).filter(([id]) => id !== columnId)),
+    );
+    setFolded(project, columnId, entry.folded);
+    return;
+  }
+  const state = board.get();
+  const empty =
+    state.boards.length > 0 && shown(state).project.id === project.id
+      ? columnEmpty(state, columnId)
+      : null;
+  const folded = empty ?? storedCollapsed(project, columnId);
+  writePreference(autoFoldKey(project.id), {
+    ...auto,
+    [columnId]: { empty: empty ?? folded, folded },
+  });
+}
+
+/** Whether a column of the board shown holds no cards at all, whatever search and filters leave. */
+export function isColumnEmpty(columnId: string) {
+  const state = board.get();
+  return state.boards.length > 0 && columnEmpty(state, columnId) === true;
+}
+
+/**
+ * Whether a column of the board shown holds no cards, as synced: a card carried from the
+ * keyboard counts where it was picked up, and search and filters are left out. Null when the
+ * board has no such column.
+ */
+function columnEmpty(state: BoardState, columnId: string): boolean | null {
+  const data = shown(state);
+  const { project } = data;
+  const statusIds = project.statuses.some((status) => status.id === columnId)
+    ? [columnId]
+    : project.members !== undefined
+      ? workspaceLanes(project, state.filter.projectIds).find((lane) => lane.id === columnId)
+          ?.statusIds
+      : undefined;
+  if (!statusIds) return null;
+  return !data.tasks.some(
+    (task) => statusIds.includes(task.statusId) && isCard(data, task, state.subtasksAsCards),
+  );
+}
+
+/**
+ * The columns that fold themselves follow the board's cards: one that emptied or filled since
+ * it was last seen folds or opens to match, which also ends a fold made by hand. It reads what
+ * the board holds, so it waits while tasks are still loading, and a held card's sync waits in
+ * `receiveBoard` (a column never folds out from under a drag). Rows arrive, the preference
+ * changes and the columns spring as a manual fold does, in one render.
+ */
+let autoFoldsSeen: { data: BoardData; cards: boolean; scope: readonly string[] } | null = null;
+function settleAutoFolds() {
+  const state = board.get();
+  if (carryOpened && !state.carrying) leaveCarryOpened(null);
+  if (state.boards.length === 0 || state.awaitingTasks) return;
+  const data = shown(state);
+  const seen = autoFoldsSeen;
+  if (
+    seen?.data === data &&
+    seen.cards === state.subtasksAsCards &&
+    seen.scope === state.filter.projectIds
+  )
+    return;
+  autoFoldsSeen = { data, cards: state.subtasksAsCards, scope: state.filter.projectIds };
+  const auto = storedAutoFolds(data.project.id);
+  let next: AutoFolds | null = null;
+  for (const [columnId, entry] of Object.entries(auto)) {
+    const empty = columnEmpty(state, columnId);
+    if (empty === null || empty === entry.empty) continue;
+    next = { ...(next ?? auto), [columnId]: { empty, folded: empty } };
+  }
+  if (next) writePreference(autoFoldKey(data.project.id), next);
+}
+
+/**
+ * An auto-collapsed column a card carried from the keyboard opened, as it opens any folded
+ * column, so the card it focuses stays on screen: carried on or put back, the column folds
+ * again while it is still empty; set down in it, it fills and stays open.
+ */
+let carryOpened: { boardId: string; columnId: string } | null = null;
+
+/** Whether a column folds itself and is folded now because it is empty. */
+function foldedWhileEmpty(state: BoardState, columnId: string) {
+  const entry = storedAutoFolds(shown(state).project.id)[columnId];
+  return entry?.folded === true && columnEmpty(state, columnId) === true;
+}
+
+/** Folds the column a carry opened again, unless the card is still in it (`column`). */
+function leaveCarryOpened(column: string | null) {
+  const opened = carryOpened;
+  if (!opened || opened.columnId === column) return;
+  carryOpened = null;
+  const state = board.get();
+  const auto = storedAutoFolds(opened.boardId);
+  const entry = auto[opened.columnId];
+  if (
+    !entry ||
+    entry.folded ||
+    shown(state).project.id !== opened.boardId ||
+    columnEmpty(state, opened.columnId) !== true
+  )
+    return;
+  writePreference(autoFoldKey(opened.boardId), {
+    ...auto,
+    [opened.columnId]: { ...entry, folded: true },
+  });
+}
+
+/** The column the carried card is shown in now, when it is one that folds. */
+function carriedColumn(state: BoardState) {
+  const carrying = state.carrying;
+  if (!carrying) return null;
+  return foldingColumnOf(current(state).project, carrying.preview, state.filter.projectIds);
+}
+
 /**
  * The desktop column a task's card shows in, when it is one that folds: an active status's
- * column on a project board, the category's on the workspace board.
+ * column on a project board, its status's lane or category on the workspace board as the
+ * projects it shows (`projectIds`) mirror it.
  */
-export function foldingColumnOf(project: Project, task: Task) {
+export function foldingColumnOf(project: Project, task: Task, projectIds: readonly string[] = []) {
   const status = statusById(project, task.statusId);
   if (!status) return null;
-  if (project.members !== undefined) return categoryTarget(status.category);
+  if (project.members !== undefined) return statusColumn(project, projectIds, status.id);
   return status.category === 'active' ? status.id : null;
 }
 
@@ -175,13 +367,22 @@ export function foldingColumnOf(project: Project, task: Task) {
  * covers the board there, and a card's column was never the page on screen in any case.
  */
 function expandColumnOf(state: BoardState, taskId: string) {
-  if (!isDesktop()) return;
+  if (!isDesktop()) return true;
   const { project, tasks } = current(state);
   const task = tasks.find((item) => item.id === taskId);
-  if (!task || (task.parentId !== null && !state.subtasksAsCards)) return;
-  const column = foldingColumnOf(project, task);
+  if (!task || !isCard(current(state), task, state.subtasksAsCards)) return true;
+  // Its status has yet to sync (tasks can land before statuses), so its column is not known.
+  if (!statusById(project, task.statusId)) return false;
+  const column = foldingColumnOf(project, task, state.filter.projectIds);
   if (column) setCollapsed(project, column, false);
+  return true;
 }
+
+/**
+ * The open task, when it opened before the board knew its status: its column opens once the
+ * status syncs, and only then, so a column folded after that stays folded.
+ */
+let unfolding: string | null = null;
 
 /** A side zone is a strip, a single column, or a gallery across the whole board. */
 export type ZoneState = 'strip' | 'panel' | 'full';
@@ -266,6 +467,35 @@ export function setTaskPaneExpanded(expanded: boolean) {
  */
 export const taskPaneResize = createStore<number | null>(null);
 
+/**
+ * The workspace board's project filter, kept on the device per workspace board (spec, "The
+ * cross-project board"), so leaving the board or reloading it keeps the projects chosen. The
+ * board's filter holds the chosen projects that still exist; what is stored keeps the rest, so a
+ * project that syncs late or comes back is chosen again.
+ */
+const projectScopeSchema = z.array(z.string());
+const projectScopeKey = (boardId: string) => `throw-board-projects:${boardId}`;
+
+function storedScope(data: BoardData): string[] {
+  const members = data.project.members;
+  if (!members) return [];
+  const ids = readPreference(projectScopeKey(data.project.id), projectScopeSchema, []);
+  return ids.filter((id) => members.some((member) => member.id === id));
+}
+
+function sameIds(a: readonly string[], b: readonly string[]) {
+  return a.length === b.length && a.every((id, index) => id === b[index]);
+}
+
+/** Keeps a changed project filter for the workspace board on screen. */
+function keepScope(state: BoardState, projectIds: string[]) {
+  const data = shown(state);
+  if (!data?.project.members) return;
+  const key = projectScopeKey(data.project.id);
+  if (!sameIds(readPreference(key, projectScopeSchema, []), projectIds))
+    writePreference(key, projectIds);
+}
+
 export type BoardState = {
   boards: BoardData[];
   /** Null only in the mock prototype. The drag step will extend this boundary. */
@@ -299,7 +529,10 @@ export type BoardState = {
   announcement: string;
   /** A task just created, whose title is waiting to be written. */
   newTaskId: string | null;
-  /** Search and filters narrowing the cards shown; view state, never kept. */
+  /**
+   * Search and filters narrowing the cards shown; view state, never kept, but for the
+   * workspace board's project filter, which the device keeps.
+   */
   filter: BoardFilter;
   /** The columns' order: the board's own, or the temporary size sort. */
   sort: BoardSort;
@@ -319,7 +552,7 @@ export function initialBoard(boards: BoardData[] = []): BoardState {
     railPeek: null,
     backlogFilter: null,
     closedFilter: null,
-    subtasksAsCards: storedBoardSettings().subtasksAsCards,
+    subtasksAsCards: effectiveSettings(overrideTarget(boards[0]?.project)).subtasksAsCards,
     selection: [],
     openTaskId: null,
     taskTrail: [],
@@ -361,7 +594,9 @@ export function update(
     ...(peekSettles ? { railPeek: null } : {}),
     ...next,
   });
-  if (moving && next.openTaskId) expandColumnOf(board.get(), next.openTaskId);
+  if (moving)
+    unfolding =
+      next.openTaskId && !expandColumnOf(board.get(), next.openTaskId) ? next.openTaskId : null;
   // A new subtask left as it was made was never wanted: it goes rather than stay untitled.
   if (moving && fresh !== null && fresh === state.openTaskId) {
     fresh = null;
@@ -434,6 +669,13 @@ export type BoardActions = {
   /** False when the move could not be queued, such as for a task purged meanwhile. */
   place(taskId: string, place: Place): boolean;
   send(taskIds: string[], statusId: string): boolean;
+  /** Makes a task a subtask of another, dropped onto its card. False when it cannot. */
+  nest?(taskId: string, parentId: string): boolean;
+  /**
+   * Makes a subtask a task of its own, dragged out of its parent: at a place, or at the top of
+   * its priority in a status. False when it cannot.
+   */
+  promote?(taskId: string, to: Place | { statusId: string }): boolean;
 };
 
 type Received = [data: BoardData, actions: BoardActions, awaitingTasks: boolean];
@@ -454,7 +696,21 @@ export function receiveBoard(data: BoardData, actions: BoardActions, awaitingTas
   if (before.projectId !== data.project.id || before.actions === null) {
     added = null;
     fresh = null;
-    board.set({ ...initialBoard([data]), actions, awaitingTasks });
+    unfolding = null;
+    const initial = initialBoard([data]);
+    // The side rails are how the device lays boards out, not one project's view, so another
+    // board keeps them as they were; only the first board of a load starts from the width.
+    const rails =
+      before.actions === null
+        ? {}
+        : { backlog: before.backlog, closed: before.closed, railBeforeFull: before.railBeforeFull };
+    board.set({
+      ...initial,
+      ...rails,
+      filter: { ...initial.filter, projectIds: storedScope(data) },
+      actions,
+      awaitingTasks,
+    });
   } else {
     const exists = (id: string) => data.tasks.some((task) => task.id === id);
     const canOpen = (id: string) => canOpenTask(id, data);
@@ -467,11 +723,21 @@ export function receiveBoard(data: BoardData, actions: BoardActions, awaitingTas
       taskTrail: open ? before.taskTrail.filter(canOpen) : [],
       expanded: before.expanded.filter(exists),
       selection: before.selection.filter(exists),
+      // Projects that sync, go or come back join or leave the chosen ones as they do.
+      ...(data.project.members && !sameIds(storedScope(data), before.filter.projectIds)
+        ? { filter: { ...before.filter, projectIds: storedScope(data) } }
+        : {}),
       // A card carried from the keyboard that another device trashed or purged is dropped.
       ...(before.carrying && !exists(before.carrying.taskId)
         ? { carrying: null, announcement: 'The carried task was removed on another device.' }
         : {}),
     });
+    if (
+      unfolding !== null &&
+      board.get().openTaskId === unfolding &&
+      expandColumnOf(board.get(), unfolding)
+    )
+      unfolding = null;
     openAddedSubtask();
   }
 }
@@ -521,6 +787,8 @@ function shown(state: BoardState): BoardData {
 
 const presented = new WeakMap<BoardState, BoardData>();
 
+board.subscribe(settleAutoFolds);
+
 /** The board as shown: a card carried from the keyboard appears where it is being carried. */
 export function current(state: BoardState = board.get()): BoardData {
   const data = shown(state);
@@ -568,7 +836,12 @@ export function selectProject(projectId: string) {
  * Lists are where cards can be placed: one per active status, plus the backlog gallery.
  * The closed zone is ordered by time, so cards are sent to it, never placed in it.
  */
-export type ListId = 'backlog' | 'closed' | `status:${string}` | `category:${Category}`;
+export type ListId =
+  | 'backlog'
+  | 'closed'
+  | `status:${string}`
+  | `category:${Category}`
+  | LaneTarget;
 
 export function listStatusId(listId: ListId) {
   return listId.startsWith('status:') ? listId.slice('status:'.length) : undefined;
@@ -613,16 +886,22 @@ export function bandsOf(
 
 /** The cards a list shows, in order. */
 export function listTasks(state: BoardState, listId: ListId): Task[] {
-  const { project, tasks } = current(state);
-  const category = targetCategory(listId);
+  const data = current(state);
+  const { project, tasks } = data;
+  const lane = targetLane(listId);
+  const category = targetCategory(listId) ?? lane?.category ?? null;
   const statusIds =
     listId === 'backlog'
       ? statusIdsIn(project, ['backlog'], state.backlogFilter)
       : listId === 'closed'
         ? statusIdsIn(project, ['done', 'cancelled'], state.closedFilter)
-        : category
-          ? statusIdsIn(project, [category], null)
-          : [listStatusId(listId)];
+        : lane
+          ? project.statuses
+              .filter((status) => statusLane(project, status.id) === listId)
+              .map((status) => status.id)
+          : category
+            ? statusIdsIn(project, [category], null)
+            : [listStatusId(listId)];
   const visible = visibleIds(state);
   const order = sortOrder(state.sort);
   const banded = category !== null && isClosed(category);
@@ -642,7 +921,7 @@ export function listTasks(state: BoardState, listId: ListId): Task[] {
           : compareTasks;
   return tasks
     .filter((task) => statusIds.includes(task.statusId))
-    .filter((task) => state.subtasksAsCards || task.parentId === null)
+    .filter((task) => isCard(data, task, state.subtasksAsCards))
     .filter((task) => visible === null || visible.has(task.id))
     .sort(compare);
 }
@@ -655,36 +934,79 @@ export function listTasks(state: BoardState, listId: ListId): Task[] {
 export function shownTasks(state: BoardState): Task[] {
   const { project } = current(state);
   const lists: ListId[] = project.members
-    ? CATEGORIES.map((category) => categoryTarget(category))
+    ? workspaceLanes(project, state.filter.projectIds).map((lane) => lane.id)
     : project.statuses.map((status) => `status:${status.id}` as const);
   return lists.flatMap((list) => listTasks(state, list));
 }
 
-/** The cards in a status, or in every status of a category target, as the filter leaves them. */
+/**
+ * The cards in a status, or in every status of a category target or lane, as the filter
+ * leaves them.
+ */
 export function countIn(state: BoardState, statusId: string) {
   const category = targetCategory(statusId);
   if (category) return listTasks(state, `category:${category}`).length;
+  if (targetLane(statusId)) return listTasks(state, statusId as LaneTarget).length;
   const visible = visibleIds(state);
-  return current(state).tasks.filter(
+  const data = current(state);
+  return data.tasks.filter(
     (task) =>
       task.statusId === statusId &&
-      (state.subtasksAsCards || task.parentId === null) &&
+      isCard(data, task, state.subtasksAsCards) &&
       (visible === null || visible.has(task.id)),
   ).length;
 }
 
 /** Narrows the board. Choosing tags or Untagged takes the other away, as in Catch. */
 export function setFilter(change: Partial<BoardFilter>) {
-  update((state) => ({ filter: { ...state.filter, ...change } }));
+  const apply = () => {
+    update((state) => ({ filter: { ...state.filter, ...change } }));
+    if (change.projectIds) keepScope(board.get(), change.projectIds);
+  };
+  if (change.projectIds) changeScope(change.projectIds, apply);
+  else apply();
+}
+
+/** Whether the workspace board shows these projects as one project's board (`alignedBoard`). */
+function alignedScope(project: Project, projectIds: readonly string[]) {
+  return workspaceLanes(project, projectIds).every((lane) => targetLane(lane.id) !== null);
+}
+
+/**
+ * Changes the workspace board's projects, cross-fading when the change swaps its layout: the
+ * projects come to share every status, or stop sharing them.
+ */
+function changeScope(projectIds: readonly string[], change: () => void) {
+  const state = board.get();
+  const { project } = current(state);
+  if (
+    project.members !== undefined &&
+    alignedScope(project, state.filter.projectIds) !== alignedScope(project, projectIds)
+  )
+    crossFadeLayout(change, isDesktop());
+  else change();
+}
+
+/** Adds a project to the workspace board's filter, or takes it away. */
+export function toggleProjectFilter(projectId: string) {
+  const { projectIds } = board.get().filter;
+  setFilter({
+    projectIds: projectIds.includes(projectId)
+      ? projectIds.filter((id) => id !== projectId)
+      : [...projectIds, projectId],
+  });
 }
 
 export function setSort(sort: BoardSort) {
   update({ sort });
 }
 
-/** Shows every card again in the board's own order. */
+/** Shows every card again in the board's own order, of every project. */
 export function clearFilters() {
-  update({ filter: EMPTY_FILTER, sort: 'priority' });
+  changeScope([], () => {
+    update({ filter: EMPTY_FILTER, sort: 'priority' });
+    keepScope(board.get(), []);
+  });
 }
 
 /** Search or a filter narrows the board, or a sort reorders it. */
@@ -720,9 +1042,16 @@ export function collapseSearch() {
   if (board.get().searching) update({ searching: false });
 }
 
-/** Closes the bar, and with it the search, its filters and the sort. */
+/**
+ * Closes the bar, and with it the search, its filters and the sort. The workspace board's
+ * projects stay chosen: they are the board's view, kept on the device, not a passing search.
+ */
 export function closeSearch() {
-  update({ searching: false, filter: EMPTY_FILTER, sort: 'priority' });
+  update((state) => ({
+    searching: false,
+    filter: { ...EMPTY_FILTER, projectIds: state.filter.projectIds },
+    sort: 'priority',
+  }));
 }
 
 /**
@@ -788,6 +1117,110 @@ export function sendTasks(taskIds: string[], target: string) {
   setTasks(tasks);
   const actions = board.get().actions;
   if (actions && !sends.every(({ statusId, moving }) => actions.send(moving, statusId))) revert();
+}
+
+/**
+ * Where a subtask dragged out of its parent lands at `index` in a list's priority zone, as a
+ * task of its own. A category's list keeps the subtask's status when that status is in it;
+ * a list with no single status otherwise takes nothing. Null when it cannot be placed there.
+ */
+export function promotionPlace(
+  taskId: string,
+  listId: ListId,
+  priority: Priority,
+  index: number,
+): Place | null {
+  const state = board.get();
+  const { project, tasks } = current(state);
+  const task = tasks.find((item) => item.id === taskId);
+  if (!task || task.parentId === null) return null;
+  const category = targetCategory(listId);
+  const statusId =
+    listStatusId(listId) ??
+    ((category !== null && statusById(project, task.statusId)?.category === category) ||
+    (targetLane(listId) !== null && statusLane(project, task.statusId) === listId)
+      ? task.statusId
+      : undefined);
+  if (statusId === undefined) return null;
+  if (sortedByField(state)) {
+    const position = positionAtTopOf(tasks, statusId, priority);
+    return { statusId, priority, position };
+  }
+  const peers = listTasks(state, listId).filter((item) => item.priority === priority);
+  const at = Math.max(0, Math.min(index, peers.length));
+  return {
+    statusId,
+    priority,
+    position: positionBetween(peers[at - 1]?.position ?? null, peers[at]?.position ?? null),
+  };
+}
+
+function positionAtTopOf(tasks: Task[], statusId: string, priority: Priority) {
+  const first = tasks
+    .filter(
+      (item) => item.statusId === statusId && item.priority === priority && item.parentId === null,
+    )
+    .sort(compareTasks)[0];
+  return positionBetween(null, first?.position ?? null);
+}
+
+/** Makes a subtask a task of its own at `place`, shown there at once, as a drop does. */
+export function promoteToPlace(taskId: string, place: Place) {
+  const { project } = current();
+  const tasks = syncedTasks();
+  const task = tasks.find((item) => item.id === taskId);
+  if (!task || task.parentId === null) return;
+  setTasks(
+    tasks.map((item) =>
+      item.id === taskId ? moveTo(project, { ...item, parentId: null }, place) : item,
+    ),
+  );
+  const actions = board.get().actions;
+  if (actions && actions.promote?.(taskId, place) !== true) revert();
+}
+
+/** Makes a subtask a task of its own in a status, at the top of its priority. */
+export function promoteToStatus(taskId: string, statusId: string) {
+  const { project } = current();
+  const tasks = syncedTasks();
+  const task = tasks.find((item) => item.id === taskId);
+  if (!task || task.parentId === null) return;
+  const place = {
+    statusId,
+    priority: task.priority,
+    position: positionAtTopOf(tasks, statusId, task.priority),
+  };
+  setTasks(
+    tasks.map((item) =>
+      item.id === taskId ? moveTo(project, { ...item, parentId: null }, place) : item,
+    ),
+  );
+  const actions = board.get().actions;
+  if (actions && actions.promote?.(taskId, { statusId }) !== true) revert();
+}
+
+/**
+ * Makes a task a subtask of the card it was dropped on. It joins the end of that card's
+ * subtasks and keeps its status and priority.
+ */
+export function nestUnder(taskId: string, parentId: string) {
+  const data = current();
+  if (!canNest(data, taskId, parentId)) return false;
+  const tasks = syncedTasks();
+  const last = subtasksOf(tasks, parentId).at(-1);
+  setTasks(
+    tasks.map((item) =>
+      item.id === taskId
+        ? { ...item, parentId, position: positionBetween(last?.position ?? null, null) }
+        : item,
+    ),
+  );
+  const actions = board.get().actions;
+  if (actions && actions.nest?.(taskId, parentId) !== true) {
+    revert();
+    return false;
+  }
+  return true;
 }
 
 export function setSubtaskStatus(taskId: string, statusId: string) {
@@ -871,6 +1304,8 @@ export function finishCarrying(): 'moved' | 'unchanged' | 'refused' | null {
     update({ carrying: null });
     return 'refused';
   }
+  // Set down in a column its carry opened, the card fills it: it stays open.
+  if (!unchanged && carryOpened?.columnId === carriedColumn(board.get())) carryOpened = null;
   if (!unchanged) moveToPlace(carrying.taskId, place);
   update({ carrying: null });
   return unchanged ? 'unchanged' : 'moved';
@@ -943,7 +1378,13 @@ export function revealStatus(statusId: string) {
   const status = current().project.statuses.find((item) => item.id === statusId);
   if (!status) return;
   const carried = board.get().carrying?.taskId;
-  if (carried) expandColumnOf(board.get(), carried);
+  if (carried) {
+    const column = carriedColumn(board.get());
+    leaveCarryOpened(column);
+    const opening = column !== null && isDesktop() && foldedWhileEmpty(board.get(), column);
+    expandColumnOf(board.get(), carried);
+    if (opening) carryOpened = { boardId: current().project.id, columnId: column };
+  }
   if (status.category === 'backlog') {
     update((state) => ({
       backlog: state.backlog === 'strip' ? 'panel' : state.backlog,

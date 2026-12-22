@@ -14,6 +14,13 @@ import { motion } from 'motion/react';
 import { type FormEvent, type ReactNode, useEffect, useId, useState } from 'react';
 import { AccountAvatar, accountLabel } from '@/components/AccountAvatar/AccountAvatar';
 import { useDeviceAccounts } from '@/components/AccountSwitcher/deviceAccounts';
+import {
+  AgentScopePicker,
+  grantFieldsOf,
+  grantPickReady,
+  initialGrantPick,
+} from '@/components/AgentPicker/AgentScopePicker';
+import { InstructionPermission } from '@/components/AgentPicker/InstructionPermission';
 import { BrandLockup } from '@/components/BrandLockup/BrandLockup';
 import { Collapse } from '@/components/Collapse/Collapse';
 import { Button } from '@/components/ui/button';
@@ -21,6 +28,11 @@ import { Input } from '@/components/ui/input';
 import { arrivedBySwitching, switchAccount } from '@/lib/accounts';
 import { ApiError, api } from '@/lib/api';
 import { endExpiredSession, getAuthToken, getSignedInUser } from '@/lib/auth';
+import {
+  CompatibilityError,
+  ensureMultiAgentTokensSupport,
+  useMultiAgentTokensSupport,
+} from '@/lib/compatibility';
 import { useEntryMotion } from '@/lib/entryMotion';
 import { isLoopbackHost, safeCallback, suggestedName } from '@/lib/oauthConsent';
 import { leaveForCallback } from '@/lib/pageLoad';
@@ -219,12 +231,21 @@ function ConsentForm({
   onChange: (consent: Consent) => void;
   onFailed: (state: State) => void;
 }) {
-  const { clientName, clientDomain, redirectHost, scope, workspaces } = consent;
+  const { clientName, clientDomain, redirectHost, scope, workspaces, agents } = consent;
   // One workspace is the only answer; among several the choice is theirs to make.
   const [workspaceId, setWorkspaceId] = useState(
     workspaces.length === 1 ? workspaces[0]!.id : null,
   );
   const [name, setName] = useState(() => suggestedName(clientName));
+  const [grantPick, setGrantPick] = useState(initialGrantPick);
+  // Offered by a server that names agents apart from their connections (THR-201).
+  const workspaceAgents = workspaceId
+    ? agents?.filter((agent) => agent.workspaceId === workspaceId)
+    : undefined;
+  // Shared among agents where the server takes it (THR-237) and there are agents to share.
+  const multi = useMultiAgentTokensSupport();
+  const sharing = multi && !!workspaceAgents?.length;
+  const ready = !sharing || grantPickReady(grantPick);
   const [busy, setBusy] = useState<'approve' | 'deny' | null>(null);
   const [error, setError] = useState('');
   const nameId = useId();
@@ -234,10 +255,18 @@ function ConsentForm({
 
   async function decide(decision: 'approve' | 'deny') {
     if (busy) return;
-    const body = oauthApprovalSchema.safeParse({ workspaceId, name });
+    const body = oauthApprovalSchema.safeParse({
+      workspaceId,
+      name,
+      ...(workspaceAgents ? grantFieldsOf(grantPick, name, sharing) : {}),
+    });
     if (decision === 'approve' && !body.success) {
       setError(
-        workspaceId ? 'Enter a name without special characters.' : 'Choose a workspace to share.',
+        !workspaceId
+          ? 'Choose a workspace to share.'
+          : ready
+            ? 'Enter a name without special characters.'
+            : 'Choose the agents it may act as.',
       );
       return;
     }
@@ -247,6 +276,20 @@ function ConsentForm({
     }
     setBusy(decision);
     setError('');
+    if (decision === 'approve' && sharing) {
+      // Asked afresh: a page opened before the server changed could send fields it refuses.
+      try {
+        await ensureMultiAgentTokensSupport(true);
+      } catch (failure) {
+        setBusy(null);
+        setError(
+          failure instanceof CompatibilityError && failure.issue === 'server-too-old'
+            ? 'Sharing among agents needs a newer Throw server.'
+            : 'Could not reach Throw. Check your connection and try again.',
+        );
+        return;
+      }
+    }
     try {
       const { callbackUrl } =
         decision === 'approve' && body.success
@@ -261,6 +304,18 @@ function ConsentForm({
   async function recover(failed: unknown, decision: 'approve' | 'deny') {
     const state = failure(failed);
     if (state.status === 'signed-out') return onFailed(state);
+    if (decision === 'approve' && failed instanceof ApiError && failed.status === 422) {
+      // The chosen agent went (merged or deleted elsewhere); the request is still open.
+      try {
+        onChange(await api.oauthRequest(requestId));
+      } catch (missing) {
+        return onFailed(failure(missing));
+      }
+      setGrantPick(initialGrantPick());
+      setError('That agent is no longer available. Choose another.');
+      setBusy(null);
+      return;
+    }
     if (decision === 'approve' && state.status === 'gone') {
       // The same answer means the workspace went away, which leaves the request open.
       try {
@@ -330,6 +385,7 @@ function ConsentForm({
                   checked={workspaceId === workspace.id}
                   onChange={() => {
                     setWorkspaceId(workspace.id);
+                    setGrantPick(initialGrantPick());
                     setError('');
                   }}
                   className="absolute inset-0 cursor-pointer appearance-none rounded-[inherit] opacity-0"
@@ -358,16 +414,34 @@ function ConsentForm({
               className="h-12 rounded-2xl px-4"
             />
             <p id={nameHintId} className="break-words px-4 text-muted-foreground text-xs">
-              History and comments show its work as yours, via {name.trim() || 'this name'}.
+              {agents
+                ? 'The device or app it runs on. History and comments show its work as yours, through its agent.'
+                : `History and comments show its work as yours, via ${name.trim() || 'this name'}.`}
             </p>
           </div>
+
+          {workspaceAgents && (
+            <AgentScopePicker
+              agents={workspaceAgents}
+              tokenName={name}
+              value={grantPick}
+              onChange={(pick) => {
+                setGrantPick(pick);
+                setError('');
+              }}
+              multi={multi}
+              disabled={busy !== null}
+              labelClassName="px-4 text-muted-foreground"
+              fieldClassName="h-12 rounded-2xl px-4"
+            />
+          )}
 
           <section aria-label="What it can do" className="flex flex-col gap-2">
             <h2 className="px-4 font-medium text-muted-foreground text-sm">What it can do</h2>
             <div className="flex flex-col gap-2 rounded-2xl bg-foreground/[0.05] px-4 py-3 text-sm">
               <p>
                 Read that workspace, and change its tasks, comments, projects, statuses, tags and
-                GitHub links and releases.
+                GitHub links and releases. <InstructionPermission />
               </p>
               <p className="text-muted-foreground">
                 It cannot reach your other workspaces or account. You can revoke it in Settings.
@@ -414,7 +488,7 @@ function ConsentForm({
           <Button
             type="submit"
             className="h-12 flex-1 rounded-2xl text-base"
-            disabled={busy !== null || !workspaceId || !name.trim()}
+            disabled={busy !== null || !workspaceId || !name.trim() || !ready}
           >
             {busy === 'approve' ? 'Approving…' : 'Approve'}
           </Button>

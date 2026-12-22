@@ -65,7 +65,7 @@ export const CardList = memo(function CardList({
 }: Props) {
   const state = board.use();
   const held = drag.use();
-  const [settings] = useBoardSettings();
+  const settings = useBoardSettings();
   const { project } = current(state);
 
   const dragging = held?.phase === 'dragging';
@@ -265,7 +265,7 @@ export const CardList = memo(function CardList({
                 </Fragment>
               );
             })}
-            {state.actions && (
+            {state.actions?.create && (
               <button
                 type="button"
                 data-rearrange={`add:${listId}`}

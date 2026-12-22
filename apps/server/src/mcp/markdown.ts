@@ -1,4 +1,11 @@
-import type { CommentBody, Description } from '@throw/shared';
+import {
+  type CommentBody,
+  type Description,
+  type MentionNames,
+  mentionText,
+  parseMentionHref,
+  writtenName,
+} from '@throw/shared';
 import type { Definition, List, ListItem, PhrasingContent, RootContent } from 'mdast';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { defaultHandlers, toMarkdown } from 'mdast-util-to-markdown';
@@ -145,8 +152,11 @@ const escapedReference = /\\#(?=[A-Za-z][A-Za-z0-9]{0,5}-[1-9]\d*(?![\p{L}\p{N}_
 const referenceText: typeof defaultHandlers.text = (node, parent, state, info) =>
   defaultHandlers.text(node, parent, state, info).replace(escapedReference, '#');
 
-/** Project legacy editor content to readable Markdown and flag anything altered or omitted. */
-export function blocksToMarkdown(document: Description) {
+/**
+ * Project legacy editor content to readable Markdown and flag anything altered or omitted.
+ * A comment's mentions read as `@Name`, named as `names` knows them now.
+ */
+export function blocksToMarkdown(document: Description, names?: MentionNames) {
   if (document === null) return { markdown: null, lossy: false };
   let lossy = false;
   let remaining = 48_000;
@@ -192,6 +202,11 @@ export function blocksToMarkdown(document: Description) {
     if (!visit(depth)) return [];
     if (typeof value === 'string') return inlineText(value, {}, allowBreaks);
     const row = asRecord(value);
+    const mentioned = row.type === 'link' ? parseMentionHref(row.href) : null;
+    if (mentioned) {
+      const name = names?.(mentioned) ?? writtenName(row);
+      return name ? inlineText(mentionText(name), {}, false) : [];
+    }
     if (row.type === 'link') {
       const children = asArray(row.content).flatMap((child) =>
         inline(child, depth + 1, allowBreaks),

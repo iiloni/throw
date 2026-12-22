@@ -15,11 +15,13 @@ import {
   Minimize2,
   Plus,
   RotateCcw,
+  SquareKanban,
   Trash2,
 } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
+import { z } from 'zod';
 import { ShellContext } from '@/components/AppShell/shell';
 import { StatusGlyph } from '@/components/Board/glyphs';
 import { type Task as BoardTask, projectOf } from '@/components/Board/model';
@@ -35,6 +37,7 @@ import {
 } from '@/components/Board/state';
 import { CARD_STATUS_CONTROL, TaskCard } from '@/components/Board/TaskCard';
 import { cardSurface, TaskTitle } from '@/components/Board/TaskView';
+import { TaskContentContext } from '@/components/Board/taskContent';
 import {
   TaskPaneExpandContext,
   TaskPaneWidthContext,
@@ -43,6 +46,8 @@ import {
 import type { EditorControls } from '@/components/DescriptionEditor/editorControls';
 import { HistoryToolbar, useHasHistory } from '@/components/HistoryToolbar/HistoryToolbar';
 import { IconButton } from '@/components/IconButton/IconButton';
+import { TaskLinkPreviews } from '@/components/LinkPreviewCard/LinkPreviewCard';
+import { ReminderChip } from '@/components/ReminderChip/ReminderChip';
 import {
   ScrollToBottom,
   useScrollEdges,
@@ -58,21 +63,48 @@ import {
   useTags,
   useTaskGithubLinksOf,
   useTaskGithubReleasesOf,
+  useTaskReminder,
   useTaskTags,
 } from '@/lib/collections';
+import { useRemindersSupport } from '@/lib/compatibility';
 import { sortGithubLinks, useShownGithubLinks } from '@/lib/githubLinks';
 import { taskReleases } from '@/lib/githubReleases';
 import { haptics } from '@/lib/haptics';
+import { useTaskLinkPreviews } from '@/lib/linkPreviews';
 import { springs } from '@/lib/motion';
+import { useAutoClearNotification } from '@/lib/notificationsState';
 import { useShownReleaseBindings } from '@/lib/releaseBindings';
+import { removeReminder, snoozeReminder } from '@/lib/reminders';
 import { useShortcut } from '@/lib/shortcuts';
+import { snoozeUntil } from '@/lib/snooze';
+import { usePersistentState } from '@/lib/storage';
 import { createTask, restoreTask, sendTask, trashTask } from '@/lib/tasks';
 import { cn } from '@/lib/utils';
-import { Fold, TaskColumnFrame, useTaskColumn, useTaskWorkspace } from './TaskColumn';
+import { Fold, TaskColumnFrame, useSideReply, useTaskColumn, useTaskWorkspace } from './TaskColumn';
 import { openTaskPanel } from './TaskControls';
 import { TaskDescription } from './TaskDescription';
 import { TaskDrawer } from './TaskDrawer';
-import { TaskRefusalNotice, TaskTimeline } from './TaskTimeline';
+import { type BesideComposer, TaskRefusalNotice, TaskTimeline } from './TaskTimeline';
+import { workspaceFits } from './taskColumn';
+
+/**
+ * The signed-in user's reminder on the task (ADR 0021), under its title: its time opens it in
+ * the dock, Snooze puts off one that has rung, and the cross clears it.
+ */
+function TaskReminder({ task }: { task: Task }) {
+  const supported = useRemindersSupport();
+  const reminder = useTaskReminder(task.id);
+  if (!supported || !reminder) return null;
+  return (
+    <ReminderChip
+      reminder={reminder}
+      className="mt-3"
+      onEdit={(trigger) => openTaskPanel(task.id, 'reminder', trigger)}
+      onSnooze={() => snoozeReminder(task.id, snoozeUntil())}
+      onClear={() => removeReminder(task.id)}
+    />
+  );
+}
 
 function boardTask(task: Task, tags: readonly Tag[]): BoardTask {
   return {
@@ -111,10 +143,10 @@ export function TaskDetails({
     },
     [shareScroll],
   );
-  // Only a phone jumps to the end or blurs its edges: a desktop pane has a scrollbar, room to
-  // see where it is, and its toolbars above the card rather than over it.
-  const edges = useScrollEdges(phone ? scrollElement : null);
-  const scrollToBottom = useScrollToBottom(phone ? scrollElement : null, edges);
+  // Both jump to the end of a long task (THR-283). Only a phone blurs its edges: a desktop
+  // card fades them itself, with its toolbars above it rather than over it.
+  const edges = useScrollEdges(scrollElement);
+  const scrollToBottom = useScrollToBottom(scrollElement, edges);
   const [descriptionControls, setDescriptionControls] = useState<EditorControls | null>(null);
   const hasHistory = useHasHistory(descriptionControls);
   // On a phone both float just above the dock, over the content's end.
@@ -125,6 +157,10 @@ export function TaskDetails({
   const secondaryTagIds = useMemo(() => taskTags.map((row) => row.tagId), [taskTags]);
   const parent = tasks.find((row) => row.id === task.parentId);
   const state = board.use();
+  // The open task, on either board and in a pane or a phone's screen, reads its activity. A
+  // phone keeps a parent's screen under its subtask's, and a pane keeps the one it leaves while
+  // it slides away; neither is open, so neither reads what arrives meanwhile.
+  useAutoClearNotification(task.id, state.openTaskId === task.id);
   // The task this one was opened from, if any: Back returns there rather than to the board.
   const stack = [...state.taskTrail, state.openTaskId];
   const below = tasks.find((row) => row.id === stack[stack.indexOf(task.id) - 1]);
@@ -179,6 +215,9 @@ export function TaskDetails({
     (id) => id !== null && tags.some((tag) => tag.id === id),
   );
   const shell = useContext(ShellContext);
+  // Opened over a page that is not its board (Activity): Back returns there, and the task
+  // can be shown on its own board.
+  const host = useContext(TaskContentContext)?.host;
   const { groups: relationGroups, isLoading: relationsLoading } = useRelationGroups(task);
   const { links: githubRows, isLoading: githubLoading } = useTaskGithubLinksOf(task.id);
   const shownGithub = useShownGithubLinks(githubRows);
@@ -190,23 +229,39 @@ export function TaskDetails({
     () => taskReleases(task.id, allReleases, shownBindings, githubLinks),
     [task.id, allReleases, shownBindings, githubLinks],
   );
+  // Web links in the description and comments, past those its GitHub links already show.
+  const { links: webLinks, isLoading: webLinksLoading } = useTaskLinkPreviews(task, githubLinks);
+  const githubPending = githubLoading || releasesLoading || bindingsLoading;
+  // Shared by the timeline's two copies while it moves between the card and its own pane.
+  const [composingFor, setComposingFor] = useState<string | null>(null);
+  // In a workspace a comment can be written beside the thread (THR-254): the column steps
+  // aside and the card narrows for it. Remembered on the device, as expanding the task is.
+  const [besidePreferred, setBesidePreferred] = usePersistentState(
+    'throw-comment-beside',
+    z.boolean(),
+    false,
+  );
+  const replyBeside = useSideReply(
+    besidePreferred && composingFor === task.id && workspaceFits(phone ? null : paneWidth),
+  );
   const column = useTaskColumn({
+    reply: replyBeside,
     paneWidth: phone ? null : paneWidth,
-    hasExtras:
-      hasTags ||
-      (task.parentId === null && children.length > 0) ||
-      relationGroups.length > 0 ||
-      githubLinks.length > 0 ||
-      released.releases.length > 0,
-    ready:
-      !tagsLoading &&
-      !taskTagsLoading &&
-      !relationsLoading &&
-      !githubLoading &&
-      !releasesLoading &&
-      !bindingsLoading,
+    sources: [
+      { has: hasTags, loading: tagsLoading || taskTagsLoading },
+      { has: task.parentId === null && children.length > 0, loading: false },
+      { has: relationGroups.length > 0, loading: relationsLoading },
+      { has: githubLinks.length > 0, loading: githubLoading },
+      { has: released.releases.length > 0, loading: githubPending },
+      // GitHub links arriving can take a web link off as one they already show.
+      { has: webLinks.length > 0, loading: webLinksLoading || githubLoading },
+    ],
   });
-  const workspace = useTaskWorkspace({ paneWidth: phone ? null : paneWidth, column });
+  const workspace = useTaskWorkspace({
+    paneWidth: phone ? null : paneWidth,
+    column,
+    reply: replyBeside,
+  });
   const expand = useContext(TaskPaneExpandContext);
   const reduced = useReducedMotion();
   useShortcut(
@@ -218,8 +273,16 @@ export function TaskDetails({
     },
     !phone && expand !== null,
   );
-  // Shared by the timeline's two copies while it moves between the card and its own pane.
-  const [composingFor, setComposingFor] = useState<string | null>(null);
+  const beside: BesideComposer = {
+    on: workspace.reply.on,
+    preferred: besidePreferred,
+    toggle: (on = !besidePreferred) => setBesidePreferred(on),
+    threadWidth: workspace.width,
+    width: workspace.reply.width,
+    opacity: workspace.reply.opacity,
+    visibility: workspace.reply.visibility,
+    mounted: workspace.reply.mounted,
+  };
   const tagRow = (
     <TaskTags tags={tags} primaryTagId={task.primaryTagId} secondaryTagIds={secondaryTagIds} />
   );
@@ -234,12 +297,16 @@ export function TaskDetails({
   const linkCount =
     relationGroups.reduce((sum, group) => sum + group.items.length, 0) +
     githubLinks.length +
-    released.releases.length;
+    released.releases.length +
+    webLinks.length;
   const hasOpenBlocker = relationGroups.some(
     (group) =>
       group.role === 'blocked_by' && group.items.some((item) => !item.closed && !item.trashed),
   );
-  /** The task's links: related tasks, then its releases, pull requests and issues. */
+  /**
+   * The task's links: related tasks, then its releases, pull requests and issues, then the web
+   * links in its text.
+   */
   const relations = () => (
     <div className="flex flex-col gap-3">
       <TaskRelations task={task} groups={relationGroups} onOpen={openRelated} />
@@ -248,7 +315,9 @@ export function TaskDetails({
         links={githubLinks}
         releases={released.releases}
         unreleased={released.unreleased}
+        repoName={released.repoName}
       />
+      <TaskLinkPreviews links={webLinks} workspaceId={task.workspaceId} />
     </div>
   );
   const canLinkGithub = useCanLinkGithub(project.id);
@@ -299,6 +368,7 @@ export function TaskDetails({
       variant={variant}
       active={active}
       composer={{ taskId: composingFor, set: setComposingFor }}
+      beside={variant === 'pane' ? beside : undefined}
     />
   );
   /** The subtasks with their slot to add one, inline below the description or in the column. */
@@ -383,6 +453,8 @@ export function TaskDetails({
   const card = (
     <ScrollArea
       data-task-card=""
+      // On a phone the task blurs away under its toolbars and dock instead.
+      edges={!phone}
       className={cn('min-h-0 min-w-0 flex-1 [--scrollbar-inset:1rem]', !phone && cardSurface)}
     >
       <ScrollAreaViewport
@@ -391,13 +463,14 @@ export function TaskDetails({
         // undo and the jump to the end floating above it; focus and the caret stay clear of
         // them.
         className={cn(
-          phone &&
-            cn(
-              'scroll-pt-[calc(var(--safe-top)+4.5rem)]',
-              floating
-                ? 'scroll-pb-[calc(var(--dock-height)+var(--safe-bottom)+6.25rem)]'
-                : 'scroll-pb-[calc(var(--dock-height)+var(--safe-bottom)+2.5rem)]',
-            ),
+          phone
+            ? cn(
+                'scroll-pt-[calc(var(--safe-top)+4.5rem)]',
+                floating
+                  ? 'scroll-pb-[calc(var(--dock-height)+var(--safe-bottom)+6.25rem)]'
+                  : 'scroll-pb-[calc(var(--dock-height)+var(--safe-bottom)+2.5rem)]',
+              )
+            : scrollToBottom && 'scroll-pb-20',
         )}
       >
         <div
@@ -415,6 +488,7 @@ export function TaskDetails({
           )}
         >
           <TaskTitle task={boardTask(task, tags)} />
+          <TaskReminder task={task} />
           {task.deletedAt && (
             <p role="status" className="mt-4 text-muted-foreground text-sm">
               This task is in the trash. Restore it from the toolbar.
@@ -453,6 +527,14 @@ export function TaskDetails({
         </div>
       </ScrollAreaViewport>
       <ScrollBar />
+      {!phone && (
+        // In the card's corner, clear of its scrollbar, and beneath the dock's panels that grow
+        // up over the card's foot.
+        <ScrollToBottom
+          onJump={scrollToBottom}
+          className="pointer-events-auto absolute right-5 bottom-4"
+        />
+      )}
     </ScrollArea>
   );
   return (
@@ -504,7 +586,7 @@ export function TaskDetails({
               label={
                 below
                   ? `Back to ${taskIdentifier(project, below) ?? 'the parent task'}`
-                  : 'Back to the board'
+                  : `Back to ${host?.name ?? 'the board'}`
               }
               onClick={leaveTask}
               shortcut="closeTask"
@@ -566,6 +648,22 @@ export function TaskDetails({
               </span>
             </nav>
           </div>
+          {host && (
+            <div
+              role="toolbar"
+              aria-label="Task board"
+              className="glass pointer-events-auto flex shrink-0 rounded-full p-1"
+            >
+              <IconButton
+                label={`Show on the ${project.name} board`}
+                data-show-on-board=""
+                onClick={() => host.showOnBoard(task.projectId, task.id)}
+                className="size-10 shrink-0 [&_svg]:size-5"
+              >
+                <SquareKanban />
+              </IconButton>
+            </div>
+          )}
           {/* Beside Back, as Catch's split view holds a note's history. A phone has no width to
             spare here; there it floats above the dock. */}
           {!phone && <HistoryToolbar controls={descriptionControls} />}

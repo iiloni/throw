@@ -4,12 +4,16 @@ import {
   githubConnections,
   githubDeliveries,
   mcpStructureOperations,
+  mcpTokenAgents,
   mcpTokens,
   oauthClients,
   oauthRequests,
   oauthTickets,
+  projectGithubConnections,
+  projectGithubSettings,
   session,
   webhookDeliveries,
+  webhookQuietModes,
   webhooks,
 } from '../db/schema';
 import { SHAPES } from '../routes/shapes';
@@ -19,14 +23,18 @@ import { CREDENTIAL_TABLES } from './postgres';
 const serverOnly = [
   session,
   mcpTokens,
+  mcpTokenAgents,
   oauthClients,
   oauthRequests,
   oauthTickets,
   mcpStructureOperations,
   webhooks,
   webhookDeliveries,
+  webhookQuietModes,
   githubConnections,
   githubDeliveries,
+  projectGithubConnections,
+  projectGithubSettings,
 ].map((table) => getTableName(table));
 
 describe('credential tables', () => {
@@ -77,4 +85,65 @@ it.each(['github-releases', 'task-github-releases'])(
 it('backs up invite hashes and claim history without syncing them', () => {
   expect(CREDENTIAL_TABLES).not.toContain('invites');
   expect(Object.values(SHAPES).map((shape) => shape.table)).not.toContain('invites');
+});
+
+it('backs up comment reactions and syncs them to members without the token id', () => {
+  const shape = SHAPES['comment-reactions']!;
+  expect(CREDENTIAL_TABLES).not.toContain(shape.table);
+  expect(shape.where).toBe(SHAPES.comments!.where);
+  expect(shape.columns).not.toContain('via_token_id');
+  expect(shape.columns).toContain('via_token_name');
+  expect(shape.columns).toContain('via_agent_id');
+});
+
+it('backs up project icons and syncs them to members through an explicit column list', () => {
+  const shape = SHAPES['project-icons']!;
+  expect(CREDENTIAL_TABLES).not.toContain(shape.table);
+  expect(shape.table).toBe('project_icons');
+  expect(shape.where).toBe(SHAPES.projects!.where);
+  expect(shape.columns).toEqual(['project_id', 'workspace_id', 'hash', 'content_type', 'data']);
+});
+
+it('retains personal schedules and their delivery credentials across restore', () => {
+  for (const table of ['reminders', 'reminder_settings', 'push_keys', 'push_subscriptions'])
+    expect(CREDENTIAL_TABLES).not.toContain(table);
+  const synced = Object.values(SHAPES).map((shape) => shape.table);
+  for (const table of ['reminder_settings', 'push_keys', 'push_subscriptions'])
+    expect(synced).not.toContain(table);
+  expect(SHAPES.reminders!.where).toBe('user_id = $1');
+  expect(SHAPES.reminders!.columns).not.toContain('fire_at');
+});
+
+it('backs up comment read state and syncs each reader only their own', () => {
+  const shape = SHAPES['comment-reads']!;
+  expect(shape.table).toBe('task_comment_reads');
+  expect(CREDENTIAL_TABLES).not.toContain(shape.table);
+  expect(shape.where).toBe('user_id = $1');
+  expect(shape.columns).toEqual(['user_id', 'task_id', 'workspace_id', 'read_at']);
+});
+
+it('retains notifications, settings and mutes and syncs only personal notification rows', () => {
+  const synced = Object.values(SHAPES).map(({ table }) => table);
+  for (const table of ['notification_settings', 'notification_muted_projects']) {
+    expect(CREDENTIAL_TABLES).not.toContain(table);
+    expect(synced).not.toContain(table);
+  }
+  const shape = SHAPES.notifications!;
+  expect(CREDENTIAL_TABLES).not.toContain(shape.table);
+  expect(shape.table).toBe('task_notifications');
+  expect(shape.where).toBe('user_id = $1');
+  expect(shape.columns).toEqual([
+    'user_id',
+    'task_id',
+    'workspace_id',
+    'project_id',
+    'last_event_at',
+    'read_at',
+    'event_count',
+    'kinds',
+    'has_mention',
+    'latest_kind',
+    'latest_actor',
+    'latest_summary',
+  ]);
 });

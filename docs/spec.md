@@ -67,40 +67,70 @@ integrations.
 - Custom statuses mapped to categories, five priority ranks, optional task sizes and nested tags.
 - The project board, the cross-project board and the task view, and a dependency graph
   of either board's blocking relations.
-- Comments and a full activity log.
+- Comments, a full activity log and personal [activity notifications](#activity-notifications).
 - Task relations across the projects of a workspace: blocks, duplicate of and relates to.
 - Search, filters and a temporary sort on the boards, and a command palette elsewhere.
 - Trash with restore.
+- Personal time reminders on tasks and subtasks. Each workspace member has their own
+  one-time or recurring schedule, set from the task's dock and rung by Web Push in each
+  browser that turns notifications on (Settings → Notifications). The Android app rings cached
+  reminders offline and offers Snooze and Done ([ADR 0021](decisions/0021-reminders.md)).
 - Offline-first web app and Android app.
 - An MCP server for reading workspace data, managing tasks and their relations, and
   creating, editing and reordering projects, statuses and tags. The account holder grants access
   to one workspace through a named token or OAuth consent and can revoke either credential. Agent writes sync to the board. Task
   changes show their source in the task's history or comments. Agents can follow workspace
   changes with a cursor-based feed. A workspace and each project can hold workflow instructions
-  that agents read on connecting and cannot change.
+  that agents read before working. Each connection acts as a named agent with
+  a role, a look and its own role instructions, managed in Settings → Agents apart from the
+  token or app it connects with. Settings also limits what each agent may do (Read & comment,
+  Contributor or Full access) and which projects it reaches (all, or the ones chosen), so a
+  narrow role such as a reviewer cannot change the board; agents are told their limits on
+  connecting and cannot change them. A Full agent can edit its own role instructions and
+  the workflow instructions of projects it reaches. With access to every project it can
+  also edit the workspace workflow and the role instructions of other agents on its
+  shared connection ([ADR 0014](decisions/0014-mcp-server.md#workflow-instructions)).
 - Outbound webhooks that wake an external agent when a workspace or project changes. Each
   sends a small signed notice and the agent reads the change from the MCP feed. A user
-  creates them in Settings; they run no rules and change nothing in Throw.
-- An opt-in GitHub connection per project, in project settings: GitHub sends the project's
-  repository events as signed webhooks. Task keys in pull requests and issues link them to
+  creates them in Settings and can filter by kind of change and source. A project webhook
+  can limit status changes to moves into or out of chosen statuses. Comments, edits, GitHub
+  links, new tasks and deletions still count in every status. If someone renames a task
+  while moving it, the webhook can announce just the title change. Webhooks run no rules
+  and change nothing in Throw. Quiet mode, a toggle in the rail (the project switcher on a
+  phone), pauses a user's webhooks in a workspace during a batch of changes. Turning it off
+  sends what has a net change. Notices for a blank new task or an edit made and undone
+  stay held. A webhook can instead wake one of the user's agents only when a comment
+  @mentions it, and the agent then reads just those comments from the feed.
+- Opt-in GitHub repositories: a workspace connects each repository once (Settings → GitHub),
+  and any of its projects follows any number of them from project settings, where a new one can
+  also be connected and followed at once. GitHub sends each repository's events as signed
+  webhooks. Task keys in pull requests and issues link them to
   tasks. Devices sync link metadata, review decisions and check counts for offline use.
   The task view lists linked pull requests and issues with their state, review and checks,
-  and takes a pasted address to link one by hand; a card shows a quiet pull request mark,
-  previewed on hover with a mouse.
+  and finds or takes a pasted address to link one by hand. With a repository token, the link
+  picker lists and searches the repository's pull requests and issues, and pasting a pull
+  request or issue or attaching it through MCP reads its details once, even without a task key in
+  GitHub, a webhook or a history import. A card shows a quiet pull request mark, previewed
+  on hover with a mouse.
   A project can opt into status rules: a linked pull request opened, reopened or converted
   to a draft, made ready for review, merged or closed, or a linked issue closed, moves its
   tasks to a status the project chose. Each rule is off until set, and the move is recorded as GitHub's. Releases
   and tag pushes bind merged tasks to shipped versions. MCP can list tasks by release or find
   merged work awaiting a release; the task pane shows the release that shipped a task, and boards
   filter by a release or by Unreleased ([ADR 0017](decisions/0017-github-integration.md)).
+- Link previews: the web links in a task's description and comments show as quiet cards
+  among its links (the side column of a wide desktop pane, the Links tab elsewhere), with the
+  page's image, title, description and site on a hint of the site's color. The server fetches
+  them safely and keeps copies of their images; a pull request or issue the task already has
+  as a GitHub link is not shown twice ([ADR 0020](decisions/0020-link-previews.md)).
 
 ### Out of scope
 
 | Item | Note |
 | --- | --- |
-| Teams, members, assignees, mentions | The data model leaves room; see [Workspace](#workspace). |
+| Teams, member management, assignees | The data model leaves room; see [Workspace](#workspace). Mentions themselves are in comments. |
 | Milestones | Room is left: one optional reference on a task. |
-| Dates, reminders, recurring tasks | Arrive with or after milestones. |
+| Task dates, recurring tasks | Arrive with or after milestones. |
 | Cycles and sprints | Not planned. |
 | Attachments, images in descriptions | First follow-up after launch. |
 | List view | The board is the only layout for work itself. The [dependency graph](#the-dependency-graph) is a companion view of blocking relations, not a second way to arrange tasks: nothing is moved or ordered in it. |
@@ -127,7 +157,13 @@ data migration.
 
 A project belongs to one workspace and has a name, a color and an icon. The color identifies
 its cards on the cross-project board; the icon represents it in the navigation rail. Icons
-can reuse Catch's bundled set.
+can reuse Catch's bundled set, or be an uploaded image, such as the app or project's own
+logo or app icon (THR-189). Project settings' General page uploads, replaces and removes
+it: the app draws the image whole into a small square, shows it at once while it uploads,
+and the synced image then shows everywhere the bundled icon would, rounded as an app icon,
+offline included. Uploading needs a connection. Choosing a bundled icon, or removing the
+image, goes back to bundled icons, offline too. Until an image has synced, or if it cannot
+be drawn, the default icon stands in.
 
 Each project owns its statuses, its priority names and its tag tree.
 
@@ -270,9 +306,14 @@ one (2026-11-22). A link is one of three kinds, and each task sees it from its o
   how; one linked that way, or whose reverse is linked, cannot be picked. With a keyboard at
   hand the search takes focus at once; a touch screen keeps its keyboard down until the
   field is tapped, so the suggestions stay in view.
-- “Link to GitHub” sits beside “Link a task” while the project is connected to a repository or
-  has releases ([ADR 0017](decisions/0017-github-integration.md)). Its picker links a pasted
-  pull request or issue (or `#123`), or puts the task in and takes it out of the project's
+- “Link to GitHub” sits beside “Link a task” while the project follows a repository or
+  has releases ([ADR 0017](decisions/0017-github-integration.md)). Its picker opens on the
+  recently updated pull requests and issues of the repositories the project follows, open ones
+  first, above the releases, and searches them on GitHub as you type, marking those already
+  linked; this needs the repository's access token, and its issues need the token's optional
+  Issues: Read. It also links a pasted pull request or issue from any repository the project
+  follows (or `owner/repo#123`, `repo#123`, or `#123`, which shows the item it names, or offers
+  each repository when GitHub cannot say), or puts the task in and takes it out of the project's
   releases. It is kept apart from relations, which are between tasks. It works online only, and
   releases alone are offered while the project is disconnected.
 - A card whose blocker is still open (not closed, not in the trash, in any project) shows a
@@ -308,6 +349,54 @@ beside it on the task, each under its own tab.
   the source, and a tap spells it out under the change.
 - Comments use the description's text-only editor. Only their author sees edit and delete
   controls. A comment written offline is marked pending until it receives a server time.
+- Anyone in the workspace, and agents through MCP, can react to a comment with an emoji, to
+  acknowledge it without a reply (👀 for read, 👍 for agreed). Reactions sit under the comment
+  as compact pills, one per emoji with its count, highlighted where the person has reacted; a
+  tap adds or removes their own. A quick set (👍 👀 ❤️ 🎉 🚀 😄 🤔 ✅) opens in a popover on
+  desktop and in place under the comment on a phone, where it also lists who reacted. A pill's
+  tooltip names the reactors as comments do: `You`, or `via Throw Orchestrator` for an agent's.
+  Reactions work offline, are not history, and send no webhooks.
+- A comment can reply to another on the task (THR-196), mainly so a person and the agents
+  working on a task can answer each other. Comments stay one list in the order they arrived:
+  a reply opens with a one-line quote of the comment it answers (who wrote it and how it
+  starts), and pressing the quote scrolls to that comment and lights it briefly. Reply sits
+  with each comment's actions; it opens the composer with the comment above the text, where
+  it can be let go. A reply whose comment is deleted becomes a plain comment.
+- A comment can mention a member or agent of the workspace: typing `@` offers them, and
+  picking one keeps who it is, so the mention follows them through a rename and always
+  reads as their name now. It is drawn as a quiet pill, stronger where it names the person
+  reading it. An agent is the identity a person's MCP connections act as, chosen when a token
+  or app connects, and agents writing through MCP mention by typing `@` and a name. A paused
+  agent, or one with nothing connected, is left out of the `@` menu but its mentions still draw.
+  Agents see whom a comment mentions, and whether it names them, through MCP and webhooks.
+  A webhook can wake a mentioned agent (see [In scope](#in-scope)).
+
+### Activity notifications
+
+Activity groups external changes by task for each workspace member. New comments, direct
+replies, new mentions of the reader and status changes count by default. New tasks are
+opt-in. The reader can mute a project. Their own edits stay quiet, while their agents'
+writes and GitHub status rules count. A task in the trash generates nothing.
+
+A read applies across devices. By default the board's unread comment badge stays independent.
+Readers can choose to clear it when they mark a notification read. Read notifications expire
+after 30 days. Unread ones remain until read or removed with their task or membership.
+The server supplies the synced rows and settings first. The Activity view and opt-in Web
+Push follow separately ([ADR 0023](decisions/0023-notifications.md)).
+
+The Activity page lists what is unread per task and the workspace's whole log. On a desktop
+wide enough for it and a board, the rail's Activity opens the same lists as a sidebar out of
+the rail instead, so the reader catches up with the board still in view. It takes turns with
+the board's docked search, and its rows open tasks on the board beside it.
+
+Both lists tell activity as it happened by default: one person's or agent's run of changes to a
+task within a few minutes is one card, signed once at its foot with who and when (an agent by its
+name alone). The reader can group by task
+instead, a device preference shared by the page and the sidebar; a task's card then names each
+hand at the start of its lines. A card read leaves as a notification leaves Android's shade,
+sliding out before the list closes over it, and Mark all read sends the cards off in turn. A
+touch screen swipes a card sideways to read it. On a phone, a task opened from Unread and
+closed again settles back into its card before the card leaves.
 
 ### Closed and deleted tasks
 
@@ -333,7 +422,8 @@ motion.
 | Closed | Right strip | Done and cancelled tasks. Shows no tasks until expanded; statuses are filters. |
 
 - The backlog panel is open by default when space allows, collapses to a strip, and expands
-  to a full-width gallery.
+  to a full-width gallery. Both rails keep what they were when you switch to another project
+  or the cross-project board; only the first board after a load starts from the default.
 - The closed strip expands on click to a single column, and from there to a full-width
   gallery. Closed tasks are sorted by when they were closed, and the gallery reads newest
   first across its top row.
@@ -383,14 +473,26 @@ motion.
   into one from the keyboard, or opening one of its tasks, opens it.
 - A right click on a desktop column's header or strip opens its menu (2026-11-26): add a task
   to it, fold or open it, fold the other columns, open them all, and edit its status in the
-  project's status settings. The cross-project board's category columns span projects, so
-  their menu only folds. A right click on a card still selects it.
+  project's status settings. The cross-project board's columns span projects, so their menu
+  only folds. A right click on a card still selects it.
 - A phone shows one column at a time and shares the project's folded columns: the pager skips
   them, so a column rarely visited costs no swipe. The current column folds from a control
   beside its name, and the next column takes its place. Each folded column stays on the flow
   track as a short handle in its place; tapping it opens the column and turns to it. The last open
   column does not fold, and a board whose every column was folded on a desktop shows its first.
   Cards still reach a folded column through the move drawer.
+- A column can fold itself while it is empty (2026-12-16, "Auto-collapse when empty"), chosen
+  per column of each board on the device: from its menu on a desktop, and on a phone from the
+  column's fold button, which a tap opens into three choices (Open, Auto and Fold) and a hold
+  folds at once. Open and Fold there turn the setting off, so a column folded from it stays
+  folded until opened by hand; Auto chosen again on an empty column opened by hand folds it,
+  still on auto. It folds as it empties and opens as a card arrives, as if folded
+  or opened by hand. Empty means no cards at all: search and filters do not count, so typing
+  never folds a column. Elsewhere, folding or opening it by hand holds until it next empties or
+  fills, and the setting stays on. Under a held card it stays a strip and takes the drop there,
+  opening as the card lands, with the card widening along with it. A card carried from the
+  keyboard opens it, so the card stays in view, and it folds again if the card is carried on or
+  put back. Turning the setting off leaves the column as it is.
 - The board has no title row. The project's name is in the expanded navigation rail, and in
   a tooltip on the project's icon when the rail is collapsed.
 - A list of cards fades out over its last few pixels at the top or bottom while
@@ -412,8 +514,21 @@ How a held card behaves, and why, is recorded in
 ### Board settings
 
 Settings' General page has a section for how the board looks and behaves (the dev-only
-`/prototype/board` workshop keeps a quick popover/drawer for testing). These are kept on the
-device. Column backgrounds and the rails' placement shape desktop columns, so a phone does not
+`/prototype/board` workshop keeps a quick popover/drawer for testing). On a phone board the
+project switcher's footer also opens them in the switcher itself, without the theme, so a toggle
+such as Subtasks as cards shows on the board behind at once (2026-12-05). These are kept on the
+device.
+
+Settings' General page sets the default every board follows. A project board can set any of
+them but Scrollbars (which draws every scrollbar in the app) for itself, since workflows differ
+between projects (THR-299): its board settings (the phone switcher's view, and the Board section
+of the project's settings on any screen) open on **This board**, where a setting set for this
+board has a reset button beside its name, and one without follows the default.
+Changing one sets it for this board until it is reset, even at the default's value, so a later
+change to the default leaves it alone. **Default** beside This board edits the default in place,
+and Reset this board to the default clears them all.
+A right click on the rail's Settings sets the board on screen's toggles the same way. The
+cross-project board always follows the default, and its settings edit it. Column backgrounds and the rails' placement shape desktop columns, so a phone does not
 show them; Scrollbars is hidden on coarse-pointer (touch) devices, where overlay scrollbars are
 never drawn.
 
@@ -450,10 +565,20 @@ are neutral: cards there take their project's color, and tag colors mean differe
 things in each project.
 Until its number and project key sync, the identifier reads “Pending”. The owner chose this
 quiet content when the real board was built (2026-10-14): status appears only in the mixed
-backlog and closed zones; a subtask card has a small marker instead of a parent-title row,
+backlog and closed zones; a subtask card names its parent in a small pill in its footer
+rather than a parent-title row (see [Subtasks on the board](#subtasks-on-the-board)),
 and a closed card does not add a relative timestamp. It shows its priority only
 when the [setting](#board-settings) asks for it, since the card's place in the column
 already says it. It does not show the description.
+
+A card with comments shows a quiet count beside its identifier: a speech bubble and the number,
+at the identifier's weight, left out while there are none (THR-197). Comments from someone
+else, or from an agent through one of the person's tokens, written since the task's comments
+were last on screen fill the bubble and count in jade, at the same width, and the count says
+how many are new (“3 comments, 1 new”). What has been read is kept per account and synced to
+all of the account's devices (THR-240), so reading a task's comments on one quiets its card on
+the others. Each device also starts its own record when it first shows a board, so comments
+from before then do not all read as new there. The parent pill is what gives way on a crowded footer.
 
 Subtask progress is an expandable underlay, like link and media previews on a Catch card.
 Folded, it shows one pip per subtask and a count. Unfolded, it lists the subtasks:
@@ -466,12 +591,56 @@ Folded, it shows one pip per subtask and a count. Unfolded, it lists the subtask
 ### Subtasks on the board
 
 By default subtasks live with their parent: their statuses are tracked but do not place them
-on the board. A board settings option shows subtasks as top-level cards, marked as subtasks,
-in their own status columns. Like the other board settings it is kept on the device and
-applies to every board.
+on the board. Open work is never only in a closed card, though (THR-288, 2026-12-15): a subtask
+that is open while its parent is done or cancelled (made under a shipped epic, or moved under
+one) stands as a card of its own in its status, wearing the parent pill described below, and
+leaves the parent's subtask list on the board. Finished after its parent closed, it stays a card
+in the closed zone; a family that closed together stays together, and reopening the parent
+gathers its subtasks under it again. A subtask whose parent is not on the board stands alone
+while it is open. Nothing refuses a closed parent: an agent or a person may file follow-up work
+under a shipped epic, and the board shows it. A board settings option shows subtasks as top-level cards, marked as subtasks,
+in their own status columns. Like the other board settings it is kept on the device, and a
+project board can set it for itself (see [Board settings](#board-settings)); the cross-project
+board follows the default.
 
-Two drag interactions are kept in mind for later: dragging a subtask out to make it a task,
-and dropping a card on another to make it a subtask.
+With subtasks as cards, a parent's subtasks stand for it, so an open parent steps aside from
+the board rather than sitting in one column as a card with no work of its own (THR-191,
+2026-12-04):
+
+- An open parent is aside while any of its subtasks is open, and after the last one closes
+  until it completes with them, so it does not flash back into its column on the way to
+  Closed. Left open with every subtask closed (all cancelled, or reopened after they
+  finished), it is work again and comes back as a card. A closed parent reads in the closed
+  zone as any finished work, and a task with no subtasks outside the trash is never aside.
+- Each subtask card names its parent in a quiet pill in its footer. Tapping it opens the
+  parent, which dissolves out of the pill as a related task does from its row; in a selection
+  it adds or removes the card as tapping the card would. The parent is also reached from the
+  subtask's breadcrumb, the search's Enter and the palette, and new subtasks are added from it.
+- Aside parents are not cards anywhere the board counts or moves cards: columns and their
+  folded strips, the backlog and closed zones' counts, the filter's counts, drag, keyboard carry
+  and selection. This holds on the phone, the compact split and the cross-project board.
+
+A task moves between parents after it is made (THR-26, 2026-12-05). Subtasks stay one level
+deep and in their parent's project: a task with subtasks of its own takes no parent, and only a
+top-level task of the same project, out of the trash, takes one.
+
+- The task's More actions promote a subtask to a task of its own, at the top of its priority in
+  its status, and move a task under another (“Make subtask of…”, or “Move to another parent…”
+  for a subtask) through a picker of the tasks that can take it. They work on a phone, from the
+  drawer, as on desktop.
+- On desktop, a card held still over the middle of another card that can take it (about half a
+  second) drops into it as its last subtask: the card lifts a little, rings, and the held copy
+  says “Subtask of KEY-N”. Over a card's edge nearest the gap the column holds still, so that
+  middle can be reached; past its far edge the card moves on and is placed as ever. Only a single
+  card nests, in a column rather than the backlog or closed galleries. In the Compact held
+  column only cards of the held card's own priority are shown, so nesting under another priority
+  first opens that priority's rail.
+- On desktop, a subtask's row in its parent's unfolded list can be dragged out with a mouse onto
+  a column or status, where it becomes a task in that place. A touch keeps the row a tap.
+- Moving the last open subtask out of an open parent completes the parent, as closing it does.
+
+The task's history says what happened: “Made a subtask of KEY-N”, “Promoted from a subtask of
+KEY-N” or “Moved under KEY-M → KEY-N”.
 
 ### Ordering and priority
 
@@ -527,7 +696,7 @@ Each card is written on its own, so one deleted elsewhere meanwhile leaves the o
 ### Search, filters and sorting
 
 Both boards can be narrowed down in place (2026-11-22). Search, filters and the sort are view
-state on the device: they apply to the board on screen, are not saved, and are gone when the
+state on the device (but for the cross-project board's projects, which [it keeps](#the-cross-project-board)): they apply to the board on screen, are not saved, and are gone when the
 board is left or reloaded. The filter card shows one section at a time, chosen from tabs at
 its foot as in Catch's filter card: Tags (Projects on the cross-project board), Size, Links and
 Sort.
@@ -540,7 +709,8 @@ section opened.
   Untagged alone. A tag matches the tag itself and every tag beneath it, primary or secondary,
   so Home finds a task tagged Garden under Home, as Catch's tag filter does. Each tag shows how
   many cards it would leave, given the rest of the filter. The cross-project board has no tag
-  filter, since tags are per project; it scopes to one project instead.
+  filter, since tags are per project; it chooses projects instead, any of them together (OR),
+  each showing how many cards it would leave.
 - **Sizes**, on both boards. Any of the chosen sizes (OR), and Unsized for tasks without one.
 - **Links**, on both boards: any of the chosen [relations](#relations) (OR), read from
   the synced relations, so they work offline. Related tasks in any project of the workspace
@@ -609,12 +779,18 @@ own way in and out, so the board is not a row of identical pages.
   page draws its cards in from the edges to leave room for them. At rest a page fills the
   screen.
 - Past the last column there is a done pocket instead of a page: a card dropped there moves
-  to the project's default done status. The card flies into the header's done count, which
-  counts tasks done in the last seven days, and the count bumps.
-- The done count opens the closed tasks in the drawer at full height: grouped by when they
+  to the project's default done status. The card flies into the header's closed count, which
+  counts closed (done and cancelled) tasks as the desktop Closed rail does, under the board's
+  filters and subtask setting, and the count bumps.
+- The closed count opens the closed tasks in the drawer at full height: grouped by when they
   were closed (today,
   yesterday, this week, earlier) and filtered by closed status. A card held there reopens
   through the move drawer.
+- Pulling left on the last column, where the done pocket waits for a held card, also opens
+  the closed tasks: a pill with the closed count peeks in at the edge with the finger, arms
+  with a haptic past the release distance and opens them on release, or springs back if let
+  go short. From an earlier column the swipe turns the page; a swipe in from the screen's
+  right edge stays Android's back gesture.
 - A long press without movement selects a card. Moving after the press drags it. A touch
   that moves before the press completes scrolls. On Android the press, a page turn and the
   drop are felt as light haptic ticks.
@@ -638,34 +814,69 @@ A board over every project in the workspace **(assumed scope)**, at `/w/:workspa
 It uses the project board's cards, drag, selection, keyboard carry and task
 view, so it reads and moves the same way.
 
-- One column per category instead of per status, since categories are all that projects
-  share. Done is shown open by default, with every closed task (no time window). Cancelled
-  is the last column and is collapsed by default. On a desktop any column folds and opens as
-  a project board's does (2026-11-22), and the choice is remembered on the device for the
-  workspace board. A phone shares only Done and Cancelled with it, the pages it can fold.
+- **Mirrored lanes (2026-12-06).** Columns run in the order work moves (backlog, active, done,
+  cancelled), and each category mirrors the statuses of the projects the board shows where they
+  match. When every shown project with statuses in a category has the same ones there, by name,
+  each is one column, a lane, across the projects, so projects that share a workflow (such as
+  Ideas → Next → Implementation → Review → Merging → Done) read as one board of that workflow.
+  Names match ignoring case, spacing and Unicode forms; a lane takes the first shown project's
+  spelling, color and order. Where the shown projects' statuses in a category differ (one has a
+  status another lacks, or names it otherwise), that category is one column of all their
+  statuses there, named for the category, whose cards name their own status. So a project with
+  a simpler workflow among others turns the categories where it differs into single columns, and
+  choosing projects that share a workflow mirrors it again. Done shows every closed task (no
+  time window).
+- **One board where the projects align (2026-12-07).** When every category matches, as it always
+  does for one project, the board takes a project board's layout: the mirrored backlog statuses
+  in the backlog rail (the drawer on a phone), the active ones as columns, the done and
+  cancelled ones in the closed rail, each as a project board draws its statuses. Cards are
+  placed as on a project board, so a drop between cards also sets the card's priority and order,
+  each in its own project. Shown one project alone, it adds tasks to that project where a project
+  board would; across several, new work is captured through the palette, which asks for the
+  project. Where some category differs, the board keeps the mirrored columns below. Choosing or
+  dropping a project that changes which layout the board takes cross-fades the board from one
+  to the other, as switching boards does, with the cards already in place.
+- **Projects (2026-12-06).** The board shows every project, or any set of them chosen from its
+  filters' Projects section, which mirrors only theirs. The choice is kept on the device per
+  workspace, so leaving the board or reloading it keeps it; closing the search keeps it too, and
+  Clear all or each project's chip lets it go. A chosen project that is gone, or not synced yet,
+  is left out until it returns; with none of them left the board shows every project.
+- Columns fold as a project board's active columns do (2026-11-22), on a desktop as strips and
+  on a phone as handles on the flow track the pager skips, remembered on the device by lane or
+  category, so a folded Review stays folded in every workspace and under any filter. A column
+  never folded or opened follows what its category was set to before lanes; cancelled columns
+  start folded. A lane set to fold while empty is set for this workspace's board, and
+  is empty while none of the shown projects has a card in it.
 - Cards are colored by project, because tag colors mean different things in each project.
   For the same reason their tag badges are neutral (2026-11-19).
-  Each card names its own project's status and identifier.
+  Each card names its own project's identifier, and its status where its column is a whole
+  category's; a lane names it otherwise.
 - Columns are banded vertically by priority rank. A band is labelled with the rank's name
   when every project names it the same, and with the default name otherwise. On wide
   displays a column lays its cards out as a masonry grid within each band. Within a band,
   cards keep their project's order; cards of different projects interleave in no promised
   order.
-- While a single card is dragged, the target column shows that card's project statuses as
-  dropzones. Dropping on the column itself, or moving a selection that spans projects, uses
-  each project's default status for the category; a card already in that category stays
-  where it is. A folded column stays a strip under a held card and takes it the same way.
-  A selection spanning projects can change priority, size and the trash together, but not tags.
-- Moving a card here changes its status only. Priority and order belong to the project
-  board, where cards can be placed between others; keyboard carry still moves a card between
-  priority bands, as on the project board **(decision, 2026-11-18)**.
+- A card dropped on a lane goes to its own project's status of that name; while a single card
+  is held over a lane, the lane shows that status as its dropzone. Over a whole category's column
+  it shows the card's own project's statuses in the category to choose from, and a card dropped
+  on the column itself goes to its project's default status there, or stays where it is if it is
+  in that category already. A project with no status in a lane's name (one with no statuses in
+  that category) leaves its cards where they are. A selection moves the same way, each card on
+  its own. A folded column stays a strip under a held card and takes it the same way. A selection spanning projects can change priority, size and the trash
+  together, but not tags.
+- In the mirrored columns, moving a card changes its status only. Priority and order belong to
+  the project board, where cards can be placed between others; keyboard carry still moves a card
+  between priority bands, and left and right walk its own project's statuses, as on the project
+  board **(decision, 2026-11-18)**. Aligned projects' boards place cards as a project board does
+  (above).
 - A card opens its task in place: beside the board on a desktop, as a task screen on a phone,
   with the task's own project's statuses, tags and subtasks.
-- New work is captured through the palette, which asks which project it belongs to.
-- On a phone the board pages through the four categories as the project board pages through
-  statuses, opening on Active. Done and Cancelled can be folded and reopened on their pages,
-  with the same remembered preference as desktop. The move drawer offers the held cards' project statuses
-  when they share one project, and the four categories when they do not.
+- New work is captured through the palette, which asks which project it belongs to. With one
+  project chosen, the search's Ctrl/⌘Enter captures into it.
+- On a phone the board pages through its columns as the project board pages through statuses,
+  opening on the first active one. The move drawer offers the held cards' project statuses
+  when they share one project, and their projects' columns when they do not. Beside a task on a
+  narrow desktop or an unfolded foldable, the compact board pages through the same columns.
 
 ## The dependency graph
 
@@ -685,8 +896,18 @@ projects, so it works offline.
 - The layout is layered and deterministic: weakly connected groups are stacked largest
   first, layers are ordered to cut crossings, and an arrow that would close a cycle is drawn
   in red against the flow rather than hidden.
+- A parent is not a node beside its subtasks but the group they stand in (THR-191,
+  2026-12-04): a quiet frame around those of its subtasks the graph shows, titled with its
+  identifier, title, any blocked or closed state and its subtasks' progress. The title opens the
+  parent as a node does. The subtasks inside are laid out as a graph of their own, and the group
+  then takes part in the layout as one box, so what is outside never sits inside it; an arrow to
+  or from a subtask crosses the frame's edge to reach it, and one to or from the parent itself
+  meets the title. A parent with nothing shown inside and no arrow of its own is left out like
+  any unlinked task, and comes in with Unlinked as its title alone. Parents count through their
+  subtasks: the summary's ready and blocked counts and the Ready mark leave them out, while a
+  parent's own arrows still take part in the critical path and what waits on it.
 - The board's search and filters narrow the graph, matching each task on its own (a subtask
-  is a node of its own). Toggles, kept on the device, show closed work and tasks with no
+  is a node of its own, and its parent's frame still names it when the parent does not match). Toggles, kept on the device, show closed work and tasks with no
   blocking relation (both hidden by default) and mark the critical path (the longest chain of
   open work) or ready work. A task many others wait on is marked with how much work it frees.
 - Hovering or focusing a node, or opening its task, lights its blockers and dependents all the
@@ -900,7 +1121,9 @@ Project switching and the cross-project board live in the header's title menu. T
 three-tab dock: every phone board has its own, and other pages use the title menu alone.
 
 The phone layout applies below 768 CSS pixels. The title menu also switches and manages
-workspaces, and opens settings. The project dock remains on project and cross-project
+workspaces, and opens settings. It keeps its rows short (2026-12-05): the account and the
+workspace sit side by side above the project tiles, each opening its own list, and New project
+is a compact button beside All projects rather than a tile that could take a row of its own. The project dock remains on project and cross-project
 boards. Settings and project settings have a dock that names the open page and lists the
 others in the drawer, as Catch's settings dock does; an empty workspace uses the title menu
 alone. On the cross-project
@@ -984,7 +1207,7 @@ tooltips, the list and the keys themselves.
 - `/w/:workspaceId/board` is the cross-project board for that workspace; `view=search`
   opens its search and replaces the view with `board`.
 - `/w/:workspaceId/p/:projectId/settings` manages a project inside the unified Settings hub
-  alongside User and Admin pages: General (name, color and icon, saved as they change; the key;
+  alongside User and Admin pages: General (name, color and icon or uploaded image, saved as they change; the key;
   deleting the project), Statuses, Priorities, Tags and GitHub, with Trash beside them.
   Opening Settings from the rail or phone title menu shows the active or remembered project's pages in the same
   sidebar (desktop) or dock page picker (phone); the rail's project `...` menu and the phone
@@ -999,6 +1222,17 @@ tooltips, the list and the keys themselves.
 - `/w/:workspaceId/settings` is the workspace's page in Settings: its name and its AI workflow
   instructions. The workspace switcher menu opens it on both layouts. Project settings' General
   page holds the project's own instructions, which add to the workspace's.
+- `/w/:workspaceId/agents` is the workspace's Agents page in Settings (THR-201): each of the
+  person's agents there with its name, role, color and icon, role instructions, a pause switch
+  and its tokens and apps with when each was last used. New agents are made there; one is
+  edited, merged into another, or deleted once nothing is connected, and a connection moves
+  to another agent. Creating a token in `/settings/mcp` and approving an app at
+  `/oauth/consent` pick its agent, an existing one or a new one by name.
+- `/w/:workspaceId/github` is the workspace's GitHub page in Settings (THR-234), listed once
+  the server has workspace repositories: each repository with its access, switch, last
+  delivery, webhook and the projects that follow it. A repository is connected there (for the
+  projects chosen) or from a project's GitHub page, edited, turned off and deleted there, the
+  deletion naming the projects that follow it.
 - `/settings` redirects to `/settings/general`. Settings is one hub with the active or
   remembered project's pages (when the workspace has a project), the workspace's page, Catch's
   User pages — General
@@ -1032,6 +1266,17 @@ from navigation opens its board; the shell remembers the last project separately
 workspace. Projects append by position. Deleting a project requires confirmation and moves
 it to the trash (see [Project](#project)), where it can be restored or removed for good.
 
+Projects and workspaces keep the order the user gives them (2026-12-05). A mouse drags a
+project in the desktop rail, or a workspace in the rail's workspace menu, once it has been
+pressed and held still for a moment, so a click or a hurried press never drags it; a project's menu also moves it up or down.
+Workspace settings list the workspace's projects and the user's workspaces with handles that
+drag by touch or move with the arrow keys, which is how a phone reorders them. Workspace
+settings also delete the workspace for good, with every project, task, comment and history
+entry in it and its webhooks, agent access and GitHub connections. There is no trash for a
+workspace, so its name is typed to confirm. The user then lands on the next workspace in the
+list, or on the prompt to create one when it was the last. Deleting works offline through the
+outbox like any other write.
+
 The project board uses synced tasks, statuses and tags, with the backlog in the
 drawer on a phone. Cards resolve their primary tag's root color with `taskTagColor` and
 show its tags as badges; a partially synced tag tree leaves the card neutral. The drawer
@@ -1058,7 +1303,8 @@ and the move drawer on a phone, and by swiping to close.
   (Throw Dev), with separate device data and channel artwork. Bundled code works offline;
   stable/preview ask for the self-hosted server URL. Signed releases and web/Android update
   prompts follow [the release guide](releases.md).
-- Shapes are filtered by workspace and project membership, not by user ID as in Catch.
+- Workspace shapes filter by membership. Personal reminders, comment reads and activity
+  notifications also belong to one user and leave with that membership.
 
 ### Offline changes and conflicts
 

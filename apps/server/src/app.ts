@@ -22,11 +22,18 @@ import { mcpEndpoint } from './mcp/http';
 import { oauthManagement } from './mcpOauth/management';
 import { publicOauth } from './mcpOauth/public';
 import { adminRoutes } from './routes/admin';
+import { agentRoutes } from './routes/agents';
 import { backupDownloadRoutes } from './routes/backups';
+import { commentReactionRoutes } from './routes/commentReactions';
+import { commentReadRoutes } from './routes/commentReads';
 import { commentRoutes } from './routes/comments';
 import { githubRoutes } from './routes/github';
+import { linkPreviewAssetRoutes, linkPreviewRoutes } from './routes/linkPreviews';
 import { mcpTokenRoutes } from './routes/mcpTokens';
+import { notificationRoutes } from './routes/notifications';
 import { projectRoutes } from './routes/projects';
+import { pushRoutes } from './routes/push';
+import { reminderRoutes } from './routes/reminders';
 import { shapeRoutes } from './routes/shapes';
 import { statusRoutes } from './routes/statuses';
 import { tagRoutes } from './routes/tags';
@@ -100,6 +107,8 @@ export function createApp() {
     githubReceiver({ store: githubReceiverStore, key: githubSecretKey }),
   );
   app.route('/api/admin/backups', backupDownloadRoutes);
+  // Images for `<img>` tags, which send no protocol header or session (ADR 0020).
+  app.route('/api/link-previews/assets', linkPreviewAssetRoutes);
   app.use('/api/*', requireCompatibleProtocol);
   app.use('/api/*', (c, next) =>
     c.req.path === '/api/admin/backups/upload' ? next() : jsonBodyLimit(c, next),
@@ -116,6 +125,16 @@ export function createApp() {
       adminUsers: true,
       mcpOauth: true,
       workflowInstructions: true,
+      mcpInstructionWrites: true,
+      commentReactions: true,
+      customProjectIcons: true,
+      commentReplies: true,
+      agentAccess: true,
+      multiAgentTokens: true,
+      linkPreviews: true,
+      reminders: true,
+      commentReads: true,
+      notifications: true,
     });
   });
 
@@ -135,6 +154,7 @@ export function createApp() {
     .route('/admin', adminRoutes)
     .route('/mcp-oauth', oauthManagement)
     .route('/mcp-tokens', mcpTokenRoutes)
+    .route('/agents', agentRoutes)
     .route('/webhooks', webhookRoutes)
     .route('/integrations/github', githubRoutes)
     .route('/workspaces', workspaceRoutes)
@@ -142,8 +162,14 @@ export function createApp() {
     .route('/statuses', statusRoutes)
     .route('/tasks', taskRoutes)
     .route('/comments', commentRoutes)
+    .route('/comment-reactions', commentReactionRoutes)
+    .route('/comment-reads', commentReadRoutes)
+    .route('/notifications', notificationRoutes)
+    .route('/reminders', reminderRoutes)
+    .route('/push', pushRoutes)
     .route('/tags', tagRoutes)
     .route('/task-relations', taskRelationRoutes)
+    .route('/link-previews', linkPreviewRoutes)
     .route('/shapes', shapeRoutes);
 
   return api;

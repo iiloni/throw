@@ -10,11 +10,14 @@ import { type TaskPanel, taskDrawerContent } from '@/components/TaskDetails/Task
 import { TaskDetails } from '@/components/TaskDetails/TaskDetails';
 import { useBlockersByTask } from '@/components/TaskRelations/TaskRelations';
 import {
+  signedInUserId,
   useActivity,
+  useComments,
   useGithubReleases,
   useLocalRowsReady,
   useProjects,
   useProjectTaskTags,
+  useReminders,
   useStatuses,
   useTags,
   useTaskGithubLinks,
@@ -22,6 +25,7 @@ import {
   useTaskRelations,
   useTasks,
 } from '@/lib/collections';
+import { useCommentReadState } from '@/lib/commentReads';
 import { pullRequestsByTask, useShownGithubLinks } from '@/lib/githubLinks';
 import { boardReleases } from '@/lib/githubReleases';
 import { useLaunchScreenReady } from '@/lib/launchScreen';
@@ -31,11 +35,13 @@ import { createTask } from '@/lib/tasks';
 import { BoardAnnouncer } from './BoardAnnouncer';
 import { boardRelations, TaskBlockersContext } from './blockers';
 import { taskScreens, taskWrites, useBoardBoundary } from './boundary';
+import { commentCountsByTask, TaskCommentsContext } from './comments';
 import { DesktopBoard } from './DesktopBoard';
 import { DragOverlay } from './DragOverlay';
 import { BoardDrawerBridge } from './drawerBridge';
 import { TaskPullRequestsContext } from './githubLinks';
 import { PhoneBoard } from './PhoneBoard';
+import { TaskRemindersContext } from './reminders';
 import { projectBoardData, secondaryTagsByTask, updatedAtByTask } from './selection';
 import { board, canOpenTask } from './state';
 import { TaskScreen } from './TaskView';
@@ -65,6 +71,13 @@ export function ProjectBoard({
   const { links: githubLinks } = useTaskGithubLinks();
   const shownGithub = useShownGithubLinks(githubLinks);
   const pulls = useMemo(() => pullRequestsByTask(shownGithub), [shownGithub]);
+  const reminders = useReminders();
+  const comments = useComments();
+  const commentsRead = useCommentReadState(signedInUserId);
+  const commentCounts = useMemo(
+    () => commentCountsByTask(comments, signedInUserId, commentsRead.seen, commentsRead.reads),
+    [comments, commentsRead.seen, commentsRead.reads],
+  );
   const { releases } = useGithubReleases();
   const { bindings } = useTaskGithubReleases();
   const { projects: allProjects } = useProjects();
@@ -111,8 +124,10 @@ export function ProjectBoard({
     [project.id],
   );
   useBoardBoundary(data, actions, awaitingTasks);
-  // Whether the board holds this page's data, and whether its tasks have caught up.
-  const ready = state.projectId === project.id && state.actions !== null && !awaitingTasks;
+  // Whether the board holds this page's data, and whether its tasks have caught up. A linked
+  // task waits for the statuses too, so opening it finds the folded column its card is in.
+  const ready =
+    state.projectId === project.id && state.actions !== null && !awaiting && !awaitingTasks;
   useTaskUrl(task, ready, !loadingTasks);
   const localReady = useLocalRowsReady(
     'workspaces',
@@ -176,53 +191,57 @@ export function ProjectBoard({
     <TaskContentContext.Provider value={taskContent}>
       <TaskBlockersContext.Provider value={blockers}>
         <TaskPullRequestsContext.Provider value={pulls}>
-          <SelectionContentContext.Provider value={selectionContent}>
-            <BoardDrawerBridge>
-              <div className="relative h-full" aria-busy={awaitingTasks}>
-                {!phone && <h1 className="sr-only">{project.name}</h1>}
-                {shell.view === 'graph' ? (
-                  <DependencyGraph
-                    phone={phone}
-                    title={
-                      <h1 aria-label={project.name} className="min-w-0">
-                        <ShellMenu phone titleClassName="text-[1.75rem]" />
-                      </h1>
-                    }
-                    syncIndicator={<SyncIndicator />}
-                  />
-                ) : phone ? (
-                  <PhoneBoard
-                    projectMenu={
-                      <h1 aria-label={project.name} className="min-w-0">
-                        <ShellMenu phone titleClassName="text-[1.75rem]" />
-                      </h1>
-                    }
-                    syncIndicator={<SyncIndicator />}
-                    onBacklogChange={(open) =>
-                      shell.selectProject(
-                        project.workspaceId,
-                        project.id,
-                        open ? 'backlog' : 'board',
-                        true,
-                      )
-                    }
-                    initialBacklog={shell.view === 'backlog'}
-                    palette
-                  />
-                ) : (
-                  <DesktopBoard />
-                )}
-                <AnimatePresence>
-                  {phone &&
-                    screens.map((task) => (
-                      <TaskScreen key={task.id} task={task} covered={task !== openTask} />
-                    ))}
-                </AnimatePresence>
-                <DragOverlay />
-                <BoardAnnouncer />
-              </div>
-            </BoardDrawerBridge>
-          </SelectionContentContext.Provider>
+          <TaskCommentsContext.Provider value={commentCounts}>
+            <TaskRemindersContext.Provider value={reminders}>
+              <SelectionContentContext.Provider value={selectionContent}>
+                <BoardDrawerBridge>
+                  <div className="relative h-full" aria-busy={awaitingTasks}>
+                    {!phone && <h1 className="sr-only">{project.name}</h1>}
+                    {shell.view === 'graph' ? (
+                      <DependencyGraph
+                        phone={phone}
+                        title={
+                          <h1 aria-label={project.name} className="min-w-0">
+                            <ShellMenu phone titleClassName="text-[1.75rem]" />
+                          </h1>
+                        }
+                        syncIndicator={<SyncIndicator />}
+                      />
+                    ) : phone ? (
+                      <PhoneBoard
+                        projectMenu={
+                          <h1 aria-label={project.name} className="min-w-0">
+                            <ShellMenu phone titleClassName="text-[1.75rem]" />
+                          </h1>
+                        }
+                        syncIndicator={<SyncIndicator />}
+                        onBacklogChange={(open) =>
+                          shell.selectProject(
+                            project.workspaceId,
+                            project.id,
+                            open ? 'backlog' : 'board',
+                            true,
+                          )
+                        }
+                        initialBacklog={shell.view === 'backlog'}
+                        palette
+                      />
+                    ) : (
+                      <DesktopBoard />
+                    )}
+                    <AnimatePresence>
+                      {phone &&
+                        screens.map((task) => (
+                          <TaskScreen key={task.id} task={task} covered={task !== openTask} />
+                        ))}
+                    </AnimatePresence>
+                    <DragOverlay />
+                    <BoardAnnouncer />
+                  </div>
+                </BoardDrawerBridge>
+              </SelectionContentContext.Provider>
+            </TaskRemindersContext.Provider>
+          </TaskCommentsContext.Provider>
         </TaskPullRequestsContext.Provider>
       </TaskBlockersContext.Provider>
     </TaskContentContext.Provider>

@@ -48,6 +48,20 @@ describe('api', () => {
     }
   });
 
+  it('protects notification settings, reads, mutes and sync with both gates', async () => {
+    for (const [method, path] of [
+      ['GET', '/api/notifications/settings'],
+      ['PATCH', '/api/notifications/settings'],
+      ['POST', '/api/notifications/read'],
+      ['PUT', `/api/notifications/muted-projects/${id}`],
+      ['DELETE', `/api/notifications/muted-projects/${id}`],
+      ['GET', '/api/shapes/notifications?offset=-1'],
+    ] as const) {
+      expect((await app.request(path, { method })).status).toBe(426);
+      expect((await request(path, { method })).status).toBe(401);
+    }
+  });
+
   it('rejects unauthenticated shape requests', async () => {
     expect((await request('/api/shapes/workspaces?offset=-1')).status).toBe(401);
     expect((await request('/api/shapes/projects?offset=-1')).status).toBe(401);
@@ -67,6 +81,16 @@ describe('protocol gate', () => {
       adminUsers: true,
       mcpOauth: true,
       workflowInstructions: true,
+      mcpInstructionWrites: true,
+      commentReactions: true,
+      customProjectIcons: true,
+      commentReplies: true,
+      agentAccess: true,
+      multiAgentTokens: true,
+      linkPreviews: true,
+      reminders: true,
+      commentReads: true,
+      notifications: true,
     });
   });
 

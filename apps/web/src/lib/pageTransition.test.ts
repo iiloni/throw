@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { entryDelay, entryDelayForTop } from './entryMotion';
-import { boardArriving, pageAt, pageMoving, pageTransition } from './pageTransition';
+import {
+  boardArriving,
+  expandIntoActivityPage,
+  pageAt,
+  pageMoving,
+  pageTransition,
+} from './pageTransition';
 
 const at = (pathname: string, search: Record<string, unknown> = {}) => ({ pathname, search });
 const board = at('/w/a/p/one', { view: 'board' });
@@ -10,6 +16,20 @@ describe('pageTransition', () => {
     expect(pageTransition(board, at('/w/a/p/two'), true)).toEqual(['fade']);
     expect(pageTransition(board, at('/w/b/p/three'), false)).toEqual(['fade', 'docked']);
     expect(pageTransition(at('/w/a/board'), board, true)).toEqual(['fade']);
+  });
+
+  it('grows the Activity sidebar into the Activity page once, when asked, on a desktop', () => {
+    const page = at('/w/a/activity', { tab: 'all' });
+    expect(pageTransition(board, page, true)).toEqual(['fade']);
+    expandIntoActivityPage();
+    expect(pageTransition(board, page, true)).toEqual(['expand']);
+    expect(pageTransition(board, page, true)).toEqual(['fade']);
+    // Only into the Activity page, and only beside the rail.
+    expandIntoActivityPage();
+    expect(pageTransition(board, at('/w/a/p/two'), true)).toEqual(['fade']);
+    expect(pageTransition(board, page, true)).toEqual(['fade']);
+    expandIntoActivityPage();
+    expect(pageTransition(board, page, false)).toEqual(['fade', 'docked']);
   });
 
   it('leaves opening a task, the backlog or a view to their own motion', () => {

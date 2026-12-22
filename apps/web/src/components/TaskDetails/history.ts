@@ -209,6 +209,12 @@ export function changeLine(change: ActivityChange, context: HistoryContext): His
       return change.requested
         ? { ...base, label: 'Moved to trash' }
         : { ...base, kind: 'restore', label: 'Restored from trash' };
+    // Said as what happened to the task: it became a subtask, a task again, or moved.
+    case 'parentId':
+      if (change.previous === null) return { ...base, label: 'Made a subtask of', to: wanted };
+      if (change.requested === null)
+        return { ...base, label: 'Promoted from a subtask of', subject: stood };
+      return { ...base, label: 'Moved under', from: stood, to: wanted };
     case 'secondaryTags':
       return {
         ...base,
@@ -223,6 +229,20 @@ export function changeLine(change: ActivityChange, context: HistoryContext): His
         ? { ...base, to: wanted }
         : { ...base, from: stood, to: wanted };
   }
+}
+
+/**
+ * A field said to have changed without values to show, as quiet mode's preview tells one
+ * (THR-253): a description, whose text it never reads, or a field named without values.
+ */
+export function changedLine(field: string): HistoryLine {
+  if (field === 'description') return { kind: 'description', label: 'Description edited' };
+  if (field === 'relations') return { kind: 'relation', label: 'Links changed' };
+  if (field === 'github') return { kind: 'pull', label: 'GitHub link updated' };
+  const known = fields[field];
+  return known
+    ? { kind: known.kind, label: `${known.label} changed` }
+    : { kind: 'field', label: 'Task field changed' };
 }
 
 /** One line per field of a write, its tags together. Nothing refused is ever folded away. */
@@ -274,10 +294,20 @@ export function leadLine(lines: readonly HistoryLine[]): HistoryLine | undefined
  * What a change was made through: the GitHub integration, whose changes have no user
  * (ADR 0017), or an MCP token (ADR 0014). Null for one made in the app.
  */
-export function entrySource(entry: Pick<ActivityEntry, 'userId' | 'viaTokenName'>) {
+export function entrySource(
+  entry: Pick<ActivityEntry, 'userId' | 'viaTokenName'>,
+  agentName?: string,
+) {
   if (!entry.viaTokenName) return null;
   const github = entry.userId === null && entry.viaTokenName === 'GitHub';
-  return { kind: github ? ('github' as const) : ('token' as const), name: entry.viaTokenName };
+  if (github) return { kind: 'github' as const, name: entry.viaTokenName };
+  // An agent's change names the agent (THR-201), and the token it came through when that
+  // is named otherwise.
+  const name =
+    agentName && agentName !== entry.viaTokenName
+      ? `${agentName} (${entry.viaTokenName})`
+      : (agentName ?? entry.viaTokenName);
+  return { kind: 'token' as const, name };
 }
 
 /** Entries newest first, under the day the server received them. Takes them oldest first. */

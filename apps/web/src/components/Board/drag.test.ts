@@ -1,6 +1,13 @@
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { drag, MAKE_WAY_DISTANCE, MAKE_WAY_TOUCH_DISTANCE, pressCard } from './drag';
+import {
+  drag,
+  MAKE_WAY_DISTANCE,
+  MAKE_WAY_TOUCH_DISTANCE,
+  overlayPosition,
+  pressCard,
+} from './drag';
+import { landingCopies, poseOf } from './landing';
 import { mockBoards } from './mockData';
 import type { Priority, Task } from './model';
 import { board, current, initialBoard } from './state';
@@ -256,5 +263,151 @@ describe('picking up a card', () => {
     hit = header;
     for (let i = 0; i < 20; i++) step(16);
     expect(drag.get()?.priority).toBe(1);
+  });
+});
+
+describe('landing a held selection', () => {
+  /** Three top-level tasks of one active status, and another active status to send them to. */
+  function selection() {
+    const { project, tasks } = current();
+    const active = project.statuses.filter((status) => status.category === 'active');
+    const from = active.find(
+      (status) =>
+        tasks.filter((task) => task.parentId === null && task.statusId === status.id).length >= 3,
+    );
+    const to = active.find((status) => status.id !== from?.id);
+    if (!from || !to) throw new Error('The mock board has two active statuses, one with 3 tasks');
+    const ids = tasks
+      .filter((task) => task.parentId === null && task.statusId === from.id)
+      .slice(0, 3)
+      .map((task) => task.id);
+    board.set({ ...board.get(), selection: ids });
+    return { ids, to: to.id, lead: tasks.find((task) => task.id === ids[0])! };
+  }
+
+  /** Picks the selection up by its lead card and drops it on the other status's tile. */
+  function carryTo(lead: Task, statusId: string) {
+    const { slot, card } = column(lead, 1);
+    box(card, 80);
+    hit = slot;
+    press(card, lead.id);
+    const tile = document.createElement('div');
+    tile.dataset.dropStatus = statusId;
+    box(tile, 20, 60);
+    document.body.append(tile);
+    hit = tile;
+    move(160, 300);
+    move(170, 320);
+    expect(drag.get()?.target).toEqual({ kind: 'status', statusId });
+    return tile;
+  }
+
+  /** The cards as they landed, in a list scrolled to show `height` of it from the top. */
+  function landed(ids: string[], top: (index: number) => number, height = 600) {
+    const scroller = document.createElement('div');
+    scroller.dataset.slot = 'scroll-area-viewport';
+    scroller.getBoundingClientRect = () => new DOMRect(300, 0, 280, height);
+    ids.forEach((id, index) => {
+      const card = document.createElement('article');
+      card.dataset.cardId = id;
+      card.getBoundingClientRect = () => new DOMRect(310, top(index), 260, 80);
+      scroller.append(card);
+    });
+    document.body.append(scroller);
+  }
+
+  function release() {
+    hit = null;
+    window.dispatchEvent(new MouseEvent('pointerup'));
+  }
+
+  it('fans the stack out, each card from its layer to where it landed, then shows them', () => {
+    const { ids, to, lead } = selection();
+    carryTo(lead, to);
+    release();
+    expect(drag.get()?.phase).toBe('landing');
+    landed(ids, (index) => 100 + index * 92);
+    const x = overlayPosition.x.get();
+    const y = overlayPosition.y.get();
+    step();
+    const copies = landingCopies.get();
+    expect(copies.map((copy) => copy.id)).toEqual(ids.slice(1));
+    // Drawn first where the stack had them, each in its layer.
+    expect(poseOf(copies[0]!)).toMatchObject({ x: x + 4, y: y + 5, rotate: 3 });
+    expect(poseOf(copies[1]!)).toMatchObject({ x: x + 8, y: y + 10, rotate: 6 });
+    // The second waits a moment in its layer while the first leaves.
+    step();
+    expect(copies[0]!.x.get()).toBeGreaterThan(x + 4);
+    expect(poseOf(copies[1]!)).toMatchObject({ x: x + 8, y: y + 10, rotate: 6 });
+    // A frame as slow as a heavy render moves them only a frame's worth, not all the way.
+    const was = copies[1]!.y.get();
+    step(150);
+    expect(copies[1]!.y.get() - was).toBeGreaterThan(0);
+    expect(copies[1]!.y.get() - was).toBeLessThan((284 - was) * 0.5);
+    for (let i = 0; i < 26; i++) step();
+    expect(poseOf(copies[0]!).y).toBeCloseTo(192, 0);
+    expect(poseOf(copies[1]!).y).toBeCloseTo(284, 0);
+    expect(poseOf(copies[1]!).rotate).toBeCloseTo(0, 1);
+    for (let i = 0; i < 40 && drag.get(); i++) step();
+    expect(drag.get()).toBeNull();
+    expect(landingCopies.get()).toEqual([]);
+  });
+
+  it('lets a card that landed out of sight go at its list’s edge', () => {
+    const { ids, to, lead } = selection();
+    carryTo(lead, to);
+    release();
+    // The last landed far below what the list shows.
+    landed(ids, (index) => (index === 2 ? 1500 : 100 + index * 92), 500);
+    for (let i = 0; i < 30; i++) step();
+    const [near, far] = landingCopies.get();
+    expect(near && poseOf(near).opacity).toBeCloseTo(1, 1);
+    expect(far && poseOf(far)).toMatchObject({ y: expect.closeTo(460, 0) });
+    expect(far && poseOf(far).opacity).toBeLessThan(0.05);
+  });
+
+  it('shrinks the copies into the status they were sent to when it shows no cards', () => {
+    const { to, lead } = selection();
+    const tile = carryTo(lead, to);
+    release();
+    for (let i = 0; i < 30; i++) step();
+    expect(drag.get()?.swallowed).toBe(true);
+    for (const copy of landingCopies.get()) {
+      const pose = poseOf(copy);
+      expect(pose.scale).toBeCloseTo(0.2, 1);
+      expect(pose.y + 30).toBeCloseTo(tile.getBoundingClientRect().top + 30, 0);
+    }
+    for (let i = 0; i < 40 && drag.get(); i++) step();
+    expect(drag.get()).toBeNull();
+  });
+
+  it('settles at once with reduced motion, flying nothing', () => {
+    const { ids, to, lead } = selection();
+    carryTo(lead, to);
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    release();
+    landed(ids, (index) => 100 + index * 92);
+    step();
+    expect(drag.get()).toBeNull();
+    expect(landingCopies.get()).toEqual([]);
+  });
+
+  it('flies a selection dropped where it was back into its places', () => {
+    const { ids, lead } = selection();
+    const { slot, card } = column(lead, 1);
+    box(card, 80);
+    hit = slot;
+    press(card, lead.id);
+    move(100, 110);
+    release();
+    expect(drag.get()?.phase).toBe('landing');
+    landed(ids, (index) => 80 + index * 92);
+    for (let i = 0; i < 30; i++) step();
+    expect(landingCopies.get().map((copy) => poseOf(copy).y)).toEqual([
+      expect.closeTo(172, 0),
+      expect.closeTo(264, 0),
+    ]);
+    for (let i = 0; i < 40 && drag.get(); i++) step();
+    expect(drag.get()).toBeNull();
   });
 });

@@ -5,9 +5,10 @@ import {
   motionValue,
 } from 'motion/react';
 import { Component } from 'react';
+import { isBoardCovered } from '@/components/CommandPalette/coverBoard';
 import { curves, springs } from '@/lib/motion';
 import { boardArriving, pageMoving } from '@/lib/pageTransition';
-import { drag } from './drag';
+import { type DragState, drag, landingSelection } from './drag';
 import { board, current } from './state';
 import { isTaskCardHidden } from './taskTransition';
 
@@ -28,10 +29,16 @@ import { isTaskCardHidden } from './taskTransition';
  * Positions are read in `getSnapshotBeforeUpdate`, which React calls for every updating class
  * component before it changes the DOM, and again once the commit is done, so a column changing
  * by itself between renders (an unfolding subtask list, an entry, a scroll) is never mistaken
- * for a move. A drag owns the board's motion while a card is held: picking one up settles
- * everything at once, and nothing animates until the board has settled after the drop. Reduced
- * motion, a page transition and a board switch skip it all, and a card a task screen opens from
- * or lands in is left where it rests.
+ * for a move. An unfolding subtask list is read at the height it had before the commit both
+ * times: its spring can step between the two readings (a layout animation elsewhere on the page
+ * makes Motion flush a frame in a microtask queued ahead of the second one), and the cards below
+ * it would read as moved. A drag owns the board's motion while a card is held: picking one up
+ * settles everything at once, and nothing animates until the board has settled after the drop,
+ * except that the cards around a held selection's landing make room for it or close up behind it
+ * as its cards fly home on copies of their own (`landing.ts`), which this leaves alone. Reduced
+ * motion, a page transition, a board switch and a drawer page resting over the whole board
+ * (`isBoardCovered`: its cards moving under the glass took the GPU memory the drawer needed)
+ * skip it all, and a card a task screen opens from or lands in is left where it rests.
  *
  * Elements opt in with `data-rearrange` (a key unique on the page). `data-rearrange-card` marks
  * a task's card, whose key is the task's id. A gallery's cards (`[data-layout] [data-slot]`)
@@ -48,6 +55,11 @@ export type Seen = {
   flow: boolean;
   /** The list it is in, or null for a card in flight. */
   list: Element | null;
+  /**
+   * Where its list stood when it was read. A place that stays in its list is measured from
+   * there, so a whole column carried along (a rail beside it opening or closing) moves nothing.
+   */
+  listAt: { x: number; y: number };
   /** Where its list places it, without any shift still springing it there. */
   rect: Box;
   /** Running its own first entry (lib/entryMotion.ts). */
@@ -99,8 +111,8 @@ export function planRearrangement(
       continue;
     }
     if (was.list === now.list) {
-      const dx = was.rect.x - now.rect.x;
-      const dy = was.rect.y - now.rect.y;
+      const dx = was.rect.x - was.listAt.x - (now.rect.x - now.listAt.x);
+      const dy = was.rect.y - was.listAt.y - (now.rect.y - now.listAt.y);
       if (now.flow && (Math.abs(dx) >= 0.5 || Math.abs(dy) >= 0.5))
         shifts.push({ kind: 'shift', key, dx, dy, lead: false });
       continue;
@@ -140,7 +152,12 @@ type Found = Seen & {
   frame: Element | null;
 };
 
-type Snapshot = { found: Map<string, Found>; lists: Set<Element> };
+type Snapshot = {
+  found: Map<string, Found>;
+  lists: Set<Element>;
+  /** Each subtask list's height as its spring has drawn it. */
+  unfolding: Map<HTMLElement, string>;
+};
 
 let snapshot: Snapshot | null = null;
 /** The commit that lets go of a held card ends the drag's motion, and is not animated either. */
@@ -165,6 +182,17 @@ function frameOf(element: Element) {
 
 function collect(): Snapshot {
   const found = new Map<string, Found>();
+  const listsAt = new Map<Element, { x: number; y: number }>();
+  const listAt = (list: Element | null) => {
+    if (!list) return { x: 0, y: 0 };
+    let at = listsAt.get(list);
+    if (!at) {
+      const { x, y } = boxOf(list);
+      at = { x, y };
+      listsAt.set(list, at);
+    }
+    return at;
+  };
   const add = (element: HTMLElement, key: string, card: boolean, flow: boolean) => {
     if (found.has(key)) return;
     const box = card
@@ -180,11 +208,13 @@ function collect(): Snapshot {
     const rect = offset
       ? { ...placed, x: placed.x - offset.x.get(), y: placed.y - offset.y.get() }
       : placed;
+    const list = element.closest('[data-drop-list]');
     found.set(key, {
       key,
       card,
       flow,
-      list: element.closest('[data-drop-list]'),
+      list,
+      listAt: listAt(list),
       rect,
       entering: element.querySelector('[data-entering]') !== null,
       element,
@@ -212,9 +242,40 @@ function collect(): Snapshot {
     const at = found.get(key);
     const face = flight.copy.firstElementChild;
     if (at && face instanceof HTMLElement)
-      found.set(key, { ...at, list: null, box: face, face: boxOf(flight.copy) });
+      found.set(key, {
+        ...at,
+        list: null,
+        listAt: { x: 0, y: 0 },
+        box: face,
+        face: boxOf(flight.copy),
+      });
   }
-  return { found, lists: new Set(document.querySelectorAll('[data-drop-list]')) };
+  return {
+    found,
+    lists: new Set(document.querySelectorAll('[data-drop-list]')),
+    unfolding: new Map(
+      [...document.querySelectorAll<HTMLElement>('[data-subtask-list]')].map((list) => [
+        list,
+        list.style.height,
+      ]),
+    ),
+  };
+}
+
+/**
+ * Draws each subtask list at the height it had in `unfolding` until the returned call gives it
+ * back the one its spring has reached since.
+ */
+function holdUnfolding(unfolding: ReadonlyMap<HTMLElement, string>) {
+  const moved: [HTMLElement, string][] = [];
+  for (const [list, height] of unfolding) {
+    if (!list.isConnected || list.style.height === height) continue;
+    moved.push([list, list.style.height]);
+    list.style.height = height;
+  }
+  return () => {
+    for (const [list, height] of moved) list.style.height = height;
+  };
 }
 
 /**
@@ -237,7 +298,14 @@ export class RearrangeBoundary extends Component {
 function takeSnapshot() {
   // Every list updating in this commit shares the first one's reading.
   if (snapshot) return;
-  if (settling || drag.get() || reducedMotion() || pageMoving() || boardArriving()) {
+  if (
+    settling ||
+    heldBack() ||
+    reducedMotion() ||
+    pageMoving() ||
+    boardArriving() ||
+    isBoardCovered()
+  ) {
     settling = false;
     return;
   }
@@ -249,8 +317,11 @@ function takeSnapshot() {
 function rearrange() {
   const was = snapshot;
   snapshot = null;
-  if (!was || drag.get()) return;
+  if (!was || heldBack()) return;
+  const release = holdUnfolding(was.unfolding);
   const now = collect();
+  release();
+  const landing = landingCards();
   // A flight still headed for the same card carries on; any other gives way to what replaces it.
   const stale: (() => void)[] = [];
   for (const [key, flight] of flights) {
@@ -266,7 +337,7 @@ function rearrange() {
   const viewport = { x: 0, y: 0, width: innerWidth, height: innerHeight };
   const plan = planRearrangement(was.found, now.found, {
     lists: was.lists,
-    hidden: isTaskCardHidden,
+    hidden: (key) => isTaskCardHidden(key) || landing.has(key),
     shown: (key, when) => {
       const place = (when === 'before' ? was : now).found.get(key);
       if (!place) return false;
@@ -293,6 +364,19 @@ function rearrange() {
   // A card a task screen opens from or lands in rests where it is, to be measured there.
   for (const [key, place] of now.found)
     if (place.card && isTaskCardHidden(key)) settle(place.element);
+}
+
+/**
+ * Whether a drag holds the board's motion: a card held, or one landing alone. A selection's
+ * landing lets the board make room for its cards while they fly.
+ */
+export function heldBack(state: DragState | null = drag.get()) {
+  return state !== null && !landingSelection(state);
+}
+
+/** The cards of a selection landing, which fly home on their own copies and are left to them. */
+export function landingCards(state: DragState | null = drag.get()): ReadonlySet<string> {
+  return new Set(landingSelection(state) && state ? state.ids : []);
 }
 
 function overlaps(a: Box, b: Box) {

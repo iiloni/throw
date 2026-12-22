@@ -1,5 +1,5 @@
-import { type CDPSession, expect, type Page, test } from '@playwright/test';
 import { fixture } from './board-helpers';
+import { type CDPSession, expect, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, signUp, switcherItem } from './helpers';
 
 async function pullSettings(
@@ -161,6 +161,12 @@ test('a dev build switches its app icon and restores the choice before the app l
   );
   await expect(preview).toHaveAttribute('src', '/dev/pwa-512x512.png');
   await expect(favicon).toHaveAttribute('href', '/dev/favicon-mark.svg');
+  // Where the service worker reads the icon its reminder notifications show (THR-256).
+  const notificationIcon = () =>
+    page.evaluate(() =>
+      import('/src/lib/notifications.ts').then((m) => m.rememberedNotificationIcon()),
+    );
+  await expect.poll(notificationIcon).toBe('dev');
 
   for (const [icon, base] of [
     ['Preview', '/preview'],
@@ -175,6 +181,7 @@ test('a dev build switches its app icon and restores the choice before the app l
     await expect(preview).toHaveAttribute('src', `${base}/pwa-512x512.png`);
     await expect(preview).toHaveAccessibleName(`${icon} app icon`);
     await expect(favicon).toHaveAttribute('href', `${base}/favicon-mark.svg`);
+    await expect.poll(notificationIcon).toBe(icon.toLowerCase());
     await expect(page.locator('link[rel="apple-touch-icon"]')).toHaveAttribute(
       'href',
       `${base}/apple-touch-icon.png`,

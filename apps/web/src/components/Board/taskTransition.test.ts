@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { trackDrawerTravel } from '@/components/Drawer/travel';
 import {
+  blendFace,
   findTaskCard,
   isVisibleOrigin,
   measureTaskCard,
@@ -116,7 +117,13 @@ it('remembers the exact origin element when a task is both a subtask card and a 
 
   // Tapping the relation row keeps the row as origin.
   rememberTaskOrigin('task', row);
-  expect(takeTaskOrigin('task')).toMatchObject({ y: 420, height: 44, row: true, element: row });
+  expect(takeTaskOrigin('task')).toMatchObject({
+    y: 420,
+    height: 44,
+    row: true,
+    blend: false,
+    element: row,
+  });
 
   // Filtering by kind keeps card landings on cards and row lookups on rows.
   expect(findTaskCard('task', 'card')).toBe(subtask);
@@ -160,6 +167,33 @@ it('grows a subtask out of its row on an open underlay, never out of a folded on
   // Still unfolding: a row below what the list shows so far is not there yet.
   box(row, 340, 36);
   expect(isVisibleOrigin(row)).toBe(false);
+});
+
+it('crossfades with a row that has a face of its own', () => {
+  const card = document.createElement('div');
+  card.dataset.taskOrigin = 'task';
+  card.dataset.taskBlend = '';
+  box(card, 96, 122);
+  document.body.append(card);
+  rememberTaskOrigin('task', card);
+  expect(takeTaskOrigin('task')).toMatchObject({ row: true, blend: true, element: card });
+});
+
+it('copies a blended row without the hooks that find it, keeping its colours and content marks', () => {
+  const card = document.createElement('div');
+  card.id = 'card';
+  card.dataset.taskOrigin = 'task';
+  card.dataset.taskBlend = '';
+  card.dataset.activityRow = 'task';
+  card.innerHTML =
+    '<button aria-describedby="when" data-activity-item=""><span data-color="teal" id="when">INB-1</span></button>';
+  const face = blendFace(card);
+  expect(face).not.toBe(card);
+  expect(face.getAttributeNames()).toEqual(['style']);
+  // Its content's own marks stay.
+  expect(face.querySelector('button')!.getAttributeNames()).toEqual(['data-activity-item']);
+  expect(face.querySelector('span')!.getAttributeNames()).toEqual(['data-color']);
+  expect(face).toHaveTextContent('INB-1');
 });
 
 it('skips a row hidden with its parent card', () => {

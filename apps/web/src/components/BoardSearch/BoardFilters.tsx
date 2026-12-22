@@ -51,7 +51,9 @@ import {
   narrowed,
   setFilter,
   setSort,
+  toggleProjectFilter,
 } from '@/components/Board/state';
+import { useBoardCovered } from '@/components/CommandPalette/coverBoard';
 import { ProjectIcon } from '@/components/ProjectIcon/ProjectIcon';
 import { SegmentedTabs } from '@/components/SegmentedTabs/SegmentedTabs';
 import { TagBadge } from '@/components/TagBadge/TagBadge';
@@ -59,7 +61,7 @@ import { TagIcon } from '@/components/TagIcon/TagIcon';
 import { TagTree } from '@/components/TagTree/TagTree';
 import { useCollapsedTags } from '@/components/TagTree/useCollapsedTags';
 import { ScrollArea, ScrollAreaViewport, ScrollBar } from '@/components/ui/scroll-area';
-import { type BoardRelease, releaseQualifier } from '@/lib/githubReleases';
+import { type BoardRelease, releaseQualifier, releaseRepoNames } from '@/lib/githubReleases';
 import { haptics } from '@/lib/haptics';
 import { springs } from '@/lib/motion';
 import { usePersistentState } from '@/lib/storage';
@@ -231,7 +233,8 @@ const RELEASES_SHOWN = 8;
 /**
  * Unreleased (merged work no shipped release holds yet) and the board's releases, newest
  * first: a card in any of the chosen ones stays. On the workspace board, a release names its
- * project when releases come from more than one.
+ * project when releases come from more than one; on either board, it names its repository when
+ * a project's releases come from more than one (`releaseRepoNames`).
  */
 function ReleaseControls({
   data,
@@ -246,6 +249,7 @@ function ReleaseControls({
   const releases = data.releases?.releases ?? [];
   const members = data.project.members;
   const several = !!members && new Set(releases.map((release) => release.projectId)).size > 1;
+  const repoName = useMemo(() => releaseRepoNames(releases), [releases]);
   const shown = all
     ? releases
     : releases.filter(
@@ -272,6 +276,7 @@ function ReleaseControls({
         const on = filter.releaseIds.includes(release.id);
         const count = counts.releases.get(release.id) ?? 0;
         const qualifier = releaseQualifier(release);
+        const repo = repoName?.(release.repo);
         const member = several
           ? members?.find((project) => project.id === release.projectId)
           : undefined;
@@ -280,7 +285,12 @@ function ReleaseControls({
             key={release.id}
             type="button"
             data-release={release.tagName}
-            aria-label={[`Release ${release.tagName}`, member?.name, qualifier, tasksLabel(count)]
+            aria-label={[
+              repo ? `Release ${release.tagName} in ${repo}` : `Release ${release.tagName}`,
+              member?.name,
+              qualifier,
+              tasksLabel(count),
+            ]
               .filter(Boolean)
               .join(', ')}
             aria-pressed={on}
@@ -293,6 +303,14 @@ function ReleaseControls({
               </span>
             ) : (
               <Rocket className="size-4 shrink-0" aria-hidden />
+            )}
+            {repo && (
+              <span
+                data-release-repo=""
+                className="min-w-0 max-w-[50%] shrink truncate font-normal opacity-60"
+              >
+                {repo}
+              </span>
             )}
             <span className="truncate">{release.tagName}</span>
             {qualifier && (
@@ -390,32 +408,41 @@ function SizeControls({ filter, counts }: { filter: BoardFilter; counts: FacetCo
   );
 }
 
+/**
+ * The workspace board's projects, any of which can be chosen together: the board then shows
+ * them alone and mirrors their statuses. Kept on the device for the workspace.
+ */
 function ProjectControls({
   members,
-  projectId,
+  projectIds,
   counts,
+  inline = false,
 }: {
   members: readonly Project[];
-  projectId: string | null;
-  /** Shown on the inline sidebar, where each project chip shows how many cards it leaves. */
-  counts?: ReadonlyMap<string, number>;
+  projectIds: readonly string[];
+  /** How many cards each project would leave, given the rest of the filter. */
+  counts: ReadonlyMap<string, number>;
+  /** Drawn on the docked sidebar's calmer pills rather than the filter card's chips. */
+  inline?: boolean;
 }) {
   return (
     <div className="flex flex-wrap gap-1.5">
       {members.map((member) => {
-        const on = projectId === member.id;
+        const on = projectIds.includes(member.id);
         return (
           <button
             key={member.id}
             type="button"
             data-color={member.color}
+            data-keep-focus={`project:${member.id}`}
             aria-pressed={on}
+            aria-label={`${member.name}, ${tasksLabel(counts.get(member.id) ?? 0)}`}
             onClick={() => {
               haptics.selection();
-              setFilter({ projectId: on ? null : member.id });
+              toggleProjectFilter(member.id);
             }}
             className={cn(
-              counts
+              inline
                 ? cn(
                     chipBase,
                     on
@@ -428,9 +455,7 @@ function ProjectControls({
           >
             <ProjectIcon name={member.icon} className="size-4 shrink-0 text-tint-accent" />
             <span className="truncate">{member.name}</span>
-            {counts && (
-              <span className="text-xs tabular-nums opacity-60">{counts.get(member.id) ?? 0}</span>
-            )}
+            <span className="text-xs tabular-nums opacity-60">{counts.get(member.id) ?? 0}</span>
           </button>
         );
       })}
@@ -496,7 +521,11 @@ export function BoardFilters({ className }: { className?: string }) {
             {tab === 'links' && <RelationControls filter={filter} counts={counts} />}
             {tab === 'release' && <ReleaseControls data={data} filter={filter} counts={counts} />}
             {tab === 'group' && workspace && (
-              <ProjectControls members={project.members ?? []} projectId={filter.projectId} />
+              <ProjectControls
+                members={project.members ?? []}
+                projectIds={filter.projectIds}
+                counts={counts.projects}
+              />
             )}
             {tab === 'group' && !workspace && (
               <div className="flex flex-col">
@@ -579,7 +608,7 @@ export function BoardFilters({ className }: { className?: string }) {
                 icon={workspace ? Folder : Tags}
                 active={
                   workspace
-                    ? filter.projectId !== null
+                    ? filter.projectIds.length > 0
                     : filter.tagIds.length > 0 || filter.untagged
                 }
               />
@@ -878,7 +907,9 @@ export function ActiveFilters({
 }) {
   const { project, releases } = current(state);
   const { filter, sort } = state;
-  const scope = project.members?.find((member) => member.id === filter.projectId);
+  const listed = releases?.releases;
+  const repoName = useMemo(() => (listed ? releaseRepoNames(listed) : null), [listed]);
+  const scope = (project.members ?? []).filter((member) => filter.projectIds.includes(member.id));
   const words = filter.query.trim();
   function removeTag(id: string) {
     haptics.selection();
@@ -921,21 +952,24 @@ export function ActiveFilters({
             </button>
           </FilterChip>
         )}
-        {scope && (
-          <FilterChip key="project">
+        {scope.map((member) => (
+          <FilterChip key={`project:${member.id}`}>
             <button
               type="button"
-              data-color={scope.color}
-              aria-label={`Remove ${scope.name} filter`}
-              onClick={() => setFilter({ projectId: null })}
+              data-color={member.color}
+              aria-label={`Remove ${member.name} filter`}
+              onClick={() => {
+                haptics.selection();
+                toggleProjectFilter(member.id);
+              }}
               className={badge}
             >
-              <ProjectIcon name={scope.icon} className="size-3.5 text-tint-accent" />
-              {scope.name}
+              <ProjectIcon name={member.icon} className="size-3.5 text-tint-accent" />
+              {member.name}
               <X className="size-3.5" aria-hidden />
             </button>
           </FilterChip>
-        )}
+        ))}
         {filter.tagIds.length > 1 && (
           <FilterChip key="match">
             <span className="px-0.5 text-muted-foreground text-xs">
@@ -1024,13 +1058,17 @@ export function ActiveFilters({
           </FilterChip>
         )}
         {filter.releaseIds.map((id) => {
-          const name = releases?.releases.find((release) => release.id === id)?.tagName;
+          const release = listed?.find((row) => row.id === id);
+          const name = release?.tagName;
+          const repo = release && repoName?.(release.repo);
           return (
             <FilterChip key={`release:${id}`}>
               <button
                 type="button"
                 aria-label={
-                  name ? `Remove release ${name} filter` : 'Remove unavailable release filter'
+                  name
+                    ? `Remove release ${name}${repo ? ` in ${repo}` : ''} filter`
+                    : 'Remove unavailable release filter'
                 }
                 onClick={() =>
                   setFilter({ releaseIds: filter.releaseIds.filter((value) => value !== id) })
@@ -1038,6 +1076,7 @@ export function ActiveFilters({
                 className={badge}
               >
                 <Rocket className="size-3.5" aria-hidden />
+                {repo && <span className="font-normal opacity-60">{repo}</span>}
                 {name ?? 'Unavailable release'}
                 <X className="size-3.5" aria-hidden />
               </button>
@@ -1149,8 +1188,9 @@ export function SidebarFilters({ className }: { className?: string }) {
             <FilterSection title="Projects">
               <ProjectControls
                 members={project.members ?? []}
-                projectId={filter.projectId}
+                projectIds={filter.projectIds}
                 counts={counts.projects}
+                inline
               />
             </FilterSection>
           )
@@ -1440,7 +1480,10 @@ const FilterChip = forwardRef<HTMLSpanElement, { children: ReactNode }>(function
  */
 export function NarrowedBar() {
   const state = board.use();
-  const reduced = useReducedMotion();
+  // Under a drawer page resting over the board, the bar opens at once: its height moving
+  // would move every card of the board under the drawer's glass with it.
+  const covered = useBoardCovered();
+  const still = useReducedMotion() || covered;
   return (
     <AnimatePresence initial={false}>
       {(narrowed(state) || isFiltering(state.filter)) && (
@@ -1450,7 +1493,7 @@ export function NarrowedBar() {
           initial={{ height: 0, opacity: 0 }}
           animate={{ height: 'auto', opacity: 1 }}
           exit={{ height: 0, opacity: 0 }}
-          transition={reduced ? { duration: 0 } : springs.smooth}
+          transition={still ? { duration: 0 } : springs.smooth}
         >
           {/* The chips scroll; Clear all stays in reach at the end. */}
           <div className="flex items-center gap-1 pr-3 pb-2">

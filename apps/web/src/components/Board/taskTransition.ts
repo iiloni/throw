@@ -11,11 +11,21 @@ export type TaskRect = {
   showStatus: boolean;
   /** Whether that status is a control (a subtask's, in its parent), shaped as a button is. */
   statusControl: boolean;
+  /** Whether the card names its parent in its footer, as a subtask card on the board does. */
+  parentMark: boolean;
   /**
    * A row that stands for the task without being its card, such as a related task in the pane:
    * the screen dissolves out of and back into it rather than wearing a card's face.
    */
   row: boolean;
+  /**
+   * A row with a face of its own that stands where the task's card would, such as an Activity
+   * card (`data-task-blend`): the screen wears a copy of it (`blendFace`) as a card's screen
+   * wears the card's face, so it lands on the row's own colours and content.
+   */
+  blend: boolean;
+  /** The row's own fill, which a blended row's screen turns to as it lands. */
+  fill: string;
   /**
    * The card's own border colour, shadow and lift over its fill, which the screen wears as it
    * lands so the card shown in its place changes nothing, such as a subtask card raised off its
@@ -101,10 +111,32 @@ export function taskCardRect(card: HTMLElement): TaskRect {
     radius: Number.parseFloat(style.borderTopLeftRadius) || 16,
     showStatus: card.dataset.showStatus !== undefined,
     statusControl: card.dataset.statusControl !== undefined,
+    parentMark: card.querySelector('[data-parent-mark]') !== null,
     row: card.dataset.taskOrigin !== undefined,
+    blend: card.dataset.taskOrigin !== undefined && card.dataset.taskBlend !== undefined,
+    fill: style.backgroundColor,
     edge: { border: style.borderTopColor, shadow: style.boxShadow, raise: style.backgroundImage },
     element: card,
   };
+}
+
+// Hooks that find the row itself, which its copy must not answer to. What marks its content
+// (a quote, an item) stays, so what looks past a row's content looks past its copy's too.
+const FACE_HOOK =
+  /^(id|aria-describedby|aria-labelledby|data-task-.+|data-card-id|data-activity-(row|card|card-key))$/;
+
+/**
+ * A still copy of a blended row (`TaskRect.blend`) for the screen to wear: its colours and
+ * content as drawn, without the ids and hooks that find the row itself.
+ */
+export function blendFace(row: HTMLElement): HTMLElement {
+  const face = row.cloneNode(true) as HTMLElement;
+  for (const node of [face, ...face.querySelectorAll('*')])
+    for (const name of node.getAttributeNames())
+      if (FACE_HOOK.test(name)) node.removeAttribute(name);
+  face.style.margin = '0';
+  face.style.width = '100%';
+  return face;
 }
 
 export function measureTaskCard(taskId: string): TaskRect | null {
@@ -118,7 +150,12 @@ export function measureTaskCard(taskId: string): TaskRect | null {
  * would otherwise find has only just been made.
  */
 export function presetTaskOrigin(taskId: string, element: HTMLElement) {
-  presets.set(taskId, { ...taskCardRect(element), showStatus: false, statusControl: false });
+  presets.set(taskId, {
+    ...taskCardRect(element),
+    showStatus: false,
+    statusControl: false,
+    parentMark: false,
+  });
 }
 
 export function rememberTaskOrigin(taskId: string, element?: HTMLElement | null) {

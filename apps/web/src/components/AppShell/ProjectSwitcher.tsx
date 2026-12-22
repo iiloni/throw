@@ -1,6 +1,7 @@
 import { useRouterState } from '@tanstack/react-router';
 import type { Project } from '@throw/shared';
 import {
+  Bell,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -11,8 +12,11 @@ import {
   Pencil,
   Plus,
   Settings,
+  Settings2,
   SlidersHorizontal,
   Trash2,
+  Webhook,
+  WebhookOff,
 } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -20,26 +24,41 @@ import { accountLabel } from '@/components/AccountAvatar/AccountAvatar';
 import { AccountList } from '@/components/AccountSwitcher/AccountList';
 import { AccountSwipeButton } from '@/components/AccountSwitcher/AccountSwipeButton';
 import { useDeviceAccounts } from '@/components/AccountSwitcher/deviceAccounts';
+import { unreadLabel } from '@/components/Activity/summary';
+import { useWorkspaceUnread } from '@/components/Activity/useWorkspaceUnread';
 import { AnimatedHeight } from '@/components/AnimatedHeight/AnimatedHeight';
+import {
+  QuietModeHeading,
+  QuietModeQueueBody,
+  type QuietModeQueueView,
+  type QuietModeState,
+} from '@/components/AppShell/QuietModeQueue';
 import { useShell } from '@/components/AppShell/shell';
+import { BoardSettingsControls } from '@/components/Board/BoardSettingsPanel';
 import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurface';
 import { ProjectIcon } from '@/components/ProjectIcon/ProjectIcon';
 import { UpdateDot } from '@/components/UpdateDot/UpdateDot';
+import { haptics } from '@/lib/haptics';
 import { springs } from '@/lib/motion';
 import { UPDATE_READY_DESCRIPTION, useUpdateReady } from '@/lib/updateReady';
 import { cn } from '@/lib/utils';
+import { quietModeHint, useQuietModeQueue, useWebhookQuietMode } from '@/lib/webhookQuietMode';
 
-type View = 'projects' | 'workspaces' | 'accounts';
+type View = 'projects' | 'workspaces' | 'accounts' | 'board' | 'queued';
 
 /** Tiles past this many arrive together, so a long list is never kept waiting. */
 const STAGGERED = 8;
 
 /**
  * The phone's project switcher: a drawer page (ADR 0009) of the workspace's projects
- * as tinted tiles, low on the screen where a thumb reaches them. Workspaces and the occasional
- * actions sit around the tiles rather than among them: the account and the workspace are quiet
- * rows above that open their own views, and settings and the trash are a footer below. A swipe
- * across the account's avatar changes to the next account on the device (ADR 0016).
+ * as tinted tiles, low on the screen where a thumb reaches them. It reads top to bottom from
+ * where it stands to where it goes: the account and the workspace share one quiet group, with
+ * the workspace's quiet mode under them while it has webhooks; the workspace's own places,
+ * Activity and All projects, are a pair of short tiles; then the projects under their count and
+ * a + for a new one; and settings and the trash are a footer below. On a board the footer also opens
+ * the board's display settings in the switcher, so a toggle shows on the board behind without
+ * leaving it. A swipe across the account's avatar changes to the next account on the device
+ * (ADR 0016).
  */
 export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () => void }) {
   const shell = useShell();
@@ -84,10 +103,19 @@ export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () 
   };
   const { workspace, project } = shell;
   const { accounts, current: account } = useDeviceAccounts();
+  const quietMode = useWebhookQuietMode(workspace?.id);
+  const unread = useWorkspaceUnread(workspace?.id);
+  const quiet = !!workspace && !!quietMode?.quiet;
+  // What waits is told only while quiet mode holds it: ending it here, or elsewhere, sent it.
+  useEffect(() => {
+    if (view === 'queued' && !quiet) setView('projects');
+  }, [view, quiet]);
   const titles: Record<View, string> = {
     projects: 'Projects',
     workspaces: 'Workspaces',
     accounts: 'Accounts',
+    board: 'Board settings',
+    queued: 'Queued webhooks',
   };
 
   return (
@@ -111,83 +139,107 @@ export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () 
             >
               {view === 'projects' ? (
                 <>
-                  {account && (
-                    <AccountSwipeButton
-                      accounts={accounts}
-                      current={account}
-                      avatarClassName="mx-0.5"
-                      onClick={() => setView('accounts')}
-                      className="-mx-1 flex min-h-12 items-center gap-3 rounded-2xl px-1 text-left outline-none transition-colors active:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring"
+                  {/*
+                    Where the switcher stands: the account and workspace, with the workspace's
+                    webhooks under them while there are any, as one quiet group.
+                  */}
+                  {(account || workspace) && (
+                    <div
+                      data-switcher-context=""
+                      className="flex flex-col gap-1 rounded-[1.25rem] bg-foreground/[0.04] p-1"
                     >
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-muted-foreground text-xs">Account</span>
-                        <span className="block truncate font-semibold text-sm">
-                          {accountLabel(account)}
-                        </span>
-                      </span>
-                      {accounts.length > 1 && (
-                        <span className="shrink-0 text-muted-foreground text-xs tabular-nums">
-                          {accounts.length}
-                        </span>
+                      <div className="grid grid-cols-2 gap-1">
+                        {account && (
+                          <AccountSwipeButton
+                            accounts={accounts}
+                            current={account}
+                            avatarClassName="mx-0.5"
+                            onClick={() => setView('accounts')}
+                            className={cn(pairClass, !workspace && 'col-span-2')}
+                          >
+                            <PairText label="Account" value={accountLabel(account)} />
+                            <PairCount count={accounts.length} />
+                          </AccountSwipeButton>
+                        )}
+                        {workspace && (
+                          <button
+                            type="button"
+                            aria-label={`Workspace: ${workspace.name}`}
+                            onClick={() => setView('workspaces')}
+                            className={cn(pairClass, !account && 'col-span-2')}
+                          >
+                            <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-foreground/[0.07]">
+                              <Layers aria-hidden className="size-4" />
+                            </span>
+                            <PairText label="Workspace" value={workspace.name} />
+                            <PairCount count={shell.workspaces.length} />
+                          </button>
+                        )}
+                      </div>
+                      {workspace && quietMode && (
+                        <>
+                          <div aria-hidden className="mx-2 h-px bg-foreground/[0.07]" />
+                          <QuietModeRow {...quietMode} onShowQueued={() => setView('queued')} />
+                        </>
                       )}
-                      <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-                    </AccountSwipeButton>
+                    </div>
                   )}
                   {workspace && (
-                    <button
-                      type="button"
-                      aria-label={`Workspace: ${workspace.name}`}
-                      onClick={() => setView('workspaces')}
-                      className="-mx-1 flex min-h-12 items-center gap-3 rounded-2xl px-1 text-left outline-none transition-colors active:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-foreground/[0.07]">
-                        <Layers aria-hidden className="size-[1.125rem]" />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-muted-foreground text-xs">Workspace</span>
-                        <span className="block truncate font-semibold text-sm">
-                          {workspace.name}
-                        </span>
-                      </span>
-                      {shell.workspaces.length > 1 && (
-                        <span className="shrink-0 text-muted-foreground text-xs tabular-nums">
-                          {shell.workspaces.length}
-                        </span>
-                      )}
-                      <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-                    </button>
-                  )}
-                  {workspace && (
-                    <nav
-                      aria-label="Projects in this workspace"
-                      className="grid grid-cols-2 gap-2.5"
-                    >
-                      <AllProjectsTile
-                        active={shell.crossBoard}
-                        onSelect={switchTo(!shell.crossBoard && shell.goBoard)}
-                      />
-                      {shell.projects.map((item, index) => (
-                        <ProjectTile
-                          key={item.id}
-                          project={item}
-                          index={index}
-                          reduced={reduced}
-                          active={!shell.crossBoard && !shell.settings && project?.id === item.id}
-                          onSelect={switchTo(
-                            (shell.crossBoard || shell.settings || project?.id !== item.id) &&
-                              (() => shell.selectProject(item.workspaceId, item.id)),
-                          )}
+                    <>
+                      {/* The workspace's own places, side by side, before any one project. */}
+                      <nav aria-label="Workspace" className="grid grid-cols-2 gap-2.5">
+                        <ActivityTile
+                          active={shell.activity}
+                          unread={unread}
+                          onSelect={switchTo(!shell.activity && shell.goActivity)}
                         />
-                      ))}
-                      <Tile
-                        label="New project"
-                        className="border border-foreground/15 border-dashed text-muted-foreground"
-                        onSelect={then(() => shell.openForm({ kind: 'new-project', workspace }))}
-                      >
-                        <Plus aria-hidden className="size-5" />
-                        <span className="font-medium text-sm">New project</span>
-                      </Tile>
-                    </nav>
+                        <AllProjectsTile
+                          active={shell.crossBoard}
+                          onSelect={switchTo(!shell.crossBoard && shell.goBoard)}
+                        />
+                      </nav>
+                      <div className="flex flex-col gap-2">
+                        <div className="flex min-h-9 items-center justify-between gap-3 pl-1">
+                          <span className="text-muted-foreground text-xs tabular-nums">
+                            {projectCount(shell.projects.length)}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label="New project"
+                            onClick={then(() => shell.openForm({ kind: 'new-project', workspace }))}
+                            className="-my-1 -mr-1.5 flex size-11 items-center justify-center rounded-full text-muted-foreground outline-none transition-colors active:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            <Plus aria-hidden className="size-5" />
+                          </button>
+                        </div>
+                        <nav
+                          aria-label="Projects in this workspace"
+                          className="grid grid-cols-2 gap-2.5"
+                        >
+                          {shell.projects.map((item, index) => (
+                            <ProjectTile
+                              key={item.id}
+                              project={item}
+                              index={index}
+                              reduced={reduced}
+                              active={
+                                !shell.crossBoard &&
+                                !shell.activity &&
+                                !shell.settings &&
+                                project?.id === item.id
+                              }
+                              onSelect={switchTo(
+                                (shell.crossBoard ||
+                                  shell.activity ||
+                                  shell.settings ||
+                                  project?.id !== item.id) &&
+                                  (() => shell.selectProject(item.workspaceId, item.id)),
+                              )}
+                            />
+                          ))}
+                        </nav>
+                      </div>
+                    </>
                   )}
                   <div className="grid auto-cols-fr grid-flow-col gap-1.5 border-t pt-3">
                     {shell.board && (
@@ -200,19 +252,20 @@ export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () 
                         )}
                       />
                     )}
+                    {shell.board && (
+                      <FooterAction
+                        icon={Settings2}
+                        label="Board settings"
+                        short="Board"
+                        onSelect={() => setView('board')}
+                      />
+                    )}
                     {project && !shell.crossBoard && (
                       <FooterAction
                         icon={SlidersHorizontal}
                         label="Project settings"
+                        short="Project"
                         onSelect={then(() => shell.goProjectSettings(project))}
-                      />
-                    )}
-                    {workspace && (
-                      <FooterAction
-                        icon={Trash2}
-                        label="Workspace trash"
-                        short="Trash"
-                        onSelect={then(() => shell.goTrash())}
                       />
                     )}
                     <FooterAction
@@ -222,7 +275,28 @@ export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () 
                       badge={<UpdateDot className="absolute -top-0.5 -right-0.5" />}
                       onSelect={then(shell.goSettings)}
                     />
+                    {workspace && (
+                      <FooterAction
+                        icon={Trash2}
+                        label="Workspace trash"
+                        short="Trash"
+                        onSelect={then(() => shell.goTrash())}
+                      />
+                    )}
                   </div>
+                </>
+              ) : view === 'board' ? (
+                <>
+                  <BackToProjects onSelect={() => setView('projects')} />
+                  {/* The same controls as Settings' General page; the board behind follows each one. */}
+                  <section aria-label="Board settings" className="flex flex-col">
+                    <BoardSettingsControls includeTheme={false} crossBoard={shell.crossBoard} />
+                  </section>
+                </>
+              ) : view === 'queued' && quietMode ? (
+                <>
+                  <BackToProjects onSelect={() => setView('projects')} />
+                  <QueuedView workspaceId={workspace?.id} mode={quietMode} />
                 </>
               ) : view === 'accounts' ? (
                 <>
@@ -281,6 +355,29 @@ export function ProjectSwitcher({ open, onClose }: { open: boolean; onClose: () 
   );
 }
 
+/** The account and the workspace, side by side over the tiles. */
+const pairClass =
+  'flex min-h-12 min-w-0 items-center gap-2 rounded-2xl px-1.5 text-left outline-none transition-colors active:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring';
+
+function PairText({ label, value }: { label: string; value: string }) {
+  return (
+    <span className="min-w-0 flex-1">
+      <span className="block text-muted-foreground text-xs">{label}</span>
+      <span className="block truncate font-semibold text-sm">{value}</span>
+    </span>
+  );
+}
+
+/** How many there are to switch between, when there is a choice, and the way to their view. */
+function PairCount({ count }: { count: number }) {
+  return (
+    <span className="flex shrink-0 items-center text-muted-foreground text-xs tabular-nums">
+      {count > 1 && count}
+      <ChevronRight aria-hidden className="size-3.5" />
+    </span>
+  );
+}
+
 const tileClass =
   'relative flex min-h-[6.5rem] flex-col items-start justify-between gap-3 rounded-[1.25rem] p-3.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
@@ -288,13 +385,19 @@ function Tile({
   label,
   active,
   tint,
+  row = false,
   className,
   onSelect,
   children,
+  ...props
 }: {
   label: string;
   active?: boolean;
   tint?: string;
+  /** A short tile laid out in a row, whose check stands at its middle rather than its corner. */
+  row?: boolean;
+  'aria-description'?: string;
+  'data-switcher-activity'?: string;
   className?: string;
   onSelect: () => void;
   children: ReactNode;
@@ -302,6 +405,7 @@ function Tile({
   const reduced = useReducedMotion();
   return (
     <motion.button
+      {...props}
       type="button"
       aria-label={label}
       aria-current={active ? 'page' : undefined}
@@ -315,7 +419,10 @@ function Tile({
       {active && (
         <span
           aria-hidden
-          className="absolute top-3 right-3 flex size-6 items-center justify-center rounded-full bg-foreground text-background"
+          className={cn(
+            'absolute right-3 flex size-6 items-center justify-center rounded-full bg-foreground text-background',
+            row ? 'top-1/2 -translate-y-1/2' : 'top-3',
+          )}
         >
           <Check className="size-3.5" strokeWidth={3} />
         </span>
@@ -324,21 +431,75 @@ function Tile({
   );
 }
 
+/** How many projects the workspace has, over their tiles. */
+function projectCount(count: number) {
+  if (count === 0) return 'No projects yet';
+  return count === 1 ? '1 project' : `${count} projects`;
+}
+
+/** A place in the workspace beside its projects: a short neutral tile in their row. */
+const placeClass =
+  'min-h-14 min-w-0 flex-row items-center justify-start gap-3 bg-foreground/[0.06] py-2.5 pr-3 pl-2.5';
+const placeActive = 'bg-foreground/[0.1] pr-11 shadow-[inset_0_1px_0_var(--glass-highlight)]';
+
+function PlaceIcon({ children }: { children: ReactNode }) {
+  return (
+    <span className="relative flex size-9 shrink-0 items-center justify-center rounded-xl bg-background/70">
+      {children}
+    </span>
+  );
+}
+
 function AllProjectsTile({ active, onSelect }: { active: boolean; onSelect: () => void }) {
   return (
     <Tile
       label="All projects"
       active={active}
+      row
       onSelect={onSelect}
-      className={cn(
-        'col-span-2 min-h-14 flex-row items-center justify-start bg-foreground/[0.06] py-2.5',
-        active && 'bg-foreground/[0.1] shadow-[inset_0_1px_0_var(--glass-highlight)]',
-      )}
+      className={cn(placeClass, active && placeActive)}
     >
-      <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-background/70">
+      <PlaceIcon>
         <Columns3 aria-hidden className="size-[1.125rem]" />
-      </span>
-      <span className="font-semibold text-sm">All projects</span>
+      </PlaceIcon>
+      <span className="min-w-0 truncate font-semibold text-sm">All projects</span>
+    </Tile>
+  );
+}
+
+/** The workspace's Activity, counting the tasks with unread activity while it is elsewhere. */
+function ActivityTile({
+  active,
+  unread,
+  onSelect,
+}: {
+  active: boolean;
+  unread: number;
+  onSelect: () => void;
+}) {
+  return (
+    <Tile
+      label="Activity"
+      active={active}
+      row
+      aria-description={unread > 0 ? unreadLabel(unread) : undefined}
+      data-switcher-activity=""
+      onSelect={onSelect}
+      className={cn(placeClass, active && placeActive)}
+    >
+      <PlaceIcon>
+        <Bell aria-hidden className="size-[1.125rem]" />
+      </PlaceIcon>
+      <span className="min-w-0 flex-1 truncate font-semibold text-sm">Activity</span>
+      {unread > 0 && !active && (
+        <span
+          aria-hidden
+          data-unread-count=""
+          className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-brand px-1.5 font-semibold text-[0.6875rem] text-brand-foreground tabular-nums"
+        >
+          {unread > 99 ? '99+' : unread}
+        </span>
+      )}
     </Tile>
   );
 }
@@ -375,8 +536,9 @@ function ProjectTile({
             'shadow-[inset_0_0_0_2px_var(--tint-accent),inset_0_1px_0_var(--glass-highlight)]',
         )}
       >
-        <span className="flex size-10 items-center justify-center rounded-xl bg-background/55 text-tint-accent shadow-[inset_0_1px_0_var(--glass-highlight)]">
-          <ProjectIcon name={project.icon} className="size-5" />
+        {/* A line icon sits on a squircle; an uploaded app icon is its own and fills the slot. */}
+        <span className="flex size-10 items-center justify-center rounded-xl bg-background/55 text-tint-accent shadow-[inset_0_1px_0_var(--glass-highlight)] has-[>[data-project-icon=custom]]:bg-transparent has-[>[data-project-icon=custom]]:shadow-none">
+          <ProjectIcon name={project.icon} className="size-5" customClassName="size-10" />
         </span>
         <span className="flex w-full min-w-0 flex-col">
           <span className="line-clamp-2 break-words font-semibold text-[0.9375rem] leading-snug">
@@ -428,6 +590,106 @@ function FooterAction({
         {short ?? label}
       </span>
     </button>
+  );
+}
+
+/**
+ * Quiet mode for the workspace's webhooks (ADR 0015), shown while there is a webhook to pause
+ * or quiet mode to end. The row's main button is the toggle, pressed and amber while webhooks
+ * wait, as the rail's is; while it is on, the button at its end opens what waits (THR-271), as
+ * the rail's hover card shows it. Offline the toggle stays as a reminder but cannot be changed,
+ * and what waits shows as last seen.
+ */
+function QuietModeRow({
+  quiet,
+  usable,
+  toggle,
+  onShowQueued,
+}: {
+  quiet: boolean;
+  usable: boolean;
+  toggle: () => void;
+  onShowQueued: () => void;
+}) {
+  const Icon = quiet ? WebhookOff : Webhook;
+  const reduced = useReducedMotion() ?? false;
+  return (
+    <div className="flex gap-1">
+      <button
+        type="button"
+        aria-pressed={quiet}
+        aria-label="Quiet mode"
+        aria-description={quietModeHint(quiet, usable)}
+        disabled={!usable}
+        data-quiet-mode={quiet ? 'on' : 'off'}
+        data-color={quiet ? 'amber' : undefined}
+        onClick={() => {
+          haptics.toggle();
+          toggle();
+        }}
+        // The row sits in the switcher's group, so only its icon takes quiet mode's amber.
+        className="flex min-h-12 min-w-0 flex-1 items-center gap-2 rounded-2xl px-1.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring active:bg-foreground/[0.06]"
+      >
+        <span
+          className={cn(
+            'flex size-8 shrink-0 items-center justify-center rounded-xl transition-colors',
+            quiet
+              ? 'bg-tint text-tint-accent shadow-[inset_0_1px_0_var(--glass-highlight)]'
+              : 'bg-foreground/[0.07]',
+          )}
+        >
+          <Icon aria-hidden className="size-4" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-muted-foreground text-xs">Quiet mode</span>
+          <span className="block truncate font-semibold text-sm">
+            {quiet ? 'Webhooks paused' : 'Webhooks sending'}
+          </span>
+        </span>
+      </button>
+      <AnimatePresence initial={false}>
+        {quiet && (
+          <motion.button
+            key="queued"
+            type="button"
+            aria-label="Queued webhooks"
+            onClick={onShowQueued}
+            initial={{ opacity: 0, scale: reduced ? 1 : 0.9 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: reduced ? 1 : 0.9 }}
+            transition={reduced ? { duration: 0 } : springs.snappy}
+            className="flex min-h-12 shrink-0 items-center justify-center gap-0.5 rounded-2xl pr-2 pl-3 font-medium text-muted-foreground text-xs outline-none transition-colors active:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            Queued
+            <ChevronRight aria-hidden className="size-4" />
+          </motion.button>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+/**
+ * What quiet mode holds, as the rail's hover card tells it, read again each time it opens. The
+ * drawer's page scrolls, so every webhook and task the server sent is listed.
+ */
+function QueuedView({
+  workspaceId,
+  mode,
+}: {
+  workspaceId: string | undefined;
+  mode: QuietModeState;
+}) {
+  const queue: QuietModeQueueView = useQuietModeQueue(workspaceId, true);
+  return (
+    <section
+      aria-label="Queued webhooks"
+      data-quiet-mode-queue=""
+      className="flex flex-col gap-2.5 text-sm"
+    >
+      <QuietModeHeading mode={mode} />
+      <QuietModeQueueBody mode={mode} queue={queue} limit={Number.POSITIVE_INFINITY} />
+    </section>
   );
 }
 

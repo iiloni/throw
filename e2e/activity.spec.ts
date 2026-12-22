@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { type APIRequestContext, expect, test } from '@playwright/test';
+import { type APIRequestContext, expect, test } from './fixtures';
 import { createAccount, shapeRows } from './helpers';
 
 // The activity log and comments through their routes and shapes, without a browser
@@ -140,6 +140,7 @@ test('the log and comments are visible and writable only to members of their wor
       'project_id',
       'task_id',
       'user_id',
+      'via_agent_id',
       'via_token_name',
       'workspace_id',
     ].sort(),
@@ -149,6 +150,7 @@ test('the log and comments are visible and writable only to members of their wor
     user_id: owner.user.id,
     kind: 'created',
     via_token_name: null,
+    via_agent_id: null,
   });
   await expect
     .poll(async () =>
@@ -168,6 +170,8 @@ test('the log and comments are visible and writable only to members of their wor
         created_at: expect.any(String),
         edited_at: null,
         via_token_name: null,
+        via_agent_id: null,
+        reply_to_id: null,
       },
     ]);
 });

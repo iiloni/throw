@@ -1,5 +1,5 @@
-import { expect, type Locator, type Page, test } from '@playwright/test';
 import { card, centre, finger, fixture, settled, taskRow, workspaceFixture } from './board-helpers';
+import { expect, type Locator, type Page, test } from './fixtures';
 import { shapeRows } from './helpers';
 import { newTag } from './tag-helpers';
 
@@ -162,15 +162,19 @@ test.describe('desktop', () => {
     await expect
       .poll(async () => (await rows(page, board.headers, ids)).map((row) => row?.priority))
       .toEqual(['4', '4', '4']);
-    // Several projects move by category, each to its own default status there.
+    // Several projects move by their mirrored lanes, each to its own project's status.
     await bar.getByRole('button', { name: 'Change status' }).click();
     await page
       .getByRole('region', { name: 'Status' })
-      .locator('[data-drop-status="category:done"]')
+      .locator('[data-drop-status="lane:done:done"]')
       .click();
     await expect
       .poll(async () => (await rows(page, board.headers, ids)).map((row) => row?.status_id))
-      .toEqual([board.statusIds.Served, board.statusIds.Served, board.statusIds.Harvested]);
+      .toEqual([
+        board.statusIds['Kitchen/Done'],
+        board.statusIds['Kitchen/Done'],
+        board.statusIds['Garden/Done'],
+      ]);
   });
 });
 
@@ -288,11 +292,45 @@ test.describe('phone', () => {
     const floating = page.locator('[data-drawer] [data-drop-expand]');
     await page.getByRole('button', { name: /^Backlog \d+$/ }).click();
     await expect(drawer).toHaveAttribute('data-detent', 'half');
+    // Every frame the floating glass is drawn, from its first, rising in on its spring.
+    await page.evaluate(() => {
+      const frames: { top: number; bottom: number; left: number; right: number }[][] = [];
+      (window as unknown as { footerFrames: typeof frames }).footerFrames = frames;
+      const sample = () => {
+        const glass = document.querySelector('[data-drawer] [data-drop-expand]');
+        const surface = document.querySelector('[data-drawer]');
+        if (glass && surface) frames.push([glass, surface].map((at) => at.getBoundingClientRect()));
+        requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
+    });
     await touch.press(card(page, 'Idea for later'));
     await touch.lift();
     // The backlog stays half open with the selection floating at its foot, not sunk under it.
     await expect(page.getByText('1 selected')).toBeVisible();
     await expect(floating).toBeVisible();
+    await page.waitForTimeout(800);
+    // It rises from below the screen and stays reaching past its foot, overshoot and all, and
+    // from the drawer's one edge to the other: no list shows beneath or beside it (THR-213).
+    const frames = await page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            footerFrames: { top: number; bottom: number; left: number; right: number }[][];
+          }
+        ).footerFrames,
+    );
+    const viewport = await page.evaluate(() => window.innerHeight);
+    expect(frames.length).toBeGreaterThan(10);
+    for (const [glass, surface] of frames) {
+      expect(glass!.bottom).toBeGreaterThanOrEqual(viewport);
+      expect(Math.abs(glass!.left - surface!.left)).toBeLessThan(0.5);
+      expect(Math.abs(glass!.right - surface!.right)).toBeLessThan(0.5);
+    }
+    // Its glass has no border along the foot to draw a seam at the screen's edge.
+    expect(
+      await floating.first().evaluate((glass) => getComputedStyle(glass).borderBottomWidth),
+    ).toBe('0px');
     await touch.tap(card(page, 'Planned first'));
     await expect(page.getByText('2 selected')).toBeVisible();
     await expect(drawer).toHaveAttribute('data-detent', 'half');
@@ -319,6 +357,7 @@ test.describe('phone', () => {
     expect(heights.size).toBeGreaterThan(3);
     const bottoms = seen.map(({ bottom }) => bottom);
     expect(Math.max(...bottoms) - Math.min(...bottoms)).toBeLessThanOrEqual(1);
+    expect(Math.min(...bottoms)).toBeGreaterThanOrEqual(viewport);
     await expect(glass).toBeVisible();
 
     // Sending lets the selection go, and the backlog is as it was.
@@ -337,7 +376,7 @@ test.describe('phone', () => {
     await expect(drawer).toHaveAttribute('data-detent', 'half');
 
     // The closed tasks' page keeps its place the same way, and clearing leaves it open.
-    await page.getByRole('button', { name: /done this week. Show closed tasks/ }).click();
+    await page.getByRole('button', { name: / closed\. Show closed tasks$/ }).click();
     await expect(drawer).toHaveAttribute('data-page', 'closed');
     await touch.press(card(page, 'Finished'));
     await touch.lift();
@@ -423,17 +462,35 @@ test.describe('phone', () => {
     const rests = [await settledTop()];
     for (const role of ['Secondary', 'Primary']) {
       await touch.tap(tags.getByRole('tab', { name: new RegExp(`^${role}`) }));
-      const feet = await page.evaluate(async () => {
-        const panel = document.querySelector('[data-move-view]')!;
-        const seen: number[] = [];
-        for (let frame = 0; frame < 40; frame++) {
-          // Read once the frame is drawn, after the drawer has followed the views' layout.
-          await new Promise(requestAnimationFrame);
-          await new Promise((resolve) => setTimeout(resolve));
-          seen.push(Math.round(panel.getBoundingClientRect().bottom));
-        }
-        return seen;
-      });
+      const feet = await page.evaluate(
+        () =>
+          new Promise<number[]>((done) => {
+            const panel = document.querySelector('[data-move-view]')!;
+            // Each frame is read as it is painted: after its layout, once the drawer's own
+            // ResizeObserver has followed the views. A probe resized every frame has an observer
+            // of its own, made after the drawer's and so notified after it. A read in a task
+            // between frames can instead land after a commit has changed the views' height and
+            // before the next frame's layout, a state that is never drawn (THR-229).
+            const probe = document.createElement('div');
+            probe.style.cssText = 'position:fixed;top:0;left:0;height:1px;visibility:hidden';
+            document.body.append(probe);
+            const seen: number[] = [];
+            const observer = new ResizeObserver(() => {
+              seen.push(Math.round(panel.getBoundingClientRect().bottom));
+              if (seen.length < 40) return;
+              observer.disconnect();
+              probe.remove();
+              done(seen);
+            });
+            observer.observe(probe);
+            const resize = (frame: number) => {
+              if (!probe.isConnected) return;
+              probe.style.width = `${(frame % 2) + 1}px`;
+              requestAnimationFrame(() => resize(frame + 1));
+            };
+            resize(0);
+          }),
+      );
       expect(Math.max(...feet) - Math.min(...feet)).toBeLessThanOrEqual(1);
       rests.push(await settledTop());
       await page.screenshot({ path: testInfo.outputPath(`phone-tags-${role.toLowerCase()}.png`) });

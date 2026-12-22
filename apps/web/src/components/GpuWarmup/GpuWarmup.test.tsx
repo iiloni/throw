@@ -31,11 +31,11 @@ describe('GpuWarmup', () => {
     expect(task).toHaveAttribute('inert');
     expect(task?.querySelector('.rounded-3xl')).not.toBeNull();
     expect(task?.querySelector('.glass-badge')).not.toBeNull();
-    expect(task?.querySelector('.glass-thick')).toBeNull();
+    expect(task?.querySelector('.glass-drawer')).toBeNull();
 
     act(() => vi.advanceTimersByTime(250));
     expect(container.querySelector('.rounded-3xl')).toBeNull();
-    expect(container.querySelector('.glass-thick')).not.toBeNull();
+    expect(container.querySelector('.glass-drawer')).not.toBeNull();
     expect(container.querySelector('.glass')).not.toBeNull();
 
     act(() => vi.advanceTimersByTime(250));

@@ -23,6 +23,7 @@ import {
   useSpotlightSync,
   useTaskBlockers,
 } from './blockers';
+import { consumeDragClick, drag, pressSubtask } from './drag';
 import { StatusGlyph } from './glyphs';
 import { type Category, isClosed, type Project, projectOf, statusById, type Task } from './model';
 import { StatusMenu } from './StatusMenu';
@@ -354,6 +355,9 @@ function SubtaskRow({
   // Lit from its own mark or from the parent's tab: either way its blockers are showing.
   const showing = useSpotlightShowsBlocked(task.id, origin && blocked);
   useSpotlightSync(task.id, blockers, origin, scope);
+  // Dragged out to become a task, its row stays faded until it lands.
+  const held = drag.use();
+  const away = origin && held !== null && held.promote && held.ids[0] === task.id;
   if (!status) return null;
   const closed = isClosed(status.category);
   return (
@@ -361,10 +365,12 @@ function SubtaskRow({
     <li
       ref={rowRef}
       data-task-origin={origin ? task.id : undefined}
+      data-drag-root={origin ? '' : undefined}
       data-spotlight={spotlightBlocker ? 'blocker' : undefined}
       className={cn(
         'mx-1.5 flex min-h-9 items-center rounded-xl transition-colors hover:bg-foreground/[0.05]',
         spotlightBlocker && 'bg-destructive/12 ring-1 ring-destructive/75 ring-inset',
+        away && 'opacity-30',
       )}
     >
       <StatusMenu
@@ -384,8 +390,10 @@ function SubtaskRow({
       </StatusMenu>
       <button
         type="button"
+        // A mouse can drag the row out onto the board, where it becomes a task.
+        onPointerDown={origin ? (event) => pressSubtask(event, task.id) : undefined}
         onClick={() => {
-          if (consumeBlockerHoldClick()) return;
+          if (consumeDragClick() || consumeBlockerHoldClick()) return;
           update({ openTaskId: task.id }, rowRef.current);
         }}
         className="flex min-h-9 min-w-0 flex-1 items-center gap-2 self-stretch rounded-xl pr-3 pl-1 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/60"

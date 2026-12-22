@@ -210,6 +210,7 @@ export async function deleteTag(tx: Transaction, actor: WriteActor, id: string) 
       userId,
       viaTokenName: actor.viaTokenName,
       viaTokenId: actor.tokenId,
+      viaAgentId: actor.viaAgentId,
       kind: 'updated',
       changes,
       // As with task writes, timestamp after taking the task's lock.

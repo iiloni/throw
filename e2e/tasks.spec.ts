@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { type APIRequestContext, expect, test } from '@playwright/test';
 import { z } from 'zod';
+import { type APIRequestContext, expect, test } from './fixtures';
 import { createAccount, shapeRows } from './helpers';
 
 // The task model through its routes and shapes, without a browser (docs/data-model.md).

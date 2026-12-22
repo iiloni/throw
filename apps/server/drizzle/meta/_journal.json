@@ -169,6 +169,118 @@
       "when": 1795920291501,
       "tag": "0023_white_microbe",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796337812311,
+      "tag": "0024_comment_reactions",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796357496120,
+      "tag": "0025_webhook_quiet_modes",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796435977308,
+      "tag": "0026_project_icons",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796538491414,
+      "tag": "0027_comment_replies_and_agents",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1796781557927,
+      "tag": "0028_agent_identities",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796789325272,
+      "tag": "0029_link_previews",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1796796095924,
+      "tag": "0030_agent_access",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1796807564215,
+      "tag": "0031_reminders",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1796828914479,
+      "tag": "0032_mention_webhooks",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1796843040252,
+      "tag": "0033_workspace_github_connections",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1796852417374,
+      "tag": "0034_multi_agent_tokens",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1797014130143,
+      "tag": "0035_comment_reads",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797084998265,
+      "tag": "0036_robust_kitty_pryde",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1797111114859,
+      "tag": "0037_reflective_alice",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1797133378757,
+      "tag": "0038_little_mephistopheles",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1797136234068,
+      "tag": "0039_webhook_filters",
+      "breakpoints": true
     }
   ]
 }

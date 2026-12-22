@@ -11,6 +11,12 @@
  *
  * Weakly connected components are laid out apart and stacked, largest first; nodes with no
  * edges at all go in a grid beneath them.
+ *
+ * A group (a parent and the subtasks drawn inside it) is laid out on its own first, and then
+ * takes part as one box the size of its contents. An edge between a subtask and something
+ * outside its group runs to the group's edge through a port: a point pinned to the group's
+ * first or last layer, so the edge finds its way between the subtasks before it rather than
+ * over them.
  */
 
 export type LayoutEdge = { from: string; to: string };
@@ -26,6 +32,12 @@ export type LayoutOptions = {
   componentGap: number;
   /** Columns of the isolated nodes' grid; by default as wide as the widest component. */
   isolatedColumns?: number;
+  /** A group's title band, above its contents. */
+  groupHeader: number;
+  /** Around a group's contents, beside and below them. */
+  groupPadding: number;
+  /** Between a group's ports and the subtasks they lead to. */
+  portGap: number;
 };
 
 export const DEFAULT_LAYOUT: LayoutOptions = {
@@ -34,7 +46,15 @@ export const DEFAULT_LAYOUT: LayoutOptions = {
   layerGap: 88,
   nodeGap: 20,
   componentGap: 56,
+  groupHeader: 44,
+  groupPadding: 14,
+  portGap: 28,
 };
+
+/** Each group's id (a node of its own, drawn as the box) and the ids drawn inside it. */
+export type LayoutGroups = ReadonlyMap<string, readonly string[]>;
+
+type Size = { width: number; height: number };
 
 export type Point = { x: number; y: number };
 
@@ -43,11 +63,17 @@ export type PositionedNode = {
   /** The node's top left corner. */
   x: number;
   y: number;
+  width: number;
+  height: number;
+  /** Inside a group: its group's layer, order and component, and its own within the group. */
   layer: number;
   /** The node's place within its layer, top to bottom. */
   order: number;
   /** Its component, in stacking order; isolated nodes have `-1`. */
   component: number;
+  /** The group it is drawn inside. */
+  group?: string;
+  inner?: { layer: number; order: number };
 };
 
 export type RoutedEdge = {
@@ -431,8 +457,8 @@ export function placeInOrder(desired: readonly number[], gaps: readonly number[]
   return result;
 }
 
-function assignY(layers: string[][], graph: Virtual, options: LayoutOptions) {
-  const height = (id: string) => (graph.dummy.has(id) ? 0 : options.nodeHeight);
+function assignY(layers: string[][], graph: Virtual, options: LayoutOptions, size: SizeOf) {
+  const height = (id: string) => (graph.dummy.has(id) ? 0 : size(id).height);
   const gap = (a: string, b: string) =>
     (height(a) + height(b)) / 2 +
     (graph.dummy.has(a) && graph.dummy.has(b) ? options.nodeGap / 2 : options.nodeGap);
@@ -472,114 +498,428 @@ function assignY(layers: string[][], graph: Virtual, options: LayoutOptions) {
   return y;
 }
 
+type SizeOf = (id: string) => Size;
+/** Ports: zero-sized points pinned to the first layer (`in`) or the last (`out`). */
+type Ports = ReadonlyMap<string, 'in' | 'out'>;
+
+/** A routed edge as one flat layout draws it, with how many of its first points leave its source. */
+type FlatEdge = RoutedEdge & { lead: number };
+
+type FlatLayout = {
+  nodes: Map<string, PositionedNode>;
+  edges: FlatEdge[];
+  width: number;
+  height: number;
+};
+
 function layoutComponent(
   ids: string[],
   edges: LayoutEdge[],
   options: LayoutOptions,
   component: number,
+  size: SizeOf,
+  ports: Ports,
 ) {
   const acyclic = breakCycles(ids, edges);
   const layer = assignLayers(ids, acyclic);
+  if (ports.size > 0) {
+    // Ports stand at the group's edges, so an edge reaching one passes the subtasks between.
+    let last = 0;
+    for (const id of ids) if (ports.get(id) !== 'out') last = Math.max(last, layer.get(id)!);
+    for (const edge of acyclic)
+      if (ports.get(edge.to) === 'out') last = Math.max(last, layer.get(edge.from)! + 1);
+    for (const id of ids) {
+      const port = ports.get(id);
+      if (port) layer.set(id, port === 'in' ? 0 : last);
+    }
+  }
   const graph = virtualGraph(ids, acyclic, layer);
   const layers = orderLayers(graph, ids);
-  const center = assignY(layers, graph, options);
+  const center = assignY(layers, graph, options, size);
   let top = Number.POSITIVE_INFINITY;
   let bottom = Number.NEGATIVE_INFINITY;
   for (const [id, value] of center) {
-    const half = graph.dummy.has(id) ? 0 : options.nodeHeight / 2;
+    const half = graph.dummy.has(id) ? 0 : size(id).height / 2;
     top = Math.min(top, value - half);
     bottom = Math.max(bottom, value + half);
   }
-  const stride = options.nodeWidth + options.layerGap;
+  // Each layer is as wide as its widest node; a layer of ports only is a line, set close.
+  const widths = layers.map((members) =>
+    Math.max(0, ...members.filter((id) => !graph.dummy.has(id)).map((id) => size(id).width)),
+  );
+  const lefts: number[] = [];
+  widths.forEach((width, at) => {
+    if (at === 0) lefts.push(0);
+    else {
+      const before = widths[at - 1]!;
+      const gap = before === 0 || width === 0 ? options.portGap : options.layerGap;
+      lefts.push(lefts[at - 1]! + before + gap);
+    }
+  });
   const nodes = new Map<string, PositionedNode>();
   layers.forEach((members, at) => {
     let order = 0;
     for (const id of members) {
       if (graph.dummy.has(id)) continue;
+      const { width, height } = size(id);
       nodes.set(id, {
         id,
-        x: at * stride,
-        y: center.get(id)! - top - options.nodeHeight / 2,
+        x: lefts[at]!,
+        y: center.get(id)! - top - height / 2,
+        width,
+        height,
         layer: at,
         order: order++,
         component,
       });
     }
   });
-  const routed: RoutedEdge[] = acyclic.map((edge, index) => {
+  const layerOf = (id: string) => layer.get(id) ?? Number(id.slice(id.lastIndexOf(':') + 1));
+  const routed: FlatEdge[] = acyclic.map((edge, index) => {
     const chain = graph.chains[index]!;
-    const points = chain.map((id, step) => {
+    const points: Point[] = [];
+    let lead = 1;
+    chain.forEach((id, step) => {
       const y = center.get(id)! - top;
-      const x = layer.get(id) ?? Number(id.slice(id.lastIndexOf(':') + 1));
-      const left = x * stride;
-      if (step === 0) return { x: left + options.nodeWidth, y };
-      if (step === chain.length - 1) return { x: left, y };
-      return { x: left + options.nodeWidth / 2, y };
+      const at = layerOf(id);
+      const left = lefts[at]!;
+      const right = left + widths[at]!;
+      if (step === 0) {
+        points.push({ x: left + size(id).width, y });
+        // A node narrower than its layer leaves level, past the wider ones beside it.
+        if (size(id).width < widths[at]!) {
+          points.push({ x: right, y });
+          lead = 2;
+        }
+      } else if (step === chain.length - 1) points.push({ x: left, y });
+      else if (widths[at]! <= options.nodeWidth) points.push({ x: (left + right) / 2, y });
+      // Through a layer wider than a card (a group's), level from one side to the other.
+      else points.push({ x: left, y }, { x: right, y });
     });
     return edge.reversed
-      ? { from: edge.to, to: edge.from, points: points.reverse(), reversed: true }
-      : { from: edge.from, to: edge.to, points, reversed: false };
+      ? {
+          from: edge.to,
+          to: edge.from,
+          points: points.reverse(),
+          reversed: true,
+          lead: 1,
+        }
+      : { from: edge.from, to: edge.to, points, reversed: false, lead };
   });
-  return {
-    nodes,
-    edges: routed,
-    width: layers.length * stride - options.layerGap,
-    height: bottom - top,
-    layers: layers.length,
-  };
+  const width = layers.length > 0 ? lefts.at(-1)! + widths.at(-1)! : 0;
+  return { nodes, edges: routed, width, height: bottom - top };
 }
 
-/** Lays the graph out; nodes keep the order given wherever nothing else decides it. */
-export function layoutGraph(
+/**
+ * Lays out nodes of any size with no groups: components stacked, largest first, and the
+ * isolated nodes packed in rows beneath them.
+ */
+function layoutFlat(
   ids: readonly string[],
-  given: readonly LayoutEdge[],
-  partial: Partial<LayoutOptions> = {},
-): GraphLayout {
-  const options = { ...DEFAULT_LAYOUT, ...partial };
-  const unique = [...new Set(ids)];
-  const edges = cleanEdges(unique, given);
-  const split = components(unique, edges);
+  edges: readonly LayoutEdge[],
+  options: LayoutOptions,
+  size: SizeOf,
+  ports: Ports = new Map(),
+  isolatedColumns = options.isolatedColumns,
+): FlatLayout {
+  const split = components(ids, edges);
   const nodes = new Map<string, PositionedNode>();
-  const routed: RoutedEdge[] = [];
+  const routed: FlatEdge[] = [];
+  const stride = options.nodeWidth + options.layerGap;
   let top = 0;
   let width = 0;
-  let widestLayers = 0;
   split.components.forEach((members, index) => {
     const inside = new Set(members);
     const own = edges.filter((edge) => inside.has(edge.from));
-    const laid = layoutComponent(members, own, options, index);
+    const laid = layoutComponent(members, own, options, index, size, ports);
     const shift = (point: Point) => ({ x: point.x, y: point.y + top });
     for (const node of laid.nodes.values()) nodes.set(node.id, { ...node, y: node.y + top });
     for (const edge of laid.edges) routed.push({ ...edge, points: edge.points.map(shift) });
     top += laid.height + options.componentGap;
     width = Math.max(width, laid.width);
-    widestLayers = Math.max(widestLayers, laid.layers);
   });
   if (split.isolated.length > 0) {
     const columns = Math.max(
       1,
-      options.isolatedColumns ??
-        Math.max(widestLayers, Math.ceil(Math.sqrt(split.isolated.length * 2))),
+      isolatedColumns ??
+        Math.max(
+          Math.round((width + options.layerGap) / stride),
+          Math.ceil(Math.sqrt(split.isolated.length * 2)),
+        ),
     );
-    split.isolated.forEach((id, index) => {
-      const column = index % columns;
-      const row = Math.floor(index / columns);
+    // Rows as wide as that many cards, or the widest component; a group wider takes a row.
+    const room = Math.max(width, columns * stride - options.layerGap);
+    let x = 0;
+    let row = 0;
+    let column = 0;
+    let rowHeight = 0;
+    let used = 0;
+    for (const id of split.isolated) {
+      const box = size(id);
+      if (column > 0 && x + box.width > room) {
+        top += rowHeight + options.nodeGap;
+        x = 0;
+        row += 1;
+        column = 0;
+        rowHeight = 0;
+      }
       nodes.set(id, {
         id,
-        x: column * (options.nodeWidth + options.layerGap),
-        y: top + row * (options.nodeHeight + options.nodeGap),
+        x,
+        y: top,
+        width: box.width,
+        height: box.height,
         layer: column,
         order: row,
         component: -1,
       });
-    });
-    const rows = Math.ceil(split.isolated.length / columns);
-    const used = Math.min(columns, split.isolated.length);
-    width = Math.max(width, used * (options.nodeWidth + options.layerGap) - options.layerGap);
-    top += rows * (options.nodeHeight + options.nodeGap) - options.nodeGap + options.componentGap;
+      used = Math.max(used, x + box.width);
+      x += box.width + options.layerGap;
+      column += 1;
+      rowHeight = Math.max(rowHeight, box.height);
+    }
+    width = Math.max(width, used);
+    top += rowHeight + options.componentGap;
   }
   const height = Math.max(0, top - options.componentGap);
   return { nodes, edges: routed, width: Math.max(0, width), height };
+}
+
+/** Each node's strongly connected component, so an edge inside one is part of a real cycle. */
+function cycleGroups(ids: readonly string[], edges: readonly LayoutEdge[]) {
+  const out = new Map<string, string[]>(ids.map((id) => [id, []]));
+  for (const edge of edges) out.get(edge.from)?.push(edge.to);
+  const index = new Map<string, number>();
+  const low = new Map<string, number>();
+  const group = new Map<string, number>();
+  const stack: string[] = [];
+  const onStack = new Set<string>();
+  let counter = 0;
+  for (const root of ids) {
+    if (index.has(root)) continue;
+    // Tarjan's walk with an explicit stack of frames.
+    const frames: { id: string; next: number }[] = [{ id: root, next: 0 }];
+    index.set(root, counter);
+    low.set(root, counter++);
+    stack.push(root);
+    onStack.add(root);
+    while (frames.length > 0) {
+      const frame = frames[frames.length - 1]!;
+      const outgoing = out.get(frame.id)!;
+      if (frame.next < outgoing.length) {
+        const next = outgoing[frame.next++]!;
+        if (!index.has(next)) {
+          index.set(next, counter);
+          low.set(next, counter++);
+          stack.push(next);
+          onStack.add(next);
+          frames.push({ id: next, next: 0 });
+        } else if (onStack.has(next))
+          low.set(frame.id, Math.min(low.get(frame.id)!, index.get(next)!));
+        continue;
+      }
+      frames.pop();
+      const parent = frames[frames.length - 1];
+      if (parent) low.set(parent.id, Math.min(low.get(parent.id)!, low.get(frame.id)!));
+      if (low.get(frame.id) === index.get(frame.id)) {
+        let member: string;
+        do {
+          member = stack.pop()!;
+          onStack.delete(member);
+          group.set(member, index.get(frame.id)!);
+        } while (member !== frame.id);
+      }
+    }
+  }
+  return group;
+}
+
+const portIn = (id: string) => `\u0001in:${id}`;
+const portOut = (id: string) => `\u0001out:${id}`;
+
+/**
+ * Lays the graph out; nodes keep the order given wherever nothing else decides it. `groups`
+ * draws each group's members inside it, one level deep.
+ */
+export function layoutGraph(
+  ids: readonly string[],
+  given: readonly LayoutEdge[],
+  partial: Partial<LayoutOptions> = {},
+  groups: LayoutGroups = new Map(),
+): GraphLayout {
+  const options = { ...DEFAULT_LAYOUT, ...partial };
+  const unique = [...new Set(ids)];
+  const edges = cleanEdges(unique, given);
+  const card: Size = { width: options.nodeWidth, height: options.nodeHeight };
+  const known = new Set(unique);
+
+  // Each member in one group only, never a group itself.
+  const owner = new Map<string, string>();
+  const members = new Map<string, string[]>();
+  for (const [group, list] of groups) {
+    if (!known.has(group) || owner.has(group)) continue;
+    const own: string[] = [];
+    for (const id of list)
+      if (known.has(id) && id !== group && !groups.has(id) && !owner.has(id)) {
+        owner.set(id, group);
+        own.push(id);
+      }
+    members.set(group, own);
+  }
+  if (members.size === 0) {
+    const flat = layoutFlat(unique, edges, options, () => card);
+    return {
+      nodes: flat.nodes,
+      edges: flat.edges.map(({ lead: _, ...edge }) => edge),
+      width: flat.width,
+      height: flat.height,
+    };
+  }
+
+  const rep = (id: string) => owner.get(id) ?? id;
+  const inner = new Map<string, LayoutEdge[]>([...members.keys()].map((id) => [id, []]));
+  const ports = new Map<string, Map<string, 'in' | 'out'>>(
+    [...members.keys()].map((id) => [id, new Map()]),
+  );
+  const top: LayoutEdge[] = [];
+  for (const edge of edges) {
+    const [from, to] = [rep(edge.from), rep(edge.to)];
+    if (from === to) {
+      // Between two of a group's members; a parent and its own subtask are not drawn.
+      if (owner.has(edge.from) && owner.has(edge.to)) inner.get(from)!.push(edge);
+      continue;
+    }
+    top.push({ from, to });
+    if (owner.has(edge.from)) {
+      ports.get(from)!.set(portOut(edge.from), 'out');
+      inner.get(from)!.push({ from: edge.from, to: portOut(edge.from) });
+    }
+    if (owner.has(edge.to)) {
+      ports.get(to)!.set(portIn(edge.to), 'in');
+      inner.get(to)!.push({ from: portIn(edge.to), to: edge.to });
+    }
+  }
+
+  // Each group's contents, and the box they make.
+  const contents = new Map<string, FlatLayout>();
+  const boxes = new Map<string, Size>();
+  for (const [group, list] of members) {
+    const own = ports.get(group)!;
+    const laid = layoutFlat(
+      [...list, ...own.keys()],
+      cleanEdges([...list, ...own.keys()], inner.get(group)!),
+      options,
+      (id) => (own.has(id) ? { width: 0, height: 0 } : card),
+      own,
+      // Unlinked subtasks stand two abreast, keeping a group compact.
+      Math.min(2, Math.max(1, list.length)),
+    );
+    contents.set(group, laid);
+    boxes.set(
+      group,
+      list.length === 0
+        ? { width: options.nodeWidth, height: options.groupHeader + options.groupPadding / 2 }
+        : {
+            width: Math.max(options.nodeWidth, laid.width + options.groupPadding * 2),
+            height: options.groupHeader + laid.height + options.groupPadding,
+          },
+    );
+  }
+
+  const topIds = unique.filter((id) => !owner.has(id));
+  const outer = layoutFlat(topIds, cleanEdges(topIds, top), options, (id) => boxes.get(id) ?? card);
+  const nodes = new Map<string, PositionedNode>();
+  const placedIn = new Map<string, Map<string, PositionedNode>>();
+  for (const node of outer.nodes.values()) {
+    nodes.set(node.id, node);
+    const laid = contents.get(node.id);
+    if (!laid) continue;
+    const ox = node.x + options.groupPadding;
+    const oy = node.y + options.groupHeader;
+    const placed = new Map<string, PositionedNode>();
+    for (const child of laid.nodes.values())
+      placed.set(child.id, {
+        ...child,
+        x: child.x + ox,
+        y: child.y + oy,
+        layer: node.layer,
+        order: node.order,
+        component: node.component,
+        group: node.id,
+        inner: { layer: child.layer, order: child.order },
+      });
+    placedIn.set(node.id, placed);
+    for (const child of placed.values())
+      if (!ports.get(node.id)!.has(child.id)) nodes.set(child.id, child);
+  }
+  const shiftOf = (group: string) => {
+    const box = outer.nodes.get(group)!;
+    return (point: Point) => ({
+      x: point.x + box.x + options.groupPadding,
+      y: point.y + box.y + options.groupHeader,
+    });
+  };
+  const innerRoute = (group: string, from: string, to: string) =>
+    contents
+      .get(group)!
+      .edges.find((edge) => edge.from === from && edge.to === to)
+      ?.points.map(shiftOf(group));
+  const topRoute = new Map(outer.edges.map((edge) => [`${edge.from}\n${edge.to}`, edge]));
+  const cycle = cycleGroups(unique, edges);
+  const cyclic = (edge: LayoutEdge) => cycle.get(edge.from) === cycle.get(edge.to);
+  const headerY = (group: string) => outer.nodes.get(group)!.y + options.groupHeader / 2;
+  const portY = (group: string, port: string) => placedIn.get(group)?.get(port)?.y;
+
+  const routed: RoutedEdge[] = [];
+  for (const edge of edges) {
+    const [from, to] = [rep(edge.from), rep(edge.to)];
+    if (from === to) {
+      if (!owner.has(edge.from) || !owner.has(edge.to)) continue;
+      const found = contents
+        .get(from)!
+        .edges.find((route) => route.from === edge.from && route.to === edge.to);
+      if (found)
+        routed.push({
+          from: edge.from,
+          to: edge.to,
+          points: found.points.map(shiftOf(from)),
+          reversed: found.reversed,
+        });
+      continue;
+    }
+    const route = topRoute.get(`${from}\n${to}`);
+    if (!route) continue;
+    const points = route.points.map((point) => ({ ...point }));
+    if (route.reversed) {
+      // Against the flow it leaves and meets the boxes at their sides; red only for a real cycle.
+      routed.push({ from: edge.from, to: edge.to, points, reversed: cyclic(edge) });
+      continue;
+    }
+    const before: Point[] = [];
+    const after: Point[] = [];
+    const startY = owner.has(edge.from)
+      ? portY(from, portOut(edge.from))
+      : members.has(from)
+        ? headerY(from)
+        : undefined;
+    if (startY !== undefined) for (let at = 0; at < route.lead; at++) points[at]!.y = startY;
+    const endY = owner.has(edge.to)
+      ? portY(to, portIn(edge.to))
+      : members.has(to)
+        ? headerY(to)
+        : undefined;
+    if (endY !== undefined) points[points.length - 1]!.y = endY;
+    if (owner.has(edge.from))
+      before.push(...(innerRoute(from, edge.from, portOut(edge.from)) ?? []));
+    if (owner.has(edge.to)) after.push(...(innerRoute(to, portIn(edge.to), edge.to) ?? []));
+    routed.push({
+      from: edge.from,
+      to: edge.to,
+      points: [...before, ...points, ...after],
+      reversed: false,
+    });
+  }
+  return { nodes, edges: routed, width: outer.width, height: outer.height };
 }
 
 /**

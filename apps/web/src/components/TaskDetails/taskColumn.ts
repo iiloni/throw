@@ -43,6 +43,27 @@ export function columnOpacity(progress: number) {
   return progress <= 0.3 ? 0 : (progress - 0.3) / 0.7;
 }
 
+/** One kind of extra the column holds, and whether what it is counted from is still loading. */
+export type ColumnSource = { has: boolean; loading: boolean };
+
+/**
+ * Whether the extras changed by a loaded source's own change, such as a tag picked, which
+ * springs; a source that is loading, or has only just loaded, puts them in place at once, so
+ * opening a task does not replay the column's entry. Each source is judged on its own: one
+ * still loading (GitHub's, which sync after a cold start's first paint) does not keep a tag
+ * picked meanwhile from springing. Sources are compared by position.
+ */
+export function columnChangeLoaded(
+  previous: readonly ColumnSource[],
+  next: readonly ColumnSource[],
+) {
+  return next.every((source, index) => {
+    const before = previous[index];
+    if (!before) return !source.loading;
+    return source.has === before.has || (!source.loading && !before.loading);
+  });
+}
+
 /**
  * How much of a folding inline copy is drawn at a given amount: its natural height, or a
  * share of its measured one while it folds.
@@ -103,4 +124,53 @@ export function workspaceMaxWidth({
 }): number | 'none' {
   if (progress <= 0) return 'none';
   return CARD_MAX + beside + (1 - progress) * paneWidth;
+}
+
+/**
+ * Writing beside the comments (THR-254): in a workspace, the comment being written can take a
+ * pane of its own beyond the thread, so a long comment can be read while it is answered. The
+ * card keeps at least this much beside the thread and that pane.
+ */
+export const REPLY_CARD_MIN = 400;
+
+/**
+ * How wide the task's content rests in a workspace: the pane's width, up to the card's
+ * measure with the column (when it holds anything) and the activity pane beside it.
+ */
+export function workspaceContentWidth({
+  paneWidth,
+  activity,
+  column,
+}: {
+  paneWidth: number;
+  activity: number;
+  column: boolean;
+}) {
+  return Math.min(
+    paneWidth,
+    CARD_MAX + (column ? COLUMN_WIDTH + COLUMN_GAP : 0) + activity + ACTIVITY_GAP,
+  );
+}
+
+/**
+ * The pane a comment is written in beside the thread: as wide as the thread, and how much
+ * wider the task's content grows for it (`grow`). It takes the column's room first, then the
+ * margin a centred workspace leaves in the pane, and only then the card's, which keeps
+ * `REPLY_CARD_MIN`; past that the pane itself narrows, to no less than the thread's narrowest.
+ */
+export function sideReplyLayout({
+  paneWidth,
+  activity,
+  column,
+}: {
+  paneWidth: number;
+  activity: number;
+  column: boolean;
+}) {
+  const rest = workspaceContentWidth({ paneWidth, activity, column });
+  const freed = column ? COLUMN_WIDTH + COLUMN_GAP : 0;
+  const content = Math.min(paneWidth, rest + Math.max(0, activity + ACTIVITY_GAP - freed));
+  const room = content - activity - 2 * ACTIVITY_GAP - REPLY_CARD_MIN;
+  const width = Math.round(Math.max(ACTIVITY_MIN, Math.min(activity, room)));
+  return { width, grow: content - rest };
 }

@@ -2,9 +2,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { createHmac, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { type APIRequestContext, expect, type Route, test } from '@playwright/test';
+import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import {
   changeCursorErrorSchema,
   type McpOutput,
@@ -16,9 +14,19 @@ import {
   mcpTokensResponseSchema,
 } from '../packages/shared/src/mcpTokens';
 import { STARTER_STATUSES } from '../packages/shared/src/statuses';
-import { APP_LOAD_TIMEOUT, createAccount, shapeRows, signUp } from './helpers';
+import { parseTimestamptz } from '../packages/shared/src/sync';
+import { type APIRequestContext, expect, type Route, test } from './fixtures';
+import {
+  APP_LOAD_TIMEOUT,
+  connectMcp,
+  createAccount,
+  mcpEndpoint as endpoint,
+  mcpFetch,
+  retryMcpRateLimit,
+  shapeRows,
+  signUp,
+} from './helpers';
 
-const endpoint = () => new URL('/api/mcp', test.info().project.use.baseURL);
 type Account = Awaited<ReturnType<typeof createAccount>>;
 
 async function makeToken(request: APIRequestContext, account: Account, workspaceId?: string) {
@@ -58,23 +66,8 @@ async function makeProject(request: APIRequestContext, account: Account, workspa
   return project;
 }
 
-async function connect(token: string) {
-  const client = new Client({ name: 'Throw test agent', version: '1.0.0' });
-  await client.connect(
-    new StreamableHTTPClientTransport(endpoint(), {
-      requestInit: { headers: { Authorization: `Bearer ${token}` } },
-      // All test accounts share the runner's IP. The server rejects a 429 before dispatch.
-      fetch: async (input, init) => {
-        const response = await fetch(input, init);
-        const seconds = Number(response.headers.get('Retry-After'));
-        if (response.status !== 429 || !(seconds > 0 && seconds <= 60)) return response;
-        await response.body?.cancel();
-        await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
-        return fetch(input, init);
-      },
-    }),
-  );
-  return client;
+function connect(token: string) {
+  return connectMcp(token, 'Throw test agent');
 }
 
 async function call<T extends McpToolName>(
@@ -95,41 +88,42 @@ test('MCP authenticates only its own tokens and revocation applies to an initial
   const headers = { Authorization: `Bearer ${item.token}` };
 
   for (const credentials of [{}, account.headers, { Authorization: 'Bearer invalid' }]) {
-    const response = await fetch(endpoint(), { method: 'POST', headers: credentials });
+    const response = await mcpFetch(endpoint(), { method: 'POST', headers: credentials });
     expect(response.status).toBe(401);
     expect(response.headers.get('www-authenticate')).toContain('Bearer');
   }
   expect(
     (
-      await fetch(endpoint(), {
+      await mcpFetch(endpoint(), {
         method: 'POST',
         headers: { ...headers, Origin: 'https://example.com' },
       })
     ).status,
   ).toBe(403);
-  const preflight = await fetch(endpoint(), {
+  const preflight = await mcpFetch(endpoint(), {
     method: 'OPTIONS',
     headers: { Origin: 'https://example.com', 'Access-Control-Request-Method': 'POST' },
   });
   expect(preflight.headers.get('access-control-allow-origin')).toBeNull();
-  const unsupportedMethod = await fetch(endpoint(), { method: 'GET', headers });
+  const unsupportedMethod = await mcpFetch(endpoint(), { method: 'GET', headers });
   expect(unsupportedMethod.status).toBe(405);
   expect(unsupportedMethod.headers.get('allow')).toBe('POST');
   const payload = new Uint8Array(1024 * 1024 + 1);
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      controller.enqueue(payload);
-      controller.close();
-    },
-  });
-  const chunked: RequestInit & { duplex: 'half' } = {
-    method: 'POST',
-    headers: { ...headers, 'Content-Type': 'application/json' },
-    body: stream,
-    duplex: 'half',
-  };
-  expect((await fetch(endpoint(), { ...chunked, body: payload })).status).toBe(413);
-  expect((await fetch(endpoint(), chunked)).status).toBe(413);
+  const post = { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' } };
+  expect((await mcpFetch(endpoint(), { ...post, body: payload })).status).toBe(413);
+  // A stream is spent once sent, so each attempt streams a new one.
+  const chunked = () =>
+    fetch(endpoint(), {
+      ...post,
+      body: new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(payload);
+          controller.close();
+        },
+      }),
+      duplex: 'half',
+    } as RequestInit & { duplex: 'half' });
+  expect((await retryMcpRateLimit(chunked)).status).toBe(413);
 
   expect(
     (
@@ -219,7 +213,7 @@ test('an MCP token is limited to one workspace, including against UUIDs from ano
   }
 });
 
-test('MCP clients read layered workflow instructions and cannot write them @api', async ({
+test('MCP clients read and edit layered instructions alongside Settings @api', async ({
   request,
 }) => {
   const account = await createAccount(request);
@@ -237,6 +231,9 @@ test('MCP clients read layered workflow instructions and cannot write them @api'
   const before = await connect(token);
   const orientation = before.getInstructions();
   expect(orientation).toContain('Throw is a task board');
+  // The connection's agent speaks last, after the workspace (THR-201).
+  const identity = '\n\nThis connection acts as the agent “Queue agent”';
+  expect(orientation).toContain(identity);
   await before.close();
 
   expect((await patch(workspacePath, { instructions: '  Never close a task.\n' })).status()).toBe(
@@ -253,7 +250,10 @@ test('MCP clients read layered workflow instructions and cannot write them @api'
   const client = await connect(token);
   try {
     expect(client.getInstructions()).toBe(
-      `${orientation}\n\nWorkflow instructions for the workspace “Personal”:\n\nNever close a task.`,
+      orientation.replace(
+        identity,
+        `\n\nWorkflow instructions for the workspace “Personal”:\n\nNever close a task.${identity}`,
+      ),
     );
     const read = async () => ({
       workspace: (await call(client, 'list_workspaces')).items[0]?.instructions,
@@ -262,20 +262,42 @@ test('MCP clients read layered workflow instructions and cannot write them @api'
     const written = { workspace: 'Never close a task.', project: 'Branch from main.' };
     expect(await read()).toEqual(written);
 
-    const operationId = structureId();
-    for (const [name, args] of [
-      [
-        'update_project',
-        {
-          operationId,
-          projectId: project.id,
-          changes: { instructions: { before: 'Branch from main.', after: 'Anything goes.' } },
-        },
-      ],
-      ['create_project', { operationId, name: 'Loophole', instructions: 'Anything goes.' }],
-    ] as const)
-      expect((await client.callTool({ name, arguments: args })).isError).toBe(true);
-    expect(await read()).toEqual(written);
+    const projectEdit = { before: written.project, after: '  Test before merging.  ' };
+    const updated = await call(client, 'update_project', {
+      operationId: structureId(),
+      projectId: project.id,
+      changes: { instructions: projectEdit },
+    });
+    expect(updated.current.instructions).toBe('Test before merging.');
+    const stale = await call(client, 'update_project', {
+      operationId: structureId(),
+      projectId: project.id,
+      changes: { instructions: projectEdit, name: { before: 'Renamed', after: 'Stale' } },
+    });
+    expect(stale).toMatchObject({
+      outcome: 'conflict',
+      conflicts: ['instructions'],
+      current: { name: 'Renamed', instructions: 'Test before merging.' },
+    });
+
+    // Of two simultaneous edits based on the same read, exactly one may apply.
+    for (const name of ['update_workspace_instructions', 'update_agent_instructions'] as const) {
+      const before = name === 'update_workspace_instructions' ? written.workspace : null;
+      const edits = await Promise.all(
+        ['Check with the team.', 'Ask for review.'].map((after) =>
+          call(client, name, { operationId: structureId(), before, after }),
+        ),
+      );
+      expect(edits.map(({ outcome }) => outcome).sort()).toEqual(['applied', 'conflict']);
+      expect(edits[0]!.current).toEqual(edits[1]!.current);
+      const fresh = await connect(token);
+      try {
+        expect(fresh.getInstructions()).toContain(edits[0]!.current.instructions!);
+      } finally {
+        await fresh.close();
+      }
+    }
+    expect((await read()).project).toBe('Test before merging.');
 
     for (const path of [workspacePath, projectPath])
       expect((await patch(path, { instructions: ' ' })).status()).toBe(200);
@@ -303,6 +325,46 @@ test('MCP checks membership again when a credential still exists @api', async ({
     await expect(client.listTools()).rejects.toMatchObject({ code: 401 });
     const inventory = await request.get('/api/mcp-tokens', { headers: account.headers });
     expect(mcpTokensResponseSchema.parse(await inventory.json()).tokens).toContainEqual(metadata);
+  } finally {
+    await client.close();
+  }
+});
+
+test('MCP activity syncs privately and an Electric timestamp marks it read @api', async ({
+  request,
+}) => {
+  const owner = await createAccount(request);
+  const stranger = await createAccount(request);
+  const credential = await makeToken(request, owner);
+  const project = await makeProject(request, owner, credential.metadata.workspaceId);
+  const { headers } = owner;
+  const saved = await request.patch('/api/notifications/settings', {
+    headers,
+    data: { newTasks: true },
+  });
+  expect(saved.status()).toBe(200);
+  const client = await connect(credential.token);
+  try {
+    const { task } = await call(client, 'create_task', {
+      projectId: project.id,
+      title: 'Check the release',
+    });
+    await call(client, 'add_comment', { task: task.id, body: 'Ready to review' });
+    const rows = () => shapeRows(request, 'notifications', headers);
+    await expect
+      .poll(rows)
+      .toMatchObject([
+        { user_id: owner.user.id, task_id: task.id, event_count: '2', latest_kind: 'comment' },
+      ]);
+    expect(await shapeRows(request, 'notifications', stranger.headers)).toEqual([]);
+    const [row] = await rows();
+    const readAt = parseTimestamptz(String(row!.last_event_at));
+    const marked = await request.post('/api/notifications/read', {
+      headers,
+      data: [{ taskId: task.id, readAt }],
+    });
+    expect(marked.status()).toBe(200);
+    await expect.poll(async () => (await rows())[0]?.read_at).toBe(row!.last_event_at);
   } finally {
     await client.close();
   }
@@ -576,10 +638,9 @@ test('MCP creates, edits and orders projects and replays concurrent or delayed r
       placement: { side: 'after', neighborId: other.id },
     });
     expect(moved.current.position > other.position).toBe(true);
-    expect((await call(client, 'list_projects')).items.find(({ id }) => id === projectId)).toEqual({
-      ...moved.current,
-      instructions: null,
-    });
+    expect((await call(client, 'list_projects')).items.find(({ id }) => id === projectId)).toEqual(
+      moved.current,
+    );
     const restored = await call(client, 'move_project', {
       operationId: structureId(),
       projectId,

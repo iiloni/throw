@@ -35,6 +35,7 @@ function serverCapability(preference: string) {
   };
 
   return {
+    isSupported: supported,
     useSupport: () => useSyncExternalStore(store.subscribe, supported),
     readStorage(key: string | null) {
       if (!key?.startsWith(prefix)) return;
@@ -57,6 +58,11 @@ function serverCapability(preference: string) {
       await checkCompatibility(force);
       if (!supported()) throw new CompatibilityError('server-too-old');
     },
+    /** Holds a shape back until a live bootstrap response says the server has it. */
+    async waitForSupport(signal?: AbortSignal | null) {
+      await checkCompatibility();
+      await waitForSync(supported, signal, store.subscribe);
+    },
   };
 }
 
@@ -66,12 +72,32 @@ const githubReleasesServer = createStore<string | null>(null);
 const taskSize = serverCapability('task-size');
 const statusColor = serverCapability('status-color');
 const workflowInstructions = serverCapability('workflow-instructions');
+const mcpInstructionWrites = serverCapability('mcp-instruction-writes');
+const commentReactions = serverCapability('comment-reactions');
+const customProjectIcons = serverCapability('custom-project-icons');
+const commentReplies = serverCapability('comment-replies');
+const agentAccess = serverCapability('agent-access');
+const multiAgentTokens = serverCapability('multi-agent-tokens');
+const linkPreviews = serverCapability('link-previews');
+const reminders = serverCapability('reminders');
+const commentReads = serverCapability('comment-reads');
+const notifications = serverCapability('notifications');
 
 // A capability saved by one tab also updates the other tabs' live values.
 window.addEventListener('storage', ({ key }) => {
   taskSize.readStorage(key);
   statusColor.readStorage(key);
   workflowInstructions.readStorage(key);
+  mcpInstructionWrites.readStorage(key);
+  commentReactions.readStorage(key);
+  customProjectIcons.readStorage(key);
+  commentReplies.readStorage(key);
+  agentAccess.readStorage(key);
+  multiAgentTokens.readStorage(key);
+  linkPreviews.readStorage(key);
+  reminders.readStorage(key);
+  commentReads.readStorage(key);
+  notifications.readStorage(key);
 });
 
 export const useTaskSizeSupport = taskSize.useSupport;
@@ -79,7 +105,57 @@ export const ensureTaskSizeSupport = taskSize.ensureSupport;
 export const useStatusColorSupport = statusColor.useSupport;
 export const ensureStatusColorSupport = statusColor.ensureSupport;
 export const useInstructionsSupport = workflowInstructions.useSupport;
+export const useMcpInstructionWritesSupport = mcpInstructionWrites.useSupport;
 export const ensureInstructionsSupport = workflowInstructions.ensureSupport;
+/** Reactions show only where the server keeps them (ADR 0003); an older one hides them. */
+export const useCommentReactionsSupport = commentReactions.useSupport;
+export const ensureCommentReactionsSupport = commentReactions.ensureSupport;
+export const waitForCommentReactions = commentReactions.waitForSupport;
+/** Uploaded project icons: an older server shows bundled icons only and has no icons shape. */
+export const useCustomProjectIconsSupport = customProjectIcons.useSupport;
+export const ensureCustomProjectIconsSupport = customProjectIcons.ensureSupport;
+export const waitForCustomProjectIcons = customProjectIcons.waitForSupport;
+/** Replies and the mention list: an older server refuses a reply's target and has no list. */
+export const useCommentRepliesSupport = commentReplies.useSupport;
+export const ensureCommentRepliesSupport = commentReplies.ensureSupport;
+/** Agents' access tiers and projects: an older server refuses them and grants every agent all. */
+export const useAgentAccessSupport = agentAccess.useSupport;
+export const ensureAgentAccessSupport = agentAccess.ensureSupport;
+/**
+ * Tokens and apps shared by several agents (THR-237): an older server refuses their fields and
+ * pins every token to one agent, so the scope choice and its editing stay hidden.
+ */
+export const useMultiAgentTokensSupport = multiAgentTokens.useSupport;
+export const ensureMultiAgentTokensSupport = multiAgentTokens.ensureSupport;
+/** Link previews (ADR 0020): an older server has no previews shape, so links show bare. */
+export const useLinkPreviewsSupport = linkPreviews.useSupport;
+export const ensureLinkPreviewsSupport = linkPreviews.ensureSupport;
+export const waitForLinkPreviews = linkPreviews.waitForSupport;
+/**
+ * Personal reminders and Web Push (ADR 0021): an older server has neither the shape nor the
+ * routes, so the controls stay hidden and queued reminder writes wait for one that does.
+ */
+export const useRemindersSupport = reminders.useSupport;
+export const ensureRemindersSupport = reminders.ensureSupport;
+export const waitForReminders = reminders.waitForSupport;
+/** Whether the server last said it keeps reminders, for code outside React. */
+export const remindersSupported = reminders.isSupported;
+/**
+ * Comment read state kept per account (THR-240): an older server has neither the shape nor the
+ * route, so each device keeps reading only its own record (`lib/commentsSeen.ts`).
+ */
+export const useCommentReadsSupport = commentReads.useSupport;
+export const ensureCommentReadsSupport = commentReads.ensureSupport;
+export const waitForCommentReads = commentReads.waitForSupport;
+export const commentReadsSupported = commentReads.isSupported;
+/**
+ * Activity notifications (ADR 0023): an older server has neither the shape nor the routes, so
+ * the settings stay hidden and queued reads wait for one that does.
+ */
+export const useNotificationsSupport = notifications.useSupport;
+export const ensureNotificationsSupport = notifications.ensureSupport;
+export const waitForNotifications = notifications.waitForSupport;
+export const notificationsSupported = notifications.isSupported;
 
 let checkedUntil = 0;
 let checking: Promise<void> | null = null;
@@ -98,6 +174,16 @@ export function checkCompatibility(force = false): Promise<void> {
       taskSize.remember(server, false);
       statusColor.remember(server, false);
       workflowInstructions.remember(server, false);
+      mcpInstructionWrites.remember(server, false);
+      commentReactions.remember(server, false);
+      customProjectIcons.remember(server, false);
+      commentReplies.remember(server, false);
+      agentAccess.remember(server, false);
+      multiAgentTokens.remember(server, false);
+      linkPreviews.remember(server, false);
+      reminders.remember(server, false);
+      commentReads.remember(server, false);
+      notifications.remember(server, false);
       githubLinksServer.set(null);
       githubReleasesServer.set(null);
       updateSyncStatus({ incompatibility: 'server-too-old' });
@@ -109,6 +195,16 @@ export function checkCompatibility(force = false): Promise<void> {
       taskSize.remember(server, range.data.taskSize);
       statusColor.remember(server, range.data.statusColor);
       workflowInstructions.remember(server, range.data.workflowInstructions);
+      mcpInstructionWrites.remember(server, range.data.mcpInstructionWrites);
+      commentReactions.remember(server, range.data.commentReactions);
+      customProjectIcons.remember(server, range.data.customProjectIcons);
+      commentReplies.remember(server, range.data.commentReplies);
+      agentAccess.remember(server, range.data.agentAccess);
+      multiAgentTokens.remember(server, range.data.multiAgentTokens);
+      linkPreviews.remember(server, range.data.linkPreviews);
+      reminders.remember(server, range.data.reminders);
+      commentReads.remember(server, range.data.commentReads);
+      notifications.remember(server, range.data.notifications);
       githubLinksServer.set(range.data.githubTaskLinks ? server : null);
       githubReleasesServer.set(range.data.githubReleases ? server : null);
       updateSyncStatus({

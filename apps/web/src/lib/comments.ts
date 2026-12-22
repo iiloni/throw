@@ -1,6 +1,12 @@
-import { type CommentBody, commentBodySchema } from '@throw/shared';
+import { type CommentBody, commentBodySchema, reactionEmojiSchema } from '@throw/shared';
 import { uuidv7 } from 'uuidv7';
-import { commentsCollection, signedInUserId, tasksCollection, write } from './collections';
+import {
+  commentReactionsCollection,
+  commentsCollection,
+  signedInUserId,
+  tasksCollection,
+  write,
+} from './collections';
 
 /** A JSON value with its object keys sorted, so equal documents serialize alike. */
 function sortedKeys(value: unknown): unknown {
@@ -28,13 +34,17 @@ function requireOwnComment(id: string) {
 }
 
 /**
- * Writes a comment on a task, offline too. It has no time until the server receives it, and
- * the timeline shows it last until then. Returns its id.
+ * Writes a comment on a task, offline too, as a reply to `replyToId` (another comment on the
+ * same task) if given. It has no time until the server receives it, and the timeline shows it
+ * last until then. Returns its id.
  */
-export function addComment(taskId: string, body: CommentBody) {
+export function addComment(taskId: string, body: CommentBody, replyToId: string | null = null) {
   const task = tasksCollection.get(taskId);
   if (!task) throw new Error('Task not found');
   const valid = commentBodySchema.parse(body);
+  // One deleted while the reply was written leaves a plain comment, as the server would.
+  const target = replyToId ? commentsCollection.get(replyToId) : undefined;
+  if (target && target.taskId !== taskId) throw new Error('A reply must be on the same task');
   const id = uuidv7();
   write(() =>
     commentsCollection.insert({
@@ -44,6 +54,7 @@ export function addComment(taskId: string, body: CommentBody) {
       taskId,
       // The author the server will set.
       userId: signedInUserId,
+      replyToId: target ? target.id : null,
       body: valid,
       createdAt: null,
       editedAt: null,
@@ -69,4 +80,43 @@ export function editComment(id: string, body: CommentBody) {
 export function deleteComment(id: string) {
   requireOwnComment(id);
   write(() => commentsCollection.delete(id));
+}
+
+/**
+ * Adds the signed-in person's `emoji` to a comment, or takes it off if they have it there,
+ * offline too. Reactions through their MCP tokens are the agents' own and stay. Returns
+ * whether the emoji is now on.
+ */
+export function toggleReaction(commentId: string, emoji: string) {
+  const comment = commentsCollection.get(commentId);
+  if (!comment) throw new Error('Comment not found');
+  if (signedInUserId === null) throw new Error('Not signed in');
+  const valid = reactionEmojiSchema.parse(emoji);
+  const mine = [...commentReactionsCollection.values()].find(
+    (reaction) =>
+      reaction.commentId === commentId &&
+      reaction.emoji === valid &&
+      reaction.userId === signedInUserId &&
+      reaction.viaTokenName === null,
+  );
+  if (mine) {
+    write(() => commentReactionsCollection.delete(mine.id));
+    return false;
+  }
+  write(() =>
+    commentReactionsCollection.insert({
+      id: uuidv7(),
+      workspaceId: comment.workspaceId,
+      projectId: comment.projectId,
+      taskId: comment.taskId,
+      commentId,
+      userId: signedInUserId!,
+      viaTokenName: null,
+      viaAgentId: null,
+      emoji: valid,
+      // A placeholder until the server's time arrives, after reactions already there.
+      createdAt: new Date().toISOString(),
+    }),
+  );
+  return true;
 }

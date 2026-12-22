@@ -1,0 +1,194 @@
+import { randomUUID } from 'node:crypto';
+import { card, carry, fixture, settled, taskRow } from './board-helpers';
+import { expect, type Page, test } from './fixtures';
+import { APP_LOAD_TIMEOUT } from './helpers';
+
+const region = (page: Page, name: string) => page.getByRole('region', { name, exact: true });
+// A phone's folded handle also says how many tasks the column holds.
+const expand = (page: Page, name: string) =>
+  page.getByRole('button', { name: new RegExp(`^Expand ${name} column(, \\d+ tasks?)?$`) });
+const collapse = (page: Page, name: string) =>
+  page.getByRole('button', { name: `Collapse ${name} column`, exact: true });
+const segment = (name: string) => new RegExp(`^${name}, \\d+ tasks?$`);
+const AUTO = 'Auto-collapse when empty';
+
+/** The fixture's board with an empty active column, Testing, between Build and Review. */
+async function withTesting(page: Page) {
+  const board = await fixture(page);
+  const testing = randomUUID();
+  const response = await page.request.post('/api/statuses', {
+    headers: board.headers,
+    data: {
+      id: testing,
+      projectId: board.projectId,
+      category: 'active',
+      name: 'Testing',
+      position: 'a0V',
+      isDefault: false,
+    },
+  });
+  expect(response.status()).toBe(201);
+  /** Moves a task as another device would. */
+  async function move(id: string, before: string, after: string) {
+    const moved = await page.request.patch(`/api/tasks/${id}`, {
+      headers: board.headers,
+      data: { changeId: randomUUID(), changes: { statusId: { before, after } } },
+    });
+    expect(moved.ok()).toBe(true);
+  }
+  return { ...board, testing, move };
+}
+
+test.describe('desktop', () => {
+  test.skip(({ isMobile }) => isMobile, 'Desktop columns');
+  test.beforeEach(async ({ page }) => page.setViewportSize({ width: 1440, height: 900 }));
+
+  test('a column set to auto-collapse folds while empty, takes a drop as a strip and opens with it', async ({
+    page,
+  }) => {
+    const board = await withTesting(page);
+    await collapse(page, 'Testing').click({ button: 'right' });
+    await page.getByRole('menuitemcheckbox', { name: AUTO }).click();
+    const strip = expand(page, 'Testing');
+    await expect(strip).toHaveAttribute('aria-expanded', 'false');
+
+    // Under a held card it stays a strip, and the drop lands on it.
+    const before = await (await settled(strip)).boundingBox();
+    await carry(page, card(page, 'Earlier position'), [strip], { drop: false });
+    await expect(strip).toHaveAttribute('data-over', '');
+    expect(await strip.boundingBox()).toEqual(before);
+    await page.mouse.up();
+    await expect
+      .poll(
+        async () => (await taskRow(page, board.headers, board.ids['Earlier position']!))?.status_id,
+      )
+      .toBe(board.testing);
+    await expect(collapse(page, 'Testing')).toBeVisible();
+    await expect(region(page, 'Testing').getByRole('article')).toHaveCount(1);
+
+    // Emptied from another device, it folds again.
+    await board.move(board.ids['Earlier position']!, board.testing, board.status('Build'));
+    await expect(expand(page, 'Testing')).toBeVisible();
+
+    // Opened by hand while empty, it stays open, and the setting is kept on the device.
+    await expand(page, 'Testing').click();
+    await expect(collapse(page, 'Testing')).toBeVisible();
+    await page.reload();
+    await expect(collapse(page, 'Testing')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+    await collapse(page, 'Testing').click({ button: 'right' });
+    await expect(page.getByRole('menuitemcheckbox', { name: AUTO })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    await page.keyboard.press('Escape');
+    // The next card in and out ends the fold made by hand.
+    await board.move(board.ids['Review this']!, board.status('Review'), board.testing);
+    await expect(region(page, 'Testing').getByRole('article')).toHaveCount(1);
+    await board.move(board.ids['Review this']!, board.testing, board.status('Review'));
+    await expect(expand(page, 'Testing')).toBeVisible();
+  });
+
+  test('a card carried from the keyboard opens an auto-collapsed column, which folds again if it moves on', async ({
+    page,
+  }) => {
+    const board = await withTesting(page);
+    await collapse(page, 'Testing').click({ button: 'right' });
+    await page.getByRole('menuitemcheckbox', { name: AUTO }).click();
+    await expect(expand(page, 'Testing')).toBeVisible();
+    const carried = () => page.getByRole('article', { name: /Earlier position$/ });
+    await card(page, 'Earlier position').focus();
+    await page.keyboard.press('Space');
+    // The column opens so the carried card keeps its focus on screen.
+    await page.keyboard.press('ArrowRight');
+    await expect(region(page, 'Testing').getByRole('article')).toHaveCount(1);
+    await expect(carried()).toBeFocused();
+    // Carried on, the column it left folds again.
+    await page.keyboard.press('ArrowRight');
+    await expect(expand(page, 'Testing')).toBeVisible();
+    await expect(carried()).toBeFocused();
+    await page.keyboard.press('ArrowLeft');
+    await expect(collapse(page, 'Testing')).toBeVisible();
+    await page.keyboard.press('Space');
+    await expect
+      .poll(
+        async () => (await taskRow(page, board.headers, board.ids['Earlier position']!))?.status_id,
+      )
+      .toBe(board.testing);
+    // Set down in it, the column holds a card and stays open.
+    await expect(collapse(page, 'Testing')).toBeVisible();
+    await expect(region(page, 'Testing').getByRole('article')).toHaveCount(1);
+  });
+});
+
+test.describe('phone', () => {
+  test.skip(({ isMobile }) => !isMobile, 'Phone layout');
+
+  const current = (page: Page) =>
+    page.getByRole('navigation', { name: 'Columns' }).locator('[aria-current="page"]');
+
+  test('the fold control sets a column to auto-collapse, and it is skipped while empty', async ({
+    page,
+  }) => {
+    const board = await withTesting(page);
+    const columns = page.getByRole('navigation', { name: 'Columns' });
+    await columns.getByRole('button', { name: segment('Testing') }).click();
+    await expect(current(page)).toHaveAccessibleName(segment('Testing'));
+    const folding = page.getByRole('button', { name: 'Folding for Testing', exact: true });
+    await folding.click();
+    const choices = page.getByRole('radiogroup', { name: 'Folding for Testing' });
+    await expect(choices.getByRole('radio', { name: 'Open' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    await choices.getByRole('radio', { name: 'Auto' }).click();
+    await expect(choices).toHaveCount(0);
+    // Folded at once: the next column takes its place.
+    await expect(expand(page, 'Testing')).toBeVisible();
+    await expect(current(page)).toHaveAccessibleName(segment('Review'));
+    await expect(page.locator('[data-pager] > [data-page]')).toHaveCount(2);
+
+    // Opened by hand while empty, Auto chosen again folds it and keeps it on auto.
+    await expand(page, 'Testing').click();
+    await expect(current(page)).toHaveAccessibleName(segment('Testing'));
+    await folding.click();
+    await choices.getByRole('radio', { name: 'Auto' }).click();
+    await expect(expand(page, 'Testing')).toBeVisible();
+    await expect(page.locator('[data-pager] > [data-page]')).toHaveCount(2);
+
+    // A card arriving opens it; leaving, it folds again.
+    await board.move(board.ids['Review this']!, board.status('Review'), board.testing);
+    await expect(columns.getByRole('button', { name: 'Testing, 1 task' })).toBeVisible();
+    await expect(page.locator('[data-pager] > [data-page]')).toHaveCount(3);
+    // Open, its fold control says it is on auto.
+    await columns.getByRole('button', { name: 'Testing, 1 task' }).click();
+    await folding.click();
+    await expect(choices.getByRole('radio', { name: 'Auto' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    await page.keyboard.press('Escape');
+    await expect(choices).toHaveCount(0);
+    await expect(folding).toBeFocused();
+    await board.move(board.ids['Review this']!, board.testing, board.status('Review'));
+    await expect(expand(page, 'Testing')).toBeVisible();
+    await expect(page.locator('[data-pager] > [data-page]')).toHaveCount(2);
+
+    // Fold turns auto off: folded with a card in it, it stays folded until opened by hand.
+    await board.move(board.ids['Review this']!, board.status('Review'), board.testing);
+    await columns.getByRole('button', { name: 'Testing, 1 task' }).click();
+    await folding.click();
+    await choices.getByRole('radio', { name: 'Fold' }).click();
+    await expect(expand(page, 'Testing')).toBeVisible();
+    await board.move(board.ids['Review this']!, board.testing, board.status('Review'));
+    await board.move(board.ids['Review this']!, board.status('Review'), board.testing);
+    await expect(
+      columns.getByRole('button', { name: 'Expand Testing column, 1 task' }),
+    ).toBeVisible();
+    await expand(page, 'Testing').click();
+    await folding.click();
+    await expect(choices.getByRole('radio', { name: 'Open' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+  });
+});

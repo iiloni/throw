@@ -22,6 +22,8 @@ export type Folding = {
   statuses: Status[];
   onCollapse: (statusId: string) => void;
   onExpand: (statusId: string) => void;
+  /** Whether a column folds itself while it holds no cards, where the board offers it (THR-291). */
+  auto?: { on: (statusId: string) => boolean; set: (statusId: string, value: boolean) => void };
 };
 
 /**
@@ -37,9 +39,13 @@ export function useColumnPager(
   {
     isCollapsed,
     setCollapsed,
+    foldsWhenEmpty,
+    setFoldsWhenEmpty,
   }: {
     isCollapsed: (id: string) => boolean;
     setCollapsed: (id: string, collapsed: boolean) => void;
+    foldsWhenEmpty?: (id: string) => boolean;
+    setFoldsWhenEmpty?: (id: string, value: boolean) => void;
   },
   start?: string | null,
 ) {
@@ -74,10 +80,27 @@ export function useColumnPager(
   // The column on screen, and the one a tap on a folded column asked to turn to.
   const shown = useRef<string | undefined>(pages[first]?.id);
   const turning = useRef<string | null>(null);
+  // A board can mount a moment before its columns arrive (a cold start reads workspaces and
+  // projects before statuses): it opens on `start` once they do.
+  const opening = useRef(pages.length === 0);
   const pageKey = pages.map(({ id }) => id).join(' ');
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the pages themselves change
   useLayoutEffect(() => {
     const element = pagerRef.current;
+    if (opening.current) {
+      if (pages.length === 0) return;
+      opening.current = false;
+      const index = Math.max(
+        0,
+        pages.findIndex(({ id }) => id === start),
+      );
+      if (element && index > 0) {
+        element.scrollTo({ left: index * pageStride(element), behavior: 'instant' });
+        placePager(index);
+      }
+      shown.current = pages[index]?.id;
+      return;
+    }
     const anchor = pages.findIndex(({ id }) => id === shown.current);
     const target = pages.findIndex(({ id }) => id === turning.current);
     turning.current = null;
@@ -134,6 +157,10 @@ export function useColumnPager(
       setCollapsed(id, false);
       turning.current = id;
     },
+    auto:
+      foldsWhenEmpty && setFoldsWhenEmpty
+        ? { on: foldsWhenEmpty, set: setFoldsWhenEmpty }
+        : undefined,
   };
 
   return { pagerRef, pages, page, pager, turnTo, folding };

@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom';
 import { settingsSectionSchema } from './projectSettings';
 import { SETTINGS_TABS } from './settings';
 
@@ -6,12 +7,16 @@ import { SETTINGS_TABS } from './settings';
  * - `forward` / `back` slide the page a short way in the direction of travel, as Catch's do;
  * - `fade` cross-fades one board into another when the project or workspace changes;
  * - `enter` lets a page with no place in an order rise softly into view;
- * - `inner` changes only the open page beside a settings list that stays put.
+ * - `inner` changes only the open page beside a settings list that stays put;
+ * - `layout` cross-fades one board between its layouts, as `fade` does between boards, without
+ *   its cards settling in again (`crossFadeLayout`);
+ * - `expand` grows the desktop Activity sidebar into the Activity page it opens in full, its
+ *   content cross-fading into the page's as it widens (`expandIntoActivityPage`, THR-280).
  *
  * On a phone, `docked` joins one of them when both pages show the dock, which stays live
  * through the transition and blurs the pages moving under it.
  */
-export type PageTransition = 'forward' | 'back' | 'fade' | 'enter' | 'inner';
+export type PageTransition = 'forward' | 'back' | 'fade' | 'enter' | 'inner' | 'layout' | 'expand';
 type Transition = [PageTransition] | [PageTransition, 'docked'];
 
 type Location = { pathname: string; search: unknown };
@@ -27,8 +32,9 @@ type Page =
   | { kind: 'other'; key: string };
 
 const BOARD = /^\/w\/([^/]+)\/(?:p\/([^/]+)|board)$/;
+const ACTIVITY = /^\/w\/([^/]+)\/activity$/;
 const PROJECT_PAGE = /^\/w\/[^/]+\/p\/([^/]+)\/(settings|trash)$/;
-const WORKSPACE_SETTINGS = /^\/w\/([^/]+)\/settings$/;
+const WORKSPACE_SETTINGS = /^\/w\/([^/]+)\/(settings|agents|github)$/;
 const WORKSPACE_TRASH = /^\/w\/([^/]+)\/trash$/;
 const PROJECT_SECTIONS = settingsSectionSchema.options;
 
@@ -51,6 +57,10 @@ export function pageAt({ pathname, search }: Location): Page | null {
     const key = board[2] ? `p:${board[2]}` : `w:${board[1]}`;
     return { kind: 'board', key: graph ? `${key}:graph` : key, order: 0 };
   }
+  // Activity sits among the boards: it fills the window with a dock on a phone, and the two
+  // cross-fade. Its tabs and filters change only the search params.
+  const activity = ACTIVITY.exec(path);
+  if (activity) return { kind: 'board', key: `activity:${activity[1]}`, order: 0 };
   const project = PROJECT_PAGE.exec(path);
   if (project) {
     const index =
@@ -67,12 +77,27 @@ export function pageAt({ pathname, search }: Location): Page | null {
   const workspace = WORKSPACE_SETTINGS.exec(path);
   // Listed beside whichever project's and the app's pages are, so it shares the app's frame.
   if (workspace)
-    return { kind: 'settings', key: `w:${workspace[1]}:settings`, frame: 'app', order: 2 };
+    return {
+      kind: 'settings',
+      key: `w:${workspace[1]}:${workspace[2]}`,
+      frame: 'app',
+      order: workspace[2] === 'agents' ? 2.1 : workspace[2] === 'github' ? 2.2 : 2,
+    };
   const trash = WORKSPACE_TRASH.exec(path);
   if (trash) return { kind: 'other', key: `trash:${trash[1]}` };
   const tab = SETTINGS_TABS.findIndex((item) => item.path === path);
   if (tab >= 0) return { kind: 'settings', key: path, frame: 'app', order: 3 + tab / 10 };
   return null;
+}
+
+let expanding = false;
+
+/**
+ * Has the next navigation, if it goes to the Activity page on a desktop, grow the Activity
+ * sidebar into it (`expand`) rather than cross-fade from the board beside it.
+ */
+export function expandIntoActivityPage() {
+  expanding = true;
 }
 
 /**
@@ -91,7 +116,10 @@ export function pageTransition(
 ): Transition | false {
   const before = from && pageAt(from);
   const after = pageAt(to);
+  const expand = expanding;
+  expanding = false;
   if (!before || !after || before.key === after.key) return false;
+  if (expand && wide && ACTIVITY.test(to.pathname.replace(/\/$/, ''))) return ['expand'];
   // Boards and settings pages have a dock on a phone; the workspace trash has none.
   if (before.kind === 'other' || after.kind === 'other') return ['enter'];
   const type = pageBetween(before, after, wide);
@@ -127,7 +155,7 @@ function transitionIs(types: string) {
  * enters as it would on a cold start.
  */
 export function pageMoving() {
-  return transitionIs('forward, back, enter, inner');
+  return transitionIs('forward, back, enter, inner, expand');
 }
 
 /**
@@ -140,12 +168,38 @@ export function boardArriving() {
 
 /**
  * Notes where the page column starts, so the moving page is clipped beside the desktop rail
- * instead of sliding under its glass. Call just before a transition captures the old page.
+ * (and the Activity sidebar beside it, THR-280) instead of sliding under them. Call just
+ * before a transition captures the old page.
  */
 export function measurePageInset() {
-  const rail = document.querySelector('[data-rail]');
+  const edge =
+    document.querySelector('[data-activity-sidebar]') ?? document.querySelector('[data-rail]');
   document.documentElement.style.setProperty(
     '--page-inset',
-    `${rail ? Math.round(rail.getBoundingClientRect().right) : 0}px`,
+    `${edge ? Math.round(edge.getBoundingClientRect().right) : 0}px`,
   );
+}
+
+/**
+ * Cross-fades the page through `update` when it swaps a board's layout for another, as the
+ * workspace board does when the projects it shows come to share their statuses or stop
+ * sharing them. The old page is captured as it is, so neither layout draws the other's data.
+ * Where the engine has no transition types, or the page is not on screen, it changes in place.
+ */
+export function crossFadeLayout(update: () => void, wide: boolean) {
+  const supported =
+    typeof document !== 'undefined' &&
+    typeof document.startViewTransition === 'function' &&
+    typeof CSS !== 'undefined' &&
+    CSS.supports?.('selector(:active-view-transition-type(a))') &&
+    document.visibilityState === 'visible';
+  if (!supported) {
+    update();
+    return;
+  }
+  measurePageInset();
+  document.startViewTransition({
+    update: () => flushSync(update),
+    types: wide ? ['layout'] : ['layout', 'docked'],
+  });
 }

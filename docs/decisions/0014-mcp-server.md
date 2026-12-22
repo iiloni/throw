@@ -16,7 +16,8 @@ agent and gives it a credential that acts under their authority. Throw starts wi
 usable MCP credentials. Changes carry the credential's name back to the task, and Throw
 runs no scheduled agent jobs or task rules.
 
-**Each token grants read, task-write and board structure access to one workspace.** This is the scope of a
+**Each token grants read, task-write and board structure access to one workspace,** which its
+agent's access tier and projects can narrow (below). This is the scope of a
 Throw board and keeps a client working on one queue from reaching unrelated work. A client
 that needs another workspace uses another token. `list_workspaces` returns the one
 workspace the credential can reach. Every MCP query intersects the token's scope with
@@ -36,6 +37,81 @@ token ID and a unique SHA-256 digest. Generate a token with the `throw_mcp_` pre
 32 cryptographically random bytes encoded as base64url. A request presents the secret
 only in `Authorization: Bearer …`. The static-token verifier checks this digest on each request. Never return the digest or sync token rows. The Settings
 API reads metadata and returns the raw token only in the uncached creation response.
+`PATCH /api/mcp-tokens/:id` renames one of the user's static tokens (never an OAuth grant)
+with the creation name rules. The verifier reads the name on each request, so later writes
+carry the new `viaTokenName` while history keeps the name it was written under. The token list
+says `canRename`, and Settings offers Rename only where it is true. A rename names the
+token's machine and leaves its agent as it is (THR-201); see `docs/data-model.md`, "Agent".
+Creating a token or approving an app takes an `agent` (`{ id }` or `{ name }`), offered when
+the token list or consent answer includes `agents`; an older client sends none and gets the
+agent named as the token. A paused agent's tokens are refused with a 403 that says so, and
+keep their place for when it resumes.
+
+**An agent's access narrows its tokens (THR-215).** Each agent has an access tier and a
+project scope, read with the credential on every request (`AgentGrant` in
+`lib/mcpCredential.ts`), so a change in Settings applies from the next request. `mcp/grant.ts`
+maps each tool to the tier it needs: reads need none, comments and reactions `read_comment`,
+task writes (including relations, GitHub links and release bindings) `contributor`, and
+project, status, tag and instruction writes `full`. A tool refused for its tier answers with an error that
+names the agent, its tier and the tier needed; one refused because the agent is limited to
+some projects (below) says it needs every project. Both say only people can change access, in
+Settings. Every tool stays listed, so a client learns why rather than that a tool is unknown. An agent limited
+to some projects is narrowed by the same lookups that enforce the workspace (`inScope` and
+`reaches` beside `memberWorkspaces` in `mcp/read.ts`, `structure.ts` and `listChanges.ts`):
+other projects' rows are missing, and writes to them are refused as not found among its
+projects, without saying whether they exist. Tasks never change project, so a task in reach
+keeps its statuses, tags, parent and subtasks in reach. A relation is listed, added and
+removed only with both ends in reach, while `blocked` still counts every open blocker.
+`create_project` and `move_project` act on the whole rail and need every project. Agents from
+before tiers keep `full` access to every project, so nothing changed for existing clients. No
+tool changes an agent's access, and `initialize` states it after the agent's
+identity when it is narrower than full access everywhere.
+
+**A token can be shared by several agents (THR-237).** A harness that runs several roles
+(an orchestrator, a reviewer) through one MCP connection would otherwise need a token per role
+and a client entry per token. Each token or OAuth app has an agent scope
+(`mcp_tokens.agent_scope`): `pinned` (the default, and every token before THR-237) acts as its
+one agent (`agent_id`) as above; `selected` acts as any agent of an allowlist
+(`mcp_token_agents`); `all` as any of its owner's agents in its workspace, now and later.
+A shared token's `agent_id` is its optional default agent. On a shared token's connection
+every tool takes `asAgent` (the agent's name, in any case, or id), resolved on each call among
+the token's agents (always its owner's, in its workspace) or falling back on the default. A call
+with no agent, one it cannot act as, or a paused one answers a tool error that names the
+agents it can act as and points at `list_agents`, a read-only tool only shared tokens list,
+which returns the default and each agent's subtitle, pause, access, projects and role
+instructions. Each call then runs as the resolved agent exactly as a pinned token's would:
+its tier and projects (`toolRefusal`, `inScope`), attribution (`viaAgentId`, with the token's
+name), `mentionsYou` and `byYou` on comments, `list_changes({ mentionedOnly })` and the
+self-suppression of mention webhooks. `list_changes` leaves out only the writes the token made
+as that agent (comment and structure history record `via_agent_id` too, backfilled from the
+comment or token), so agents sharing a token follow each other, and a page cursor carries
+the agent it was read as. A pause refuses only that agent's calls; the connection stays, unlike
+a pinned token's 403. `initialize` keeps the orientation and workspace layers and replaces the
+agent's layers with a short roster (name, subtitle, tier and projects, paused, default) and how
+to use `asAgent`; each agent's role instructions come from `list_agents`. A pinned token's tools,
+instructions and 403 are unchanged. Reactions follow the agent too: a reactor is the person
+through the token as one agent (`comment_reactions.via_agent_id`, in its uniqueness), so each
+agent adds, removes and sees `byYou` on its own, and `get_task` names each reactor's `agent`.
+The synced reactions shape carries the column (THR-238), so the app names and marks each
+reactor by its agent, and by its token's name only before it knows the agent.
+Operation ids stay the credential's: a client never reuses one across agents, and keeping them
+leaves a pinned token's replay identity as it was.
+
+Creation (`POST /api/mcp-tokens`), approval and `PATCH` (`/api/mcp-tokens/:id` for a static
+token, `/api/mcp-oauth/grants/:id` for an app) take `agentScope`, `allowedAgentIds` (with
+`selected` only) and `agent`: required for `pinned` (or the token's own name, as before), and
+for a shared token an optional default, null for none, which a `selected` token names among its
+agents by id. Every agent must be the owner's in the token's workspace, or the request is
+refused with a 422 and changes nothing; a refused approval leaves the consent request to retry.
+A `PATCH` that changes agents states the whole grant. Lists answer `agentGrants` beside the
+tokens and apps (`tokenId`, `agentScope`, nullable `agentId`, `allowedAgentIds`), since older
+apps read each token strictly; the `multiAgentTokens` capability says a server takes them.
+Settings → Agents lists shared ones under each agent they reach as `sharedConnections`, apart
+from its pinned `connections`, and moves only pinned ones. Deleting an agent is still refused
+while tokens are pinned to it (`deleteAgent` deletes any a caller left, as the check requires),
+and leaves shared ones without it:
+`agent_id` is set null and its allowlist rows cascade, while a check keeps a pinned token's agent.
+A merge repoints pinned tokens, defaults and allowlists (without duplicates).
 
 Better Auth's API-key plugin has hashed keys and rate limiting, and can verify keys with
 session creation disabled. Throw needs one mandatory workspace scope and a credential
@@ -71,8 +147,9 @@ client name. The consent page says so and shows the callback host.
    exact RFC 8707 resource (the canonical absolute URL of `/api/mcp`). It redirects to
    `/oauth/consent?requestId=…` with a ten-minute, browser-bound request.
 2. With the app session, `GET /api/mcp-oauth/requests/:id` returns the client name and CIMD
-   domain (null for DCR), redirect host, scope and available workspaces. POST to its
-   `/approve` child with `{workspaceId, name}`, or POST to `/deny`. Either decision consumes
+   domain (null for DCR), redirect host, scope, available workspaces and the person's agents in them. POST to its
+   `/approve` child with `{workspaceId, name}` and, where the answer listed `agents`, an
+   optional `agent` (`{id}` or `{name}`) the app acts as, or POST to `/deny`. Either decision consumes
    the request. Navigate to the returned `callbackUrl` to deliver the code or denial and
    the client's state. The page replaces itself with that address by script, not
    a form submission, which `form-action 'self'` would restrict. It follows only HTTPS and
@@ -142,11 +219,14 @@ project key changes. Key resolution follows [ADR 0007](0007-task-identifiers.md)
 | --- | --- |
 | `list_changes` | Follow task, comment and board structure history in the token’s workspace. |
 | `list_workspaces` | Identify the token's workspace and read its workflow instructions. |
+| `list_agents` | On shared connections, read the roster, default, limits and role instructions. |
+| `update_workspace_instructions` | Edit the workspace workflow with Full access to every project. |
+| `update_agent_instructions` | Edit the acting agent’s role instructions or those of another agent on the same shared connection, subject to the rules below. |
 | `list_projects` | Find projects, their current keys, appearance, priority names, rail positions and workflow instructions. |
 | `list_statuses` | List a project's statuses, categories, positions and defaults. |
 | `list_tags` | List a project's tags with IDs, parents, appearance, sibling positions and paths. |
-| `create_project` | Create a project in the token's workspace with starter statuses and an optional proposed key and appearance. |
-| `update_project` | Edit name, key, appearance or priority names. |
+| `create_project` | Create a project in the token's workspace with starter statuses and an optional proposed key, appearance and workflow instructions. |
+| `update_project` | Edit name, key, appearance, priority names or workflow instructions. |
 | `move_project` | Place a project before or after a neighbor in the workspace rail. |
 | `create_status` | Add a status to a fixed category in a project. |
 | `update_status` | Rename a status or make it its category's default. |
@@ -155,14 +235,18 @@ project key changes. Key resolution follows [ADR 0007](0007-task-identifiers.md)
 | `update_tag` | Rename a tag, edit its appearance or change its parent. |
 | `move_tag` | Place a tag before or after a sibling under the same parent. |
 | `list_tasks` | List tasks or search their titles, descriptions and current keys. Filter by project, status or category, priority, size, tag, parent and trash state. Exclude effectively trashed tasks by default. |
-| `get_task` | Read a task, its relations and whether an open task blocks it, and its subtasks, comments and history, with cursors for those sections. |
-| `create_task` | Create a task in a project or create a subtask by supplying its parent. |
-| `update_task` | Edit the title, description, priority or size, or trash or restore the task. |
-| `move_task` | Change status or place a task relative to an existing neighbor in the destination lane. The server computes the position with the existing fractional ordering. |
-| `add_comment` | Post a comment on a task. |
+| `get_task` | Read a task, its relations and whether an open task blocks it, and its subtasks, comments (with their reactions grouped by emoji, what each replies to and whom it @mentions) and history, with cursors for those sections. |
+| `create_task` | Create a task in a project or create a subtask by supplying its parent. A `notice` says when that parent is already closed. |
+| `update_task` | Edit the title, description, priority or size, change the parent (`parentId`, a task key or id, or `null` for top-level; THR-288), or trash or restore the task. A parent change follows the app's rules and refuses with the reason; a `notice` says when the new parent is closed. |
+| `move_task` | Change status or place a task relative to an existing neighbor in the destination lane. The server computes the position with the existing fractional ordering. It never changes the parent. |
+| `add_comment` | Post a comment on a task, optionally as a reply (`replyToId`) to another comment on the same task. |
+| `add_comment_reaction` | React to a comment with one emoji, as the calling token. Answers `existing` if the token already has. |
+| `remove_comment_reaction` | Take the calling token's emoji off a comment. Answers `absent` if it was not there. |
 | `set_task_tags` | Set or clear the primary tag and add or remove individual secondary tags. |
 | `add_task_relation` | Link a task to another in the workspace: `blocks`, `blocked_by`, `duplicates`, `duplicated_by` or `relates_to`. |
 | `remove_task_relation` | Remove a relation by id, or by the task, relation and other task. |
+| `link_github` | Attach a GitHub issue or PR by task and URL. A token connection can [read the PR once](0017-github-integration.md#pull-request-snapshots-on-attachment-thr-298) per call. |
+| `unlink_github` | Remove a link by task and link ID from `get_task.githubLinks`. |
 
 Task reads include nullable `size`. The fixed values 1–5 mean XS, S, M, L and XL.
 Omit size on create to leave it unset. Updates supply `{ before, after }` and use null
@@ -203,12 +287,41 @@ each project's, null when unset. Those are the calls an agent makes first, so re
 costs no extra one. Project instructions stay out of `initialize`, which would otherwise grow
 with every project.
 
-**Read-only over MCP.** No tool input takes instructions, and the strict inputs refuse them, so
-an agent cannot rewrite its own guardrails. People edit them in Workspace settings
-(`/w/:workspaceId/settings`) and Project settings, through the app's ordinary workspace and
-project writes. Project edits leave the structure log, the change feed and webhooks alone:
-agents read the current text with the project, and 8,000 characters before and after would
-crowd out the changes they follow. An agent in a long session sees an edit when it next lists.
+**The agent's role last.** Since THR-201 `initialize` layers built-in orientation, then the
+workspace's instructions, then who the connection acts as (its agent's name and role), then
+its access tier and projects when they are narrower than full access everywhere (THR-215), and
+the agent's role instructions when it has some. A token shared by several agents (THR-237)
+gets a roster in place of the agent's layers and reads their role instructions with `list_agents`.
+
+**Editing instructions (THR-281).** People can edit each layer in Settings. Over MCP, edits
+require `full` access. Existing Full agents gain these tools when the server is upgraded.
+The app shows this permission in Settings and OAuth consent behind `mcpInstructionWrites`.
+Older servers can support editing instructions in Settings (`workflowInstructions`) alone.
+
+- `create_project` accepts optional `instructions`. On an active project the agent reaches,
+  `update_project` accepts `changes.instructions: { before, after }` alongside other fields.
+  A conflict in any field refuses the entire edit. Project writes return `current.instructions`
+  as in `list_projects`. A replay recorded before THR-281 has no instruction snapshot.
+- `update_workspace_instructions({ operationId, before, after })` requires access to every
+  project, since the instructions apply to the whole workspace.
+- `update_agent_instructions({ operationId, agent?, before, after })` defaults to the agent
+  making the call. Even a project-limited Full agent can edit its own role instructions.
+  A pinned token can target only its own agent. On a shared token, `asAgent` chooses who
+  acts and `agent` names the target by name or UUID from the same `list_agents` roster.
+  Editing another role requires the actor to reach every project. The target can have a
+  lower tier. It must belong to the token's owner in the same workspace and, for a
+  `selected` token, be on its allowlist. The tool changes only the text. Identity, pause,
+  tier, project access and token grants remain under the owner's control in Settings.
+
+Each edit compares the last-read text under lock and returns the structure result below.
+Use null for unset instructions. Text is trimmed, limited to 8,000 characters and cleared
+by null or blank text. A stale edit returns `conflicts: ["instructions"]` and the current
+text. Permissions are checked before replay. Role edits bind the request to both resolved
+agent IDs so a retry cannot silently change who acted or whose text it changed.
+
+Instruction edits leave the structure log, change feed and webhooks alone. A project
+creation or a combined edit reports only its other fields. Clients can reread the text
+with the list tools or reconnect for a pinned agent's current role.
 
 ## Shared writes and conflicts
 
@@ -281,7 +394,10 @@ A comment appears in Comments, with the token name on the comment itself.
 
 Add attribution to the existing shape allowlists and bump both collections' `schemaVersion`.
 History marks an agent's change with an icon that names the token (`TaskDetails/TaskHistory.tsx`),
-and agent comments show “via <token name>”.
+and agent comments show “via <token name>”. Since THR-201 both also record the agent the token
+acted as (`viaAgentId`): comments and history name and tint it, with the token beside it, and
+`get_task` returns `agent` on comments, replies and history and `byYou` on comments, so a
+moved token's old work stays with its agent and a merge carries it over.
 Historical and ordinary app rows can have no attribution. The two existing tabs and the
 offline timeline continue to use the same activity and comment shapes.
 
@@ -295,6 +411,22 @@ uses it, so there is no implicit task reassignment. A project purge is represent
 single project deletion that covers all its remaining children. Structure entries survive
 project purges and are retained for the lifetime of their workspace.
 
+### Replies and mentions
+
+Added with THR-196 (2026-12-05), as a start on agents and people addressing each other in
+comments. A comment can reply to another on the same task (`replyToId`, see
+`docs/data-model.md`); `add_comment` checks it and refuses one that is not on the task, and
+`get_task` returns `replyToId` with a `replyTo` quote (author, token and a one-line excerpt)
+so an agent reads a reply without paging back for its comment.
+
+A mention keeps who it names, a member (`person`, by user id) or an agent (`agent`, by the
+id of the agent its tokens share; see `docs/data-model.md`, "Agent"). Markdown reads it as
+`@` and the participant's current name. An agent mentions by typing `@Name` in
+`add_comment`; the server links the name to the one participant who has it, and leaves a
+name it cannot place as text. `get_task` lists each comment's `mentions` (`kind`, `id`,
+`name`), and `mentionsYou` is true when one names the agent behind the calling token, so an
+agent can pick out what was asked of it, across reconnects under the same name.
+
 ## Change feed
 
 Start a session with `list_changes({})`, save its cursor, then read the board with
@@ -306,7 +438,24 @@ All pages use transaction order and a stable ID tie-breaker. Metadata on task an
 changes uses the current task title and key. The field changes carry historical values.
 For refused task fields, `after` is the value that stood and `requested` is the refused
 value. Description changes carry versions. Set `includeOwn: true` to see the calling
-token's writes. Attribution uses IDs for filtering, so two credentials with the same name
+token's writes. Comment reactions are acknowledgements rather than changes and are not in
+the feed; `get_task` lists them, with `byYou` marking the calling token's own. A comment
+created or edited carries `comment: { replyToId, mentions, mentionsYou, repliesToYou }`: the
+comment it replies to while that still exists, whom it @mentions, with their names now, and
+whether someone other than the calling agent wrote it in reply to that agent's comment
+(THR-251; `get_task` marks comments the same way). `mentionedOnly: true` (THR-216) reads only
+the comments created or edited so that they @mention the calling token's agent, those with
+`mentionsYou`, and the comments others created in reply to its comments, within its
+projects: what an agent woken by a mention webhook
+([ADR 0015](0015-webhooks.md#mention-webhooks)) needs. A reply is read as it stands: once the
+agent's comment, or the reply, is deleted, it no longer counts as a reply to the agent, as the
+app then shows it as a plain comment. The agent's own replies to itself never count, even
+with `includeOwn`.
+It filters in the query, so each page is full of matches and every cursor, including the
+final checkpoint, still moves past the changes it skipped; a later read with the same cursor
+neither loops nor repeats them. An unfiltered read from the final checkpoint does not see the
+skipped changes either; a page cursor is refused with the other setting (below).
+Attribution uses IDs for filtering, so two credentials with the same name
 remain distinct. Pre-migration entries only have names and remain visible by default.
 
 Rows store the full writing transaction ID (`xid8`). An opaque `v1.` cursor holds the
@@ -314,7 +463,8 @@ previous Postgres snapshot, so a write still in flight at that snapshot can be r
 after it commits. While paging, the cursor also holds the fixed upper snapshot for the
 batch and the last transaction and event ID, with tie-breakers for backfilled or restored
 rows and overlapping IDs from different sources. Pass each returned
-cursor forward until `hasMore` is false, keeping `includeOwn` consistent. The batch's upper
+cursor forward until `hasMore` is false, keeping `includeOwn` and `mentionedOnly` consistent
+(a page cursor records both, and refuses the other setting as `cursor_invalid`). The batch's upper
 snapshot then becomes the next checkpoint. Concurrent commits during paging are picked up
 by the next batch. No per-reader state is stored on the server. A malformed, foreign
 workspace, future or pre-restore cursor returns `cursor_invalid` with a fresh starting

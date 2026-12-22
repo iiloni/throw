@@ -1,5 +1,19 @@
-import type { Comment } from '@throw/shared';
-import { Bot, CloudUpload, Pencil, PenLine, Trash2, UserRound } from 'lucide-react';
+import {
+  type Comment,
+  type CommentReaction,
+  type Mentionable,
+  withMentionNames,
+} from '@throw/shared';
+import {
+  CloudUpload,
+  PanelRightClose,
+  Pencil,
+  PenLine,
+  Reply,
+  SmilePlus,
+  Trash2,
+  UserRound,
+} from 'lucide-react';
 import {
   AnimatePresence,
   motion,
@@ -12,24 +26,39 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
+import { AgentAvatar } from '@/components/AgentAvatar/AgentAvatar';
 import { LazyDescriptionEditor } from '@/components/DescriptionEditor/LazyDescriptionEditor';
 import { Hint } from '@/components/Hint/Hint';
 import { IconButton } from '@/components/IconButton/IconButton';
 import { ariaShortcut, ShortcutKeys } from '@/components/KeyboardShortcuts/Keys';
 import { Button } from '@/components/ui/button';
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuGroup,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from '@/components/ui/context-menu';
 import { signedInUserId } from '@/lib/collections';
 import { deleteComment, editComment } from '@/lib/comments';
 import { haptics } from '@/lib/haptics';
+import { useDesktop, useMedia } from '@/lib/media';
+import { useAgent, useAgentLooksKey, useMentionNames } from '@/lib/mentionables';
 import { animateSteadySpring, curves, springs, stopSteady } from '@/lib/motion';
 import type { TimelineItem } from '@/lib/timeline';
 import { cn } from '@/lib/utils';
 import { CommentComposer } from './CommentComposer';
+import { CommentReactions, ReactionTray } from './CommentReactions';
+import { ReplyQuote } from './CommentReply';
 import { relativeTime, relativeTimeChange } from './history';
-import { author, commentSurface, fullTime } from './timelineParts';
+import { author, commentSurface, fullTime, speaker } from './timelineParts';
 
 /** How far an arriving comment settles, as `Collapse`'s content does. */
 const SETTLE = 10;
@@ -247,9 +276,11 @@ function Swap({
         settle();
         stopRevealing.current?.();
       }}
+      // The content's own height is where a springing box comes to rest (`revealPosted`).
+      data-swap=""
       className={cn('relative', className)}
     >
-      <div ref={content} className="flow-root">
+      <div ref={content} data-swap-content="" className="flow-root">
         <motion.div
           key={swapKey}
           initial={swapKey === first && shown.current === first ? false : { opacity: 0 }}
@@ -263,9 +294,11 @@ function Swap({
   );
 }
 
-function Avatar({ comment }: { comment: Comment }) {
+function Avatar({ comment, agent }: { comment: Comment; agent: Mentionable | null }) {
   const own = comment.userId !== null && comment.userId === signedInUserId;
-  const Icon = comment.viaTokenName ? Bot : UserRound;
+  // An agent's comment wears its agent's mark (THR-201).
+  if (comment.viaTokenName)
+    return <AgentAvatar agent={agent} className={cn(comment.userId === null && 'opacity-60')} />;
   return (
     <span
       aria-hidden
@@ -275,8 +308,67 @@ function Avatar({ comment }: { comment: Comment }) {
         comment.userId === null && 'opacity-60',
       )}
     >
-      <Icon />
+      <UserRound />
     </span>
+  );
+}
+
+/**
+ * Who wrote an agent's comment: the agent, in its color (THR-201). The token it came through,
+ * when that is named otherwise, is the badge's hint, as the history's mark has it; a touch
+ * screen has no hints, so a tap spells it out beside the badge. Before the device knows the
+ * agent, the token's name.
+ */
+function AgentPill({ agent, tokenName }: { agent: Mentionable | null; tokenName: string }) {
+  const [named, setNamed] = useState(false);
+  const reducedMotion = useReducedMotion();
+  const nameId = useId();
+  const pill = cn(
+    'inline-flex min-w-0 max-w-full items-center rounded-full px-2 py-px font-medium text-[0.6875rem] leading-4',
+    agent?.color ? 'bg-tint text-tint-accent' : 'bg-foreground/[0.06]',
+  );
+  if (!agent || agent.name === tokenName)
+    return (
+      <span data-color={agent?.color ?? undefined} className={pill}>
+        <span className="truncate">{agent ? agent.name : `via ${tokenName}`}</span>
+      </span>
+    );
+  const via = `Via ${tokenName}`;
+  return (
+    <>
+      <Hint label={via} describe>
+        <button
+          type="button"
+          data-color={agent.color ?? undefined}
+          aria-expanded={named}
+          aria-controls={named ? nameId : undefined}
+          onClick={() => {
+            haptics.toggle();
+            setNamed(!named);
+          }}
+          className={cn(
+            pill,
+            'relative outline-none after:absolute after:-inset-2 focus-visible:ring-2 focus-visible:ring-ring/60 pointer-fine:after:hidden',
+          )}
+        >
+          <span className="truncate">{agent.name}</span>
+        </button>
+      </Hint>
+      <AnimatePresence initial={false}>
+        {named && (
+          <motion.span
+            id={nameId}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={reducedMotion ? curves.fade : springs.snappy}
+            className="min-w-0 truncate"
+          >
+            {via}
+          </motion.span>
+        )}
+      </AnimatePresence>
+    </>
   );
 }
 
@@ -284,38 +376,83 @@ function Avatar({ comment }: { comment: Comment }) {
  * One comment. Its author edits it in place: the text gives way to the editor on the same
  * card, and the card springs between their heights.
  */
+/**
+ * Whether a right click on a comment is for the browser's own menu: on a link, or on text
+ * selected in it, where copying or opening the link is what is wanted.
+ */
+function wantsNativeMenu(event: React.MouseEvent<HTMLElement>) {
+  if (event.target instanceof Element && event.target.closest('a[href]')) return true;
+  const selection = window.getSelection();
+  return (
+    selection !== null &&
+    !selection.isCollapsed &&
+    selection.toString().trim() !== '' &&
+    selection.containsNode(event.currentTarget, true)
+  );
+}
+
 const CommentCard = memo(function CommentCard({
   comment,
   pending,
+  reactions,
+  replyTarget,
+  onReply,
 }: {
   comment: Comment;
   pending: boolean;
+  /** Its reactions, or null where the server keeps none (ADR 0003), which hides them. */
+  reactions: readonly CommentReaction[] | null;
+  /** The comment it replies to, null if that is gone, or undefined for a plain comment. */
+  replyTarget: Comment | null | undefined;
+  /** Starts a reply to it; absent where the server takes no replies. */
+  onReply?: (commentId: string) => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [picking, setPicking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const desktop = useDesktop();
+  const pickerOpener = useRef<HTMLElement | null>(null);
   const own = comment.userId !== null && comment.userId === signedInUserId;
-  const actions = own && !editing && !deleting;
-  return (
+  // Reacting needs the comment on the server, which a pending one may never reach.
+  const canReact = reactions !== null && !pending && !editing && !deleting;
+  // Once there are reactions, the row's own button adds one; the header's stands in before.
+  const headerReact = canReact && reactions.length === 0;
+  const canReply = onReply !== undefined && !editing && !deleting;
+  const actions = (own && !editing && !deleting) || headerReact || canReply;
+  // Mentions show their participants' names now, whatever they were written with.
+  const names = useMentionNames(comment.workspaceId);
+  const agent = useAgent(comment.workspaceId, comment.viaAgentId);
+  const body = useMemo(() => withMentionNames(comment.body, names), [comment.body, names]);
+  const looks = useAgentLooksKey(comment.workspaceId);
+  // A mouse finds the header's actions on hover, at the comment's top: a right click anywhere
+  // on a long one offers them where it is read (THR-282). A finger always sees them, and holds
+  // to select text.
+  const pointerFine = useMedia('(pointer: fine)');
+  const ownActions = own && !editing && !deleting;
+  const menu = pointerFine && (canReply || canReact || ownActions);
+  const article = (
     <article
-      aria-label={`${author(comment.userId)} commented`}
+      aria-label={`${speaker(comment, agent?.name)} commented`}
       className={cn(
         commentSurface,
         'group/comment px-3.5 pt-2.5 pb-3 transition-shadow duration-200 sm:px-4',
         editing && 'focus-within:ring-ring/45',
       )}
+      onContextMenuCapture={(event) => {
+        if (wantsNativeMenu(event)) event.stopPropagation();
+      }}
     >
       <div className="flex min-h-7 items-center gap-2.5">
-        <Avatar comment={comment} />
+        <Avatar comment={comment} agent={agent} />
         <p className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-muted-foreground text-xs">
-          <span className="font-medium text-[0.8125rem] text-foreground">
-            {author(comment.userId)}
-          </span>
-          {comment.viaTokenName && (
-            <span className="inline-flex min-w-0 max-w-full items-center rounded-full bg-foreground/[0.06] px-2 py-px font-medium text-[0.6875rem] leading-4">
-              <span className="truncate">via {comment.viaTokenName}</span>
+          {/* An agent's badge says who; the person behind it is named unless that is the reader. */}
+          {!(comment.viaTokenName && own) && (
+            <span className="font-medium text-[0.8125rem] text-foreground">
+              {author(comment.userId)}
             </span>
           )}
+          {comment.viaTokenName && <AgentPill agent={agent} tokenName={comment.viaTokenName} />}
           <span aria-hidden className="text-muted-foreground/60">
             ·
           </span>
@@ -336,32 +473,72 @@ const CommentCard = memo(function CommentCard({
               // size it can hit.
               '-my-1 -mr-1.5 flex shrink-0 transition-opacity duration-150 pointer-coarse:-my-2',
               'pointer-fine:opacity-0 pointer-fine:group-hover/comment:opacity-100 pointer-fine:group-focus-within/comment:opacity-100',
+              // An open picker keeps the button that opened it in sight.
+              picking && 'pointer-fine:opacity-100',
             )}
           >
-            <IconButton
-              label="Edit comment"
-              className="text-muted-foreground hover:text-foreground pointer-coarse:size-10 [&_svg]:size-3.5"
-              onClick={() => setEditing(true)}
-            >
-              <Pencil />
-            </IconButton>
-            <IconButton
-              label="Delete comment"
-              className="text-muted-foreground hover:text-destructive pointer-coarse:size-10 [&_svg]:size-3.5"
-              onClick={() => setDeleting(true)}
-            >
-              <Trash2 />
-            </IconButton>
+            {canReply && (
+              <IconButton
+                label="Reply"
+                className="text-muted-foreground hover:text-foreground pointer-coarse:size-10 [&_svg]:size-3.5"
+                onClick={() => {
+                  setPicking(false);
+                  onReply(comment.id);
+                }}
+              >
+                <Reply />
+              </IconButton>
+            )}
+            {headerReact && (
+              <IconButton
+                label="Add reaction"
+                aria-expanded={picking}
+                data-reaction-trigger=""
+                className="text-muted-foreground hover:text-foreground pointer-coarse:size-10 [&_svg]:size-3.5"
+                onClick={(event) => {
+                  pickerOpener.current = event.currentTarget;
+                  setPicking((open) => !open);
+                }}
+              >
+                <SmilePlus />
+              </IconButton>
+            )}
+            {own && !editing && !deleting && (
+              <>
+                <IconButton
+                  label="Edit comment"
+                  className="text-muted-foreground hover:text-foreground pointer-coarse:size-10 [&_svg]:size-3.5"
+                  onClick={() => {
+                    setPicking(false);
+                    setEditing(true);
+                  }}
+                >
+                  <Pencil />
+                </IconButton>
+                <IconButton
+                  label="Delete comment"
+                  className="text-muted-foreground hover:text-destructive pointer-coarse:size-10 [&_svg]:size-3.5"
+                  onClick={() => {
+                    setPicking(false);
+                    setDeleting(true);
+                  }}
+                >
+                  <Trash2 />
+                </IconButton>
+              </>
+            )}
           </span>
         )}
       </div>
+      {replyTarget !== undefined && <ReplyQuote target={replyTarget} />}
       <Swap swapKey={editing ? 'edit' : 'view'} reveal={editing}>
         <div className="pt-1.5">
           {editing ? (
             <CommentComposer
               bare
-              initialContent={comment.body}
+              initialContent={body}
               taskId={comment.taskId}
+              mentionsIn={comment.workspaceId}
               onSave={(body) => {
                 editComment(comment.id, body);
                 haptics.success();
@@ -372,14 +549,36 @@ const CommentCard = memo(function CommentCard({
           ) : (
             <div className="comment-body">
               <LazyDescriptionEditor
-                key={JSON.stringify(comment.body)}
-                initialContent={comment.body}
+                key={`${looks}|${JSON.stringify(body)}`}
+                initialContent={body}
                 referencesFor={comment.taskId}
+                mentionsIn={comment.workspaceId}
               />
             </div>
           )}
         </div>
       </Swap>
+      {reactions !== null && !pending && (
+        <CommentReactions
+          commentId={comment.id}
+          reactions={reactions}
+          desktop={desktop}
+          picking={canReact && desktop && picking}
+          onPicking={setPicking}
+          returnFocus={pickerOpener}
+        />
+      )}
+      {reactions !== null && !desktop && (
+        <Swap swapKey={canReact && picking ? 'picking' : 'none'} reveal={picking}>
+          {canReact && picking && (
+            <ReactionTray
+              commentId={comment.id}
+              reactions={reactions}
+              onClose={() => setPicking(false)}
+            />
+          )}
+        </Swap>
+      )}
       {own && (
         <Swap swapKey={deleting ? 'confirm' : 'none'} reveal={deleting}>
           {deleting && (
@@ -416,6 +615,72 @@ const CommentCard = memo(function CommentCard({
       )}
     </article>
   );
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger
+        asChild
+        disabled={!menu}
+        // The text stays selectable, and a finger's hold keeps the browser's own callout.
+        className="select-auto [-webkit-touch-callout:default]"
+      >
+        {article}
+      </ContextMenuTrigger>
+      <ContextMenuContent
+        aria-label="Comment actions"
+        data-comment-menu={comment.id}
+        // Focus stays where it was rather than going back to the comment, which would scroll a
+        // long one to its top.
+        onCloseAutoFocus={(event) => event.preventDefault()}
+      >
+        {(canReply || canReact) && (
+          <ContextMenuGroup>
+            {canReply && (
+              <ContextMenuItem onSelect={() => onReply(comment.id)}>
+                <Reply />
+                Reply
+              </ContextMenuItem>
+            )}
+            {canReact && (
+              <ContextMenuItem
+                onSelect={() => {
+                  // The picker opens at the comment's foot; closing it leaves focus alone.
+                  pickerOpener.current = null;
+                  setPicking(true);
+                }}
+              >
+                <SmilePlus />
+                Add reaction
+              </ContextMenuItem>
+            )}
+          </ContextMenuGroup>
+        )}
+        {ownActions && (
+          <ContextMenuGroup>
+            {(canReply || canReact) && <ContextMenuSeparator />}
+            <ContextMenuItem
+              onSelect={() => {
+                setPicking(false);
+                setEditing(true);
+              }}
+            >
+              <Pencil />
+              Edit comment
+            </ContextMenuItem>
+            <ContextMenuItem
+              variant="destructive"
+              onSelect={() => {
+                setPicking(false);
+                setDeleting(true);
+              }}
+            >
+              <Trash2 />
+              Delete comment
+            </ContextMenuItem>
+          </ContextMenuGroup>
+        )}
+      </ContextMenuContent>
+    </ContextMenu>
+  );
 });
 
 /**
@@ -425,10 +690,13 @@ const CommentCard = memo(function CommentCard({
 function CommentItem({
   id,
   arrive,
+  replyingTo,
   children,
 }: {
   id: string;
   arrive: boolean;
+  /** The comment being answered beside the thread, marked so it is found at a glance. */
+  replyingTo: boolean;
   children: ReactNode;
 }) {
   const present = useIsPresent();
@@ -438,6 +706,7 @@ function CommentItem({
   return (
     <motion.li
       id={`history-${id}`}
+      data-reply-target={replyingTo ? '' : undefined}
       tabIndex={-1}
       inert={!present}
       initial={
@@ -464,7 +733,7 @@ function CommentItem({
       onAnimationComplete={() => present && setMoving(false)}
       // Clipped only while its room changes, so a focus ring shows at rest.
       style={{ overflow: moving ? 'clip' : undefined }}
-      className="scroll-m-6 rounded-2xl outline-none [overflow-wrap:anywhere] focus:ring-2 focus:ring-ring/60"
+      className="scroll-m-6 rounded-2xl outline-none [overflow-wrap:anywhere] focus:ring-2 focus:ring-ring/60 [&[data-reply-target]>div>article]:ring-brand/45"
     >
       {/* The gap below sits inside the item, so it opens and folds with the comment. */}
       <div className="pb-2">{children}</div>
@@ -473,9 +742,40 @@ function CommentItem({
 }
 
 type CommentEntry = Extract<TimelineItem, { type: 'comment' }>;
+const noReactions: CommentReaction[] = [];
 
-/** The task's comments in server order. */
-export function CommentList({ comments, loading }: { comments: CommentEntry[]; loading: boolean }) {
+/**
+ * The task's comments in server order. `reactions` are the task's comment reactions, or null
+ * where the server keeps none, which leaves reactions out.
+ */
+export function CommentList({
+  comments,
+  loading,
+  reactions = null,
+  onReply,
+  replyingTo = null,
+}: {
+  comments: CommentEntry[];
+  loading: boolean;
+  reactions?: readonly CommentReaction[] | null;
+  /** Starts a reply to a comment; absent where the server takes no replies. */
+  onReply?: (commentId: string) => void;
+  /** The comment answered by one being written beside the thread (THR-254). */
+  replyingTo?: string | null;
+}) {
+  const byId = useMemo(
+    () => new Map(comments.map((item) => [item.id, item.comment] as const)),
+    [comments],
+  );
+  const byComment = useMemo(() => {
+    const map = new Map<string, CommentReaction[]>();
+    for (const reaction of reactions ?? []) {
+      const list = map.get(reaction.commentId);
+      if (list) list.push(reaction);
+      else map.set(reaction.commentId, [reaction]);
+    }
+    return map;
+  }, [reactions]);
   // Comments already on the device appear with the list; only later ones arrive.
   const [settled, setSettled] = useState(false);
   useEffect(() => {
@@ -485,8 +785,21 @@ export function CommentList({ comments, loading }: { comments: CommentEntry[]; l
     <ol>
       <AnimatePresence initial={false}>
         {comments.map((item) => (
-          <CommentItem key={item.id} id={item.id} arrive={settled}>
-            <CommentCard comment={item.comment} pending={item.pending} />
+          <CommentItem
+            key={item.id}
+            id={item.id}
+            arrive={settled}
+            replyingTo={item.id === replyingTo}
+          >
+            <CommentCard
+              comment={item.comment}
+              pending={item.pending}
+              reactions={reactions === null ? null : (byComment.get(item.id) ?? noReactions)}
+              replyTarget={
+                item.comment.replyToId ? (byId.get(item.comment.replyToId) ?? null) : undefined
+              }
+              onReply={onReply}
+            />
           </CommentItem>
         ))}
       </AnimatePresence>
@@ -496,31 +809,61 @@ export function CommentList({ comments, loading }: { comments: CommentEntry[]; l
 
 /**
  * The prompt to write a comment, which opens into the composer in its place; posting or
- * cancelling folds it back.
+ * cancelling folds it back. A comment written beside the thread (THR-254) leaves a note here
+ * that brings it back below the thread.
  */
 export function CommentPrompt({
   composing,
   hasDraft,
   onCompose,
   composer,
+  beside = false,
+  onWriteHere,
 }: {
   composing: boolean;
   hasDraft: boolean;
   onCompose: () => void;
   /** A `bare` composer: the prompt's surface is its surface, so the one card grows into it. */
   composer: ReactNode;
+  /** The comment is being written in the pane beside the thread rather than here. */
+  beside?: boolean;
+  /** Collapses the pane beside the thread and writes the comment here again. */
+  onWriteHere?: () => void;
 }) {
+  const away = composing && beside;
   return (
     <Swap
-      swapKey={composing ? 'compose' : 'prompt'}
-      reveal={composing}
+      swapKey={away ? 'beside' : composing ? 'compose' : 'prompt'}
+      reveal={composing && !beside}
       className={cn(
         commentSurface,
         'transition-shadow duration-200',
-        composing && 'focus-within:ring-ring/45',
+        composing && !beside && 'focus-within:ring-ring/45',
       )}
     >
-      {composing ? (
+      {away ? (
+        <button
+          type="button"
+          data-comment-beside-note=""
+          aria-keyshortcuts={ariaShortcut('commentBeside')}
+          className="flex min-h-12 w-full items-center gap-2.5 rounded-2xl px-3.5 text-left text-muted-foreground text-sm outline-none transition-colors hover:bg-foreground/[0.035] hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/60 focus-visible:ring-inset sm:px-4"
+          onClick={onWriteHere}
+        >
+          <span
+            aria-hidden
+            className="flex size-6 shrink-0 items-center justify-center rounded-full bg-brand/15 text-brand-link [&_svg]:size-3.5"
+          >
+            <PanelRightClose />
+          </span>
+          Writing beside the comments
+          <span className="sr-only">. Write it here instead</span>
+          <ShortcutKeys
+            id="commentBeside"
+            spoken={false}
+            className="ml-auto hidden pointer-fine:inline-flex"
+          />
+        </button>
+      ) : composing ? (
         <div className="px-3.5 pt-3 pb-2 sm:px-4">{composer}</div>
       ) : (
         <button

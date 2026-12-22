@@ -1,6 +1,7 @@
 import type { ActivityChange, ActivityEntry } from '@throw/shared';
 import { describe, expect, it } from 'vitest';
 import {
+  changedLine,
   changeLine,
   dayLabel,
   entryLines,
@@ -61,14 +62,21 @@ describe('history lines', () => {
     [change('size', null, 3), { kind: 'size', label: 'Size', to: 'M' }],
     [change('size', 2, 4), { kind: 'size', label: 'Size', from: 'S', to: 'L' }],
     [change('size', 3, null), { kind: 'size', label: 'Size', from: 'M', to: 'None' }],
-    [change('parentId', null, 'parent'), { kind: 'parent', label: 'Parent', to: 'TASK-2' }],
+    [
+      change('parentId', null, 'parent'),
+      { kind: 'parent', label: 'Made a subtask of', to: 'TASK-2' },
+    ],
     [
       change('parentId', 'parent', null),
-      { kind: 'parent', label: 'Parent', from: 'TASK-2', to: 'None' },
+      { kind: 'parent', label: 'Promoted from a subtask of', subject: 'TASK-2' },
+    ],
+    [
+      change('parentId', 'parent', 'gone'),
+      { kind: 'parent', label: 'Moved under', from: 'TASK-2', to: 'Unavailable parent' },
     ],
     [
       change('parentId', null, 'gone'),
-      { kind: 'parent', label: 'Parent', to: 'Unavailable parent' },
+      { kind: 'parent', label: 'Made a subtask of', to: 'Unavailable parent' },
     ],
     [
       change('primaryTagId', null, 'tag', { requestedName: 'Launch' }),
@@ -282,6 +290,16 @@ describe('entrySource', () => {
     expect(entrySource({ userId: null, viaTokenName: 'GitHub' })?.kind).toBe('github');
     expect(entrySource({ userId: 'me', viaTokenName: 'GitHub' })?.kind).toBe('token');
   });
+  it('names the agent a token acted as, and the token where its name differs', () => {
+    expect(entrySource({ userId: 'me', viaTokenName: 'T3 Code laptop' }, 'Reviewer')).toEqual({
+      kind: 'token',
+      name: 'Reviewer (T3 Code laptop)',
+    });
+    expect(entrySource({ userId: 'me', viaTokenName: 'Reviewer' }, 'Reviewer')?.name).toBe(
+      'Reviewer',
+    );
+    expect(entrySource({ userId: null, viaTokenName: 'GitHub' }, 'Reviewer')?.name).toBe('GitHub');
+  });
 });
 
 describe('historyDays', () => {
@@ -362,5 +380,17 @@ describe('relativeTime', () => {
     expect(relativeTimeChange(ago(90_000), now)).toBe(30_000);
     expect(relativeTimeChange(ago(3600_000 + 60_000), now)).toBe(3600_000 - 60_000);
     expect(relativeTimeChange(ago(7 * 3600_000), now)).toBeNull();
+  });
+});
+
+describe('changedLine', () => {
+  it('says a field changed without telling its values', () => {
+    expect(changedLine('description')).toEqual({
+      kind: 'description',
+      label: 'Description edited',
+    });
+    expect(changedLine('priority')).toEqual({ kind: 'priority', label: 'Priority changed' });
+    expect(changedLine('github')).toEqual({ kind: 'pull', label: 'GitHub link updated' });
+    expect(changedLine('somethingNew')).toEqual({ kind: 'field', label: 'Task field changed' });
   });
 });
