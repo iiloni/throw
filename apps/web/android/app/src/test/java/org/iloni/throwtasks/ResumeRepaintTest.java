@@ -3,8 +3,10 @@ package org.iloni.throwtasks;
 import static org.junit.Assert.*;
 import static org.robolectric.Shadows.shadowOf;
 
+import android.content.ComponentCallbacks2;
 import android.content.Context;
 import android.os.Looper;
+import android.view.View;
 import android.webkit.WebView;
 import java.util.ArrayList;
 import java.util.List;
@@ -21,10 +23,16 @@ public class ResumeRepaintTest {
     /** Records what the helper asks of the WebView; Robolectric's WebView draws nothing. */
     private static final class RecordingWebView extends WebView {
         int invalidations;
+        int windowVisibility = View.VISIBLE;
         final List<VisualStateCallback> frames = new ArrayList<>();
 
         RecordingWebView(Context context) {
             super(context);
+        }
+
+        @Override
+        public int getWindowVisibility() {
+            return windowVisibility;
         }
 
         @Override
@@ -141,5 +149,24 @@ public class ResumeRepaintTest {
         repaint.focused();
         assertEquals(1, webView.invalidations);
         assertTrue(webView.frames.isEmpty());
+    }
+
+    @Test
+    public void aBackgroundTrimHandledWhileShownRedrawsThePage() {
+        repaint.trimmed(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND);
+        assertEquals(1, webView.invalidations);
+        repaint.trimmed(ComponentCallbacks2.TRIM_MEMORY_COMPLETE);
+        assertEquals(2, webView.invalidations);
+    }
+
+    @Test
+    public void trimsThatKeepTheRendererOrComeWhileHiddenDoNotRedraw() {
+        repaint.trimmed(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN);
+        webView.windowVisibility = View.GONE;
+        repaint.trimmed(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND);
+        webView.windowVisibility = View.VISIBLE;
+        repaint.destroyed();
+        repaint.trimmed(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND);
+        assertEquals(0, webView.invalidations);
     }
 }

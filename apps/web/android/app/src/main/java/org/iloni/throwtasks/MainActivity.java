@@ -63,6 +63,12 @@ public class MainActivity extends BridgeActivity {
         resumeRepaint.stopped();
     }
 
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (resumeRepaint != null) resumeRepaint.trimmed(level);
+    }
+
     void onLaunchPageReady() {
         runOnUiThread(() -> {
             if (!launching || isDestroyed()) return;

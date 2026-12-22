@@ -1,7 +1,9 @@
 package org.iloni.throwtasks;
 
+import android.content.ComponentCallbacks2;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.View;
 import android.webkit.WebView;
 
 /**
@@ -49,6 +51,19 @@ final class ResumeRepaint {
         if (!awaitingFocus || destroyed) return;
         awaitingFocus = false;
         repaint();
+    }
+
+    /**
+     * The app handled a request to trim memory. From `TRIM_MEMORY_BACKGROUND` up, WebView drops
+     * its renderer and Android the window's graphics context, even when the window is already
+     * shown again. Neither redraws the page, so the window's next draw replays the WebView's last
+     * one without a renderer behind it and only the background shows. Drawing the view again
+     * makes a new renderer, and Chromium sends it the whole page.
+     */
+    void trimmed(int level) {
+        if (destroyed || level < ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) return;
+        // A hidden window's page is drawn again when it is next shown.
+        if (webView.getWindowVisibility() == View.VISIBLE) webView.postInvalidateOnAnimation();
     }
 
     void destroyed() {
