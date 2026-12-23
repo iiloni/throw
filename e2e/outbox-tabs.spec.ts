@@ -71,3 +71,26 @@ test('a tab that closes leaves the outbox to the next, which sends each change o
   expect(sent).toEqual(['First', 'First', 'Second']);
   await expect.poll(() => syncStatus(second)).toMatchObject({ pending: 0, sharedTab: false });
 });
+
+test('tabs opened at once all keep a copy on the device', async ({ page, context }) => {
+  test.slow();
+  await workspaceFixture(page);
+  const url = page.url();
+  // Left by tabs that closed. Every SQLite worker that starts removes them, and two that remove
+  // the same one get in each other's way.
+  await page.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    for (let i = 0; i < 100; i++) await root.getDirectoryHandle(`.ahp-left-${i}`, { create: true });
+  });
+  const tabs = await Promise.all([1, 2, 3].map(() => context.newPage()));
+  await Promise.all(tabs.map((tab) => tab.goto(url)));
+  // Not when their tasks show: in Firefox, tabs that share the database start slowly.
+  for (const tab of tabs) {
+    const stored = await tab.evaluate(async () => {
+      const { tasksCollection } = await import(/* @vite-ignore */ '/src/lib/collections.ts');
+      // Rows kept in memory only have nothing to scan.
+      return typeof tasksCollection.config.persistence.adapter.scanRows === 'function';
+    });
+    expect(stored).toBe(true);
+  }
+});

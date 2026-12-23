@@ -1,5 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { Network } from '@capacitor/network';
+import type { BrowserWASQLiteDatabase } from '@tanstack/browser-db-sqlite-persistence';
 import type { PersistedCollectionPersistence } from '@tanstack/db-sqlite-persistence-core';
 import {
   IndexedDBAdapter,
@@ -106,13 +107,46 @@ class MemoryStorage implements StorageAdapter {
   clear = async () => this.entries.clear();
 }
 
+/** How long a tab that starts waits for others. */
+const TURN_MS = 3000;
+
+/**
+ * Starts SQLite workers one at a time. Each first removes the temporary directories (`.ahp-*`)
+ * that closed tabs left, and when two list the same one the second to remove it fails, which
+ * would leave its tab in memory only. The lock covers just that start, and every account's tabs,
+ * since they share the directories.
+ */
+async function openInTurn(open: () => Promise<BrowserWASQLiteDatabase>) {
+  const start = async () => {
+    try {
+      return await open();
+    } catch (error) {
+      // A tab of an older build takes no turn. The worker reports what the file system threw as
+      // INTERNAL, without its name.
+      if (!(error instanceof Error && 'code' in error && error.code === 'INTERNAL')) throw error;
+      return open();
+    }
+  };
+  if (!navigator.locks) return start();
+  const signal = AbortSignal.timeout(TURN_MS);
+  try {
+    return await navigator.locks.request('throw:opfs-open', { signal }, start);
+  } catch (error) {
+    // A tab that is stuck must not keep this one from starting.
+    if (signal.aborted && error === signal.reason) return start();
+    throw error;
+  }
+}
+
 async function openBrowserDatabase(name: string): Promise<LocalDatabase> {
   const {
     BrowserCollectionCoordinator,
     createBrowserWASQLitePersistence,
     openBrowserWASQLiteOPFSDatabase,
   } = await import('@tanstack/browser-db-sqlite-persistence');
-  const database = await openBrowserWASQLiteOPFSDatabase({ databaseName: `${name}.sqlite` });
+  const database = await openInTurn(() =>
+    openBrowserWASQLiteOPFSDatabase({ databaseName: `${name}.sqlite` }),
+  );
   const persistence = createBrowserWASQLitePersistence({ database });
   type CoordinatorAdapter = NonNullable<
     ConstructorParameters<typeof BrowserCollectionCoordinator>[0]['adapter']
