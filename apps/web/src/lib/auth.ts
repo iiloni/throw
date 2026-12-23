@@ -485,7 +485,8 @@ export async function changeAccountName(name: string) {
   const user = getSignedInUser();
   if (!user) throw new Error('No signed-in account');
   const result = await authClient.updateUser({ name });
-  if (!result.error) {
+  // Marked before it is forgotten, which this tab may not have read yet (see `onSuccess`).
+  if (!result.error && localStorage.getItem(removedKey(user.id)) !== 'true') {
     const account = getAccounts().find((account) => account.user.id === user.id);
     if (account) saveAccount({ ...account, user: { ...account.user, name } }, false);
   }
