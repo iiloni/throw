@@ -18,7 +18,8 @@ stack per Git worktree, and the same PR labels and `validation` check.
 **The code was copied, not shared.** The repository started from Catch's infrastructure
 files at `iiloni/catch@818b50e`, renamed and trimmed. There is no shared package and no
 dependency between the repositories. Shared packages are worth extracting only once
-keeping two copies in step costs more than the coupling would.
+keeping two copies in step costs more than the coupling would. Since
+[0024](0024-shared-files.md), some files are kept in step by a tool, still without a package.
 
 **Separate server, accounts and database.** Throw has its own server and its own users.
 Nothing reads Catch's database, and there is no shared auth.
