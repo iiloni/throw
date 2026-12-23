@@ -2,8 +2,7 @@ import { card, taskRow, workspaceFixture } from './board-helpers';
 import { expect, type Page, type Route, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, waitForDeviceSync, waitForQueuedWrites } from './helpers';
 
-// Tabs share one outbox per account (ADR 0002). What they do with it does not depend on layout.
-test.skip(({ isMobile }) => isMobile, 'The outbox does not depend on the layout.');
+// Tabs share one outbox per account (ADR 0002).
 
 const rename = (page: Page, id: string, title: string) =>
   page.evaluate(
@@ -32,7 +31,9 @@ async function openSecondTab(page: Page, title: string) {
 test('a tab that closes leaves the outbox to the next, which sends each change once', async ({
   page,
   context,
+  isMobile,
 }) => {
+  test.skip(isMobile, 'The outbox does not depend on the layout.');
   test.slow();
   const fixture = await workspaceFixture(page);
   const id = fixture.ids['Bake bread']!;
@@ -109,7 +110,8 @@ test('a change waiting behind one that has not streamed back says when the serve
   await expect.poll(() => syncStatus(page)).toMatchObject({ pending: 0, offline: false });
 });
 
-test('tabs opened at once all keep a copy on the device', async ({ page, context }) => {
+test('tabs opened at once all keep a copy on the device', async ({ page, context, isMobile }) => {
+  test.skip(isMobile, 'The local database does not depend on the layout.');
   test.slow();
   await workspaceFixture(page);
   const url = page.url();

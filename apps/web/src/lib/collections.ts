@@ -1079,28 +1079,33 @@ const executor = startOfflineExecutor({
   onLeadershipChange: (isLeader) => updateSyncStatus({ sharedTab: !isLeader }),
 });
 
-/** The reading of what the outbox already held: until it is done, and for good if it failed. */
+/** The reading of what the outbox already held, until it is done. */
 let reading: Promise<void> | null = null;
+/** Whether the last reading failed, so that what the outbox holds is still to be sent. */
+let unread = false;
 // biome-ignore lint/complexity/useLiteralKeys: private, as below.
 const readQueue = executor['loadAndReplayTransactions'].bind(executor);
-// biome-ignore lint/complexity/useLiteralKeys: private, and the only way to learn of a takeover's.
-executor['loadAndReplayTransactions'] = () => {
-  const read = readQueue();
+function readOutbox() {
+  unread = false;
+  const read = readQueue().finally(() => {
+    reading = null;
+  });
   reading = read;
-  read.then(
-    () => {
-      if (reading === read) reading = null;
-    },
-    () => {},
-  );
-  return read;
-};
+  // A page still opens without its outbox; the next write, or a return to the app, tries again.
+  return read.catch((error: unknown) => {
+    unread = true;
+    console.warn('Could not read the changes waiting on this device', error);
+  });
+}
+// biome-ignore lint/complexity/useLiteralKeys: private, and the only way to learn of a takeover's.
+executor['loadAndReplayTransactions'] = readOutbox;
 // biome-ignore lint/complexity/useLiteralKeys: private, as above.
 const persistWrite = executor['persistTransaction'].bind(executor);
 // A tab that takes the outbox over can be written to while it reads it. The package would send
 // that write ahead of the older ones; a write is refused, and reported, if they cannot be read.
 // biome-ignore lint/complexity/useLiteralKeys: private, as above.
 executor['persistTransaction'] = async (queued: OfflineTransaction) => {
+  if (unread) void readOutbox();
   if (reading) await reading;
   await persistWrite(queued);
 };
@@ -1108,13 +1113,16 @@ executor['persistTransaction'] = async (queued: OfflineTransaction) => {
 const updateConnection = () => updateSyncStatus({ offline: !onlineDetector.isConnected() });
 updateConnection();
 window.addEventListener('offline', updateConnection);
-onlineDetector.subscribe(updateConnection);
+onlineDetector.subscribe(() => {
+  updateConnection();
+  if (unread) void readOutbox();
+});
 
 // Restores the writes an earlier visit left in the outbox, so they show until they sync.
 await executor.waitForInit();
 // In a tab without the outbox they settle only if it takes the outbox over, since the tab that
 // has it sends them.
-for (const queued of await executor.peekOutbox()) {
+for (const queued of await executor.peekOutbox().catch(() => [])) {
   restoredWrites.add(queued.id);
   addPendingWrite(queued.id, { elsewhere: !executor.isOfflineEnabled });
 }
@@ -1174,7 +1182,8 @@ export function write(
  * copy of the user's data. The page must reload afterwards.
  */
 export async function clearLocalData() {
-  await executor.clearOutbox();
+  // One that cannot be read is still deleted below.
+  await executor.clearOutbox().catch(() => {});
   executor.dispose();
   await database?.destroy();
   if (user) deleteOutbox(user.id);

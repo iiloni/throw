@@ -1,6 +1,6 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { countQueuedWrites, openLocalDatabase } from './localStore';
+import { countQueuedWrites, createOutboxStorage, openLocalDatabase } from './localStore';
 
 const mocks = vi.hoisted(() => ({ open: vi.fn() }));
 vi.mock('@tanstack/browser-db-sqlite-persistence', async (importOriginal) => ({
@@ -122,6 +122,46 @@ it('rejects an outbox count when its transactions store cannot be read', async (
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+describe('reading the outbox', () => {
+  /** An IndexedDB whose connections the browser closes: the first `broken` of them. */
+  function stubConnections(broken: number) {
+    let opened = 0;
+    const answer = <T>(result: T) => {
+      const request = { result, onsuccess: () => {} };
+      queueMicrotask(() => request.onsuccess());
+      return request;
+    };
+    vi.stubGlobal('indexedDB', {
+      open: () => {
+        const closed = opened++ < broken;
+        return answer({
+          close: () => {},
+          transaction: () => {
+            if (closed) throw new DOMException('The connection is closing.', 'InvalidStateError');
+            const store = { getAllKeys: () => answer(['tx:1']), get: () => answer('write') };
+            return { objectStore: () => store };
+          },
+        });
+      },
+    });
+  }
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('opens it again when the browser has closed its connection', async () => {
+    stubConnections(1);
+    const outbox = createOutboxStorage('user-1');
+    expect(await outbox.keys()).toEqual(['tx:1']);
+    expect(await outbox.get('tx:1')).toBe('write');
+  });
+
+  it('never reports one it cannot read as empty', async () => {
+    stubConnections(Number.POSITIVE_INFINITY);
+    const outbox = createOutboxStorage('user-1');
+    await expect(outbox.keys()).rejects.toThrow('The connection is closing.');
+    await expect(outbox.get('tx:1')).rejects.toThrow('The connection is closing.');
+  });
 });
 
 describe('opening browser SQLite', () => {

@@ -74,10 +74,18 @@ Object.defineProperty(navigator, 'locks', {
 let collections: typeof import('./collections');
 let status: typeof import('./syncStatus');
 
+/** What the page listens to, which would otherwise outlive it here. */
+let listening = new AbortController();
+const addEventListener = window.addEventListener.bind(window);
+window.addEventListener = (type: string, listener: EventListenerOrEventListenerObject) =>
+  addEventListener(type, listener, { signal: listening.signal });
+
 /** Loads the page: what the outbox stored is all that is left of the last one. */
 async function load() {
-  // The last page's retries end with it.
+  // The last page's retries and listeners end with it.
   vi.clearAllTimers();
+  listening.abort();
+  listening = new AbortController();
   vi.resetModules();
   status = await import('./syncStatus');
   collections = await import('./collections');
@@ -172,10 +180,31 @@ describe('taking the outbox over from a tab that closed', () => {
     await expect(create('2', 'Garden').isPersisted.promise).rejects.toThrow('Unreadable');
     expect(names()).toEqual([]);
     expect(sent()).toEqual([]);
-    // Still there for the next page.
     expect(mocks.stored.size).toBe(1);
+    expect(status.getSyncStatus().pending).toBe(1);
     expect(mocks.toast).toHaveBeenCalledExactlyOnceWith('A change could not be saved', {
       description: 'It could not be stored on this device.',
     });
+
+    // The next write reads it again, and still goes second.
+    mocks.reading = Promise.resolve();
+    create('3', 'Shed');
+    await vi.waitFor(() => expect(sent()).toEqual(['Kitchen', 'Shed']));
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    expect(status.getSyncStatus().pending).toBe(0);
   });
+});
+
+it('opens without an outbox it cannot read, and sends it on returning to the app', async () => {
+  mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+  create('1', 'Kitchen');
+  await vi.waitFor(() => expect(mocks.stored.size).toBe(1));
+  mocks.reading = Promise.reject(new DOMException('Unreadable', 'UnknownError'));
+  mocks.reading.catch(() => {});
+  await load();
+  mocks.send.mockReset().mockResolvedValue({ txid: null });
+  mocks.reading = Promise.resolve();
+  window.dispatchEvent(new Event('online'));
+  await vi.waitFor(() => expect(sent()).toEqual(['Kitchen']));
+  await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
 });
