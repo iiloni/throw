@@ -455,15 +455,22 @@ export const authClient = createAuthClient({
       // user, and a changed password a new token.
       const session = /\/get-session(\?|$)/.test(url);
       if (!token && !session) return;
+      const sessionUser = session ? userOf(context.data) : null;
+      // The session has ended, as when another tab has just signed this account out and Better
+      // Auth asks every tab again. Nothing is left to save; requests that it refuses say so.
+      if (session && !sessionUser) return;
       const current = getAuthToken();
       // The account was removed in another tab; a late response must not sign it back in.
       if (!current) return;
-      const user = (session && userOf(context.data)) || getSignedInUser();
+      const user = sessionUser ?? getSignedInUser();
       if (!user) {
         if (token) localStorage.setItem(sessionKey(TOKEN_KEY), token);
         return;
       }
       if (pageUserId && user.id !== pageUserId) return;
+      // Signing out, in a tab that may not have forgotten it yet. What this page read of the
+      // accounts can be older than that tab's change, and saving it would put the account back.
+      if (localStorage.getItem(removedKey(user.id)) === 'true') return;
       saveAccount({ user, token: token ?? current }, pageUserId === null);
       pageUserId = user.id;
     },

@@ -1116,7 +1116,7 @@ await executor.waitForInit();
 // has it sends them.
 for (const queued of await executor.peekOutbox()) {
   restoredWrites.add(queued.id);
-  addPendingWrite(queued.id);
+  addPendingWrite(queued.id, { elsewhere: !executor.isOfflineEnabled });
 }
 
 /**

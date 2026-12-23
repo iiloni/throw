@@ -72,6 +72,43 @@ test('a tab that closes leaves the outbox to the next, which sends each change o
   await expect.poll(() => syncStatus(second)).toMatchObject({ pending: 0, sharedTab: false });
 });
 
+test('a change waiting behind one that has not streamed back says when the server is gone', async ({
+  page,
+}) => {
+  test.slow();
+  const fixture = await workspaceFixture(page);
+  const id = fixture.ids['Bake bread']!;
+  let server: 'up' | 'stalled' | 'down' = 'stalled';
+  const stalled: Route[] = [];
+  await page.route('**/api/**', async (route) => {
+    if (server === 'down') return route.abort('connectionrefused');
+    if (server === 'stalled' && route.request().url().includes('/api/shapes/')) {
+      stalled.push(route);
+      return;
+    }
+    return route.fallback();
+  });
+  await rename(page, id, 'First');
+  await expect.poll(async () => (await taskRow(page, fixture.headers, id))?.title).toBe('First');
+  await expect.poll(async () => (await syncStatus(page)).pending).toBe(0);
+  // Not sent before the stream brings the first back.
+  await rename(page, id, 'Second');
+  await expect(page.getByRole('status').filter({ hasText: 'Saving…' })).toBeVisible();
+  server = 'down';
+  await Promise.all(stalled.splice(0).map((route) => route.abort('connectionrefused')));
+  await expect(page.getByRole('status').filter({ hasText: 'Offline · 1 unsaved' })).toBeVisible({
+    timeout: 10_000,
+  });
+
+  server = 'up';
+  await expect
+    .poll(async () => (await taskRow(page, fixture.headers, id))?.title, {
+      timeout: APP_LOAD_TIMEOUT,
+    })
+    .toBe('Second');
+  await expect.poll(() => syncStatus(page)).toMatchObject({ pending: 0, offline: false });
+});
+
 test('tabs opened at once all keep a copy on the device', async ({ page, context }) => {
   test.slow();
   await workspaceFixture(page);

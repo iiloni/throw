@@ -286,6 +286,31 @@ describe('several accounts on one device', () => {
     expect(JSON.parse(localStorage.getItem('throw-user') ?? '')).toEqual(user);
   });
 
+  it('saves nothing from the answer of a session that has ended', async () => {
+    await signInBoth();
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+    // Another tab has signed this account out, and Better Auth asks every tab for its session.
+    respond('get-session', null, null);
+    // Not even what is there: landing after that tab forgets the account, it would bring it back.
+    expect(setItem).not.toHaveBeenCalled();
+    setItem.mockRestore();
+    expect(auth.getAccounts()).toEqual([
+      { user, token: 'first-token' },
+      { user: other, token: 'second-token' },
+    ]);
+  });
+
+  it('saves nothing for an account that is signing out in another tab', async () => {
+    await signInBoth();
+    localStorage.setItem(auth.removedKey(other.id), 'true');
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+    // Answers on their way when that tab marked it, before it has forgotten it.
+    respond('get-session', null, { user: other });
+    respond('change-password', 'changed-token', {});
+    expect(setItem).not.toHaveBeenCalled();
+    setItem.mockRestore();
+  });
+
   it('does not sign a removed account back in when a late response arrives', () => {
     signIn('first-token');
     localStorage.clear();
