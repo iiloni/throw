@@ -9,8 +9,8 @@ import { electricCollectionOptions } from '@tanstack/electric-db-collection';
 import {
   NonRetriableError,
   type OfflineConfig,
+  type OfflineTransaction,
   startOfflineExecutor,
-  WebLocksLeader,
 } from '@tanstack/offline-transactions';
 import {
   createCollection,
@@ -83,6 +83,7 @@ import {
   openLocalDatabase,
 } from './localStore';
 import { orderQueuedWrites } from './orderQueuedWrites';
+import { OutboxLeader } from './outboxLeader';
 import { reportRefusedChanges } from './refusedChanges';
 import { getServerUrl } from './serverUrl';
 import {
@@ -640,6 +641,9 @@ async function pushWrites({
   }
   updateSyncStatus({ offline: false, signedOut: false });
   settlePendingWrite(transaction.id);
+  // Now rather than once it streams back: if this tab closed in between, the next one to take
+  // the outbox over would send it again, over anything newer. The outbox removes it once more.
+  await executor.removeFromOutbox(transaction.id).catch(() => {});
   await Promise.all(
     waits.flatMap(({ collections, txid }) =>
       // The server has the write; a slow stream only delays the hand-over.
@@ -1037,22 +1041,69 @@ function reportUnsaved(reason: string) {
 const onlineDetector = createOnlineDetector();
 
 /**
+ * Writes found in the outbox rather than made here. They are already durable, so leaving the
+ * page does not wait for them.
+ */
+const restoredWrites = new Set<string>();
+
+/** Counts what the outbox holds as this tab takes it over, at its start or from another tab. */
+function countRestoredWrites(queued: readonly { id: string }[]) {
+  const held = new Set(queued.map(({ id }) => id));
+  // Counted while another tab kept the outbox, which has sent them since.
+  for (const id of restoredWrites) if (!held.has(id)) settlePendingWrite(id);
+  for (const id of held) {
+    restoredWrites.add(id);
+    addPendingWrite(id);
+  }
+}
+
+/**
  * The outbox: writes are stored on the device before they are sent, and sent in order,
- * retrying until the server has them. Only one tab per user keeps the outbox; the others
- * send their writes straight away and need a connection.
+ * retrying until the server has them. Only one tab per user keeps the outbox, and the next in
+ * line takes it over when that one closes; the others send their writes straight away and need
+ * a connection.
  */
 const executor = startOfflineExecutor({
   collections: writableCollections,
   mutationFns: { push: pushWrites },
   storage: createOutboxStorage(user?.id ?? null),
   // Without Web Locks the executor falls back to electing a leader over a BroadcastChannel.
-  leaderElection: WebLocksLeader.isSupported()
-    ? new WebLocksLeader(`throw-outbox-${user?.id ?? ''}`)
+  leaderElection: OutboxLeader.isSupported()
+    ? new OutboxLeader(`throw-outbox-${user?.id ?? ''}`)
     : undefined,
   onlineDetector,
-  beforeRetry: orderQueuedWrites,
+  beforeRetry: (queued) => {
+    countRestoredWrites(queued);
+    return orderQueuedWrites(queued);
+  },
   onLeadershipChange: (isLeader) => updateSyncStatus({ sharedTab: !isLeader }),
 });
+
+/** The reading of what the outbox already held: until it is done, and for good if it failed. */
+let reading: Promise<void> | null = null;
+// biome-ignore lint/complexity/useLiteralKeys: private, as below.
+const readQueue = executor['loadAndReplayTransactions'].bind(executor);
+// biome-ignore lint/complexity/useLiteralKeys: private, and the only way to learn of a takeover's.
+executor['loadAndReplayTransactions'] = () => {
+  const read = readQueue();
+  reading = read;
+  read.then(
+    () => {
+      if (reading === read) reading = null;
+    },
+    () => {},
+  );
+  return read;
+};
+// biome-ignore lint/complexity/useLiteralKeys: private, as above.
+const persistWrite = executor['persistTransaction'].bind(executor);
+// A tab that takes the outbox over can be written to while it reads it. The package would send
+// that write ahead of the older ones; a write is refused, and reported, if they cannot be read.
+// biome-ignore lint/complexity/useLiteralKeys: private, as above.
+executor['persistTransaction'] = async (queued: OfflineTransaction) => {
+  if (reading) await reading;
+  await persistWrite(queued);
+};
 
 const updateConnection = () => updateSyncStatus({ offline: !onlineDetector.isConnected() });
 updateConnection();
@@ -1061,9 +1112,8 @@ onlineDetector.subscribe(updateConnection);
 
 // Restores the writes an earlier visit left in the outbox, so they show until they sync.
 await executor.waitForInit();
-// Already durable: they came from the outbox. In a tab without it they never settle here,
-// since the tab with the outbox sends them, so leaving the page does not wait for them.
-const restoredWrites = new Set<string>();
+// In a tab without the outbox they settle only if it takes the outbox over, since the tab that
+// has it sends them.
 for (const queued of await executor.peekOutbox()) {
   restoredWrites.add(queued.id);
   addPendingWrite(queued.id);

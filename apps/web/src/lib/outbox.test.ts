@@ -1,0 +1,181 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  // Outlives a page load, as IndexedDB does.
+  stored: new Map<string, string>(),
+  reading: Promise.resolve(),
+  /** Whether another tab keeps the outbox, and how it hands it over. */
+  follows: false,
+  handOver: () => {},
+  toast: vi.fn(),
+  send: vi.fn(),
+}));
+
+vi.mock('sonner', () => ({ toast: { error: mocks.toast } }));
+vi.mock('./serverUrl', () => ({ getServerUrl: () => 'https://throw.example' }));
+vi.mock('./auth', () => ({
+  getAuthToken: () => 'token',
+  getSignedInUser: () => ({ id: 'user-1' }),
+  resolveSignedInUser: async () => ({ id: 'user-1', name: 'Ada', email: 'ada@example.com' }),
+  removedKey: (userId: string) => `throw-account-removed:${userId}`,
+}));
+vi.mock('./shapeFetch', () => {
+  const pending = () => new Promise<Response>(() => {});
+  return {
+    shapeFetch: pending,
+    commentReactionsShapeFetch: pending,
+    commentReadsShapeFetch: pending,
+    githubLinksShapeFetch: pending,
+    githubReleasesShapeFetch: pending,
+    linkPreviewsShapeFetch: pending,
+    notificationsShapeFetch: pending,
+    projectIconsShapeFetch: pending,
+    remindersShapeFetch: pending,
+  };
+});
+vi.mock('./localStore', async (original) => ({
+  ...(await original<typeof import('./localStore')>()),
+  openLocalDatabase: async () => null,
+  createOutboxStorage: () => ({
+    get: async (key: string) => mocks.stored.get(key) ?? null,
+    set: async (key: string, value: string) => void mocks.stored.set(key, value),
+    delete: async (key: string) => void mocks.stored.delete(key),
+    keys: async () => {
+      await mocks.reading;
+      return [...mocks.stored.keys()];
+    },
+    clear: async () => mocks.stored.clear(),
+  }),
+}));
+vi.mock('./api', async (original) => ({
+  ...(await original<typeof import('./api')>()),
+  api: { createWorkspace: ({ name }: { name: string }) => mocks.send(name) },
+}));
+
+/** The lock of the tab that keeps the outbox: granted at once, unless another tab has it. */
+Object.defineProperty(navigator, 'locks', {
+  configurable: true,
+  value: {
+    request: async (
+      _name: string,
+      options: LockOptions,
+      callback: (lock: object | null) => unknown,
+    ) => {
+      if (!mocks.follows) return callback({});
+      if (options.ifAvailable) return callback(null);
+      await new Promise<void>((resolve) => {
+        mocks.handOver = resolve;
+      });
+      return callback({});
+    },
+  },
+});
+
+let collections: typeof import('./collections');
+let status: typeof import('./syncStatus');
+
+/** Loads the page: what the outbox stored is all that is left of the last one. */
+async function load() {
+  // The last page's retries end with it.
+  vi.clearAllTimers();
+  vi.resetModules();
+  status = await import('./syncStatus');
+  collections = await import('./collections');
+}
+
+function create(last: string, name: string) {
+  const id = `019bd4c0-0000-7000-8000-00000000000${last}`;
+  const transaction = collections.write(() =>
+    collections.workspacesCollection.insert({ id, name, position: `a${last}` }),
+  );
+  // Its failure is the outbox's to handle.
+  transaction.isPersisted.promise.catch(() => {});
+  return transaction;
+}
+const sent = () => mocks.send.mock.calls.map(([name]) => name);
+const names = () => [...collections.workspacesCollection.values()].map(({ name }) => name);
+
+beforeEach(async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  localStorage.clear();
+  mocks.stored.clear();
+  mocks.reading = Promise.resolve();
+  mocks.follows = false;
+  mocks.toast.mockReset();
+  mocks.send.mockReset().mockResolvedValue({ txid: null });
+  await load();
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+it('is done with a write once the server has it, not once it streams back', async () => {
+  mocks.send.mockResolvedValue({ txid: 7 });
+  create('1', 'Kitchen');
+  await vi.waitFor(() => expect(status.getSyncStatus().pending).toBe(0));
+  await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+  // Still shown until the stream takes over.
+  expect(names()).toEqual(['Kitchen']);
+  // A page that closes meanwhile must not send it again, over somebody's newer edit.
+  await load();
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(sent()).toEqual(['Kitchen']);
+});
+
+describe('taking the outbox over from a tab that closed', () => {
+  /** Opens a second tab while the first has a write it could not send. */
+  async function follow() {
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    create('1', 'Kitchen');
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(1));
+    mocks.follows = true;
+    await load();
+    mocks.send.mockReset().mockResolvedValue({ txid: null });
+    expect(status.getSyncStatus()).toMatchObject({ sharedTab: true, pending: 1 });
+  }
+
+  it('sends what that tab left before anything new', async () => {
+    await follow();
+    let finish = () => {};
+    mocks.reading = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    mocks.handOver();
+    await vi.waitFor(() => expect(status.getSyncStatus().sharedTab).toBe(false));
+    create('2', 'Garden');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sent()).toEqual([]);
+    finish();
+    await vi.waitFor(() => expect(sent()).toEqual(['Kitchen', 'Garden']));
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    expect(status.getSyncStatus().pending).toBe(0);
+  });
+
+  it('stops counting what that tab had sent before it closed', async () => {
+    await follow();
+    mocks.stored.clear();
+    mocks.handOver();
+    await vi.waitFor(() =>
+      expect(status.getSyncStatus()).toMatchObject({ sharedTab: false, pending: 0 }),
+    );
+    expect(sent()).toEqual([]);
+  });
+
+  it('sends nothing ahead of what it could not read', async () => {
+    await follow();
+    mocks.reading = Promise.reject(new DOMException('Unreadable', 'UnknownError'));
+    mocks.reading.catch(() => {});
+    mocks.handOver();
+    await vi.waitFor(() => expect(status.getSyncStatus().sharedTab).toBe(false));
+    await expect(create('2', 'Garden').isPersisted.promise).rejects.toThrow('Unreadable');
+    expect(names()).toEqual([]);
+    expect(sent()).toEqual([]);
+    // Still there for the next page.
+    expect(mocks.stored.size).toBe(1);
+    expect(mocks.toast).toHaveBeenCalledExactlyOnceWith('A change could not be saved', {
+      description: 'It could not be stored on this device.',
+    });
+  });
+});
