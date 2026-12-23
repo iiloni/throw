@@ -8,20 +8,20 @@ import {
 } from 'motion/react';
 
 /**
- * Spring presets, as Catch's. Springs (rather than eased durations) keep animations
- * interruptible: a new target picks up the current velocity instead of snapping.
+ * Spring presets. Springs (rather than eased durations) keep animations interruptible: a new
+ * target picks up the current velocity instead of snapping.
  */
 export const springs = {
   /** Small controls: the tab indicator, press feedback, icon swaps. */
   snappy: { type: 'spring', visualDuration: 0.3, bounce: 0.2 },
-  /** Surfaces that change size: the drawer, cards reflowing in a column. */
+  /** Surfaces that change size: a drawer, cards reflowing. */
   smooth: { type: 'spring', visualDuration: 0.4, bounce: 0.15 },
   /** Things that should feel thrown, like a surface popping open. */
   bouncy: { type: 'spring', visualDuration: 0.45, bounce: 0.28 },
   /**
-   * The task pane and its side column sliding in beside the page. No bounce, which would
-   * pull them off the edge. Also a clipped surface changing height, such as the board's
-   * filter card, where a bounce below the new height would cut off its content.
+   * A pane sliding in beside the page. No bounce, which would pull it off the edge. Also a
+   * clipped surface changing height, where a bounce below the new height would cut off its
+   * content.
    */
   pane: { type: 'spring', visualDuration: 0.45, bounce: 0 },
 } satisfies Record<string, Transition>;
@@ -40,9 +40,9 @@ export const EASE_EMPHASIZED = [0.2, 0, 0, 1] as const;
 export const curves = {
   /** Content arriving during startup, with a gentle fade and no overshoot. */
   enter: { duration: 0.42, ease: [0.25, 0.1, 0.25, 1] as const },
-  /** A card opening into the task screen. */
+  /** A card opening into its full screen. */
   expand: { duration: 0.55, ease: EASE_EMPHASIZED },
-  /** The task screen settling back into its card. */
+  /** The screen settling back into its card. */
   collapse: { duration: 0.5, ease: EASE_EMPHASIZED },
   /**
    * A surface folding away to nothing. A spring's bounce carries the height below zero, which
@@ -53,8 +53,8 @@ export const curves = {
   /** Reduced motion's stand-in for a surface's transform: a short fade in place. */
   fade: { duration: 0.2, ease: [0.4, 0, 0.2, 1] as const },
   /**
-   * Something just brought into view, such as the comment a reply's quote goes to, lit and
-   * faded back: held long enough for a reading glance, on `enter`'s gentle curve.
+   * Something just brought into view, lit and faded back: held long enough for a reading
+   * glance, on `enter`'s gentle curve.
    */
   flash: { duration: 1.2, ease: [0.25, 0.1, 0.25, 1] as const },
 } satisfies Record<string, Transition>;
@@ -72,7 +72,7 @@ export function stopSteady(value: MotionValue<number>) {
  * Runs one of the `curves` on a motion value by frames rather than by the clock: each frame
  * moves the animation on by the time since the last one, up to a limit, so a frame held up
  * by other work is followed by the next step, not by wherever the clock has got to. `animate`
- * keeps time, and opening a task mounts its editor while the surface grows: that work came
+ * keeps time, and opening a card mounts its editor while the surface grows: that work came
  * out of the start of the transition, which then jumped most of the way open in one frame.
  *
  * Resolves when the animation completes; never, if another one takes the value over first.
@@ -94,7 +94,8 @@ export function animateSteady(
 
 /**
  * Runs one of the `springs` on a motion value by frames, as `animateSteady` runs a curve. A
- * value already moving continues from where it is, so a reversal turns back without a jump.
+ * value already moving continues from where it is, so a reversal turns back without a jump. It
+ * sets off from rest, though: only `animate` carries the velocity over.
  */
 export function animateSteadySpring(
   value: MotionValue<number>,
