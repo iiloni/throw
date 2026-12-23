@@ -6,6 +6,8 @@ repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 env_file=${THROW_WORKTREE_ENV:-"$repo_root/.env.worktree"}
 export THROW_UID=${THROW_UID:-$(id -u)}
 export THROW_GID=${THROW_GID:-$(id -g)}
+# shellcheck source=scripts/turn-queue.sh
+source "$repo_root/scripts/turn-queue.sh"
 # shellcheck source=scripts/worktree-processes.sh
 source "$repo_root/scripts/worktree-processes.sh"
 
@@ -44,77 +46,6 @@ confirm() {
     local answer
     read -r -p "$1 [y/N] " answer
     [[ "$answer" == "y" || "$answer" == "Y" ]]
-}
-
-# Keep operations on one stack serial (e2e recreates its app), then claim a
-# slot in the host-wide pool that Throw's companion repos share. Waiters queue
-# on one gate lock, so the earliest takes the next free slot. Keep the
-# descriptors open until the command finishes. Never unlink lock files: a
-# waiter could still be locking the original inode.
-wait_for_turn() {
-    if ! command -v flock >/dev/null; then
-        echo "flock not found; running $1 without waiting for other worktrees." >&2
-        return
-    fi
-    local slots setting turn_dir checkout lock slot status
-    if [[ -n ${THROW_TEST_SLOTS+x} ]]; then
-        slots=$THROW_TEST_SLOTS setting=THROW_TEST_SLOTS
-    elif [[ -n ${DEV_TEST_SLOTS+x} ]]; then
-        slots=$DEV_TEST_SLOTS setting=DEV_TEST_SLOTS
-    else
-        setting="The detected slot count"
-        slots=$(node -p 'const os = require("node:os"); os.cpus().length >= 12 && os.totalmem() >= 24 * 1024 ** 3 ? Math.min(4, Math.floor(os.cpus().length / 4)) : 1' 2>/dev/null) || slots=1
-    fi
-    if [[ ! $slots =~ ^[1-9][0-9]*$ ]] || ! [ "$slots" -gt 0 ] 2>/dev/null; then
-        echo "$setting must be a positive integer (THROW_TEST_SLOTS takes precedence over DEV_TEST_SLOTS)." >&2
-        return 2
-    fi
-
-    turn_dir=${DEV_TURN_DIR:-${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/dev-turn-slots-$(id -u)}
-    mkdir -p -m 700 "$turn_dir"
-    if [[ ! -O $turn_dir ]]; then
-        echo "$turn_dir belongs to another user; set DEV_TURN_DIR to a directory of your own." >&2
-        return 2
-    fi
-
-    checkout=$(git -C "$repo_root" rev-parse --absolute-git-dir)
-    exec 8>>"$checkout/throw-turn.lock"
-    if ! flock -n 8; then
-        echo "Waiting for another run in $repo_root."
-        flock 8
-    fi
-
-    exec 7>>"$turn_dir/queue.lock"
-    if ! flock -n 7; then
-        echo "Queued behind earlier runs for a dev test slot."
-        flock 7
-    fi
-    local announced=false holders=()
-    while :; do
-        for ((slot=1; slot<=slots; slot++)); do
-            lock="$turn_dir/slot-$slot.lock"
-            exec 9>>"$lock"
-            if flock -n 9; then
-                echo "$1 in $repo_root since $(date +%H:%M)" >"$lock"
-                # Let the next run in line take the head of the queue.
-                exec 7>&-
-                return 0
-            else
-                status=$?
-                [[ $status == 1 ]] || return "$status"
-            fi
-            exec 9>&-
-            if ! $announced; then
-                holders+=("  Slot $slot: $(<"$lock")")
-            fi
-        done
-        if ! $announced; then
-            echo "Waiting for a free dev test slot. Active runs:"
-            printf '%s\n' "${holders[@]}"
-            announced=true
-        fi
-        sleep 1
-    done
 }
 
 has_yes_flag() {

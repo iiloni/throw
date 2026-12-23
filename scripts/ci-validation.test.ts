@@ -324,7 +324,8 @@ test('the check runner only tests and builds affected packages', (t) => {
   for (const scope of ['full', 'docs', 'web', 'server', 'specs', 'native']) {
     const result = run(scope);
     assert.equal(result.status, 0);
-    const commands = result.stdout.trim().split('\n');
+    const [shared, ...commands] = result.stdout.trim().split('\n');
+    assert.equal(shared, 'scripts/foundation.ts check --remote');
     if (scope === 'full' || scope === 'docs') assert.deepEqual(commands, ['check']);
     else if (scope === 'specs' || scope === 'native') assert.deepEqual(commands, common);
     else

@@ -1,0 +1,27 @@
+{
+  "source": "iiloni/foundation",
+  "commit": "8d3d5160c29d34d14a19b1a1f32eaa6e17c843b5",
+  "app": {
+    "slug": "throw",
+    "name": "Throw",
+    "env": "THROW",
+    "javaPackage": "org.iloni.throwtasks",
+    "records": "tasks"
+  },
+  "files": {
+    "e2e/fixtures.ts": "4b4e08f2aa64567ddde1fa00d12520b756954e4c2b3b788fe035b7081ae66950",
+    "scripts/change-scope.ts": "389020aa6a73a33559712e2555f4106dc2659a9a1c2f00c377a11256203744e1",
+    "scripts/changelog.ts": "134e5a93c39fa7ad9f93c7e6f3f0d732fd118d2107e6463105ab9f98954597c8",
+    "scripts/ci-check.sh": "9b4b8990bb9e5ce267ef497e725b0d55652776eacbb0d595e6ba4d527abe2809",
+    "scripts/ci-validation.sh": "1e0445d4ae411cb3e0639b2e73b11f2168ded705e0aa2a21d9d53688388b4e84",
+    "scripts/foundation.ts": "c656ed5845dfc73b4a6e4bbd12f4b4ab5d9855595f895fb2b28e880354aadc8a",
+    "scripts/pr-ci-reuse.test.ts": "0920dbf8112374f2d9b61df6221d183d6d401655dd93f5b36048fde5c92be5ae",
+    "scripts/pr-ci-reuse.ts": "591b6262a06f90e993b501b1a97af11a6f44f96fef7d702aa12efc58efced99b",
+    "scripts/turn-queue.sh": "ab62353917078b15100ad13e08e853d01a46f6bc9dbb803cd33872ec5a3548e2",
+    "scripts/turn-queue.test.ts": "0d9a6baeda5471b2382a466d6125971570aef295bb406ca7d924a46cd454144a",
+    "scripts/wait-for-ci.test.ts": "d68ea33af7e472ba6640cc34e81dfb4889708d358a871c9f4d76e95d6909709f",
+    "scripts/wait-for-ci.ts": "84afd5854482695cbd73621148372223f4e7ecad0ea7f45c2420b752ee143495",
+    "scripts/worktree-processes.sh": "17a49ecb31a93ae8d73731332295d56542d00e36c017fc7a2d6c911561a8792e"
+  },
+  "forks": {}
+}
