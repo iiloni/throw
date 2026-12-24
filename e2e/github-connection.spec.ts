@@ -536,6 +536,8 @@ test('manage the workspace’s repositories in Settings → GitHub', async ({ pa
     confirm.getByText(/(Linked and Website|Website and Linked) follow it/),
   ).toBeVisible();
   await confirm.getByRole('button', { name: 'Delete' }).click();
+  // On desktop an open dialog hides the page behind it from roles, so wait for it to go first.
+  await expect(confirm).toBeHidden();
   await expect(website).toHaveCount(0);
   expect(
     (await repositories(page.request, account, first.workspaceId)).map((item) => item.repository),

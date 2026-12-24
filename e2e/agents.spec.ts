@@ -331,6 +331,8 @@ test('a token shared by several agents is created, summarized and changed in pla
     '“Harness” is shared with other agents. It stays connected, but can no longer act as Builder.',
   );
   await confirm.getByRole('button', { name: 'Delete agent' }).click();
+  // On desktop an open dialog hides the page behind it from roles, so wait for it to go first.
+  await expect(confirm).toBeHidden();
   await expect(card).toBeHidden();
   const tokens = await page.request.get('/api/mcp-tokens', { headers: f.headers });
   const { tokens: listedTokens, agentGrants } = mcpTokensResponseSchema.parse(await tokens.json());
