@@ -127,6 +127,25 @@ gh workflow run promote-release.yml -R iiloni/throw --ref main -f preview_tag=v0
 gh workflow run release.yml -R iiloni/throw --ref v0.1.0-preview
 ```
 
+If GitHub refuses to create a tag (403 `Resource not accessible by integration`), the likely
+cause is that a file in `.github/workflows` differs between the tagged commit and `main`, for
+example because a CI change was merged after the preview. GitHub does not state the reason, but
+the built-in `GITHUB_TOKEN` cannot be given the `workflows` permission that the API lists for
+this request. No tag is created, no release starts, and rerunning does not help while the files
+still differ. The owner can create and push the tag with their own Git credentials; the failed
+run's summary has these commands filled in with the version and the full commit SHA:
+
+```bash
+git fetch origin --tags
+git tag -a -m "Throw 0.1.0" v0.1.0 <full preview commit SHA>
+git push origin v0.1.0
+```
+
+Pushing the tag starts Release, so do not dispatch it as well. **Tag release** can meet the same
+refusal when its commit is not the tip of `main`: on another branch, or when `main` advanced
+while the run was queued. To avoid it, promote a waiting preview before merging a change to
+`.github/workflows`.
+
 Local helpers use Node 24 and installed dependencies, never fetch or push, and use the
 highest reachable stable/preview core version as the bump baseline (0.0.0 with no tags):
 

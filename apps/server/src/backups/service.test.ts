@@ -1,0 +1,96 @@
+import type { BackupItem } from '@throw/shared';
+import { DEFAULT_BACKUP_SCHEDULE } from '@throw/shared';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createBackup, type RestoreOutcome, restoreBackup } from './operations';
+import { backupOverview, isBusy, runBackup, runRestore } from './service';
+import { destinationStatus, listBackups } from './store';
+
+vi.mock('./operations', () => ({ createBackup: vi.fn(), restoreBackup: vi.fn() }));
+vi.mock('./store', async (actual) => ({
+  ...(await actual<typeof import('./store')>()),
+  listBackups: vi.fn(),
+  destinationStatus: vi.fn(),
+  readSchedule: vi.fn(async () => ({ schedule: DEFAULT_BACKUP_SCHEDULE, lastRunDate: null })),
+}));
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+const item = (name: string): BackupItem => ({
+  name,
+  kind: 'manual',
+  createdAt: '2026-10-01T03:04:05.000Z',
+  size: 1,
+  appVersion: null,
+  users: 1,
+  tasks: 0,
+  secretMatches: true,
+  problem: null,
+});
+
+const destination = { freeBytes: 1, sameDiskAsData: true, persistent: true };
+
+beforeEach(() => {
+  vi.mocked(destinationStatus).mockResolvedValue(destination);
+});
+
+describe('backupOverview', () => {
+  it('still says a backup is running when it finishes while the disk is read', async () => {
+    const archive = deferred<string>();
+    vi.mocked(createBackup).mockReturnValueOnce(archive.promise);
+    const backup = runBackup('manual');
+
+    // The listing is read before the archive is in place, and the backup ends meanwhile.
+    const listing = deferred<BackupItem[]>();
+    vi.mocked(listBackups).mockReturnValueOnce(listing.promise);
+    const polled = backupOverview();
+    archive.resolve('throw-backup-2026-10-01_03-04-05-manual.zip');
+    await backup;
+    expect(isBusy()).toBe(false);
+    listing.resolve([]);
+
+    const torn = await polled;
+    expect(torn.backups).toEqual([]);
+    expect(torn.running).toMatchObject({ kind: 'backup' });
+    expect(torn.lastBackup).toBeNull();
+
+    // The next poll sees it done, with its archive listed.
+    vi.mocked(listBackups).mockResolvedValueOnce([
+      item('throw-backup-2026-10-01_03-04-05-manual.zip'),
+    ]);
+    const done = await backupOverview();
+    expect(done.running).toBeNull();
+    expect(done.lastBackup).toMatchObject({
+      name: 'throw-backup-2026-10-01_03-04-05-manual.zip',
+      error: null,
+    });
+    expect(done.backups.map(({ name }) => name)).toEqual([done.lastBackup!.name]);
+  });
+
+  it('still says a restore is running when it finishes while the disk is read', async () => {
+    const outcome = deferred<RestoreOutcome>();
+    vi.mocked(restoreBackup).mockReturnValueOnce(outcome.promise);
+    const restore = runRestore('throw-backup-2026-10-01_03-04-05-manual.zip', null);
+
+    const place = deferred<typeof destination>();
+    vi.mocked(listBackups).mockResolvedValueOnce([]);
+    vi.mocked(destinationStatus).mockReturnValueOnce(place.promise);
+    const polled = backupOverview();
+    outcome.resolve({
+      manifest: {} as RestoreOutcome['manifest'],
+      safetyBackup: 'throw-backup-2026-10-02_03-04-05-pre-restore.zip',
+    });
+    await restore;
+    expect(isBusy()).toBe(false);
+    place.resolve(destination);
+
+    const torn = await polled;
+    expect(torn.running).toMatchObject({ kind: 'restore' });
+    expect(torn.lastRestore).toBeNull();
+  });
+});

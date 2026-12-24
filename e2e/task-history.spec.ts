@@ -7,6 +7,7 @@ import {
   shapeRows,
   signUp,
   waitForCachedProject,
+  waitForCommentsSync,
   waitForQueuedWrites,
 } from './helpers';
 
@@ -69,6 +70,7 @@ async function fixture(page: Page) {
   await expect(history).toContainText('Created in backlog', {
     timeout: APP_LOAD_TIMEOUT,
   });
+  await waitForCommentsSync(page);
   const update = async (changes: Record<string, unknown>) => {
     const id = randomUUID();
     expect(
@@ -128,6 +130,7 @@ test('comment drafts survive closing and reloading, and can be posted from the k
   await expect(pane).toHaveCount(0);
 
   await page.goto(path);
+  await waitForCommentsSync(page);
   await history.getByRole('button', { name: 'Resume comment draft' }).click();
   await expect(editor(page)).toHaveText('An unfinished comment');
   await editor(page).press('ControlOrMeta+Enter');
@@ -388,6 +391,7 @@ test('offline comments survive reload, sync in server order, and refused changes
   try {
     const otherPage = await context.newPage();
     await otherPage.goto(f.path);
+    await waitForCommentsSync(otherPage);
     await expect(otherPage.getByRole('region', { name: 'Task history' })).toContainText(
       'Delete offline',
       { timeout: APP_LOAD_TIMEOUT },
