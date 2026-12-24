@@ -21,6 +21,7 @@ import { TaskReferenceLayer } from '@/components/TaskReferences/TaskReferenceCar
 import { useTaskReferences } from '@/components/TaskReferences/TaskReferences';
 import { useResolvedTheme } from '@/lib/theme';
 import { CodeLanguagePicker } from './CodeLanguagePicker';
+import { keepClickedCaret } from './clickFocus';
 import { codeBlock, syntaxHighlighting } from './codeBlock';
 import { pasteCode } from './codePaste';
 import { DescriptionMentionMenu } from './DescriptionMentionMenu';
@@ -119,6 +120,7 @@ export function DescriptionEditor({
     schema: descriptionEditorSchema,
     extensions: [
       syntaxHighlighting,
+      keepClickedCaret(),
       createExtension({
         key: 'taskReferences',
         prosemirrorPlugins: [taskReferencePlugin(() => resolver.current), mentionPlugin()],
