@@ -64,6 +64,56 @@ export async function switchAccount(userId: string, path = '/') {
 // Who this page was loaded for, still known after the account has been signed out.
 const pageUser = getSignedInUser();
 
+const isLeaving = (userId: string) => localStorage.getItem(removedKey(userId)) === 'true';
+const isListed = (userId: string) => getAccounts().some(({ user }) => user.id === userId);
+
+/** Held by the tab that is signing the account out, so the browser lets go of it with the tab. */
+const signOutLock = (userId: string) => `${removedKey(userId)}:running`;
+
+/** Marks the account while `leave` signs it out. One that is still here afterwards can write. */
+function whileSigningOut(userId: string, leave: () => Promise<void>) {
+  const run = async () => {
+    localStorage.setItem(removedKey(userId), 'true');
+    try {
+      await leave();
+    } finally {
+      if (isListed(userId)) localStorage.removeItem(removedKey(userId));
+    }
+  };
+  return navigator.locks ? navigator.locks.request(signOutLock(userId), run) : run();
+}
+
+/**
+ * How long after a sign-out ended to look at what it left. Another tab's last changes to local
+ * storage can arrive after its lock does, and a finished sign-out's mark has to stay.
+ */
+const SIGN_OUT_SETTLE_MS = 1000;
+
+let resolving = false;
+
+/**
+ * Lets this page's account write again after a sign-out that its tab did not live to finish.
+ * The sign-out is dropped rather than finished: nobody is there to be asked about changes the
+ * server does not have, and what is left can be signed out again.
+ */
+async function resolveInterruptedSignOut() {
+  const userId = pageUser?.id;
+  if (resolving || !userId || !isLeaving(userId)) return;
+  resolving = true;
+  const clear = async () => {
+    await new Promise((resolve) => setTimeout(resolve, SIGN_OUT_SETTLE_MS));
+    if (isListed(userId)) localStorage.removeItem(removedKey(userId));
+  };
+  try {
+    // Waits for the tab that is signing it out to finish or close.
+    await navigator.locks.request(signOutLock(userId), clear);
+  } catch {
+    // The page is going away; the next one to load tries again.
+  } finally {
+    resolving = false;
+  }
+}
+
 /**
  * Leaves an account that was signed out in another tab. This page holds its data and outbox,
  * so it loads again as another account, or at sign-in, once it holds no open draft the load
@@ -85,7 +135,7 @@ export function followAccountChanges() {
     const cleared = user
       ? Promise.resolve(
           withAccountStorage(user.id, async () => {
-            if (localStorage.getItem(removedKey(user.id)) !== 'true' || !pageAccountGone()) return;
+            if (!isLeaving(user.id) || !pageAccountGone()) return;
             const { clearLocalData } = await import('./collections');
             await clearLocalData();
           }),
@@ -98,8 +148,13 @@ export function followAccountChanges() {
     if (event.storageArea !== localStorage) return;
     followAccountNumber();
     follow();
+    if (navigator.locks) void resolveInterruptedSignOut();
   };
   window.addEventListener('storage', onStorage);
+  if (navigator.locks) void resolveInterruptedSignOut();
+  // Without locks nothing says whether a tab is still at it. A load is then the best guess, and
+  // a sign-out it was wrong about leaves the account signed in with its data.
+  else if (pageUser && isListed(pageUser.id)) localStorage.removeItem(removedKey(pageUser.id));
   return () => {
     window.removeEventListener('storage', onStorage);
     stopWaiting?.();
@@ -149,54 +204,59 @@ function forgetAccountPreferences(userId: string) {
   }
 }
 
+/** A tab that has the account's database open deletes it as it leaves (`followAccountChanges`). */
+function leftBehind(error: unknown) {
+  console.warn("Some of a signed-out account's data is still on this device.", error);
+}
+
 /** Signs an account out of this device and deletes its data here. */
 export async function signOutAccount(account: Account) {
   if (account.user.id === getSignedInUser()?.id) return signOutCurrentAccount();
   const { id } = account.user;
-  localStorage.setItem(removedKey(id), 'true');
-  // While the session still stands, so the server stops sending this browser its reminders
-  // (ADR 0021). The accounts that stay keep ringing.
-  await stopRinging(account);
-  // Offline the server keeps the session until it expires; the device forgets it either way.
-  await fetch(`${getServerUrl()}/api/auth/sign-out`, {
-    method: 'POST',
-    // The browser's own cookie is another account's session.
-    credentials: 'omit',
-    headers: { Authorization: `Bearer ${account.token}`, 'Content-Type': 'application/json' },
-    body: '{}',
-    signal: AbortSignal.timeout(5000),
-  }).catch(() => undefined);
-  await withAccountStorage(id, async () => {
-    // A fresh sign-in can finish while the old session is being revoked remotely.
-    if (localStorage.getItem(removedKey(id)) !== 'true') return;
-    await deleteLocalDatabase(id).catch((error: unknown) => {
-      // A tab that has it open deletes it as it leaves (`followAccountChanges`).
-      console.warn("Some of a signed-out account's data is still on this device.", error);
+  await whileSigningOut(id, async () => {
+    // While the session still stands, so the server stops sending this browser its reminders
+    // (ADR 0021). The accounts that stay keep ringing.
+    await stopRinging(account);
+    // Offline the server keeps the session until it expires; the device forgets it either way.
+    await fetch(`${getServerUrl()}/api/auth/sign-out`, {
+      method: 'POST',
+      // The browser's own cookie is another account's session.
+      credentials: 'omit',
+      headers: { Authorization: `Bearer ${account.token}`, 'Content-Type': 'application/json' },
+      body: '{}',
+      signal: AbortSignal.timeout(5000),
+    }).catch(() => undefined);
+    await withAccountStorage(id, async () => {
+      // A fresh sign-in can finish while the old session is being revoked remotely.
+      if (!isLeaving(id)) return;
+      await deleteLocalDatabase(id).catch(leftBehind);
+      deleteOutbox(id);
+      forgetAccountPreferences(id);
+      forgetAccount(id);
     });
-    deleteOutbox(id);
-    forgetAccountPreferences(id);
-    forgetAccount(id);
   });
 }
 
 /** Signs out the account in use, then carries on as another if one is signed in. */
 export async function signOutCurrentAccount() {
   const user = getSignedInUser();
-  if (user) localStorage.setItem(removedKey(user.id), 'true');
-  await stopRinging(getAccounts().find((account) => account.user.id === user?.id) ?? null);
-  // Offline the server keeps the session until it expires; the device forgets it either way.
-  await authClient.signOut().catch(() => undefined);
-  const clean = async () => {
-    const { clearLocalData } = await import('./collections');
-    await clearLocalData();
-    if (user) forgetAccountPreferences(user.id);
-    clearAuthToken();
+  const leave = async () => {
+    await stopRinging(getAccounts().find((account) => account.user.id === user?.id) ?? null);
+    // Offline the server keeps the session until it expires; the device forgets it either way.
+    await authClient.signOut().catch(() => undefined);
+    const clean = async () => {
+      const { clearLocalData } = await import('./collections');
+      await clearLocalData().catch(leftBehind);
+      if (user) forgetAccountPreferences(user.id);
+      clearAuthToken();
+    };
+    if (user) {
+      await withAccountStorage(user.id, async () => {
+        if (isLeaving(user.id)) await clean();
+      });
+    } else await clean();
   };
-  if (user) {
-    await withAccountStorage(user.id, async () => {
-      if (localStorage.getItem(removedKey(user.id)) === 'true') await clean();
-    });
-  } else await clean();
+  await (user ? whileSigningOut(user.id, leave) : leave());
   const next = getAccounts()[0];
   if (next) activateAccount(next.user.id);
   // A full load drops this user's synced data from memory.

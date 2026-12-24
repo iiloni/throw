@@ -312,7 +312,10 @@ export function SignOut() {
 
   function signOut() {
     setLeaving(true);
-    void endSession();
+    endSession().catch(() => {
+      setLeaving(false);
+      toast.error('Could not finish signing out. Try again.');
+    });
   }
 
   /** Signing out deletes changes the server does not have, so it asks unless there are none. */

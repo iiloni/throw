@@ -1179,16 +1179,20 @@ export function write(
 
 /**
  * Signs out of this device: forgets writes that have not synced and deletes the device's
- * copy of the user's data. The page must reload afterwards.
+ * copy of the user's data. The page must reload afterwards. Rejects, with all but the database
+ * gone, while another tab has that open.
  */
 export async function clearLocalData() {
   // One that cannot be read is still deleted below.
   await executor.clearOutbox().catch(() => {});
   executor.dispose();
-  await database?.destroy();
-  if (user) deleteOutbox(user.id);
-  clearCommentDrafts();
-  clearDescriptionDrafts();
+  try {
+    await database?.destroy();
+  } finally {
+    if (user) deleteOutbox(user.id);
+    clearCommentDrafts();
+    clearDescriptionDrafts();
+  }
 }
 
 /** The signed-in user's workspaces, unordered, and whether they are still loading. */

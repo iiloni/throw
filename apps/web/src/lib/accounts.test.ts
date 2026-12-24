@@ -159,6 +159,76 @@ describe('signing out', () => {
     expect(assign).toHaveBeenCalledWith('/login');
   });
 
+  it('finishes although another tab has the database open', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await signInBoth();
+    mocks.clearLocalData.mockRejectedValueOnce(new DOMException('', 'NoModificationAllowedError'));
+    await accounts.signOutCurrentAccount();
+    expect(auth.getAccounts()).toEqual([{ user: first, token: 'first-token' }]);
+    expect(assign).toHaveBeenCalledWith('/');
+    // For that tab, which deletes the database as it leaves.
+    expect(localStorage.getItem(auth.removedKey(second.id))).toBe('true');
+  });
+
+  describe('cut short', () => {
+    /** Another tab is signing this page's account out, and holds the lock until `end`. */
+    async function signingOutElsewhere() {
+      let end = () => {};
+      const held = new Promise<void>((resolve) => {
+        end = resolve;
+      });
+      Object.defineProperty(navigator, 'locks', {
+        configurable: true,
+        value: {
+          request: async (name: string, run: () => unknown) => {
+            if (name.endsWith(':running')) await held;
+            return run();
+          },
+        },
+      });
+      await signInBoth();
+      const mark = auth.removedKey(second.id);
+      localStorage.setItem(mark, 'true');
+      const stop = accounts.followAccountChanges();
+      return { end, stop, marked: () => localStorage.getItem(mark) === 'true' };
+    }
+    beforeEach(() => void vi.useFakeTimers());
+    afterEach(() => {
+      vi.useRealTimers();
+      Reflect.deleteProperty(navigator, 'locks');
+    });
+
+    it('lets the account write again, but not while a tab is still at it', async () => {
+      const { end, stop, marked } = await signingOutElsewhere();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(marked()).toBe(true);
+      end();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(marked()).toBe(false);
+      expect(auth.getAccounts()).toHaveLength(2);
+      expect(mocks.clearLocalData).not.toHaveBeenCalled();
+      stop();
+    });
+
+    it('is not what a finished sign-out was, though its last change arrives late', async () => {
+      const { end, stop, marked } = await signingOutElsewhere();
+      end();
+      await vi.advanceTimersByTimeAsync(100);
+      auth.forgetAccount(second.id);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(marked()).toBe(true);
+      stop();
+    });
+  });
+
+  it('that was cut short is dropped at the next load where there are no locks', async () => {
+    await signInBoth();
+    localStorage.setItem(auth.removedKey(second.id), 'true');
+    await load();
+    accounts.followAccountChanges()();
+    expect(localStorage.getItem(auth.removedKey(second.id))).toBeNull();
+  });
+
   describe('unsynced changes', () => {
     async function bothAccounts() {
       await signInBoth();

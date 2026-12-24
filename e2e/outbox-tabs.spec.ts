@@ -166,3 +166,75 @@ test('signing out asks first about changes another tab has queued', async ({ pag
     .toBe('Queued in the first tab');
   await expect.poll(async () => (await syncStatus(page)).pending).toBe(0);
 });
+
+test('a sign-out cut short with its tab leaves the account able to save', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'Signing out does not depend on the layout.');
+  test.slow();
+  const fixture = await workspaceFixture(page);
+  const id = fixture.ids['Bake bread']!;
+  const second = await openSecondTab(page, 'Bake bread');
+  // The server never hears of it. Held in the page, since a browser can still send a request that
+  // a test holds once its tab closes, and before it loads, since the auth client keeps `fetch`.
+  await second.addInitScript(() => {
+    const send = window.fetch;
+    window.fetch = (input, init) =>
+      (input instanceof Request ? input.url : String(input)).endsWith('/api/auth/sign-out')
+        ? new Promise(() => {})
+        : send(input, init);
+  });
+  await second.goto('/settings/account');
+  await second.getByRole('button', { name: 'Sign out', exact: true }).click({
+    timeout: APP_LOAD_TIMEOUT,
+  });
+  const marked = () =>
+    page.evaluate(
+      () => Object.keys(localStorage).filter((key) => key.includes('account-removed')).length,
+    );
+  await expect.poll(marked).toBe(1);
+  await expect(rename(page, id, 'While signing out')).rejects.toThrow('signing out');
+  await second.close();
+
+  await expect.poll(marked).toBe(0);
+  await rename(page, id, 'Saved after all');
+  await expect
+    .poll(async () => (await taskRow(page, fixture.headers, id))?.title, {
+      timeout: APP_LOAD_TIMEOUT,
+    })
+    .toBe('Saved after all');
+});
+
+test('signing out with the account open in two tabs takes it, and its data, off the device', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'Signing out does not depend on the layout.');
+  test.slow();
+  const fixture = await workspaceFixture(page);
+  // Has the account's database open, which keeps the tab below from deleting it.
+  const second = await openSecondTab(page, 'Bake bread');
+  await second.goto('/settings/account');
+  await second.getByRole('button', { name: 'Sign out', exact: true }).click({
+    timeout: APP_LOAD_TIMEOUT,
+  });
+  for (const tab of [page, second]) {
+    await expect(tab).toHaveURL(/\/login/, { timeout: APP_LOAD_TIMEOUT });
+  }
+  await expect
+    .poll(
+      () =>
+        page.evaluate(async (userId) => {
+          const left: string[] = [];
+          const root = await navigator.storage.getDirectory();
+          for await (const name of root.keys())
+            if (name.startsWith(`throw-${userId}`)) left.push(name);
+          for (const { name } of await indexedDB.databases())
+            if (name === `throw-outbox-${userId}`) left.push(name);
+          return left;
+        }, fixture.user.id),
+      { timeout: APP_LOAD_TIMEOUT },
+    )
+    .toEqual([]);
+});

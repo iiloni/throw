@@ -104,6 +104,7 @@ it('asks before signing out over unsaved changes, and not otherwise', async () =
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
   auth.unsyncedChanges.mockResolvedValue(0);
+  auth.signOut.mockResolvedValue(undefined);
   fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
   await waitFor(() => expect(auth.signOut).toHaveBeenCalledOnce());
   expect(screen.getByRole('button', { name: 'Sign out' })).toBeDisabled();
