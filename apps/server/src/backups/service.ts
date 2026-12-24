@@ -118,13 +118,14 @@ async function keepSession(session: AuthSession['session']) {
 }
 
 export async function backupOverview(): Promise<BackupOverview> {
+  // Taken before the disk is read: work that finishes meanwhile is then still running here,
+  // and work said to be done has its files in the listing, never a finished backup missing.
+  const status = { running, lastBackup, lastRestore };
   return {
     backups: await listBackups(backupConfig),
     destination: await destinationStatus(backupConfig),
     schedule: (await readSchedule(backupConfig.backupsDir)).schedule,
-    running,
-    lastBackup,
-    lastRestore,
+    ...status,
   };
 }
 

@@ -12,7 +12,12 @@ import { getAuthToken } from './auth';
 import { getServerUrl } from './serverUrl';
 import { readPreference, writePreference } from './storage';
 import { createStore } from './store';
-import { getSyncStatus, subscribeToSyncStatus, updateSyncStatus } from './syncStatus';
+import {
+  getSyncStatus,
+  hasWriteToSend,
+  subscribeToSyncStatus,
+  updateSyncStatus,
+} from './syncStatus';
 
 export class CompatibilityError extends Error {
   constructor(readonly issue: CompatibilityIssue) {
@@ -334,12 +339,36 @@ function waitForSync(
   });
 }
 
+/** The server answered the stream. A write still waiting says so itself once it is sent. */
+function noteReached() {
+  if (!hasWriteToSend()) updateSyncStatus({ offline: false });
+}
+
+/**
+ * Whether the server answers at all, which a shape request that failed does not say: it may be
+ * Electric that is down, or one held connection that was dropped. Writes cannot say so either
+ * while the one ahead of them waits for this stream to bring it back (`pushWrites`).
+ */
+async function reachesServer(signal?: AbortSignal | null) {
+  try {
+    await checkCompatibility(true);
+    noteReached();
+    return true;
+  } catch {
+    if (!signal?.aborted) updateSyncStatus({ offline: true });
+    return false;
+  }
+}
+
 /** Keep Electric's stream alive but idle; its default handling terminates on a 426. */
 export const compatibleShapeFetch: typeof fetch = async (input, init) => {
   const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
   for (;;) {
     signal?.throwIfAborted();
     await waitForSync(() => !getSyncStatus().signedOut, signal);
+    // The server holds a live request until there are rows, so ask what it answers at once.
+    if (getSyncStatus().offline && !hasWriteToSend() && !(await reachesServer(signal)))
+      throw new Error('Server unreachable');
     try {
       // Never from the HTTP cache, whatever headers a server or proxy sent: a cached snapshot
       // counts as caught up and shows old rows as current (see `routes/shapes.ts`).
@@ -354,9 +383,18 @@ export const compatibleShapeFetch: typeof fetch = async (input, init) => {
         await pause(1000, signal);
         continue;
       }
+      if (response.status >= 500) await reachesServer(signal);
+      // Electric's client ends the stream for good over a captive portal's page, but tries
+      // again after an error.
+      else if (response.ok && !response.headers.has('electric-handle'))
+        throw new Error('Not an answer from Electric');
+      else noteReached();
       return response;
     } catch (error) {
-      if (!(error instanceof CompatibilityError)) throw error;
+      if (!(error instanceof CompatibilityError)) {
+        if (!signal?.aborted) await reachesServer(signal);
+        throw error;
+      }
       await waitForSync(() => !getSyncStatus().incompatibility, signal);
     }
   }
