@@ -309,6 +309,9 @@ export function SignOut() {
   // Null when the device could not say. Kept while the question closes.
   const [pending, setPending] = useState<number | null>(0);
   const [leaving, setLeaving] = useState(false);
+  // Not `leaving`: a button disabled while it has focus loses it, and the question closing would
+  // have nowhere to return it.
+  const asking = useRef(false);
 
   function signOut() {
     setLeaving(true);
@@ -320,12 +323,12 @@ export function SignOut() {
 
   /** Signing out deletes changes the server does not have, so it asks unless there are none. */
   async function askToSignOut() {
-    // One press is enough while the device is read.
-    setLeaving(true);
+    if (asking.current) return;
+    asking.current = true;
     const user = getSignedInUser();
     const unsynced = user ? await unsyncedChanges({ user }).catch(() => null) : 0;
+    asking.current = false;
     if (unsynced === 0) return signOut();
-    setLeaving(false);
     setPending(unsynced);
     setConfirming(true);
   }

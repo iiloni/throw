@@ -96,7 +96,10 @@ it('checks the new password before sending it and signs other devices out', asyn
 it('asks before signing out over unsaved changes, and not otherwise', async () => {
   auth.unsyncedChanges.mockResolvedValue(2);
   render(<SignOut />);
-  fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+  const button = screen.getByRole('button', { name: 'Sign out' });
+  fireEvent.click(button);
+  // Disabled, it would lose the focus that the question returns to it.
+  expect(button).toBeEnabled();
   const dialog = await screen.findByRole('dialog', { name: 'Sign out?' });
   expect(dialog).toHaveTextContent('deletes 2 changes');
   expect(auth.signOut).not.toHaveBeenCalled();
