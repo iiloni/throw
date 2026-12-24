@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { card, fixture } from './board-helpers';
 import { expect, type Page, test } from './fixtures';
-import { APP_LOAD_TIMEOUT } from './helpers';
+import { APP_LOAD_TIMEOUT, waitForCommentsSync } from './helpers';
 
 /**
  * Opening a task with a thread of rich comments straight into the expanded workspace
@@ -175,6 +175,8 @@ test.describe('opening a commented task expanded', () => {
     await page.locator('body').press('Escape');
     await expect(pane(page)).toHaveCount(0);
 
+    // The frames measured are the opening's, not a wait for the comments to sync in.
+    await waitForCommentsSync(page);
     const probe = probeFrames(page, COMMENTS);
     await card(page, 'Earlier position').click();
     const { gaps, mounts, firstInView, fromEnd, mountedAtWidth, restingWidth, mounted } =

@@ -137,20 +137,18 @@ const COMMENTS_SYNC_TIMEOUT = 60_000;
  * within a poll. It opens last of a load's streams: it waits its turn at the device's SQLite,
  * which development's one-second polls (ADR 0007) can keep busy for half a minute on a slow
  * host. The board, the task and its history all show before then. The wait has its own time,
- * so it leaves the test's for the test.
+ * so it leaves the test's for the test, and carries on through a reload, such as the one that
+ * recovers a dropped load (`fixtures.ts`).
  */
 export async function waitForCommentsSync(page: Page) {
   test.setTimeout(test.info().timeout + COMMENTS_SYNC_TIMEOUT);
-  await expect
-    .poll(
-      () =>
-        page.evaluate(async () => {
-          const { commentsCollection } = await import(/* @vite-ignore */ '/src/lib/collections.ts');
-          return commentsCollection.isReady();
-        }),
-      { timeout: COMMENTS_SYNC_TIMEOUT },
-    )
-    .toBe(true);
+  await expect(async () => {
+    const ready = await page.evaluate(async () => {
+      const { commentsCollection } = await import(/* @vite-ignore */ '/src/lib/collections.ts');
+      return commentsCollection.isReady();
+    });
+    expect(ready).toBe(true);
+  }).toPass({ timeout: COMMENTS_SYNC_TIMEOUT });
 }
 
 /** Rendering a streamed row precedes its SQLite commit. Cache the fixture before going offline. */

@@ -4,7 +4,7 @@ import { type McpOutput, type McpToolName, mcpTools } from '../packages/shared/s
 import { createMcpTokenResponseSchema } from '../packages/shared/src/mcpTokens';
 import { STARTER_STATUSES } from '../packages/shared/src/statuses';
 import { expect, type Page, test } from './fixtures';
-import { APP_LOAD_TIMEOUT, connectMcp, shapeRows, signUp } from './helpers';
+import { APP_LOAD_TIMEOUT, connectMcp, shapeRows, signUp, waitForCommentsSync } from './helpers';
 
 // Emoji reactions on comments (docs/data-model.md, "Comment reaction"): a person's from the
 // task pane, and an agent's through MCP, shown apart.
@@ -68,6 +68,12 @@ async function fixture(page: Page) {
   return { ...account, workspaceId, projectId, taskId, commentId, token };
 }
 
+/** Opens the fixture's task with its comment synced: the comments stream opens last. */
+async function openTask(page: Page, f: Awaited<ReturnType<typeof fixture>>) {
+  await page.goto(`/w/${f.workspaceId}/p/${f.projectId}?view=board&task=${f.taskId}`);
+  await waitForCommentsSync(page);
+}
+
 test('people and agents react to a comment, and a tap toggles the person’s own', async ({
   page,
   isMobile,
@@ -78,7 +84,7 @@ test('people and agents react to a comment, and a tap toggles the person’s own
   const added = await call(agent, 'add_comment_reaction', { commentId: f.commentId, emoji: '👀' });
   expect(added.outcome).toBe('added');
 
-  await page.goto(`/w/${f.workspaceId}/p/${f.projectId}?view=board&task=${f.taskId}`);
+  await openTask(page, f);
   const card = page.getByRole('article', { name: 'You commented' });
   await expect(card).toContainText('Can someone look?', { timeout: APP_LOAD_TIMEOUT });
   const eyes = card.getByRole('button', { name: /^Eyes, \d reactions?$/ });
@@ -160,7 +166,7 @@ test('agents sharing one token react as themselves, named and marked on the pill
     ).toMatchObject({ outcome: 'added' });
   await harness.close();
 
-  await page.goto(`/w/${f.workspaceId}/p/${f.projectId}?view=board&task=${f.taskId}`);
+  await openTask(page, f);
   const card = page.getByRole('article', { name: 'You commented' });
   const eyes = card.getByRole('button', { name: 'Eyes, 2 reactions' });
   await expect(eyes).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
@@ -242,7 +248,7 @@ test('removing a reaction slides the rest into place, and the last one folds its
         })
       ).status(),
     ).toBe(201);
-  await page.goto(`/w/${f.workspaceId}/p/${f.projectId}?view=board&task=${f.taskId}`);
+  await openTask(page, f);
   const card = page.getByRole('article', { name: 'You commented' });
   const thumbs = card.getByRole('button', { name: 'Thumbs up, 1 reaction' });
   const eyes = card.getByRole('button', { name: 'Eyes, 1 reaction' });
@@ -317,7 +323,7 @@ test('the first reaction opens the row and removing it folds the row, smoothly b
   // A phone picks in place, which moves the card's height with it; the fold is covered above.
   test.skip(isMobile, 'The desktop picker leaves the row the only thing changing height.');
   const f = await fixture(page);
-  await page.goto(`/w/${f.workspaceId}/p/${f.projectId}?view=board&task=${f.taskId}`);
+  await openTask(page, f);
   const card = page.getByRole('article', { name: 'You commented' });
   await expect(card).toContainText('Can someone look?', { timeout: APP_LOAD_TIMEOUT });
   await card.scrollIntoViewIfNeeded();

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { type APIRequestContext, expect, type Locator, type Page, test } from './fixtures';
-import { APP_LOAD_TIMEOUT, shapeRows, signUp } from './helpers';
+import { APP_LOAD_TIMEOUT, shapeRows, signUp, waitForCommentsSync } from './helpers';
 
 // THR-110: `#KEY-N` in descriptions and comments, drawn as links over plain stored text.
 
@@ -202,6 +202,8 @@ test('a reference previews its task on hover, and the keyboard reaches one in a 
     ).status(),
   ).toBe(201);
   const { pane, editor } = await openMain(page, workspaceId, app.id);
+  // The comment's stream opens last.
+  await waitForCommentsSync(page);
   const card = page.getByRole('tooltip').filter({ hasText: 'Rotate the keys' });
   await reference(editor, 'OPS-1').hover();
   await expect(card).toBeVisible();

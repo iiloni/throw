@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { card, fixture } from './board-helpers';
 import { expect, type Page, test } from './fixtures';
-import { APP_LOAD_TIMEOUT } from './helpers';
+import { APP_LOAD_TIMEOUT, waitForCommentsSync } from './helpers';
 
 /**
  * Writing a comment beside the thread (THR-254, ADR 0012): in an expanded task's workspace the
@@ -106,6 +106,8 @@ async function openExpanded(page: Page, title: string, withColumn = true) {
   if (await expand.isVisible()) await expand.click();
   await expect(activity(page)).toBeVisible();
   if (withColumn) await expect(column(page)).not.toHaveAttribute('inert');
+  // The comments stream opens last. Waiting here lets a task's comments sync in after it opens.
+  await waitForCommentsSync(page);
 }
 
 test.describe('writing a comment beside the thread', () => {

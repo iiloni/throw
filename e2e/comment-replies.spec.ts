@@ -4,7 +4,7 @@ import { type McpOutput, type McpToolName, mcpTools } from '../packages/shared/s
 import { createMcpTokenResponseSchema } from '../packages/shared/src/mcpTokens';
 import { STARTER_STATUSES } from '../packages/shared/src/statuses';
 import { expect, type Page, test } from './fixtures';
-import { APP_LOAD_TIMEOUT, connectMcp, shapeRows, signUp } from './helpers';
+import { APP_LOAD_TIMEOUT, connectMcp, shapeRows, signUp, waitForCommentsSync } from './helpers';
 
 // Replies and @mentions in comments (docs/data-model.md, "Comment" and "Mentions"): a person
 // answers an agent's comment and names it, the agent reads both through MCP and names the
@@ -86,6 +86,8 @@ test('a person replies to an agent and mentions it, and the agent reads both', a
     await call(agent, 'add_comment', { task: f.taskId, body: text });
 
   await page.goto(`/w/${f.workspaceId}/p/${f.projectId}?view=board&task=${f.taskId}`);
+  // The comments stream opens last, on each load.
+  await waitForCommentsSync(page);
   const questionItem = page.locator(`[id="history-${asked.commentId}"]`).first();
   const question = questionItem.getByRole('article');
   await expect(question).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
@@ -97,6 +99,7 @@ test('a person replies to an agent and mentions it, and the agent reads both', a
   await question.getByRole('button', { name: 'Reply' }).click();
   await expect(composer).toContainText('Replying to Throw Orchestrator');
   await page.reload();
+  await waitForCommentsSync(page);
   await expect(question).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
   await page.getByRole('button', { name: 'Write a comment…' }).first().click();
   await expect(composer.locator('[contenteditable="true"]')).toBeFocused();
@@ -174,6 +177,7 @@ test('a person replies to an agent and mentions it, and the agent reads both', a
   // A mention keeps who it names: after a rename it reads as their name now, everywhere.
   await rename(page, f.headers, 'Robin Lee');
   await page.reload();
+  await waitForCommentsSync(page);
   await expect(you).toHaveText('@Robin Lee', { timeout: APP_LOAD_TIMEOUT });
   const [latest] = (await call(agent, 'get_task', { task: f.taskId })).comments.items;
   expect(latest!.body.markdown).toBe('Taking it, @Robin Lee.');

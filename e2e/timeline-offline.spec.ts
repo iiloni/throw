@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, type Page, test } from './fixtures';
-import { APP_LOAD_TIMEOUT, shapeRows, signUp } from './helpers';
+import { APP_LOAD_TIMEOUT, shapeRows, signUp, waitForCommentsSync } from './helpers';
 
 // As in `tasks-offline.spec.ts`, this drives the app's own actions independently of the
 // task view. The dev server serves each module at its source path, so `import()`
@@ -37,6 +37,33 @@ const summary = (items: Item[]) =>
         },
   );
 
+/** Rows show before the device's database has them: a reload offline needs them stored. */
+async function waitForStoredTimeline(page: Page, taskId: string, commentIds: string[]) {
+  await expect
+    .poll(
+      () =>
+        page.evaluate(
+          async ({ taskId, commentIds }) => {
+            const { activityCollection, commentsCollection } = await import(
+              /* @vite-ignore */ '/src/lib/collections.ts'
+            );
+            const [entries, comments]: Array<Array<{ key: string | number }>> = await Promise.all([
+              activityCollection.config.persistence.adapter.scanRows('task_activity'),
+              commentsCollection.config.persistence.adapter.scanRows('comments'),
+            ]);
+            // A task's first entry has its id.
+            return (
+              entries!.some((row) => row.key === taskId) &&
+              commentIds.every((id) => comments!.some((row) => row.key === id))
+            );
+          },
+          { taskId, commentIds },
+        ),
+      { timeout: APP_LOAD_TIMEOUT },
+    )
+    .toBe(true);
+}
+
 test('comments and task edits made offline join the timeline in the server’s order', async ({
   page,
   isMobile,
@@ -61,6 +88,7 @@ test('comments and task edits made offline join the timeline in the server’s o
     .toBe(4);
 
   // Online: a task with two comments, all on the device before it goes offline.
+  await waitForCommentsSync(page);
   const taskId = await page.evaluate(
     async ({ projectId }) => {
       const { createTask } = await import(/* @vite-ignore */ '/src/lib/tasks.ts');
@@ -82,6 +110,7 @@ test('comments and task edits made offline join the timeline in the server’s o
       { id: kept, pending: false, body: text('Kept') },
       { id: removed, pending: false, body: text('Removed offline') },
     ]);
+  await waitForStoredTimeline(page, taskId, [kept!, removed!]);
 
   await page.route('**/api/**', (route) => route.abort('connectionfailed'));
   const offline = await page.evaluate(
