@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { card, fixture } from './board-helpers';
 import { expect, type Locator, type Page, test } from './fixtures';
-import { APP_LOAD_TIMEOUT } from './helpers';
+import { APP_LOAD_TIMEOUT, waitForCommentsSync } from './helpers';
 
 /**
  * Posting a comment brings it into full view (THR-300): in the desktop task pane, the
@@ -74,11 +74,48 @@ async function expectPostedInView(page: Page, scope: Locator, text: string) {
 }
 
 /**
- * Chromium's scroll anchoring happens to keep a comment posted at the scroller's foot in view
- * by itself, where Firefox's does not: without it, every engine shows what the app does.
+ * Leaves the scroll after a post to the app alone, until the `sync` it returns. Chromium's
+ * scroll anchoring happens to keep a comment posted at the scroller's foot in view by itself,
+ * where Firefox's does not, so anchoring is off.
+ *
+ * The comment's write is held meanwhile. The server's copy gives the card a new editor, whose
+ * mount shortens the thread for a moment: anchoring keeps the reader's place through that, and
+ * a slow page can sync after the scroll has come to rest, with nothing else to keep it
+ * (THR-312). `sync` gives the browser its anchoring back, as readers have it, then lets the
+ * write go.
  */
-const noAnchoring = (page: Page) =>
-  page.addStyleTag({ content: '[data-slot="scroll-area-viewport"] { overflow-anchor: none }' });
+async function appScrollsAlone(page: Page) {
+  const style = await page.addStyleTag({
+    content: '[data-slot="scroll-area-viewport"] { overflow-anchor: none }',
+  });
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/comments', async (route) => {
+    if (route.request().method() === 'POST') await released;
+    await route.continue();
+  });
+  return async () => {
+    await style.evaluate((element) => element.parentNode?.removeChild(element));
+    release();
+  };
+}
+
+/** Lets the comment `text` sync: it takes the server's copy, and is still in full view. */
+async function expectInViewOnceSynced(
+  page: Page,
+  scope: Locator,
+  text: string,
+  sync: () => Promise<void>,
+) {
+  const posted = commentsIn(scope).filter({ hasText: text });
+  await expect(posted.getByText('Pending sync')).toBeVisible();
+  await sync();
+  await expect(posted.getByText('Pending sync')).toHaveCount(0, { timeout: APP_LOAD_TIMEOUT });
+  await expect(posted.locator('.bn-editor')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  await expectPostedInView(page, scope, text);
+}
 
 /**
  * Rests the composer's Send at the foot of what its scroller shows, where a reader who has
@@ -96,11 +133,50 @@ async function sendAtFoot(scope: Locator) {
 }
 
 /**
- * Sends from the thread's end, then follows the comment above the composer on every painted
- * frame until it has rested: how far it moved down at any step, which the reader sees as the
- * thread bouncing. Sampled where a resize observer on a probe resized each frame is told, after
- * every animation frame callback and layout, just before the paint.
+ * Follows the thread's last comment on every painted frame until the function it returns is
+ * called, which tells how far it moved down at any step: what the reader sees as the thread
+ * bouncing. Sampled where a resize observer on a probe resized each frame is told, after every
+ * animation frame callback and layout, just before the paint.
  */
+async function followDrops(scope: Locator) {
+  const follow = await scope.evaluateHandle((section) => {
+    const panel = section.querySelector('[role="tabpanel"][id$="-comments"]')!;
+    const scroller = panel.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+    const items = panel.querySelectorAll<HTMLElement>(':scope > ol > li');
+    const followed = items[items.length - 1]!;
+    const at = () => followed.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    const probe = document.createElement('div');
+    document.body.append(probe);
+    let last = at();
+    let drop = 0;
+    let flip = 0;
+    const observer = new ResizeObserver(() => {
+      const now = at();
+      drop = Math.max(drop, now - last);
+      last = now;
+    });
+    observer.observe(probe);
+    let request = requestAnimationFrame(function step() {
+      flip = 1 - flip;
+      probe.style.width = `${flip}px`;
+      request = requestAnimationFrame(step);
+    });
+    return {
+      stop: () => {
+        cancelAnimationFrame(request);
+        observer.disconnect();
+        probe.remove();
+        return drop;
+      },
+    };
+  });
+  return () => follow.evaluate((following) => following.stop());
+}
+
+/** The pixel that the prompt's room is rounded to as it takes its height over, and a little. */
+const STILL = 1.5;
+
+/** Sends from the thread's end: the comment above the composer never drops until it has rested. */
 async function sendFromEnd(page: Page, scope: Locator) {
   await scope.evaluate((section) => {
     const panel = section.querySelector('[role="tabpanel"][id$="-comments"]')!;
@@ -108,40 +184,10 @@ async function sendFromEnd(page: Page, scope: Locator) {
     scroller.scrollTop = scroller.scrollHeight;
   });
   await page.waitForTimeout(300);
-  const drops = scope.evaluate(
-    (section) =>
-      new Promise<number>((resolve) => {
-        const panel = section.querySelector('[role="tabpanel"][id$="-comments"]')!;
-        const scroller = panel.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
-        const items = panel.querySelectorAll<HTMLElement>(':scope > ol > li');
-        const above = items[items.length - 1]!;
-        const at = () => above.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
-        const probe = document.createElement('div');
-        document.body.append(probe);
-        let last = at();
-        let drop = 0;
-        let flip = 0;
-        const started = performance.now();
-        const observer = new ResizeObserver(() => {
-          const now = at();
-          drop = Math.max(drop, now - last);
-          last = now;
-        });
-        observer.observe(probe);
-        const step = () => {
-          flip = 1 - flip;
-          probe.style.width = `${flip}px`;
-          if (performance.now() - started < 1800) return requestAnimationFrame(step);
-          observer.disconnect();
-          probe.remove();
-          resolve(drop);
-        };
-        requestAnimationFrame(step);
-      }),
-  );
+  const drops = await followDrops(scope);
   await editorIn(scope).press('ControlOrMeta+Enter');
-  // Within the pixel that the prompt's room is rounded to as it takes its height over.
-  expect(await drops).toBeLessThanOrEqual(1.5);
+  await page.waitForTimeout(1800);
+  expect(await drops()).toBeLessThanOrEqual(STILL);
 }
 
 /** Several lines, so the comment stands taller than the composer's room left in view. */
@@ -153,42 +199,41 @@ async function writeLong(page: Page, editor: Locator, label: string) {
   }
 }
 
-test('a comment posted in the task pane or on a phone comes into view', async ({
-  page,
-  browser,
-}, testInfo) => {
-  testInfo.annotations.push({ type: 'browser version', description: browser.version() });
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  const f = await fixture(page);
-  await postComments(page, f.headers, f.ids['Board parent']!, [LONG, LONG, LONG]);
-  await noAnchoring(page);
-  await card(page, 'Board parent').click();
-  await expect(pane(page)).toBeVisible();
-  const history = pane(page).getByRole('region', { name: 'Task history', exact: true });
-  await expect(commentsIn(history)).toHaveCount(3, {
-    timeout: APP_LOAD_TIMEOUT,
+// With reduced motion it lands in place, as fully. The app reads the setting as it loads.
+for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+  const how = reducedMotion === 'reduce' ? ' with reduced motion' : '';
+  test(`a comment posted in the task pane or on a phone comes into view${how}`, async ({
+    page,
+    browser,
+  }, testInfo) => {
+    testInfo.annotations.push({ type: 'browser version', description: browser.version() });
+    await page.emulateMedia({ reducedMotion });
+    const f = await fixture(page);
+    await postComments(page, f.headers, f.ids['Board parent']!, [LONG, LONG, LONG]);
+    const sync = await appScrollsAlone(page);
+    await waitForCommentsSync(page);
+    await card(page, 'Board parent').click();
+    await expect(pane(page)).toBeVisible();
+    const history = pane(page).getByRole('region', { name: 'Task history', exact: true });
+    await expect(commentsIn(history)).toHaveCount(3, {
+      timeout: APP_LOAD_TIMEOUT,
+    });
+
+    await history.getByRole('button', { name: 'Write a comment…' }).click();
+    const editor = editorIn(history);
+    await expect(editor).toBeFocused({ timeout: APP_LOAD_TIMEOUT });
+    await writeLong(page, editor, 'Posted');
+    await sendAtFoot(history);
+    await expectPostedInView(page, history, 'Posted line 8');
+    await expectInViewOnceSynced(page, history, 'Posted line 8', sync);
   });
-
-  await history.getByRole('button', { name: 'Write a comment…' }).click();
-  const editor = editorIn(history);
-  await expect(editor).toBeFocused({ timeout: APP_LOAD_TIMEOUT });
-  await writeLong(page, editor, 'Posted');
-  await sendAtFoot(history);
-  await expectPostedInView(page, history, 'Posted line 8');
-
-  // With reduced motion it lands in place, as fully.
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await history.getByRole('button', { name: 'Write a comment…' }).click();
-  await expect(editor).toBeFocused({ timeout: APP_LOAD_TIMEOUT });
-  await writeLong(page, editor, 'Again');
-  await sendAtFoot(history);
-  await expectPostedInView(page, history, 'Again line 8');
-});
+}
 
 test('the comments above never drop as a comment posted at the end opens', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   const f = await fixture(page);
   await postComments(page, f.headers, f.ids['Board parent']!, [LONG, LONG, LONG]);
+  await waitForCommentsSync(page);
   await card(page, 'Board parent').click();
   const history = pane(page).getByRole('region', { name: 'Task history', exact: true });
   await expect(commentsIn(history)).toHaveCount(3, { timeout: APP_LOAD_TIMEOUT });
@@ -214,7 +259,8 @@ test.describe('in a workspace', () => {
       LONG,
       'The latest word.',
     ]);
-    await noAnchoring(page);
+    const sync = await appScrollsAlone(page);
+    await waitForCommentsSync(page);
     await card(page, 'Board parent').click();
     await expect(pane(page)).toBeVisible();
     const expand = pane(page).getByRole('button', { name: 'Expand task' });
@@ -226,11 +272,11 @@ test.describe('in a workspace', () => {
     await expect(thread(page).locator(`[id="history-${ids.at(-1)}"]`)).toBeInViewport({
       timeout: APP_LOAD_TIMEOUT,
     });
-    return ids;
+    return { ids, sync };
   }
 
   test('a comment posted in the activity pane comes into view', async ({ page }) => {
-    await openExpanded(page);
+    const { sync } = await openExpanded(page);
     await thread(page)
       .getByRole('button', { name: /Write a comment/ })
       .click();
@@ -239,10 +285,11 @@ test.describe('in a workspace', () => {
     await writeLong(page, editor, 'Pane');
     await sendAtFoot(thread(page));
     await expectPostedInView(page, thread(page), 'Pane line 8');
+    await expectInViewOnceSynced(page, thread(page), 'Pane line 8', sync);
   });
 
   test('the thread never drops as a comment posted at its end opens', async ({ page }) => {
-    await openExpanded(page);
+    const { sync } = await openExpanded(page);
     await thread(page)
       .getByRole('button', { name: /Write a comment/ })
       .click();
@@ -250,10 +297,13 @@ test.describe('in a workspace', () => {
     await page.keyboard.type('The other comments stay put.');
     await sendFromEnd(page, thread(page));
     await expectPostedInView(page, thread(page), 'The other comments stay put.');
+    const drops = await followDrops(thread(page));
+    await expectInViewOnceSynced(page, thread(page), 'The other comments stay put.', sync);
+    expect(await drops()).toBeLessThanOrEqual(STILL);
   });
 
   test('a reply written beside the thread lands the thread on it', async ({ page }) => {
-    const ids = await openExpanded(page);
+    const { ids, sync } = await openExpanded(page);
     // Answering the first comment, which the thread scrolls up to show beside the composer.
     const first = thread(page).locator(`[id="history-${ids[0]}"]`);
     await first.scrollIntoViewIfNeeded();
@@ -277,5 +327,6 @@ test.describe('in a workspace', () => {
     await editor.press('ControlOrMeta+Enter');
     await expect(besidePane(page)).toHaveCount(0);
     await expectPostedInView(page, thread(page), 'Beside line 8');
+    await expectInViewOnceSynced(page, thread(page), 'Beside line 8', sync);
   });
 });
