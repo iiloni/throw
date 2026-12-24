@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, type Page, test } from './fixtures';
-import { APP_LOAD_TIMEOUT, shapeRows, signUp } from './helpers';
+import { APP_LOAD_TIMEOUT, shapeRows, signUp, waitForCommentsSync } from './helpers';
 
 const text = (value: string) => [{ type: 'text', text: value, styles: {} }];
 const long =
@@ -252,6 +252,8 @@ test('the description editor takes the preview’s place without moving anything
     await close(page);
   }
   expect(loaded).toBe(true);
+  // Reopened, a task has its comment from the start.
+  await waitForCommentsSync(page);
   for (const title of Object.keys(tasks)) {
     expectSteady(await open(page, title), `reopening ${title}`, true);
     await close(page);

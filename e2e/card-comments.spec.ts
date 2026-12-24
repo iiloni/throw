@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { createMcpTokenResponseSchema } from '../packages/shared/src/mcpTokens';
 import { STARTER_STATUSES } from '../packages/shared/src/statuses';
 import { type Browser, expect, type Page, test } from './fixtures';
-import { APP_LOAD_TIMEOUT, connectMcp, shapeRows, signUp } from './helpers';
+import { APP_LOAD_TIMEOUT, connectMcp, shapeRows, signUp, waitForCommentsSync } from './helpers';
 
 // A board card's comment mark (spec, "Cards"): the count once a task has a comment, marked new
 // when someone else or an agent comments, and quiet again once the task's comments are read.
@@ -67,12 +67,17 @@ async function fixture(page: Page) {
   return { workspaceId, projectId, taskId, token, userId: account.user.id };
 }
 
+/** Opens the fixture's board with its comments synced: their stream opens last. */
+async function openBoard(page: Page, f: Awaited<ReturnType<typeof fixture>>) {
+  await page.goto(`/w/${f.workspaceId}/p/${f.projectId}?view=board`);
+  await waitForCommentsSync(page);
+}
+
 test('a card counts its comments, marks an agent’s as new and clears once read', async ({
   page,
 }) => {
   const f = await fixture(page);
-  const boardUrl = `/w/${f.workspaceId}/p/${f.projectId}?view=board`;
-  await page.goto(boardUrl);
+  await openBoard(page, f);
   const card = page.getByRole('article', { name: 'CMT-1 Talk it through' });
   const mark = card.locator('[data-comment-mark]');
   // The person's own comment, from before this device kept a record, is not news.
@@ -95,7 +100,7 @@ test('a card counts its comments, marks an agent’s as new and clears once read
   // Opening the task shows its comments, which reads them.
   await card.click();
   await expect(page.getByText('Picked this up.')).toBeVisible();
-  await page.goto(boardUrl);
+  await openBoard(page, f);
   await expect(mark).toHaveAccessibleName('2 comments', { timeout: APP_LOAD_TIMEOUT });
   await expect(mark).toHaveAttribute('data-comment-mark', 'read');
   await agent.close();
@@ -127,17 +132,16 @@ test('reading a task’s comments on one device quiets its card on the account�
   browser,
 }) => {
   const f = await fixture(page);
-  const boardUrl = `/w/${f.workspaceId}/p/${f.projectId}?view=board`;
   const markOn = (on: Page) =>
     on.getByRole('article', { name: 'CMT-1 Talk it through' }).locator('[data-comment-mark]');
-  await page.goto(boardUrl);
+  await openBoard(page, f);
   await expect(markOn(page)).toHaveAccessibleName('1 comment', { timeout: APP_LOAD_TIMEOUT });
   // The second device starts its own record from before the agent's comment, so the person's
   // older comment stays quiet there too.
   const context = await anotherDevice(page, browser, true);
   try {
     const other = await context.newPage();
-    await other.goto(boardUrl);
+    await openBoard(other, f);
     await expect(markOn(other)).toHaveAccessibleName('1 comment', { timeout: APP_LOAD_TIMEOUT });
 
     await agentComments(f.token, 'Picked this up.');
@@ -159,7 +163,6 @@ test('a new device lights up nothing old, and an upgraded one shares what it rea
   browser,
 }) => {
   const f = await fixture(page);
-  const boardUrl = `/w/${f.workspaceId}/p/${f.projectId}?view=board`;
   const markOn = (on: Page) =>
     on.getByRole('article', { name: 'CMT-1 Talk it through' }).locator('[data-comment-mark]');
   await agentComments(f.token, 'Before either device.');
@@ -191,19 +194,21 @@ test('a new device lights up nothing old, and an upgraded one shares what it rea
     await route.continue();
   });
   try {
-    await old.page.goto(boardUrl);
+    await openBoard(old.page, f);
     await expect(markOn(old.page)).toHaveAccessibleName('2 comments, 1 new', {
       timeout: APP_LOAD_TIMEOUT,
     });
-    await fresh.page.goto(boardUrl);
+    await openBoard(fresh.page, f);
     await expect(markOn(fresh.page)).toHaveAccessibleName('2 comments', {
       timeout: APP_LOAD_TIMEOUT,
     });
     await expect(markOn(fresh.page)).toHaveAttribute('data-comment-mark', 'read');
 
     // Opening a board on the upgraded device shares its earlier read with the others.
-    const requested = upgraded.page.waitForRequest('**/api/comment-reads');
-    await upgraded.page.goto(boardUrl);
+    const requested = upgraded.page.waitForRequest('**/api/comment-reads', {
+      timeout: 2 * APP_LOAD_TIMEOUT,
+    });
+    await openBoard(upgraded.page, f);
     await expect(markOn(upgraded.page)).toHaveAccessibleName('2 comments', {
       timeout: APP_LOAD_TIMEOUT,
     });
