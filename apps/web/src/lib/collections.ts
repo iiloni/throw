@@ -8,11 +8,12 @@ import {
 import { electricCollectionOptions } from '@tanstack/electric-db-collection';
 import {
   NonRetriableError,
-  type OfflineConfig,
   type OfflineTransaction,
+  OfflineTransactionAPI,
   startOfflineExecutor,
 } from '@tanstack/offline-transactions';
 import {
+  type Collection,
   createCollection,
   eq,
   type PendingMutation,
@@ -84,6 +85,7 @@ import {
 } from './localStore';
 import { orderQueuedWrites } from './orderQueuedWrites';
 import { OutboxLeader } from './outboxLeader';
+import { rebaseWrite } from './rebaseWrite';
 import { reportRefusedChanges } from './refusedChanges';
 import { getServerUrl } from './serverUrl';
 import {
@@ -619,7 +621,10 @@ const SYNC_WAIT_MS = 30_000;
 async function pushWrites({
   transaction,
   idempotencyKey,
-}: Parameters<OfflineConfig['mutationFns'][string]>[0]) {
+}: {
+  transaction: Pick<OfflineTransaction, 'id' | 'mutations'> & { metadata: Record<string, unknown> };
+  idempotencyKey: string;
+}) {
   const waits: { collections: WritableCollection[]; txid: number }[] = [];
   try {
     // A workspace must exist before its projects. Preserve mutation order, also during a
@@ -1048,8 +1053,13 @@ const onlineDetector = createOnlineDetector();
  */
 const restoredWrites = new Set<string>();
 
+/** When each write found in the outbox was made. */
+const queuedAt = new Map<string, Date>();
+
 /** Counts what the outbox holds as this tab takes it over, at its start or from another tab. */
-function countRestoredWrites(queued: readonly { id: string }[]) {
+function countRestoredWrites(queued: readonly { id: string; createdAt: Date }[]) {
+  queuedAt.clear();
+  for (const { id, createdAt } of queued) queuedAt.set(id, createdAt);
   const held = new Set(queued.map(({ id }) => id));
   // Counted while another tab kept the outbox, which has sent them since.
   for (const id of restoredWrites) if (!held.has(id)) settlePendingWrite(id);
@@ -1062,17 +1072,18 @@ function countRestoredWrites(queued: readonly { id: string }[]) {
 /**
  * The outbox: writes are stored on the device before they are sent, and sent in order,
  * retrying until the server has them. Only one tab per user keeps the outbox, and the next in
- * line takes it over when that one closes; the others send their writes straight away and need
- * a connection.
+ * line takes it over when that one closes, or as soon as it has something to write after that;
+ * the others send their writes straight away and need a connection.
  */
+const leader = OutboxLeader.isSupported()
+  ? new OutboxLeader(`throw-outbox-${user?.id ?? ''}`)
+  : undefined;
 const executor = startOfflineExecutor({
   collections: writableCollections,
   mutationFns: { push: pushWrites },
   storage: createOutboxStorage(user?.id ?? null),
   // Without Web Locks the executor falls back to electing a leader over a BroadcastChannel.
-  leaderElection: OutboxLeader.isSupported()
-    ? new OutboxLeader(`throw-outbox-${user?.id ?? ''}`)
-    : undefined,
+  leaderElection: leader,
   onlineDetector,
   beforeRetry: (queued) => {
     countRestoredWrites(queued);
@@ -1089,9 +1100,11 @@ let unread = false;
 const readQueue = executor['loadAndReplayTransactions'].bind(executor);
 function readOutbox() {
   unread = false;
-  const read = readQueue().finally(() => {
-    reading = null;
-  });
+  const read = readQueue()
+    .then(showInOrder)
+    .finally(() => {
+      reading = null;
+    });
   reading = read;
   // A page still opens without its outbox; the next write, or a return to the app, tries again.
   return read.catch((error: unknown) => {
@@ -1099,18 +1112,68 @@ function readOutbox() {
     console.warn('Could not read the changes waiting on this device', error);
   });
 }
+
+type OptimisticState = Collection['_state'];
+
+/**
+ * Shows the writes found in the outbox by when they were made. The package restores them as if
+ * they were made now, and the newest write to a row is the one that shows, so an older one would
+ * cover what was written here just before.
+ */
+function showInOrder() {
+  const touched = new Set<OptimisticState>();
+  // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to them.
+  for (const [id, restored] of executor['restorationTransactions']) {
+    const createdAt = queuedAt.get(id);
+    if (!createdAt) continue;
+    const states = new Set<OptimisticState>(
+      restored.mutations.map(({ collection }: PendingMutation) => collection._state),
+    );
+    // Out and in again, since they are sorted as they go in.
+    for (const state of states) state.transactions.delete(restored.id);
+    restored.createdAt = createdAt;
+    for (const state of states) {
+      state.transactions.set(restored.id, restored);
+      touched.add(state);
+    }
+  }
+  for (const state of touched) state.recomputeOptimisticState(true);
+}
+
 // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to learn of a takeover's.
 executor['loadAndReplayTransactions'] = readOutbox;
 // biome-ignore lint/complexity/useLiteralKeys: private, as above.
 const persistWrite = executor['persistTransaction'].bind(executor);
-// A tab that takes the outbox over can be written to while it reads it. The package would send
-// that write ahead of the older ones; a write is refused, and reported, if they cannot be read.
-// biome-ignore lint/complexity/useLiteralKeys: private, as above.
-executor['persistTransaction'] = async (queued: OfflineTransaction) => {
+const rebasedFields = new Set<string>();
+
+/**
+ * Stores a write after the older ones. A tab that takes the outbox over can be written to before
+ * it has read it (`early`), and the package would send that write ahead of them. A write is
+ * refused, and reported, if they cannot be read.
+ */
+async function persistAfterOlder(queued: OfflineTransaction, early = false) {
   if (unread) void readOutbox();
+  if (!reading && !early) return persistWrite(queued);
   if (reading) await reading;
-  await persistWrite(queued);
-};
+  // biome-ignore lint/complexity/useLiteralKeys: private, as above.
+  const older = [...executor['restorationTransactions'].values()].flatMap(
+    ({ mutations }) => mutations,
+  );
+  await persistWrite({ ...queued, mutations: rebaseWrite(queued.mutations, older, rebasedFields) });
+}
+// biome-ignore lint/complexity/useLiteralKeys: private, as above.
+executor['persistTransaction'] = (queued: OfflineTransaction) => persistAfterOlder(queued);
+
+/** Stores a write made after the tab with the outbox closed, once this tab has the outbox. */
+async function persistTakingOver(queued: OfflineTransaction) {
+  // What the closed tab left goes first. Sent after this write, it would undo it.
+  await leader?.takeOver();
+  if (executor.isOfflineEnabled) return persistAfterOlder(queued, true);
+  // Another tab had the outbox first.
+  const { id, mutations, metadata, idempotencyKey } = queued;
+  await pushWrites({ transaction: { id, mutations, metadata: metadata ?? {} }, idempotencyKey });
+  executor.resolveTransaction(id, undefined);
+}
 
 const updateConnection = () => updateSyncStatus({ offline: !onlineDetector.isConnected() });
 updateConnection();
@@ -1151,13 +1214,17 @@ export function write(
     if (!quiet) reportUnsaved(reason);
     throw new Error(reason);
   }
-  const offline = executor.createOfflineTransaction({
+  const options = {
     mutationFnName: 'push',
     autoCommit: false,
     metadata: notificationCatchUp ? { quiet, notificationCatchUp } : { quiet },
     // Ordered within a millisecond, unlike the outbox's own times (see `orderQueuedWrites`).
     idempotencyKey: uuidv7(),
-  });
+  };
+  const offline =
+    !executor.isOfflineEnabled && leader?.isVacant()
+      ? new OfflineTransactionAPI(options, pushWrites, persistTakingOver, executor)
+      : executor.createOfflineTransaction(options);
   noteLocalWrite();
   const transaction = offline.mutate(mutate);
   addPendingWrite(transaction.id);

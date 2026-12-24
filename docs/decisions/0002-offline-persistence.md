@@ -35,8 +35,12 @@ that transaction back.
 the others wait in line for it. When that tab closes, the next takes the outbox over and sends
 what was left in it before anything new. It waits 10 seconds first, so that a tab that only
 reloads has its outbox back: offline, a tab without one cannot save. Changes left by a tab that
-did close wait that much longer. Until then the other tabs send their writes
-straight away and need a connection. A write leaves the outbox once the server has it, not once
+did close wait that much longer, unless another tab has something to write first. That tab then
+takes the outbox over at once and queues its write after them: sent straight away, it would reach
+the server before them, and the older one would win. It was made before the tab had read the
+older ones, so it is also changed to replace what they leave, or the server would refuse a task
+edit as out of date (ADR 0005, `lib/rebaseWrite.ts`). While some tab has the outbox, the others
+send their writes straight away and need a connection. A write leaves the outbox once the server has it, not once
 it streams back, so a tab that takes over does not send it again over something newer.
 
 **Signing in or out is a full page load.** Collections open the user's database when their

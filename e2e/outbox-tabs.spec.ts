@@ -1,6 +1,6 @@
 import { card, taskRow, workspaceFixture } from './board-helpers';
 import { expect, type Page, type Route, test } from './fixtures';
-import { APP_LOAD_TIMEOUT, waitForDeviceSync, waitForQueuedWrites } from './helpers';
+import { APP_LOAD_TIMEOUT, shapeRows, waitForDeviceSync, waitForQueuedWrites } from './helpers';
 
 // Tabs share one outbox per account (ADR 0002).
 
@@ -81,6 +81,64 @@ test('a tab that closes leaves the outbox to the next, which sends each change o
   await expect(card(second, 'Second')).toBeVisible();
   // Once each, in order, besides the one whose answer was lost.
   expect(sent).toEqual(['First', 'First', 'Second']);
+  await expect.poll(() => syncStatus(second)).toMatchObject({ pending: 0, sharedTab: false });
+});
+
+test('a change made just after another tab closed comes after what that tab left', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'The outbox does not depend on the layout.');
+  test.slow();
+  const fixture = await workspaceFixture(page);
+  const taskId = fixture.ids['Bake bread']!;
+  const projectId = fixture.projectIds.Garden!;
+  // The server applies a project's changes as they arrive. It refuses a task's that replaces
+  // something else than what it has (ADR 0005).
+  const renameBoth = (tab: Page, name: string) =>
+    tab.evaluate(
+      async ({ projectId, taskId, name }) => {
+        const { updateProject } = await import(/* @vite-ignore */ '/src/lib/projects.ts');
+        const { updateTask } = await import(/* @vite-ignore */ '/src/lib/tasks.ts');
+        // Together, so that neither is made with what the other tab left already on screen.
+        updateProject(projectId, { name });
+        updateTask(taskId, { title: name });
+      },
+      { projectId, taskId, name },
+    );
+  const second = await openSecondTab(page, 'Bake bread');
+  await page.route('**/api/**', (route) => route.abort('connectionrefused'));
+  await renameBoth(page, 'Older');
+  await waitForQueuedWrites(page);
+  await page.close();
+  const sent: string[] = [];
+  second.on('request', (request) => {
+    if (request.method() === 'PATCH' && request.url().endsWith(`/api/projects/${projectId}`))
+      sent.push(request.postDataJSON().name);
+  });
+  // The browser lets go of the closed tab's lock a moment later.
+  await expect
+    .poll(() =>
+      second.evaluate(async (lock) => {
+        const { held = [] } = await navigator.locks.query();
+        return held.some(({ name }) => name === lock);
+      }, `throw-outbox-${fixture.user.id}`),
+    )
+    .toBe(false);
+  expect((await syncStatus(second)).sharedTab).toBe(true);
+  await renameBoth(second, 'Newer');
+
+  await expect.poll(() => sent, { timeout: APP_LOAD_TIMEOUT }).toHaveLength(2);
+  expect(sent).toEqual(['Older', 'Newer']);
+  // Electric streams them a moment after the server has them.
+  await expect
+    .poll(async () => {
+      const projects = await shapeRows(second.request, 'projects', fixture.headers);
+      const task = await taskRow(second, fixture.headers, taskId);
+      return [projects.find(({ id }) => id === projectId)?.name, task?.title];
+    })
+    .toEqual(['Newer', 'Newer']);
+  await expect(card(second, 'Newer')).toBeVisible();
   await expect.poll(() => syncStatus(second)).toMatchObject({ pending: 0, sharedTab: false });
 });
 
