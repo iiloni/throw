@@ -221,12 +221,48 @@ describe('signing out', () => {
     });
   });
 
-  it('that was cut short is dropped at the next load where there are no locks', async () => {
+  it('that may still be running is given time before it is dropped where there are no locks', async () => {
     await signInBoth();
     localStorage.setItem(auth.removedKey(second.id), 'true');
     await load();
-    accounts.followAccountChanges()();
-    expect(localStorage.getItem(auth.removedKey(second.id))).toBeNull();
+    vi.useFakeTimers();
+    try {
+      const stop = accounts.followAccountChanges();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(localStorage.getItem(auth.removedKey(second.id))).toBe('true');
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(localStorage.getItem(auth.removedKey(second.id))).toBeNull();
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  describe('that left a database behind', () => {
+    const marked = (userId: string) => localStorage.getItem(auth.removedKey(userId)) === 'true';
+
+    it('is finished as the app next starts, and tried again until it is', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      await signInBoth();
+      localStorage.setItem(auth.removedKey('gone'), 'true');
+      mocks.deleteLocalDatabase.mockRejectedValueOnce(new Error('Open in another tab'));
+      await accounts.finishSignOuts();
+      expect(marked('gone')).toBe(true);
+      await accounts.finishSignOuts();
+      expect(mocks.deleteLocalDatabase).toHaveBeenCalledTimes(2);
+      expect(mocks.deleteLocalDatabase).toHaveBeenLastCalledWith('gone');
+      expect(mocks.deleteOutbox).toHaveBeenCalledExactlyOnceWith('gone');
+      expect(marked('gone')).toBe(false);
+    });
+
+    it('is no reason to touch an account that is signed in', async () => {
+      await signInBoth();
+      localStorage.setItem(auth.removedKey(first.id), 'true');
+      await accounts.finishSignOuts();
+      expect(mocks.deleteLocalDatabase).not.toHaveBeenCalled();
+      expect(mocks.deleteOutbox).not.toHaveBeenCalled();
+      expect(marked(first.id)).toBe(true);
+    });
   });
 
   describe('unsynced changes', () => {

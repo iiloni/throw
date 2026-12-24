@@ -19,6 +19,17 @@ const syncStatus = (page: Page) =>
     return getSyncStatus() as { pending: number; offline: boolean; sharedTab: boolean };
   });
 
+/** What the device still keeps of an account: its SQLite files and its outbox. */
+const leftOf = (page: Page, userId: string) =>
+  page.evaluate(async (userId) => {
+    const left: string[] = [];
+    const root = await navigator.storage.getDirectory();
+    for await (const name of root.keys()) if (name.startsWith(`throw-${userId}`)) left.push(name);
+    for (const { name } of await indexedDB.databases())
+      if (name === `throw-outbox-${userId}`) left.push(name);
+    return left;
+  }, userId);
+
 async function openSecondTab(page: Page, title: string) {
   const tab = await page.context().newPage();
   await tab.goto(page.url());
@@ -222,21 +233,7 @@ test('signing out with the account open in two tabs takes it, and its data, off 
   for (const tab of [page, second]) {
     await expect(tab).toHaveURL(/\/login/, { timeout: APP_LOAD_TIMEOUT });
   }
-  await expect
-    .poll(
-      () =>
-        page.evaluate(async (userId) => {
-          const left: string[] = [];
-          const root = await navigator.storage.getDirectory();
-          for await (const name of root.keys())
-            if (name.startsWith(`throw-${userId}`)) left.push(name);
-          for (const { name } of await indexedDB.databases())
-            if (name === `throw-outbox-${userId}`) left.push(name);
-          return left;
-        }, fixture.user.id),
-      { timeout: APP_LOAD_TIMEOUT },
-    )
-    .toEqual([]);
+  await expect.poll(() => leftOf(page, fixture.user.id), { timeout: APP_LOAD_TIMEOUT }).toEqual([]);
 });
 
 test('the tab that keeps the outbox still has it after it reloads, with another open', async ({
@@ -277,4 +274,77 @@ test('the tab that keeps the outbox still has it after it reloads, with another 
       })
       .toBe(title);
   }
+});
+
+test('signing out and in again beside a tab with an open draft loads, and keeps its changes', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'Signing out does not depend on the layout.');
+  test.slow();
+  const fixture = await workspaceFixture(page);
+  const id = fixture.ids['Bake bread']!;
+  const second = await openSecondTab(page, 'Bake bread');
+  // The first tab keeps the outbox open, and does not leave with the account while a draft is.
+  await page.evaluate(async () => {
+    const { holdUpdateReload } = await import(
+      /* @vite-ignore */ '/src/lib/useUpdateReloadBlocked.ts'
+    );
+    holdUpdateReload();
+  });
+  await second.goto('/settings/account');
+  await second.getByRole('button', { name: 'Sign out', exact: true }).click({
+    timeout: APP_LOAD_TIMEOUT,
+  });
+  await expect(second).toHaveURL(/\/login/, { timeout: APP_LOAD_TIMEOUT });
+  await second.getByLabel('Email').fill(fixture.email);
+  await second.getByLabel('Password').fill('password123');
+  await second.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(second.getByRole('button', { name: /^Account: / })).toBeVisible({
+    timeout: APP_LOAD_TIMEOUT,
+  });
+
+  // What the first tab queues from here on is not the signed-out session's, and stays.
+  await page.route('**/api/**', (route) => route.abort('connectionrefused'));
+  await rename(page, id, 'Queued after signing in again');
+  await waitForQueuedWrites(page);
+  await page.close();
+  const token = await second.evaluate(() => localStorage.getItem('throw-auth-token'));
+  const headers = { Authorization: `Bearer ${token}` };
+  await expect
+    .poll(async () => (await taskRow(second, headers, id))?.title, {
+      timeout: APP_LOAD_TIMEOUT,
+    })
+    .toBe('Queued after signing in again');
+});
+
+test('a tab closed before it could leave a signed-out account leaves no data behind', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'Signing out does not depend on the layout.');
+  test.slow();
+  const fixture = await workspaceFixture(page);
+  const second = await openSecondTab(page, 'Bake bread');
+  await page.evaluate(async (userId) => {
+    const { holdUpdateReload } = await import(
+      /* @vite-ignore */ '/src/lib/useUpdateReloadBlocked.ts'
+    );
+    holdUpdateReload();
+    // SQLite lets go of its files between uses. This one cannot be deleted while the tab is open.
+    const root = await navigator.storage.getDirectory();
+    const file = await root.getFileHandle(`throw-${userId}.held`, { create: true });
+    Object.assign(window, { held: await file.createWritable() });
+  }, fixture.user.id);
+  await second.goto('/settings/account');
+  await second.getByRole('button', { name: 'Sign out', exact: true }).click({
+    timeout: APP_LOAD_TIMEOUT,
+  });
+  await expect(second).toHaveURL(/\/login/, { timeout: APP_LOAD_TIMEOUT });
+  expect(await leftOf(second, fixture.user.id)).not.toEqual([]);
+  await page.close();
+  await second.reload();
+  await expect
+    .poll(() => leftOf(second, fixture.user.id), { timeout: APP_LOAD_TIMEOUT })
+    .toEqual([]);
 });

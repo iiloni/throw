@@ -69,12 +69,14 @@ its account signed out in another tab leaves for another account or the sign-in 
 (`followAccountChanges`, from `routes/_app.tsx`), waiting first for any held draft
 (`holdUpdateReload`) to close. The write path checks the removal marker before starting a
 transaction, including while another tab is waiting for the server to sign out. The tab also deletes the account's database if the tab that signed
-it out could not, because this one had it open (`throw-account-removed:<id>`).
+it out could not, because this one had it open (`throw-account-removed:<id>`). If it closes before
+it can, the marker stays, and the next start of the app deletes the database (`finishSignOuts`).
 
 **A sign-out cut short is dropped, not finished.** If the tab that signs an account out closes
 midway, the account is still signed in, and its marker would refuse every change. The sign-out
 holds a Web Lock while it runs. A page of that account waits for the lock, whether it is open or
-loads later, and removes the marker if the account is still listed. Finishing the sign-out would
+loads later, and removes the marker if the account is still listed. Without Web Locks (plain
+HTTP) it allows 30 seconds for the sign-out instead. Finishing the sign-out would
 delete the account's queued changes with nobody there to ask. The cost is that the account stays
 on the device until it is signed out again; if the server had already ended the session, the app
 asks to sign in again.

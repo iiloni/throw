@@ -47,6 +47,25 @@ export async function openLocalDatabase(userId: string): Promise<LocalDatabase |
  * again and then says that it failed.
  */
 class OutboxStorage extends IndexedDBAdapter {
+  constructor(name: string, store: string) {
+    super(name, store);
+    // biome-ignore lint/complexity/useLiteralKeys: private.
+    const open = this['openDB'].bind(this);
+    // Another tab signing the account out deletes the outbox. A connection kept open would hold
+    // that up, and with it every later opening of the outbox, until this tab closed: signing in
+    // again would never finish loading, and what was queued here since would go with it.
+    // biome-ignore lint/complexity/useLiteralKeys: private.
+    this['openDB'] = async () => {
+      const db = await open();
+      db.onversionchange = () => {
+        db.close();
+        // biome-ignore lint/complexity/useLiteralKeys: private.
+        if (this['db'] === db) this['db'] = null;
+      };
+      return db;
+    };
+  }
+
   override async get(key: string) {
     return (await this.read<string | undefined>((store) => store.get(key))) ?? null;
   }

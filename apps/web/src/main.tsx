@@ -43,6 +43,7 @@ declare module '@tanstack/react-router' {
 }
 
 initializeWebUpdates();
+void import('./lib/accounts').then(({ finishSignOuts }) => finishSignOuts()).catch(() => {});
 
 const root = document.getElementById('root');
 if (!root) throw new Error('Missing #root element');

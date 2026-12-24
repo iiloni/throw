@@ -89,6 +89,9 @@ function whileSigningOut(userId: string, leave: () => Promise<void>) {
  */
 const SIGN_OUT_SETTLE_MS = 1000;
 
+/** Without Web Locks nothing says that a sign-out has ended, so it gets the time one can take. */
+const SIGN_OUT_LIMIT_MS = 30_000;
+
 let resolving = false;
 
 /**
@@ -106,7 +109,11 @@ async function resolveInterruptedSignOut() {
   };
   try {
     // Waits for the tab that is signing it out to finish or close.
-    await navigator.locks.request(signOutLock(userId), clear);
+    if (navigator.locks) await navigator.locks.request(signOutLock(userId), clear);
+    else {
+      await new Promise((resolve) => setTimeout(resolve, SIGN_OUT_LIMIT_MS));
+      await clear();
+    }
   } catch {
     // The page is going away; the next one to load tries again.
   } finally {
@@ -148,13 +155,10 @@ export function followAccountChanges() {
     if (event.storageArea !== localStorage) return;
     followAccountNumber();
     follow();
-    if (navigator.locks) void resolveInterruptedSignOut();
+    void resolveInterruptedSignOut();
   };
   window.addEventListener('storage', onStorage);
-  if (navigator.locks) void resolveInterruptedSignOut();
-  // Without locks nothing says whether a tab is still at it. A load is then the best guess, and
-  // a sign-out it was wrong about leaves the account signed in with its data.
-  else if (pageUser && isListed(pageUser.id)) localStorage.removeItem(removedKey(pageUser.id));
+  void resolveInterruptedSignOut();
   return () => {
     window.removeEventListener('storage', onStorage);
     stopWaiting?.();
@@ -204,7 +208,37 @@ function forgetAccountPreferences(userId: string) {
   }
 }
 
-/** A tab that has the account's database open deletes it as it leaves (`followAccountChanges`). */
+/**
+ * Deletes what sign-outs left on the device: a database that another tab had open, where that
+ * tab was closed before it could delete it as it left. Run as the app starts, signed in or not,
+ * since a signed-out account is no longer listed for anyone to try again.
+ */
+export async function finishSignOuts() {
+  const [before = '', after = ''] = removedKey('\n').split('\n');
+  const userIds = Object.keys(localStorage)
+    .filter((key) => key.startsWith(before) && key.endsWith(after))
+    .map((key) => key.slice(before.length, key.length - after.length))
+    // Another server's, in a development app that has been built for both.
+    .filter((userId) => !userId.includes(':'));
+  for (const userId of userIds) {
+    try {
+      await withAccountStorage(userId, async () => {
+        // One still listed was cut short (`resolveInterruptedSignOut`), or signed in again.
+        if (!isLeaving(userId) || isListed(userId)) return;
+        await deleteLocalDatabase(userId);
+        deleteOutbox(userId);
+        localStorage.removeItem(removedKey(userId));
+      });
+    } catch (error) {
+      leftBehind(error);
+    }
+  }
+}
+
+/**
+ * A tab that has the account's database open deletes it as it leaves (`followAccountChanges`),
+ * or else the next start of the app does (`finishSignOuts`).
+ */
 function leftBehind(error: unknown) {
   console.warn("Some of a signed-out account's data is still on this device.", error);
 }
