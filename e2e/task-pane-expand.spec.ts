@@ -49,6 +49,31 @@ function sampleFrames(page: Page, goal: number) {
   );
 }
 
+/**
+ * An element's width once ten painted frames in a row leave it alone. The pane's springs step by
+ * painted frames, so frames held up on a busy machine do not pass for rest, as a pause would.
+ */
+function restingWidth(page: Page, selector: string) {
+  return page
+    .locator(selector)
+    .first()
+    .evaluate(
+      (element) =>
+        new Promise<number>((resolve) => {
+          let last = element.getBoundingClientRect().width;
+          let still = 0;
+          const step = () => {
+            const now = element.getBoundingClientRect().width;
+            still = now === last ? still + 1 : 0;
+            last = now;
+            if (still >= 10) return resolve(now);
+            requestAnimationFrame(step);
+          };
+          requestAnimationFrame(step);
+        }),
+    );
+}
+
 test.describe('the expanded task pane', () => {
   test.skip(({ isMobile }) => isMobile, 'A phone’s task already has the whole screen');
 
@@ -151,11 +176,12 @@ test.describe('the expanded task pane', () => {
       })
       .toBe(true);
     // The card keeps a reading measure, and the workspace stands centred on the screen. The
-    // order above holds while the pane still springs open, so the width is read once it rests.
-    await expect
-      .poll(() => width(page, '[aria-label="Task"] [data-task-card]'))
-      .toBeGreaterThan(600);
-    expect(await width(page, '[aria-label="Task"] [data-task-card]')).toBeLessThanOrEqual(841);
+    // order above holds while the pane still springs open, and the card runs a little past its
+    // measure before it settles, so its width is read once the board is covered and it rests.
+    await expect(boardUnder(page)).toHaveCSS('visibility', 'hidden', { timeout: APP_LOAD_TIMEOUT });
+    const measure = await restingWidth(page, '[aria-label="Task"] [data-task-card]');
+    expect(measure).toBeGreaterThan(600);
+    expect(measure).toBeLessThanOrEqual(841);
 
     // A comment is written in the pane, beside the description.
     await page.locator('body').press('c');
