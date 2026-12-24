@@ -3,7 +3,7 @@ import { Toaster as Sonner, type ToasterProps } from 'sonner';
 
 /**
  * Compact glass toasts. Each one closes from its X, or with a flick up or to either side
- * by finger or mouse. The layout overrides that size and center them are in `styles.css`.
+ * by finger or mouse. The layout overrides that size and center them are in `base.css`.
  */
 function Toaster(props: ToasterProps) {
   return (

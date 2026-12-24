@@ -3,7 +3,7 @@ import { createMcpTokenResponseSchema } from '../packages/shared/src/mcpTokens';
 import { STARTER_STATUSES } from '../packages/shared/src/statuses';
 import { finger } from './board-helpers';
 import { expect, type Page, test } from './fixtures';
-import { APP_LOAD_TIMEOUT, connectMcp, shapeRows, signUp } from './helpers';
+import { APP_LOAD_TIMEOUT, connectMcp, shapeRows, signUp, waitForCommentsSync } from './helpers';
 
 // The Activity page (THR-267): unread activity folded per task beside the open task, catching
 // up and muting from the list, and the workspace's whole log with its filters. An agent writing
@@ -85,8 +85,12 @@ async function agentComments(token: string, comments: [task: string, text: strin
   await agent.close();
 }
 
-/** Waits for the device to hold every notification the server has made. */
+/**
+ * Waits for the device to hold every notification the server has made, and the comments they
+ * tell of, whose stream opens last.
+ */
 async function deviceHolds(page: Page, count: number) {
+  await waitForCommentsSync(page);
   await expect
     .poll(
       () =>
@@ -287,6 +291,7 @@ test('All shows the workspace’s log, filtered by kind and actor', async ({ pag
   const f = await fixture(page);
   await agentComments(f.token, [['INB-1', 'An agent’s note.']]);
   await page.goto(`/w/${f.workspaceId}/activity?tab=all`);
+  await waitForCommentsSync(page);
   const items = page.locator('[data-activity-item]');
   await expect(items.filter({ hasText: 'An agent’s note.' })).toBeVisible({
     timeout: APP_LOAD_TIMEOUT,
@@ -341,6 +346,7 @@ test('All folds a hand’s burst on a task into one card, as it happened, or by 
     ['INB-1', 'Back to it.'],
   ]);
   await page.goto(`/w/${f.workspaceId}/activity?tab=all`);
+  await waitForCommentsSync(page);
   const cards = page.locator('[data-activity-card]');
   await expect(cards.filter({ hasText: 'Back to it.' })).toBeVisible({
     timeout: APP_LOAD_TIMEOUT,
@@ -385,6 +391,7 @@ test('All folds a hand’s burst on a task into one card, as it happened, or by 
   await expect(inbox.locator('[data-activity-quote]')).toHaveText(byTask);
   await expect(cards.filter({ hasText: 'Something else.' })).toHaveCount(1);
   await page.reload();
+  await waitForCommentsSync(page);
   await expect(inbox.locator('[data-activity-quote]')).toHaveText(byTask, {
     timeout: APP_LOAD_TIMEOUT,
   });

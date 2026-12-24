@@ -5,7 +5,7 @@ import { createInterface } from 'node:readline';
 import { z } from 'zod';
 import { fixture } from './board-helpers';
 import { expect, type Locator, type Page, test } from './fixtures';
-import { APP_LOAD_TIMEOUT, shapeRows } from './helpers';
+import { APP_LOAD_TIMEOUT, shapeRows, waitForCommentsSync } from './helpers';
 
 /**
  * Serves a page with Open Graph tags from this worktree's app container, where the dev server
@@ -105,6 +105,8 @@ test('a web link in a task’s text previews in its side column or Links tab, re
       .toBe('failed');
 
     await page.goto(`/w/${board.workspaceId}/p/${board.projectId}?view=board&task=${taskId}`);
+    // The second link is only in the comment, whose stream opens last.
+    await waitForCommentsSync(page);
     const pane = page.getByLabel('Task', { exact: true });
     let links: Locator;
     if (isMobile) {

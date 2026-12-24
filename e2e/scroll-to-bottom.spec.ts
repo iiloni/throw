@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { card, fixture } from './board-helpers';
 import { expect, type Locator, type Page, test } from './fixtures';
-import { APP_LOAD_TIMEOUT } from './helpers';
+import { APP_LOAD_TIMEOUT, waitForCommentsSync } from './helpers';
 
 /**
  * The jump to the end in an expanded task's activity pane (THR-283): the thread opens at its
@@ -82,7 +82,8 @@ test.describe('the activity pane’s jump to the end', () => {
 
     await card(page, 'Board parent').click();
     await expect(pane(page)).toBeVisible();
-    // Synced into the card's own thread before the pane opens.
+    // Synced into the card's own thread before the pane opens. Their stream opens last.
+    await waitForCommentsSync(page);
     await expect(pane(page).locator(`[id="history-${ids.at(-1)}"]`)).toBeAttached({
       timeout: APP_LOAD_TIMEOUT,
     });
@@ -144,6 +145,7 @@ test.describe('the activity pane’s jump to the end', () => {
       ids.push(await postComment(page, f.headers, taskId, paragraph(index)));
     await card(page, 'Board parent').click();
     await expect(pane(page)).toBeVisible();
+    await waitForCommentsSync(page);
     await expect(pane(page).locator(`[id="history-${ids.at(-1)}"]`)).toBeAttached({
       timeout: APP_LOAD_TIMEOUT,
     });

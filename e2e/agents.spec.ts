@@ -7,7 +7,14 @@ import {
 } from '../packages/shared/src/mcpTokens';
 import { STARTER_STATUSES } from '../packages/shared/src/statuses';
 import { expect, type Page, test } from './fixtures';
-import { APP_LOAD_TIMEOUT, connectMcp, postMcp, shapeRows, signUp } from './helpers';
+import {
+  APP_LOAD_TIMEOUT,
+  connectMcp,
+  postMcp,
+  shapeRows,
+  signUp,
+  waitForCommentsSync,
+} from './helpers';
 
 // Agents named apart from their tokens (THR-201, docs/data-model.md "Agent"): Settings → Agents
 // gives one a role, a look and instructions, pauses it, moves its tokens and merges it, and its
@@ -80,6 +87,12 @@ async function fixture(page: Page) {
   return { ...account, workspaceId, projectId, taskId, token };
 }
 
+/** Opens the fixture's task with its comments synced: their stream opens last. */
+async function openTask(page: Page, f: Awaited<ReturnType<typeof fixture>>) {
+  await page.goto(`/w/${f.workspaceId}/p/${f.projectId}?view=board&task=${f.taskId}`);
+  await waitForCommentsSync(page);
+}
+
 async function openAgents(page: Page, workspaceId: string) {
   await page.goto(`/w/${workspaceId}/agents`);
   await expect(page.getByRole('region', { name: 'Agents', exact: true })).toBeVisible({
@@ -144,7 +157,7 @@ test('an agent gets a role and look apart from its token, and pausing it refuses
 
   // Its comment wears the agent's name and color in place of the person's, and its badge
   // names the token it came through: a hint for a mouse, spelled out by a tap.
-  await page.goto(`/w/${f.workspaceId}/p/${f.projectId}?view=board&task=${f.taskId}`);
+  await openTask(page, f);
   const comment = page.getByRole('article', { name: 'Reviewer commented' });
   await expect(comment).toContainText('The spec reads well.', { timeout: APP_LOAD_TIMEOUT });
   await expect(comment).not.toContainText('You');
@@ -198,7 +211,7 @@ test('moves a token to another agent and merges agents, carrying comments and me
   await expect(merge).toBeHidden();
   await expect(reviewer).toHaveCount(0);
 
-  await page.goto(`/w/${f.workspaceId}/p/${f.projectId}?view=board&task=${f.taskId}`);
+  await openTask(page, f);
   const comment = page.getByRole('article').filter({ hasText: 'Checked the sync section.' });
   await expect(comment.getByText('Code Reviewer', { exact: true })).toBeVisible({
     timeout: APP_LOAD_TIMEOUT,
