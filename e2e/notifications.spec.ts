@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { createMcpTokenResponseSchema } from '../packages/shared/src/mcpTokens';
 import { STARTER_STATUSES } from '../packages/shared/src/statuses';
 import { expect, type Page, test } from './fixtures';
-import { APP_LOAD_TIMEOUT, connectMcp, shapeRows, signUp } from './helpers';
+import { APP_LOAD_TIMEOUT, connectMcp, shapeRows, signUp, waitForCommentsSync } from './helpers';
 
 // Activity notifications in the app (ADR 0023, THR-265): opening a task reads its activity,
 // catching up reads a workspace through the outbox, and Settings → Notifications chooses what
@@ -91,6 +91,8 @@ test('opening a task reads its activity notification', async ({ page }) => {
       { timeout: APP_LOAD_TIMEOUT },
     )
     .toBe(true);
+  // Its comment comes by another stream, which opens later.
+  await waitForCommentsSync(page);
   await card.click();
   await expect(page.getByText('Picked this up.')).toBeVisible();
   // Only the opened task is read; the other stays unread.

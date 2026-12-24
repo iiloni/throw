@@ -130,6 +130,29 @@ export async function waitForDeviceSync(page: Page) {
     .toBe(true);
 }
 
+const COMMENTS_SYNC_TIMEOUT = 60_000;
+
+/**
+ * Waits for the device's comments stream to catch up, so a comment made from here on arrives
+ * within a poll. It opens last of a load's streams: it waits its turn at the device's SQLite,
+ * which development's one-second polls (ADR 0007) can keep busy for half a minute on a slow
+ * host. The board, the task and its history all show before then. The wait has its own time,
+ * so it leaves the test's for the test.
+ */
+export async function waitForCommentsSync(page: Page) {
+  test.setTimeout(test.info().timeout + COMMENTS_SYNC_TIMEOUT);
+  await expect
+    .poll(
+      () =>
+        page.evaluate(async () => {
+          const { commentsCollection } = await import(/* @vite-ignore */ '/src/lib/collections.ts');
+          return commentsCollection.isReady();
+        }),
+      { timeout: COMMENTS_SYNC_TIMEOUT },
+    )
+    .toBe(true);
+}
+
 /** Rendering a streamed row precedes its SQLite commit. Cache the fixture before going offline. */
 export async function waitForCachedProject(page: Page, projectId: string, statusIds: string[]) {
   await expect
