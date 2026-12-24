@@ -10,12 +10,12 @@ import { memo, useCallback, useLayoutEffect, useReducer, useRef } from 'react';
 import { ScrollArea, ScrollAreaViewport, ScrollBar } from '@/components/ui/scroll-area';
 import { entryDelayForTop, useEntryMotion } from '@/lib/entryMotion';
 import { bandMasonry, columnAt, GAP, gridFor, type Point } from '@/lib/masonry';
-import { afterPaint, springs } from '@/lib/motion';
+import { springs } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { drag, makingWay } from './drag';
 import { PriorityIcon } from './glyphs';
 import { groupByPriority, type Priority, priorityName, type Task } from './model';
-import { settleSubtaskLists } from './SubtaskUnderlay';
+import { settleSubtaskLists, startTogether } from './SubtaskUnderlay';
 import { board, current, listTasks, sortedByField, useBoardSettings, visibleIds } from './state';
 import { TaskCard } from './TaskCard';
 import { useTaskCardHidden } from './taskTransition';
@@ -432,9 +432,9 @@ export const ZoneGallery = memo(function ZoneGallery({
       // A resize is a long frame (every card is measured again, and the pane or gallery may
       // be mounting beside the grid). Springs keep time, so started now they would lose their
       // first moments to it and show up most of the way there. They start once it is painted.
-      // So does a card's growing in place, after the same paint as its subtask list.
+      // So does a card's growing in place, in the same callback as its subtask list.
       settling.current.cancel();
-      settling.current.cancel = afterPaint(() => {
+      settling.current.cancel = startTogether(() => {
         if (following) {
           animate(gridHeight, gridTarget, springs.pane);
           for (const [y, top] of headingMoves) animate(y, top, springs.pane);

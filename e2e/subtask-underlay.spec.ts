@@ -129,6 +129,80 @@ test.describe('subtask underlay in the backlog masonry', () => {
     }
   });
 
+  test('the card below keeps its gap when the frame that starts them is slow', async ({ page }) => {
+    // Motion reads the clock again for each frame callback. Spending time just after a callback
+    // that follows a paint first reads it sets apart springs started from two of them (THR-317).
+    await page.addInitScript(() => {
+      const request = window.requestAnimationFrame.bind(window);
+      const now = performance.now.bind(performance);
+      let painting = false;
+      window.requestAnimationFrame = (callback) => {
+        const painted = painting;
+        const first = !painted && (new Error().stack ?? '').includes('afterPaint');
+        return request((time) => {
+          painting = first;
+          if (painted) {
+            performance.now = () => {
+              performance.now = now;
+              const read = now();
+              while (now() < read + 8);
+              return read;
+            };
+          }
+          try {
+            callback(time);
+          } finally {
+            painting = false;
+            performance.now = now;
+          }
+        });
+      };
+    });
+    await setUp(page, ['Card below']);
+    for (const opening of [true, false]) {
+      const frames = await toggle(page, 'Unfolding parent');
+      expectUnfolds(frames, opening);
+      expectGapHolds(frames, 'Card below');
+    }
+  });
+
+  test('a list reopened as its folding comes to rest unfolds from nothing', async ({ page }) => {
+    await setUp(page, ['Card below']);
+    await toggle(page, 'Unfolding parent');
+    const heights = await page.evaluate(async () => {
+      const underlay = document.querySelector('[data-masonry] [data-subtask-underlay]')!;
+      const list = underlay.querySelector<HTMLElement>('[data-subtask-list]')!;
+      const button = underlay.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+      // Reopened as its last height is written, before the finished spring is acted on.
+      const folded = new Promise<void>((resolve) => {
+        const observer = new MutationObserver(() => {
+          if (list.style.height !== '0px') return;
+          observer.disconnect();
+          button.click();
+          resolve();
+        });
+        observer.observe(list, { attributeFilter: ['style'] });
+      });
+      button.click();
+      await folded;
+      const heights: number[] = [];
+      const start = performance.now();
+      while (heights.length < 200 && performance.now() - start < 1_500) {
+        await new Promise(requestAnimationFrame);
+        await new Promise((resolve) => setTimeout(resolve));
+        heights.push(Math.round(list.getBoundingClientRect().height));
+      }
+      return heights;
+    });
+    const report = heights.join(',');
+    expect(heights.at(-1), report).toBeGreaterThan(100);
+    // It only ever grows: a frame drawn fully open would be followed by a shorter one.
+    expect(
+      heights.every((height, index) => index === 0 || height >= heights[index - 1]! - 1),
+      report,
+    ).toBe(true);
+  });
+
   test('with reduced motion the list opens and closes in place, the card below with it', async ({
     page,
   }) => {
