@@ -90,10 +90,11 @@ export function deleteOutbox(userId: string) {
 }
 
 /**
- * How many writes wait in an account's outbox, read from its store without starting it: for
- * an account this page has not opened, whose sign-out would delete them.
+ * The ids of the writes in an account's outbox, read from its store without starting it: for
+ * an account this page has not opened, or whose outbox another tab keeps. Rejects when the
+ * store cannot be read, which is not the same as having nothing in it.
  */
-export function countQueuedWrites(userId: string): Promise<number> {
+export function queuedWriteIds(userId: string): Promise<string[]> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(outboxName(userId));
     let missing = false;
@@ -101,17 +102,18 @@ export function countQueuedWrites(userId: string): Promise<number> {
       missing = event.oldVersion === 0;
       request.transaction?.abort();
     };
-    request.onerror = () => (missing ? resolve(0) : reject(request.error));
+    request.onerror = () => (missing ? resolve([]) : reject(request.error));
     request.onsuccess = () => {
       const outbox = request.result;
       try {
-        const count = outbox.transaction('transactions').objectStore('transactions').count();
-        count.onsuccess = () => resolve(count.result);
-        count.onerror = () => reject(count.error);
+        const keys = outbox.transaction('transactions').objectStore('transactions').getAllKeys();
+        // The package keeps each write under `tx:<id>`.
+        keys.onsuccess = () => resolve(keys.result.map((key) => String(key).replace(/^tx:/, '')));
+        keys.onerror = () => reject(keys.error);
       } catch (error) {
         reject(error);
       } finally {
-        // Closing lets the count transaction finish and releases the outbox for deletion.
+        // Closing lets the read finish and releases the outbox for deletion.
         outbox.close();
       }
     };

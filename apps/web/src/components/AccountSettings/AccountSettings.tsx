@@ -4,16 +4,16 @@ import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { AccountAvatar } from '@/components/AccountAvatar/AccountAvatar';
 import { AccountList } from '@/components/AccountSwitcher/AccountList';
-import { refreshAccounts } from '@/components/AccountSwitcher/deviceAccounts';
+import { refreshAccounts, unsyncedWarning } from '@/components/AccountSwitcher/deviceAccounts';
 import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurface';
 import { SettingsRow, SettingsSection } from '@/components/SettingsSection/SettingsSection';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { signOutCurrentAccount as endSession } from '@/lib/accounts';
+import { signOutCurrentAccount as endSession, unsyncedChanges } from '@/lib/accounts';
 import { authClient, changeAccountName, getSignedInUser, type SignedInUser } from '@/lib/auth';
 import { haptics } from '@/lib/haptics';
 import { getServerUrl } from '@/lib/serverUrl';
-import { updateSyncStatus, useSyncStatus } from '@/lib/syncStatus';
+import { updateSyncStatus } from '@/lib/syncStatus';
 import { holdUpdateReload } from '@/lib/useUpdateReloadBlocked';
 import { cn } from '@/lib/utils';
 
@@ -305,13 +305,26 @@ export function ChangePassword() {
 }
 
 export function SignOut() {
-  const { pending } = useSyncStatus();
   const [confirming, setConfirming] = useState(false);
+  // Null when the device could not say. Kept while the question closes.
+  const [pending, setPending] = useState<number | null>(0);
   const [leaving, setLeaving] = useState(false);
 
   function signOut() {
     setLeaving(true);
     void endSession();
+  }
+
+  /** Signing out deletes changes the server does not have, so it asks unless there are none. */
+  async function askToSignOut() {
+    // One press is enough while the device is read.
+    setLeaving(true);
+    const user = getSignedInUser();
+    const unsynced = user ? await unsyncedChanges({ user }).catch(() => null) : 0;
+    if (unsynced === 0) return signOut();
+    setLeaving(false);
+    setPending(unsynced);
+    setConfirming(true);
   }
 
   return (
@@ -320,7 +333,7 @@ export function SignOut() {
         <button
           type="button"
           disabled={leaving}
-          onClick={() => (pending > 0 ? setConfirming(true) : signOut())}
+          onClick={() => void askToSignOut()}
           className={cn(
             'flex w-full items-center justify-center gap-2 rounded-2xl p-3.5 font-medium text-destructive outline-none focus-visible:ring-[3px] focus-visible:ring-ring/60',
             leaving && 'opacity-60',
@@ -338,11 +351,7 @@ export function SignOut() {
           if (!leaving) setConfirming(false);
         }}
       >
-        <p className="mb-5 text-muted-foreground text-sm">
-          {pending === 1
-            ? 'Signing out deletes 1 change that has not reached the server.'
-            : `Signing out deletes ${pending} changes that have not reached the server.`}
-        </p>
+        <p className="mb-5 text-muted-foreground text-sm">{unsyncedWarning(pending)}</p>
         <div className="flex justify-end gap-2 pb-1">
           <Button variant="ghost" disabled={leaving} onClick={() => setConfirming(false)}>
             Cancel

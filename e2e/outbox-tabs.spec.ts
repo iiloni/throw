@@ -133,3 +133,36 @@ test('tabs opened at once all keep a copy on the device', async ({ page, context
     expect(stored).toBe(true);
   }
 });
+
+test('signing out asks first about changes another tab has queued', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'The outbox does not depend on the layout.');
+  test.slow();
+  const fixture = await workspaceFixture(page);
+  const id = fixture.ids['Bake bread']!;
+  // Opened before the change, so it has not counted it.
+  const second = await openSecondTab(page, 'Bake bread');
+  await second.goto('/settings/account');
+  const signOut = second.getByRole('button', { name: 'Sign out', exact: true });
+  await expect(signOut).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  let offline = true;
+  await page.route('**/api/**', (route) =>
+    offline ? route.abort('connectionrefused') : route.fallback(),
+  );
+  await rename(page, id, 'Queued in the first tab');
+  await waitForQueuedWrites(page);
+
+  await signOut.click();
+  const confirm = second.getByRole('dialog', { name: 'Sign out?' });
+  await expect(confirm).toContainText('Signing out deletes 1 change');
+  await confirm.getByRole('button', { name: 'Cancel' }).click();
+  await expect(confirm).toBeHidden();
+  // Nothing was deleted: the change still reaches the server.
+  offline = false;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect
+    .poll(async () => (await taskRow(second, fixture.headers, id))?.title, {
+      timeout: APP_LOAD_TIMEOUT,
+    })
+    .toBe('Queued in the first tab');
+  await expect.poll(async () => (await syncStatus(page)).pending).toBe(0);
+});

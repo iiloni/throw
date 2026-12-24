@@ -7,8 +7,7 @@ const mocks = vi.hoisted(() => ({
   clearLocalData: vi.fn(async () => {}),
   deleteLocalDatabase: vi.fn(async (_userId: string) => {}),
   deleteOutbox: vi.fn((_userId: string) => {}),
-  countQueuedWrites: vi.fn(async (_userId: string) => 3),
-  pending: 0,
+  queuedWriteIds: vi.fn(async (_userId: string): Promise<string[]> => []),
   assign: vi.fn((_url: string | URL) => {}),
   reload: vi.fn(() => {}),
 }));
@@ -24,12 +23,11 @@ vi.mock('better-auth/react', () => ({
 }));
 vi.mock('./collections', () => ({ clearLocalData: mocks.clearLocalData }));
 vi.mock('./localStore', () => ({
-  countQueuedWrites: mocks.countQueuedWrites,
   deleteLocalDatabase: mocks.deleteLocalDatabase,
   deleteOutbox: mocks.deleteOutbox,
+  queuedWriteIds: mocks.queuedWriteIds,
 }));
 vi.mock('./pageLoad', () => ({ loadPage: mocks.assign, reloadPage: mocks.reload }));
-vi.mock('./syncStatus', () => ({ getSyncStatus: () => ({ pending: mocks.pending }) }));
 
 const first = { id: 'first-user', name: 'First', email: 'first@example.com' };
 const second = { id: 'second-user', name: '', email: 'second@example.com' };
@@ -77,7 +75,6 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   vi.clearAllMocks();
-  mocks.pending = 0;
   vi.stubGlobal(
     'fetch',
     vi.fn(async () => new Response('{}')),
@@ -162,16 +159,52 @@ describe('signing out', () => {
     expect(assign).toHaveBeenCalledWith('/login');
   });
 
-  it('counts unsynced changes from the outbox of an account not in use', async () => {
-    await signInBoth();
-    mocks.pending = 2;
-    const [firstAccount, secondAccount] = auth.getAccounts();
-    if (!firstAccount || !secondAccount) throw new Error('Accounts are not listed');
-    expect(await accounts.unsyncedChanges(secondAccount)).toBe(2);
-    expect(await accounts.unsyncedChanges(firstAccount)).toBe(3);
-    expect(mocks.countQueuedWrites).toHaveBeenCalledWith(first.id);
-    mocks.countQueuedWrites.mockRejectedValueOnce(new Error('Outbox unavailable'));
-    await expect(accounts.unsyncedChanges(firstAccount)).rejects.toThrow('Outbox unavailable');
+  describe('unsynced changes', () => {
+    async function bothAccounts() {
+      await signInBoth();
+      const [other, inUse] = auth.getAccounts();
+      if (!other || !inUse) throw new Error('Accounts are not listed');
+      return { other, inUse, status: await import('./syncStatus') };
+    }
+
+    it('are what the outbox of an account not in use holds', async () => {
+      const { other, status } = await bothAccounts();
+      status.addPendingWrite('of-this-page');
+      mocks.queuedWriteIds.mockResolvedValueOnce(['1', '2']);
+      expect(await accounts.unsyncedChanges(other)).toBe(2);
+      expect(mocks.queuedWriteIds).toHaveBeenCalledWith(first.id);
+    });
+
+    it('include what another tab has queued for the account in use', async () => {
+      const { inUse, status } = await bothAccounts();
+      mocks.queuedWriteIds.mockResolvedValue(['1', '2', '3']);
+      expect(await accounts.unsyncedChanges(inUse)).toBe(3);
+      // A tab without the outbox sends its own write straight away.
+      status.addPendingWrite('direct');
+      expect(await accounts.unsyncedChanges(inUse)).toBe(4);
+      mocks.queuedWriteIds.mockResolvedValue([]);
+    });
+
+    it('leave out what the server has, whichever tab sent it', async () => {
+      const { inUse, status } = await bothAccounts();
+      status.addPendingWrite('here');
+      // Found in the outbox as this page loaded, and sent since by the tab that keeps it.
+      status.addPendingWrite('there', { elsewhere: true });
+      mocks.queuedWriteIds.mockResolvedValueOnce(['here']);
+      expect(await accounts.unsyncedChanges(inUse)).toBe(1);
+      status.settlePendingWrite('here');
+      // Sent, and about to leave the outbox.
+      mocks.queuedWriteIds.mockResolvedValueOnce(['here']);
+      expect(await accounts.unsyncedChanges(inUse)).toBe(0);
+    });
+
+    it('are unknown, not none, when the outbox cannot be read', async () => {
+      const { other, inUse } = await bothAccounts();
+      for (const account of [other, inUse]) {
+        mocks.queuedWriteIds.mockRejectedValueOnce(new Error('Outbox unavailable'));
+        await expect(accounts.unsyncedChanges(account)).rejects.toThrow('Outbox unavailable');
+      }
+    });
   });
 });
 

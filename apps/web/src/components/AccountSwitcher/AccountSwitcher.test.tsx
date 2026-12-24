@@ -128,17 +128,12 @@ describe('AccountSwitcher', () => {
     expect(mocks.signOutAccount).not.toHaveBeenCalled();
   });
 
-  it('keeps the account and explains when its outbox cannot be read', async () => {
+  it('asks when it cannot tell whether changes have synced', async () => {
     mocks.unsyncedChanges.mockRejectedValueOnce(new Error('Outbox unavailable'));
     renderSwitcher();
     openList();
     fireEvent.click(screen.getByRole('button', { name: 'Sign out bob@example.com' }));
-    await waitFor(() =>
-      expect(mocks.toast.error).toHaveBeenCalledWith(
-        'Could not check for unsynced changes. Your account is still signed in.',
-      ),
-    );
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(await screen.findByText(/could not be checked/)).toBeInTheDocument();
     expect(mocks.signOutAccount).not.toHaveBeenCalled();
   });
 

@@ -5,7 +5,7 @@ import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurf
 import { Button } from '@/components/ui/button';
 import { signOutAccount } from '@/lib/accounts';
 import { haptics } from '@/lib/haptics';
-import { refreshAccounts, signOutRequest } from './deviceAccounts';
+import { refreshAccounts, signOutRequest, unsyncedWarning } from './deviceAccounts';
 
 /**
  * Asks before an account signs out, since that deletes its copy on the device and any change
@@ -41,11 +41,8 @@ export function SignOutAccountHost() {
       {request && (
         <>
           <p className="mb-5 text-muted-foreground text-sm">
-            {request.pending === 0
-              ? 'This removes its tasks from this device. Sign in again to sync them from the server.'
-              : request.pending === 1
-                ? 'Signing out deletes 1 change that has not reached the server.'
-                : `Signing out deletes ${request.pending} changes that have not reached the server.`}
+            {unsyncedWarning(request.pending) ??
+              'This removes its tasks from this device. Sign in again to sync them from the server.'}
           </p>
           <div className="flex justify-end gap-2 pb-1">
             <Button variant="ghost" disabled={leaving} onClick={close}>

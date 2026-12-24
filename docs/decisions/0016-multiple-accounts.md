@@ -83,8 +83,9 @@ open in no tab keeps its queued changes on the device until it is switched to.
 Settings > Account) it is what it was, then the device carries on as the next account, or goes
 to sign-in when none is left. For another account, `signOutAccount` ends its session with its
 own token and deletes its database, outbox and per-user state without opening them. Both
-should warn first about changes that have not synced; for an account not in use,
-`unsyncedChanges` reads the count from its outbox's store.
+warn first about changes that have not synced. `unsyncedChanges` reads the outbox's store, since
+the account may be open in no tab, or another tab may keep its outbox. A store that cannot be
+read is a reason to ask too, and the question then says so instead of giving a number.
 
 **An expired session keeps its data and leaves the others signed in.** The sync indicator's
 "sign in again" (ADR 0002) forgets only the page's account and returns to its page once the
