@@ -133,6 +133,17 @@ it('is done with a write once the server has it, not once it streams back', asyn
   expect(sent()).toEqual(['Kitchen']);
 });
 
+it('is not offline once the server has refused a change', async () => {
+  const { ApiError } = await import('./api');
+  mocks.send.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+  mocks.send.mockRejectedValue(new ApiError(404, 'Not found'));
+  create('1', 'Kitchen');
+  await vi.waitFor(() => expect(status.getSyncStatus().offline).toBe(true));
+  // The retry has an answer, though not the one hoped for.
+  await vi.waitFor(() => expect(status.getSyncStatus().pending).toBe(0), { timeout: 5000 });
+  expect(status.getSyncStatus().offline).toBe(false);
+});
+
 describe('taking the outbox over from a tab that closed', () => {
   /** Opens a second tab while the first has a write it could not send. */
   async function follow() {

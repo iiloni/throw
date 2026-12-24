@@ -1020,6 +1020,8 @@ function classifyWriteError(error: unknown, quiet: boolean): Error {
       updateSyncStatus({ offline: true });
       return new Error('Server unavailable');
     }
+    // Refused, so the server is there, and no later success of this write will say so.
+    updateSyncStatus({ offline: false });
     // A 404 is an edit to something deleted on another device before it arrived.
     if (error.status === 404) return reject('It was deleted on another device.', quiet);
     return reject(writeRefusalMessage(error.message) ?? 'The server turned it down.', quiet);
