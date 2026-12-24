@@ -183,12 +183,14 @@ function useUnfold(expanded: boolean, reduced: boolean) {
     // From where it is drawn: a list already moving keeps its speed, one at rest starts still.
     if (!height.isAnimating()) height.jump(element.offsetHeight);
     // The board draws again for the change, which is a long frame; a spring started now would
-    // lose its first moments to it. A gallery starts its cards' springs after the same paint
-    // (`ZoneGallery`), so the two still move as one. Not stopped when it turns back: the next
+    // lose its first moments to it. A gallery starts its cards' springs with it
+    // (`startTogether`), so the two still move as one. Not stopped when it turns back: the next
     // spring takes the value over with its speed.
-    pending.current = afterPaint(() => {
+    pending.current = startTogether(() => {
       void animate(height, to, springs.pane).then(() => {
-        if (shown.current && height.get() === to) element.style.height = '';
+        // Only an opening ends at the rows' own height: a list reopened as its folding comes to
+        // rest would be drawn fully open until its next spring starts.
+        if (expanded && shown.current && height.get() === to) element.style.height = '';
       });
     });
   }, [expanded, reduced, height]);
@@ -211,6 +213,33 @@ export function settleSubtaskLists(root: ParentNode) {
   }
   return () => {
     for (const [list, height] of moving) list.style.height = height;
+  };
+}
+
+/** What starts after the next paint. A change made after that paint waits for one of its own. */
+let starting: Set<() => void> | null = null;
+
+/**
+ * Starts a subtask list's spring and those of the cards it moves in one callback after the
+ * paint. Motion reads the clock again for each frame callback, so springs started from
+ * callbacks of their own run apart by however long the first one took: several pixels on a
+ * slow frame. Returns a function that cancels this start alone.
+ */
+export function startTogether(start: () => void) {
+  if (!starting) {
+    const due = new Set<() => void>();
+    starting = due;
+    requestAnimationFrame(() => {
+      starting = null;
+    });
+    afterPaint(() => {
+      for (const begin of due) begin();
+    });
+  }
+  const joined = starting;
+  joined.add(start);
+  return () => {
+    joined.delete(start);
   };
 }
 
