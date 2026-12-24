@@ -238,3 +238,43 @@ test('signing out with the account open in two tabs takes it, and its data, off 
     )
     .toEqual([]);
 });
+
+test('the tab that keeps the outbox still has it after it reloads, with another open', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'The outbox does not depend on the layout.');
+  test.slow();
+  const fixture = await workspaceFixture(page);
+  const second = await openSecondTab(page, 'Bake bread');
+  let offline = true;
+  await page.route('**/api/**', (route) =>
+    offline ? route.abort('connectionrefused') : route.fallback(),
+  );
+  await rename(page, fixture.ids['Bake bread']!, 'Before the reload');
+  await waitForQueuedWrites(page);
+  await page.reload();
+  await expect(card(page, 'Before the reload')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  // The queued change can show before the rest of what the device holds.
+  await expect(card(page, 'Simmer stock')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  expect(await syncStatus(page)).toMatchObject({ sharedTab: false, pending: 1 });
+  // Offline, only the tab with the outbox can keep a change.
+  await rename(page, fixture.ids['Simmer stock']!, 'After the reload');
+  await waitForQueuedWrites(page);
+  expect(await syncStatus(page)).toMatchObject({ pending: 2 });
+  await expect(card(page, 'After the reload')).toBeVisible();
+  expect((await syncStatus(second)).sharedTab).toBe(true);
+
+  offline = false;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  for (const [task, title] of [
+    ['Bake bread', 'Before the reload'],
+    ['Simmer stock', 'After the reload'],
+  ] as const) {
+    await expect
+      .poll(async () => (await taskRow(page, fixture.headers, fixture.ids[task]!))?.title, {
+        timeout: APP_LOAD_TIMEOUT,
+      })
+      .toBe(title);
+  }
+});

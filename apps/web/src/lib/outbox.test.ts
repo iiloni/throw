@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { RELOAD_MS } from './outboxLeader';
 
 const mocks = vi.hoisted(() => ({
   // Outlives a page load, as IndexedDB does.
   stored: new Map<string, string>(),
   reading: Promise.resolve(),
-  /** Whether another tab keeps the outbox, and how it hands it over. */
+  /** Whether another tab keeps the outbox, and how it lets go of it. */
   follows: false,
-  handOver: () => {},
+  release: () => {},
   toast: vi.fn(),
   send: vi.fn(),
 }));
@@ -64,7 +65,7 @@ Object.defineProperty(navigator, 'locks', {
       if (!mocks.follows) return callback({});
       if (options.ifAvailable) return callback(null);
       await new Promise<void>((resolve) => {
-        mocks.handOver = resolve;
+        mocks.release = resolve;
       });
       return callback({});
     },
@@ -144,13 +145,20 @@ describe('taking the outbox over from a tab that closed', () => {
     expect(status.getSyncStatus()).toMatchObject({ sharedTab: true, pending: 1 });
   }
 
+  /** The other tab closes, and does not come back as one that reloads does. */
+  async function handOver() {
+    mocks.follows = false;
+    mocks.release();
+    await vi.advanceTimersByTimeAsync(RELOAD_MS);
+  }
+
   it('sends what that tab left before anything new', async () => {
     await follow();
     let finish = () => {};
     mocks.reading = new Promise<void>((resolve) => {
       finish = resolve;
     });
-    mocks.handOver();
+    await handOver();
     await vi.waitFor(() => expect(status.getSyncStatus().sharedTab).toBe(false));
     create('2', 'Garden');
     await vi.advanceTimersByTimeAsync(1000);
@@ -164,7 +172,7 @@ describe('taking the outbox over from a tab that closed', () => {
   it('stops counting what that tab had sent before it closed', async () => {
     await follow();
     mocks.stored.clear();
-    mocks.handOver();
+    await handOver();
     await vi.waitFor(() =>
       expect(status.getSyncStatus()).toMatchObject({ sharedTab: false, pending: 0 }),
     );
@@ -175,7 +183,7 @@ describe('taking the outbox over from a tab that closed', () => {
     await follow();
     mocks.reading = Promise.reject(new DOMException('Unreadable', 'UnknownError'));
     mocks.reading.catch(() => {});
-    mocks.handOver();
+    await handOver();
     await vi.waitFor(() => expect(status.getSyncStatus().sharedTab).toBe(false));
     await expect(create('2', 'Garden').isPersisted.promise).rejects.toThrow('Unreadable');
     expect(names()).toEqual([]);

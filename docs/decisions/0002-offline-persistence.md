@@ -32,8 +32,10 @@ its Postgres transaction, and the client keeps the optimistic row until Electric
 that transaction back.
 
 **One tab keeps the outbox.** Tabs elect a leader with Web Locks (`lib/outboxLeader.ts`), and
-the others wait in line for it. When that tab closes or reloads, the next takes the outbox over
-and sends what was left in it before anything new. Until then the other tabs send their writes
+the others wait in line for it. When that tab closes, the next takes the outbox over and sends
+what was left in it before anything new. It waits 10 seconds first, so that a tab that only
+reloads has its outbox back: offline, a tab without one cannot save. Changes left by a tab that
+did close wait that much longer. Until then the other tabs send their writes
 straight away and need a connection. A write leaves the outbox once the server has it, not once
 it streams back, so a tab that takes over does not send it again over something newer.
 
