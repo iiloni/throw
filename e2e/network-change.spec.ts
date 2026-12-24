@@ -335,17 +335,107 @@ test('a goto the test starts takes over from a recovery under way', async ({ pag
   expect(moduleFailures).toEqual(['net::ERR_INTERNET_DISCONNECTED']);
 });
 
-test("a test's own load still fails when every attempt is dropped", async ({ page }) => {
-  const failures = simulateNetworkChange(page, '/always.js');
-  await page.route('**/always', (route) =>
+// The fixture pauses before it loads the page again. A module lost meanwhile must not start a
+// recovery of its own, which would reload over that load.
+test('a module dropped between two attempts does not start a second reload', async ({ page }) => {
+  const failures = simulateNetworkChange(page, '/first.js');
+  const lateFailures = simulateNetworkChange(page, '/late.js');
+  await page.route('**/twice', (route) =>
     route.fulfill({
       contentType: 'text/html',
-      body: '<div id="root"></div><script type="module" src="/always.js"></script>',
+      body: failures.length
+        ? '<div id="root">Recovered</div>'
+        : `<div id="root"></div><script type="module" src="/first.js"></script>
+          <script>onload = () => setTimeout(() => import('/late.js').catch(() => {}), 100)</script>`,
     }),
   );
-  await page.route('**/always.js', (route) => route.abort('internetdisconnected'));
-  await expect(page.goto('/always')).rejects.toThrow(
-    'App load dropped three times by net::ERR_NETWORK_CHANGED',
-  );
-  expect(failures).toHaveLength(3);
+  await page.route('**/*.js', (route) => route.abort('internetdisconnected'));
+  const loads = countLoads(page);
+  await page.goto('/twice');
+  await expect(page.locator('#root')).toHaveText('Recovered');
+  // Several of the fixture's looks at the page.
+  await page.waitForTimeout(1_000);
+  expect(failures).toHaveLength(1);
+  expect(lateFailures).toHaveLength(1);
+  expect(loads()).toBe(2);
 });
+
+/**
+ * Drops every request for the path from the first one until `ms` later, as a stack starting on
+ * the host does: it changes the network again and again for several seconds.
+ */
+async function dropFor(page: Page, path: string, ms: number) {
+  const failures = simulateNetworkChange(page, path);
+  let end: number | undefined;
+  await page.route(`**${path}`, (route) => {
+    end ??= Date.now() + ms;
+    return Date.now() < end ? route.abort('internetdisconnected') : route.fallback();
+  });
+  return failures;
+}
+
+const BURST_MS = 10_000;
+
+for (const path of ['/src/main.tsx', '/settings/account']) {
+  test(`a raw goto outlasts a burst of network changes that keeps dropping ${path}`, async ({
+    page,
+  }) => {
+    await signUp(page);
+    const failures = await dropFor(page, path, BURST_MS);
+    await page.goto('/settings/account');
+    await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible({
+      timeout: APP_LOAD_TIMEOUT,
+    });
+    expect(failures.length).toBeGreaterThan(3);
+  });
+}
+
+for (const [kind, path] of [
+  ['document', '/next'],
+  ['module', '/next.js'],
+] as const) {
+  test(`a full load started by the app outlasts a burst that keeps dropping its ${kind}`, async ({
+    page,
+  }) => {
+    await page.route('**/start', (route) =>
+      route.fulfill({ contentType: 'text/html', body: '<a href="/next">Next</a>' }),
+    );
+    await page.route('**/next', (route) =>
+      route.fulfill({
+        contentType: 'text/html',
+        body: '<div id="root"></div><script type="module" src="/next.js"></script>',
+      }),
+    );
+    await page.route('**/next.js', (route) =>
+      route.fulfill({
+        contentType: 'text/javascript',
+        body: 'document.querySelector("#root").textContent = "Recovered";',
+      }),
+    );
+    const failures = await dropFor(page, path, BURST_MS);
+    await page.goto('/start');
+    await page.getByRole('link', { name: 'Next' }).click();
+    await expect(page.locator('#root')).toHaveText('Recovered', { timeout: APP_LOAD_TIMEOUT });
+    expect(failures.length).toBeGreaterThan(3);
+  });
+
+  test(`a goto whose ${kind} is always dropped fails before the test runs out of time`, async ({
+    page,
+  }) => {
+    // Less than the fixture keeps trying for, as in a test whose earlier loads took long.
+    test.setTimeout(15_000);
+    await page.route('**/next', (route) =>
+      route.fulfill({
+        contentType: 'text/html',
+        body: '<div id="root"></div><script type="module" src="/next.js"></script>',
+      }),
+    );
+    const failures = await dropFor(page, path, Number.POSITIVE_INFINITY);
+    await expect(page.goto('/next')).rejects.toThrow(
+      /^App load still dropped by net::ERR_NETWORK_CHANGED after 20 s \(\d+ attempts\)/,
+    );
+    expect(failures.length).toBeGreaterThan(3);
+    // The time spent trying again is not kept.
+    expect(test.info().timeout).toBeLessThan(15_000 + 25_000);
+  });
+}
