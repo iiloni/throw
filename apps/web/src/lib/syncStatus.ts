@@ -4,7 +4,7 @@ import { useSyncExternalStore } from 'react';
 export type SyncStatus = {
   /** Writes made on this device that the server does not have yet. */
   pending: number;
-  /** The device has no connection, or the server did not answer the last write. */
+  /** The device has no connection, or the server did not answer the last write or shape request. */
   offline: boolean;
   /** The server turned the saved token down, so writes wait for the user to sign in again. */
   signedOut: boolean;
@@ -43,12 +43,20 @@ const pendingIds = new Set<string>();
 // Remembered so a write that settles before it is counted is never counted.
 const settledIds = new Set<string>();
 
+// Writes another tab keeps and sends, counted here all the same.
+const elsewhereIds = new Set<string>();
+
 export function getPendingWriteIds() {
   return [...pendingIds];
 }
 
-/** Counts the write with this transaction id as pending until `settlePendingWrite`. */
-export function addPendingWrite(id: string) {
+/**
+ * Counts the write with this transaction id as pending until `settlePendingWrite`. `elsewhere`
+ * says that another tab sends it, until it is added again without.
+ */
+export function addPendingWrite(id: string, { elsewhere = false } = {}) {
+  if (elsewhere) elsewhereIds.add(id);
+  else elsewhereIds.delete(id);
   if (settledIds.has(id) || pendingIds.has(id)) return;
   pendingIds.add(id);
   updateSyncStatus({ pending: pendingIds.size });
@@ -57,6 +65,11 @@ export function addPendingWrite(id: string) {
 export function settlePendingWrite(id: string) {
   settledIds.add(id);
   if (pendingIds.delete(id)) updateSyncStatus({ pending: pendingIds.size });
+}
+
+/** Whether this tab has a write to send, which says by itself whether the server answers. */
+export function hasWriteToSend() {
+  return [...pendingIds].some((id) => !elsewhereIds.has(id));
 }
 
 /** Whether the write with this transaction id is waiting for the server. */

@@ -113,11 +113,49 @@ jobs:
                 email: '41898282+github-actions[bot]@users.noreply.github.com',
               },
             });
-            await github.rest.git.createRef({
-              ...context.repo,
-              ref: `refs/tags/${tag}`,
-              sha: object.sha,
-            });
+            try {
+              await github.rest.git.createRef({
+                ...context.repo,
+                ref: `refs/tags/${tag}`,
+                sha: object.sha,
+              });
+            } catch (error) {
+              // GitHub does not explain this refusal, so the cause below is an inference
+              // (docs/releases.md). A 403 for another reason, such as a rate limit, and an
+              // existing tag (422) fail without this advice.
+              if (error.status !== 403 || !/not accessible by integration/i.test(error.message)) {
+                throw error;
+              }
+              await core.summary
+                .addRaw([
+                  `## ${tag} was not created`,
+                  '',
+                  'GitHub refused to let this workflow create the tag (403 `Resource not accessible by integration`).',
+                  'The likely cause is that files in `.github/workflows` differ between the selected commit and `main`.',
+                  'GitHub does not state the reason, but its built-in Actions token cannot be given permission to change workflow files.',
+                  '',
+                  'This run created no tag and started no release. Rerunning it will not help while the workflow files still differ.',
+                  '',
+                  'To release this commit, create and push the tag from a clone with your own Git credentials:',
+                  '',
+                  '```bash',
+                  'git fetch origin --tags',
+                  `git tag -a -m "Throw ${tag.slice(1)}" ${tag} ${context.sha}`,
+                  `git push origin ${tag}`,
+                  '```',
+                  '',
+                  'Pushing the tag starts the Release workflow, so do not dispatch it as well.',
+                  'To release the latest `main` instead, start a new Tag release run on `main`.',
+                  '',
+                ].join('\n'))
+                .write();
+              throw new Error(
+                `GitHub refused to create ${tag}, probably because workflow files differ between its commit and main. ` +
+                  'No tag was created, and rerunning will not help while they differ. ' +
+                  'Push the tag yourself with the commands in the job summary.',
+                { cause: error },
+              );
+            }
             await core.summary
               .addRaw(`Created ${tag} at ${context.sha}.\n`)
               .addRaw('If dispatch fails, run Release on this tag; rerunning Tag release creates another version.\n')

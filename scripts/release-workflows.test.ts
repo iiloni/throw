@@ -160,12 +160,46 @@ const context = {
   sha: 'a'.repeat(40),
 };
 
-function publish(tag: string, collision = false) {
-  const calls: { method: string; input: Record<string, unknown> }[] = [];
+// Octokit's request errors carry the HTTP status and append a documentation link.
+const httpError = (status: number, message: string) =>
+  Object.assign(new Error(`${message} - https://docs.github.com/rest/git/refs`), { status });
+const collision = () => httpError(422, 'Reference already exists');
+const refused = () => httpError(403, 'Resource not accessible by integration');
+
+function fakeSummary() {
+  let buffer = '';
+  const written: string[] = [];
   const summary = {
-    addRaw: (_text: string) => summary,
-    write: async () => {},
+    addRaw: (text: string) => {
+      buffer += text;
+      return summary;
+    },
+    write: async () => {
+      written.push(buffer);
+      buffer = '';
+    },
   };
+  return { summary, written };
+}
+
+function assertManualFallback(written: string[], tag: string, commit: string) {
+  assert.equal(written.length, 1);
+  assert.match(written[0], /likely cause is that files in `\.github\/workflows` differ/);
+  assert.match(written[0], /created no tag and started no release/);
+  assert.match(written[0], /Rerunning it will not help while the workflow files still differ/);
+  assert.equal(
+    /\n```bash\n([\s\S]+?)\n```\n/.exec(written[0])?.[1],
+    [
+      'git fetch origin --tags',
+      `git tag -a -m "Throw ${tag.slice(1)}" ${tag} ${commit}`,
+      `git push origin ${tag}`,
+    ].join('\n'),
+  );
+}
+
+function publish(tag: string, refError?: Error) {
+  const calls: { method: string; input: Record<string, unknown> }[] = [];
+  const { summary, written } = fakeSummary();
   const github = {
     rest: {
       git: {
@@ -175,13 +209,14 @@ function publish(tag: string, collision = false) {
         },
         createRef: async (input: Record<string, unknown>) => {
           calls.push({ method: 'createRef', input: structuredClone(input) });
-          if (collision) throw new Error('Reference already exists');
+          if (refError) throw refError;
         },
       },
     },
   };
   return {
     calls,
+    written,
     result: runInNewContext(
       `(async () => { ${stepBody('tag-release.yml', 'Publish annotated release tag', 'script')} })()`,
       {
@@ -240,12 +275,21 @@ test('invalid preparation output is rejected before any GitHub write', async () 
 });
 
 test('a conflicting remote tag fails instead of overwriting the reference', async () => {
-  const { result, calls } = publish('v1.2.3', true);
+  const { result, calls, written } = publish('v1.2.3', collision());
   await assert.rejects(result, /Reference already exists/);
   assert.deepEqual(
     calls.map(({ method }) => method),
     ['createTag', 'createRef'],
   );
+  assert.deepEqual(written, []);
+});
+
+test('a tag GitHub refuses to the workflow token fails with the manual fallback', async () => {
+  for (const tag of ['v1.2.3', 'v1.2.3-preview']) {
+    const { result, written } = publish(tag, refused());
+    await assert.rejects(result, /refused to create v1\.2\.3.+No tag was created.+job summary/);
+    assertManualFallback(written, tag, context.sha);
+  }
 });
 
 test('Release is dispatched on the published tag rather than the selected branch', async () => {
@@ -280,7 +324,7 @@ function promote(
     annotationDepth?: number;
     targetType?: string;
     missing?: boolean;
-    collision?: boolean;
+    refError?: Error;
     dispatchFailure?: boolean;
   } = {},
 ) {
@@ -295,10 +339,7 @@ function promote(
   const record = (method: string, input: Record<string, unknown>) => {
     calls.push({ method, input: structuredClone(input) });
   };
-  const summary = {
-    addRaw: (_text: string) => summary,
-    write: async () => {},
-  };
+  const { summary, written } = fakeSummary();
   const github = {
     rest: {
       git: {
@@ -319,7 +360,7 @@ function promote(
         },
         createRef: async (input: Record<string, unknown>) => {
           record('createRef', input);
-          if (options.collision) throw new Error('Reference already exists');
+          if (options.refError) throw options.refError;
         },
       },
       actions: {
@@ -356,7 +397,7 @@ function promote(
       }),
     );
   })();
-  return { calls, outputs, commit, result };
+  return { calls, outputs, written, commit, result };
 }
 
 test('promotion preserves an earlier preview commit for lightweight and annotated tags', async () => {
@@ -431,13 +472,41 @@ test('missing previews and tags pointing to non-commits cannot create a stable t
 });
 
 test('a stable tag collision stops promotion without dispatching or overwriting', async () => {
-  const { result, calls, outputs } = promote('v1.2.3-preview', { collision: true });
+  const { result, calls, outputs, written } = promote('v1.2.3-preview', {
+    refError: collision(),
+  });
   await assert.rejects(result, /Reference already exists/);
   assert.deepEqual(
     calls.map(({ method }) => method),
     ['getRef', 'createTag', 'createRef'],
   );
   assert.deepEqual(outputs, {});
+  assert.deepEqual(written, []);
+});
+
+test('a promotion GitHub refuses to the workflow token explains the manual fallback', async () => {
+  const { result, calls, outputs, written, commit } = promote('v1.2.3-preview', {
+    annotationDepth: 1,
+    refError: refused(),
+  });
+  await assert.rejects(result, /refused to create v1\.2\.3,.+No tag was created.+job summary/);
+  assert.deepEqual(
+    calls.map(({ method }) => method),
+    ['getRef', 'getTag', 'createTag', 'createRef'],
+  );
+  assert.deepEqual(outputs, {});
+  assertManualFallback(written, 'v1.2.3', commit);
+});
+
+test('a 403 for another reason keeps its own message without the manual fallback', async () => {
+  const limited = () => httpError(403, 'You have exceeded a secondary rate limit');
+  for (const { result, written } of [
+    promote('v1.2.3-preview', { refError: limited() }),
+    publish('v1.2.3', limited()),
+  ]) {
+    await assert.rejects(result, /secondary rate limit/);
+    assert.deepEqual(written, []);
+  }
 });
 
 test('a failed release dispatch leaves the created stable tag available for recovery', async () => {

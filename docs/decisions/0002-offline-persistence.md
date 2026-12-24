@@ -31,8 +31,11 @@ outbox may send it again. Creates and deletes that were already applied answer
 its Postgres transaction, and the client keeps the optimistic row until Electric streams
 that transaction back.
 
-**One tab keeps the outbox.** Tabs elect a leader with Web Locks. Other tabs send their
-writes straight away and need a connection.
+**One tab keeps the outbox.** Tabs elect a leader with Web Locks (`lib/outboxLeader.ts`), and
+the others wait in line for it. When that tab closes or reloads, the next takes the outbox over
+and sends what was left in it before anything new. Until then the other tabs send their writes
+straight away and need a connection. A write leaves the outbox once the server has it, not once
+it streams back, so a tab that takes over does not send it again over something newer.
 
 **Signing in or out is a full page load.** Collections open the user's database when their
 module loads, so a page never holds two users' data. Signing out deletes the device's copy

@@ -1,6 +1,6 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
-import { afterEach, expect, it, vi } from 'vitest';
-import { countQueuedWrites, openLocalDatabase } from './localStore';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { countQueuedWrites, createOutboxStorage, openLocalDatabase } from './localStore';
 
 const mocks = vi.hoisted(() => ({ open: vi.fn() }));
 vi.mock('@tanstack/browser-db-sqlite-persistence', async (importOriginal) => ({
@@ -122,4 +122,123 @@ it('rejects an outbox count when its transactions store cannot be read', async (
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+describe('reading the outbox', () => {
+  /** An IndexedDB whose connections the browser closes: the first `broken` of them. */
+  function stubConnections(broken: number) {
+    let opened = 0;
+    const answer = <T>(result: T) => {
+      const request = { result, onsuccess: () => {} };
+      queueMicrotask(() => request.onsuccess());
+      return request;
+    };
+    vi.stubGlobal('indexedDB', {
+      open: () => {
+        const closed = opened++ < broken;
+        return answer({
+          close: () => {},
+          transaction: () => {
+            if (closed) throw new DOMException('The connection is closing.', 'InvalidStateError');
+            const store = { getAllKeys: () => answer(['tx:1']), get: () => answer('write') };
+            return { objectStore: () => store };
+          },
+        });
+      },
+    });
+  }
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('opens it again when the browser has closed its connection', async () => {
+    stubConnections(1);
+    const outbox = createOutboxStorage('user-1');
+    expect(await outbox.keys()).toEqual(['tx:1']);
+    expect(await outbox.get('tx:1')).toBe('write');
+  });
+
+  it('never reports one it cannot read as empty', async () => {
+    stubConnections(Number.POSITIVE_INFINITY);
+    const outbox = createOutboxStorage('user-1');
+    await expect(outbox.keys()).rejects.toThrow('The connection is closing.');
+    await expect(outbox.get('tx:1')).rejects.toThrow('The connection is closing.');
+  });
+});
+
+describe('opening browser SQLite', () => {
+  // What the worker answers when another one removed the directory it was about to.
+  const failure = Object.assign(new Error('Directory not found'), { code: 'INTERNAL' });
+  const storage = { getDirectory: async () => ({ keys: async function* () {} }) };
+
+  beforeEach(() => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    mocks.open.mockReset().mockResolvedValue({ execute: async () => [] });
+    const locks = new Map<string, Promise<unknown>>();
+    vi.stubGlobal('navigator', {
+      storage,
+      locks: {
+        request: (name: string, _options: unknown, run: () => Promise<unknown>) => {
+          const turn = (locks.get(name) ?? Promise.resolve()).then(run, run);
+          locks.set(name, turn);
+          return turn;
+        },
+      },
+    });
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('lets only one worker clean up temporary directories, even across accounts', async () => {
+    const request = vi.spyOn(navigator.locks, 'request');
+    let release = () => {};
+    mocks.open.mockReturnValueOnce(
+      new Promise((resolve) => {
+        release = () => resolve({ execute: async () => [] });
+      }),
+    );
+    const first = openLocalDatabase('one');
+    await vi.waitFor(() => expect(mocks.open).toHaveBeenCalledOnce());
+    const second = openLocalDatabase('two');
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+    expect(mocks.open).toHaveBeenCalledOnce();
+    release();
+    const tabs = await Promise.all([first, second]);
+    expect(mocks.open).toHaveBeenCalledTimes(2);
+    expect(tabs.every(Boolean)).toBe(true);
+    await Promise.all(tabs.map((tab) => tab?.destroy()));
+  });
+
+  it('tries once more when a tab of an older build got in its way', async () => {
+    mocks.open.mockRejectedValueOnce(failure);
+    const tab = await openLocalDatabase('one');
+    expect(tab).not.toBeNull();
+    expect(mocks.open).toHaveBeenCalledTimes(2);
+    expect(console.warn).not.toHaveBeenCalled();
+    await tab?.destroy();
+  });
+
+  it('falls back to memory if the second worker also fails', async () => {
+    mocks.open.mockRejectedValue(failure);
+    expect(await openLocalDatabase('one')).toBeNull();
+    expect(mocks.open).toHaveBeenCalledTimes(2);
+    expect(console.warn).toHaveBeenCalledWith(expect.any(String), failure);
+  });
+
+  it('does not try again where the browser cannot keep a database', async () => {
+    mocks.open.mockRejectedValue(new Error('Browser OPFS sync access is not available'));
+    expect(await openLocalDatabase('one')).toBeNull();
+    expect(mocks.open).toHaveBeenCalledOnce();
+  });
+
+  it('does not wait forever for a tab that is stuck', async () => {
+    const waited = new AbortController();
+    vi.spyOn(AbortSignal, 'timeout').mockReturnValue(waited.signal);
+    vi.spyOn(navigator.locks, 'request').mockImplementation(async () => {
+      waited.abort();
+      throw waited.signal.reason;
+    });
+    const tab = await openLocalDatabase('one');
+    expect(tab).not.toBeNull();
+    expect(mocks.open).toHaveBeenCalledOnce();
+    await tab?.destroy();
+  });
 });
