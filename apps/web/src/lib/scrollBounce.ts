@@ -4,7 +4,7 @@ import { animate, motionValue } from 'motion/react';
  * How far the page sits past the scroll edge it was flung into: down at the top, up at the
  * bottom. The shell moves its page column (title and content) by it as `top`, never a
  * transform, which would carry the page's fixed docks and glass with it. The browser's own
- * overscroll is off (`overscroll-behavior` in `styles.css`), so a fling would otherwise stop
+ * overscroll is off (`overscroll-behavior` in `base.css`), so a fling would otherwise stop
  * dead at the edge. After Catch's.
  */
 export const pageBounceY = motionValue(0);

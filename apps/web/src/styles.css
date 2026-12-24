@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+@import "./base.css";
 
 /*
  * Catch's editor surface inherits the task's tint, type and theme. Its menus are portalled
@@ -541,27 +542,6 @@
   --ease-emphasized: cubic-bezier(0.2, 0, 0, 1);
 }
 
-/* Android uses touch scrolling, including inside editors, sheets and menus. */
-:root[data-platform="android"],
-:root[data-platform="android"] * {
-  scrollbar-width: none;
-}
-:root[data-platform="android"]::-webkit-scrollbar,
-:root[data-platform="android"] *::-webkit-scrollbar {
-  display: none;
-}
-:root[data-platform="android"] [data-slot="scroll-area-scrollbar"] {
-  display: none;
-}
-
-:root[data-theme="light"] {
-  color-scheme: light;
-}
-
-:root[data-theme="dark"] {
-  color-scheme: dark;
-}
-
 /*
  * Link preview cards (ADR 0020), as Catch draws them: a site's color is only an OKLCH hue
  * (set inline as --link-hue, with data-link-hue), given one lightness and chroma per theme,
@@ -892,41 +872,6 @@
     linear-gradient(to bottom, black calc(100% - 1.5rem), transparent),
     linear-gradient(to right, transparent, black 0.75rem, black calc(100% - 0.75rem), transparent);
   mask-composite: intersect;
-}
-
-/*
- * Sonner gives every toast its column's full width (the whole screen on phones). Size each
- * to its text and center it; the extra attribute outranks Sonner's own injected rules.
- */
-[data-sonner-toaster][data-y-position] [data-sonner-toast] {
-  left: 0;
-  right: 0;
-  width: fit-content;
-  max-width: 100%;
-  margin-inline: auto;
-}
-/* Phones pin the column between side offsets; its full width would overhang the right one. */
-@media (max-width: 600px) {
-  [data-sonner-toaster][data-y-position] {
-    width: auto;
-  }
-}
-
-@layer base {
-  * {
-    @apply border-border outline-ring/50;
-  }
-  html {
-    -webkit-tap-highlight-color: transparent;
-  }
-  body {
-    @apply bg-background font-sans text-foreground antialiased;
-    overscroll-behavior-y: none;
-  }
-  button:not(:disabled),
-  a[href] {
-    cursor: pointer;
-  }
 }
 
 @keyframes shell-menu-in {
@@ -1513,9 +1458,7 @@ body:has(section.board-column[data-column-color]) .column-strip {
  * page with no order rises softly into view. Snapshots move instead of the page itself, so
  * fixed and sticky UI keeps working. Catch's timings.
  */
-::view-transition {
-  background: var(--background);
-}
+
 /* Position eases out; opacity fades quickly so the two pages barely overlap. */
 html:active-view-transition-type(forward)::view-transition-old(root) {
   animation:

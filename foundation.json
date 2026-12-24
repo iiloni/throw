@@ -1,6 +1,6 @@
 {
   "source": "iiloni/foundation",
-  "commit": "59623721d3ff4b3e2f4b97ff882967ca0f3aa163",
+  "commit": "986441e974ea8421de85b567016ed15bf12f1d47",
   "app": {
     "slug": "throw",
     "name": "Throw",
@@ -9,8 +9,10 @@
     "records": "tasks"
   },
   "files": {
+    "apps/web/android/app/src/main/java/org/iloni/acme/HapticFeedbackPlugin.java": "ff4822744881e7966eff2d43b583691342fdac6baa1b80e54e82ef23b47290e1",
     "apps/web/android/app/src/main/java/org/iloni/acme/ResumeRepaint.java": "42b944fbc6139894bdb75ee5826eceb837b4fb7f12320985c6b88f116c89ae3b",
     "apps/web/android/app/src/test/java/org/iloni/acme/ResumeRepaintTest.java": "75d2c17f591696cad9f7486047f879c4f5895f4cf57f5b27a0283595ac9519d5",
+    "apps/web/src/base.css": "390152ec205e2bbf4395638a54606e0f2c2f616c64a57edb816a64993a834164",
     "apps/web/src/lib/motion.test.ts": "963f7c6bb68b6944afb418707282d5f24042741805534eb540460af6f425086a",
     "apps/web/src/lib/motion.ts": "4ca1257aeb37d5bce6e8f25c1feef7fc1b04537ec8f63b9879f6a52b59588c7d",
     "e2e/fixtures.ts": "4b4e08f2aa64567ddde1fa00d12520b756954e4c2b3b788fe035b7081ae66950",
