@@ -11,6 +11,7 @@ test('a change confined to documentation does not need E2E', () => {
     ['README.md'],
     ['AGENTS.md', 'docs/ci.md', 'docs/decisions/0001-stack.md'],
     ['docs/screenshots/desktop-board.png'],
+    ['.claude/rules/motion.md', 'AGENTS.md'],
     ['.github/pull_request_template.md', 'LICENSE', '.gitignore', 'cubic.yaml'],
   ]) {
     assert.equal(docsOnly(paths), true, paths.join(', '));
@@ -34,6 +35,8 @@ test('anything the app, its image, its tests or CI reads needs E2E', () => {
     'package.json',
     'pnpm-lock.yaml',
     'docs',
+    '.claude/settings.json',
+    'apps/web/.claude/rules/motion.md',
     'docsite/index.ts',
     'LICENSE.txt',
     // Git quotes a path with unusual characters, which must not pass as documentation.

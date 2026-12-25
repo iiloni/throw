@@ -222,12 +222,164 @@ test('within CI only main can reuse a PR tree and a tag dispatch still runs full
 
 const workflow = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
 
+const expression = (pattern: RegExp) => {
+  const source = workflow.match(pattern)?.[1];
+  assert.ok(source, String(pattern));
+  return source.replaceAll('github.event.pull_request.labels.*.name', 'labels');
+};
+const gateName = expression(/name: \$\{\{ (.+\|\| 'validation') \}\}/);
+
+test('before approval the checks that ran decide, and nothing else opts in', () => {
+  const waiting = { BEFORE_APPROVAL: 'true', MERGE_APPROVED: 'false', PR_APPROVED_NOW: '' };
+  const notRequested = {
+    ...waiting,
+    E2E_REQUESTED: 'false',
+    SELECTED_RESULT: 'skipped',
+    DESKTOP_RESULT: 'skipped',
+    ANDROID_RESULT: 'skipped',
+  };
+  for (const SCOPE of ['full', 'web', 'server', 'specs', 'native', 'docs']) {
+    const plan = { ...notRequested, SCOPE };
+    const result = validate(plan);
+    assert.equal(result.status, 0, SCOPE);
+    assert.match(result.stdout, /Merging still needs the "merge on pass" label/);
+    // The same results must still fail the check that allows merging.
+    for (const BEFORE_APPROVAL of ['false', '']) {
+      assert.equal(validate({ ...plan, BEFORE_APPROVAL }).status, 1, SCOPE);
+    }
+    for (const value of ['failure', 'cancelled', 'skipped', '']) {
+      assert.equal(validate({ ...plan, REUSE_RESULT: value }).status, 1);
+      assert.equal(validate({ ...plan, CHECK_RESULT: value }).status, 1);
+      if (['full', 'web', 'native'].includes(SCOPE)) {
+        assert.equal(validate({ ...plan, NATIVE_RESULT: value }).status, 1);
+      }
+    }
+  }
+  // `run e2e` asked for the suite, so it counts before approval too.
+  assert.equal(validate(waiting).status, 0);
+  for (const key of ['DESKTOP_RESULT', 'ANDROID_RESULT']) {
+    for (const value of ['failure', 'cancelled', 'skipped', '']) {
+      assert.equal(validate({ ...waiting, [key]: value }).status, 1);
+    }
+  }
+  const rejected: Record<string, string>[] = [
+    { MERGE_APPROVED: 'true' },
+    { MERGE_APPROVED: '' },
+    { EVENT_NAME: 'push' },
+    { EVENT_NAME: 'merge_group' },
+    { E2E_REQUESTED: '' },
+    { FORCE_FULL: 'true' },
+    { RUN_CHECKS: '' },
+    { RUN_CHECKS: 'false', EVENT_ACTION: 'labeled', PR_CI_SOURCE: '123' },
+  ];
+  for (const overrides of rejected) {
+    assert.equal(validate({ ...notRequested, ...overrides }).status, 1, JSON.stringify(overrides));
+  }
+});
+
+test('only a confirmed wait renames the gate; every other path reports validation', () => {
+  const guard = expression(/ {2}waiting:\n(?: {4}.*\n)*? {4}if: (.+)\n/);
+  assert.match(
+    workflow,
+    /BEFORE_APPROVAL: \$\{\{ needs\.waiting\.outputs\.confirmed == 'true' \}\}/,
+  );
+  const contains = (values: string[], value: string) => values.includes(value);
+  const name = (reuse: string, confirmed?: string) =>
+    runInNewContext(gateName, {
+      needs: { reuse: { result: reuse }, waiting: { outputs: { confirmed } } },
+    });
+  for (const reuse of ['success', 'failure', 'cancelled']) {
+    // A skipped, failed or cancelled `waiting` job has no output.
+    for (const confirmed of [undefined, '', 'false']) {
+      assert.equal(name(reuse, confirmed), 'validation');
+    }
+    assert.equal(name(reuse, 'true'), 'checks before approval');
+    for (const [event_name, action, label, labels, waits] of [
+      ['pull_request', 'opened', undefined, [], true],
+      ['pull_request', 'synchronize', undefined, ['run e2e'], true],
+      ['pull_request', 'reopened', undefined, [], true],
+      ['pull_request', 'labeled', 'run e2e', ['run e2e'], true],
+      ['pull_request', 'unlabeled', 'run e2e', [], true],
+      ['pull_request', 'unlabeled', 'merge on pass', [], false],
+      ['pull_request', 'unlabeled', 'merge on pass', ['run e2e'], false],
+      ['pull_request', 'labeled', 'merge on pass', ['merge on pass'], false],
+      ['pull_request', 'synchronize', undefined, ['merge on pass'], false],
+      ['pull_request', 'reopened', undefined, ['merge on pass'], false],
+      ['pull_request', 'unlabeled', 'run e2e', ['merge on pass'], false],
+      ['push', undefined, undefined, [], false],
+      ['merge_group', 'checks_requested', undefined, [], false],
+      ['workflow_dispatch', undefined, undefined, [], false],
+    ] as const) {
+      const runs = runInNewContext(guard, {
+        always: () => true,
+        contains,
+        labels,
+        github: { event_name, event: { action, label: { name: label } } },
+        needs: { reuse: { result: reuse } },
+      });
+      assert.equal(runs, waits, `${event_name} ${action} ${label} [${labels}]`);
+    }
+  }
+});
+
+test('any validation that could still allow a merge keeps the strict name', async () => {
+  const script = workflow.match(/id: standing\n[\s\S]*?script: \|\n((?: {12}.*\n)+)/)?.[1];
+  assert.ok(script);
+  const confirmed = async (conclusions: (string | null)[]) => {
+    const outputs: Record<string, unknown> = {};
+    const listForRef = () => {};
+    await runInNewContext(`(async () => {${script}})()`, {
+      context: {
+        repo: { owner: 'example', repo: 'throw' },
+        payload: { pull_request: { head: { sha: 'abc' } } },
+      },
+      core: {
+        info: () => {},
+        setOutput: (key: string, value: unknown) => {
+          outputs[key] = value;
+        },
+      },
+      github: {
+        rest: { checks: { listForRef } },
+        paginate: async (method: unknown, options: Record<string, unknown>) => {
+          assert.equal(method, listForRef);
+          // Every attempt and every run on the PR's head, not on its merge commit.
+          assert.equal(options.ref, 'abc');
+          assert.equal(options.check_name, 'validation');
+          assert.equal(options.filter, 'all');
+          return conclusions.map((conclusion) => ({ conclusion, status: 'x', html_url: '' }));
+        },
+      },
+    });
+    return outputs.confirmed;
+  };
+  assert.equal(await confirmed([]), true);
+  assert.equal(await confirmed(['failure', 'cancelled', 'timed_out']), true);
+  for (const conclusion of ['success', 'neutral', 'skipped', 'action_required', 'stale', null]) {
+    assert.equal(await confirmed([conclusion]), false);
+    // A later failure may not be the one GitHub reads.
+    assert.equal(await confirmed(['failure', conclusion, 'failure']), false);
+  }
+});
+
+test('only an approved PR records the evidence main and releases accept', () => {
+  const guard = expression(/- name: Validated PR .+\n +if: (.+)\n/);
+  for (const labels of [[], ['run e2e'], ['merge on pass']]) {
+    const records = runInNewContext(guard, {
+      contains: (values: string[], value: string) => values.includes(value),
+      labels,
+      github: { event_name: 'pull_request' },
+      needs: { reuse: { outputs: { parent: 'abc' } } },
+    });
+    assert.equal(records, labels.includes('merge on pass'));
+  }
+});
+
 test('unrelated labels cannot cancel tests or issue a passing validation check', () => {
   assert.match(workflow, /types: \[opened, synchronize, reopened, labeled, unlabeled\]/);
   const group = workflow.match(/group: ci-\$\{\{ (.+) \}\}/)?.[1];
   const guard = workflow.match(/reuse:\n {4}if: \$\{\{ (.+) \}\}/)?.[1];
-  const name = workflow.match(/name: \$\{\{ (.+\|\| 'validation') \}\}/)?.[1];
-  assert.ok(group && guard && name);
+  assert.ok(group && guard);
   for (const label of ['', 'maintenance', 'ai review', 'run e2e', 'merge on pass']) {
     const relevant = !label || label === 'run e2e' || label === 'merge on pass';
     const context = {
@@ -237,11 +389,11 @@ test('unrelated labels cannot cancel tests or issue a passing validation check',
         run_id: 100,
       },
       format: (_pattern: string, n: number) => `pr-${n}`,
-      needs: { reuse: { result: relevant ? 'success' : 'skipped' } },
+      needs: { reuse: { result: relevant ? 'success' : 'skipped' }, waiting: { outputs: {} } },
     };
     assert.equal(runInNewContext(group, context), relevant ? 'pr-7' : 100);
     assert.equal(runInNewContext(guard, context), relevant);
-    assert.equal(runInNewContext(name, context) === 'validation', relevant);
+    assert.equal(runInNewContext(gateName, context) === 'validation', relevant);
   }
 });
 

@@ -709,8 +709,8 @@ Catch's, so stacks of both run side by side on one machine.
   or has applied `ai review`. Recommend a review for changes to the areas listed
   there, but wait for developer approval before requesting it. The label is advisory
   and does not authorize merging.
-- A PR without `merge on pass` deliberately fails `validation`, even if `run e2e` tests
-  pass; require that check in branch protection so testing alone cannot permit merging.
+- Without `merge on pass`, a PR reports `checks before approval`, which is red only when something
+  failed, and GitHub blocks the merge because the required `validation` check never reported.
   `merge on pass` means functionality and design are approved and authorizes merging
   once required checks pass.
 - A change confined to documentation (`docs/`, root Markdown, the PR
