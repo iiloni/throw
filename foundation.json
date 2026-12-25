@@ -29,5 +29,10 @@
     "scripts/wait-for-ci.ts": "84afd5854482695cbd73621148372223f4e7ecad0ea7f45c2420b752ee143495",
     "scripts/worktree-processes.sh": "17a49ecb31a93ae8d73731332295d56542d00e36c017fc7a2d6c911561a8792e"
   },
-  "forks": {}
+  "forks": {
+    "scripts/change-scope.ts": "Until https://github.com/iiloni/foundation/pull/8 merges (THR-329); then sync and remove this.",
+    "scripts/ci-validation.sh": "Until https://github.com/iiloni/foundation/pull/8 merges (THR-329); then sync and remove this.",
+    "scripts/pr-ci-reuse.test.ts": "Until https://github.com/iiloni/foundation/pull/8 merges (THR-329); then sync and remove this.",
+    "scripts/pr-ci-reuse.ts": "Until https://github.com/iiloni/foundation/pull/8 merges (THR-329); then sync and remove this."
+  }
 }

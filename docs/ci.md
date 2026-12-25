@@ -48,6 +48,10 @@ silence. The gate keeps the name `validation`, and fails, on a PR without approv
 - the `waiting for approval` job, which looks for those just before the gate runs, was
   cancelled or could not read them.
 
+An approved run in which nothing failed also reports `checks before approval`, which clears a
+red one that a draft run left on the same commit. A draft run that a newer one replaced
+reports nothing.
+
 After approval is withdrawn, `validation` stays red on that commit until the next push or a new
 approval. Pushes, merge groups and manual runs always report `validation`. The gate is never
 skipped under that name, since GitHub counts a skipped check as a pass.

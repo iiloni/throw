@@ -322,6 +322,53 @@ test('only a confirmed wait renames the gate; every other path reports validatio
   }
 });
 
+test('a replaced draft run stays silent, and validation never does', () => {
+  const guard = expression(/ {2}gate:\n(?: {4}.*\n)*? {4}if: (.+)\n/);
+  for (const isCancelled of [true, false]) {
+    for (const reuse of ['success', 'failure', 'cancelled', 'skipped']) {
+      for (const confirmed of [undefined, '', 'false', 'true']) {
+        const context = {
+          always: () => true,
+          cancelled: () => isCancelled,
+          needs: { reuse: { result: reuse }, waiting: { outputs: { confirmed } } },
+        };
+        const reports = runInNewContext(guard, context);
+        const silent = reuse === 'skipped' || (isCancelled && confirmed === 'true');
+        assert.equal(reports, !silent);
+        if (silent) assert.notEqual(runInNewContext(gateName, context), 'validation');
+      }
+    }
+  }
+});
+
+test('only an approved run in which nothing failed settles an older red draft check', () => {
+  const guard = expression(/ {2}settled:\n(?: {4}.*\n)*? {4}if: \$\{\{ (.+) \}\}\n/);
+  const name = expression(/ {2}settled:\n {4}name: \$\{\{ (.+) \}\}\n/);
+  const settles = (overrides: object) => {
+    const context = {
+      failure: () => false,
+      cancelled: () => false,
+      contains: (values: string[], value: string) => values.includes(value),
+      labels: ['merge on pass'],
+      github: { event_name: 'pull_request' },
+      needs: { reuse: { result: 'success' } },
+      ...overrides,
+    };
+    return [runInNewContext(guard, context), runInNewContext(name, context)];
+  };
+  assert.deepEqual(settles({}), [true, 'checks before approval']);
+  // On a draft it must not share the gate's name, even skipped.
+  assert.deepEqual(settles({ labels: ['run e2e'] }), [false, 'settled checks']);
+  for (const overrides of [
+    { failure: () => true },
+    { cancelled: () => true },
+    { needs: { reuse: { result: 'skipped' } } },
+    { github: { event_name: 'push' } },
+  ]) {
+    assert.equal(settles(overrides)[0], false);
+  }
+});
+
 test('any validation that could still allow a merge keeps the strict name', async () => {
   const script = workflow.match(/id: standing\n[\s\S]*?script: \|\n((?: {12}.*\n)+)/)?.[1];
   assert.ok(script);

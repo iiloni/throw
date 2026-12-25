@@ -294,13 +294,27 @@ jobs:
             for (const run of standing) core.info(`${run.conclusion ?? run.status}: ${run.html_url}`);
             core.setOutput('confirmed', standing.length === 0);
 
+  # A red `checks before approval` from a draft run would stay on the commit after approval,
+  # since `validation` has another name and does not replace it. This does, once nothing
+  # failed. Nothing requires it, and it runs beside the gate so that it never delays it.
+  settled:
+    name: ${{ contains(github.event.pull_request.labels.*.name, 'merge on pass') && 'checks before approval' || 'settled checks' }}
+    needs: [reuse, check, android-build, e2e-desktop-passed, e2e-android-passed, e2e-selected]
+    if: ${{ !failure() && !cancelled() && needs.reuse.result == 'success' && github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'merge on pass') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - run: echo 'Approved, and nothing that ran failed. `validation` decides whether this can merge.'
+
   # Require `validation` in branch protection: GitHub accepts conditionally skipped jobs,
   # so requiring the E2E jobs alone would let a PR merge without testing or approval.
   gate:
     # A skipped job named validation would count as a passing required check.
     name: ${{ needs.reuse.result == 'skipped' && 'Unrelated label' || needs.waiting.outputs.confirmed == 'true' && 'checks before approval' || 'validation' }}
     needs: [reuse, check, android-build, e2e-desktop-passed, e2e-android-passed, e2e-selected, waiting]
-    if: always() && needs.reuse.result != 'skipped'
+    # A draft run that a newer one replaced has nothing to report. `validation` always does.
+    if: always() && needs.reuse.result != 'skipped' && !(cancelled() && needs.waiting.outputs.confirmed == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
