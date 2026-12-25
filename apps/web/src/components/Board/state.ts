@@ -193,7 +193,9 @@ function setCollapsed(project: Project, columnId: string, value: boolean) {
     if (entry.folded !== value)
       writePreference(autoFoldKey(project.id), {
         ...auto,
-        [columnId]: { ...entry, folded: value },
+        // Chosen for the column as shown, which can differ from when it was last seen while the
+        // board catches up.
+        [columnId]: { empty: shownEmpty(project, columnId) ?? entry.empty, folded: value },
       });
     return;
   }
@@ -238,16 +240,20 @@ export function setFoldsWhenEmpty(project: Project, columnId: string, value: boo
     setFolded(project, columnId, entry.folded);
     return;
   }
-  const state = board.get();
-  const empty =
-    state.boards.length > 0 && shown(state).project.id === project.id
-      ? columnEmpty(state, columnId)
-      : null;
+  const empty = shownEmpty(project, columnId);
   const folded = empty ?? storedCollapsed(project, columnId);
   writePreference(autoFoldKey(project.id), {
     ...auto,
     [columnId]: { empty: empty ?? folded, folded },
   });
+}
+
+/** Whether a project's column is shown without cards, or null while the board does not show it. */
+function shownEmpty(project: Project, columnId: string) {
+  const state = board.get();
+  return state.boards.length > 0 && !state.awaitingTasks && shown(state).project.id === project.id
+    ? columnEmpty(state, columnId)
+    : null;
 }
 
 /** Whether a column of the board shown holds no cards at all, whatever search and filters leave. */
@@ -282,8 +288,12 @@ function columnEmpty(state: BoardState, columnId: string): boolean | null {
  * the board holds, so it waits while tasks are still loading, and a held card's sync waits in
  * `receiveBoard` (a column never folds out from under a drag). Rows arrive, the preference
  * changes and the columns spring as a manual fold does, in one render.
+ *
+ * The rows a device starts from can be older than what it last showed. So while they catch up, a
+ * column that merely differs from when it was last seen waits (THR-336); one that changes on
+ * screen, as a drop does it, still folds or opens at once.
  */
-let autoFoldsSeen: { data: BoardData; cards: boolean; scope: readonly string[] } | null = null;
+let autoFoldsSeen: BoardState | null = null;
 function settleAutoFolds() {
   const state = board.get();
   if (carryOpened && !state.carrying) leaveCarryOpened(null);
@@ -291,17 +301,21 @@ function settleAutoFolds() {
   const data = shown(state);
   const seen = autoFoldsSeen;
   if (
-    seen?.data === data &&
-    seen.cards === state.subtasksAsCards &&
-    seen.scope === state.filter.projectIds
+    seen &&
+    shown(seen) === data &&
+    seen.catchingUp === state.catchingUp &&
+    seen.subtasksAsCards === state.subtasksAsCards &&
+    seen.filter.projectIds === state.filter.projectIds
   )
     return;
-  autoFoldsSeen = { data, cards: state.subtasksAsCards, scope: state.filter.projectIds };
+  autoFoldsSeen = state;
+  const before = seen?.catchingUp && shown(seen).project.id === data.project.id ? seen : null;
   const auto = storedAutoFolds(data.project.id);
   let next: AutoFolds | null = null;
   for (const [columnId, entry] of Object.entries(auto)) {
     const empty = columnEmpty(state, columnId);
     if (empty === null || empty === entry.empty) continue;
+    if (state.catchingUp && (!before || columnEmpty(before, columnId) !== !empty)) continue;
     next = { ...(next ?? auto), [columnId]: { empty, folded: empty } };
   }
   if (next) writePreference(autoFoldKey(data.project.id), next);
@@ -501,6 +515,8 @@ export type BoardState = {
   /** Null only in the mock prototype. The drag step will extend this boundary. */
   actions: BoardActions | null;
   awaitingTasks: boolean;
+  /** The rows shown are the device's own, which sync has yet to bring up to date. */
+  catchingUp: boolean;
   projectId: string;
   backlog: ZoneState;
   closed: ZoneState;
@@ -546,6 +562,7 @@ export function initialBoard(boards: BoardData[] = []): BoardState {
     projectId: boards[0]?.project.id ?? '',
     actions: null,
     awaitingTasks: false,
+    catchingUp: false,
     backlog: window.innerWidth >= 1180 ? 'panel' : 'strip',
     closed: 'strip',
     railBeforeFull: { backlog: 'panel', closed: 'panel' },
@@ -678,7 +695,12 @@ export type BoardActions = {
   promote?(taskId: string, to: Place | { statusId: string }): boolean;
 };
 
-type Received = [data: BoardData, actions: BoardActions, awaitingTasks: boolean];
+type Received = [
+  data: BoardData,
+  actions: BoardActions,
+  awaitingTasks: boolean,
+  catchingUp: boolean,
+];
 /** The data last given to the board, to fall back on when a move cannot be queued. */
 let received: Received | null = null;
 /** While a card is held, sync waits here so the column does not change under it. */
@@ -686,8 +708,13 @@ let held = false;
 let waiting: Received | null = null;
 
 /** Sync replaces data only: open panes, filters and underlays remain device UI state. */
-export function receiveBoard(data: BoardData, actions: BoardActions, awaitingTasks = false) {
-  received = [data, actions, awaitingTasks];
+export function receiveBoard(
+  data: BoardData,
+  actions: BoardActions,
+  awaitingTasks = false,
+  catchingUp = false,
+) {
+  received = [data, actions, awaitingTasks, catchingUp];
   if (held && board.get().actions !== null && board.get().projectId === data.project.id) {
     waiting = received;
     return;
@@ -710,6 +737,7 @@ export function receiveBoard(data: BoardData, actions: BoardActions, awaitingTas
       filter: { ...initial.filter, projectIds: storedScope(data) },
       actions,
       awaitingTasks,
+      catchingUp,
     });
   } else {
     const exists = (id: string) => data.tasks.some((task) => task.id === id);
@@ -719,6 +747,7 @@ export function receiveBoard(data: BoardData, actions: BoardActions, awaitingTas
       boards: [data],
       actions,
       awaitingTasks,
+      catchingUp,
       openTaskId: open,
       taskTrail: open ? before.taskTrail.filter(canOpen) : [],
       expanded: before.expanded.filter(exists),

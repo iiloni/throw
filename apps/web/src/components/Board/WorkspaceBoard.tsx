@@ -78,7 +78,7 @@ export function WorkspaceBoard({
   const pulls = useMemo(() => pullRequestsByTask(shownGithub), [shownGithub]);
   const { releases } = useGithubReleases();
   const { bindings } = useTaskGithubReleases();
-  const { projects: allProjects } = useProjects();
+  const { projects: allProjects, isLoading: loadingProjects } = useProjects();
   const linked = useMemo(
     () => boardRelations(blockers, relations, tasks, allProjects),
     [blockers, relations, tasks, allProjects],
@@ -127,12 +127,15 @@ export function WorkspaceBoard({
   );
   const awaiting = useAwaitingSync(loadingStatuses, data.project.statuses.length);
   const awaitingTasks = useAwaitingSync(loadingTasks, data.tasks.length);
+  // Whatever the device has to show already: its rows can be older than the server's. Offline they
+  // are all there is.
+  const catchingUp = useAwaitingSync(loadingProjects || loadingStatuses || loadingTasks, 0);
   // Search on a phone stays open while a project chosen from it changes the board's layout.
   const [searchOpen, setSearchOpen] = useState(false);
   const search = useMemo(() => ({ open: searchOpen, onOpen: setSearchOpen }), [searchOpen]);
   const taskContent = useWorkspaceTaskContent({ data, projects, statuses, tasks, phone });
   // New work is captured through the palette, which asks which project it belongs to.
-  useBoardBoundary(shown, writes, awaitingTasks);
+  useBoardBoundary(shown, writes, awaitingTasks, catchingUp);
   // Whether the board holds this page's data, and whether its tasks have caught up. A linked
   // task waits for the statuses too, so opening it finds the folded column its card is in.
   const ready =
