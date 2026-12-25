@@ -103,9 +103,10 @@ must pass the tests in `e2e/taken-changes.spec.ts` for changes that the server h
 
 It may stream late, though. Postgres 17.12 can miss the wakeup for a commit and hold back all that
 follows for every shape, until the next write or Electric's next status update, every 20 seconds by
-default (THR-333). So the two limits after which a write is no longer waited for, `SYNC_WAIT_MS` and
-`GIVE_UP_MS`, stay well above that. Given up sooner, a change could go back to the older row while
-the app is open, and the next edit could start from it.
+default. The server wakes it after its own writes (`db/walNudge.ts`, THR-333), but clients also meet
+servers from before that. So the two limits after which a write is no longer waited for,
+`SYNC_WAIT_MS` and `GIVE_UP_MS`, stay well above 20 seconds. Given up sooner, a change could go back
+to the older row while the app is open, and the next edit could start from it.
 
 **One tab keeps the outbox.** Tabs elect a leader with Web Locks (`lib/outboxLeader.ts`), and
 the others wait in line for it. When that tab closes, the next takes the outbox over and sends
