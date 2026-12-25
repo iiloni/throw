@@ -128,6 +128,17 @@ describe('the backups directory', () => {
     ]);
   });
 
+  it('prunes the oldest of several made in the same second', async () => {
+    const at = new Date('2026-10-01T03:00:00Z');
+    const made: string[] = [];
+    for (let i = 0; i < 12; i++) {
+      made.push(await freeBackupName(config.backupsDir, 'update', at));
+      await writeFile(join(config.backupsDir, made[i]!), 'x');
+    }
+    await pruneBackups(config.backupsDir, 'update', 2);
+    expect(await names()).toEqual(made.slice(-2).sort());
+  });
+
   it('never names a new backup after an existing one', async () => {
     const at = new Date('2026-10-01T03:00:00Z');
     const first = await freeBackupName(config.backupsDir, 'manual', at);
