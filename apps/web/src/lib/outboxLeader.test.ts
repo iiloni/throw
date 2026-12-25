@@ -114,3 +114,23 @@ it('never takes over after it was released while in line', async () => {
   expect(third.isLeader()).toBe(true);
   expect(second.isLeader()).toBe(false);
 });
+
+it('gives the outbox to a tab with something to write, though another in line has the lock for a moment', async () => {
+  const [first, second] = [1, 2].map(() => new OutboxLeader('outbox'));
+  if (!first || !second) throw new Error('Missing leaders');
+  await first.requestLeadership();
+  await second.requestLeadership();
+  first.releaseLeadership();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(second.isVacant()).toBe(true);
+  // As a third tab does when its turn in line comes.
+  void navigator.locks.request(
+    'outbox',
+    {},
+    () => new Promise<void>((resolve) => setTimeout(resolve, 20)),
+  );
+  const takenOver = second.takeOver();
+  await vi.advanceTimersByTimeAsync(RELOAD_MS / 20);
+  await takenOver;
+  expect(second.isLeader()).toBe(true);
+});
