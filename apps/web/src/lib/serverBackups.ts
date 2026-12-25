@@ -1,5 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import {
+  API_PROTOCOL_HEADER,
   type BackupItem,
   type BackupOverview,
   type BackupSchedule,
@@ -138,6 +139,19 @@ export type ServerBackupsState =
 const POLL_MS = 1500;
 
 /**
+ * Whether the server itself says that it is restoring, for a page opened meanwhile: the
+ * compatibility check ahead of every request is refused then too, and does not say why.
+ */
+async function isRestoring() {
+  const answer = await fetch(`${getServerUrl()}/api/compatibility`, {
+    cache: 'no-store',
+    credentials: 'omit',
+    signal: AbortSignal.timeout(10_000),
+  }).catch(() => null);
+  return answer?.status === 503 && answer.headers.has(API_PROTOCOL_HEADER);
+}
+
+/**
  * The backups page's view of the server. It polls while a backup or restore runs, and while
  * the server is refusing requests during a restore. `onAccessDenied` runs when the server
  * no longer takes this session for an admin's.
@@ -166,7 +180,8 @@ export function useServerBackups(onAccessDenied: () => void) {
       // The server turns everyone away during a restore, also from the compatibility check that
       // is repeated now and then, whose failure has no status. Neither that nor a connection
       // that drops on the way means that the restore has ended.
-      if (status === 503) restoring.current = true;
+      if (status === 503 || (!restoring.current && status === 0 && (await isRestoring())))
+        restoring.current = true;
       again = restoring.current;
       next = { status: restoring.current ? 'restoring' : 'unavailable' };
     }
