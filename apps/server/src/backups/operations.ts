@@ -1,13 +1,23 @@
 import { access, constants, mkdir, rename, rm, statfs } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { BackupKind } from '@throw/shared';
-import { DATABASE, extractFile, type Manifest, verifyArchive, writeArchive } from './archive';
+import { bringBack, listOriginals, type StoredFile, storageProblem } from '../attachments/storage';
+import {
+  absentAttachments,
+  DATABASE,
+  extractAttachments,
+  extractFile,
+  type Manifest,
+  verifyArchive,
+  writeArchive,
+} from './archive';
 import { BackupError } from './errors';
 import {
   databaseInfo,
   dumpDatabase,
   hasThrowData,
   latestKnownMigration,
+  listedAttachments,
   restoreDatabase,
 } from './postgres';
 import { type BackupConfig, clearStaleWork, freeBackupName, pruneBackups, workDir } from './store';
@@ -16,12 +26,23 @@ import { type BackupConfig, clearStaleWork, freeBackupName, pruneBackups, workDi
 const SAFETY_BACKUPS_KEPT = 3;
 const SPACE_MARGIN = 32 * 1024 * 1024;
 
+const totalSize = (files: readonly StoredFile[]) => files.reduce((sum, file) => sum + file.size, 0);
+
+async function requireSpace(dir: string, files: readonly StoredFile[], what: string) {
+  const space = await statfs(dir);
+  if (space.bavail * space.bsize < totalSize(files) + SPACE_MARGIN)
+    throw new BackupError(`There is not enough free space for ${what}.`);
+}
+
 type CreateOptions = {
   kind: Exclude<BackupKind, 'upload'>;
+  /** Without them the backup holds the database alone. */
+  includeAttachments: boolean;
 };
 
 /**
- * Backs up the server while it runs. pg_dump reads one consistent database snapshot.
+ * Backs up the server while it runs. pg_dump reads one consistent database snapshot. The files
+ * are listed after it, with those removed since it began, so every file it names is among them.
  */
 export async function createBackup(config: BackupConfig, options: CreateOptions) {
   // Said plainly up front: a bind mount owned by another user is the usual way this fails.
@@ -36,14 +57,26 @@ export async function createBackup(config: BackupConfig, options: CreateOptions)
   const work = await workDir(config.backupsDir);
   try {
     const database = await databaseInfo(config.databaseUrl);
-    const needed = SPACE_MARGIN;
-    const space = await statfs(config.backupsDir);
-    if (space.bavail * space.bsize < needed) {
-      throw new BackupError('There is not enough free space for this backup.');
-    }
+    const { attachmentsDir } = config;
+    await requireSpace(
+      config.backupsDir,
+      options.includeAttachments ? await listOriginals(attachmentsDir) : [],
+      'this backup',
+    );
 
     const dumpFile = join(work, DATABASE);
+    const startedAt = Date.now();
+    // Asked first: a file named here is still listed below, even if it is removed meanwhile.
+    const expected = options.includeAttachments ? await listedAttachments(config.databaseUrl) : [];
     await dumpDatabase(config.databaseUrl, dumpFile);
+    const files = options.includeAttachments ? await listOriginals(attachmentsDir, startedAt) : [];
+    const here = new Set(files.map(({ id }) => id));
+    const missing = expected.filter((id) => !here.has(id)).length;
+    if (missing > 0)
+      console.warn(
+        `The files of ${missing} attachments are not in ${attachmentsDir}, so this backup is without them.`,
+      );
+    const attachments = options.includeAttachments ? { dir: attachmentsDir, files, missing } : null;
     const createdAt = new Date();
     const archive = join(work, 'archive.zip');
     await writeArchive(archive, {
@@ -53,6 +86,7 @@ export async function createBackup(config: BackupConfig, options: CreateOptions)
       secret: config.secret,
       database,
       dumpFile,
+      attachments,
     });
     const name = await freeBackupName(config.backupsDir, options.kind, createdAt);
     await rename(archive, join(config.backupsDir, name));
@@ -66,13 +100,20 @@ export type RestoreOutcome = {
   manifest: Manifest;
   /** The database as it was just before, or null on a server that had none. */
   safetyBackup: string | null;
+  /** Attachments in the restored data whose files are not on this server. */
+  missingAttachments: number;
 };
 
 /**
- * Puts the server back to a verified backup. Nothing may write to the database
+ * Puts the server back to a verified backup. Attachments' files go first and only add to the
+ * directory, so nothing is lost if the database step fails. Nothing may write to the database
  * meanwhile: the server refuses requests during a restore, and the CLI runs with it stopped.
  */
-export async function restoreBackup(config: BackupConfig, path: string): Promise<RestoreOutcome> {
+export async function restoreBackup(
+  config: BackupConfig,
+  path: string,
+  { withAttachments = true } = {},
+): Promise<RestoreOutcome> {
   const archive = await verifyArchive(path);
   const { manifest } = archive;
   const known = await latestKnownMigration(config.migrationsFolder);
@@ -80,6 +121,13 @@ export async function restoreBackup(config: BackupConfig, path: string): Promise
     throw new BackupError(
       'This backup was made by a newer version of Throw. Update Throw, then restore it.',
     );
+  }
+
+  const files = withAttachments ? await absentAttachments(archive, config.attachmentsDir) : [];
+  if (files.length > 0) {
+    const problem = await storageProblem(config.attachmentsDir);
+    if (problem) throw new BackupError(`This backup has attachments. ${problem}`);
+    await requireSpace(config.attachmentsDir, files, 'this backup’s attachments');
   }
 
   let safetyBackup: string | null = null;
@@ -95,7 +143,7 @@ export async function restoreBackup(config: BackupConfig, path: string): Promise
           '(see “Going back after a bad update” in docs/backups.md).',
       );
     }
-    safetyBackup = await createBackup(config, { kind: 'pre-restore' });
+    safetyBackup = await createBackup(config, { kind: 'pre-restore', includeAttachments: false });
   }
 
   const work = await workDir(config.backupsDir);
@@ -104,6 +152,7 @@ export async function restoreBackup(config: BackupConfig, path: string): Promise
     await extractFile(archive, DATABASE, dumpFile);
     // Only once the dump is out: the backup being restored may be the oldest safety backup.
     if (safetyBackup) await pruneBackups(config.backupsDir, 'pre-restore', SAFETY_BACKUPS_KEPT);
+    await extractAttachments(archive, files, config.attachmentsDir);
     await restoreDatabase(config.databaseUrl, dumpFile, {
       workDir: work,
       migrationsFolder: config.migrationsFolder,
@@ -112,5 +161,9 @@ export async function restoreBackup(config: BackupConfig, path: string): Promise
     await rm(work, { recursive: true, force: true });
   }
 
-  return { manifest, safetyBackup };
+  // Files the replaced data had removed, and this data has again, may still be set aside.
+  let missingAttachments = 0;
+  for (const id of await listedAttachments(config.databaseUrl))
+    if (!(await bringBack(id, config.attachmentsDir).catch(() => false))) missingAttachments += 1;
+  return { manifest, safetyBackup, missingAttachments };
 }

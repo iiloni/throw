@@ -7,6 +7,8 @@ import {
 } from '@throw/shared';
 import { type Context, Hono } from 'hono';
 import { cors } from 'hono/cors';
+import { storageProblem, UPLOAD_TIMEOUT_MS } from './attachments/storage';
+import { maxAttachmentBytes } from './attachments/writes';
 import { auth } from './auth';
 import { isRestoring } from './backups/service';
 import type { AppEnv } from './context';
@@ -14,7 +16,7 @@ import { env, NATIVE_APP_ORIGINS } from './env';
 import { githubSecretKey } from './github/config';
 import { githubReceiver } from './github/receive';
 import { githubReceiverStore } from './github/store';
-import { bodyLimit } from './lib/bodyLimit';
+import { bodyLimit, discardUnread } from './lib/bodyLimit';
 import { CLIENT_IP_HEADER, clientIp, proxyList } from './lib/clientIp';
 import { markAnswer, requireCompatibleProtocol } from './lib/protocol';
 import { requestLogger } from './lib/requestLogger';
@@ -23,6 +25,7 @@ import { oauthManagement } from './mcpOauth/management';
 import { publicOauth } from './mcpOauth/public';
 import { adminRoutes } from './routes/admin';
 import { agentRoutes } from './routes/agents';
+import { attachmentContentRoutes, attachmentRoutes } from './routes/attachments';
 import { backupDownloadRoutes } from './routes/backups';
 import { commentReactionRoutes } from './routes/commentReactions';
 import { commentReadRoutes } from './routes/commentReads';
@@ -47,6 +50,10 @@ import { workspaceRoutes } from './routes/workspaces';
 export const MAX_JSON_BODY_BYTES = 1024 * 1024;
 
 const jsonBodyLimit = bodyLimit(MAX_JSON_BODY_BYTES);
+
+/** Files are streamed to disk, with limits of their own. */
+export const isFileUpload = (path: string) =>
+  path === '/api/admin/backups/upload' || /^\/api\/attachments\/[^/]+\/content$/.test(path);
 
 const trustedProxies = proxyList(env.TRUSTED_PROXIES);
 
@@ -95,6 +102,12 @@ export function createApp() {
 
   app.use('/api/*', markAnswer);
 
+  // Ahead of every refusal, so a device sending a large file reads why it was refused rather
+  // than a broken connection, which it would answer by sending it all again.
+  app.use(
+    '/api/attachments/:id/content',
+    discardUnread(() => ({ bytes: maxAttachmentBytes(), ms: UPLOAD_TIMEOUT_MS })),
+  );
   app.use('/api/*', async (c, next) => {
     if (isRestoring() && c.req.path !== '/api/health') {
       c.header('Retry-After', '3');
@@ -112,12 +125,12 @@ export function createApp() {
   app.route('/api/admin/backups', backupDownloadRoutes);
   // Images for `<img>` tags, which send no protocol header or session (ADR 0020).
   app.route('/api/link-previews/assets', linkPreviewAssetRoutes);
+  // Attached files, likewise, with a ticket in the link (ADR 0025).
+  app.route('/api/attachments', attachmentContentRoutes);
   app.use('/api/*', requireCompatibleProtocol);
-  app.use('/api/*', (c, next) =>
-    c.req.path === '/api/admin/backups/upload' ? next() : jsonBodyLimit(c, next),
-  );
+  app.use('/api/*', (c, next) => (isFileUpload(c.req.path) ? next() : jsonBodyLimit(c, next)));
 
-  app.get('/api/compatibility', (c) => {
+  app.get('/api/compatibility', async (c) => {
     c.header('Cache-Control', 'no-store');
     return c.json({
       ...SUPPORTED_API_PROTOCOLS,
@@ -139,6 +152,7 @@ export function createApp() {
       reminders: true,
       commentReads: true,
       notifications: true,
+      attachments: (await storageProblem()) === null,
     });
   });
 
@@ -166,6 +180,7 @@ export function createApp() {
     .route('/statuses', statusRoutes)
     .route('/tasks', taskRoutes)
     .route('/comments', commentRoutes)
+    .route('/attachments', attachmentRoutes)
     .route('/comment-reactions', commentReactionRoutes)
     .route('/comment-reads', commentReadRoutes)
     .route('/notifications', notificationRoutes)

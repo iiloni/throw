@@ -4,6 +4,7 @@ import { eq } from 'drizzle-orm';
 import type { AuthSession } from '../auth';
 import { db } from '../db/client';
 import * as schema from '../db/schema';
+import { env } from '../env';
 import { backupConfig } from './config';
 import { BackupError } from './errors';
 import { createBackup, restoreBackup } from './operations';
@@ -13,7 +14,7 @@ import {
   describeBackup,
   destinationStatus,
   listBackups,
-  pruneBackups,
+  pruneAfterBackup,
   readSchedule,
   writeSchedule,
 } from './store';
@@ -66,8 +67,11 @@ export async function runBackup(
   begin('backup');
   try {
     await first?.();
-    const name = await createBackup(backupConfig, { kind });
-    if (keep) await pruneBackups(backupConfig.backupsDir, kind, keep);
+    const name = await createBackup(backupConfig, {
+      kind,
+      includeAttachments: env.BACKUP_ATTACHMENTS,
+    });
+    if (keep) await pruneAfterBackup(backupConfig, name, keep);
     lastBackup = { finishedAt: new Date().toISOString(), name, error: null };
     return name;
   } catch (error) {
@@ -95,6 +99,7 @@ export async function runRestore(name: string, session: AuthSession['session'] |
       name,
       error: null,
       safetyBackup: outcome.safetyBackup,
+      missingAttachments: outcome.missingAttachments,
     };
   } catch (error) {
     if (!(error instanceof BackupError)) console.error('Restore failed', error);
@@ -103,6 +108,7 @@ export async function runRestore(name: string, session: AuthSession['session'] |
       name,
       error: reason(error),
       safetyBackup: null,
+      missingAttachments: 0,
     };
   } finally {
     running = null;

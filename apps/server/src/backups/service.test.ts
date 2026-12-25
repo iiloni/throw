@@ -29,6 +29,9 @@ const item = (name: string): BackupItem => ({
   appVersion: null,
   users: 1,
   tasks: 0,
+  includesAttachments: true,
+  attachments: 0,
+  missingAttachments: 0,
   secretMatches: true,
   problem: null,
 });
@@ -84,6 +87,7 @@ describe('backupOverview', () => {
     outcome.resolve({
       manifest: {} as RestoreOutcome['manifest'],
       safetyBackup: 'throw-backup-2026-10-02_03-04-05-pre-restore.zip',
+      missingAttachments: 0,
     });
     await restore;
     expect(isBusy()).toBe(false);

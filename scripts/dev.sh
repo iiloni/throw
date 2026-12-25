@@ -62,7 +62,7 @@ install_dependencies() {
     docker volume create throw-pnpm-store >/dev/null
     "${compose[@]}" run --rm --no-deps -u root app sh -c '
         chown "$1:$2" /workspace/node_modules /workspace/apps/*/node_modules \
-            /workspace/packages/*/node_modules /pnpm-store /pnpm-cache
+            /workspace/packages/*/node_modules /pnpm-store /pnpm-cache /data/attachments
     ' sh "$THROW_UID" "$THROW_GID"
     "${compose[@]}" run --rm --no-deps app pnpm install --frozen-lockfile
 }

@@ -11,7 +11,8 @@ const LAST_VERSION = '.last-version';
 const FRESH_MS = 15 * 60 * 1000;
 
 /**
- * Backs up the database before a new version first touches it: when migrations are waiting,
+ * Backs up the database (not the attachments, which an update leaves alone) before a new
+ * version first touches it: when migrations are waiting,
  * or when this release is not the one that ran last. It runs at startup, ahead of the
  * migrations, so it covers every way of updating (`docker compose pull`, an auto-updater,
  * `scripts/update.sh`) without anyone remembering to. Returns the
@@ -46,7 +47,7 @@ export async function backUpBeforeUpdate(config: BackupConfig, keep: number, now
         'is replaced. Mount a volume there (see docs/backups.md).',
     );
   }
-  const name = await createBackup(config, { kind: 'update' });
+  const name = await createBackup(config, { kind: 'update', includeAttachments: false });
   await pruneBackups(config.backupsDir, 'update', keep);
   await remember();
   return name;
