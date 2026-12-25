@@ -261,8 +261,8 @@ export function actAs(
 
 /**
  * What an agent may do now through a token, for something it was handed earlier, such as a link to
- * a file. Null once the token is revoked, or the agent is paused or no longer one of the token's. It does
- * not count as the token calling, which Settings shows.
+ * a file. Null once the token is revoked, or the agent is paused or no longer one of the token's.
+ * It does not count as the token calling, which Settings shows.
  */
 export async function currentActor(tokenId: string, agentId: string): Promise<McpActor | null> {
   const [row] = await db
