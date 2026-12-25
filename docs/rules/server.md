@@ -9,8 +9,12 @@ paths:
   (`memberWorkspaces` in `apps/server/src/lib/workspaces.ts`).
 - Task rows held together are locked in id order (`lockTasksInOrder` in `lib/taskWrites.ts`),
   before any webhook is queued.
-- Electric streams an update for any write to a row, even one that changes no synced column.
-  A task update that changes nothing must skip the `UPDATE` and answer `{ txid: null }`.
+- Answer a `txid` only for a transaction that the shape will stream, or a device keeps its change over
+  newer rows while it waits. In a shape filtered by `user_id` alone (reminders, comment reads,
+  notifications) Electric leaves out a write that changes no synced column, so answer
+  `{ txid: null }`. In one with a subquery it streams them all, which projects and statuses rely on
+  (ADR 0002): do not make those answer null.
+- A task update that changes nothing must skip the `UPDATE` and answer `{ txid: null }`.
 - `mcp/grant.ts` maps every MCP tool to the access tier it needs (`TOOL_ACCESS`) and narrows
   reads and writes to the agent's projects. A new tool needs its entry there.
 - The production server sends a content security policy (`lib/securityHeaders.ts`) that
