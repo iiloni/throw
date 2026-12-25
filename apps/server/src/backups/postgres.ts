@@ -7,7 +7,7 @@ import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
 import { z } from 'zod';
 import type { DatabaseInfo } from './archive';
-import { BackupError } from './errors';
+import { BackupError, CommandError, RolledBackError } from './errors';
 import { LOCK_TIMEOUT_MS } from './lockTimeout';
 
 // Each step opens its own connection instead of the server's pool: the CLI runs these with
@@ -103,7 +103,9 @@ function run(command: string, args: string[], url: string) {
     child.on('close', (code) =>
       code === 0
         ? resolve()
-        : reject(new BackupError(`${command} failed: ${stderr.trim() || `exit code ${code}`}`)),
+        : reject(
+            new CommandError(`${command} failed: ${stderr.trim() || `exit code ${code}`}`, code),
+          ),
     );
   });
 }
@@ -257,16 +259,25 @@ export async function dropLeftScratch(url: string) {
 export async function restoreDatabase(
   url: string,
   dumpFile: string,
-  { workDir, migrationsFolder }: { workDir: string; migrationsFolder: string },
+  {
+    workDir,
+    migrationsFolder,
+    beforeReplace,
+  }: {
+    workDir: string;
+    migrationsFolder: string;
+    /**
+     * Runs once the dump has proved good, just before the live rows are replaced, with the
+     * attachments whose files the new rows expect.
+     */
+    beforeReplace?: (attachments: string[]) => Promise<unknown>;
+  },
 ) {
   const scratchName = `throw_restore_${randomBytes(6).toString('hex')}`;
   const live = connect(url, scratchName);
   let scratchUrl = withDatabase(url, scratchName);
   let sandboxed = false;
   try {
-    // The server's database is migrated already. A new server's (the CLI on a fresh host)
-    // has no tables to restore into yet.
-    await migrate(drizzle(live), { migrationsFolder });
     try {
       const [role] = await live<{ superuser: boolean; powerful: boolean }[]>`
         SELECT rolsuper AS superuser,
@@ -314,14 +325,10 @@ export async function restoreDatabase(
     );
 
     const scratch = connect(scratchUrl);
-    let tables: string[];
+    let restored: string[];
     try {
       await migrate(drizzle(scratch), { migrationsFolder });
-      tables = await publicTables(live);
-      const restored = await publicTables(scratch);
-      if (tables.join() !== restored.join()) {
-        throw new BackupError('The backup’s tables do not match this version of Throw.');
-      }
+      restored = await publicTables(scratch);
     } finally {
       await scratch.end();
     }
@@ -340,6 +347,15 @@ export async function restoreDatabase(
       ],
       scratchUrl,
     );
+
+    await beforeReplace?.(await listedAttachments(scratchUrl));
+    // The server's database is migrated already. A new server's (the CLI on a fresh host)
+    // has no tables to restore into yet.
+    await migrate(drizzle(live), { migrationsFolder });
+    const tables = await publicTables(live);
+    if (tables.join() !== restored.join()) {
+      throw new BackupError('The backup’s tables do not match this version of Throw.');
+    }
     const clearFile = join(workDir, 'clear.sql');
     await writeFile(
       clearFile,
@@ -392,7 +408,13 @@ UPDATE public.comments SET txid = pg_current_xact_id();
         resetFeedFile,
       ],
       url,
-    );
+    ).catch((error: unknown) => {
+      // psql's code for giving up on a script, whose one transaction then never commits. After a
+      // lost connection, which has another code, nobody knows.
+      throw error instanceof CommandError && error.code === 3
+        ? new RolledBackError(error.message)
+        : error;
+    });
   } finally {
     await live
       .unsafe(`DROP DATABASE IF EXISTS "${scratchName}" WITH (FORCE)`)

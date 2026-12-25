@@ -309,6 +309,82 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
     expect(await listed()).toEqual([FILE]);
   }, 40_000);
 
+  it('keeps the copies from before earlier restores when a restore fails', async () => {
+    const name = await createBackup(config, databaseOnly);
+    await restoreBackup(config, at(name));
+    const kept = await safetyBackups();
+    expect(kept).toHaveLength(1);
+    // Damaged where only loading it shows.
+    const bad = await nonsense();
+    for (let i = 0; i < 3; i++)
+      await expect(restoreBackup(config, bad)).rejects.toThrow(/pg_restore failed/);
+    expect(await safetyBackups()).toEqual(kept);
+    // Refused halfway through replacing the rows, which are then still the same as before.
+    await sql`ALTER TABLE tasks ADD CONSTRAINT broken CHECK (false) NOT VALID`;
+    try {
+      for (let i = 0; i < 3; i++)
+        await expect(restoreBackup(config, at(name))).rejects.toThrow(/psql failed/);
+    } finally {
+      await sql`ALTER TABLE tasks DROP CONSTRAINT broken`;
+    }
+    expect(await listed()).toEqual([FILE]);
+    expect(await safetyBackups()).toEqual(kept);
+  }, 60_000);
+
+  it('loses nothing to a restore that is killed halfway, and clears up after it', async () => {
+    const name = await createBackup(config, databaseOnly);
+    // Removed since: the file is set aside, and the restored rows will need it.
+    await sql`DELETE FROM attachments`;
+    await setAside(FILE, config.attachmentsDir);
+    // It gets as far as emptying the tables, and waits there.
+    const reader = await hold('SELECT 1 FROM tasks');
+    const restore = spawn(
+      'node_modules/.bin/tsx',
+      ['src/backups/cli.ts', 'restore', at(name), '--yes'],
+      {
+        detached: true,
+        stdio: 'ignore',
+        env: {
+          ...process.env,
+          DATABASE_URL: config.databaseUrl,
+          BACKUPS_DIR: config.backupsDir,
+          ATTACHMENTS_DIR: config.attachmentsDir,
+        },
+      },
+    );
+    const ended = new Promise((resolve) => restore.once('exit', resolve));
+    try {
+      await expect
+        .poll(
+          async () =>
+            (
+              await control`
+                SELECT 1 FROM pg_locks JOIN pg_database ON pg_database.oid = database
+                WHERE datname = ${databases[0]!} AND NOT granted`
+            ).length,
+          { timeout: 40_000, interval: 100 },
+        )
+        .toBe(1);
+      // Already back in its place: once the rows are in, nobody may be left to do it.
+      expect(await content()).toBe('photo');
+    } finally {
+      process.kill(-restore.pid!, 'SIGKILL');
+      await ended;
+      await reader.end();
+    }
+    expect(await listed()).toEqual([]);
+    expect(await sql`SELECT title FROM tasks`).toEqual([{ title: 'Ship' }]);
+    expect(await scratch()).toHaveLength(2);
+
+    expect((await restoreBackup(config, at(name))).missingAttachments).toBe(0);
+    expect(await scratch()).toEqual([]);
+    expect(await listed()).toEqual([FILE]);
+    expect(await content()).toBe('photo');
+    expect(
+      await readFile(removedPath(FILE, config.attachmentsDir), 'utf8').catch(() => null),
+    ).toBeNull();
+  }, 90_000);
+
   it('clears up after a killed restore at the next start, but not one still under way', async () => {
     const [left, used] = ['a', 'b'].map((id) => `throw_restore_${id}${suffix.slice(1)}`);
     for (const name of [left, used]) {
