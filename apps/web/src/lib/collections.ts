@@ -1,5 +1,5 @@
 import { Capacitor } from '@capacitor/core';
-import { snakeCamelMapper } from '@electric-sql/client';
+import { BackoffDefaults, snakeCamelMapper } from '@electric-sql/client';
 import {
   type PersistedCollectionPersistence,
   type PersistedSyncWrappedOptions,
@@ -76,7 +76,7 @@ import { z } from 'zod';
 import { ApiError, api } from './api';
 import { getAuthToken, removedKey, resolveSignedInUser } from './auth';
 import { clearCommentDrafts } from './commentDrafts';
-import { CompatibilityError } from './compatibility';
+import { CompatibilityError, heedingRetryAfter } from './compatibility';
 import { clearDescriptionDrafts, settleDescriptionDraft } from './descriptionDrafts';
 import {
   createOnlineDetector,
@@ -104,6 +104,7 @@ import {
   shapeFetch,
 } from './shapeFetch';
 import { ShapeLogs } from './shapeLog';
+import { MAX_WAIT_MS, retryingShape, tryAgainSoon } from './shapeRetry';
 import { CRITICAL_COLLECTIONS, startupPhases } from './startupPhases';
 import {
   noteLocalWrite,
@@ -209,7 +210,9 @@ function persisted<TOptions extends object>(options: TOptions, schemaVersion: nu
 /** The stream of a collection, whose id is the name of its shape. */
 const shapeOptions = (shape: string, fetch: typeof globalThis.fetch = shapeFetch) => ({
   url: `${getServerUrl()}/api/shapes/${shape}`,
-  fetchClient: shapeLogs.fetchFor(shape, fetch),
+  fetchClient: shapeLogs.fetchFor(shape, retryingShape(heedingRetryAfter(fetch))),
+  // For the answers it still retries by itself, which say when to come back.
+  backoffOptions: { ...BackoffDefaults, maxDelay: MAX_WAIT_MS },
   headers: { Authorization: () => `Bearer ${getAuthToken() ?? ''}` },
   columnMapper: snakeCamelMapper(),
   // Server times are kept as ISO strings, which compare in order (see `timestampSchema`).
@@ -1658,6 +1661,7 @@ updateConnection();
 window.addEventListener('offline', updateConnection);
 onlineDetector.subscribe(() => {
   updateConnection();
+  if (onlineDetector.isConnected()) tryAgainSoon();
   if (unread) void readOutbox();
 });
 
