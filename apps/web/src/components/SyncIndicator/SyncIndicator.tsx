@@ -1,3 +1,4 @@
+import { CloudAlert } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -10,8 +11,11 @@ const PILL = 'flex w-fit items-center gap-1 rounded-full bg-secondary py-0.5 pr-
 const PILL_BUTTON =
   'min-h-11 rounded-full px-2 font-medium text-brand-link underline-offset-2 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/60 disabled:opacity-60';
 
-/** Says why changes are not reaching the server, and nothing when they are. */
-export function SyncIndicator() {
+/**
+ * Says why changes are not reaching the server, and nothing when they are. `compact` leaves only an
+ * icon of a state that needs the user, for the shut rail, which has no room for words.
+ */
+export function SyncIndicator({ compact = false }: { compact?: boolean }) {
   const { pending, offline, signedOut, incompatibility, sharedTab, blocked } = useSyncStatus();
   const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -67,9 +71,9 @@ export function SyncIndicator() {
   );
   if (blocked && !signedOut && !incompatibility && !offline)
     return (
-      <div className={`${PILL} text-xs`}>
-        {status}
-        <BlockedDetails key={blocked.id} change={blocked} />
+      <div className={compact ? undefined : `${PILL} text-xs`}>
+        {compact ? <span className="sr-only">{status}</span> : status}
+        <BlockedDetails key={blocked.id} change={blocked} compact={compact} />
       </div>
     );
   if (!signedOut)
@@ -96,7 +100,7 @@ export function SyncIndicator() {
  * Says what holds the queue up, and is the way out when it will not end by itself: the change stays
  * first in line, so nothing after it is sent until it gets through or is discarded.
  */
-function BlockedDetails({ change }: { change: BlockedChange }) {
+function BlockedDetails({ change, compact }: { change: BlockedChange; compact: boolean }) {
   const [open, setOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [discarding, setDiscarding] = useState(false);
@@ -116,7 +120,16 @@ function BlockedDetails({ change }: { change: BlockedChange }) {
   }
   return (
     <Popover open={open} onOpenChange={toggle}>
-      <PopoverTrigger className={PILL_BUTTON}>Details</PopoverTrigger>
+      {compact ? (
+        <PopoverTrigger
+          aria-label="Blocked change"
+          className="flex size-10 items-center justify-center rounded-full bg-secondary outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <CloudAlert aria-hidden className="size-5" />
+        </PopoverTrigger>
+      ) : (
+        <PopoverTrigger className={PILL_BUTTON}>Details</PopoverTrigger>
+      )}
       <PopoverContent
         align="end"
         collisionPadding={12}
@@ -127,7 +140,7 @@ function BlockedDetails({ change }: { change: BlockedChange }) {
         <p className="break-words">{change.label}</p>
         <p className="text-muted-foreground">
           {confirming
-            ? 'Discard it? It is undone here and cannot be brought back. The changes after it are then sent.'
+            ? 'Discard this change? It is undone here and cannot be brought back. The changes after it are then sent.'
             : 'A proxy or firewall between this device and your server refuses it. It is kept on this device and tried again, and the changes after it wait.'}
         </p>
         <div className="mt-1 flex justify-end gap-2">

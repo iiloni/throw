@@ -253,6 +253,59 @@ describe('a change that something in front of the server refuses', () => {
     expect(mocks.toast).not.toHaveBeenCalled();
   });
 
+  it.each([{ status: 'ok' }, null, []])(
+    'is kept when that says it went well, in words of its own (%j)',
+    async (foreign) => {
+      mocks.send.mockResolvedValueOnce(foreign);
+      create('1', 'Kitchen');
+      await vi.waitFor(() => expect(status.getSyncStatus().blocked).toMatchObject({ label }));
+      expect(mocks.stored.size).toBe(1);
+      window.dispatchEvent(new Event('online'));
+      await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+      expect(sent()).toEqual(['Kitchen', 'Kitchen']);
+    },
+  );
+
+  it('is named by what was refused, not by the rows that go with it', async () => {
+    const { tagsCollection, tasksCollection, commentsCollection, write } = collections;
+    const [tag, task, other] = ['a', 'b', 'c'].map(
+      (last) => `019bd4c0-0000-7000-8000-00000000000${last}`,
+    ) as [string, string, string];
+    const synced = (collection: object) =>
+      (collection as { _state: { syncedData: Map<string, object> } })._state.syncedData;
+    synced(tagsCollection).set(tag, { id: tag, name: 'Urgent', projectId: other, parentId: null });
+    synced(tasksCollection).set(task, {
+      id: task,
+      workspaceId: other,
+      projectId: other,
+      number: 1,
+      title: 'Bake',
+      description: [],
+      priority: 3,
+      size: null,
+      statusId: other,
+      parentId: null,
+      primaryTagId: tag,
+      position: 'a0',
+      createdAt: '2026-12-01T08:00:00.000Z',
+      closedAt: null,
+      deletedAt: null,
+      descriptionVersion: null,
+    });
+    synced(commentsCollection).set(other, { id: other, taskId: task });
+    mocks.request.mockRejectedValue(await answer(403, { refused: false }));
+    write(() => {
+      tasksCollection.update(task, (draft) => {
+        draft.primaryTagId = null;
+      });
+      tagsCollection.delete(tag);
+      commentsCollection.delete(other);
+    }).isPersisted.promise.catch(() => {});
+    await vi.waitFor(() =>
+      expect(status.getSyncStatus().blocked?.label).toBe('Tag “Urgent” and 1 more'),
+    );
+  });
+
   it('is offline rather than blocked once the connection is gone', async () => {
     mocks.send.mockRejectedValueOnce(await answer(403, { refused: false }));
     mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));

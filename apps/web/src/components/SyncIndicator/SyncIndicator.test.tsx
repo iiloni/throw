@@ -94,6 +94,14 @@ describe('a change that something in front of the server refuses', () => {
     await vi.waitFor(() => expect(mocks.discard).toHaveBeenCalledExactlyOnceWith('write-1'));
   });
 
+  it('keeps a way to the details where there is no room for words', () => {
+    updateSyncStatus({ blocked, pending: 1 });
+    render(<SyncIndicator compact />);
+    expect(screen.getByRole('status')).toHaveTextContent('Blocked · 1 unsaved');
+    fireEvent.click(screen.getByRole('button', { name: 'Blocked change' }));
+    expect(screen.getByRole('button', { name: 'Discard change…' })).toBeVisible();
+  });
+
   it('gives way to being offline, which is why nothing is sent then', () => {
     updateSyncStatus({ blocked, offline: true, pending: 1 });
     render(<SyncIndicator />);
