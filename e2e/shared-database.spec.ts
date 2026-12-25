@@ -150,7 +150,8 @@ test('a tab that others wait for hands the database over after a burst of statem
       control.onmessage = ({ data }) => {
         if (data === 'watch') watched = true;
         if (!watched) return;
-        if (data === 'stop') now = clock();
+        // A whole number, so that adding a limit to it comes to exactly that limit.
+        if (data === 'stop') now = Math.ceil(clock());
         else if (typeof data === 'number') now += data;
         control.postMessage({ taken, asked });
       };

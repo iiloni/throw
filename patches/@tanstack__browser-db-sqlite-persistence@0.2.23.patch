@@ -1,5 +1,5 @@
 diff --git a/dist/assets/opfs-worker-uyjx5Rus.js b/dist/assets/opfs-worker-uyjx5Rus.js
-index 00e65b7d530620f8ed226083c652bde9a2d4b093..99afc90828804ecf135fae65fd1f4ddbedf1af02 100644
+index 00e65b7d530620f8ed226083c652bde9a2d4b093..e374937eaa802923a9e291507f8308842d217387 100644
 --- a/dist/assets/opfs-worker-uyjx5Rus.js
 +++ b/dist/assets/opfs-worker-uyjx5Rus.js
 @@ -5136,6 +5136,12 @@
@@ -101,7 +101,7 @@ index 00e65b7d530620f8ed226083c652bde9a2d4b093..99afc90828804ecf135fae65fd1f4ddb
            } catch (e) {
              this.log?.(`failed to create access handles for ${file.path}`, e);
              this.#releaseAccessHandle(file);
-@@ -5596,6 +5632,21 @@
+@@ -5596,6 +5632,20 @@
        }
        return Promise.resolve();
      }
@@ -113,12 +113,11 @@ index 00e65b7d530620f8ed226083c652bde9a2d4b093..99afc90828804ecf135fae65fd1f4ddb
 +      const { persistentFile } = file;
 +      clearTimeout(persistentFile.releaseTimer);
 +      if (!persistentFile.isHandleRequested || !persistentFile.accessHandle) return;
-+      const now = performance.now();
-+      const done = now - persistentFile.lastUsed >= IDLE_MS || now - persistentFile.heldSince >= MAX_HOLD_MS;
-+      if (done && !persistentFile.isFileLocked) {
++      const left = Math.min(persistentFile.lastUsed + IDLE_MS, persistentFile.heldSince + MAX_HOLD_MS) - performance.now();
++      if (left <= 0 && !persistentFile.isFileLocked) {
 +        persistentFile.isHandleRequested = false;
 +        this.#releaseAccessHandle(file);
-+      } else persistentFile.releaseTimer = setTimeout(() => this.#releaseAfterBurst(file), IDLE_MS);
++      } else persistentFile.releaseTimer = setTimeout(() => this.#releaseAfterBurst(file), left > 0 ? left : IDLE_MS);
 +    }
      /**
       * @param {File} file 
