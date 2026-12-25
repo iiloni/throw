@@ -412,6 +412,8 @@ describe('several accounts on one device', () => {
       '/u/1//evil.example',
       '/u/1///evil.example/x',
       '/u/1/\\\\evil.example',
+      '/u/1/\t/evil.example',
+      '/\n/evil.example',
       '//evil.example',
     ])('never leads to another site: %s', async (path) => {
       const leadsTo = () => new URL(auth.accountPath(user.id, path), 'https://throw.example');

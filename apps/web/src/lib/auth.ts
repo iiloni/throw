@@ -87,7 +87,8 @@ export function accountPath(userId: string, path = '/') {
   // A destination kept from another account's address goes to this one's.
   const plain = path.replace(NUMBERED, '');
   // One leading slash: `//host` is another site, and what follows a number can start that way.
-  const rest = `/${plain.replace(/^[/\\]+/, '')}`;
+  // Browsers read a backslash as a slash and skip tabs and line breaks.
+  const rest = `/${plain.replace(/^[/\\\t\r\n]+/, '')}`;
   return getAccounts().length > 1 ? prefixFor(userId) + rest : rest;
 }
 

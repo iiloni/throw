@@ -192,6 +192,25 @@ describe('signing out', () => {
       expect(assign).toHaveBeenCalledWith('/');
     });
 
+    it('ends the session although the reminders cannot be stopped', async () => {
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      await signInBoth();
+      mocks.stopRinging.mockRejectedValueOnce(new Error('No bridge'));
+      await accounts.signOutCurrentAccount();
+      expect(mocks.serverSignOut).toHaveBeenCalledOnce();
+      expect(auth.getAccounts()).toEqual([{ user: first, token: 'first-token' }]);
+      log.mockRestore();
+    });
+
+    it('leaves although the browser never lets go of its push subscription', async () => {
+      await signInBoth();
+      mocks.stopRinging.mockImplementation(never);
+      void accounts.signOutCurrentAccount();
+      await vi.advanceTimersByTimeAsync(6100);
+      expect(mocks.serverSignOut).toHaveBeenCalledOnce();
+      expect(auth.getAccounts()).toEqual([{ user: first, token: 'first-token' }]);
+    });
+
     it('leaves another account in five seconds, push included', async () => {
       await signInBoth();
       const fetchMock = vi.fn(never);

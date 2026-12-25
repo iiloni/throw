@@ -253,10 +253,15 @@ const SERVER_WAIT_MS = 5000;
  * even with no time left, and has to outlive the page.
  */
 async function leaveServer(account: Account | null, endSession: () => Promise<unknown>) {
-  const timeUp = new Promise<void>((resolve) => setTimeout(resolve, SERVER_WAIT_MS));
+  const after = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+  const timeUp = after(SERVER_WAIT_MS);
   // While the session still stands, so the server stops sending this browser its reminders
-  // (ADR 0021). The accounts that stay keep ringing.
-  await stopRinging(account);
+  // (ADR 0021). The accounts that stay keep ringing. A server that does not answer takes up all
+  // the time, and the browser then needs a moment to drop its subscription instead.
+  const quiet = stopRinging(account).catch((error: unknown) => {
+    console.error('Could not stop reminders for the account', error);
+  });
+  await Promise.race([quiet, after(SERVER_WAIT_MS + 1000)]);
   await Promise.race([endSession().catch(() => undefined), timeUp]);
 }
 

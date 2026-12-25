@@ -97,7 +97,8 @@ warn first about changes that have not synced. `unsyncedChanges` reads the outbo
 the account may be open in no tab, or another tab may keep its outbox. A store that cannot be
 read is a reason to ask too, and the question then says so instead of giving a number. The server
 gets five seconds in all to drop the browser's push subscription and end the session, then the
-device forgets the account; the request to end it goes on in the background.
+device forgets the account; the request to end it goes on in the background. A push subscription
+the server was not told about in time is dropped by the browser, which gets one second more.
 
 **An expired session keeps its data and leaves the others signed in.** The sync indicator's
 "sign in again" (ADR 0002) forgets only the page's account and returns to its page once the
