@@ -4,7 +4,8 @@ Status: accepted (2026-11-22); quiet windows added 2026-11-23, made webhook-wide
 typing heartbeat added 2026-12-04, quiet mode added 2026-12-04, mention webhooks added
 2026-12-09, woken by replies 2026-12-11, linked to agents with project changes 2026-12-12 and
 filtered by kind, status and source 2026-12-13, quiet mode's preview of what it holds
-2026-12-13, status filters limited to status changes 2026-12-15 (THR-293)
+2026-12-13, status filters limited to status changes 2026-12-15 (THR-293), filters editable by
+agents 2026-12-25 (THR-332)
 
 ## Context
 
@@ -479,6 +480,13 @@ default and the server reads a missing value as 0 on create and unchanged on upd
 older app keeps working. The list answers `quietWindow: true`. A new app shows the control,
 and sends the field, only when it does: create and update bodies are strict, so an older
 server would refuse it. A webhook from an older server reads as 0.
+
+Agents with Full access can list webhooks and change their name, filters, quiet window and whether
+they are on over MCP (THR-332). [ADR 0014](0014-mcp-server.md#webhook-and-agent-settings) has the
+limits. Creating, deleting, testing and retargeting a webhook, its address and secret, and quiet
+mode stay in Settings alone. The list answers each webhook's `agentChanges`, the latest changes
+agents made with their old values. An older app ignores it, and a new one reads its absence as
+none.
 
 ## Consequences
 

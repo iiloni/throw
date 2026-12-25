@@ -1,8 +1,8 @@
 import { zValidator } from '@hono/zod-validator';
 import {
+  type AgentChange,
   compareStatuses,
   createWebhookSchema,
-  mentionsOnly,
   setWebhookQuietModeSchema,
   updateWebhookSchema,
   type Webhook,
@@ -19,26 +19,35 @@ import { Hono } from 'hono';
 import { uuidv7 } from 'uuidv7';
 import { z } from 'zod';
 import type { AppEnv } from '../context';
-import { type Db, db, type Transaction } from '../db/client';
+import { db } from '../db/client';
 import { agentProjectScopes, agents, projects, statuses, webhooks, workspaces } from '../db/schema';
+import { agentChangesOf, changedSince, undoable } from '../lib/agentChanges';
 import { requireUser } from '../lib/requireUser';
 import { isMember, memberWorkspaces } from '../lib/workspaces';
 import { webhookPolicy, webhookSecretKey } from '../webhooks/config';
-import { buildPayload, dropUnfollowed, shortenWaiting } from '../webhooks/enqueue';
+import { buildPayload } from '../webhooks/enqueue';
 import { checkWebhookUrl } from '../webhooks/policy';
 import { queuedDeliveries } from '../webhooks/queued';
 import { quietModeState, setQuietMode } from '../webhooks/quietMode';
 import { sendWebhook } from '../webhooks/send';
 import { decryptSecret, encryptSecret, newWebhookSecret } from '../webhooks/signing';
+import {
+  activeProject,
+  checkAgent,
+  checkStatuses,
+  existingStatuses,
+  updateWebhook,
+} from '../webhooks/update';
 import { recordOutcome } from '../webhooks/worker';
 
 type Row = typeof webhooks.$inferSelect;
 
 /**
  * Metadata only: the secret is shown when it is made and never again. `existing`: the statuses
- * that still exist, as a deleted one leaves a webhook's status filter.
+ * that still exist, as a deleted one leaves a webhook's status filter. `changes`: what agents
+ * changed about it.
  */
-function metadata(row: Row, existing?: ReadonlySet<string>): Webhook {
+function metadata(row: Row, existing?: ReadonlySet<string>, changes: AgentChange[] = []): Webhook {
   return {
     id: row.id,
     workspaceId: row.workspaceId,
@@ -59,120 +68,18 @@ function metadata(row: Row, existing?: ReadonlySet<string>): Webhook {
     lastDeliveryStatus: row.lastDeliveryStatus ?? null,
     lastResponseStatus: row.lastResponseStatus ?? null,
     lastError: row.lastError ?? null,
+    agentChanges: changes,
   };
 }
 
-/** A project the user can reach, active, in the given workspace. */
-async function activeProject(
-  queryable: Db | Transaction,
-  userId: string,
-  workspaceId: string,
-  projectId: string,
-) {
-  const [project] = await queryable
-    .select({ id: projects.id, key: projects.key })
-    .from(projects)
-    .where(
-      and(
-        eq(projects.id, projectId),
-        eq(projects.workspaceId, workspaceId),
-        isNull(projects.deletedAt),
-        inArray(projects.workspaceId, memberWorkspaces(queryable, userId)),
-      ),
-    );
-  return project;
+/** A webhook as the app keeps it, read again after a change of its own. */
+async function described(row: Row) {
+  const [existing, changes] = await Promise.all([
+    existingStatuses(db, row),
+    agentChangesOf(db, row.userId, 'webhook', [row.id]),
+  ]);
+  return metadata(row, existing, changes.get(row.id));
 }
-
-/**
- * Checks the agent a webhook links to (THR-216): the user's own in the workspace, reaching the
- * webhook's project, if it has one, through its project scope (THR-252), since the webhook
- * follows only what the agent may read. Held until the write commits, so a merge, deletion or
- * change of the agent's projects waits for it. Answers what is wrong, or null.
- */
-async function checkAgent(
-  tx: Transaction,
-  userId: string,
-  workspaceId: string,
-  agentId: string,
-  projectId: string | null,
-) {
-  const [agent] = await tx
-    .select({ id: agents.id, name: agents.name, projectScope: agents.projectScope })
-    .from(agents)
-    .where(
-      and(
-        eq(agents.id, agentId),
-        eq(agents.userId, userId),
-        eq(agents.workspaceId, workspaceId),
-        inArray(agents.workspaceId, memberWorkspaces(tx, userId)),
-      ),
-    )
-    .for('key share');
-  if (!agent) return agentNotFound;
-  if (projectId === null || agent.projectScope === 'all') return null;
-  const [reached] = await tx
-    .select({ projectId: agentProjectScopes.projectId })
-    .from(agentProjectScopes)
-    .where(
-      and(eq(agentProjectScopes.agentId, agent.id), eq(agentProjectScopes.projectId, projectId)),
-    );
-  return reached
-    ? null
-    : {
-        error: `${agent.name} cannot reach that project. Choose one of its projects, or change its access in Settings → Agents.`,
-      };
-}
-
-/**
- * Checks a status filter (THR-165): every status one of the project's. Answers what is wrong, or
- * null.
- */
-async function checkStatuses(
-  tx: Transaction,
-  userId: string,
-  projectId: string,
-  statusIds: readonly string[],
-) {
-  const found = await tx
-    .select({ id: statuses.id })
-    .from(statuses)
-    .where(
-      and(
-        eq(statuses.projectId, projectId),
-        inArray(statuses.id, [...statusIds]),
-        inArray(statuses.workspaceId, memberWorkspaces(tx, userId)),
-      ),
-    );
-  return found.length === statusIds.length
-    ? null
-    : { error: 'Choose statuses of the webhook’s project' };
-}
-
-/** Of a webhook's status filter, the statuses its project still has, for `metadata`. */
-async function existingStatuses(queryable: Db | Transaction, row: Row) {
-  if (!row.projectId || !row.statusIds?.length) return undefined;
-  const found = await queryable
-    .select({ id: statuses.id })
-    .from(statuses)
-    .where(
-      and(
-        eq(statuses.projectId, row.projectId),
-        eq(statuses.workspaceId, row.workspaceId),
-        inArray(statuses.id, row.statusIds),
-      ),
-    );
-  return new Set(found.map(({ id }) => id));
-}
-
-const filtersNeed = {
-  error: 'Filters apply to every change in a project, not to an agent’s mentions alone',
-};
-const statusesNeed = { error: 'Choose a project to filter by status' };
-
-const agentNotFound = { error: 'Choose one of your agents in the webhook’s workspace' };
-const triggerNeeds = {
-  error: 'Every change in a project and an agent’s mentions needs both an agent and a project',
-};
 
 const ownWebhook = (userId: string, id: string) =>
   db
@@ -241,6 +148,12 @@ export const webhookRoutes = new Hono<AppEnv>()
         .from(statuses)
         .where(inArray(statuses.workspaceId, memberWorkspaces(db, userId))),
     ]);
+    const changes = await agentChangesOf(
+      db,
+      userId,
+      'webhook',
+      rows.map(({ id }) => id),
+    );
     boardStatuses.sort(compareStatuses);
     const existing = new Set(boardStatuses.map(({ id }) => id));
     const selected = own.filter(({ projectScope }) => projectScope === 'selected');
@@ -258,7 +171,7 @@ export const webhookRoutes = new Hono<AppEnv>()
       : [];
     return c.json(
       webhooksResponseSchema.parse({
-        webhooks: rows.map((row) => metadata(row, existing)),
+        webhooks: rows.map((row) => metadata(row, existing, changes.get(row.id))),
         quietWindow: true,
         mentionTargets: true,
         agentTriggers: true,
@@ -391,7 +304,7 @@ export const webhookRoutes = new Hono<AppEnv>()
   .patch('/:id', idParam, zValidator('json', updateWebhookSchema), async (c) => {
     const userId = c.get('user')!.id;
     const { id } = c.req.valid('param');
-    const body = c.req.valid('json');
+    const { undoes, ...body } = c.req.valid('json');
     let url: string | undefined;
     if (body.url !== undefined) {
       const checked = checkWebhookUrl(body.url, webhookPolicy);
@@ -399,111 +312,31 @@ export const webhookRoutes = new Hono<AppEnv>()
       url = checked.checked.url.toString();
     }
     const updated = await db.transaction(async (tx) => {
-      // Read under the row's lock, so the target and filters worked out from it are those this
-      // write replaces: a concurrent edit of its project would otherwise keep a status filter
-      // of the project it left. No key update, so writes queueing for it, which hold its key,
-      // go on meanwhile.
-      const [current] = await tx
-        .select()
-        .from(webhooks)
-        .where(and(eq(webhooks.id, id), eq(webhooks.userId, userId)))
-        .for('no key update');
-      // A webhook for a workspace the owner has left can still be listed and deleted.
-      if (!current || !(await isMember(tx, userId, current.workspaceId))) return 'webhook';
-      if (body.projectId && !(await activeProject(tx, userId, current.workspaceId, body.projectId)))
-        return 'project';
-      const target = {
-        projectId: body.projectId !== undefined ? body.projectId : current.projectId,
-        mentionAgentId:
-          body.mentionAgentId !== undefined ? body.mentionAgentId : current.mentionAgentId,
-        agentTrigger: body.agentTrigger ?? current.agentTrigger,
-      };
-      if (
-        target.agentTrigger === 'project_and_mentions' &&
-        (!target.mentionAgentId || !target.projectId)
-      ) {
-        // An app from before THR-252 sends no trigger: clearing the agent or the project leaves
-        // what it shows, a plain webhook or one of the agent's mentions alone.
-        if (body.agentTrigger) return triggerNeeds;
-        target.agentTrigger = 'mentions';
+      if (undoes) {
+        // Held as `updateWebhook` holds it, so nothing changes between this check and the undo.
+        const [current] = await tx
+          .select()
+          .from(webhooks)
+          .where(
+            and(
+              eq(webhooks.id, id),
+              eq(webhooks.userId, userId),
+              inArray(webhooks.workspaceId, memberWorkspaces(tx, userId)),
+            ),
+          )
+          .for('no key update');
+        if (!current) return 'webhook';
+        const now = metadata(current, await existingStatuses(tx, current));
+        if (!(await undoable(tx, userId, { kind: 'webhook', id }, undoes, now)))
+          return 'changed-since';
       }
-      // Filters follow the target (THR-165). Left out, they stay, except that an agent's
-      // mentions alone take none and a status filter goes with the project it named, so an app
-      // from before filters can still retarget a filtered webhook.
-      const alone = mentionsOnly(target);
-      if (alone && (body.changeTypes || body.statusIds)) return filtersNeed;
-      if (!target.projectId && body.statusIds) return statusesNeed;
-      const changeTypes = alone
-        ? null
-        : body.changeTypes !== undefined
-          ? body.changeTypes
-          : current.changeTypes;
-      const statusIds =
-        alone || !target.projectId
-          ? null
-          : body.statusIds !== undefined
-            ? body.statusIds
-            : target.projectId === current.projectId
-              ? current.statusIds
-              : null;
-      const filters = {
-        changeTypes,
-        statusIds,
-        ignoreTokenWrites: body.ignoreTokenWrites ?? current.ignoreTokenWrites,
-        ignoreIntegrationWrites: body.ignoreIntegrationWrites ?? current.ignoreIntegrationWrites,
-      };
-      const retargeted =
-        target.projectId !== current.projectId ||
-        target.mentionAgentId !== current.mentionAgentId ||
-        target.agentTrigger !== current.agentTrigger;
-      const same = (a: readonly string[] | null, b: readonly string[] | null) =>
-        a === b ||
-        (a !== null && b !== null && a.length === b.length && a.every((x) => b.includes(x)));
-      const refiltered =
-        !same(changeTypes, current.changeTypes) ||
-        !same(statusIds, current.statusIds) ||
-        filters.ignoreTokenWrites !== current.ignoreTokenWrites ||
-        filters.ignoreIntegrationWrites !== current.ignoreIntegrationWrites;
-      // A change of the agent or its project is checked again; a rename leaves be one whose
-      // agent's scope has narrowed since, which follows nothing there meanwhile.
-      if (retargeted && target.mentionAgentId) {
-        const refused = await checkAgent(
-          tx,
-          userId,
-          current.workspaceId,
-          target.mentionAgentId,
-          target.projectId,
-        );
-        if (refused) return refused;
-      }
-      if (statusIds && body.statusIds !== undefined) {
-        const refused = await checkStatuses(tx, userId, target.projectId!, statusIds);
-        if (refused) return refused;
-      }
-      const [row] = await tx
-        .update(webhooks)
-        .set({
-          ...body,
-          ...(url === undefined ? {} : { url }),
-          agentTrigger: target.agentTrigger,
-          changeTypes,
-          statusIds,
-        })
-        .where(and(eq(webhooks.id, id), eq(webhooks.userId, userId)))
-        .returning();
-      if (!row) return 'webhook';
-      if (body.quietWindowSeconds !== undefined)
-        await shortenWaiting(tx, row, body.quietWindowSeconds);
-      // What waits under a wider target than the new one would never have been queued.
-      if (retargeted || refiltered) await dropUnfollowed(tx, row, { ...target, ...filters });
-      return { row, existing: await existingStatuses(tx, row) };
+      return updateWebhook(tx, userId, id, { ...body, ...(url === undefined ? {} : { url }) });
     });
     if (updated === 'webhook') return c.json({ error: 'Webhook not found' }, 404);
     if (updated === 'project') return c.json({ error: 'Project not found' }, 404);
+    if (updated === 'changed-since') return c.json(changedSince, 409);
     if ('error' in updated) return c.json(updated, 400);
-    return c.json(
-      webhookResponseSchema.parse({ webhook: metadata(updated.row, updated.existing) }),
-    );
+    return c.json(webhookResponseSchema.parse({ webhook: await described(updated) }));
   })
   .delete('/:id', idParam, async (c) => {
     const { id } = c.req.valid('param');
@@ -529,7 +362,7 @@ export const webhookRoutes = new Hono<AppEnv>()
     return c.json(
       webhookSecretResponseSchema.parse({
         secret,
-        webhook: metadata(updated, await existingStatuses(db, updated)),
+        webhook: await described(updated),
       }),
     );
   })
@@ -580,7 +413,7 @@ export const webhookRoutes = new Hono<AppEnv>()
       webhookTestResponseSchema.parse({
         deliveryId,
         ...result,
-        webhook: metadata(updated, await existingStatuses(db, updated)),
+        webhook: await described(updated),
       }),
     );
   });

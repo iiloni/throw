@@ -1,6 +1,7 @@
 import { getTableName } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import {
+  agentChanges,
   githubConnections,
   githubDeliveries,
   mcpStructureOperations,
@@ -31,6 +32,7 @@ const serverOnly = [
   webhooks,
   webhookDeliveries,
   webhookQuietModes,
+  agentChanges,
   githubConnections,
   githubDeliveries,
   projectGithubConnections,

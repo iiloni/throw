@@ -90,8 +90,10 @@ what is particular to one project in that project's settings. Connected clients
 [read both](decisions/0014-mcp-server.md#workflow-instructions). On upgrade, existing agents
 with **Full** access can edit their own role instructions and instructions for projects they
 reach. With access to every project, they can also edit workspace instructions and the role
-instructions of other agents sharing their token. Choose **Contributor** or **Read & comment**
-in **Settings → Agents** for clients that should never edit instructions.
+instructions of other agents sharing their token. They can also tune the filters of webhooks
+that wake them or stay within their projects and edit agents' names and looks, which Settings shows with an undo
+([limits](decisions/0014-mcp-server.md#webhook-and-agent-settings)). Choose **Contributor** or
+**Read & comment** in **Settings → Agents** for clients that should never do so.
 
 Use the existing HTTPS proxy and preserve the configured Host and the Authorization
 header. Disable caching on this path and keep credentials and request bodies out of proxy

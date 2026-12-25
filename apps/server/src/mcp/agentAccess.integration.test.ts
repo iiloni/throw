@@ -783,7 +783,7 @@ describe.skipIf(!testPostgres)(
       }
     });
 
-    it('limits agent edits to role instructions', async () => {
+    it('limits agent edits to role instructions, name and look', async () => {
       const { secret } = await agentWithToken('Curious');
       const response = await mcp(secret, 'tools/list');
       const { result } = z
@@ -792,6 +792,7 @@ describe.skipIf(!testPostgres)(
       expect(result.tools.length).toBeGreaterThan(0);
       expect(result.tools.filter(({ name }) => /agent|access|scope/.test(name))).toEqual([
         { name: 'update_agent_instructions' },
+        { name: 'update_agent' },
       ]);
     });
   },

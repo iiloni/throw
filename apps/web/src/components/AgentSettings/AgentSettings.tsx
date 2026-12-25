@@ -6,9 +6,11 @@ import {
   agentNameSchema,
   agentSubtitleSchema,
   type Color,
+  colorSchema,
   MAX_AGENT_SUBTITLE_LENGTH,
   type Project,
   type UpdateAgent,
+  updateAgentSchema,
   type Workspace,
 } from '@throw/shared';
 import {
@@ -27,9 +29,18 @@ import {
 import { type FormEvent, useContext, useEffect, useId, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { AgentAvatar, isAgentIcon } from '@/components/AgentAvatar/AgentAvatar';
-import { ColorPicker } from '@/components/ColorPicker/ColorPicker';
+import {
+  AgentChanges,
+  type SettingWords,
+  undoFields,
+} from '@/components/AgentChanges/AgentChanges';
+import { ColorPicker, colorName } from '@/components/ColorPicker/ColorPicker';
 import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurface';
-import { ProjectIcon } from '@/components/ProjectIcon/ProjectIcon';
+import {
+  PROJECT_ICON_LABELS,
+  ProjectIcon,
+  type ProjectIconName,
+} from '@/components/ProjectIcon/ProjectIcon';
 import { ProjectIconPicker } from '@/components/ProjectIconPicker/ProjectIconPicker';
 import { SettingsRow, SettingsSection } from '@/components/SettingsSection/SettingsSection';
 import { Button } from '@/components/ui/button';
@@ -43,6 +54,7 @@ import {
   ensureAgentAccessSupport,
   useAgentAccessSupport,
   useMcpInstructionWritesSupport,
+  useMcpSettingWritesSupport,
 } from '@/lib/compatibility';
 import { McpSettingsContext } from '@/lib/mcpSettings';
 import { refreshMentionables } from '@/lib/mentionables';
@@ -236,6 +248,25 @@ export function sharedDeleteNotice(agent: Pick<Agent, 'name' | 'sharedConnection
     : stay;
 }
 
+const CHANGE_WORDS: SettingWords = {
+  name: { label: 'Name', say: String },
+  subtitle: { label: 'Role', say: (value) => (value ? String(value) : 'None') },
+  color: {
+    label: 'Color',
+    say: (value) => {
+      const color = colorSchema.safeParse(value);
+      return color.success ? colorName(color.data) : 'None';
+    },
+  },
+  icon: {
+    label: 'Icon',
+    say: (value) => {
+      if (typeof value !== 'string') return 'None';
+      return isAgentIcon(value) ? PROJECT_ICON_LABELS[value as ProjectIconName] : value;
+    },
+  },
+};
+
 const TIERS: { value: AgentAccess; icon: LucideIcon; description: string }[] = [
   {
     value: 'read_comment',
@@ -318,6 +349,20 @@ function AgentCard({
           </Button>
         }
       >
+        {agent.agentChanges.length > 0 && (
+          <div className="flex px-4 py-1">
+            <AgentChanges
+              changes={agent.agentChanges}
+              words={CHANGE_WORDS}
+              undo={(change) => {
+                const body = updateAgentSchema.safeParse(undoFields(change, agent));
+                return body.success
+                  ? async () => onChanged(await api.updateAgent(agent.id, body.data))
+                  : null;
+              }}
+            />
+          </div>
+        )}
         <SettingsRow
           label="Paused"
           description={
@@ -682,6 +727,7 @@ function AccessForm({
   onClose: () => void;
 }) {
   const instructionWrites = useMcpInstructionWritesSupport();
+  const settingWrites = useMcpSettingWritesSupport();
   const [access, setAccess] = useState<AgentAccess>(agent.access);
   const [scoped, setScoped] = useState(agent.projectIds !== null);
   const [chosen, setChosen] = useState<ReadonlySet<string>>(() => new Set(agent.projectIds ?? []));
@@ -734,9 +780,11 @@ function AccessForm({
               icon={tier.icon}
               label={AGENT_ACCESS_LABELS[tier.value]}
               description={
-                tier.value === 'full' && instructionWrites
-                  ? 'Also manages projects, statuses and tags, and edits workflow and role instructions.'
-                  : tier.description
+                tier.value !== 'full' || !instructionWrites
+                  ? tier.description
+                  : settingWrites
+                    ? 'Also manages projects, statuses and tags, and edits workflow and role instructions, what webhooks send, and agents’ names and looks.'
+                    : 'Also manages projects, statuses and tags, and edits workflow and role instructions.'
               }
             />
           ))}
@@ -759,7 +807,7 @@ function AccessForm({
             label="Selected projects"
             description={
               instructionWrites
-                ? 'Only the ones you choose. It cannot create or reorder projects, edit workspace instructions or change another agent’s instructions.'
+                ? `Only the ones you choose. It cannot create or reorder projects, edit workspace instructions or change another agent’s instructions${settingWrites ? ', name or look, and sees only webhooks that stay within them' : ''}.`
                 : 'Only the ones you choose. It cannot create or reorder projects.'
             }
           />

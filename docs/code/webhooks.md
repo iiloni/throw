@@ -14,6 +14,7 @@ them.
 | File in `webhooks/` | Does |
 | --- | --- |
 | `enqueue.ts` | Decides which webhooks a change concerns (`followsChange`, `agentReaches`), queues it, and drops what a retargeted or narrowed webhook no longer follows (`dropUnfollowed`, `dropUnreached`). `extendWaiting` pushes waiting deliveries back while a description is typed. |
+| `update.ts` | `updateWebhook`, the one edit behind Settings' `PATCH` and MCP's `update_webhook`: checks filters against the target and brings forward or drops what waits. |
 | `filters.ts` | Kinds of change, statuses and sources. `typesFor` removes `moved` when neither end of a move is chosen, and `viewOf` narrows an update by what is left, so an excluded move takes its position with it. |
 | `fold.ts` | Folds a quiet window's changes to one task or project into their net effect. |
 | `quietMode.ts`, `queued.ts` | Quiet mode, and the summary of what ending it sends. |
@@ -28,7 +29,8 @@ webhooks.
 
 Settings manages webhooks at `/settings/webhooks` (`components/Webhooks`): `WebhookFilters.tsx`
 has the filters, and `AgentWebhooks.tsx` lists and adds an agent's linked webhooks on its card in
-Settings → Agents, sharing `WebhookSurfaces`. `lib/typingHeartbeat.ts` sends
+Settings → Agents, sharing `WebhookSurfaces`. `WebhookChanges.tsx` shows under a webhook's row what
+agents changed about it (`agents.md`, "Settings over MCP"). `lib/typingHeartbeat.ts` sends
 `POST /api/tasks/:id/typing` while a description is a draft.
 
 ## Quiet mode in the app

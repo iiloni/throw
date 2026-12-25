@@ -2,6 +2,7 @@ import type {
   ActivityChange,
   ActivityKind,
   AgentAccess,
+  AgentChange,
   AgentScope,
   Color,
   CommentBody,
@@ -851,6 +852,37 @@ export const webhooks = pgTable(
       'webhooks_filters_target',
       sql`${table.mentionAgentId} IS NULL OR ${table.agentTrigger} = 'project_and_mentions' OR (${table.changeTypes} IS NULL AND ${table.statusIds} IS NULL)`,
     ),
+  ],
+);
+
+/**
+ * What agents changed about webhooks and agents over MCP (THR-332, ADR 0014): the latest few of
+ * each, for its owner to see and undo in Settings. Server-only, and like webhooks left out of
+ * backups and cleared by a restore. Rows go with the webhook or agent they are about.
+ */
+export const agentChanges = pgTable(
+  'agent_changes',
+  {
+    id: uuid().primaryKey(),
+    workspaceId: uuid()
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    webhookId: uuid().references(() => webhooks.id, { onDelete: 'cascade' }),
+    agentId: uuid().references(() => agents.id, { onDelete: 'cascade' }),
+    /** Who made the change, as history records it: the id follows a merge, the names stay. */
+    viaAgentId: uuid().notNull(),
+    viaAgentName: text().notNull(),
+    viaTokenName: text().notNull(),
+    fields: jsonb().$type<AgentChange['fields']>().notNull(),
+    // Not the transaction's start: one that waited for the row's lock began before the change
+    // it waited for.
+    createdAt: timestamp({ withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  },
+  (table) => [
+    index().on(table.workspaceId),
+    index().on(table.webhookId),
+    index().on(table.agentId),
+    check('agent_changes_target', sql`num_nonnulls(${table.webhookId}, ${table.agentId}) = 1`),
   ],
 );
 

@@ -38,6 +38,15 @@ export const CHANGE_TYPE_LABELS: Record<WebhookChangeType, string> = {
   structure: 'Project setup',
 };
 
+/** A quiet window in words: `30 seconds`, `2 minutes`, `1 min 30 s`. */
+export function quietWindowLabel(seconds: number) {
+  if (seconds < 60) return `${seconds} second${seconds === 1 ? '' : 's'}`;
+  const minutes = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+  if (rest) return `${minutes} min ${rest} s`;
+  return `${minutes} minute${minutes === 1 ? '' : 's'}`;
+}
+
 /** What keeps the filters from being saved, if anything. */
 export function filterIssue(value: FilterValue) {
   if (value.changeTypes?.length === 0) return 'Choose at least one kind of change.';

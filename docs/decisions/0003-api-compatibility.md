@@ -39,7 +39,8 @@ Workflow instructions use `workflowInstructions: true` the same way: rows from a
 have no `instructions`, the new client hides the field and keeps queued instruction writes, and
 an older client ignores the column and leaves it alone when it edits other fields.
 Servers that also let Full agents edit instructions over MCP advertise `mcpInstructionWrites`.
-OAuth consent and Settings describe that permission only when the server advertises it.
+`mcpSettingWrites` says the same of webhooks' filters and agents' names and looks (THR-332).
+OAuth consent and Settings describe each permission only when the server advertises it.
 
 ## Consequences
 

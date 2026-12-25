@@ -19,6 +19,8 @@ export const compatibilitySchema = protocolRangeSchema.safeExtend({
   workflowInstructions: z.boolean().default(false),
   /** Full agents can edit workflow and role instructions over MCP (THR-281). */
   mcpInstructionWrites: z.boolean().default(false),
+  /** Full agents can edit webhooks' filters and agents' names and looks over MCP (THR-332). */
+  mcpSettingWrites: z.boolean().default(false),
   commentReactions: z.boolean().default(false),
   customProjectIcons: z.boolean().default(false),
   reminders: z.boolean().default(false),
