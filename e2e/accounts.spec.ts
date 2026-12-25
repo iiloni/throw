@@ -292,6 +292,58 @@ test('tabs show different accounts side by side, and signing one out leaves the 
   await expect(page.getByRole('button', { name: 'Back to your tasks' })).toBeHidden();
 });
 
+test('a page kept open after its account signed out does not act as another', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'Whose request it is does not depend on the layout.');
+  test.slow();
+  const first = await signUp(page);
+  const tab = await page.context().newPage();
+  await tab.goto('/');
+  await expect(tab.getByRole('heading', { name: 'Personal' })).toBeVisible({
+    timeout: APP_LOAD_TIMEOUT,
+  });
+  // The browser's cookie is now the second account's.
+  await addAccount(page);
+  // An open draft keeps the first account's page from leaving.
+  await tab.evaluate(async () => {
+    const { holdUpdateReload } = await import(
+      /* @vite-ignore */ '/src/lib/useUpdateReloadBlocked.ts'
+    );
+    holdUpdateReload();
+  });
+  await signOutAccount(page, first);
+  const asked = () =>
+    tab.evaluate(async () => {
+      const { api } = await import(/* @vite-ignore */ '/src/lib/api.ts');
+      const { authClient, getAuthToken } = await import(/* @vite-ignore */ '/src/lib/auth.ts');
+      const status = await api.mcpTokens().then(
+        () => 200,
+        (error: { status?: number }) => error.status,
+      );
+      return { token: getAuthToken(), status, session: (await authClient.getSession()).data };
+    });
+  await expect.poll(asked).toEqual({ token: null, status: 401, session: null });
+});
+
+test('signing out does not wait for a server that never answers', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'Signing out does not depend on the layout.');
+  const account = await signUp(page);
+  await page.goto('/settings/account');
+  let asked = 0;
+  await page.route('**/api/auth/sign-out', () => {
+    asked += 1;
+  });
+  await page
+    .getByRole('button', { name: 'Sign out', exact: true })
+    .click({ timeout: APP_LOAD_TIMEOUT });
+  await expect(page).toHaveURL(/\/login$/, { timeout: APP_LOAD_TIMEOUT });
+  expect(asked).toBe(1);
+  expect(await page.evaluate(() => localStorage.getItem('throw-auth-token'))).toBeNull();
+  await expect.poll(() => storedFor(page, account)).toEqual({ database: false, outbox: false });
+});
+
 test('an address names its account, as a bookmark of it does', async ({ page, isMobile }) => {
   test.skip(isMobile, 'Addresses do not depend on the layout.');
   const first = await signUp(page);

@@ -85,8 +85,9 @@ const prefixFor = (userId: string) => `/u/${accountNumbers()[userId]}`;
 export function accountPath(userId: string, path = '/') {
   if (!numbersAddresses()) return path;
   // A destination kept from another account's address goes to this one's.
-  const plain = path.replace(NUMBERED, '') || '/';
-  const rest = plain.startsWith('/') ? plain : `/${plain}`;
+  const plain = path.replace(NUMBERED, '');
+  // One leading slash: `//host` is another site, and what follows a number can start that way.
+  const rest = `/${plain.replace(/^[/\\]+/, '')}`;
   return getAccounts().length > 1 ? prefixFor(userId) + rest : rest;
 }
 
@@ -420,6 +421,12 @@ export const authClient = createAuthClient({
   basePath: '/api/auth',
   fetchOptions: {
     auth: { type: 'Bearer', token: () => getAuthToken() ?? '' },
+    // The cookie is whichever account signed in last. A page whose own session is gone must not
+    // act as that one; signing in names its account itself.
+    onRequest: (context) =>
+      context.headers.has('authorization') || /\/(sign-in|sign-up)\//.test(String(context.url))
+        ? context
+        : { ...context, credentials: 'omit' as const },
     onSuccess: (context) => {
       const token = context.response.headers.get('set-auth-token');
       const url = String(context.request.url);

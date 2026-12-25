@@ -29,4 +29,6 @@ paths:
 
 - All clients authenticate with Better Auth bearer tokens (`set-auth-token` header), not
   cookies, so the Android app on another origin shares the web app's code path. Only the
-  signed token from `set-auth-token` works as a bearer token.
+  signed token from `set-auth-token` works as a bearer token. The server ignores the session
+  cookie, which can be another account's, and a request without a token must send no cookies:
+  `compatibleFetch` sees to that, and a request made any other way does it itself (ADR 0016).

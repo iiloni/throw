@@ -267,11 +267,21 @@ function headersOf(input: Parameters<typeof fetch>[0], init?: RequestInit) {
   return headers;
 }
 
+/**
+ * The browser's session cookie is whichever account signed in last. An older server answers
+ * for that one when a request has no token, as on a page whose account another tab signed out, so
+ * such a request takes no cookies along. Beside a token they are harmless, and needed by MCP
+ * consent (ADR 0014) and by a proxy with a sign-in of its own.
+ */
+export function credentialsFor(headers: Headers): RequestCredentials {
+  return /^Bearer \S/.test(headers.get('Authorization') ?? '') ? 'same-origin' : 'omit';
+}
+
 export const compatibleFetch: typeof fetch = async (input, init) => {
   await ensureCompatible();
   const headers = headersOf(input, init);
   headers.set(API_PROTOCOL_HEADER, String(API_PROTOCOL_VERSION));
-  const response = await fetch(input, { ...init, headers });
+  const response = await fetch(input, { ...init, credentials: credentialsFor(headers), headers });
   if (response.status === 401 && !sentStaleToken(headers)) updateSyncStatus({ signedOut: true });
   await observeProtocolResponse(response);
   return response;

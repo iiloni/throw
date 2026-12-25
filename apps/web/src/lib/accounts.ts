@@ -8,6 +8,7 @@ import {
   followAccountNumber,
   forgetAccount,
   getAccounts,
+  getAuthToken,
   getSignedInUser,
   pageAccountGone,
   removedKey,
@@ -243,23 +244,37 @@ function leftBehind(error: unknown) {
   console.warn("Some of a signed-out account's data is still on this device.", error);
 }
 
+/** How long signing out waits for the server in all: for its reminders, then its session. */
+const SERVER_WAIT_MS = 5000;
+
+/**
+ * Ends an account's session on the server, as far as it answers in time. Offline, the server
+ * keeps the session until it expires; the device forgets it either way. `endSession` is asked
+ * even with no time left, and has to outlive the page.
+ */
+async function leaveServer(account: Account | null, endSession: () => Promise<unknown>) {
+  const timeUp = new Promise<void>((resolve) => setTimeout(resolve, SERVER_WAIT_MS));
+  // While the session still stands, so the server stops sending this browser its reminders
+  // (ADR 0021). The accounts that stay keep ringing.
+  await stopRinging(account);
+  await Promise.race([endSession().catch(() => undefined), timeUp]);
+}
+
 /** Signs an account out of this device and deletes its data here. */
 export async function signOutAccount(account: Account) {
   if (account.user.id === getSignedInUser()?.id) return signOutCurrentAccount();
   const { id } = account.user;
   await whileSigningOut(id, async () => {
-    // While the session still stands, so the server stops sending this browser its reminders
-    // (ADR 0021). The accounts that stay keep ringing.
-    await stopRinging(account);
-    // Offline the server keeps the session until it expires; the device forgets it either way.
-    await fetch(`${getServerUrl()}/api/auth/sign-out`, {
-      method: 'POST',
-      // The browser's own cookie is another account's session.
-      credentials: 'omit',
-      headers: { Authorization: `Bearer ${account.token}`, 'Content-Type': 'application/json' },
-      body: '{}',
-      signal: AbortSignal.timeout(5000),
-    }).catch(() => undefined);
+    await leaveServer(account, () =>
+      fetch(`${getServerUrl()}/api/auth/sign-out`, {
+        method: 'POST',
+        // The browser's own cookie is another account's session.
+        credentials: 'omit',
+        headers: { Authorization: `Bearer ${account.token}`, 'Content-Type': 'application/json' },
+        body: '{}',
+        keepalive: true,
+      }),
+    );
     await withAccountStorage(id, async () => {
       // A fresh sign-in can finish while the old session is being revoked remotely.
       if (!isLeaving(id)) return;
@@ -274,10 +289,12 @@ export async function signOutAccount(account: Account) {
 /** Signs out the account in use, then carries on as another if one is signed in. */
 export async function signOutCurrentAccount() {
   const user = getSignedInUser();
+  // Read now: by the time a late request is sent, this device can have forgotten it.
+  const token = getAuthToken() ?? '';
   const leave = async () => {
-    await stopRinging(getAccounts().find((account) => account.user.id === user?.id) ?? null);
-    // Offline the server keeps the session until it expires; the device forgets it either way.
-    await authClient.signOut().catch(() => undefined);
+    await leaveServer(getAccounts().find(({ user: { id } }) => id === user?.id) ?? null, () =>
+      authClient.signOut({ fetchOptions: { auth: { type: 'Bearer', token }, keepalive: true } }),
+    );
     const clean = async () => {
       const { clearLocalData } = await import('./collections');
       await clearLocalData().catch(leftBehind);

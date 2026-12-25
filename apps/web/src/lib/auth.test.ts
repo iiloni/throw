@@ -1,19 +1,25 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 type SuccessContext = { response: Response; request: { url: string }; data: unknown };
+type RequestContext = { url: URL; headers: Headers; credentials?: RequestCredentials };
 const mocks = vi.hoisted(() => ({
   native: vi.fn(() => true),
   server: vi.fn(() => 'http://llm:24085'),
   updateUser: vi.fn(),
   success: undefined as ((context: SuccessContext) => void) | undefined,
+  request: undefined as ((context: RequestContext) => RequestContext) | undefined,
 }));
 vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: mocks.native } }));
 vi.mock('./serverUrl', () => ({ getServerUrl: mocks.server }));
 vi.mock('better-auth/react', () => ({
   createAuthClient: (options: {
-    fetchOptions: { onSuccess: (context: SuccessContext) => void };
+    fetchOptions: {
+      onSuccess: (context: SuccessContext) => void;
+      onRequest: (context: RequestContext) => RequestContext;
+    };
   }) => {
     mocks.success = options.fetchOptions.onSuccess;
+    mocks.request = options.fetchOptions.onRequest;
     return { updateUser: mocks.updateUser };
   },
 }));
@@ -402,6 +408,20 @@ describe('several accounts on one device', () => {
       expect(auth.basePath()).toBe('/u/1');
     });
 
+    it.each([
+      '/u/1//evil.example',
+      '/u/1///evil.example/x',
+      '/u/1/\\\\evil.example',
+      '//evil.example',
+    ])('never leads to another site: %s', async (path) => {
+      const leadsTo = () => new URL(auth.accountPath(user.id, path), 'https://throw.example');
+      signIn('first-token');
+      await load();
+      expect(leadsTo().host).toBe('throw.example');
+      signIn('second-token', other);
+      expect(leadsTo().host).toBe('throw.example');
+    });
+
     it('asks to sign in for an address that names nobody signed in', async () => {
       await signInBoth();
       window.history.replaceState(null, '', '/u/7/settings?task=abc');
@@ -517,6 +537,20 @@ describe('several accounts on one device', () => {
       expect(address()).toBe('/settings');
       expect(auth.accountPath(user.id)).toBe('/');
     });
+  });
+
+  it('sends the browser’s cookies only beside a token, or to sign in', () => {
+    const credentials = (path: string, headers: HeadersInit = {}) =>
+      mocks.request?.({
+        url: new URL(`http://server/api/auth/${path}`),
+        headers: new Headers(headers),
+        credentials: 'include',
+      }).credentials;
+    expect(credentials('get-session')).toBe('omit');
+    expect(credentials('update-user')).toBe('omit');
+    expect(credentials('get-session', { Authorization: 'Bearer token' })).toBe('include');
+    expect(credentials('sign-in/email')).toBe('include');
+    expect(credentials('sign-up/email')).toBe('include');
   });
 
   it('refuses to switch to an account that is not signed in', () => {
