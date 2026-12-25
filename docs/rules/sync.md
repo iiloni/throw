@@ -52,6 +52,10 @@ case in `carriedBy`.
   writes rely on Electric streaming every `UPDATE` in a shape with a subquery (ADR 0002).
 - The shape proxy answers `no-store`. Electric's responses are cacheable, and a browser that
   kept them would restart a reload from an old snapshot that counts as caught up.
+- After a failure a stream waits 10 seconds at most, and tries again once another gets through, the
+  server answers the compatibility check again or the device has a connection (`lib/shapeRetry.ts`).
+  An answer with a `Retry-After` is left to Electric's client, which nothing hurries. A stream that
+  keeps syncing must not call `tryAgainSoon`, or it would hurry one that keeps failing.
 - Postgres 16 and later can leave Electric waiting up to 20 seconds for a commit on a quiet
   server, until the release after 17.12 and 18.7. `db/walNudge.ts` checks 250 ms after a
   transaction whether Postgres is behind, and wakes it with an empty commit if so. A role that may

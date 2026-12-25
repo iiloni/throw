@@ -62,3 +62,28 @@ describe('startup without a database', () => {
       expect(collection.status).not.toBe('idle');
   });
 });
+
+it('has waiting streams try again when the device has a connection', async () => {
+  const { retryingShape } = await import('./shapeRetry');
+  vi.useFakeTimers();
+  vi.spyOn(Math, 'random').mockReturnValue(1);
+  try {
+    const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new TypeError('Failed to fetch'));
+    const controller = new AbortController();
+    const stopped = expect(
+      retryingShape(fetcher)('https://throw.example/api/shapes/tasks', {
+        signal: controller.signal,
+      }),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    await vi.advanceTimersByTimeAsync(8000);
+    fetcher.mockClear();
+    window.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    controller.abort();
+    await stopped;
+  } finally {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  }
+});

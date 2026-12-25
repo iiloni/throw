@@ -12,6 +12,7 @@ vi.mock('@/lib/compatibility', () => ({
   useMcpSettingWritesSupport: () => true,
   useMultiAgentTokensSupport: () => support.multi,
   ensureMultiAgentTokensSupport: support.ensure,
+  heedingRetryAfter: (fetchShape: typeof fetch) => fetchShape,
   CompatibilityError: class extends Error {
     constructor(readonly issue: string) {
       super();
