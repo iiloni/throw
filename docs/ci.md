@@ -265,9 +265,9 @@ remove `merge on pass`. Removing the label withdraws merge authorization and tri
 new run that fails `validation`. A pass from before stays until that run reports, so disable
 auto-merge and make the PR a draft first. E2E continues if `run e2e` remains; remove both labels to
 stop requesting the full suite.
-To repeat the same test plan, use **Re-run all jobs** on the commit's newest CI run. Rerunning
-an older one can't unblock the merge (step 2 above). A manual rerun runs fresh checks using the
-original event's label state.
+To repeat the same test plan, use **Re-run all jobs** on the latest CI run that
+ran the tests. If the commit has a newer CI run, that can't unblock the merge; remove and add the
+label instead (step 2 above). A manual rerun runs fresh checks using the original event's label state.
 Applying `merge on pass` after a passing draft run can reuse those test results for the
 same merge commit.
 If the merge commit changed or evidence is unavailable, CI runs the suite again.
