@@ -656,6 +656,7 @@ async function pushWrites({
   transaction,
   idempotencyKey,
 }: {
+  /** What the outbox has of it: its `mutations` are the ones it stores, and tries again. */
   transaction: Pick<OfflineTransaction, 'id' | 'mutations'> & { metadata: Record<string, unknown> };
   idempotencyKey: string;
 }) {
@@ -693,10 +694,11 @@ async function pushWrites({
     }
   } catch (error) {
     const classified = classifyWriteError(error, transaction.metadata.quiet === true);
+    if (accepted.size > 0) await splitTaken(transaction, accepted, refused, taken);
     if (classified instanceof NonRetriableError) {
       // Those without a request of their own were to go with one that did not get through.
-      for (const mutation of mutations) if (!accepted.has(mutation)) refused.push({ mutation });
-      await leaveOutbox(transaction.id, refused);
+      const left = mutations.map((mutation) => ({ mutation }));
+      await leaveOutbox(transaction.id, left);
       settlePendingWrite(transaction.id);
     }
     throw classified;
@@ -715,6 +717,51 @@ async function pushWrites({
     ),
   );
   takenWrites.show(transaction.id);
+}
+
+/**
+ * Takes what the server has of a write that failed out of it, and keeps that as taken. A retry
+ * would send it once more, over anything newer, and a refusal of the rest would undo it here.
+ */
+async function splitTaken(
+  { id, mutations }: { id: string; mutations: PendingMutation[] },
+  accepted: ReadonlySet<PendingMutation>,
+  refused: readonly Refusal[],
+  taken: readonly TakenMutation[],
+) {
+  const corrected = refused.flatMap((refusal) => dropFromLater(id, refusal));
+  const others = () =>
+    stored(queuedWrites().filter((write) => write.id === id || hasAny(write, corrected)));
+  const part = `${id}:${taken[0]?.txid}`;
+  alongside.set(part, others);
+  const kept = takenWrites.take(part, taken, false);
+  // Shown under the write before it is taken out of it, so that it never leaves the screen.
+  takenWrites.show(part);
+  takeOut(id, mutations, accepted);
+  if (await kept) return;
+  alongside.delete(part);
+  await Promise.all([...others()].map(([key, write]) => outboxStorage.set(key, write))).catch(
+    (error) => console.warn('A change could not be stored without what the server has', error),
+  );
+}
+
+/** Takes these changes out of a write, where it is shown and in the outbox's own list of it. */
+function takeOut(id: string, mutations: PendingMutation[], accepted: ReadonlySet<PendingMutation>) {
+  const rows = new Set([...accepted].map(({ globalKey }) => globalKey));
+  const states = new Set(mutations.map(({ collection }) => collection._state));
+  const lists = new Set([mutations]);
+  // One found in the outbox shows a list of its own.
+  for (const state of states) lists.add(state.transactions.get(id)?.mutations ?? mutations);
+  for (const list of lists)
+    list.splice(0, list.length, ...list.filter(({ globalKey }) => !rows.has(globalKey)));
+  const left = new Set(mutations.map(({ collection }) => collection._state));
+  for (const state of states) {
+    // Nothing would tell a collection with none of the write's rows left that it is done, and the
+    // rows that stream would wait for it.
+    if (!left.has(state)) state.transactions.delete(id);
+    state.recomputeOptimisticState(true);
+    if (state.pendingSyncedTransactions.length > 0) state.commitPendingTransactions();
+  }
 }
 
 /** Nothing of an account may be written down once it is being signed out. */
@@ -779,11 +826,11 @@ function queuedWrites(): OfflineTransaction[] {
   return [...new Set([...queue, ...storing])];
 }
 
-/** Those among the queued writes with one of these changes, as the outbox stores them. */
-function storedWith(changes: readonly PendingMutation[], leaving?: string) {
-  const writes = queuedWrites().filter(
-    ({ id, mutations }) => id !== leaving && mutations.some((each) => changes.includes(each)),
-  );
+const hasAny = ({ mutations }: OfflineTransaction, changes: readonly PendingMutation[]) =>
+  mutations.some((mutation) => changes.includes(mutation));
+
+/** Writes as the outbox stores them, by key. */
+function stored(writes: readonly OfflineTransaction[]) {
   if (writes.length === 0) return new Map<string, string>();
   // biome-ignore lint/complexity/useLiteralKeys: private, as above.
   const { serializer } = executor['outbox'] as unknown as {
@@ -805,7 +852,8 @@ async function leaveOutbox(
 ) {
   try {
     const corrected = refused.flatMap((refusal) => dropFromLater(id, refusal));
-    const later = () => storedWith(corrected, id);
+    const later = () =>
+      stored(queuedWrites().filter((write) => write.id !== id && hasAny(write, corrected)));
     if (taken.length > 0) {
       alongside.set(id, later);
       if (await takenWrites.take(id, taken)) return;
@@ -1386,9 +1434,8 @@ async function keepTaken() {
     }
   }
   try {
-    await Promise.all(
-      [...storedWith(corrected)].map(([key, write]) => outboxStorage.set(key, write)),
-    );
+    const writes = stored(queuedWrites().filter((write) => hasAny(write, corrected)));
+    await Promise.all([...writes].map(([key, write]) => outboxStorage.set(key, write)));
   } catch (error) {
     console.warn('What the server has could not be stored with the changes after it', error);
   }

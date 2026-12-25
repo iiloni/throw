@@ -922,6 +922,72 @@ describe('changes to one row', () => {
       expect(shown('projects')).toMatchObject({ name: 'Yard', color: 'blue' });
     });
 
+    describe('in a write of which the rest did not get through', () => {
+      const { projects: garden, comments: note } = rows;
+      /** Changes a comment and two projects. The server takes the first two and not the last. */
+      async function halfTake(failure: Error) {
+        mocks.device?.set('projects', {
+          offset: '5_0',
+          rows: [garden, { ...garden, id: other, name: 'Shed' }],
+        });
+        await load();
+        await vi.waitFor(() => expect(shown('projects')).toBeDefined());
+        mocks.request
+          .mockReset()
+          .mockResolvedValueOnce({ txid: 8 })
+          .mockResolvedValueOnce({ txid: 9 })
+          .mockRejectedValueOnce(failure)
+          .mockRejectedValue(new TypeError('Failed to fetch'));
+        const { commentsCollection, projectsCollection, write } = collections;
+        const transaction = write(() => {
+          commentsCollection.update(id, (draft) => {
+            draft.body = edited as never;
+          });
+          projectsCollection.update(id, (draft) => {
+            draft.name = 'Yard';
+          });
+          projectsCollection.update(other, (draft) => {
+            draft.name = 'Barn';
+          });
+        });
+        transaction.isPersisted.promise.catch(() => {});
+        await vi.waitFor(() => expect(kept()).toHaveLength(1));
+        return transaction;
+      }
+      const names = () => [id, other].map((key) => collections.projectsCollection.get(key)?.name);
+
+      it('are not sent again with the rest', async () => {
+        const { id: write } = await halfTake(new TypeError('Failed to fetch'));
+        expect(note.body).not.toEqual(edited);
+        expect(shown('comments')).toMatchObject({ body: edited });
+        expect(names()).toEqual(['Yard', 'Barn']);
+        // Nothing would tell the comments that the write is done, and their rows would wait for it.
+        expect(collections.commentsCollection._state.transactions.has(write)).toBe(false);
+        const [stored] = queued().map((key) => JSON.parse(mocks.stored.get(key) ?? ''));
+        expect(stored.mutations).toHaveLength(1);
+
+        await load();
+        expect(shown('comments')).toMatchObject({ body: edited });
+        expect(names()).toEqual(['Yard', 'Barn']);
+        await vi.waitFor(() => expect(mocks.request).toHaveBeenCalledTimes(4));
+        reconnect();
+        await vi.waitFor(() => expect(queued()).toEqual([]), { timeout: 5000 });
+        expect(requests()).toEqual([{ name: 'Barn' }]);
+      });
+
+      it('stay when the server refuses the rest', async () => {
+        const { ApiError } = await import('./api');
+        await halfTake(new ApiError(409, 'Refused'));
+        await vi.waitFor(() => expect(queued()).toEqual([]));
+        await vi.advanceTimersByTimeAsync(100);
+        expect(shown('comments')).toMatchObject({ body: edited });
+        expect(names()).toEqual(['Yard', 'Shed']);
+        await load();
+        expect(shown('comments')).toMatchObject({ body: edited });
+        expect(names()).toEqual(['Yard', 'Shed']);
+      });
+    });
+
     it('are not written down once the account is signing out', async () => {
       let answer = (_: object) => {};
       mocks.request.mockReset().mockReturnValue(

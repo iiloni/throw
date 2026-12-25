@@ -60,8 +60,9 @@ case in `carriedBy`.
   `src/lib/shapeLog.ts` and `src/lib/takenWrites.ts` (which wrap a collection's sync and draw over
   its synced rows) and route files so upgrades stay contained.
 - Every tab streams and saves rows by itself. `saveInOrder` (`localStore.ts`) keeps the saved rows
-  those of the offset saved with them, which the taken writes rely on (ADR 0002). It needs every collection to sync eagerly and to
-  fetch through `shapeLogs.fetchFor`, which `shapeOptions` in `collections.ts` does.
+  those of the offset saved with them, which the taken writes rely on (ADR 0002). It needs every
+  collection to sync eagerly and to fetch through `shapeLogs.fetchFor`, which `shapeOptions` in
+  `collections.ts` does.
 - Bump a collection's `schemaVersion` in `collections.ts` whenever the columns its shape syncs
   change, or devices keep reading rows of the old shape from their local database.
 - A collection syncs only while something reads it, unless it sets `startSync: true` and

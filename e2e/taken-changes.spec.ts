@@ -439,3 +439,57 @@ test('a tag and a reminder the server has show after an offline restart, and cou
     expect(state).toEqual({ tagIds: [tagId], startsAt, nextAt: startsAt, unsynced: 0 });
   }).toPass({ timeout: APP_LOAD_TIMEOUT });
 });
+
+test('a write whose connection drops halfway is not sent again from its start', async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'The outbox does not depend on the layout.');
+  test.slow();
+  const { headers, ids, workspaceId } = await workspaceFixture(page);
+  const trashed = [ids['Bake bread']!, ids['Simmer stock']!];
+  await waitForDeviceSync(page);
+  await page.evaluate(async (trashed) => {
+    const { trashTasks } = await import(/* @vite-ignore */ '/src/lib/tasks.ts');
+    trashTasks(trashed);
+  }, trashed);
+  await expect.poll(() => pending(page), { timeout: APP_LOAD_TIMEOUT }).toBe(0);
+
+  // Emptying the trash sends a request for each task. Only the first gets through.
+  const purged: string[] = [];
+  let isDown = true;
+  await context.route('**/api/tasks/*', (route) => {
+    if (route.request().method() !== 'DELETE') return route.fallback();
+    const id = new URL(route.request().url()).pathname.split('/').at(-1)!;
+    const isFirst = purged.length === 0;
+    if (isDown && !isFirst) return route.abort('connectionrefused');
+    purged.push(id);
+    return route.fallback();
+  });
+  await page.evaluate(async (workspaceId) => {
+    const { emptyTrash } = await import(/* @vite-ignore */ '/src/lib/tasks.ts');
+    emptyTrash(workspaceId);
+  }, workspaceId);
+  await expect.poll(() => purged.length, { timeout: APP_LOAD_TIMEOUT }).toBe(1);
+  await waitForTaken(page, purged[0]!);
+  const reopened = await context.newPage();
+  await page.close();
+
+  isDown = false;
+  await reopened.goto('/');
+  await expect
+    .poll(async () => (await taskRow(reopened, headers, trashed[1]!)) ?? null, {
+      timeout: APP_LOAD_TIMEOUT,
+    })
+    .toBeNull();
+  await expect(async () => {
+    const left = await reopened.evaluate(async (trashed) => {
+      const { tasksCollection } = await import(/* @vite-ignore */ '/src/lib/collections.ts');
+      return trashed.filter((id) => tasksCollection.has(id));
+    }, trashed);
+    expect(left).toEqual([]);
+    expect(await pending(reopened)).toBe(0);
+  }).toPass({ timeout: 60_000 });
+  expect(purged.toSorted()).toEqual(trashed.toSorted());
+});

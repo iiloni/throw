@@ -66,6 +66,10 @@ one IndexedDB transaction, from its `tx:` key to a record of its own under `take
 store (`lib/takenWrites.ts`, the same as in Catch but for how long it waits). Pages show it over the
 synced rows and under every write that is still queued, and never send it.
 
+A write can take several requests, such as emptying the trash. One that fails after the server has
+taken some of its changes is split: those are kept as taken, and only the rest is tried again, or
+undone if the server refuses it.
+
 It must not cover anything newer than itself. Electric's log is in the order of commits, so all that
 the device had read of it before it sent the write is older. The record holds that place
 (`sentAt`), the further of what this tab had streamed and what any tab had saved, which moves along
@@ -120,7 +124,8 @@ devices drop and resync that collection.
   migration that keeps queued writes.
 - The dev server has no service worker, so offline tests block `/api` instead.
 - Some cases of taken writes are accepted. If the page closes between the server's answer and the move
-  to `taken:`, the write is sent again. One that is replayed and answered `{ txid: null }` is not
+  to `taken:`, the write is sent again, and one of several requests from its start if the page
+  closes while they are being sent. One that is replayed and answered `{ txid: null }` is not
   kept, since nothing says where in the log it is, nor is one to a collection that the device has
   never saved. An older build neither sends nor loses them, but does not show them offline, and
   counts them as unsynced when signing out. Two open tabs that edit the same comment at once still
