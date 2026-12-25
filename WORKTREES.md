@@ -56,6 +56,21 @@ Regular user: user@example.com  / userpassword
 overwrites existing accounts or data. Rerun it with `./scripts/dev.sh seed [demo|basic]`.
 The `demo` profile gives the admin two sample projects when their first workspace has none.
 
+### Sample data
+
+A fresh demo seed connects the admin's Throw project to `iiloni/throw`. House move stays
+available for testing connection setup. Existing demo tasks and connection edits survive
+re-seeding. Run `./scripts/dev.sh github-sim pr-ready THR-1` to move its draft PR to review,
+then `checks-pass THR-1`, `review-approve THR-1` and `pr-merge THR-1` with the same command.
+Use `github-sim release --tag v0.2.0` to bind the next release.
+
+`./scripts/dev.sh activity-sim` makes unread Activity for the seeded admin: an agent of theirs
+(`Dev agent`) comments on random open tasks and changes their priority over MCP, through a
+token made and deleted for the run (`apps/server/src/dev/activitySim.ts`; `--tasks`,
+`--project`, `--mention` and the rest in `./scripts/dev.sh help`). See `./scripts/dev.sh help`
+for manual connection overrides. On a fresh demo, `./scripts/github-seed-test.sh` verifies
+that a second seed preserves the GitHub fixtures.
+
 ## Create a worktree
 
 Agents must work in the checkout or worktree they are started in. They must not create
@@ -71,6 +86,9 @@ From any checkout:
 The default location is a sibling directory: `throw-feature-board-view` next to a primary
 checkout named `throw-main` (or `throw`). The branch is created from `HEAD` when it does not
 exist. Uncommitted changes in the source checkout are not carried over.
+
+Throw's worktree ports (20080 to 24000) and Compose project names (`throw_*`) do not overlap
+Catch's, so stacks of both run side by side on one machine.
 
 Port allocation holds a repository-wide lock and skips ports reserved by other worktrees or
 already listening. `./scripts/worktree.sh list` shows every worktree and its URL.
