@@ -521,9 +521,13 @@ test('a card read slides off before the list closes over it, and all of them in 
     return card && card.x > startX + 20 && card.opacity < 1 && card.opacity > 0;
   });
   expect(sliding.length).toBeGreaterThan(2);
-  const before = frames[frames.indexOf(sliding[0]!) - 1]!;
-  // …while the card below held its place until it had mostly gone, then rose into its place.
-  expect(Math.abs(rowIn(sliding[0]!, oldest)!.top - rowIn(before, oldest)!.top)).toBeLessThan(1);
+  // …while the card below held its place under it until it had mostly gone (and `rest` shows it
+  // then rose). Its place is measured from the read card, not the page: a phone's header says
+  // "Saving…" while the read is sent, which moves the whole list down and back up.
+  const below = (frame: CardFrame) => rowIn(frame, oldest)!.top - rowIn(frame, middle)!.top;
+  const leaving = sliding.filter((frame) => rowIn(frame, middle)!.opacity > 0.5);
+  expect(leaving.length).toBeGreaterThan(0);
+  for (const frame of leaving) expect(Math.abs(below(frame) - below(frames[0]!))).toBeLessThan(1);
   // No gap is left: the card below meets the one above once both rest (the one above may have
   // grown meanwhile, as its changes synced, and the one below then follows it down).
   const end = { rows: rest };
@@ -619,9 +623,10 @@ test('a phone’s read card waits for its task to close back into it, then leave
 
   await sampleCards(page);
   await page.getByRole('button', { name: 'Back to Activity' }).click();
-  await expect(row(page, 'INB-1 Answer the agent')).toHaveCount(0);
-  const frames = await stopCards(page);
+  // Gone from the page: by role it is gone (inert) before it has slid anywhere.
   const id = f.taskIds['INB-1']!;
+  await expect(page.locator(`[data-activity-row="${id}"]`)).toHaveCount(0);
+  const frames = await stopCards(page);
   const closing = frames.findLastIndex((frame) => frame.screen);
   expect(closing).toBeGreaterThan(0);
   // While the task screen settled back, the card it lands in stayed where it was…
