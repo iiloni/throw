@@ -1,5 +1,5 @@
 diff --git a/dist/assets/opfs-worker-uyjx5Rus.js b/dist/assets/opfs-worker-uyjx5Rus.js
-index 00e65b7d530620f8ed226083c652bde9a2d4b093..e374937eaa802923a9e291507f8308842d217387 100644
+index 00e65b7d530620f8ed226083c652bde9a2d4b093..a1fa97a30da39ed82e050d0182851e1803c1b1c4 100644
 --- a/dist/assets/opfs-worker-uyjx5Rus.js
 +++ b/dist/assets/opfs-worker-uyjx5Rus.js
 @@ -5136,6 +5136,12 @@
@@ -8,7 +8,7 @@ index 00e65b7d530620f8ed226083c652bde9a2d4b093..e374937eaa802923a9e291507f830884
    const DB_RELATED_FILE_SUFFIXES = ["", "-journal", "-wal"];
 +  // Throw: a tab that others wait for keeps the database for a burst of statements, rather than
 +  // handing it over after each one. A handover costs far more than most statements, about 80 ms in
-+  // Firefox before 162. It lets go once it has asked nothing for IDLE_MS, and at the latest after
++  // Firefox 155 and 159. It lets go once it has asked nothing for IDLE_MS, and at the latest after
 +  // the statement or transaction that is running when it has had the database for MAX_HOLD_MS.
 +  const MAX_HOLD_MS = 100;
 +  const IDLE_MS = 20;

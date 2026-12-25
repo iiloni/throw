@@ -165,7 +165,7 @@ settings:
 pnpmfileChecksum: sha256-LoqGO+zSHT/ljm04r9K8RkLuj/PZv7B1m2G9Y9FShQ0=
 
 patchedDependencies:
-  '@tanstack/browser-db-sqlite-persistence@0.2.23': aabe7b5f57d10adc9d85c1622138d0bbf3b6765bfd1f1ddcf0a2c0d7b54e560b
+  '@tanstack/browser-db-sqlite-persistence@0.2.23': 8b01617780d57f41b1d090e69700cfa7d8f04789733fb4f0ce41fc7dc0f59ab6
   '@tanstack/db-sqlite-persistence-core@0.2.23': 1cc982b8b1fbf0906d909370c5ad7417b0738f4417017d407beebf04ea6cbea9
 
 importers:
@@ -316,7 +316,7 @@ importers:
         version: 4.5.0
       '@tanstack/browser-db-sqlite-persistence':
         specifier: ^0.2.23
-        version: 0.2.23(patch_hash=aabe7b5f57d10adc9d85c1622138d0bbf3b6765bfd1f1ddcf0a2c0d7b54e560b)(@journeyapps/wa-sqlite@1.7.2)(typescript@7.0.2)
+        version: 0.2.23(patch_hash=8b01617780d57f41b1d090e69700cfa7d8f04789733fb4f0ce41fc7dc0f59ab6)(@journeyapps/wa-sqlite@1.7.2)(typescript@7.0.2)
       '@tanstack/capacitor-db-sqlite-persistence':
         specifier: ^0.2.23
         version: 0.2.23(@capacitor-community/sqlite@8.1.1(@capacitor/core@8.5.2))(typescript@7.0.2)
@@ -9028,7 +9028,7 @@ snapshots:
       tailwindcss: 4.3.3
       vite: 8.3.1(@types/node@24.19.0)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(tsx@4.23.15)(yaml@2.9.1)
 
-  '@tanstack/browser-db-sqlite-persistence@0.2.23(patch_hash=aabe7b5f57d10adc9d85c1622138d0bbf3b6765bfd1f1ddcf0a2c0d7b54e560b)(@journeyapps/wa-sqlite@1.7.2)(typescript@7.0.2)':
+  '@tanstack/browser-db-sqlite-persistence@0.2.23(patch_hash=8b01617780d57f41b1d090e69700cfa7d8f04789733fb4f0ce41fc7dc0f59ab6)(@journeyapps/wa-sqlite@1.7.2)(typescript@7.0.2)':
     dependencies:
       '@journeyapps/wa-sqlite': 1.7.2
       '@tanstack/db-sqlite-persistence-core': 0.2.23(patch_hash=1cc982b8b1fbf0906d909370c5ad7417b0738f4417017d407beebf04ea6cbea9)(typescript@7.0.2)
