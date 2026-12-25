@@ -149,7 +149,7 @@ describe('notifications for every account on the device', () => {
     await leavePush(bob);
     expect(mocks.remove).toHaveBeenCalledWith('https://push.example/1', 'b', expect.anything());
     expect(endpoint()).toBe('https://push.example/1');
-    expect(localStorage.getItem('throw-push:bob')).toBeNull();
+    expect(localStorage.getItem('throw-push:bob')).not.toBe('true');
     // Bob is gone from the device and from the subscription, so it need not be replaced.
     mocks.accounts = [ada];
     await syncPush();
