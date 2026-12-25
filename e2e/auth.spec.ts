@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures';
-import { APP_LOAD_TIMEOUT, signUp } from './helpers';
+import { APP_LOAD_TIMEOUT, createAccount, signUp } from './helpers';
 
 test('creating an account opens its first workspace', async ({ page }) => {
   await page.goto('/');
@@ -34,4 +34,24 @@ test('signing in again returns to the page that was asked for', async ({ page, i
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible({
     timeout: APP_LOAD_TIMEOUT,
   });
+});
+
+test('signing in never leads to another site', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'Sign-in redirects do not depend on the layout.');
+  const { email } = await createAccount(page.request);
+  const visited: string[] = [];
+  await page.route('https://elsewhere.example/**', async (route) => {
+    visited.push(route.request().url());
+    await route.fulfill({ contentType: 'text/html', body: 'Elsewhere' });
+  });
+  // Under an account's number, what follows is no longer the start of the address.
+  const base = new URL(test.info().project.use.baseURL ?? '');
+  const elsewhere = '/u/1//elsewhere.example/settings';
+  await page.goto(`/login?${new URLSearchParams({ redirect: elsewhere })}`);
+  await page.getByLabel('Email').fill(email, { timeout: APP_LOAD_TIMEOUT });
+  await page.getByLabel('Password').fill('password123');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.waitForURL((url) => url.pathname !== '/login', { timeout: APP_LOAD_TIMEOUT });
+  expect(new URL(page.url()).origin).toBe(base.origin);
+  expect(visited).toEqual([]);
 });

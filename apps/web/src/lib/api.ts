@@ -84,6 +84,7 @@ import { z } from 'zod';
 import { getAuthToken } from './auth';
 import {
   compatibleFetch,
+  credentialsFor,
   ensureCommentReactionsSupport,
   ensureCommentReadsSupport,
   ensureCommentRepliesSupport,
@@ -195,9 +196,11 @@ async function writeWithCapability<T>(
 
 // Version discovery remains available while the protocol gate pauses data requests.
 async function bootstrap<T>(path: string): Promise<T> {
+  const headers = new Headers({ Authorization: `Bearer ${getAuthToken() ?? ''}` });
   const response = await fetch(`${getServerUrl()}/api${path}`, {
     cache: 'no-store',
-    headers: { Authorization: `Bearer ${getAuthToken() ?? ''}` },
+    credentials: credentialsFor(headers),
+    headers,
     signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) throw new ApiError(response.status, await response.text());

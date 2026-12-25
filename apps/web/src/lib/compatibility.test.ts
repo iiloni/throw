@@ -261,6 +261,54 @@ describe('client compatibility transport', () => {
     expect(JSON.parse(fetcher.mock.lastCall?.[1].body)).toEqual({ instructions: 'Flow' });
   });
 
+  describe('on a page whose account was signed out in another tab', () => {
+    /** Sends as each kind of request does, and tells what the browser was asked to send along. */
+    async function sent(token: string | null) {
+      auth.token = token;
+      fetcher.mockImplementation(async (url: string | URL) =>
+        json(String(url).endsWith('/compatibility') ? compatible : {}, 200),
+      );
+      const { api } = await import('./api');
+      const { adminApi } = await import('./admin');
+      const { serverBackups } = await import('./serverBackups');
+      const { compatibleShapeFetch } = await import('./compatibility');
+      const ID = '0199a0a0-0000-7000-8000-000000000102';
+      await Promise.allSettled([
+        api.agents(WORKSPACE),
+        api.versionInfo(),
+        api.oauthRequest(ID),
+        api.denyOauthRequest(ID),
+        adminApi.resetPassword('user'),
+        serverBackups.overview(),
+        compatibleShapeFetch('https://throw.example/api/shapes/projects', {
+          headers: { Authorization: `Bearer ${token ?? ''}` },
+        }),
+      ]);
+      const calls = fetcher.mock.calls.filter(([url]) => !String(url).endsWith('/compatibility'));
+      expect(calls).toHaveLength(7);
+      return new Set(calls.map(([, init]) => init.credentials));
+    }
+
+    it('sends no cookie, which is another account’s session', async () => {
+      expect(await sent(null)).toEqual(new Set(['omit']));
+    });
+
+    it('sends cookies beside a token, as consent and a sign-in proxy need', async () => {
+      expect(await sent('token')).toEqual(new Set(['same-origin']));
+    });
+
+    it('uploads no backup', async () => {
+      const opened = vi.fn();
+      vi.stubGlobal('XMLHttpRequest', opened);
+      fetcher.mockResolvedValue(json(compatible));
+      const { serverBackups } = await import('./serverBackups');
+      await expect(serverBackups.upload(new Blob(), () => {})).rejects.toMatchObject({
+        status: 401,
+      });
+      expect(opened).not.toHaveBeenCalled();
+    });
+  });
+
   it('pauses a refused shape, preserves pending writes, and resumes after sign-in', async () => {
     fetcher.mockResolvedValueOnce(json(compatible)).mockResolvedValueOnce(json({}, 401));
     const { compatibleShapeFetch } = await import('./compatibility');

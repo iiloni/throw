@@ -29,7 +29,8 @@ All admin requests check the actor's live role, including backup download ticket
 Role edits, password resets and deletion serialize and check the actor again under lock.
 Admins cannot perform these three actions on themselves. A reset replaces the credential
 hash and revokes every target session atomically. The temporary password is returned once
-with caching disabled and remains valid until changed.
+with caching disabled and remains valid until changed. A password change under way when a reset
+lands is refused: it replaces only the password it verified, and its new session is removed.
 
 Account deletion locks its workspaces and removes each one left without members.
 Their projects, statuses, tasks, tags, relations, comments, history, webhooks, deliveries
