@@ -30,6 +30,17 @@ const leftOf = (page: Page, userId: string) =>
     return left;
   }, userId);
 
+/** Waits until no tab has the outbox. The browser lets go of a closed tab's lock a moment later. */
+const lockFree = (page: Page, userId: string) =>
+  expect
+    .poll(() =>
+      page.evaluate(async (lock) => {
+        const { held = [] } = await navigator.locks.query();
+        return held.some(({ name }) => name === lock);
+      }, `throw-outbox-${userId}`),
+    )
+    .toBe(false);
+
 async function openSecondTab(page: Page, title: string) {
   const tab = await page.context().newPage();
   await tab.goto(page.url());
@@ -116,15 +127,7 @@ test('a change made just after another tab closed comes after what that tab left
     if (request.method() === 'PATCH' && request.url().endsWith(`/api/projects/${projectId}`))
       sent.push(request.postDataJSON().name);
   });
-  // The browser lets go of the closed tab's lock a moment later.
-  await expect
-    .poll(() =>
-      second.evaluate(async (lock) => {
-        const { held = [] } = await navigator.locks.query();
-        return held.some(({ name }) => name === lock);
-      }, `throw-outbox-${fixture.user.id}`),
-    )
-    .toBe(false);
+  await lockFree(second, fixture.user.id);
   expect((await syncStatus(second)).sharedTab).toBe(true);
   await renameBoth(second, 'Newer');
 
@@ -139,6 +142,80 @@ test('a change made just after another tab closed comes after what that tab left
     })
     .toEqual(['Newer', 'Newer']);
   await expect(card(second, 'Newer')).toBeVisible();
+  await expect.poll(() => syncStatus(second)).toMatchObject({ pending: 0, sharedTab: false });
+});
+
+test('a change made just after another tab closed keeps what that tab changed in the same rows', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'The outbox does not depend on the layout.');
+  test.slow();
+  const fixture = await workspaceFixture(page);
+  const id = fixture.ids['Bake bread']!;
+  const reminders = () => shapeRows(page.context().request, 'reminders', fixture.headers);
+  const edit = (tab: Page, title: string | null, startsAt: string | null) =>
+    tab.evaluate(
+      async ({ id, workspaceId, title, startsAt }) => {
+        const { updateTask } = await import(/* @vite-ignore */ '/src/lib/tasks.ts');
+        const { setReminder, snoozeReminder } = await import(
+          /* @vite-ignore */ '/src/lib/reminders.ts'
+        );
+        updateTask(id, title ? { title } : { priority: 5 });
+        if (startsAt)
+          setReminder({ id, workspaceId }, { startsAt, timeZone: null, recurrence: null });
+        else snoozeReminder(id, new Date('2099-01-03T08:00:00Z'));
+      },
+      { id, workspaceId: fixture.workspaceId, title, startsAt },
+    );
+  const saved = await page.request.put(`/api/reminders/${id}`, {
+    headers: fixture.headers,
+    data: {
+      kind: 'time',
+      startsAt: '2099-01-01T08:00',
+      timeZone: null,
+      recurrence: null,
+      snoozedUntil: null,
+    },
+  });
+  expect(saved.ok()).toBeTruthy();
+  const second = await openSecondTab(page, 'Bake bread');
+  for (const tab of [page, second])
+    await expect
+      .poll(() =>
+        tab.evaluate(async (id) => {
+          const { remindersCollection } = await import(
+            /* @vite-ignore */ '/src/lib/collections.ts'
+          );
+          return remindersCollection.has(id);
+        }, id),
+      )
+      .toBe(true);
+  await page.route('**/api/**', (route) => route.abort('connectionrefused'));
+  await edit(page, 'Older title', '2099-01-02T09:00');
+  await waitForQueuedWrites(page);
+  let offline = true;
+  await second.route('**/api/**', (route) =>
+    offline ? route.abort('connectionrefused') : route.fallback(),
+  );
+  await page.close();
+  await lockFree(second, fixture.user.id);
+  expect((await syncStatus(second)).sharedTab).toBe(true);
+  await edit(second, null, null);
+  await waitForQueuedWrites(second);
+  await expect(card(second, 'Older title')).toBeVisible();
+
+  offline = false;
+  await second.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect
+    .poll(() => taskRow(second, fixture.headers, id), { timeout: APP_LOAD_TIMEOUT })
+    .toMatchObject({ title: 'Older title', priority: '5' });
+  await expect
+    .poll(async () => {
+      const [reminder] = await reminders();
+      return [reminder?.starts_at, String(reminder?.snoozed_until).slice(0, 10)];
+    })
+    .toEqual(['2099-01-02T09:00', '2099-01-03']);
   await expect.poll(() => syncStatus(second)).toMatchObject({ pending: 0, sharedTab: false });
 });
 

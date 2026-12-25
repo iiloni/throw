@@ -1165,10 +1165,17 @@ async function persistAfterOlder(queued: OfflineTransaction, early = false) {
   const older = [...executor['restorationTransactions'].values()].flatMap(
     ({ mutations }) => mutations,
   );
+  // In place, since these are also the ones that show.
+  rebaseWrite(queued.mutations, older, rebasedFields);
   hideDeleted(queued.mutations.filter(needsRow), older);
   for (const state of new Set(queued.mutations.map(({ collection }) => collection._state)))
     state.recomputeOptimisticState(true);
-  await persistWrite({ ...queued, mutations: rebaseWrite(queued.mutations, older, rebasedFields) });
+  // Such as a task put elsewhere in a column that the older one moved it out of.
+  const empty = queued.mutations.every(
+    ({ type, changes }) => type === 'update' && Object.keys(changes).length === 0,
+  );
+  if (empty) executor.resolveTransaction(queued.id, undefined);
+  else await persistWrite(queued);
 }
 // biome-ignore lint/complexity/useLiteralKeys: private, as above.
 executor['persistTransaction'] = (queued: OfflineTransaction) => persistAfterOlder(queued);

@@ -95,7 +95,10 @@ window.addEventListener = (type: string, listener: EventListenerOrEventListenerO
 /** Loads the page: what the outbox stored is all that is left of the last one. */
 async function load() {
   // The last page's retries and listeners end with it.
+  const now = Date.now();
   vi.clearAllTimers();
+  // Clearing them also sets the clock back, and writes are sent by when they were made.
+  vi.setSystemTime(now);
   listening.abort();
   listening = new AbortController();
   vi.resetModules();
@@ -384,8 +387,10 @@ describe('two queued changes to one row', () => {
     window.dispatchEvent(new Event('online'));
   };
 
+  const requests = () => mocks.request.mock.calls.map(([, , body]) => body);
+
   /** One tab makes the older change offline and closes. The next makes its own right after. */
-  async function leaveBoth(older: () => void, newer: () => void) {
+  async function leaveBoth(older: () => void, newer: () => void, left = 2) {
     offline();
     sync();
     older();
@@ -397,13 +402,74 @@ describe('two queued changes to one row', () => {
     mocks.release();
     await vi.advanceTimersByTimeAsync(RELOAD_MS / 10);
     newer();
-    await vi.waitFor(() => expect(mocks.stored.size).toBe(2));
+    await vi.waitFor(() => expect(status.getSyncStatus().sharedTab).toBe(false));
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(left));
     await vi.advanceTimersByTimeAsync(100);
   }
   async function reload() {
     await load();
     sync();
   }
+
+  it('shows both, also after a reload', async () => {
+    await leaveBoth(
+      () => change('tasks', { title: 'Older' }),
+      () => change('tasks', { priority: 1 }),
+    );
+    expect(shown('tasks')).toMatchObject({ title: 'Older', priority: 1 });
+    await reload();
+    expect(shown('tasks')).toMatchObject({ title: 'Older', priority: 1 });
+    // An edit of what shows replaces it, though the change on top was made without it.
+    change('tasks', { title: 'Newest' });
+    reconnect();
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    expect(requests()).toMatchObject([
+      { changes: { title: { before: 'Bake', after: 'Older' } } },
+      { changes: { priority: { before: 3, after: 1 } } },
+      { changes: { title: { before: 'Older', after: 'Newest' } } },
+    ]);
+  });
+
+  it('keeps the older schedule of a reminder that the newer one snoozes', async () => {
+    const snoozedUntil = new Date('2027-01-02T08:00:00Z');
+    await leaveBoth(
+      () => change('reminders', { startsAt: '2027-01-01T09:00', nextAt: '2027-01-01T09:00' }),
+      () => change('reminders', { snoozedUntil }),
+    );
+    reconnect();
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    expect(requests().at(-1)).toMatchObject({ startsAt: '2027-01-01T09:00', snoozedUntil });
+  });
+
+  it('sends the newer status over an older one', async () => {
+    const doing = '019bd4c0-0000-7000-8000-0000000000cc';
+    const done = '019bd4c0-0000-7000-8000-0000000000dd';
+    await leaveBoth(
+      () => change('tasks', { statusId: done, closedAt: createdAt }),
+      () => change('tasks', { statusId: doing }),
+    );
+    expect(shown('tasks')).toMatchObject({ statusId: doing, closedAt: null });
+    reconnect();
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    expect(requests().at(-1)).toMatchObject({
+      changes: { statusId: { before: done, after: doing } },
+    });
+  });
+
+  it('forgets a newer place in a column that the older one took the task out of', async () => {
+    const done = '019bd4c0-0000-7000-8000-0000000000dd';
+    await leaveBoth(
+      () => change('tasks', { statusId: done, closedAt: createdAt, position: 'b0' }),
+      () => change('tasks', { position: 'a5' }),
+      1,
+    );
+    expect(shown('tasks')).toMatchObject({ statusId: done, position: 'b0' });
+    expect(status.getSyncStatus().pending).toBe(1);
+    reconnect();
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    expect(requests()).toHaveLength(1);
+    expect(status.getSyncStatus().pending).toBe(0);
+  });
 
   it('keeps a row deleted that the older one deleted', async () => {
     await leaveBoth(
