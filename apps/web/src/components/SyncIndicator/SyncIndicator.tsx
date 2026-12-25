@@ -1,11 +1,18 @@
 import { useEffect, useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { endExpiredSession } from '@/lib/auth';
+import { useBackHandler } from '@/lib/backButton';
 import { DraftOpenError, prepareToLeavePage } from '@/lib/leavePage';
-import { useSyncStatus } from '@/lib/syncStatus';
+import { type BlockedChange, useSyncStatus } from '@/lib/syncStatus';
+
+const PILL = 'flex w-fit items-center gap-1 rounded-full bg-secondary py-0.5 pr-0.5 pl-2.5';
+const PILL_BUTTON =
+  'min-h-11 rounded-full px-2 font-medium text-brand-link underline-offset-2 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/60 disabled:opacity-60';
 
 /** Says why changes are not reaching the server, and nothing when they are. */
 export function SyncIndicator() {
-  const { pending, offline, signedOut, incompatibility, sharedTab } = useSyncStatus();
+  const { pending, offline, signedOut, incompatibility, sharedTab, blocked } = useSyncStatus();
   const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // A notice belongs to the expiry it was about, not to a later one.
@@ -44,25 +51,36 @@ export function SyncIndicator() {
           ? sharedTab
             ? 'Offline · use the other tab'
             : 'Offline'
-          : pending > 0
-            ? 'Saving…'
-            : null;
+          : blocked
+            ? 'Blocked'
+            : pending > 0
+              ? 'Saving…'
+              : null;
   if (!label) return null;
   const status = (
     <span role="status">
       {label}
-      {pending > 0 && (signedOut || offline || incompatibility) ? ` · ${pending} unsaved` : ''}
+      {pending > 0 && (signedOut || offline || incompatibility || blocked)
+        ? ` · ${pending} unsaved`
+        : ''}
     </span>
   );
+  if (blocked && !signedOut && !incompatibility && !offline)
+    return (
+      <div className={`${PILL} text-xs`}>
+        {status}
+        <BlockedDetails key={blocked.id} change={blocked} />
+      </div>
+    );
   if (!signedOut)
     return <span className="rounded-full bg-secondary px-2.5 py-0.5 text-xs">{status}</span>;
   return (
     <div className="flex flex-col items-start gap-1 text-xs">
-      <div className="flex items-center gap-1 rounded-full bg-secondary py-0.5 pr-0.5 pl-2.5">
+      <div className={PILL}>
         {status}
         <button
           type="button"
-          className="min-h-11 rounded-full px-2 font-medium text-brand-link underline-offset-2 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/60 disabled:opacity-60"
+          className={PILL_BUTTON}
           disabled={leaving}
           onClick={() => void signInAgain()}
         >
@@ -71,5 +89,74 @@ export function SyncIndicator() {
       </div>
       {error && <p role="alert">{error}</p>}
     </div>
+  );
+}
+
+/**
+ * Says what holds the queue up, and is the way out when it will not end by itself: the change stays
+ * first in line, so nothing after it is sent until it gets through or is discarded.
+ */
+function BlockedDetails({ change }: { change: BlockedChange }) {
+  const [open, setOpen] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
+  function toggle(next: boolean) {
+    setOpen(next);
+    setConfirming(false);
+  }
+  useBackHandler(open, () => toggle(false));
+  async function discard() {
+    setDiscarding(true);
+    try {
+      const { discardBlockedWrite } = await import('@/lib/collections');
+      await discardBlockedWrite(change.id);
+    } finally {
+      setDiscarding(false);
+    }
+  }
+  return (
+    <Popover open={open} onOpenChange={toggle}>
+      <PopoverTrigger className={PILL_BUTTON}>Details</PopoverTrigger>
+      <PopoverContent
+        align="end"
+        collisionPadding={12}
+        aria-label="Blocked change"
+        className="flex w-[min(20rem,calc(100vw-1.5rem))] flex-col gap-2 p-4 text-sm"
+      >
+        <p className="font-semibold">Something is blocking a change</p>
+        <p className="break-words">{change.label}</p>
+        <p className="text-muted-foreground">
+          {confirming
+            ? 'Discard it? It is undone here and cannot be brought back. The changes after it are then sent.'
+            : 'A proxy or firewall between this device and your server refuses it. It is kept on this device and tried again, and the changes after it wait.'}
+        </p>
+        <div className="mt-1 flex justify-end gap-2">
+          {confirming ? (
+            <>
+              <Button
+                variant="ghost"
+                className="min-h-11"
+                disabled={discarding}
+                onClick={() => setConfirming(false)}
+              >
+                Keep it
+              </Button>
+              <Button
+                variant="destructive"
+                className="min-h-11"
+                disabled={discarding}
+                onClick={() => void discard()}
+              >
+                Discard
+              </Button>
+            </>
+          ) : (
+            <Button variant="outline" className="min-h-11" onClick={() => setConfirming(true)}>
+              Discard change…
+            </Button>
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }
