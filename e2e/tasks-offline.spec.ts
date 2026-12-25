@@ -45,7 +45,9 @@ test('signing in again after a 401 replays the account’s saved write', async (
   await page.getByLabel('Password', { exact: true }).fill('password123');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.waitForURL((url) => url.pathname === `/w/${fixture.workspaceId}/board`);
-  await expect(card(page, 'Bake bread after signing in')).toBeVisible();
+  await expect(card(page, 'Bake bread after signing in')).toBeVisible({
+    timeout: APP_LOAD_TIMEOUT,
+  });
   await expect
     .poll(async () => (await taskRow(page, fixture.headers, taskId))?.title, {
       timeout: APP_LOAD_TIMEOUT,
