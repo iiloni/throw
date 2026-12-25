@@ -48,7 +48,11 @@ for (const end of ['closes', 'reloads'] as const)
         if (globalThis.WorkerGlobalScope) {
           const channel = new BroadcastChannel('slow-disk');
           let slow = false;
-          channel.onmessage = ({ data }) => { slow = data === 'slow'; };
+          channel.onmessage = ({ data }) => {
+            if (data !== 'slow') return;
+            slow = true;
+            channel.postMessage('slowed');
+          };
           const files = new WeakMap();
           const { createSyncAccessHandle } = FileSystemFileHandle.prototype;
           FileSystemFileHandle.prototype.createSyncAccessHandle = async function (...options) {
@@ -78,6 +82,15 @@ for (const end of ['closes', 'reloads'] as const)
       `WITH RECURSIVE ids(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM ids WHERE id < 200)
        INSERT INTO t SELECT id, 1, hex(randomblob(400)) FROM ids`,
     );
+    // Only the tab that is open by now, so the other one saves at full speed.
+    await saving.evaluate(() => {
+      const channel = new BroadcastChannel('slow-disk');
+      const slowed = new Promise<void>((resolve) => {
+        channel.onmessage = ({ data }) => data === 'slowed' && resolve();
+      });
+      channel.postMessage('slow');
+      return slowed;
+    });
     const other = await openTab(page);
     expect(await values(other)).toEqual([{ n: 1 }]);
 
@@ -86,15 +99,13 @@ for (const end of ['closes', 'reloads'] as const)
       const halfway = new Promise<void>((resolve) => {
         channel.onmessage = ({ data }) => data === 'halfway' && resolve();
       });
-      channel.postMessage('slow');
       const { database } = window as unknown as {
         database: { execute: (sql: string) => Promise<unknown[]> };
       };
-      // The worker hears about the slow disk before it is asked to save.
-      setTimeout(() => void database.execute(sql).catch(() => {}), 200);
+      // Never answered: the tab ends first.
+      void database.execute(sql).catch(() => {});
       return halfway;
     }, raiseAll);
-    await other.evaluate(() => new BroadcastChannel('slow-disk').postMessage('normal'));
     if (end === 'closes') await saving.close();
     else await saving.reload();
 

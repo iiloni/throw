@@ -1,5 +1,5 @@
 diff --git a/dist/assets/opfs-worker-uyjx5Rus.js b/dist/assets/opfs-worker-uyjx5Rus.js
-index 00e65b7d530620f8ed226083c652bde9a2d4b093..0b307ae956b3980ffb4ae83000a72684ac51698e 100644
+index 00e65b7d530620f8ed226083c652bde9a2d4b093..30962285702a875889036cefd13f01e9567544da 100644
 --- a/dist/assets/opfs-worker-uyjx5Rus.js
 +++ b/dist/assets/opfs-worker-uyjx5Rus.js
 @@ -5336,6 +5336,15 @@
@@ -18,7 +18,7 @@ index 00e65b7d530620f8ed226083c652bde9a2d4b093..0b307ae956b3980ffb4ae83000a72684
          pResOut.setInt32(0, this.accessiblePaths.has(path) ? 1 : 0, true);
          return SQLITE_OK;
        } catch (e) {
-@@ -5578,12 +5587,25 @@
+@@ -5578,12 +5587,27 @@
            file.persistentFile.handleLockReleaser = await this.#acquireLock(file.persistentFile);
            try {
              this.log?.(`creating access handles for ${file.path}`);
@@ -26,7 +26,9 @@ index 00e65b7d530620f8ed226083c652bde9a2d4b093..0b307ae956b3980ffb4ae83000a72684
 +            // Throw: the browser can hand over a closed or reloaded tab's lock before it closes that
 +            // tab's handles. Holding the lock, wait for them instead of failing the statement. Let
 +            // all three files settle, so that no handle opens after a failure and is never closed.
-+            const deadline = Date.now() + 5e3;
++            // Two seconds is less than a starting tab waits for its turn (`openInTurn`).
++            const inUse = ["NoModificationAllowedError", "InvalidStateError"];
++            const deadline = Date.now() + 2e3;
 +            const opened = await Promise.allSettled(DB_RELATED_FILE_SUFFIXES.map(async (suffix) => {
                const persistentFile = this.persistentFiles.get(file.path + suffix);
 -              if (persistentFile) {
@@ -37,7 +39,7 @@ index 00e65b7d530620f8ed226083c652bde9a2d4b093..0b307ae956b3980ffb4ae83000a72684
 +                  persistentFile.accessHandle = await persistentFile.fileHandle.createSyncAccessHandle();
 +                  return;
 +                } catch (e) {
-+                  if (e?.name !== "NoModificationAllowedError" || Date.now() > deadline) throw e;
++                  if (!inUse.includes(e?.name) || Date.now() > deadline) throw e;
 +                  await new Promise((resolve) => setTimeout(resolve, 10));
 +                }
                }
