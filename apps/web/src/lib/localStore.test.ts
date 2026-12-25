@@ -169,6 +169,51 @@ describe('reading the outbox', () => {
   });
 });
 
+it('stores corrected writes and removes the refused one in one transaction', async () => {
+  const asked: unknown[][] = [];
+  const transactions: { oncomplete: () => void; onabort: () => void; error: Error | null }[] = [];
+  const request = {
+    onsuccess: () => {},
+    result: {
+      close: () => {},
+      transaction: () => {
+        const transaction = { oncomplete: () => {}, onabort: () => {}, error: null };
+        transactions.push(transaction);
+        const store = {
+          transaction,
+          put: (value: string, key: string) => asked.push(['put', key, value]),
+          delete: (key: string) => asked.push(['delete', key]),
+        };
+        return { objectStore: () => store };
+      },
+    },
+  };
+  vi.stubGlobal('indexedDB', {
+    open: () => {
+      queueMicrotask(() => request.onsuccess());
+      return request;
+    },
+  });
+  try {
+    const outbox = createOutboxStorage('user-1');
+    const stored = outbox.replace(new Map([['tx:2', 'corrected']]), 'tx:1');
+    await vi.waitFor(() => expect(asked).toHaveLength(2));
+    expect(asked).toEqual([
+      ['put', 'tx:2', 'corrected'],
+      ['delete', 'tx:1'],
+    ]);
+    expect(transactions).toHaveLength(1);
+    // The browser closed the connection, so it is all asked again on a new one.
+    transactions[0]!.onabort();
+    await vi.waitFor(() => expect(asked).toHaveLength(4));
+    transactions[1]!.error = new Error('Full');
+    transactions[1]!.onabort();
+    await expect(stored).rejects.toThrow('Full');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 describe('opening browser SQLite', () => {
   // What the worker answers when another one removed the directory it was about to.
   const failure = Object.assign(new Error('Directory not found'), { code: 'INTERNAL' });

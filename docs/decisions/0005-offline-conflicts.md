@@ -64,7 +64,9 @@ atomically and return stale conflicts directly to the caller, as described in
 - Task writes have a different format from the scaffold's project writes. Queued writes are
   device data (ADR 0002), so changing this format after release needs an outbox migration.
 - A chain of offline edits to one field holds together: each names the value the one before
-  it set. If the first is not applied, the rest are not either.
+  it set. If the first is not applied, the rest are not either. When the first is refused as a
+  whole (a 4xx answer) the server never compared it, so the next one names the value that the
+  refused one replaced, and is applied unless another device changed the field.
 - Queued description saves can be merged as Catch merges them, provided the merged save
   keeps the earliest save's replaced token and the latest save's document.
 - A write whose fields were all refused changes no task row. The route must answer
