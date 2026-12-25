@@ -141,7 +141,16 @@ export function DependencyGraph({
   const [settings, setSettings] = useGraphSettings();
   const model = useDependencyGraph(settings);
   const canvasRef = useRef<HTMLDivElement>(null);
-  const viewport = useViewport(canvasRef);
+  const fitted = () =>
+    fitView(
+      { width: model.layout.width + 32, height: model.layout.height + 32 },
+      {
+        width: canvasRef.current?.clientWidth ?? 0,
+        height: canvasRef.current?.clientHeight ?? 0,
+      },
+      phone ? PHONE_INSETS : DESKTOP_INSETS,
+    );
+  const viewport = useViewport(canvasRef, () => (model.graph.nodes.length > 0 ? fitted() : null));
   const { project } = model.data;
 
   const onOpen = useCallback(
@@ -186,16 +195,7 @@ export function DependencyGraph({
   );
   const fit = () => {
     viewport.touched.current = false;
-    viewport.go(
-      fitView(
-        { width: model.layout.width + 32, height: model.layout.height + 32 },
-        {
-          width: canvasRef.current?.clientWidth ?? 0,
-          height: canvasRef.current?.clientHeight ?? 0,
-        },
-        phone ? PHONE_INSETS : DESKTOP_INSETS,
-      ),
-    );
+    viewport.go(fitted());
   };
   const summary = (
     <GraphSummary
