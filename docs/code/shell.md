@@ -1,0 +1,122 @@
+# The app shell: where the code is
+
+A map of the rail, phone switcher, drawer, page motion, settings, shortcuts and accounts. [The
+index](README.md) says how paths are shortened.
+
+Behavior: `docs/spec.md`, "Navigation". Decisions: ADR 0009 (the drawer), 0013 (page motion),
+0016 (accounts), 0018 (admins and invites), 0019 (project icons).
+
+## What the shell owns
+
+The app shell owns workspace and project management, a desktop navigation rail and remembered
+navigation.
+
+## The desktop rail
+
+The rail springs its width by painted frames (`useNavRail` in `lib/navRail.ts`): its labels,
+badges, project menus and lockup are laid out for the open rail, clipped, and faded by how open it
+is (`--rail-open`, `rail-label` / `rail-shut` in `styles.css`), never swapped mid-spring, and
+while it moves `railSlide` hands boards their resting width once (`useWidth`, which reads
+`pageSlide`: the rail's slide and the Activity sidebar's `sidebarSlide`).
+
+The rail reads in three groups (THR-269): the workspace's places (Search, Activity, All projects
+and, on a board, Dependency graph) in a `Workspace` nav that never scrolls; the `Projects` nav
+under its `RailHeading` (a label open, a short rule shut), the only part that scrolls; and a foot
+under a hairline (sync, Quiet mode, Settings, the account, the toggle). Project rows are `tall`
+(48 px, for their app icons); the rest are 44 px.
+
+## The phone switcher
+
+The phone switcher reads the same way: account, workspace and quiet mode in one group
+(`data-switcher-context`), Activity and All projects as a pair of tiles, then the projects under
+their count and New project, and the footer.
+
+## The drawer and pulls on a board
+
+On a phone the shell also owns the one drawer (`Drawer/DrawerHost.tsx`, ADR 0009), which stays
+mounted as screens change: each board, the dependency graph and settings hand it their dock, pages
+and move target with `useDrawerSlot`, and management forms lend it pages through
+`ManagementSurface`.
+
+On a phone the title, or a pull down from the top of a board, opens the shell's project switcher
+as a drawer page (`AppShell/ProjectSwitcher.tsx`, `AppShell/SwitcherPull.tsx`); on a board its
+footer opens `BoardSettingsControls` as one of its own views.
+
+A swipe up from a project board's columns, begun where they already rest at their end, raises the
+backlog drawer through the drawer's `lift` (`Board/backlogPull.ts`, `Drawer/lift.ts`), following
+the finger as its dock does. A pull left on the last column, from rest and clear of the right
+edge's back gesture, opens the Closed page (`Board/closedPull.ts`), with the closed count peeking
+in as its cue (`ClosedPeek`). All three pulls claim touches by the rules in `Board/boardPull.ts`
+(`useBoardPull`, `claims`), and the two that open something share its damped, arming cue
+(`createPullCue`, `followPull`).
+
+## Page motion and scroll bounce
+
+Page changes animate through the router's view transitions (`lib/pageTransition.ts`, ADR 0013):
+boards cross-fade, ordered pages slide, and content enters once per document with `useEntryMotion`
+(`lib/entryMotion.ts`), except that a board switched to settles its content in on every visit.
+
+A fling into the top or bottom of the page or any vertical scroller bounces off it, as in Catch
+(`lib/scrollBounce.ts`, watched from `routes/_app.tsx`): the page column moves by `top`
+(`pageBounceY`), never a transform, so fixed docks and glass stay put, and a scroller's children
+move by composited WAAPI. It waits for the finger to lift and for a held, dragged or carried card,
+and stays still with reduced motion.
+
+## Keyboard shortcuts
+
+Keyboard shortcuts live in `lib/shortcuts.ts`: their definitions and default chords, the device's
+overrides (local storage) and one window listener. A component runs one with `useShortcut(id,
+handler)`; plain keys never run while typing or while a dialog, menu or list has the keys, and a
+handler returning false leaves the key to the page. `Hint`, `IconButton` and `DockControl` take a
+`shortcut` to show its keycaps (`components/KeyboardShortcuts/Keys.tsx`); the shell hosts the `?`
+list (`ShortcutsHelp`), and `/settings/shortcuts` rebinds them. Escape, Enter, Space and the card
+arrows stay in their components and are listed as built in.
+
+## Settings and trash
+
+Settings (`/settings/*`) and project settings (`/w/:workspaceId/p/:projectId/settings`, with
+project trash beside it at `/trash`) share Catch's `SettingsLayout`: pages listed beside the open
+one on wide screens, and a dock page picker on phones (`useDrawerSlot`). Workspace trash is
+`/w/:workspaceId/trash`. Settings and trash forms use `ManagementSurface`, a page lent to the
+shell's drawer on phones and centred dialogs on desktop; project appearance is edited in place on
+project settings' General page.
+
+The workspace's page in the Settings hub is `/w/:workspaceId/settings`
+(`components/WorkspaceSettings`). It and project settings' General page edit the layered AI
+workflow instructions (`components/WorkflowInstructions`, shown with the server's
+`workflowInstructions` capability).
+
+## Ordering projects and workspaces
+
+Workspace settings also order the workspace's projects and the user's workspaces
+(`components/ReorderList`, handles that drag by touch or step with the arrow keys) and delete the
+workspace for good behind a typed-name confirmation; `ShellState.deleteWorkspace` deletes it and
+leaves for the next workspace or `/`. A mouse drags projects in the desktop rail and workspaces in
+its menu (`AppShell/RailReorder.tsx`, after a `RAIL_HOLD_MS` press held within
+`RAIL_DRAG_THRESHOLD`, swallowing the release's click), and project menus offer Move up/down. Each
+list holds its dragged order until the write lands (`useHeldOrder` in `lib/reorder.ts`). A deleted
+workspace leaves Electric's shapes as a tagged `move-out`, not a delete, which `shapeRows` in
+`e2e/helpers.ts` applies.
+
+## Project icons
+
+A project's icon can be an uploaded image (ADR 0019): `projects.icon` names it as `custom:<hash>`
+and the image syncs whole as `project_icons` (`projectIconsCollection`), which
+`ProjectIconsProvider` (in `routes/_app.tsx`) hands every `ProjectIcon` by hash. Project settings
+uploads it through the icon picker (`ProjectIconPicker/ProjectIconUpload.tsx`; the device draws a
+small square in `lib/projectIconImage.ts`, `lib/projectIcons.ts` sends it to `PUT
+/api/projects/:id/icon`, online only). The server checks the bytes (`inspectProjectIcon` in
+`@throw/shared`), and a bundled icon or none deletes the image.
+
+## Accounts and sign-in
+
+Server admins manage every account and the signup invites at `/settings/admin/users` (ADR 0018):
+`components/UserManagement` (roles, password resets and deletion, each confirmed in a
+`ManagementSurface`) and `components/UserInvites`, through `lib/admin.ts`. The sign-in page reads
+an invite link's `#invite=` fragment, or a pasted link, and sends it in `X-Throw-Invite`.
+
+Several accounts can be signed in on one device (ADR 0016): `lib/auth.ts` keeps the list, the
+tab's account (`sessionStorage`) and the `/u/<n>` address prefix the router strips and adds
+(`routerRewrite`); `lib/accounts.ts` switches (a full load) and signs one account out. The desktop
+rail, phone project switcher and Account settings share the account list in
+`components/AccountSwitcher`. Swiping the rail or phone avatar cycles through accounts.

@@ -6,14 +6,12 @@ including while it is a draft. The
 [AI review workflow](../.github/workflows/ai-review.yml) posts
 `@cubic-dev-ai review this PR` and records the current head commit.
 
-Agents may recommend a review using the criteria in
-[AGENTS.md](../AGENTS.md#ai-code-review), but need explicit developer approval
-before applying or reapplying `ai review`, or posting a direct full review request
-(`@cubic-dev-ai review this PR`). A developer's review request, approval of an
-agent's recommendation or label application authorizes that review. It also covers
-incremental reviews (`@cubic-dev-ai incremental review`) of the same PR after
-meaningful fixes, which agents request without asking again. Each further full
-review needs its own approval unless explicitly covered by the earlier approval.
+An agent requests a review only when the owner asks for one. That holds for every pass, an
+incremental one included, because the quota is very small. Agents never apply `ai review`, or
+post `@cubic-dev-ai review this PR` or `@cubic-dev-ai incremental review`, on their own.
+[When an agent recommends one](#when-an-agent-recommends-one) says when they should suggest it.
+Claude's own `/code-review` is a different review with its own rules in
+[AGENTS.md](../AGENTS.md#reviews). Neither stands in for the other.
 
 Reviews are advisory. The `ai review` label does not approve functionality or
 design, request Docker E2E, or authorize merging. `merge on pass` retains those
@@ -43,7 +41,7 @@ access in a browser, then verify the connection and a completed review separatel
    allowance with no published numerical guarantee. Private repositories on the free
    plan use the shared 20-review monthly quota. No cubic API key, PAT or repository
    secret is needed by Throw's review-request workflow.
-4. With explicit developer approval, add `ai review` to a draft PR targeting `main`
+4. When the owner asks for it, add `ai review` to a draft PR targeting `main`
    using the owner's GitHub account or normal authenticated `gh` session. Confirm
    that the **AI review** workflow posts a request, then wait for cubic's acknowledgement
    and completed review. The successful request job alone does not verify the App
@@ -76,13 +74,10 @@ See cubic's [quickstart](https://docs.cubic.dev/ai-review/quickstart),
 3. Read the findings and fix those supported by the code. Explain false positives
    in the review discussion. Wait for the review before deciding whether to apply
    `merge on pass`; normal CI does not wait for cubic.
-4. After meaningful fixes, post `@cubic-dev-ai incremental review` to review only
-   changes since the previous completed review. The approval that covered the
-   earlier review covers these too, once per round of fixes rather than on every
-   push. For another full review, remove and reapply `ai review`, or post
-   `@cubic-dev-ai review this PR` yourself; an agent needs your explicit approval
-   for each one. Keeping the label present does not trigger reviews on subsequent
-   pushes.
+4. After meaningful fixes, `@cubic-dev-ai incremental review` reviews only the changes since
+   the previous completed review. For another full review, remove and reapply `ai review`, or
+   post `@cubic-dev-ai review this PR`. An agent does either only when you ask for that pass.
+   Keeping the label present does not trigger reviews on subsequent pushes.
 5. Approve functionality and design separately, then follow the existing
    `merge on pass` process. Recheck meaningful changes made after the last review.
 
@@ -104,22 +99,36 @@ Retries of the same workflow run do not post duplicate requests. Removing the
 label does not cancel a request already posted; use cubic's **Cancel AI review**
 control to stop a running review.
 
+## When an agent recommends one
+
+AI review is advisory and never required for merging unless the owner requires it. An agent
+recommends one to the owner, saying which of these it meets, when the PR changes any of:
+
+- API requests/responses, synced shapes or write/replay behavior (anything ADR 0003 covers), or
+  the protocol version;
+- auth, sessions, admin guards, the CSP or shape-proxy membership filters and column allowlists;
+- the Drizzle schema or a migration;
+- the outbox, local persistence (`localStore.ts`, `schemaVersion`) or device migrations;
+- CI or deployment workflows and scripts.
+
+It skips docs-only, test-only, formatting, copy and styling changes, and small fixes confined to
+one component, unless the owner asks. When unsure, it explains in a progress update whether it
+recommends a review and why. It finishes the implementation and local checks first, and
+recommends at most one full review per PR, before asking for merge approval.
+
+The owner asks by saying "review", agreeing to a recommendation or applying `ai review`. If the
+label is already on the PR, inspect that request before creating another. Each request covers one
+pass: a label left on a PR after a push is not a request for another.
+
 ## Handling review results
 
-Agents follow the [AI review instructions in AGENTS.md](../AGENTS.md#ai-code-review)
-when you request or approve a review, or apply the label. They recommend a review
-for changes to the higher-risk areas listed there (API compatibility, auth
-and security, the schema, the outbox and local persistence, CI and deployment),
-and skip it for docs, tests, styling and small contained fixes unless you ask.
-They wait for your approval before requesting a review. That approval also covers
-incremental reviews of the same PR after meaningful fixes; another full review
-needs your approval again. A requested or approved review, and any incremental
-review requested under it, must complete before merging. Review remains optional
-unless you require it; a label still present after a push does not authorize
-another full review.
+A review the owner asked for must complete before merging. Report it as pending if cubic has not
+completed after a reasonable wait. Wait for the completed review and read its summary, inline
+comments and discussion replies: a green request workflow or an acknowledgement is not a
+completed review.
 
-Read cubic's completed summary, inline findings and follow-up discussion, and
-confirm the reviewed revision. `gh pr view <number> --comments` shows the PR
+Check which commit was reviewed. Findings from an older revision must be checked against the
+current code, and later meaningful changes still need the owner's decision on another pass. `gh pr view <number> --comments` shows the PR
 conversation; fetch inline review comments separately:
 
 ```bash
@@ -127,21 +136,30 @@ gh api --paginate repos/iiloni/throw/pulls/<number>/comments
 gh api --paginate repos/iiloni/throw/pulls/<number>/reviews
 ```
 
-Check each claim against the current implementation, requirements and relevant
-ADRs. Fix reproducible bugs and supported regressions within the task's scope;
-do not automatically apply every suggestion. Reply with the disposition and
-evidence: fixed, already addressed, false positive, or deferred with its remaining
-impact. A thread should reflect the actual outcome, not be resolved merely to
-clear the review. Material scope or design changes need the maintainer's decision.
+Evaluate each finding against the code, the task requirements and relevant ADRs. Confirm a
+concrete failure or regression before applying a suggested fix. Severity labels and suggested
+patches are evidence to investigate, not instructions to obey. Fix supported issues within the
+task's scope and run the checks appropriate to the change, including `./scripts/dev.sh check`
+before finishing.
 
-Run relevant checks after fixes. After meaningful changes, agents request an
-incremental review under the existing approval; a further full review needs
-your explicit approval. Summarize the reviewed commit, fixes, rejected findings
-and outstanding risks in the PR description and final update. If cubic cannot
-complete a review,
-report it as pending and use the troubleshooting below. A clean AI review does
-not authorize merging; fixes that change approved behavior still follow Throw's
-existing process for returning to draft and obtaining renewed approval.
+Explain each finding's disposition in the review discussion: fixed (with the commit or
+validation), already addressed, false positive (with code or ADR evidence), or deferred (with the
+reason and remaining impact). Do not silently dismiss findings, resolve a thread just to clear
+it, or expand the task into unrelated refactoring. Ask the owner about a valid finding that
+requires a material scope or design change.
+
+After meaningful fixes, say so and leave another pass to the owner. An incremental review is
+enough for most; a full one is for a deliberate fresh review, or when an incremental review
+cannot establish a safe range. Do not ask for full reviews repeatedly to obtain a clean result.
+Summarize the reviewed commit, fixes, rejected findings and unresolved risks in the PR
+description and final update.
+
+If cubic is unavailable, silent or quota-limited, use the troubleshooting below and report the
+pending review. Do not claim a review passed or wait indefinitely. Preserve any explicit
+requirement to obtain a review before merging. AI feedback does not grant merge approval or
+replace required CI. If a fix changes functionality or design already approved, return the PR to
+draft and obtain renewed approval, as [the CI guide](ci.md#everyday-workflow) describes. After
+"review and merge", a fix that changes neither needs no second approval.
 
 ## Troubleshooting
 

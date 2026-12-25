@@ -1,0 +1,71 @@
+---
+paths:
+  - "apps/web/src/lib/**"
+  - "apps/web/src/routes/**"
+  - "apps/server/src/db/**"
+  - "apps/server/src/lib/**"
+  - "apps/server/src/routes/**"
+  - "apps/server/drizzle/**"
+  - "packages/shared/src/**"
+---
+
+# Sync, the outbox and the device's database
+
+## How data flows
+
+1. Clients read through **TanStack DB collections** (`apps/web/src/lib/collections.ts`), which
+   Electric keeps in sync with Postgres. Each user's collections are kept in SQLite on the
+   device (`lib/localStore.ts`, ADR 0002), so the app shows its data offline.
+2. Clients never talk to Electric directly. `GET /api/shapes/*` is an auth proxy that pins
+   each shape to rows in the signed-in user's workspaces and an explicit column list.
+3. Rows belong to a workspace, and a user reaches them through the `workspace_members` filter
+   (ADR 0004). Personal reminders, comment reads and notifications also belong to one user
+   (ADRs 0021–0023). The first version has one member per workspace.
+4. Writes are optimistic and queued: `write()` applies them to the collection immediately and
+   stores them in an outbox, which sends them to the REST API in order, retrying until the
+   server has them. The API returns the Postgres `txid` so the optimistic state is dropped
+   once Electric streams that transaction back, or `{ txid: null }` for a replayed write it
+   already applied.
+5. IDs are UUIDv7 and are generated **on the client** so rows can be created offline.
+6. Components call actions in `apps/web/src/lib` (such as `lib/projects.ts`) rather than
+   mutating a collection directly. Those actions wrap their changes in `write()`; collections
+   have no mutation handlers, so a change outside `write()` throws.
+
+## Adding a synced table
+
+Add it to the Drizzle schema with a `workspaceId` (or a parent that has one), generate a
+migration, add a Zod schema to `packages/shared`, add a shape in `routes/shapes.ts` with a
+membership filter and a column allowlist, add write routes that check membership, return
+`{ txid }` and are safe to replay, then add a persisted collection. If clients write to it, add
+it to `writableCollections` and `send()` in `collections.ts`.
+
+## Shapes
+
+- Electric rows skip the collection's Zod schema, so column types that need parsing (such as
+  `timestamptz` into `Date`) go in a `parser` option on the collection's `shapeOptions`.
+- A shape's `where` uses a subquery on `workspace_members`. Electric moves rows in and out of
+  a shape when membership changes, so do not denormalize a user id onto rows to filter them.
+- The shape proxy answers `no-store`. Electric's responses are cacheable, and a browser that
+  kept them would restart a reload from an old snapshot that counts as caught up.
+- Raw shape messages (what `shapeRows` in `e2e/helpers.ts` returns) hold every value as a
+  string: booleans are `true` in a snapshot but `t` in later changes, and `jsonb` is a JSON
+  string. The client's parser handles both.
+
+## Collections
+
+- TanStack DB is pre-1.0. Keep its usage inside `src/lib/collections.ts`, `src/lib/localStore.ts`
+  and route files so upgrades stay contained.
+- Bump a collection's `schemaVersion` in `collections.ts` whenever the columns its shape syncs
+  change, or devices keep reading rows of the old shape from their local database.
+- A collection syncs only while something reads it, unless it sets `startSync: true` and
+  `gcTime: 0` as statuses and tasks do. A write to one that is not syncing waits the full
+  hand-over time for a transaction it never streams.
+- A cold start is phased (`lib/startupPhases.ts`, THR-214): the critical collections a board
+  paints from (`CRITICAL_COLLECTIONS`, workspaces and projects first) read the device's SQLite
+  first, while `shapeFetch` holds every Electric request and the other collections, which
+  `collections.ts` starts afterwards (`syncedLater`), hold their SQLite calls. A new collection
+  a board's first paint needs joins `CRITICAL_COLLECTIONS`. `useLocalRowsReady` counts a
+  collection only once its stored rows are committed, not at the metadata commit before them.
+- Collections open the signed-in user's local database when the module loads (top-level
+  await), so signing in does a full page load. Offline, collections never become ready (that
+  needs the server); pages wait with `useAwaitingSync`, not `isLoading`.
