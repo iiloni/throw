@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { rebaseWrite } from './rebaseWrite';
+import { dropRefused, rebaseWrite, refusedColumns } from './rebaseWrite';
 
 const update = (key: string, original: object, changes: object) => ({
   type: 'update' as const,
@@ -105,5 +105,49 @@ describe('a reminder', () => {
     older.push(update('a', older[0]!.modified as typeof reminder, { snoozedUntil: 'tomorrow' }));
     const write = onTop(older, update('a', reminder, at('10:00')));
     expect(write.modified).toEqual({ ...reminder, ...at('10:00') });
+  });
+});
+
+describe('what the server refused of a write', () => {
+  const open = { ...task, statusId: 'todo', parentId: null, position: 'a0', closedAt: null };
+  type Row = typeof open;
+  const change = (original: Row, changes: Partial<Row>) => update('a', original, changes);
+  const next = (write: Update, changes: Partial<Row>) => change(write.modified as Row, changes);
+
+  it('leaves the later ones, up to one that changed the field itself', () => {
+    const refused = change(open, { title: 'Refused' });
+    const second = next(refused, { priority: 1 });
+    const third = next(second, { title: 'Mine' });
+    const fourth = next(third, { priority: 2 });
+    expect(dropRefused(refused, [second, third, fourth], undefined)).toEqual([second, third]);
+    expect(second.modified).toEqual({ ...open, priority: 1 });
+    // It replaces what the refused one would have, as if that was never made.
+    expect(third.original).toMatchObject({ title: 'Bake' });
+    expect(third.modified).toEqual({ ...open, priority: 1, title: 'Mine' });
+    expect(fourth.modified).toEqual({ ...open, priority: 2, title: 'Mine' });
+  });
+
+  it('shows what another device made of the field, but still replaces what this one saw', () => {
+    const refused = change(open, { title: 'Refused', priority: 1 });
+    const later = next(refused, { title: 'Mine' });
+    dropRefused(refused, [later], { ...open, title: 'Theirs', priority: 5 });
+    expect(later.modified).toEqual({ ...open, title: 'Mine', priority: 5 });
+    expect(later.original).toMatchObject({ title: 'Bake', priority: 5 });
+  });
+
+  it('leaves later changes of a task to the same field refused too', () => {
+    const refused = change(open, { title: 'Refused', priority: 1 });
+    const later = next(refused, { title: 'Mine' });
+    dropRefused(refused, [later], { ...open, title: 'Theirs' }, refusedColumns(['title']));
+    expect(later.original).toMatchObject({ title: 'Refused', priority: 1 });
+    expect(later.modified).toMatchObject({ title: 'Mine', priority: 1 });
+  });
+
+  it('includes a place in the column that the task did not reach', () => {
+    const refused = change(open, { statusId: 'done', closedAt: null, position: 'b0' });
+    const later = next(refused, { position: 'b5', title: 'Mine' });
+    dropRefused(refused, [later], undefined, refusedColumns(['statusId']));
+    expect(later.changes).toEqual({ title: 'Mine' });
+    expect(later.modified).toEqual({ ...open, title: 'Mine' });
   });
 });

@@ -5,6 +5,8 @@ const mocks = vi.hoisted(() => ({
   // Outlives a page load, as IndexedDB does.
   stored: new Map<string, string>(),
   reading: Promise.resolve(),
+  /** The storing of several writes at once. */
+  replacing: Promise.resolve(),
   /** Whether another tab keeps the outbox, and how it lets go of it. */
   follows: false,
   release: () => {},
@@ -48,6 +50,11 @@ vi.mock('./localStore', async (original) => ({
       return [...mocks.stored.keys()];
     },
     clear: async () => mocks.stored.clear(),
+    replace: async (entries: ReadonlyMap<string, string>, key: string) => {
+      await mocks.replacing;
+      for (const [entry, value] of entries) mocks.stored.set(entry, value);
+      mocks.stored.delete(key);
+    },
   }),
 }));
 vi.mock('./api', async (original) => ({
@@ -124,6 +131,7 @@ beforeEach(async () => {
   localStorage.clear();
   mocks.stored.clear();
   mocks.reading = Promise.resolve();
+  mocks.replacing = Promise.resolve();
   mocks.follows = false;
   mocks.toast.mockReset();
   mocks.send.mockReset().mockResolvedValue({ txid: null });
@@ -494,5 +502,94 @@ describe('two queued changes to one row', () => {
       'deleteReminder',
       'saveReminder',
     ]);
+  });
+
+  describe('of which the server refuses the older one', () => {
+    /** Queues changes offline. The server then answers the first, and is gone again. */
+    async function refuse(
+      first: () => Promise<unknown>,
+      reloads: boolean,
+      ...queue: (() => void)[]
+    ) {
+      offline();
+      sync();
+      for (const make of queue) {
+        make();
+        await vi.advanceTimersByTimeAsync(10);
+      }
+      await vi.waitFor(() => expect(mocks.stored.size).toBe(queue.length));
+      if (reloads) await reload();
+      offline();
+      mocks.request.mockClear().mockImplementationOnce(first);
+      window.dispatchEvent(new Event('online'));
+      await vi.waitFor(() => expect(mocks.stored.size).toBe(queue.length - 1));
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    const refusal = async (code: number) => {
+      const { ApiError } = await import('./api');
+      return () => Promise.reject(new ApiError(code, 'Refused'));
+    };
+
+    it.each([false, true])('drops it for good (queued before a reload: %s)', async (reloads) => {
+      await refuse(
+        await refusal(409),
+        reloads,
+        () => change('projects', { key: 'TAKEN' }),
+        () => change('projects', { name: 'Yard' }),
+      );
+      expect(shown('projects')).toMatchObject({ key: 'GAR', name: 'Yard' });
+      await reload();
+      expect(shown('projects')).toMatchObject({ key: 'GAR', name: 'Yard' });
+    });
+
+    it.each([false, true])(
+      'sends a later edit of the field (another device’s first: %s)',
+      async (theirs) => {
+        await refuse(
+          await refusal(400),
+          false,
+          () => change('tasks', { title: 'Refused' }),
+          () => change('tasks', { title: 'Mine' }),
+        );
+        if (theirs) collection('tasks')._state.syncedData.set(id, { ...task, title: 'Theirs' });
+        expect(shown('tasks')).toMatchObject({ title: 'Mine' });
+        reconnect();
+        await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+        // The server applies it, or refuses it if another device changed the title (ADR 0005).
+        expect(requests()).toMatchObject([
+          { changes: { title: { before: 'Bake', after: 'Mine' } } },
+        ]);
+      },
+    );
+
+    it.each([false, true])(
+      'drops a refused field (queued before a reload: %s)',
+      async (reloads) => {
+        await refuse(
+          async () => ({ txid: null, refused: [{ field: 'title', reason: 'stale' }] }),
+          reloads,
+          () => change('tasks', { title: 'Refused', size: 2 }),
+          () => change('tasks', { priority: 1 }),
+        );
+        expect(shown('tasks')).toMatchObject({ title: 'Bake', size: 2, priority: 1 });
+        await reload();
+        expect(shown('tasks')).toMatchObject({ title: 'Bake', size: 2, priority: 1 });
+      },
+    );
+
+    it('still sends the later one when it cannot be corrected on the device', async () => {
+      mocks.replacing = Promise.reject(new DOMException('Full', 'QuotaExceededError'));
+      mocks.replacing.catch(() => {});
+      await refuse(
+        await refusal(409),
+        false,
+        () => change('projects', { key: 'TAKEN' }),
+        () => change('projects', { name: 'Yard' }),
+      );
+      await reload();
+      reconnect();
+      await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+      expect(requests()).toEqual([{ name: 'Yard' }]);
+    });
   });
 });

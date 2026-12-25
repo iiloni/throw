@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { card, taskRow, workspaceFixture } from './board-helpers';
 import { expect, type Page, type Route, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, shapeRows, waitForDeviceSync, waitForQueuedWrites } from './helpers';
@@ -40,6 +41,22 @@ const lockFree = (page: Page, userId: string) =>
       }, `throw-outbox-${userId}`),
     )
     .toBe(false);
+
+/**
+ * Waits until the device has stored the rows a board needs, which takes up to a few seconds after
+ * they show. The database answers this once it has written what it was given before.
+ */
+const rowsStored = (page: Page) =>
+  page.evaluate(async () => {
+    const c = await import(/* @vite-ignore */ '/src/lib/collections.ts');
+    for (const collection of [
+      c.workspacesCollection,
+      c.projectsCollection,
+      c.statusesCollection,
+      c.tasksCollection,
+    ])
+      await collection.config.persistence.adapter.scanRows(collection.id);
+  });
 
 async function openSecondTab(page: Page, title: string) {
   const tab = await page.context().newPage();
@@ -218,6 +235,60 @@ test('a change made just after another tab closed keeps what that tab changed in
     .toEqual(['2099-01-02T09:00', '2099-01-03']);
   await expect.poll(() => syncStatus(second)).toMatchObject({ pending: 0, sharedTab: false });
 });
+
+for (const theirs of [false, true])
+  test(`an edit made after a refused one ${theirs ? 'does not undo another device’s' : 'is applied'}`, async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(isMobile, 'The outbox does not depend on the layout.');
+    test.slow();
+    const fixture = await workspaceFixture(page);
+    const id = fixture.ids['Bake bread']!;
+    // It reloads below without a server.
+    await waitForDeviceSync(page);
+    await rowsStored(page);
+    let server: 'gone' | 'refuses' | 'back' = 'gone';
+    await page.route('**/api/**', async (route) => {
+      if (server === 'back') return route.fallback();
+      if (server === 'gone' || route.request().method() !== 'PATCH')
+        return route.abort('connectionrefused');
+      server = 'gone';
+      return route.fulfill({ status: 400, json: { error: 'Invalid change' } });
+    });
+    await rename(page, id, 'Refused');
+    await page.evaluate(async (id) => {
+      const { updateTask } = await import(/* @vite-ignore */ '/src/lib/tasks.ts');
+      updateTask(id, { priority: 5 });
+    }, id);
+    await waitForQueuedWrites(page);
+    server = 'refuses';
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await expect.poll(async () => (await syncStatus(page)).pending).toBe(1);
+    // The one left in the outbox no longer holds the refused title.
+    await expect(card(page, 'Bake bread')).toBeVisible();
+    await page.reload();
+    await expect(card(page, 'Bake bread')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+    await rename(page, id, 'Mine');
+    await waitForQueuedWrites(page);
+    if (theirs) {
+      const response = await page.request.patch(`/api/tasks/${id}`, {
+        headers: fixture.headers,
+        data: {
+          changeId: randomUUID(),
+          changes: { title: { before: 'Bake bread', after: 'Theirs' } },
+        },
+      });
+      expect(response.ok()).toBeTruthy();
+    }
+    server = 'back';
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await expect
+      .poll(() => taskRow(page, fixture.headers, id), { timeout: APP_LOAD_TIMEOUT })
+      .toMatchObject({ title: theirs ? 'Theirs' : 'Mine', priority: '5' });
+    await expect.poll(async () => (await syncStatus(page)).pending).toBe(0);
+    await expect(card(page, theirs ? 'Theirs' : 'Mine')).toBeVisible();
+  });
 
 test('a change waiting behind one that has not streamed back says when the server is gone', async ({
   page,

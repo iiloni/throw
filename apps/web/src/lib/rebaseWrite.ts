@@ -1,4 +1,5 @@
 import type { PendingMutation } from '@tanstack/db';
+import type { TaskField } from '@throw/shared';
 
 type Row = Record<string, unknown>;
 type Update = Pick<PendingMutation, 'type' | 'globalKey' | 'original' | 'modified' | 'changes'>;
@@ -70,6 +71,59 @@ export function rebaseWrite(
     setUnder(mutation, left);
     for (const field of settledBy(mutation.changes)) changed.add(name(field));
   }
+}
+
+/** The task's columns behind each field the server can refuse, where they differ. */
+const COLUMNS: Partial<Record<TaskField, readonly string[]>> = {
+  description: ['description', 'descriptionVersion'],
+  // The server also ignores a position in a column that the task did not reach.
+  statusId: ['statusId', 'closedAt', 'position'],
+  priority: ['priority', 'position'],
+  parentId: ['parentId', 'position'],
+  trashed: ['deletedAt'],
+};
+
+export const refusedColumns = (fields: readonly TaskField[]) =>
+  fields.flatMap((field) => COLUMNS[field] ?? [field]);
+
+/**
+ * Takes what the server refused of an update out of the `later` ones to its row, which were made
+ * on top of it, and returns those it changed. They get what the server has as far as this page
+ * knows (`synced`), except in the fields that they changed too.
+ *
+ * With the whole update refused, a later change to the same field replaces what the refused one
+ * would have: the server never had the refused value, and would call the change out of date. With
+ * only some `columns` of a task refused it already is, and stays so (ADR 0005).
+ */
+export function dropRefused<T extends Update>(
+  refused: Update,
+  later: readonly T[],
+  synced: object | undefined,
+  columns?: readonly string[],
+): T[] {
+  const before = refused.original as Row;
+  const values = refused.changes as Row;
+  const row: Row = {};
+  for (const field of Object.keys(values)) {
+    if (!columns || columns.includes(field)) row[field] = { ...before, ...synced }[field];
+  }
+  refused.modified = { ...(refused.modified as Row), ...row };
+  const corrected: T[] = [];
+  for (const mutation of later) {
+    if (mutation.type !== 'update' || Object.keys(row).length === 0) break;
+    if (!columns) {
+      const original = { ...(mutation.original as Row) };
+      for (const field of Object.keys(mutation.changes)) {
+        if (field in row && original[field] === values[field]) original[field] = before[field];
+      }
+      mutation.original = original;
+    }
+    setUnder(mutation, row);
+    corrected.push(mutation);
+    // From here on the row has this one's values.
+    for (const field of settledBy(mutation.changes)) delete row[field];
+  }
+  return corrected;
 }
 
 type Write = Pick<PendingMutation, 'type' | 'globalKey'> & { optimistic: boolean };

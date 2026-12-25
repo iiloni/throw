@@ -23,6 +23,12 @@ a session or protocol compatibility pauses the outbox; it never discards it. A t
 the server does not apply because of a conflict is not a dropped write: the write succeeds
 and the refusal is recorded in the task's log (ADR 0005).
 
+**A refused value goes with its write.** Each queued update holds the whole row its page had, so the
+ones made after a refused change hold the refused values too. They are corrected as it leaves the
+outbox, in one IndexedDB transaction, and keep every field that they changed themselves
+(`dropRefused` in `lib/rebaseWrite.ts`). The same goes for the fields of a task that the server did
+not apply.
+
 **Writes are safe to replay.** A write can reach the server and lose its response, so the
 outbox may send it again. Creates and deletes that were already applied answer
 `{ txid: null }`.

@@ -41,12 +41,17 @@ export async function openLocalDatabase(userId: string): Promise<LocalDatabase |
   }
 }
 
+export interface OutboxStorage extends StorageAdapter {
+  /** Stores `entries` and deletes `key`, or does neither. */
+  replace: (entries: ReadonlyMap<string, string>, key: string) => Promise<void>;
+}
+
 /**
  * The package's adapter reports an outbox it cannot open as an empty one, and keeps a connection
  * the browser has closed. What waits in the outbox must not pass for sent, so this one opens it
  * again and then says that it failed.
  */
-class OutboxStorage extends IndexedDBAdapter {
+class IndexedDBOutbox extends IndexedDBAdapter implements OutboxStorage {
   constructor(name: string, store: string) {
     super(name, store);
     // biome-ignore lint/complexity/useLiteralKeys: private.
@@ -74,6 +79,16 @@ class OutboxStorage extends IndexedDBAdapter {
     return this.read((store) => store.getAllKeys() as IDBRequest<string[]>);
   }
 
+  async replace(entries: ReadonlyMap<string, string>, key: string) {
+    // biome-ignore lint/complexity/useLiteralKeys: private.
+    const store = await this['getStore']('readwrite');
+    // biome-ignore lint/complexity/useLiteralKeys: private.
+    return this['waitForWrite'](store, () => {
+      for (const [entry, value] of entries) store.put(value, entry);
+      store.delete(key);
+    });
+  }
+
   private async read<T>(ask: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
     const attempt = async () => {
       // biome-ignore lint/complexity/useLiteralKeys: private.
@@ -99,8 +114,8 @@ class OutboxStorage extends IndexedDBAdapter {
  * Where the outbox of writes that have not reached the server is kept: IndexedDB, per user.
  * Signed out there is nothing to write, so it stays in memory.
  */
-export function createOutboxStorage(userId: string | null): StorageAdapter {
-  return userId ? new OutboxStorage(outboxName(userId), 'transactions') : new MemoryStorage();
+export function createOutboxStorage(userId: string | null): OutboxStorage {
+  return userId ? new IndexedDBOutbox(outboxName(userId), 'transactions') : new MemoryStorage();
 }
 
 export function deleteOutbox(userId: string) {
@@ -154,13 +169,17 @@ async function removeBrowserDatabase(name: string) {
   }
 }
 
-class MemoryStorage implements StorageAdapter {
+class MemoryStorage implements OutboxStorage {
   private readonly entries = new Map<string, string>();
   get = async (key: string) => this.entries.get(key) ?? null;
   set = async (key: string, value: string) => void this.entries.set(key, value);
   delete = async (key: string) => void this.entries.delete(key);
   keys = async () => [...this.entries.keys()];
   clear = async () => this.entries.clear();
+  replace = async (entries: ReadonlyMap<string, string>, key: string) => {
+    for (const [entry, value] of entries) this.entries.set(entry, value);
+    this.entries.delete(key);
+  };
 }
 
 /** How long a tab that starts waits for others. */

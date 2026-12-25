@@ -40,6 +40,7 @@ import {
   parseTimestamptz,
   projectIconSchema,
   projectSchema,
+  type RefusedField,
   type Reminder,
   type ReminderAlarm,
   reminderAlarm,
@@ -85,7 +86,7 @@ import {
 } from './localStore';
 import { orderQueuedWrites } from './orderQueuedWrites';
 import { OutboxLeader } from './outboxLeader';
-import { hideDeleted, rebaseWrite } from './rebaseWrite';
+import { dropRefused, hideDeleted, rebaseWrite, refusedColumns } from './rebaseWrite';
 import { reportRefusedChanges } from './refusedChanges';
 import { getServerUrl } from './serverUrl';
 import {
@@ -626,10 +627,13 @@ async function pushWrites({
   idempotencyKey: string;
 }) {
   const waits: { collections: WritableCollection[]; txid: number }[] = [];
+  const refused: Refusal[] = [];
+  let next = 0;
   try {
     // A workspace must exist before its projects. Preserve mutation order, also during a
     // retry after only the first requests reached the server.
-    for (const mutation of transaction.mutations) {
+    for (const [index, mutation] of transaction.mutations.entries()) {
+      next = index;
       const sent = send(mutation, transaction.mutations, idempotencyKey, transaction.metadata);
       if (!sent) continue;
       const response = await sent.request;
@@ -638,17 +642,27 @@ async function pushWrites({
         waits.push({ collections: [tasksCollection], txid: response.tasksTxid });
       if (response.secondaryTagsTxid !== undefined)
         waits.push({ collections: [taskTagsCollection], txid: response.secondaryTagsTxid });
+      if (response.refused?.length)
+        refused.push({
+          mutation,
+          columns: refusedColumns(response.refused.map(({ field }) => field)),
+        });
     }
   } catch (error) {
     const classified = classifyWriteError(error, transaction.metadata.quiet === true);
-    if (classified instanceof NonRetriableError) settlePendingWrite(transaction.id);
+    if (classified instanceof NonRetriableError) {
+      // The server has the changes before it.
+      refused.push(...transaction.mutations.slice(next).map((mutation) => ({ mutation })));
+      await leaveOutbox(transaction.id, refused);
+      settlePendingWrite(transaction.id);
+    }
     throw classified;
   }
   updateSyncStatus({ offline: false, signedOut: false });
   settlePendingWrite(transaction.id);
   // Now rather than once it streams back: if this tab closed in between, the next one to take
   // the outbox over would send it again, over anything newer. The outbox removes it once more.
-  await executor.removeFromOutbox(transaction.id).catch(() => {});
+  await leaveOutbox(transaction.id, refused);
   await Promise.all(
     waits.flatMap(({ collections, txid }) =>
       // The server has the write; a slow stream only delays the hand-over.
@@ -659,13 +673,68 @@ async function pushWrites({
   );
 }
 
+type WriteResponse = TagWriteResponse & { refused?: RefusedField[] };
+
+/** A change the server refused, whole or in some of its columns. */
+interface Refusal {
+  mutation: PendingMutation;
+  columns?: readonly string[];
+}
+
+/**
+ * Takes a write out of the outbox, and what the server refused of it out of the writes after it:
+ * each holds the row as it was with the refused values. Both at once, so that a page that closes
+ * in between leaves an outbox that can be sent as it is.
+ */
+async function leaveOutbox(id: string, refused: readonly Refusal[]) {
+  try {
+    const corrected = refused.flatMap((refusal) => dropFromLater(id, refusal));
+    // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to them.
+    const queue: OfflineTransaction[] = executor['scheduler'].getAllPendingTransactions();
+    const later = queue.filter(
+      (write) => write.id !== id && write.mutations.some((each) => corrected.includes(each)),
+    );
+    if (later.length > 0) {
+      // biome-ignore lint/complexity/useLiteralKeys: private, as above.
+      const { serializer } = executor['outbox'] as unknown as {
+        serializer: { serialize: (write: OfflineTransaction) => string };
+      };
+      const entries = later.map(
+        (write) => [`tx:${write.id}`, serializer.serialize(write)] as const,
+      );
+      return await outboxStorage.replace(new Map(entries), `tx:${id}`);
+    }
+  } catch (error) {
+    // They are still sent. Only a reload before that brings the refused values back.
+    console.warn('The changes after a refused one could not be corrected', error);
+  }
+  await executor.removeFromOutbox(id).catch(() => {});
+}
+
+/** Corrects the changes made to a row after a refused one, and returns them. */
+function dropFromLater(id: string, { mutation, columns }: Refusal): PendingMutation[] {
+  if (mutation.type !== 'update') return [];
+  const state = mutation.collection._state;
+  const writes = [...state.transactions.values()];
+  const place = writes.findIndex((write) => write.id === id);
+  if (place < 0) return [];
+  const later = writes
+    .slice(place + 1)
+    .filter((write) => write.state === 'pending' || write.state === 'persisting')
+    .flatMap((write) => write.mutations)
+    .filter(({ globalKey }) => globalKey === mutation.globalKey);
+  const corrected = dropRefused(mutation, later, state.syncedData.get(mutation.key), columns);
+  state.recomputeOptimisticState(true);
+  return corrected;
+}
+
 /** One mutation's request, and the collections whose shapes will stream its transaction. */
 interface Sent {
-  request: Promise<TagWriteResponse>;
+  request: Promise<WriteResponse>;
   waitOn: WritableCollection[];
 }
 
-const sending = (request: Promise<TagWriteResponse>, ...waitOn: WritableCollection[]): Sent => ({
+const sending = (request: Promise<WriteResponse>, ...waitOn: WritableCollection[]): Sent => ({
   request,
   waitOn,
 });
@@ -1078,10 +1147,11 @@ function countRestoredWrites(queued: readonly { id: string; createdAt: Date }[])
 const leader = OutboxLeader.isSupported()
   ? new OutboxLeader(`throw-outbox-${user?.id ?? ''}`)
   : undefined;
+const outboxStorage = createOutboxStorage(user?.id ?? null);
 const executor = startOfflineExecutor({
   collections: writableCollections,
   mutationFns: { push: pushWrites },
-  storage: createOutboxStorage(user?.id ?? null),
+  storage: outboxStorage,
   // Without Web Locks the executor falls back to electing a leader over a BroadcastChannel.
   leaderElection: leader,
   onlineDetector,
@@ -1136,6 +1206,9 @@ function showInOrder() {
     // Out and in again, since they are sorted as they go in.
     for (const state of states) state.transactions.delete(restored.id);
     restored.createdAt = createdAt;
+    // Refused, it would take the ones after it off the screen, though they are still to be sent.
+    const rollback = restored.rollback.bind(restored);
+    restored.rollback = () => rollback({ isSecondaryRollback: true });
     hideDeleted(restored.mutations.filter(needsRow), older);
     older.push(...restored.mutations);
     for (const state of states) {
