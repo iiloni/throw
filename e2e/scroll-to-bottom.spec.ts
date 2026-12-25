@@ -6,7 +6,7 @@ import { APP_LOAD_TIMEOUT, waitForCommentsSync } from './helpers';
 /**
  * The jump to the end in an expanded task's activity pane (THR-283): the thread opens at its
  * latest comment with nothing offered, offers the jump once read back up through the comments,
- * and lands at the latest again.
+ * and lands at the latest again. In any task it comes in from the right and leaves to it.
  */
 
 const pane = (page: Page) => page.getByLabel('Task', { exact: true });
@@ -45,6 +45,45 @@ const paragraph = (index: number) =>
       `Comment ${index + 1}: the outbox replays every write in order, and a refused one is kept for review.`,
   ).join(' ');
 
+type Slide = Record<'enter' | 'exit', { left: number; offset: number }[]>;
+
+/**
+ * Follows the jump inside `within` on every frame from now on, as it comes in and as it leaves:
+ * where its glass is on the screen, and how far that is right (or, negative, left) of its place.
+ */
+async function followSlide(page: Page, within: string) {
+  await page.evaluate((within) => {
+    const slide: Slide = { enter: [], exit: [] };
+    Object.assign(window, { jumpSlide: slide });
+    const step = () => {
+      const toolbar = document.querySelector(`${within} [role="toolbar"][aria-label="Scroll"]`);
+      const glass = toolbar?.querySelector('.glass');
+      if (toolbar && glass) {
+        const { left } = glass.getBoundingClientRect();
+        slide[toolbar.hasAttribute('inert') ? 'exit' : 'enter'].push({
+          left,
+          offset: left - toolbar.getBoundingClientRect().left,
+        });
+      }
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }, within);
+  return () => page.evaluate(() => (window as unknown as { jumpSlide: Slide }).jumpSlide);
+}
+
+/** It came in from the right and left to the right; its spring may only just pass its place. */
+function expectRightward({ enter, exit }: Slide) {
+  const cameIn = `came in at ${enter.map(({ left }) => Math.round(left))}`;
+  const left = `left along ${exit.map(({ offset }) => Math.round(offset))}`;
+  expect(Math.max(...enter.map(({ left }) => left)), cameIn).toBeGreaterThan(
+    enter.at(-1)!.left + 10,
+  );
+  expect(Math.min(...enter.map(({ offset }) => offset)), cameIn).toBeGreaterThan(-5);
+  expect(Math.min(...exit.map(({ offset }) => offset)), left).toBeGreaterThan(-5);
+  expect(Math.max(...exit.map(({ offset }) => offset)), left).toBeGreaterThan(20);
+}
+
 async function postComment(
   page: Page,
   headers: Record<string, string>,
@@ -63,6 +102,45 @@ async function postComment(
   expect(response.status(), await response.text()).toBe(201);
   return id;
 }
+
+test('the jump of a task still opening comes in from the right and leaves to it', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const f = await fixture(page);
+  const response = await page.request.post('/api/tasks', {
+    headers: f.headers,
+    data: {
+      id: randomUUID(),
+      projectId: f.projectId,
+      title: 'Long task',
+      statusId: f.status('Build'),
+      priority: 3,
+      position: 'a2',
+      parentId: null,
+      description: Array.from({ length: 40 }, (_, index) => ({
+        type: 'paragraph',
+        content: [{ type: 'text', text: `Step ${index + 1}`, styles: {} }],
+        children: [],
+      })),
+      descriptionVersion: randomUUID(),
+    },
+  });
+  expect(response.status(), await response.text()).toBe(201);
+  await expect(card(page, 'Long task')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+
+  // Long from its first frame, the task offers the jump while it is still on its way in.
+  const slide = await followSlide(page, '');
+  await card(page, 'Long task').click();
+  const button = pane(page).getByRole('button', { name: 'Scroll to bottom' });
+  await expect(button).toBeVisible();
+  await expect(pane(page).locator('.bn-editor[contenteditable="true"]')).toBeVisible({
+    timeout: APP_LOAD_TIMEOUT,
+  });
+  await button.click();
+  await expect(page.getByRole('toolbar', { name: 'Scroll', exact: true })).toHaveCount(0);
+  expectRightward(await slide());
+});
 
 test.describe('the activity pane’s jump to the end', () => {
   test.skip(({ isMobile }) => isMobile, 'Only a desktop workspace has an activity pane');
@@ -114,6 +192,7 @@ test.describe('the activity pane’s jump to the end', () => {
 
     // Read back up through the comments: offered, in the thread's corner, clear of its
     // scrollbar.
+    const slide = await followSlide(page, '[data-task-timeline="pane"]');
     await readBack(page, ids.length);
     await expect(jump(page)).toBeVisible();
     const surface = await box(thread(page));
@@ -133,6 +212,7 @@ test.describe('the activity pane’s jump to the end', () => {
     await expect.poll(() => below(page)).toBeLessThanOrEqual(1);
     await expect(latest).toBeInViewport();
     await expect(jump(page)).toHaveCount(0);
+    expectRightward(await slide());
   });
 
   test('jumps at once with reduced motion', async ({ page }) => {
