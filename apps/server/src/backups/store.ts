@@ -270,9 +270,13 @@ export async function readSchedule(backupsDir: string): Promise<ScheduleState> {
   }
 }
 
-export async function writeSchedule(backupsDir: string, state: ScheduleState) {
+export const writeSchedule = (backupsDir: string, state: ScheduleState) =>
+  writeState(backupsDir, SCHEDULE, state);
+
+/** Writes what the server remembers beside its backups, whole or not at all. */
+export async function writeState(backupsDir: string, file: string, state: unknown) {
   await mkdir(backupsDir, { recursive: true, mode: 0o700 });
-  const temporary = join(backupsDir, `.${SCHEDULE}.${randomUUID()}.tmp`);
+  const temporary = join(backupsDir, `.${file}.${randomUUID()}.tmp`);
   await writeFile(temporary, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
-  await rename(temporary, join(backupsDir, SCHEDULE));
+  await rename(temporary, join(backupsDir, file));
 }

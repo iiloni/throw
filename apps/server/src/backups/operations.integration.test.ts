@@ -10,7 +10,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { removedPath, setAside } from '../attachments/storage';
 import { migrationsFolder } from '../db/migrations';
 import { DATABASE, extractFile, openArchive, writeArchive } from './archive';
-import * as beforeUpdate from './beforeUpdate';
+import { backUpBeforeUpdate, finishUpdate } from './beforeUpdate';
 import { createBackup, restoreBackup } from './operations';
 import { dropLeftScratch } from './postgres';
 import { type BackupConfig, listBackups, pruneAfterBackup } from './store';
@@ -28,11 +28,6 @@ vi.mock('node:fs/promises', async (actual) => {
 const base = process.env.THROW_TEST_POSTGRES;
 const FILE = '0199a0a0-0000-7000-8000-00000000000a';
 const connect = (url: string) => postgres(url, { max: 1, onnotice: () => {} });
-const { backUpBeforeUpdate } = beforeUpdate;
-const started = async (config: BackupConfig) =>
-  (beforeUpdate as unknown as { finishUpdate?: (c: BackupConfig) => Promise<void> }).finishUpdate?.(
-    config,
-  );
 
 describe.skipIf(!base)('backing up and restoring attachments', () => {
   const suffix = randomBytes(6).toString('hex');
@@ -286,7 +281,7 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
   }, 120_000);
 
   it('leaves the files out of the backup before an update', async () => {
-    await backUpBeforeUpdate(config, 2);
+    await finishUpdate(config);
     const name = await backUpBeforeUpdate({ ...config, appVersion: '0.6.0' }, 2);
     expect((await openArchive(at(name!))).manifest.attachments).toEqual({
       included: false,
@@ -433,4 +428,62 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
       })
       .toEqual([]);
   }, 30_000);
+
+  describe('before an update', () => {
+    const next = () => ({ ...config, appVersion: '0.6.0' });
+    const updates = async () =>
+      (await listBackups(config)).filter(({ kind }) => kind === 'update').map(({ name }) => name);
+    const hours = (count: number) => Date.now() + count * 60 * 60 * 1000;
+
+    it('backs up again for a second update soon after the first', async () => {
+      // The first start of this release: nothing has run here before.
+      expect(await backUpBeforeUpdate(config, 9)).toBeNull();
+      await finishUpdate(config);
+      expect(await backUpBeforeUpdate(config, 9)).toBeNull();
+      const first = await backUpBeforeUpdate(next(), 9);
+      expect(first).toMatch(/-update\.zip$/);
+      await finishUpdate(next(), new Date(Date.now() + 1000));
+      // Minutes later a fix for it comes, and the data has changed.
+      const second = await backUpBeforeUpdate({ ...config, appVersion: '0.6.1' }, 9);
+      expect(second).toMatch(/-update/);
+      expect((await updates()).sort()).toEqual([first, second].sort());
+    }, 60_000);
+
+    it('makes one for an update that cannot start, not one each time it tries', async () => {
+      await finishUpdate(config);
+      const name = await backUpBeforeUpdate(next(), 9);
+      expect(name).not.toBeNull();
+      expect(await backUpBeforeUpdate(next(), 9, hours(5))).toBeNull();
+      expect(await updates()).toEqual([name]);
+      // Tried again days later, with the old version running in between.
+      expect(await backUpBeforeUpdate(next(), 9, hours(72))).not.toBeNull();
+      // The old version starts instead, and the data changes.
+      await finishUpdate(config, new Date(Date.now() + 1000));
+      expect(await backUpBeforeUpdate(next(), 9)).not.toBeNull();
+    }, 60_000);
+
+    it('takes the one that the update script has just made, once', async () => {
+      const [latest] = await sql`
+        DELETE FROM drizzle.__drizzle_migrations
+        WHERE created_at = (SELECT max(created_at) FROM drizzle.__drizzle_migrations)
+        RETURNING hash, created_at`;
+      try {
+        // An image without a release counts by its migrations alone.
+        const unreleased = { ...config, appVersion: null };
+        await createBackup(unreleased, { kind: 'update', includeAttachments: false });
+        expect(await backUpBeforeUpdate(unreleased, 9)).toBeNull();
+        await finishUpdate(unreleased, new Date(Date.now() + 1000));
+        expect(await backUpBeforeUpdate(unreleased, 9)).toMatch(/-update/);
+      } finally {
+        await sql`INSERT INTO drizzle.__drizzle_migrations (hash, created_at)
+          VALUES (${latest!.hash}, ${latest!.created_at})`;
+      }
+    }, 60_000);
+
+    it('knows the version that an earlier release noted', async () => {
+      await writeFile(at('.last-version'), '0.5.0\n');
+      expect(await backUpBeforeUpdate(config, 9)).toBeNull();
+      expect(await backUpBeforeUpdate(next(), 9)).toMatch(/-update/);
+    }, 60_000);
+  });
 });

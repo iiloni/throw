@@ -370,7 +370,7 @@ try {
     'throw',
     'sh',
     '-c',
-    'printf "0.0.0-preview\\n" > /data/backups/.last-version',
+    'sed -i "s/0.0.1-preview/0.0.0-preview/" /data/backups/update.json && grep -q 0.0.0-preview /data/backups/update.json',
   ]);
   dc(['restart', 'throw']);
   base = `http://${dc(['port', 'throw', '3000'], { capture: true })}`;
