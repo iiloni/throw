@@ -4,6 +4,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -21,7 +22,7 @@ const MAX_BYTES = 16 * 1024;
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const guidePath = join(root, 'AGENTS.md');
-const rulesPath = join(root, '.claude/rules');
+const rulesPath = join(root, 'docs/rules');
 
 function assertShort(path: string) {
   const text = readFileSync(path, 'utf8');
@@ -31,7 +32,7 @@ function assertShort(path: string) {
     lines <= MAX_LINES && bytes <= MAX_BYTES,
     `AGENTS.md has ${lines} lines and ${bytes} bytes; the limit is ${MAX_LINES} lines and ` +
       `${MAX_BYTES} bytes. It holds only rules for every task. Move a rule for one area to ` +
-      `.claude/rules/<area>.md, a feature's description to docs/code/, and a procedure to its ` +
+      `docs/rules/<area>.md, a feature's description to docs/code/, and a procedure to its ` +
       `page in docs/ (docs/ci.md, docs/ai-reviews.md).`,
   );
 }
@@ -42,7 +43,7 @@ test('a guide over either limit fails and says where the text goes', (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'agents-guide-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const path = join(directory, 'AGENTS.md');
-  const help = /\.claude\/rules\/<area>\.md.*docs\/code\//;
+  const help = /docs\/rules\/<area>\.md.*docs\/code\//;
   writeFileSync(path, 'x\n'.repeat(MAX_LINES));
   assertShort(path);
   writeFileSync(path, 'x\n'.repeat(MAX_LINES + 1));
@@ -51,8 +52,8 @@ test('a guide over either limit fails and says where the text goes', (t) => {
   assert.throws(() => assertShort(path), help);
 });
 
-// Agents that don't load rules files find them through the guide's table, whose second column
-// names rules and third code maps.
+// Every agent finds the rules through the guide's table, whose third column names rules and
+// fourth code maps.
 test('AGENTS.md lists every rules file, and each file it lists exists', () => {
   const guide = readFileSync(guidePath, 'utf8');
   const section = guide.split('## Rules for one area')[1].split('\n## ')[0];
@@ -63,9 +64,14 @@ test('AGENTS.md lists every rules file, and each file it lists exists', () => {
     rows.flatMap((row) =>
       [...row.split('|')[column].matchAll(/`(.+?)`/g)].map((match) => match[1]),
     );
-  assert.deepEqual(names(2).sort(), readdirSync(rulesPath).sort());
+  assert.deepEqual(names(3).sort(), readdirSync(rulesPath).sort());
   const maps = readdirSync(join(root, 'docs/code'));
-  for (const map of names(3)) assert.ok(maps.includes(map), `docs/code/${map} does not exist.`);
+  for (const map of names(4)) assert.ok(maps.includes(map), `docs/code/${map} does not exist.`);
+});
+
+// Claude loads the rules by itself through this link. A copy in its place would drift.
+test('.claude/rules is a link to docs/rules', () => {
+  assert.equal(readlinkSync(join(root, '.claude/rules')), '../docs/rules');
 });
 
 // A path that matches nothing never loads its file, and nothing else would say so.
@@ -73,12 +79,12 @@ test('every rules file has paths that match', () => {
   for (const file of readdirSync(rulesPath)) {
     const text = readFileSync(join(rulesPath, file), 'utf8');
     const paths = text.match(/^---\npaths:\n((?: {2}- "[^"\n]+"\n)+)---\n/)?.[1];
-    assert.ok(paths, `.claude/rules/${file} must open with paths, each as \`  - "glob"\`.`);
+    assert.ok(paths, `docs/rules/${file} must open with paths, each as \`  - "glob"\`.`);
     for (const [, glob] of paths.matchAll(/"(.+)"/g)) {
       const matches = globSync(glob, { cwd: root, exclude: ['**/node_modules'] });
       assert.ok(
         matches.some((match) => statSync(join(root, match)).isFile()),
-        `${glob} in .claude/rules/${file} matches no file.`,
+        `${glob} in docs/rules/${file} matches no file.`,
       );
     }
   }

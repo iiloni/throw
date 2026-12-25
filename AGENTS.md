@@ -21,21 +21,23 @@ longer holds, update it in the same change rather than working around it.
 
 ## Rules for one area
 
-Read the file for an area before you change it. Claude Code loads one by itself when it reads
-or edits a matching file with its own tools, but not when a shell command does; other agents
-open them by hand.
+**Before you change anything under a path below, read its rules file in `docs/rules/`**, whichever
+agent you are. A path can have several. The maps in `docs/code/` say where a feature's code is.
 
-| Area | Rules in `.claude/rules/` | Code maps in `docs/code/` |
-| --- | --- | --- |
-| Requests, responses, protocol, sign-in tokens | `api.md` | |
-| Collections, shapes, the outbox, adding a synced table | `sync.md` | |
-| Server queries, locks, migrations, MCP tools | `server.md` | `webhooks.md`, `github.md`, `agents.md`, `reminders.md` |
-| Components, style, touch, phone sheets, motion | `web-ui.md` | `shell.md` |
-| Boards, their drawer content, the task view, Activity | `boards.md` | `boards.md`, `tasks.md`, `activity.md` |
-| Android project and native plugins | `android.md` | `reminders.md` |
-| Playwright tests | `e2e.md` | |
-| Dependencies and workspace packages | `packages.md` | |
-| Files shared with the other apps | `shared-files.md` | |
+| Area | Paths | Rules in `docs/rules/` | Maps in `docs/code/` |
+| --- | --- | --- | --- |
+| Requests, responses, protocol, sign-in tokens | `packages/shared/src`, `apps/server/src`, `apps/web/src/lib` | `api.md` | |
+| Collections, shapes, the outbox, adding a synced table | `apps/web/src/lib` and `routes`; `apps/server/src/db`, `lib` and `routes`; `apps/server/drizzle`; `packages/shared/src` | `sync.md` | |
+| Server queries, locks, migrations, MCP tools | `apps/server` | `server.md` | `webhooks.md`, `github.md`, `agents.md`, `reminders.md` |
+| Components, style, touch, phone sheets, motion | `apps/web/src` | `web-ui.md` | `shell.md` |
+| Boards, their drawer content, the task view, Activity | `Board`, `BoardSearch`, `BulkActions`, `DependencyGraph`, `Drawer`, `Activity` and `TaskDetails` in `apps/web/src/components` | `boards.md` | `boards.md`, `tasks.md`, `activity.md` |
+| Android project and native plugins | `apps/web/android`, `apps/web/capacitor.config.ts`; `backButton.ts`, `keyboard.ts`, `nativeReminders.ts` and `systemBars.ts` in `apps/web/src/lib` | `android.md` | `reminders.md` |
+| Playwright tests | `e2e`, `playwright.config.ts` | `e2e.md` | |
+| Dependencies and workspace packages | any `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `docker-compose.dev.yml` | `packages.md` | |
+| Files shared with the other apps | `foundation.json` and the files it lists | `shared-files.md` | |
+
+Claude Code also loads these files by itself when it reads a matching file, through the
+`.claude/rules` symlink and each file's `paths:`, but not when a shell command does.
 
 ## Commands
 
@@ -62,6 +64,8 @@ Seeded logins: `admin@example.com` / `adminadmin` and `user@example.com` / `user
 - Use Conventional Commits: `<type>(<optional scope>): <description>`, for example
   `feat(board): add status columns` or `fix(sync): retry interrupted writes`.
   Use `!` or a `BREAKING CHANGE:` footer for breaking changes.
+- End every commit message with a `Co-Authored-By:` line naming the agent that made it, whichever
+  one you are. The `main` ruleset can hold back a PR without it.
 - TypeScript strict everywhere. No `any`; validate unknown data with Zod.
 - Request and response shapes come from `packages/shared`. Do not redeclare them in an app.
 - Keep comments for the *why*; do not narrate the code.
@@ -80,7 +84,7 @@ Seeded logins: `admin@example.com` / `adminadmin` and `user@example.com` / `user
 | "approved" or "merge" | Mark the PR ready, add `merge on pass` and merge once CI passes. No review first. |
 | "review" | Request one repo-level AI review (the `ai review` label, cubic), deal with its findings and report back. Do not merge. |
 | "review and merge" | The same review, then merge without asking again, unless a fix changes the look or behavior the owner approved. |
-| "/code-review" | Run Claude's `/code-review`, never the repo-level review in its place, or the other way round. With "and merge", as above. |
+| "/code-review" | Run Claude's `/code-review`, never the repo-level review in its place, or the other way round. An agent other than Claude has a Claude reviewer run it, through T3's `delegate_task`. With "and merge", as above. |
 
 - Changes the owner names in the same message come first. If it isn't clear whether "approved"
   means the PR or only one detail of it, ask.
@@ -145,7 +149,7 @@ Seeded logins: `admin@example.com` / `adminadmin` and `user@example.com` / `user
 ## Shared files
 
 `foundation.json` lists the files kept the same in Catch, Throw, Bounce and Dial. `check` and CI
-fail when one was edited only here. `.claude/rules/shared-files.md` says how to change one.
+fail when one was edited only here. `docs/rules/shared-files.md` says how to change one.
 
 ## Shipping and operating
 
@@ -159,5 +163,7 @@ Collect credentials only through private secret entry, never chat; never commit 
 ## Keeping this file small
 
 Every session loads this file, so it changes only when a rule for every task does. `check` fails
-above 200 lines or 16 KB. A rule for one area goes in `.claude/rules/`, a feature's description
-in `docs/code/` with the change that needs it, and a procedure in its page in `docs/`.
+above 200 lines or 16 KB. A rule for one area goes in `docs/rules/`, a feature's description
+in `docs/code/` with the change that needs it, and a procedure in its page in `docs/`. Nothing an
+agent needs may live only in one agent's folder, and `AGENTS.md` files are not nested: Codex and
+Antigravity don't load one below the folder they start in.

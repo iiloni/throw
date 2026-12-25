@@ -24,4 +24,4 @@ Paths are shortened. `Board/state.ts` and other capitalized folders are in
 
 A change to a feature updates its map in the same pull request. Say what the code cannot: which
 file to start in, and what depends on what. Leave out what the spec or a decision already says,
-and put a rule for whoever edits the code in the matching `.claude/rules/` file.
+and put a rule for whoever edits the code in the matching [rules file](../rules).

@@ -9,7 +9,7 @@ paths:
 
 ## Compatibility
 
-- Read [ADR 0003](../../docs/decisions/0003-api-compatibility.md) when changing API requests,
+- Read [ADR 0003](../decisions/0003-api-compatibility.md) when changing API requests,
   responses, synced shapes or write/replay behavior. Review old client → new server **and**
   new client → old server; shared TypeScript types only check one build.
 - Deployed previews use protocol 1. Keep `API_PROTOCOL_VERSION` and `SUPPORTED_API_PROTOCOLS`
