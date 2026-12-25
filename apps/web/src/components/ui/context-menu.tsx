@@ -1,8 +1,9 @@
 import { CheckIcon, ChevronRightIcon } from 'lucide-react';
 import { ContextMenu as ContextMenuPrimitive } from 'radix-ui';
 import type * as React from 'react';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ScrollBox } from '@/components/ui/scroll-area';
+import { useBackHandler } from '@/lib/backButton';
 import { haptics } from '@/lib/haptics';
 import { cn } from '@/lib/utils';
 
@@ -10,10 +11,26 @@ import { cn } from '@/lib/utils';
  * A right-click menu on the app's glass, as the shell's dropdowns are drawn: `glass-thick`,
  * rounded items that light on highlight, and the shell menu's fade and settle from the pointer
  * (`.context-menu` in styles.css). Radix gives it keyboard navigation, typeahead and the
- * Shift+F10 / Menu key opening.
+ * Shift+F10 / Menu key opening. Android Back closes it.
  */
-function ContextMenu({ ...props }: React.ComponentProps<typeof ContextMenuPrimitive.Root>) {
-  return <ContextMenuPrimitive.Root data-slot="context-menu" {...props} />;
+function ContextMenu({
+  onOpenChange,
+  ...props
+}: Omit<React.ComponentProps<typeof ContextMenuPrimitive.Root>, 'open'>) {
+  const [open, setOpen] = useState(false);
+  const change = (next: boolean) => {
+    setOpen(next);
+    onOpenChange?.(next);
+  };
+  useBackHandler(open, () => change(false));
+  return (
+    <ContextMenuPrimitive.Root
+      data-slot="context-menu"
+      open={open}
+      onOpenChange={change}
+      {...props}
+    />
+  );
 }
 
 /** Throw's hold for a menu (as the formatting bar's), sooner than Radix's fixed 700 ms. */
@@ -26,11 +43,16 @@ const TOUCH_SLOP = 10;
  * at the finger: held still for `LONG_PRESS_MS`, within a slop so a finger's tremor does not
  * cancel it (Radix's own hold gives up on any movement). It is felt as it opens, the click the
  * lift would send is swallowed so the row under the finger does not act too, and the element
- * selects no text and shows no callout while held.
+ * selects no text and shows no callout while held. That finger has then done its part: moving on
+ * neither scrolls nor swipes what is behind the menu, and lifting over an item does not choose it.
+ *
+ * `leavesHold` names the parts whose hold is their own, such as a link's: a finger held there
+ * opens no menu, and the browser does what it would without one.
  */
 function ContextMenuTrigger({
   className,
   disabled,
+  leavesHold,
   onPointerDown,
   onPointerMove,
   onPointerUp,
@@ -38,7 +60,11 @@ function ContextMenuTrigger({
   onContextMenu,
   onClickCapture,
   ...props
-}: React.ComponentProps<typeof ContextMenuPrimitive.Trigger>) {
+}: React.ComponentProps<typeof ContextMenuPrimitive.Trigger> & {
+  leavesHold?: (target: Element) => boolean;
+}) {
+  // Turned off for that press, since Radix times a hold of its own.
+  const [left, setLeft] = useState(false);
   const press = useRef<{ id: number; x: number; y: number; timer: number } | null>(null);
   const swallow = useRef(false);
   const release = () => {
@@ -52,36 +78,57 @@ function ContextMenuTrigger({
     [],
   );
   // Opened by the hold or by the browser's own long-press `contextmenu`, whichever comes first.
-  const opened = () => {
+  const opened = (id: number) => {
     release();
     swallow.current = true;
     haptics.longPress();
     // Only the click the lift sends, wherever the open menu lets it land; a later one, such as
     // Enter's, acts as ever.
-    const lifted = () => {
+    const lifted = (event: PointerEvent) => {
+      if (event.pointerId !== id) return;
+      // Radix chooses the item a press is let go over. The lift lands on one when the element
+      // first touched has been redrawn meanwhile, as a comment's text is by its editor. It skips
+      // a handled event, which gestures around the element still see end.
+      if (
+        event.target instanceof Element &&
+        event.target.closest('[data-slot="context-menu-content"]')
+      )
+        event.preventDefault();
       window.removeEventListener('pointerup', lifted, true);
       window.removeEventListener('pointercancel', lifted, true);
+      window.removeEventListener('pointermove', moved, true);
+      window.removeEventListener('touchmove', moved, true);
       window.setTimeout(() => {
         swallow.current = false;
       }, 300);
     };
+    const moved = (event: PointerEvent | TouchEvent) => {
+      if ('pointerId' in event && event.pointerId !== id) return;
+      event.stopPropagation();
+      if (event.type === 'touchmove' && event.cancelable) event.preventDefault();
+    };
+    window.addEventListener('pointermove', moved, true);
+    window.addEventListener('touchmove', moved, { capture: true, passive: false });
     window.addEventListener('pointerup', lifted, true);
     window.addEventListener('pointercancel', lifted, true);
   };
   return (
     <ContextMenuPrimitive.Trigger
       data-slot="context-menu-trigger"
-      disabled={disabled}
+      disabled={disabled || left}
       className={cn('select-none [-webkit-touch-callout:none]', className)}
       onPointerDown={(event) => {
         onPointerDown?.(event);
         swallow.current = false;
         release();
-        if (disabled || event.pointerType === 'mouse' || event.button > 0) return;
+        const finger = event.pointerType !== 'mouse' && event.button <= 0;
+        const own = finger && event.target instanceof Element && !!leavesHold?.(event.target);
+        setLeft(own);
+        if (disabled || !finger || own) return;
         const target = event.currentTarget;
         const { pointerId: id, clientX: x, clientY: y } = event;
         const timer = window.setTimeout(() => {
-          opened();
+          opened(id);
           target.dispatchEvent(
             new MouseEvent('contextmenu', {
               bubbles: true,
@@ -105,14 +152,16 @@ function ContextMenuTrigger({
       onPointerUp={(event) => {
         onPointerUp?.(event);
         release();
+        setLeft(false);
       }}
       onPointerCancel={(event) => {
         onPointerCancel?.(event);
         release();
+        setLeft(false);
       }}
       onContextMenu={(event) => {
         onContextMenu?.(event);
-        if (press.current) opened();
+        if (press.current) opened(press.current.id);
       }}
       onClickCapture={(event) => {
         onClickCapture?.(event);

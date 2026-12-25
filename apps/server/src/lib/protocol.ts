@@ -15,6 +15,16 @@ function isExempt(method: string, path: string) {
   );
 }
 
+/**
+ * Marks an answer as Throw's own. A device drops a queued change only over one of these with an
+ * `error` in its JSON body: a proxy in front of the server can refuse a request too, which says
+ * nothing about the change (ADR 0003).
+ */
+export const markAnswer = createMiddleware(async (c, next) => {
+  await next();
+  c.res.headers.set(API_PROTOCOL_HEADER, String(SUPPORTED_API_PROTOCOLS.max));
+});
+
 export const requireCompatibleProtocol = createMiddleware(async (c, next) => {
   if (isExempt(c.req.method, c.req.path)) return next();
   const header = c.req.header(API_PROTOCOL_HEADER) ?? '';

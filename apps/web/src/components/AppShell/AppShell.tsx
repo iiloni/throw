@@ -723,7 +723,7 @@ export function AppShell() {
               <div className="mx-3 mt-2 flex flex-col gap-0.5 overflow-hidden border-t pt-2">
                 {fullBoard && (
                   <div className="px-2 py-1.5 empty:hidden">
-                    <SyncIndicator />
+                    <SyncIndicator compact={!expanded} />
                   </div>
                 )}
                 {quietMode && (

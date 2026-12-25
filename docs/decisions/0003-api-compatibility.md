@@ -23,6 +23,17 @@ client, so an incompatible one can still tell the user what to update.
 until one side is updated. A protocol rejection is never treated as a permanent failure of
 a write, and local data is never cleared to recover.
 
+**The server marks its own answers.** Every `/api/*` answer carries `X-Throw-Protocol`, which CORS
+exposes to the Android app. A device drops a queued change over a 4xx only when the answer has the
+mark and an `error` in its JSON body. Anything else may come from a proxy, and is tried again
+(ADR 0002). Servers up to v0.5.4 do not mark their answers. The device tells by the answer to its
+last `/api/compatibility` check: if that came without the mark, the `error` alone decides, so an older
+server, or one behind a proxy that takes the header off, can still refuse a change. Older apps ignore
+the mark. Two answers have no `error` on purpose, since they say nothing about the change: a route
+that the server does not have, which an update can add, and a body that was cut off on its way.
+A 2xx to a write counts only when it names a `txid` or null, as every server's do: a sign-in page or
+gateway that answers with JSON of its own has not saved the change.
+
 **The version changes only for incompatible contracts.** UI changes, compatible fixes and
 additions with a fallback leave it alone.
 

@@ -80,7 +80,7 @@ import {
   webhooksResponseSchema,
   webhookTestResponseSchema,
 } from '@throw/shared';
-import type { z } from 'zod';
+import { z } from 'zod';
 import { getAuthToken } from './auth';
 import {
   compatibleFetch,
@@ -96,6 +96,7 @@ import {
   ensureRemindersSupport,
   ensureStatusColorSupport,
   ensureTaskSizeSupport,
+  mayBeOwnAnswer,
 } from './compatibility';
 import { getServerUrl } from './serverUrl';
 
@@ -107,12 +108,29 @@ export class ApiError extends Error {
     readonly staleToken = false,
     /** Seconds to wait before trying again, when the server says. */
     readonly retryAfter?: number,
+    /**
+     * Whether Throw's server itself turned the request down. A proxy or a firewall in front of it,
+     * or a server without the route, says nothing about the request.
+     */
+    readonly refused = false,
   ) {
     super(message);
   }
 }
 
 export type LinkGithubRequest = z.input<typeof linkGithubRequestSchema>;
+
+/** Every refusal of Throw's says why: as text, or as the validator's issues. */
+const refusal = z.object({ error: z.union([z.string(), z.looseObject({})]) });
+
+function isRefusal(response: Response, body: string) {
+  if (!mayBeOwnAnswer(response)) return false;
+  try {
+    return refusal.safeParse(JSON.parse(body)).success;
+  } catch {
+    return false;
+  }
+}
 
 async function apiResponse(path: string, init: RequestInit) {
   const token = getAuthToken();
@@ -127,11 +145,13 @@ async function apiResponse(path: string, init: RequestInit) {
   if (!response.ok) {
     const stale = response.status === 401 && token !== getAuthToken();
     const retryAfter = Number.parseInt(response.headers.get('Retry-After') ?? '', 10);
+    const body = await response.text();
     throw new ApiError(
       response.status,
-      await response.text(),
+      body,
       stale,
       Number.isNaN(retryAfter) ? undefined : retryAfter,
+      isRefusal(response, body),
     );
   }
   return response;

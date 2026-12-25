@@ -1,7 +1,11 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { z } from 'zod';
+import { API_PROTOCOL_HEADER, API_PROTOCOL_VERSION } from '../packages/shared/src';
 import { type APIRequestContext, type APIResponse, expect, type Page, test } from './fixtures';
+
+/** Headers that make a faked answer the server's own, which a device drops a change over (ADR 0003). */
+export const OWN_ANSWER = { [API_PROTOCOL_HEADER]: String(API_PROTOCOL_VERSION) };
 
 // Signing in reloads the page to open that user's local database. The dev server sends the
 // app unbundled, so on a busy machine that load far outlasts the default five seconds.
