@@ -95,15 +95,19 @@ const shownComment = (page: Page, id: string) =>
     return commentsCollection.get(id)?.body ?? null;
   }, id);
 
-const storedRow = (page: Page, collection: 'comments' | 'projects' | 'tasks', id: string) =>
+const storedRow = (
+  page: Page,
+  collection: 'comments' | 'projects' | 'statuses' | 'tasks',
+  id: string,
+) =>
   page.evaluate(
     async ({ collection, id }) => {
-      const { commentsCollection, projectsCollection, tasksCollection } = await import(
-        /* @vite-ignore */ '/src/lib/collections.ts'
-      );
+      const { commentsCollection, projectsCollection, statusesCollection, tasksCollection } =
+        await import(/* @vite-ignore */ '/src/lib/collections.ts');
       const collections = {
         comments: commentsCollection,
         projects: projectsCollection,
+        statuses: statusesCollection,
         tasks: tasksCollection,
       };
       const { adapter } = collections[collection].config.persistence;
@@ -373,6 +377,96 @@ test('a change the server took is not sent again by the tab that takes the outbo
   expect(sent).toEqual([]);
   expect(await projectName(second, id)).toBe('Orchard');
 });
+
+/** Changes whose value the server can have already, each with that value and a newer one. */
+const repeatable = [
+  {
+    what: 'a project’s name',
+    shape: 'projects',
+    field: 'name',
+    same: 'Yard',
+    newer: 'Orchard',
+    change: renameProject,
+  },
+  {
+    what: 'a status’s place',
+    shape: 'statuses',
+    field: 'position',
+    same: 'aY',
+    newer: 'aZ',
+    change: (page: Page, id: string, position: string) =>
+      page.evaluate(
+        async ({ id, before }) => {
+          const { moveStatus } = await import(/* @vite-ignore */ '/src/lib/statuses.ts');
+          moveStatus(id, { position: before }, null);
+        },
+        { id, before: position === 'aY' ? 'aX' : 'aY' },
+      ),
+  },
+] as const;
+
+// The server answers these with a transaction that changed nothing. Throw relies on Electric to
+// stream that one too (ADR 0002): a change is shown over newer rows while it waits for its own.
+for (const { what, shape, field, same, newer, change } of repeatable)
+  for (const from of ['this', 'another'])
+    test(`${what} that the server had already does not show over a newer one from ${from} device`, async ({
+      page,
+      isMobile,
+    }) => {
+      test.skip(isMobile, 'The outbox does not depend on the layout.');
+      test.slow();
+      const { headers, projectIds, statusIds } = await workspaceFixture(page);
+      const id = shape === 'projects' ? projectIds.Garden! : statusIds['Garden/Doing']!;
+      const changeElsewhere = async (value: string) => {
+        const data = { [field]: value };
+        const changed = await page.request.patch(`/api/${shape}/${id}`, { headers, data });
+        expect(changed.ok()).toBe(true);
+      };
+      /** The value on screen, and the one that streamed, which may show under another. */
+      const values = () =>
+        page.evaluate(
+          async ({ shape, field, id }) => {
+            const { projectsCollection, statusesCollection } = await import(
+              /* @vite-ignore */ '/src/lib/collections.ts'
+            );
+            const collection = shape === 'projects' ? projectsCollection : statusesCollection;
+            return {
+              shown: collection.get(id)?.[field] as string | undefined,
+              streamed: collection._state.syncedData.get(id)?.[field] as string | undefined,
+            };
+          },
+          { shape, field, id },
+        );
+      const server = await serverSwitch(page);
+      await waitForDeviceSync(page);
+      await server.stall(shape);
+      await changeElsewhere(same);
+      await change(page, id, same);
+      await waitForTaken(page, same);
+      if (from === 'this') await change(page, id, newer);
+      else await changeElsewhere(newer);
+      await server.down();
+      await server.up();
+      await page.reload();
+
+      // At once: a change whose transaction never streams is given up after half a minute.
+      await expect(async () => {
+        expect((await values()).streamed).toBe(newer);
+        expect(await pending(page)).toBe(0);
+      }).toPass({ timeout: APP_LOAD_TIMEOUT });
+      expect((await values()).shown).toBe(newer);
+      await expect
+        .poll(async () => (await storedRow(page, shape, id))?.[field], {
+          timeout: APP_LOAD_TIMEOUT,
+        })
+        .toBe(newer);
+      await server.down();
+      await page.reload();
+      await expect(async () => {
+        expect((await values()).shown).toBeDefined();
+      }).toPass({ timeout: APP_LOAD_TIMEOUT });
+      expect((await values()).shown).toBe(newer);
+    });
 
 test('a tag and a reminder the server has show after an offline restart, and count as sent', async ({
   page,

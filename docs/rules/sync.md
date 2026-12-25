@@ -48,6 +48,8 @@ case in `carriedBy`.
   `timestamptz` into `Date`) go in a `parser` option on the collection's `shapeOptions`.
 - A shape's `where` uses a subquery on `workspace_members`. Electric moves rows in and out of
   a shape when membership changes, so do not denormalize a user id onto rows to filter them.
+- After an Electric upgrade or a change to a shape's `where`, run `e2e/taken-changes.spec.ts`: taken
+  writes rely on Electric streaming every `UPDATE` in a shape with a subquery (ADR 0002).
 - The shape proxy answers `no-store`. Electric's responses are cacheable, and a browser that
   kept them would restart a reload from an old snapshot that counts as caught up.
 - Raw shape messages (what `shapeRows` in `e2e/helpers.ts` returns) hold every value as a

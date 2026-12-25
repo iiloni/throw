@@ -87,6 +87,15 @@ such as taking the flag from the previous default status, may not happen there, 
 until the stream goes on. Taken writes do not count as unsynced changes when signing out, which
 deletes them with the outbox.
 
+That needs every transaction the server names to stream: a change waits for its own over whatever
+newer streams, for up to half a minute. Throw relies on Electric for it. A project or status set to
+the value it has already answers a real id, not `{ txid: null }`, so that an edit whose first
+response was lost is still kept. Electric (measured on 1.8.1) streams every `UPDATE` in a shape whose
+filter has a subquery, as the `workspace_members` one, even one that changes nothing. In a shape
+filtered by `user_id` alone it leaves out one that changes no synced column, so reminders, comment
+reads and notifications answer null for those. An Electric upgrade, or a change to a shape's filter,
+must pass the tests in `e2e/taken-changes.spec.ts` for changes that the server had already.
+
 **One tab keeps the outbox.** Tabs elect a leader with Web Locks (`lib/outboxLeader.ts`), and
 the others wait in line for it. When that tab closes, the next takes the outbox over and sends
 what was left in it before anything new. It waits 10 seconds first, so that a tab that only
