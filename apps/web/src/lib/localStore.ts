@@ -79,6 +79,8 @@ const TAKEN = takenKey('');
 class IndexedDBOutbox extends IndexedDBAdapter implements OutboxStorage {
   /** Queued writes that have left. One stored again, with its rows corrected, would be resent. */
   private readonly gone = new Set<string>();
+  /** Those this page has stored or read. */
+  private readonly known = new Set<string>();
 
   constructor(
     name: string,
@@ -104,7 +106,9 @@ class IndexedDBOutbox extends IndexedDBAdapter implements OutboxStorage {
   }
 
   override async get(key: string) {
-    return (await this.read<string | undefined>((store) => store.get(key))) ?? null;
+    const value = (await this.read<string | undefined>((store) => store.get(key))) ?? null;
+    if (value !== null) this.known.add(key);
+    return value;
   }
 
   override keys() {
@@ -112,8 +116,13 @@ class IndexedDBOutbox extends IndexedDBAdapter implements OutboxStorage {
   }
 
   override async set(key: string, value: string) {
+    // One it has already stays as it is. If this failed, the outbox would set no time for the next
+    // try, and would still wait if the sign-out was cut short.
+    if (this.isSigningOut() && this.known.has(key)) return;
     this.refuseWhileSigningOut();
-    if (!this.gone.has(key)) await super.set(key, value);
+    if (this.gone.has(key)) return;
+    await super.set(key, value);
+    this.known.add(key);
   }
 
   override async delete(key: string) {
@@ -129,9 +138,18 @@ class IndexedDBOutbox extends IndexedDBAdapter implements OutboxStorage {
       );
       return kept.flatMap(({ id, value }) => (value === null ? [] : [{ id, value }]));
     },
-    forget: async (id: string) => {
+    forget: async (id: string, value?: string) => {
       this.refuseWhileSigningOut();
-      await this.delete(takenKey(id));
+      if (value === undefined) return this.delete(takenKey(id));
+      // biome-ignore lint/complexity/useLiteralKeys: private.
+      const store = await this['getStore']('readwrite');
+      // biome-ignore lint/complexity/useLiteralKeys: private.
+      await this['waitForWrite'](store, () => {
+        const kept = store.get(takenKey(id));
+        kept.onsuccess = () => {
+          if (kept.result === value) store.delete(takenKey(id));
+        };
+      });
     },
   };
 

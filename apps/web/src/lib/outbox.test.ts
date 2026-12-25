@@ -96,7 +96,10 @@ vi.mock('./localStore', async (original) => ({
         [...mocks.stored]
           .filter(([key]) => key.startsWith('taken:'))
           .map(([key, value]) => ({ id: key.slice('taken:'.length), value })),
-      forget: async (id: string) => void mocks.stored.delete(`taken:${id}`),
+      forget: async (id: string, value?: string) => {
+        const key = `taken:${id}`;
+        if (value === undefined || mocks.stored.get(key) === value) mocks.stored.delete(key);
+      },
     },
   }),
 }));
@@ -878,6 +881,25 @@ describe('changes to one row', () => {
       expect(shown('reminders')).toMatchObject({ ...moved, timeZone: 'Europe/Helsinki' });
     });
 
+    it('leave a snoozed reminder the next time that the server had moved it to', async () => {
+      const nextAt = '2027-01-02T08:00';
+      const daily = { ...reminder, recurrence: { frequency: 'daily', interval: 1 } };
+      const snoozedUntil = new Date('2027-01-01T10:00:00.000Z');
+      collection('reminders')._state.syncedData.set(id, daily);
+      offline();
+      change('reminders', { snoozedUntil });
+      await vi.waitFor(() => expect(mocks.request).toHaveBeenCalled());
+      // Back online, the ring streams and is saved before the snooze is sent.
+      collection('reminders')._state.syncedData.set(id, { ...daily, nextAt });
+      mocks.device?.set('reminders', { offset: '6_0', rows: [{ ...daily, nextAt }] });
+      accept();
+      window.dispatchEvent(new Event('online'));
+      await vi.waitFor(() => expect(kept()).toHaveLength(1), { timeout: 5000 });
+      offline();
+      await load();
+      expect(shown('reminders')).toMatchObject({ nextAt, snoozedUntil });
+    });
+
     it('include what the server did along with them', async () => {
       const { statusesCollection, write } = collections;
       await take(
@@ -974,6 +996,48 @@ describe('changes to one row', () => {
         await vi.waitFor(() => expect(kept()).toHaveLength(1));
         return transaction;
       }
+      it('leave nothing behind that the server found no need for along with them', async () => {
+        const { tagsCollection, tasksCollection, projectsCollection, write } = collections;
+        mocks.request
+          .mockReset()
+          .mockResolvedValueOnce({ txid: 9, tasksTxid: null })
+          .mockRejectedValue(new TypeError('Failed to fetch'));
+        write(() => {
+          tagsCollection.delete(tag);
+          tasksCollection.update(id, (draft) => {
+            draft.primaryTagId = null;
+          });
+          projectsCollection.update(id, (draft) => {
+            draft.name = 'Yard';
+          });
+        }).isPersisted.promise.catch(() => {});
+        await vi.waitFor(() => expect(kept()).toHaveLength(1));
+        const [stored] = queued().map((key) => JSON.parse(mocks.stored.get(key) ?? ''));
+        // The task would be sent by itself.
+        expect(stored.mutations).toMatchObject([{ changes: { name: 'Yard' } }]);
+      });
+
+      it('stay on the page when the server had them from a try whose answer was lost', async () => {
+        const { projectsCollection, commentsCollection, write } = collections;
+        mocks.request
+          .mockReset()
+          .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+          .mockResolvedValueOnce({ txid: null })
+          .mockRejectedValue(new TypeError('Failed to fetch'));
+        write(() => {
+          commentsCollection.update(id, (draft) => {
+            draft.body = edited as never;
+          });
+          projectsCollection.update(id, (draft) => {
+            draft.name = 'Yard';
+          });
+        }).isPersisted.promise.catch(() => {});
+        await vi.waitFor(() => expect(mocks.request).toHaveBeenCalledTimes(3), { timeout: 5000 });
+        await vi.advanceTimersByTimeAsync(100);
+        expect(shown('comments')).toMatchObject({ body: edited });
+        expect(shown('projects')).toMatchObject({ name: 'Yard' });
+      });
+
       const names = () => [id, other].map((key) => collections.projectsCollection.get(key)?.name);
 
       it('are not sent again with the rest', async () => {

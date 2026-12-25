@@ -63,12 +63,14 @@ outbox until it streamed back, it was sent again by the next start over anything
 instead, a page that opened offline showed the rows from before it, and the next edit of a text that
 is saved whole, such as a comment, put the older text over the newer. So `pushWrites` moves it, in
 one IndexedDB transaction, from its `tx:` key to a record of its own under `taken:` in the same
-store (`lib/takenWrites.ts`, the same as in Catch but for how long it waits). Pages show it over the
+store (`lib/takenWrites.ts`, kept as in Catch where it can be, with a few parts that only Catch
+uses). Pages show it over the
 synced rows and under every write that is still queued, and never send it.
 
 A write can take several requests, such as emptying the trash. One that fails after the server has
 taken some of its changes is split: those are kept as taken, and only the rest is tried again, or
-undone if the server refuses it.
+undone if the server refuses it. One answered `{ txid: null }`, since the server had it from a try whose
+answer was lost, stays in the write until the rest is through. Nothing else would show it.
 
 It must not cover anything newer than itself. Electric's log is in the order of commits, so all that
 the device had read of it before it sent the write is older. The record holds that place

@@ -667,6 +667,8 @@ async function pushWrites({
   const taken: TakenMutation[] = [];
   /** The changes the server has, also those it had from an earlier try. */
   const accepted = new Set<PendingMutation>();
+  /** Those of requests that it named no transaction for, which would tell when they stream. */
+  const unnamed = new Set<PendingMutation>();
   try {
     // A workspace must exist before its projects. Preserve mutation order, also during a
     // retry after only the first requests reached the server.
@@ -681,6 +683,9 @@ async function pushWrites({
         const txid = txidOf(each, mutation, response);
         const changes = sentFields(each, each === mutation ? columns : []);
         const isEmpty = each.type === 'update' && Object.keys(changes).length === 0;
+        // What goes with a request stays with it, or it would be sent by itself.
+        if (each === mutation ? txid === null && !isEmpty : unnamed.has(mutation))
+          unnamed.add(each);
         if (txid === null || isEmpty) continue;
         const sentAt = places.get(each.collection.id) ?? null;
         const implied = each !== mutation && isImplied(each, mutation);
@@ -695,7 +700,12 @@ async function pushWrites({
     }
   } catch (error) {
     const classified = classifyWriteError(error, transaction.metadata.quiet === true);
-    if (accepted.size > 0) await splitTaken(transaction, accepted, refused, taken);
+    // An unnamed one stays in a write that is tried again, or this page would show the row without it.
+    // The server knows it from the last time.
+    const isRetried = !(classified instanceof NonRetriableError);
+    const done = new Set([...accepted].filter((each) => !isRetried || !unnamed.has(each)));
+    const known = refused.filter(({ mutation }) => done.has(mutation));
+    if (done.size > 0) await splitTaken(transaction, done, known, taken);
     if (classified instanceof NonRetriableError) {
       // Those without a request of their own were to go with one that did not get through.
       const left = mutations.map((mutation) => ({ mutation }));
@@ -796,14 +806,24 @@ function txidOf(
  * `refused` ones. Of an insert, those that replace the ones of a row the server has already.
  */
 function sentFields(
-  { collection, type, modified, changes }: PendingMutation,
+  mutation: PendingMutation,
   refused: readonly string[],
 ): Record<string, unknown> {
+  const { collection, type, modified, changes } = mutation;
   if (type === 'delete') return {};
-  // A reminder is saved whole, and the server works out `nextAt` from it as this page did.
+  // A reminder is saved whole, and the server works out `nextAt` from a new schedule as this page
+  // did. Of the schedule it had, it keeps its own, which may have moved on since the change was made.
   if (collection.id === remindersCollection.id) {
-    const fields = Object.keys({ ...changes, ...saveReminderSchema.parse(modified), nextAt: null });
-    return Object.fromEntries(fields.map((field) => [field, modified[field]]));
+    const isRescheduled =
+      type === 'insert' || ['startsAt', 'timeZone', 'recurrence'].some((field) => field in changes);
+    const sent = { ...changes, ...saveReminderSchema.parse(modified), nextAt: null };
+    const { nextAt = modified.nextAt }: { nextAt?: unknown } = isRescheduled
+      ? modified
+      : serverRow(mutation);
+    return {
+      ...Object.fromEntries(Object.keys(sent).map((field) => [field, modified[field]])),
+      nextAt,
+    };
   }
   if (type === 'insert') return {};
   return Object.fromEntries(Object.entries(changes).filter(([field]) => !refused.includes(field)));

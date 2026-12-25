@@ -41,7 +41,8 @@ export interface TakenStore {
   /** Keeps the write and takes it out of the outbox, both or neither. */
   take: (id: string, value: string) => Promise<void>;
   all: () => Promise<{ id: string; value: string }[]>;
-  forget: (id: string) => Promise<void>;
+  /** Forgets the write, or if `value` is given, only while that is still what is kept of it. */
+  forget: (id: string, value?: string) => Promise<void>;
 }
 
 /** The device's saved rows. */
@@ -193,15 +194,19 @@ export class TakenWrites {
       positions.set(id, position);
       return position;
     };
-    const deciding = left.map(async ({ id, value }) => {
-      const mutations = this.parse(value);
-      if (!mutations) return device.store.forget(id);
+    const deciding = left.map(async ({ id, value: found }) => {
+      const read = this.parse(found);
+      if (!read) return device.store.forget(id);
       // One that nothing uses yet has not read the device's rows.
-      for (const { mutation } of mutations) mutation.collection.startSyncImmediate();
-      const saved = await Promise.all(mutations.map((each) => savedPosition(collectionId(each))));
-      // This page took it or read it meanwhile.
-      if (this.entries.has(id)) return;
-      this.hold(id, mutations, Promise.resolve(), (index) => {
+      for (const { mutation } of read) mutation.collection.startSyncImmediate();
+      const saved = await Promise.all(read.map((each) => savedPosition(collectionId(each))));
+      // Another tab that follows it may have moved it along with the rows since it was read.
+      const value = (await device.store.all()).find((each) => each.id === id)?.value;
+      // Its rows are saved, or this page took it or read it meanwhile.
+      if (value === undefined || this.entries.has(id)) return;
+      const mutations = value === found ? read : this.parse(value);
+      if (!mutations) return;
+      this.hold(id, mutations, Promise.resolve(), value, (index) => {
         const position = saved[index];
         const sentAt = mutations[index]?.sentAt;
         return Boolean(
@@ -228,6 +233,7 @@ export class TakenWrites {
     id: string,
     mutations: readonly TakenMutation[],
     kept: Promise<void>,
+    found?: string,
     isNewest: (index: number) => boolean = () => true,
   ) {
     const held = mutations.map((mutation, index) => ({
@@ -239,17 +245,19 @@ export class TakenWrites {
     const entry: Entry = { held, kept };
     kept.catch(() => {});
     this.entries.set(id, entry);
-    void this.release(id, entry);
+    // What the saved rows seem to have is forgotten only as it was found: a tab that still follows it
+    // may move it further along.
+    void this.release(id, entry, held.every(({ over }) => over) ? found : undefined);
   }
 
   /** Forgets the write once each of its changes is over and no later page needs to show it. */
-  private async release(id: string, entry: Entry) {
+  private async release(id: string, entry: Entry, found?: string) {
     const done = await Promise.all(
       entry.held.map((each) => each.over || this.follow(each, () => this.keepAgain(id, entry))),
     );
     if (this.entries.get(id) === entry) this.entries.delete(id);
     if (!done.every(Boolean)) return;
-    await entry.kept.then(() => this.device?.store.forget(id)).catch(() => {});
+    await entry.kept.then(() => this.device?.store.forget(id, found)).catch(() => {});
   }
 
   /** Keeps how far the log was read without it. What is kept already is right, only earlier. */
@@ -362,7 +370,7 @@ export class TakenWrites {
       .flatMap(({ held }) => held)
       .filter((each) => !each.over && each.mutation.globalKey === globalKey)
       .sort((a, b) => a.txid - b.txid);
-    const row = state.syncedData.get(key);
+    const row = this.streamedRow(collection, key);
     const old = this.overlays.get(globalKey);
     const last = from.at(-1);
     if (!last || !from.some(({ shown }) => shown)) {
@@ -413,6 +421,24 @@ export class TakenWrites {
     state.transactions.set(transaction.id, transaction);
     this.overlays.set(globalKey, { transaction, row, from });
     state.recomputeOptimisticState(true);
+  }
+
+  /**
+   * The row as it has streamed, also while that waits for a write to be sent. A change that has
+   * streamed is drawn no more, and would go from the row until then.
+   */
+  private streamedRow({ _state: state }: PendingMutation['collection'], key: unknown) {
+    let row: object | undefined = state.syncedData.get(key);
+    for (const { committed, operations } of state.pendingSyncedTransactions) {
+      if (!committed) continue;
+      for (const operation of operations) {
+        if (operation.key !== key) continue;
+        if (operation.type === 'delete') row = undefined;
+        else if (operation.type === 'insert') row = operation.value;
+        else row = { ...row, ...operation.value };
+      }
+    }
+    return row;
   }
 
   private serialize(id: string, mutations: readonly TakenMutation[]) {

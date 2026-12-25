@@ -462,7 +462,10 @@ it('keeps a write out of the outbox once it has left, however it is stored after
     await outbox.replace(new Map([['tx:1', 'corrected']]), 'tx:2');
     expect(await outbox.keys()).toEqual(['taken:1']);
     expect(await outbox.taken?.all()).toEqual([{ id: '1', value: 'first' }]);
-    await outbox.taken?.forget('1');
+    // As another tab found it before this one stored it again.
+    await outbox.taken?.forget('1', 'older');
+    expect(await outbox.keys()).toEqual(['taken:1']);
+    await outbox.taken?.forget('1', 'first');
     expect(await outbox.taken?.all()).toEqual([]);
   } finally {
     vi.unstubAllGlobals();
@@ -554,6 +557,19 @@ describe('an account that is signing out', () => {
       await new Promise((resolve) => setTimeout(resolve, 5));
       expect([closed, ...databases.keys()]).toEqual([closed]);
     }
+  });
+
+  it('lets a queued write be tried again if the sign-out is cut short', async () => {
+    const outbox = createOutboxStorage('user-1', () => isSigningOut);
+    await outbox.set('tx:1', 'first');
+    isSigningOut = true;
+    // The outbox sets no time for the next try when this fails.
+    await outbox.set('tx:1', 'tried once');
+    await expect(outbox.set('tx:2', 'new')).rejects.toThrow('signing out');
+    // Another page finds it there.
+    const next = createOutboxStorage('user-1', () => isSigningOut);
+    expect(await next.get('tx:1')).toBe('first');
+    await next.set('tx:1', 'tried twice');
   });
 
   it('keeps its writes until then', async () => {
