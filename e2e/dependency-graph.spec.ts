@@ -396,6 +396,25 @@ test('a double tap on the empty graph zooms in about its point, and back out to 
     const dragged = await settled();
     expect(dragged.scale).toBeCloseTo(fit.scale, 5);
     expect(dragged.y).toBeGreaterThan(back.y + 20);
+    // Two fingers spreading zoom in, and lifting them right after is not a double tap.
+    const fingers = (apart: number) =>
+      [-1, 1].map((side, id) => ({
+        x: box.x + box.width / 2 + side * apart,
+        y: box.y + box.height / 2,
+        id,
+      }));
+    await session.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: fingers(40),
+    });
+    for (const apart of [50, 60])
+      await session.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: fingers(apart),
+      });
+    await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    const pinched = await settled();
+    expect(pinched.scale / dragged.scale).toBeCloseTo(1.5, 1);
   }
 
   // Reduced motion gets there without a spring.
