@@ -46,15 +46,29 @@ silence. The gate keeps the name `validation`, and fails, on a PR without approv
 - the head commit has any `validation` that did not fail, from this PR before it was reopened
   or relabeled, from another PR or branch with the same commit, or from an earlier attempt;
 - the `waiting for approval` job, which looks for those just before the gate runs, was
-  cancelled or could not read them.
+  cancelled or could not read them;
+- only the gate was rerun, so nothing looked for them again. **Re-run all jobs** clears this.
 
 An approved run in which nothing failed also reports `checks before approval`, which clears a
 red one that a draft run left on the same commit. A draft run that a newer one replaced
 reports nothing.
 
 After approval is withdrawn, `validation` stays red on that commit until the next push or a new
-approval. Pushes, merge groups and manual runs always report `validation`. The gate is never
+approval. Pushes to `main` and merge groups always report `validation`. The gate is never
 skipped under that name, since GitHub counts a skipped check as a pass.
+
+### Manual runs
+
+CI started by hand (`gh workflow run ci.yml --ref <branch or tag>`) always runs the full plan.
+It reports `validation` only when `main` already contains the commit, as it does for a release
+tag. On any other commit it reports **`manual checks`**, which passes or fails by what ran and
+never lets a PR merge. The commit decides, not the name of the branch or tag. If GitHub can't
+say whether `main` contains it, the run reports `manual checks` too, and a release that waits
+for that run is not affected.
+
+A manual run uses the `ci.yml` of the branch or tag it runs on. A branch from before this rule
+therefore keeps the old behavior, where a manual run can pass `validation` without approval,
+until it takes in `main`.
 
 Optional [AI code review](ai-reviews.md) is requested separately with the `ai review`
 label. It can run while a PR is a draft, is advisory, and does not authorize merging.
