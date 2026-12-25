@@ -4,27 +4,41 @@ import { env } from '../env';
 
 export const ATTACHMENT_ACCESS_MS = 60 * 60 * 1000;
 
-const accessSchema = z.object({ userId: z.string(), id: z.uuid(), expires: z.number().int() });
+/** The agent a link was given to, and the token it used: ids, which open nothing by themselves. */
+const agentSchema = z.object({ tokenId: z.uuid(), agentId: z.uuid() });
+export type AccessAgent = z.infer<typeof agentSchema>;
+const accessSchema = z.object({
+  userId: z.string(),
+  id: z.uuid(),
+  expires: z.number().int(),
+  agent: agentSchema.optional(),
+});
 const sign = (payload: string) =>
   createHmac('sha256', env.BETTER_AUTH_SECRET).update(`attachment:${payload}`).digest('base64url');
 
 /**
  * A ticket to read one attachment for an hour, for `<img>` and `<video>`, which cannot send a
  * session, and for an agent's download. It names whose access it stands for, and every request
- * checks that this user can still read the file, so leaving the workspace ends it at once.
+ * checks that this user can still read the file, so leaving the workspace ends it at once. One
+ * given to an agent names it too, and ends when the agent is paused or loses the project.
  */
-export function issueAttachmentAccess(userId: string, id: string, now = Date.now()) {
+export function issueAttachmentAccess(
+  userId: string,
+  id: string,
+  now = Date.now(),
+  agent?: AccessAgent,
+) {
   const payload = Buffer.from(
-    JSON.stringify({ userId, id, expires: now + ATTACHMENT_ACCESS_MS }),
+    JSON.stringify({ userId, id, expires: now + ATTACHMENT_ACCESS_MS, agent }),
   ).toString('base64url');
   return `${payload}.${sign(payload)}`;
 }
 
 /** The path of a file's link, relative to the server's address. */
-export const attachmentLink = (userId: string, id: string, now?: number) =>
-  `/api/attachments/${id}/content?access=${issueAttachmentAccess(userId, id, now)}`;
+export const attachmentLink = (userId: string, id: string, now?: number, agent?: AccessAgent) =>
+  `/api/attachments/${id}/content?access=${issueAttachmentAccess(userId, id, now, agent)}`;
 
-/** The user a ticket for this attachment stands for, or null if it is not one or has expired. */
+/** Whom a ticket for this attachment stands for, or null if it is not one or has expired. */
 export function readAttachmentAccess(ticket: string, id: string, now = Date.now()) {
   try {
     const [payload, signature, extra] = ticket.split('.');
@@ -34,7 +48,7 @@ export function readAttachmentAccess(ticket: string, id: string, now = Date.now(
     if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) return null;
     const parsed = accessSchema.safeParse(JSON.parse(Buffer.from(payload, 'base64url').toString()));
     return parsed.success && parsed.data.id === id && parsed.data.expires > now
-      ? parsed.data.userId
+      ? { userId: parsed.data.userId, agent: parsed.data.agent ?? null }
       : null;
   } catch {
     return null;

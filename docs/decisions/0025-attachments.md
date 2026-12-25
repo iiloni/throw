@@ -42,7 +42,9 @@ person who announced a file can send its bytes.
 
 **Links are tickets.** An `<img>`, a `<video>` or an agent's download cannot send a session.
 `POST /api/attachments/access` returns links signed for one user and one file, valid for an hour. Each
-request looks that user up in the workspace again, so leaving it ends their links at once.
+request looks that user up in the workspace again, so leaving it ends their links at once. A link
+that MCP's `get_attachment` gives an agent also names the agent and its token, and ends with their
+access ([0014](0014-mcp-server.md#attachments)).
 `GET /api/attachments/:id/content` is therefore mounted ahead of the protocol and session checks
 ([0003](0003-api-compatibility.md)). It answers range requests.
 
@@ -54,7 +56,8 @@ place. Everything else, SVG, HTML and PDF included, is `application/octet-stream
 megapixels. FFmpeg and ffprobe may open only local files in a list of containers, so a playlist
 cannot name other files or addresses, and get neither the server's environment nor more than
 1.5 GiB of address space. Each step has ten seconds, and two files are processed at a time. A file
-that fails any of this is kept without a preview.
+that fails any of this is kept without a preview. Agents' views of a file (`viewMedia`) keep the same
+limits, and take one of the two places at most.
 
 **FFmpeg is built from source.** Debian's release has decoder bugs without a fix. The image compiles
 the current one with only the demuxers and decoders above, no network and no other encoders. It is

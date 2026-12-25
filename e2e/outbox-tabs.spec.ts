@@ -64,6 +64,15 @@ const rowsStored = (page: Page) =>
       await collection.config.persistence.adapter.scanRows(collection.id);
   });
 
+/**
+ * Waits until a tab that signed out shows the login page. Its address changes first, and running
+ * code in the tab fails while the page can still load again (`fixtures.ts`).
+ */
+async function loginShown(tab: Page) {
+  await expect(tab).toHaveURL(/\/login/, { timeout: APP_LOAD_TIMEOUT });
+  await expect(tab.getByLabel('Email')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+}
+
 async function openSecondTab(page: Page, title: string) {
   const tab = await page.context().newPage();
   await tab.goto(page.url());
@@ -346,8 +355,13 @@ test('tabs opened at once all keep a copy on the device', async ({ page, context
   });
   const tabs = await Promise.all([1, 2, 3].map(() => context.newPage()));
   await Promise.all(tabs.map((tab) => tab.goto(url)));
-  // Not when their tasks show: in Firefox, tabs that share the database start slowly.
   for (const tab of tabs) {
+    // Until the app shows, a network change can still load the tab again (`fixtures.ts`), which
+    // fails code running in it. Not until its tasks show: in Firefox, tabs that share the
+    // database start slowly.
+    await expect(tab.getByRole('button', { name: /^Account: / })).toBeVisible({
+      timeout: APP_LOAD_TIMEOUT,
+    });
     const stored = await tab.evaluate(async () => {
       const { tasksCollection } = await import(/* @vite-ignore */ '/src/lib/collections.ts');
       // Rows kept in memory only have nothing to scan.
@@ -555,9 +569,7 @@ test('signing out with the account open in two tabs takes it, and its data, off 
   await second.getByRole('button', { name: 'Sign out', exact: true }).click({
     timeout: APP_LOAD_TIMEOUT,
   });
-  for (const tab of [page, second]) {
-    await expect(tab).toHaveURL(/\/login/, { timeout: APP_LOAD_TIMEOUT });
-  }
+  for (const tab of [page, second]) await loginShown(tab);
   await expect.poll(() => leftOf(page, fixture.user.id), { timeout: APP_LOAD_TIMEOUT }).toEqual([]);
 });
 
@@ -665,10 +677,11 @@ test('a tab closed before it could leave a signed-out account leaves no data beh
   await second.getByRole('button', { name: 'Sign out', exact: true }).click({
     timeout: APP_LOAD_TIMEOUT,
   });
-  await expect(second).toHaveURL(/\/login/, { timeout: APP_LOAD_TIMEOUT });
+  await loginShown(second);
   expect(await leftOf(second, fixture.user.id)).not.toEqual([]);
   await page.close();
   await second.reload();
+  await loginShown(second);
   await expect
     .poll(() => leftOf(second, fixture.user.id), { timeout: APP_LOAD_TIMEOUT })
     .toEqual([]);
