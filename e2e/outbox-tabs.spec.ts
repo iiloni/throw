@@ -351,6 +351,74 @@ test('tabs opened at once all keep a copy on the device', async ({ page, context
   }
 });
 
+test('an offline reload shows an edit that two tabs were saving at the same time', async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'The device database works the same in every layout.');
+  test.slow();
+  const shape = /\/api\/shapes\/tasks\?/;
+  // Tabs number their writes to the shared database, and a busy one learns of the other's too
+  // late. Here neither hears of them at all.
+  await context.addInitScript(() => {
+    const post = BroadcastChannel.prototype.postMessage;
+    BroadcastChannel.prototype.postMessage = function (message) {
+      if (message?.payload?.type !== 'tx:committed') post.call(this, message);
+    };
+  });
+  /** Holds a tab's reads of the tasks until it is released. */
+  async function hold(tab: Page) {
+    let release = () => {};
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let held = false;
+    await tab.route(shape, async (route) => {
+      held = true;
+      await released;
+      await route.fallback();
+    });
+    await expect.poll(() => held, { timeout: APP_LOAD_TIMEOUT }).toBe(true);
+    return release;
+  }
+  function countReads(tab: Page) {
+    let reads = 0;
+    tab.on('response', (response) => {
+      if (shape.test(response.url())) reads++;
+    });
+    return () => reads;
+  }
+
+  const fixture = await workspaceFixture(page);
+  const id = fixture.ids['Bake bread']!;
+  await waitForDeviceSync(page);
+  await rowsStored(page);
+  const second = await openSecondTab(page, 'Bake bread');
+
+  // The first tab saves its position a few times, so its numbers run ahead.
+  const releaseSecond = await hold(second);
+  const firstReads = countReads(page);
+  await expect.poll(firstReads, { timeout: APP_LOAD_TIMEOUT }).toBeGreaterThan(3);
+  await hold(page);
+  await rename(second, id, 'Saved by one');
+  await expect
+    .poll(async () => (await taskRow(second, fixture.headers, id))?.title)
+    .toBe('Saved by one');
+
+  // The second saves the edit under a number the first one took, then positions after it.
+  const secondReads = countReads(second);
+  releaseSecond();
+  await expect.poll(secondReads, { timeout: APP_LOAD_TIMEOUT }).toBeGreaterThan(firstReads() + 5);
+  await second.close();
+
+  // Offline, or the page would take a new snapshot and put the device's rows right.
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  await page.route('**/api/**', (route) => route.abort('connectionrefused'));
+  await page.reload();
+  await expect(card(page, 'Saved by one')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+});
+
 test('signing out asks first about changes another tab has queued', async ({ page, isMobile }) => {
   test.skip(isMobile, 'The outbox does not depend on the layout.');
   test.slow();

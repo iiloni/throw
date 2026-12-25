@@ -53,8 +53,12 @@ it to `writableCollections` and `send()` in `collections.ts`.
 
 ## Collections
 
-- TanStack DB is pre-1.0. Keep its usage inside `src/lib/collections.ts`, `src/lib/localStore.ts`
-  and route files so upgrades stay contained.
+- TanStack DB is pre-1.0. Keep its usage inside `src/lib/collections.ts`, `src/lib/localStore.ts`,
+  `src/lib/shapeLog.ts` (which wraps a collection's sync) and route files so upgrades stay
+  contained.
+- Every tab streams and saves rows by itself. `saveInOrder` (`localStore.ts`) keeps the saved rows
+  those of the offset saved with them (ADR 0002). It needs every collection to sync eagerly and to
+  fetch through `shapeLogs.fetchFor`, which `shapeOptions` in `collections.ts` does.
 - Bump a collection's `schemaVersion` in `collections.ts` whenever the columns its shape syncs
   change, or devices keep reading rows of the old shape from their local database.
 - A collection syncs only while something reads it, unless it sets `startSync: true` and

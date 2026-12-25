@@ -1,4 +1,5 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import type { PersistedTx } from '@tanstack/db-sqlite-persistence-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createOutboxStorage, openLocalDatabase, queuedWriteIds } from './localStore';
 
@@ -10,10 +11,13 @@ vi.mock('@tanstack/browser-db-sqlite-persistence', async (importOriginal) => ({
 
 afterEach(() => vi.restoreAllMocks());
 
-it('resyncs an upgraded collection without resetting other collections during leadership', async () => {
+/** One database for every tab a test opens. */
+function useSqlite() {
   const sqlite = new DatabaseSync(':memory:');
-  mocks.open.mockResolvedValue({
+  mocks.open.mockImplementation(async () => ({
     execute: async <T>(sql: string, params: readonly unknown[] = []): Promise<readonly T[]> => {
+      // The real one answers from a worker, so tabs take turns by statement.
+      await new Promise((resolve) => setTimeout(resolve));
       try {
         return sqlite.prepare(sql).all(...(params as SQLInputValue[])) as T[];
       } catch (error) {
@@ -21,18 +25,29 @@ it('resyncs an upgraded collection without resetting other collections during le
         throw new Error(String(error));
       }
     },
-    close: () => sqlite.close(),
-  });
+    close: () => {},
+  }));
+  let saving: Promise<unknown> = Promise.resolve();
   Object.defineProperty(navigator, 'locks', {
     configurable: true,
     value: {
-      request: (_name: string, _options: unknown, callback: () => Promise<void>) => callback(),
+      request: (name: string, options: unknown, callback = options as () => Promise<unknown>) => {
+        // A leader holds its lock for as long as the page lives.
+        if (!name.endsWith(':save')) return callback();
+        saving = saving.catch(() => {}).then(callback);
+        return saving;
+      },
     },
   });
   Object.defineProperty(navigator, 'storage', {
     configurable: true,
     value: { getDirectory: async () => ({ keys: async function* () {} }) },
   });
+  return sqlite;
+}
+
+it('resyncs an upgraded collection without resetting other collections during leadership', async () => {
+  const sqlite = useSqlite();
   const local = await openLocalDatabase('schema-routing-test');
   expect(local).not.toBeNull();
   if (!local) throw new Error('Database failed to open');
@@ -99,6 +114,196 @@ it('resyncs an upgraded collection without resetting other collections during le
   } finally {
     await local.destroy();
   }
+});
+
+describe('saving rows from several tabs', () => {
+  const resume = (handle: string, offset: string, requiresTagState = false) => ({
+    kind: 'resume' as const,
+    handle,
+    offset,
+    shapeId: 'shape',
+    updatedAt: 0,
+    requiresTagState,
+  });
+  type Saved = { id: string; name: string };
+  const put = (...rows: Saved[]): PersistedTx['mutations'] =>
+    rows.map((value) => ({ type: 'update', key: value.id, value }));
+
+  /** What one tab streams, saved the way the library saves it. */
+  async function openTab(schemaVersion = 1) {
+    const local = await openLocalDatabase('tabs-test');
+    const adapter = local?.persistence.resolvePersistenceForCollection?.({
+      collectionId: 'notes',
+      mode: 'sync-present',
+      schemaVersion,
+    }).adapter;
+    if (!adapter) throw new Error('Database failed to open');
+    const position = await adapter.getStreamPosition?.('notes');
+    let seq = position?.latestSeq ?? 0;
+    const save = (
+      state: ReturnType<typeof resume> | { kind: 'reset'; updatedAt: number },
+      mutations: PersistedTx['mutations'] = [],
+      truncate = false,
+    ) => {
+      seq += 1;
+      return adapter.applyCommittedTx('notes', {
+        txId: `${Math.random()}`,
+        term: position?.latestTerm || 1,
+        seq,
+        rowVersion: seq,
+        truncate,
+        mutations,
+        collectionMetadataMutations: [{ type: 'set', key: 'electric:resume', value: state }],
+      });
+    };
+    return {
+      local,
+      save,
+      snapshot: (state: ReturnType<typeof resume>, ...rows: Saved[]) =>
+        save(state, put(...rows), true),
+      rows: async () =>
+        Object.fromEntries(
+          ((await adapter.scanRows?.('notes')) ?? []).map(({ value }) => [value.id, value.name]),
+        ),
+      state: async () =>
+        (await adapter.loadCollectionMetadata?.('notes'))?.find(
+          ({ key }) => key === 'electric:resume',
+        )?.value,
+    };
+  }
+  const a = { id: 'a', name: 'A' };
+  const b = { id: 'b', name: 'B' };
+  const c = { id: 'c', name: 'C' };
+
+  it('keeps what both saved when they numbered it alike', async () => {
+    useSqlite();
+    const one = await openTab();
+    await one.snapshot(resume('h', '0_inf'), a);
+    const two = await openTab();
+    // The second tab's first answer brings more than the first's. Both are save number 2.
+    await Promise.all([
+      one.save(resume('h', '5_0'), put(b)),
+      two.save(resume('h', '6_0'), put(b, c)),
+    ]);
+    expect(await one.rows()).toEqual({ a: 'A', b: 'B', c: 'C' });
+    expect(await one.state()).toMatchObject({ offset: '6_0' });
+  });
+
+  it('does not let a slow tab put older rows or an older offset back', async () => {
+    useSqlite();
+    const fast = await openTab();
+    await fast.snapshot(resume('h', '0_inf'), a);
+    const slow = await openTab();
+    await fast.save(resume('h', '5_0'), put({ id: 'a', name: 'A1' }));
+    await fast.save(resume('h', '12_0'), put({ id: 'a', name: 'A2' }));
+    await slow.save(resume('h', '5_0'), put({ id: 'a', name: 'A1' }));
+    expect(await fast.rows()).toEqual({ a: 'A2' });
+    expect(await fast.state()).toMatchObject({ offset: '12_0' });
+    // Nor a snapshot it asked for earlier.
+    await slow.snapshot(resume('h', '5_0'), { id: 'a', name: 'A1' });
+    expect(await fast.rows()).toEqual({ a: 'A2' });
+    // Once it has caught up it saves again.
+    await slow.save(resume('h', '13_2'), put(b));
+    await slow.save(resume('h', '13_10'), put(c));
+    expect(await fast.rows()).toEqual({ a: 'A2', b: 'B', c: 'C' });
+  });
+
+  it('claims no rows past a save that failed, until it has them all again', async () => {
+    const sqlite = useSqlite();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const tab = await openTab();
+    await tab.snapshot(resume('h', '0_inf'), a);
+    sqlite.exec('PRAGMA query_only = 1');
+    await tab.save(resume('h', '5_0'), put(b));
+    sqlite.exec('PRAGMA query_only = 0');
+    expect(warn).toHaveBeenCalledOnce();
+    await tab.save(resume('h', '6_0'), put(c));
+    expect(await tab.rows()).toEqual({ a: 'A' });
+    expect(await tab.state()).toMatchObject({ offset: '0_inf' });
+    // Another tab that has them all carries on, and then so does this one.
+    const other = await openTab();
+    await other.save(resume('h', '7_0'), put(b, c));
+    await tab.save(resume('h', '7_0'));
+    await tab.save(resume('h', '8_0'), put({ id: 'a', name: 'A2' }));
+    expect(await tab.rows()).toEqual({ a: 'A2', b: 'B', c: 'C' });
+  });
+
+  it('keeps a tab that streams an old log from adding to a new one', async () => {
+    useSqlite();
+    const old = await openTab();
+    await old.snapshot(resume('old', '0_inf'), a);
+    const tab = await openTab();
+    await tab.save({ kind: 'reset', updatedAt: 0 });
+    // Neither while the new rows are on their way nor once they are there.
+    await old.save(resume('old', '5_0'), put(b));
+    expect(await tab.state()).toMatchObject({ kind: 'reset' });
+    await tab.snapshot(resume('new', '0_inf'), c);
+    await old.save(resume('old', '9_0'), put(a));
+    expect(await tab.rows()).toEqual({ c: 'C' });
+    expect(await tab.state()).toMatchObject({ handle: 'new', offset: '0_inf' });
+  });
+
+  it('goes on saving in one tab after another closed before it had its snapshot', async () => {
+    useSqlite();
+    const tab = await openTab();
+    await tab.snapshot(resume('h', '0_inf', true), a);
+    // Every page starts such rows over, and this one gets no further.
+    const closed = await openTab();
+    await closed.save({ kind: 'reset', updatedAt: 0 });
+    await tab.save(resume('h', '5_0', true), put(b));
+    expect(await tab.rows()).toEqual({ a: 'A', b: 'B' });
+    expect(await tab.state()).toMatchObject({ offset: '5_0' });
+    // One that does get its snapshot neither puts rows back nor keeps the first from saving.
+    const second = await openTab();
+    await second.save({ kind: 'reset', updatedAt: 0 });
+    await second.snapshot(resume('h', '4_0', true), a);
+    await tab.save(resume('h', '6_0', true), put(c));
+    await second.save(resume('h', '7_0', true), put({ id: 'a', name: 'A2' }));
+    expect(await tab.rows()).toEqual({ a: 'A2', b: 'B', c: 'C' });
+  });
+
+  it('starts over where rows could have been resumed and turned out wrong', async () => {
+    useSqlite();
+    const tab = await openTab();
+    await tab.snapshot(resume('h', '0_inf', false), a);
+    await tab.save({ kind: 'reset', updatedAt: 0 });
+    expect(await tab.state()).toMatchObject({ kind: 'reset' });
+    // Nor is a reset left out that brings rows, which would be lost with it.
+    for (const truncate of [false, true]) {
+      await tab.snapshot(resume('h', '9_0', true), a);
+      await tab.save({ kind: 'reset', updatedAt: 0 }, truncate ? [] : put(b), truncate);
+      expect(await tab.state()).toMatchObject({ kind: 'reset' });
+      expect(await tab.rows()).toEqual(truncate ? {} : { a: 'A', b: 'B' });
+    }
+  });
+
+  it('keeps a tab of the previous version out of an upgraded collection', async () => {
+    useSqlite();
+    const previous = await openTab(1);
+    await previous.snapshot(resume('v1', '0_inf'), a);
+    const upgraded = await openTab(2);
+    expect(await upgraded.rows()).toEqual({});
+    await previous.save(resume('v1', '5_0'), put(b));
+    expect(await upgraded.rows()).toEqual({});
+    await upgraded.snapshot(resume('v2', '0_inf'), c);
+    expect(await upgraded.rows()).toEqual({ c: 'C' });
+  });
+
+  it('does not tell other tabs what this one saved', async () => {
+    useSqlite();
+    const post = vi.spyOn(BroadcastChannel.prototype, 'postMessage');
+    const { local } = await openTab();
+    const coordinator = local?.persistence.coordinator;
+    coordinator?.publish('notes', {
+      v: 1,
+      dbName: 'tabs-test',
+      collectionId: 'notes',
+      senderId: 'tab',
+      ts: 0,
+      payload: { type: 'tx:committed' },
+    });
+    expect(post).not.toHaveBeenCalled();
+  });
 });
 
 it('rejects rather than listing no writes when its transactions store cannot be read', async () => {

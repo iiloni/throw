@@ -100,6 +100,7 @@ import {
   remindersShapeFetch,
   shapeFetch,
 } from './shapeFetch';
+import { ShapeLogs } from './shapeLog';
 import { CRITICAL_COLLECTIONS, startupPhases } from './startupPhases';
 import {
   noteLocalWrite,
@@ -136,7 +137,10 @@ import {
 // Collections read from and write to the signed-in user's store on this device, so the app
 // shows and edits its data without a connection (ADR 0002).
 const user = await resolveSignedInUser();
-const database = user ? await openLocalDatabase(user.id) : null;
+const shapeLogs = new ShapeLogs();
+const database = user
+  ? await openLocalDatabase(user.id, (collectionId) => shapeLogs.of(collectionId).startOver())
+  : null;
 if (database) startupPhases.beginStartup();
 
 /** Who this device's writes come from, as the server will record it. */
@@ -173,7 +177,7 @@ export function useLocalRowsReady(...collections: string[]) {
 function persisted<TOptions extends object>(options: TOptions, schemaVersion: number): TOptions {
   const id = (options as { id?: string }).id ?? '';
   const wrapped = persistedCollectionOptions({
-    ...(options as PersistedSyncWrappedOptions<object, string | number>),
+    ...shapeLogs.follow(options as PersistedSyncWrappedOptions<object, string | number>),
     // Collections outside the critical set touch the device only once its rows are in.
     persistence: database
       ? startupPhases.persistenceFor(
@@ -186,13 +190,21 @@ function persisted<TOptions extends object>(options: TOptions, schemaVersion: nu
   });
   // Eager persistence publishes its baseline in a commit, including for empty tables.
   // The collection's normal ready state also waits for Electric to catch up.
-  if (database) wrapped.sync = startupPhases.trackSync(wrapped.sync);
+  const sync = database ? startupPhases.trackSync(wrapped.sync) : wrapped.sync;
+  wrapped.sync = {
+    ...sync,
+    sync: shapeLogs.startingOver(id, (params) => {
+      const running = sync.sync(params);
+      return typeof running === 'object' ? running : { cleanup: running || undefined };
+    }),
+  };
   return wrapped as unknown as TOptions;
 }
 
-const shapeOptions = (shape: string) => ({
+/** The stream of a collection, whose id is the name of its shape. */
+const shapeOptions = (shape: string, fetch: typeof globalThis.fetch = shapeFetch) => ({
   url: `${getServerUrl()}/api/shapes/${shape}`,
-  fetchClient: shapeFetch,
+  fetchClient: shapeLogs.fetchFor(shape, fetch),
   headers: { Authorization: () => `Bearer ${getAuthToken() ?? ''}` },
   columnMapper: snakeCamelMapper(),
   // Server times are kept as ISO strings, which compare in order (see `timestampSchema`).
@@ -255,7 +267,7 @@ export const projectIconsCollection = createCollection(
       id: 'project-icons',
       schema: projectIconSchema,
       getKey: (icon) => icon.projectId,
-      shapeOptions: { ...shapeOptions('project-icons'), fetchClient: projectIconsShapeFetch },
+      shapeOptions: shapeOptions('project-icons', projectIconsShapeFetch),
     }),
     1,
   ),
@@ -342,7 +354,7 @@ export const taskGithubLinksCollection = createCollection(
       id: 'task-github-links',
       schema: taskGithubLinkSchema,
       getKey: (link) => link.id,
-      shapeOptions: { ...shapeOptions('task-github-links'), fetchClient: githubLinksShapeFetch },
+      shapeOptions: shapeOptions('task-github-links', githubLinksShapeFetch),
     }),
     1,
   ),
@@ -354,7 +366,7 @@ export const githubReleasesCollection = createCollection(
       id: 'github-releases',
       schema: githubReleaseSchema,
       getKey: (link) => link.id,
-      shapeOptions: { ...shapeOptions('github-releases'), fetchClient: githubReleasesShapeFetch },
+      shapeOptions: shapeOptions('github-releases', githubReleasesShapeFetch),
     }),
     1,
   ),
@@ -366,10 +378,7 @@ export const taskGithubReleasesCollection = createCollection(
       id: 'task-github-releases',
       schema: taskGithubReleaseSchema,
       getKey: (link) => link.id,
-      shapeOptions: {
-        ...shapeOptions('task-github-releases'),
-        fetchClient: githubReleasesShapeFetch,
-      },
+      shapeOptions: shapeOptions('task-github-releases', githubReleasesShapeFetch),
     }),
     1,
   ),
@@ -485,10 +494,7 @@ export const commentReactionsCollection = createCollection(
       id: 'comment-reactions',
       schema: commentReactionSchema,
       getKey: (reaction) => reaction.id,
-      shapeOptions: {
-        ...shapeOptions('comment-reactions'),
-        fetchClient: commentReactionsShapeFetch,
-      },
+      shapeOptions: shapeOptions('comment-reactions', commentReactionsShapeFetch),
     }),
     // 2: `via_agent_id` (THR-238).
     2,
@@ -507,7 +513,7 @@ export const linkPreviewsCollection = createCollection(
       id: 'link-previews',
       schema: linkPreviewSchema,
       getKey: linkPreviewKey,
-      shapeOptions: { ...shapeOptions('link-previews'), fetchClient: linkPreviewsShapeFetch },
+      shapeOptions: shapeOptions('link-previews', linkPreviewsShapeFetch),
     }),
     1,
   ),
@@ -526,8 +532,7 @@ export const remindersCollection = createCollection(
       schema: reminderSchema,
       getKey: (reminder) => reminder.taskId,
       shapeOptions: {
-        ...shapeOptions('reminders'),
-        fetchClient: remindersShapeFetch,
+        ...shapeOptions('reminders', remindersShapeFetch),
         // A snooze and a ring are instants, which the reminder arithmetic reads as dates.
         parser: { timestamptz: (value: string) => new Date(parseTimestamptz(value)) },
       },
@@ -547,7 +552,7 @@ export const commentReadsCollection = createCollection(
       id: 'comment-reads',
       schema: commentReadSchema,
       getKey: (read) => read.taskId,
-      shapeOptions: { ...shapeOptions('comment-reads'), fetchClient: commentReadsShapeFetch },
+      shapeOptions: shapeOptions('comment-reads', commentReadsShapeFetch),
     }),
     1,
   ),
@@ -565,7 +570,7 @@ export const notificationsCollection = createCollection(
       id: 'notifications',
       schema: taskNotificationSchema,
       getKey: (notification) => notification.taskId,
-      shapeOptions: { ...shapeOptions('notifications'), fetchClient: notificationsShapeFetch },
+      shapeOptions: shapeOptions('notifications', notificationsShapeFetch),
     }),
     1,
   ),

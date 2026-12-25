@@ -15,6 +15,27 @@ browser, and the Capacitor SQLite plugin on Android. Electric identifies a shape
 alone and every user syncs the same URLs, so users never share a database. Without a
 database (private browsing, an old browser) the app still works online, in memory.
 
+**Saved rows are those of the offset saved with them.** Every tab streams and saves by itself, and
+the persistence package numbers saves per tab. Two tabs could number a save alike, and the second
+was dropped, or a slow tab could put older rows back after a newer save; the offset saved next then
+claimed rows the device did not have, and Electric never sent them again. `saveInOrder` in
+`lib/localStore.ts` runs a collection's saves one at a time across tabs (a Web Lock), numbers them
+itself, and takes only a save whose offset is past the saved one in the same log. A save that fails,
+or that does not follow the saved rows, is not made, and that tab saves no more of the collection
+until it starts again, takes a new snapshot or finds that another tab saved as much: its screen
+stays right, and the next start streams the rest from the older offset. This relies on collections
+syncing eagerly, since every full snapshot then truncates. Tabs do not relay rows to each other,
+because a relayed row could be older than the one shown.
+
+Electric's collection holds back what streams until the device's rows are loaded, and then stamps
+all of it with the last offset it read. `ShapeLogs.fetchFor` (`lib/shapeLog.ts`) therefore asks for
+nothing more, once a stream has caught up, until those rows are there.
+
+If the device's rows cannot be read, or the database has answered nothing for ten seconds while the
+server answers, the collection starts over without the device: that page takes all rows from the
+server and saves none, and the next page tries the device again. Offline it waits on, since the
+device's rows are all there is.
+
 **Writes go through an outbox.** `write()` applies a change to the collections at once and
 stores it in IndexedDB before sending it. The outbox sends writes in order and retries
 until the server has them. A write is dropped only when it can never succeed (the server
@@ -73,3 +94,5 @@ devices drop and resync that collection.
 - The outbox's format is device data. Changing what a queued write looks like needs a
   migration that keeps queued writes.
 - The dev server has no service worker, so offline tests block `/api` instead.
+- A tab still open on a build from before saves were ordered saves without regard to the order, and
+  can leave the device's rows behind their offset. Such a row is right again once it changes.
