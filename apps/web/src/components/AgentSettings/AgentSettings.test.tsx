@@ -619,5 +619,6 @@ test('shows what an agent changed about an agent, and puts it back (THR-332)', a
     name: 'Critic',
     color: 'dark-blue',
     icon: 'tag',
+    undoes: renamed.agentChanges[0]!.id,
   });
 });

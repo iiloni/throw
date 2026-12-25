@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { Webhook, WebhooksResponse } from '@throw/shared';
 import type { ReactNode } from 'react';
 import { beforeEach, expect, test, vi } from 'vitest';
@@ -674,6 +674,7 @@ test('shows what an agent changed under its webhook, and puts it back (THR-332)'
   expect(api.updateWebhook).toHaveBeenCalledWith(hookId, {
     statusIds: [next, done],
     quietWindowSeconds: 0,
+    undoes: changed.agentChanges[0]!.id,
   });
   view.unmount();
 
@@ -681,5 +682,25 @@ test('shows what an agent changed under its webhook, and puts it back (THR-332)'
   renderReady({ webhooks: [changed], workspaces: workspaces([[done, 'Done']]) });
   fireEvent.click(screen.getByRole('button', { name: /^Orchestrator changed/ }));
   expect(screen.getByRole('listitem')).toHaveTextContent('Done, a deleted status');
+  expect(screen.queryByRole('button', { name: /^Undo/ })).not.toBeInTheDocument();
+  cleanup();
+
+  // An agent's mentions alone take no filters, so an old filter cannot come back either.
+  const widened = {
+    ...changed,
+    projectId: null,
+    mentionAgentId: changed.agentChanges[0]!.agent.id,
+    agentTrigger: 'mentions' as const,
+    changeTypes: null,
+    statusIds: null,
+    agentChanges: [
+      {
+        ...changed.agentChanges[0]!,
+        fields: [{ field: 'changeTypes', before: ['moved'], after: null }],
+      },
+    ],
+  };
+  renderReady({ webhooks: [widened], workspaces: workspaces([[done, 'Done']]) });
+  fireEvent.click(screen.getByRole('button', { name: /^Orchestrator changed kinds of change/ }));
   expect(screen.queryByRole('button', { name: /^Undo/ })).not.toBeInTheDocument();
 });

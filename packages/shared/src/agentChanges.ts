@@ -17,3 +17,19 @@ export const agentChangeSchema = z.object({
   createdAt: timestampSchema,
 });
 export type AgentChange = z.infer<typeof agentChangeSchema>;
+
+/**
+ * Sent with the old values when an edit in Settings undoes an agent's change, by the change's id:
+ * the server refuses it with 409 unless every setting is still as the agent left it. Only servers
+ * that list changes are sent it.
+ */
+export const undoneChangeSchema = z.uuid().optional();
+
+/** Lists are sets here (kinds of change, statuses), so their order says nothing. */
+const comparable = (value: unknown) =>
+  JSON.stringify(Array.isArray(value) ? [...value].sort() : (value ?? null));
+
+/** Whether every setting a change made is still as it left it, so undoing it undoes nothing newer. */
+export const changeStands = (fields: AgentChange['fields'], current: object) =>
+  fields.length > 0 &&
+  fields.every(({ field, after }) => comparable(Reflect.get(current, field)) === comparable(after));

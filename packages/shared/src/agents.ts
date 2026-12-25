@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { agentChangeSchema } from './agentChanges';
+import { agentChangeSchema, undoneChangeSchema } from './agentChanges';
 import { colorSchema } from './colors';
 import { instructionsSchema } from './instructions';
 import { CUSTOM_PROJECT_ICON_PREFIX } from './projectIcons';
@@ -169,6 +169,7 @@ export const updateAgentSchema = createAgentSchema.omit({ workspaceId: true }).p
   paused: z.boolean().optional(),
   access: agentAccessSchema.optional(),
   projectIds: agentProjectIdsSchema.optional(),
+  undoes: undoneChangeSchema,
 });
 export type UpdateAgent = z.input<typeof updateAgentSchema>;
 

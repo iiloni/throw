@@ -129,7 +129,7 @@ export async function updateWebhook(
   tx: Transaction,
   userId: string,
   id: string,
-  body: UpdateWebhook,
+  body: Omit<UpdateWebhook, 'undoes'>,
 ) {
   // Read under the row's lock, so the target and filters worked out from it are those this
   // write replaces: a concurrent edit of its project would otherwise keep a status filter

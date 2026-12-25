@@ -267,6 +267,10 @@ export async function updateAgentTool(
         if (patch.name !== undefined) {
           // Settings refuses only the owner's own agents of that exact name. An agent may not
           // take a name that would stop typed mentions of someone else from linking either.
+          // Agents' renames take turns, so two cannot take one name in different cases at once.
+          await tx.execute(
+            sql`SELECT pg_advisory_xact_lock(hashtextextended(${`agent-names/${actor.workspaceId}`}, 0))`,
+          );
           const name = foldName(patch.name);
           const others = await workspaceMentionables(tx, actor.workspaceId);
           if (others.some((other) => other.id !== targetId && foldName(other.name.trim()) === name))

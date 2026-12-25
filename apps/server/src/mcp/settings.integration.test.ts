@@ -5,6 +5,8 @@ import {
   agentsResponseSchema,
   createMcpTokenResponseSchema,
   MAX_AGENT_CHANGES,
+  mcpAgentTools,
+  mcpTools,
   STARTER_STATUSES,
   webhookSecretResponseSchema,
   webhooksResponseSchema,
@@ -32,6 +34,9 @@ const toolResult = z.object({
 type Account = { id: string; token: string; workspaceId: string };
 type Board = { projectId: string; statuses: string[] };
 type Caller = { secret: string; agentId: string };
+const outputs = { ...mcpTools, ...mcpAgentTools };
+type ToolName = keyof typeof outputs;
+type Output<Name extends ToolName> = z.output<(typeof outputs)[Name]['output']>;
 
 // Run inside the worktree stack. The suite migrates and drops its own empty database.
 describe.skipIf(!testPostgres)(
@@ -162,7 +167,7 @@ describe.skipIf(!testPostgres)(
         ),
       ).token;
     }
-    async function call(secret: string, name: string, args: object = {}) {
+    async function call<Name extends ToolName>(secret: string, name: Name, args: object = {}) {
       const response = await app.request(`${origin}/api/mcp`, {
         method: 'POST',
         headers: {
@@ -185,8 +190,10 @@ describe.skipIf(!testPostgres)(
       const { result } = toolResult.parse(JSON.parse(text));
       return {
         error: result.isError ? result.content[0]!.text : null,
-        // biome-ignore lint/suspicious/noExplicitAny: test reads of tool output
-        data: (result.structuredContent ?? {}) as any,
+        /** What it answered, read as its contract says. Throws for a refusal. */
+        get data() {
+          return outputs[name].output.parse(result.structuredContent) as Output<Name>;
+        },
       };
     }
     const edit = (secret: string, webhookId: string, changes: object, operationId = uuidv7()) =>
@@ -560,6 +567,50 @@ describe.skipIf(!testPostgres)(
       expect(await sql`SELECT 1 FROM agent_changes WHERE webhook_id = ${made.id}`).toHaveLength(0);
     });
 
+    it('undoes a change in Settings only while nothing newer replaced it', async () => {
+      const made = await hook({ projectId: site.projectId });
+      await edit(lead.secret, made.id, {
+        quietWindowSeconds: { before: 0, after: 30 },
+        statusIds: { before: null, after: [site.statuses[1], site.statuses[0]] },
+      });
+      const undoes = (await settings(made.id)).agentChanges[0]!.id;
+      const undo = { quietWindowSeconds: 0, statusIds: null, undoes };
+      await ok(await request(`webhooks/${made.id}`, 'PATCH', { quietWindowSeconds: 300 }));
+      expect(await ok(await request(`webhooks/${made.id}`, 'PATCH', undo), 409)).toMatchObject({
+        error: expect.stringContaining('changed again since'),
+      });
+      expect(await settings(made.id)).toMatchObject({ quietWindowSeconds: 300 });
+      await ok(await request(`webhooks/${made.id}`, 'PATCH', { quietWindowSeconds: 30 }));
+      // Another webhook's change, or one no longer kept, undoes nothing either.
+      const other = await hook({ quietWindowSeconds: 30 });
+      await ok(await request(`webhooks/${other.id}`, 'PATCH', undo), 409);
+      await ok(await request(`webhooks/${made.id}`, 'PATCH', { undoes }), 400);
+      await ok(await request(`webhooks/${made.id}`, 'PATCH', undo));
+      expect(await settings(made.id)).toMatchObject({ quietWindowSeconds: 0, statusIds: null });
+
+      const own = await caller('Undone');
+      await editAgent(own.secret, { color: { before: null, after: 'teal' } });
+      const [change] = (await agentSettings(own.agentId)).agentChanges;
+      const back = { color: null, undoes: change!.id };
+      await ok(await request(`agents/${own.agentId}`, 'PATCH', { color: 'pink' }));
+      await ok(await request(`agents/${own.agentId}`, 'PATCH', back), 409);
+      expect(await agentSettings(own.agentId)).toMatchObject({ color: 'pink' });
+      await ok(await request(`agents/${own.agentId}`, 'PATCH', { color: 'teal' }));
+      expect(await ok(await request(`agents/${own.agentId}`, 'PATCH', back))).toMatchObject({
+        color: null,
+      });
+    });
+
+    it('gives a name to only one of two agents that ask at once', async () => {
+      const pair = [await caller('Racer one'), await caller('Racer two')];
+      const answers = await Promise.all([
+        editAgent(pair[0]!.secret, { name: { before: 'Racer one', after: 'Winner' } }),
+        editAgent(pair[1]!.secret, { name: { before: 'Racer two', after: 'winner' } }),
+      ]);
+      expect(answers.filter(({ error }) => error?.includes('is already the name'))).toHaveLength(1);
+      expect(await sql`SELECT 1 FROM agents WHERE lower(name) = 'winner'`).toHaveLength(1);
+    });
+
     it('edits its own name and look, whatever projects it reaches', async () => {
       const own = await caller('Drafty', { projectIds: [] });
       const { data } = await editAgent(own.secret, {
@@ -656,6 +707,10 @@ describe.skipIf(!testPostgres)(
       const operationId = uuidv7();
       const args = { asAgent: 'Lead', agent: target, operationId };
       const rename = { ...color, name: { before: 'Target', after: 'Retargeted' } };
+      // By name, a retry after the rename would not find it.
+      expect((await editAgent(all, rename, { ...args, agent: 'Target' })).error).toContain(
+        'pass agent as its UUID',
+      );
       const first = await editAgent(all, rename, args);
       expect(first.data).toMatchObject({ outcome: 'applied', current: { name: 'Retargeted' } });
       expect((await editAgent(all, rename, args)).data).toEqual(first.data);

@@ -1,9 +1,10 @@
-import type { AgentChange } from '@throw/shared';
+import { type AgentChange, changeStands } from '@throw/shared';
 import { ArrowRight, ChevronDown } from 'lucide-react';
 import { useId, useState } from 'react';
 import { toast } from 'sonner';
 import { AnimatedHeight } from '@/components/AnimatedHeight/AnimatedHeight';
 import { Button } from '@/components/ui/button';
+import { ApiError } from '@/lib/api';
 import { cn } from '@/lib/utils';
 
 /** How a setting reads: its name in the form that edits it, and its values in words. */
@@ -11,20 +12,17 @@ export type SettingWords = Record<string, { label: string; say: (value: unknown)
 
 const when = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
-/** Lists are sets here (kinds of change, statuses), so their order says nothing. */
-const comparable = (value: unknown) =>
-  JSON.stringify(Array.isArray(value) ? [...value].sort() : (value ?? null));
-
 /**
- * The fields that put a change back, or null once any of them has changed again since: undoing
- * it then would undo someone else's later choice.
+ * The edit that puts a change back, or null once any of its settings has changed again since:
+ * undoing it then would undo someone else's later choice. It names the change, so the server
+ * checks the same of what this page has not seen.
  */
 export function undoFields(change: AgentChange, current: object): Record<string, unknown> | null {
-  const stands = change.fields.every(
-    ({ field, after }) => comparable(Reflect.get(current, field)) === comparable(after),
-  );
-  return stands && change.fields.length > 0
-    ? Object.fromEntries(change.fields.map(({ field, before }) => [field, before]))
+  return changeStands(change.fields, current)
+    ? {
+        ...Object.fromEntries(change.fields.map(({ field, before }) => [field, before])),
+        undoes: change.id,
+      }
     : null;
 }
 
@@ -58,8 +56,12 @@ export function AgentChanges({
     setBusy(true);
     try {
       await act();
-    } catch {
-      toast.error('Could not undo the change. Try again, or edit it here.');
+    } catch (error) {
+      toast.error(
+        error instanceof ApiError && error.status === 409
+          ? error.message
+          : 'Could not undo the change. Try again, or edit it here.',
+      );
     } finally {
       setBusy(false);
     }

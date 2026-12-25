@@ -245,7 +245,7 @@ export function throwMcpServer(connection: McpActor | SharedCredential, instruct
   register(
     'update_agent',
     mcpTools.update_agent,
-    'Edit an agent’s name, role line (subtitle), color or icon. Requires Full access. Omit agent to edit your own. On a shared connection, asAgent acts and agent names the target by name or UUID from list_agents. Editing another agent requires access to every project. Comments, history and @mentions show the new name, and asAgent takes it from the next call, so pass UUIDs rather than names around a rename. A name someone in the workspace already has is refused. Supply a before value for each change; if you do not know one, a conflict changes nothing and returns current. Settings shows the owner what you changed. Only people change access, projects, pauses and tokens.',
+    'Edit an agent’s name, role line (subtitle), color or icon. Requires Full access. Omit agent to edit your own. On a shared connection, asAgent acts and agent names the target by name or UUID from list_agents. Editing another agent requires access to every project. Comments, history and @mentions show the new name, and asAgent takes it from the next call, so to change a name pass agent, and preferably asAgent, as UUIDs. A name someone in the workspace already has is refused. Supply a before value for each change; if you do not know one, a conflict changes nothing and returns current. Settings shows the owner what you changed. Only people change access, projects, pauses and tokens.',
     updateAgentTool,
   );
   register(

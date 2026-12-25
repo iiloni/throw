@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { activityChangeSchema } from './activity';
-import { agentChangeSchema } from './agentChanges';
+import { agentChangeSchema, undoneChangeSchema } from './agentChanges';
 import { commentMentionSchema } from './mentions';
 import { statusCategorySchema } from './statuses';
 import { timestampSchema } from './sync';
@@ -199,9 +199,13 @@ export const updateWebhookSchema = z
     changeTypes: webhookChangeTypesSchema.nullable(),
     statusIds: webhookStatusIdsSchema.nullable(),
     ignoreIntegrationWrites: z.boolean(),
+    undoes: undoneChangeSchema,
   })
   .partial()
-  .refine((body) => Object.keys(body).length > 0, 'Change at least one field');
+  .refine(
+    (body) => Object.keys(body).some((field) => field !== 'undoes'),
+    'Change at least one field',
+  );
 
 export const webhookDeliveryStatusSchema = z.enum(['ok', 'error']);
 

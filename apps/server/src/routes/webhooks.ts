@@ -21,7 +21,7 @@ import { z } from 'zod';
 import type { AppEnv } from '../context';
 import { db } from '../db/client';
 import { agentProjectScopes, agents, projects, statuses, webhooks, workspaces } from '../db/schema';
-import { agentChangesOf } from '../lib/agentChanges';
+import { agentChangesOf, changedSince, undoable } from '../lib/agentChanges';
 import { requireUser } from '../lib/requireUser';
 import { isMember, memberWorkspaces } from '../lib/workspaces';
 import { webhookPolicy, webhookSecretKey } from '../webhooks/config';
@@ -76,7 +76,7 @@ function metadata(row: Row, existing?: ReadonlySet<string>, changes: AgentChange
 async function described(row: Row) {
   const [existing, changes] = await Promise.all([
     existingStatuses(db, row),
-    agentChangesOf(db, 'webhook', [row.id]),
+    agentChangesOf(db, row.userId, 'webhook', [row.id]),
   ]);
   return metadata(row, existing, changes.get(row.id));
 }
@@ -150,6 +150,7 @@ export const webhookRoutes = new Hono<AppEnv>()
     ]);
     const changes = await agentChangesOf(
       db,
+      userId,
       'webhook',
       rows.map(({ id }) => id),
     );
@@ -303,18 +304,31 @@ export const webhookRoutes = new Hono<AppEnv>()
   .patch('/:id', idParam, zValidator('json', updateWebhookSchema), async (c) => {
     const userId = c.get('user')!.id;
     const { id } = c.req.valid('param');
-    const body = c.req.valid('json');
+    const { undoes, ...body } = c.req.valid('json');
     let url: string | undefined;
     if (body.url !== undefined) {
       const checked = checkWebhookUrl(body.url, webhookPolicy);
       if (!checked.ok) return c.json({ error: checked.reason }, 400);
       url = checked.checked.url.toString();
     }
-    const updated = await db.transaction((tx) =>
-      updateWebhook(tx, userId, id, { ...body, ...(url === undefined ? {} : { url }) }),
-    );
+    const updated = await db.transaction(async (tx) => {
+      if (undoes) {
+        // Held as `updateWebhook` holds it, so nothing changes between this check and the undo.
+        const [current] = await tx
+          .select()
+          .from(webhooks)
+          .where(and(eq(webhooks.id, id), eq(webhooks.userId, userId)))
+          .for('no key update');
+        if (!current) return 'webhook';
+        const now = metadata(current, await existingStatuses(tx, current));
+        if (!(await undoable(tx, userId, { kind: 'webhook', id }, undoes, now)))
+          return 'changed-since';
+      }
+      return updateWebhook(tx, userId, id, { ...body, ...(url === undefined ? {} : { url }) });
+    });
     if (updated === 'webhook') return c.json({ error: 'Webhook not found' }, 404);
     if (updated === 'project') return c.json({ error: 'Project not found' }, 404);
+    if (updated === 'changed-since') return c.json(changedSince, 409);
     if ('error' in updated) return c.json(updated, 400);
     return c.json(webhookResponseSchema.parse({ webhook: await described(updated) }));
   })

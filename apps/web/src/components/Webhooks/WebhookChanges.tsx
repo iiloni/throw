@@ -1,4 +1,5 @@
 import {
+  mentionsOnly,
   updateWebhookSchema,
   WEBHOOK_CHANGE_TYPES,
   type Webhook,
@@ -68,9 +69,11 @@ export function WebhookChanges({
       words={wordsFor(statuses)}
       undo={(change) => {
         const body = updateWebhookSchema.safeParse(undoFields(change, webhook));
-        // A status that is gone, or is another project's, cannot be chosen again.
+        // A status that is gone, or is another project's, cannot be chosen again, and an agent's
+        // mentions alone take no filters.
         if (
           !body.success ||
+          (mentionsOnly(webhook) && (body.data.changeTypes || body.data.statusIds)) ||
           body.data.statusIds?.some((id) => !statuses.some((status) => status.id === id))
         )
           return null;

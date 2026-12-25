@@ -14,7 +14,7 @@ import { z } from 'zod';
 import type { AppEnv } from '../context';
 import { type Db, db, type Transaction } from '../db/client';
 import { agentProjectScopes, agents, mcpTokenAgents, mcpTokens, projects } from '../db/schema';
-import { agentChangesOf } from '../lib/agentChanges';
+import { agentChangesOf, changedSince, undoable } from '../lib/agentChanges';
 import { deleteAgent, mergeAgents } from '../lib/agents';
 import { isPgError, PG_UNIQUE_VIOLATION } from '../lib/pgError';
 import { requireUser } from '../lib/requireUser';
@@ -150,7 +150,7 @@ async function loadAgents(
       ),
     )
     .orderBy(asc(agentProjectScopes.projectId));
-  const changes = await agentChangesOf(queryable, 'agent', agentIds);
+  const changes = await agentChangesOf(queryable, userId, 'agent', agentIds);
   return rows.map((agent) =>
     agentSchema.parse({
       id: agent.id,
@@ -239,11 +239,16 @@ export const agentRoutes = new Hono<AppEnv>()
   .patch('/:id', idParam, zValidator('json', updateAgentSchema), async (c) => {
     const userId = c.get('user')!.id;
     const { id } = c.req.valid('param');
-    const { projectIds, ...fields } = c.req.valid('json');
+    const { projectIds, undoes, ...fields } = c.req.valid('json');
     try {
       const updated = await db.transaction(async (tx) => {
         const agent = await lockOwned(tx, userId, id);
         if (!agent) return null;
+        if (undoes) {
+          const [current] = await loadAgents(tx, userId, { ids: [id] });
+          if (!current || !(await undoable(tx, userId, { kind: 'agent', id }, undoes, current)))
+            return 'changed-since' as const;
+        }
         // Checked before anything is written, so a refused allowlist changes nothing.
         if (projectIds !== undefined && !(await setProjects(tx, agent, projectIds)))
           return 'other-projects' as const;
@@ -252,6 +257,7 @@ export const agentRoutes = new Hono<AppEnv>()
         return (await loadAgents(tx, userId, { ids: [id] }))[0]!;
       });
       if (updated === 'other-projects') return c.json(otherProjects, 400);
+      if (updated === 'changed-since') return c.json(changedSince, 409);
       // Its linked webhooks drop what waits from projects it no longer reaches (THR-252).
       if (updated && projectIds !== undefined)
         await db.transaction((tx) => dropUnreached(tx, updated.id));

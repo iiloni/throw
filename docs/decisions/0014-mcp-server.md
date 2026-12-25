@@ -359,13 +359,14 @@ access, and existing Full agents gain them when the server is upgraded, which it
   that another agent or person in the workspace has, in any case, is refused with nothing
   changed: typed mentions link a name only when one participant has it. Settings refuses only
   the owner's own agents of that exact name, as before. A rename changes what `asAgent` takes
-  from the next call, so ids are the safer reference around one.
+  from the next call, and `agent` must then be an id, so that a retry still finds its target.
 - **Seen and undone in Settings.** An agent can silence its own wakeups, so each change is kept in
   `agent_changes` with who made it and the old values, in the write's transaction. The latest
   five of each webhook and agent stay, returned as `agentChanges` beside them. Settings shows the
   last one under the webhook or on the agent's card, opens the rest, and offers **Undo** while
   every setting in a change is still as the agent left it. An undo is an ordinary edit in
-  Settings. Edits people make are not recorded. Like webhooks, the table is server-only, left out
+  Settings that also names the change (`undoes`), so the server refuses it with 409 when
+  something changed again since the page loaded. Edits people make are not recorded. Like webhooks, the table is server-only, left out
   of backups and cleared by a restore. Role instruction edits are not in it.
 
 Edits compare `before` values, conflict whole and replay as other structure writes do. They leave

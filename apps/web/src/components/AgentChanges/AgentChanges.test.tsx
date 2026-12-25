@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { AgentChange } from '@throw/shared';
 import { beforeEach, expect, test, vi } from 'vitest';
+import { ApiError } from '@/lib/api';
 import { AgentChanges, type SettingWords, undoFields } from './AgentChanges';
 
 const toast = vi.hoisted(() => ({ error: vi.fn() }));
@@ -29,6 +30,7 @@ test('undoes a change only while every setting in it still stands', () => {
   expect(undoFields(both, { statusIds: ['a', 'b'], enabled: false })).toEqual({
     statusIds: null,
     enabled: true,
+    undoes: both.id,
   });
   expect(undoFields(both, { statusIds: ['a'], enabled: false })).toBeNull();
   expect(undoFields(both, { statusIds: ['a', 'b'], enabled: true })).toBeNull();
@@ -74,6 +76,14 @@ test('says when an undo fails, and offers it again', async () => {
   fireEvent.click(undo);
   await waitFor(() => expect(toast.error).toHaveBeenCalledOnce());
   expect(undo).toBeEnabled();
+});
+
+test('says when something newer stops an undo', async () => {
+  const refused = new ApiError(409, 'This was changed again since.');
+  render(<AgentChanges changes={[off]} words={words} undo={() => () => Promise.reject(refused)} />);
+  fireEvent.click(screen.getByRole('button'));
+  fireEvent.click(screen.getByRole('button', { name: /^Undo/ }));
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith('This was changed again since.'));
 });
 
 test('shows nothing without changes, and names a setting from a newer server', () => {

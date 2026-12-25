@@ -271,6 +271,7 @@ const structureResult = <T extends z.ZodType>(item: T) =>
 // A stored result from before THR-281 has no instruction snapshot to replay.
 const projectResult = structureResult(project.partial({ instructions: true }));
 const instructionEdit = change(instructionsSchema).extend({ operationId: structureOperationId });
+const isUuid = (value: string) => z.uuid().safeParse(value).success;
 const agentReference = z.string().trim().min(1).max(80);
 const agentLook = agentSchema.pick({
   id: true,
@@ -436,26 +437,34 @@ export const mcpTools = {
     ),
   },
   update_agent: {
-    input: z.strictObject({
-      operationId: structureOperationId,
-      agent: agentReference
-        .optional()
-        .describe('Target name or UUID. Defaults to the acting agent.'),
-      changes: z
-        .strictObject({
-          name: change(agentNameSchema),
-          subtitle: change(agentSubtitleSchema).describe(
-            'Its role in a few words, such as “Reviews PRs”; null for none.',
+    input: z
+      .strictObject({
+        operationId: structureOperationId,
+        agent: agentReference
+          .optional()
+          .describe(
+            'Target name or UUID, only a UUID when you change a name. Defaults to the acting agent.',
           ),
-          color: change(colorSchema.nullable()),
-          icon: z.strictObject({
-            before: z.string().nullable(),
-            after: agentIconSchema.describe('A bundled project icon’s name, or null.'),
-          }),
-        })
-        .partial()
-        .refine(nonEmpty, 'Supply a change.'),
-    }),
+        changes: z
+          .strictObject({
+            name: change(agentNameSchema),
+            subtitle: change(agentSubtitleSchema).describe(
+              'Its role in a few words, such as “Reviews PRs”; null for none.',
+            ),
+            color: change(colorSchema.nullable()),
+            icon: z.strictObject({
+              before: z.string().nullable(),
+              after: agentIconSchema.describe('A bundled project icon’s name, or null.'),
+            }),
+          })
+          .partial()
+          .refine(nonEmpty, 'Supply a change.'),
+      })
+      // A retry sent after the rename would not find the agent under its old name.
+      .refine(({ agent, changes }) => !agent || !changes.name || isUuid(agent), {
+        path: ['agent'],
+        message: 'To change a name, pass agent as its UUID, so that a retry still finds it.',
+      }),
     output: structureResult(agentLook),
   },
   list_webhooks: {
