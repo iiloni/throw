@@ -10,6 +10,8 @@ export const TAP_SLOP = 6;
 const DOUBLE_TAP_MS = 300;
 /** How far apart the two taps of a double tap may land: a finger rarely hits one spot twice. */
 const DOUBLE_TAP_SLOP = 40;
+/** How far a finger sliding on a held double tap zooms per pixel: 100 px is a little over twice. */
+const SLIDE_ZOOM_RATE = 0.008;
 
 export type Insets = { top: number; right: number; bottom: number; left: number };
 export type View = { x: number; y: number; scale: number };
@@ -108,8 +110,9 @@ export type Viewport = {
  * Pan and zoom over a canvas: a wheel zooms about the pointer (Shift or a sideways swipe
  * pans), a drag pans, two fingers pinch and pan together. A double tap or double-click on the
  * empty canvas zooms in about its point, and from there back to the view `fitted` gives (null
- * while there is nothing to fit). The buttons' and the double tap's moves spring as the rest of
- * the app does; the other gestures follow the hand directly.
+ * while there is nothing to fit). A finger that holds the second tap and slides zooms about that
+ * point instead, down for in and up for out. The buttons' and the double tap's moves spring as
+ * the rest of the app does; the other gestures follow the hand directly.
  */
 export function useViewport(
   canvas: RefObject<HTMLElement | null>,
@@ -175,7 +178,7 @@ export function useViewport(
     let start: { x: number; y: number } | null = null;
     let pinch: { distance: number; mid: { x: number; y: number } } | null = null;
     // The press under way and the tap before it, while they can still make a double tap.
-    let press: { x: number; y: number; time: number } | null = null;
+    let press: { x: number; y: number; time: number; second: boolean } | null = null;
     let lastTap: { x: number; y: number; time: number } | null = null;
     // A card opens on its first tap, which must not wait to see whether a second one follows.
     const onEmptyCanvas = (event: Event) =>
@@ -189,20 +192,19 @@ export function useViewport(
       const view = get();
       go(target === null ? fit : zoomAround(view, target / view.scale, at));
     };
-    /** Takes a lifted press as a tap, and as a double tap when it closely follows another. */
+    /** Whether a press closely follows a tap, so that it is the second of a double tap. */
+    const followsTap = (at: { x: number; y: number }, time: number) =>
+      lastTap !== null &&
+      time - lastTap.time <= DOUBLE_TAP_MS &&
+      Math.hypot(at.x - lastTap.x, at.y - lastTap.y) <= DOUBLE_TAP_SLOP;
+    /** Takes a lifted press as a tap, and as a double tap when it is the second. */
     const onTap = (event: PointerEvent) => {
       const tap = press;
-      const before = lastTap;
       press = null;
       lastTap = null;
       if (!tap || didPan.current || event.type !== 'pointerup') return;
       if (event.timeStamp - tap.time > DOUBLE_TAP_MS) return;
-      if (
-        before &&
-        tap.time - before.time <= DOUBLE_TAP_MS &&
-        Math.hypot(tap.x - before.x, tap.y - before.y) <= DOUBLE_TAP_SLOP
-      )
-        onDoubleTap(tap);
+      if (tap.second) onDoubleTap(tap);
       else lastTap = { x: tap.x, y: tap.y, time: event.timeStamp };
     };
 
@@ -222,8 +224,11 @@ export function useViewport(
       if (pointers.size === 1) {
         start = local(event);
         didPan.current = false;
-        press = onEmptyCanvas(event) ? { ...start, time: event.timeStamp } : null;
+        press = onEmptyCanvas(event)
+          ? { ...start, time: event.timeStamp, second: followsTap(start, event.timeStamp) }
+          : null;
       } else if (pointers.size === 2) {
+        press = null;
         pinch = spread();
         didPan.current = true;
         touched.current = true;
@@ -255,6 +260,9 @@ export function useViewport(
         element.setPointerCapture?.(event.pointerId);
       }
       const view = get();
+      // A mouse has its wheel, and dragging after a click pans.
+      if (press?.second && event.pointerType !== 'mouse')
+        return set(zoomAround(view, Math.exp((now.y - before.y) * SLIDE_ZOOM_RATE), press));
       set({ ...view, x: view.x + now.x - before.x, y: view.y + now.y - before.y });
     };
     const onPointerUp = (event: PointerEvent) => {

@@ -391,10 +391,18 @@ test('a double tap on the empty graph zooms in about its point, and back out to 
     // Two quick taps far apart are two taps.
     await touch([point, { x: point.x + 60, y: point.y }]);
     expect(await settled()).toEqual(back);
-    // A tap and then a drag pans.
+    // Holding the second tap and sliding down zooms in about its point, and sliding up out again.
     await touch([point, point], 60);
+    const slidIn = await settled();
+    expect(slidIn.scale / fit.scale).toBeCloseTo(Math.exp(60 * 0.008), 2);
+    expect(under(slidIn).x).toBeCloseTo(under(back).x, 0);
+    expect(under(slidIn).y).toBeCloseTo(under(back).y, 0);
+    await touch([point, point], -60);
+    expect((await settled()).scale).toBeCloseTo(fit.scale, 3);
+    // One finger alone still pans.
+    await touch([point], 60);
     const dragged = await settled();
-    expect(dragged.scale).toBeCloseTo(fit.scale, 5);
+    expect(dragged.scale).toBeCloseTo(fit.scale, 3);
     expect(dragged.y).toBeGreaterThan(back.y + 20);
     // Two fingers spreading zoom in, and lifting them right after is not a double tap.
     const fingers = (apart: number) =>
@@ -415,6 +423,15 @@ test('a double tap on the empty graph zooms in about its point, and back out to 
     await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     const pinched = await settled();
     expect(pinched.scale / dragged.scale).toBeCloseTo(1.5, 1);
+  } else {
+    // A mouse that clicks and then drags pans.
+    await page.mouse.click(point.x, point.y);
+    await page.mouse.down();
+    await page.mouse.move(point.x, point.y + 60, { steps: 4 });
+    await page.mouse.up();
+    const dragged = await settled();
+    expect(dragged.scale).toBeCloseTo(fit.scale, 5);
+    expect(dragged.y).toBeCloseTo(back.y + 60, 0);
   }
 
   // Reduced motion gets there without a spring.

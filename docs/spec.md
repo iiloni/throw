@@ -924,8 +924,9 @@ projects, so it works offline.
   sideways swipe pans), a drag pans, two fingers pinch; buttons zoom, reset to 100% and fit,
   and `+`, `-` and `0` do the same from the keyboard. A double tap or double-click on the empty
   canvas zooms in about its point, to 100% or to twice the fit if that is more (never past 200%);
-  once that close, it goes back to the fit. On a card the first tap opens the task at once, so
-  a double tap there does not zoom.
+  once that close, it goes back to the fit. On a touch screen, holding the second tap and sliding
+  zooms about that point with the finger, down for in and up for out. On a card the first tap opens
+  the task at once, so a double tap there does not zoom.
 - The desktop rail's Dependency graph button toggles it. On a phone the project switcher's footer switches, and the graph's dock goes back
   to the board, opens the graph's settings as a drawer page and fits the graph. Moving
   between boards keeps the graph, and switching cross-fades as between boards: the graph's

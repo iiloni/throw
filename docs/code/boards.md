@@ -205,8 +205,9 @@ turns the board's data, relations and `TaskBlockersContext` into nodes and edges
 cards' blocked mark), `layout.ts` is the pure layered layout and `analysis.ts` the critical path,
 reachability and bottleneck counts, all unit tested. `viewport.ts` pans and zooms by motion
 values; the canvas fits itself until moved. It finds double taps itself from the pointer events
-(`onTap`; `doubleTapScale` says how far they zoom), only on the empty canvas: a tap on a card opens
-its task at once, so no card waits for a second tap.
+(`onTap`; `doubleTapScale` says how far they zoom, and `onPointerMove` zooms while the second tap
+is held and slides), only on the empty canvas: a tap on a card opens its task at once, so no card
+waits for a second tap.
 
 A parent is the group its subtasks stand in (THR-191): `dependencyGraph` returns `groups` (parent
 id to the subtask nodes drawn inside) and marks the parent's node with `subtasks` (`isGroup`);
