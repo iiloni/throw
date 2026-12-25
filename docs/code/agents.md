@@ -52,6 +52,15 @@ with `create_project` or `update_project` and edit their own role with `update_a
 `update_workspace_instructions` requires access to every project. On shared tokens `asAgent` acts
 and `agent` selects the target from the same roster. Only Settings changes access.
 
+## Settings over MCP
+
+`mcp/settings.ts` has `list_webhooks`, `update_webhook` and `update_agent` (THR-332, ADR 0014):
+which webhooks an agent reaches (`follows`), what of a webhook it may read (`webhookViews`), and
+the loop notice. `publicDeliveryError` in `webhooks/send.ts` keeps addresses out of errors.
+`lib/agentChanges.ts` records each change and keeps the latest few, which `routes/webhooks.ts` and
+`routes/agents.ts` return as `agentChanges`. `components/AgentChanges` shows them in Settings with
+their old values and Undo, worded by `Webhooks/WebhookChanges.tsx` and `AgentSettings`.
+
 ## OAuth sign-in
 
 MCP clients sign in through `/oauth/consent` (ADR 0014, `components/OauthConsent`), a route

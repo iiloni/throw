@@ -13,6 +13,7 @@ vi.mock('@/lib/workspaces', () => actions);
 vi.mock('@/lib/projects', () => projectActions);
 vi.mock('@/lib/compatibility', () => ({
   useMcpInstructionWritesSupport: () => true,
+  useMcpSettingWritesSupport: () => true,
   useInstructionsSupport: () => true,
 }));
 vi.mock('@/components/ManagementSurface/ManagementSurface', () => ({

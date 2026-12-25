@@ -4,6 +4,7 @@ import { useContext, useState } from 'react';
 import { SettingsRow } from '@/components/SettingsSection/SettingsSection';
 import { Button } from '@/components/ui/button';
 import { WebhookSettingsContext } from '@/lib/webhookSettings';
+import { WebhookChanges } from './WebhookChanges';
 import { rowSummary, type Surface, scopeOf, WebhookSurfaces } from './Webhooks';
 
 /**
@@ -51,6 +52,15 @@ export function AgentWebhooks({ agent }: { agent: Pick<Agent, 'id' | 'name' | 'w
                 icon={WebhookIcon}
                 label={<span className="break-all">{webhook.name}</span>}
                 description={scope ? rowSummary(webhook, scope.label) : undefined}
+                below={
+                  webhook.agentChanges.length > 0 ? (
+                    <WebhookChanges
+                      webhook={webhook}
+                      workspaces={inventory.workspaces}
+                      onChange={settings.replaced}
+                    />
+                  ) : undefined
+                }
               >
                 <Button
                   type="button"

@@ -114,6 +114,34 @@ function describe(error: unknown) {
   return boundedError(error.message || 'The delivery failed');
 }
 
+const PLAIN_ERRORS = new Set([
+  'The delivery failed',
+  'The receiver’s name did not resolve',
+  'The receiver’s address is private',
+  'The receiver’s name resolves to a private address',
+  'The receiver refused the connection',
+  'The receiver did not answer in time',
+  'This server does not send webhooks to private addresses',
+  'This server does not send webhooks to local network names',
+  'The signing secret cannot be read. Make a new secret.',
+]);
+const PLAIN_ERROR_PATTERNS = [
+  /^The receiver answered HTTP \d+$/,
+  /^The receiver redirected \(HTTP \d+\); redirects are not followed$/,
+  /^TLS failed: [A-Z0-9_]+$/,
+];
+
+/**
+ * A stored delivery error for an agent (THR-332), which must never read the webhook's address.
+ * Throw's own words pass; anything else came from Node, and may quote the address.
+ */
+export const publicDeliveryError = (error: string | null) =>
+  error === null ||
+  PLAIN_ERRORS.has(error) ||
+  PLAIN_ERROR_PATTERNS.some((pattern) => pattern.test(error))
+    ? error
+    : 'The delivery failed. Settings has the details.';
+
 /**
  * POSTs one signed delivery. Redirects are not followed: a receiver that answers 3xx fails,
  * since following it would reach an address the policy never checked.

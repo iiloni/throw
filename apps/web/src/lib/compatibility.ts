@@ -78,6 +78,7 @@ const taskSize = serverCapability('task-size');
 const statusColor = serverCapability('status-color');
 const workflowInstructions = serverCapability('workflow-instructions');
 const mcpInstructionWrites = serverCapability('mcp-instruction-writes');
+const mcpSettingWrites = serverCapability('mcp-setting-writes');
 const commentReactions = serverCapability('comment-reactions');
 const customProjectIcons = serverCapability('custom-project-icons');
 const commentReplies = serverCapability('comment-replies');
@@ -94,6 +95,7 @@ window.addEventListener('storage', ({ key }) => {
   statusColor.readStorage(key);
   workflowInstructions.readStorage(key);
   mcpInstructionWrites.readStorage(key);
+  mcpSettingWrites.readStorage(key);
   commentReactions.readStorage(key);
   customProjectIcons.readStorage(key);
   commentReplies.readStorage(key);
@@ -111,6 +113,8 @@ export const useStatusColorSupport = statusColor.useSupport;
 export const ensureStatusColorSupport = statusColor.ensureSupport;
 export const useInstructionsSupport = workflowInstructions.useSupport;
 export const useMcpInstructionWritesSupport = mcpInstructionWrites.useSupport;
+/** Agents edit webhooks' filters and their own looks (THR-332): an older server has no such tools. */
+export const useMcpSettingWritesSupport = mcpSettingWrites.useSupport;
 export const ensureInstructionsSupport = workflowInstructions.ensureSupport;
 /** Reactions show only where the server keeps them (ADR 0003); an older one hides them. */
 export const useCommentReactionsSupport = commentReactions.useSupport;
@@ -180,6 +184,7 @@ export function checkCompatibility(force = false): Promise<void> {
       statusColor.remember(server, false);
       workflowInstructions.remember(server, false);
       mcpInstructionWrites.remember(server, false);
+      mcpSettingWrites.remember(server, false);
       commentReactions.remember(server, false);
       customProjectIcons.remember(server, false);
       commentReplies.remember(server, false);
@@ -201,6 +206,7 @@ export function checkCompatibility(force = false): Promise<void> {
       statusColor.remember(server, range.data.statusColor);
       workflowInstructions.remember(server, range.data.workflowInstructions);
       mcpInstructionWrites.remember(server, range.data.mcpInstructionWrites);
+      mcpSettingWrites.remember(server, range.data.mcpSettingWrites);
       commentReactions.remember(server, range.data.commentReactions);
       customProjectIcons.remember(server, range.data.customProjectIcons);
       commentReplies.remember(server, range.data.commentReplies);

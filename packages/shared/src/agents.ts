@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { agentChangeSchema } from './agentChanges';
 import { colorSchema } from './colors';
 import { instructionsSchema } from './instructions';
 import { CUSTOM_PROJECT_ICON_PREFIX } from './projectIcons';
@@ -140,6 +141,8 @@ export const agentSchema = z.object({
       }),
     )
     .default([]),
+  /** What agents changed about it over MCP, newest first. Absent from servers before THR-332. */
+  agentChanges: z.array(agentChangeSchema).default([]),
 });
 export type Agent = z.infer<typeof agentSchema>;
 

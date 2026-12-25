@@ -1,4 +1,4 @@
-import type { AgentAccess, AgentScope } from '@throw/shared';
+import type { AgentAccess, AgentScope, Color } from '@throw/shared';
 import { and, asc, eq, isNull, lt, or, sql } from 'drizzle-orm';
 import { db } from '../db/client';
 import { agents, mcpTokenAgents, mcpTokens } from '../db/schema';
@@ -136,6 +136,8 @@ export type TokenAgent = {
   id: string;
   name: string;
   subtitle: string | null;
+  color: Color | null;
+  icon: string | null;
   instructions: string | null;
   paused: boolean;
   access: AgentAccess;
@@ -154,6 +156,8 @@ export async function tokenAgents(credential: SharedCredential): Promise<TokenAg
       id: agents.id,
       name: agents.name,
       subtitle: agents.subtitle,
+      color: agents.color,
+      icon: agents.icon,
       instructions: agents.instructions,
       paused: agents.paused,
       access: agents.access,

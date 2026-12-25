@@ -204,7 +204,8 @@ export function canStartMention(before: string) {
   return !BEFORE.test(before);
 }
 
-const fold = (text: string) => text.toLocaleLowerCase('en');
+/** Names that fold alike cannot be told apart in a typed mention. */
+export const foldName = (text: string) => text.toLocaleLowerCase('en');
 
 /**
  * Participants a typed `@Name` can only mean one of: names two participants share are left
@@ -215,7 +216,7 @@ export function mentionIndex(mentionables: readonly Mentionable[]): Mentionable[
   for (const mentionable of mentionables) {
     const name = mentionable.name.trim();
     if (!name) continue;
-    const key = fold(name);
+    const key = foldName(name);
     const held = byName.get(key);
     if (held === undefined) byName.set(key, { ...mentionable, name });
     else if (held && mentionKey(held) !== mentionKey(mentionable)) byName.set(key, null);
@@ -241,7 +242,7 @@ export function findMentions(text: string, index: readonly Mentionable[]): Menti
     for (const mentionable of index) {
       const end = at + 1 + mentionable.name.length;
       // Folded slice by slice: folding the whole text could change its offsets.
-      if (fold(text.slice(at + 1, end)) !== fold(mentionable.name)) continue;
+      if (foldName(text.slice(at + 1, end)) !== foldName(mentionable.name)) continue;
       if (AFTER.test(text.slice(end))) continue;
       matches.push({ start: at, end, mentionable });
       from = end;

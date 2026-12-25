@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { policyFrom } from './policy';
-import { MAX_DELIVERY_ATTEMPTS, retryDelayMs, sendWebhook } from './send';
+import { MAX_DELIVERY_ATTEMPTS, publicDeliveryError, retryDelayMs, sendWebhook } from './send';
 
 const testing = policyFrom({
   WEBHOOK_ALLOWED_HOSTS: [],
@@ -160,5 +160,25 @@ describe('retryDelayMs', () => {
     expect([1, 2, 3, 4].map(retryDelayMs)).toEqual([10_000, 30_000, 120_000, 300_000]);
     expect(retryDelayMs(MAX_DELIVERY_ATTEMPTS)).toBeNull();
     expect(retryDelayMs(MAX_DELIVERY_ATTEMPTS + 1)).toBeNull();
+  });
+});
+
+describe('what an agent may read of a delivery error (THR-332)', () => {
+  it('passes Throw’s own words and hides anything that may quote the address', () => {
+    for (const plain of [
+      null,
+      'The receiver answered HTTP 500',
+      'The receiver redirected (HTTP 302); redirects are not followed',
+      'The receiver’s name did not resolve',
+      'TLS failed: CERT_HAS_EXPIRED',
+    ])
+      expect(publicDeliveryError(plain)).toBe(plain);
+    for (const quoting of [
+      'connect EHOSTUNREACH 203.0.113.7:443',
+      'The receiver answered HTTP 500 at https://hooks.example.com/s3cret',
+      'https://hooks.example.com/s3cret\nThe receiver answered HTTP 500',
+      'TLS failed: hooks.example.com',
+    ])
+      expect(publicDeliveryError(quoting)).toBe('The delivery failed. Settings has the details.');
   });
 });

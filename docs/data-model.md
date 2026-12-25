@@ -527,7 +527,7 @@ or OAuth, acts as one (`mcp_tokens.agent_id`), or, shared (THR-237), as one of s
 
 | Field | Notes |
 | --- | --- |
-| `name` | Shown in mentions, comment pills and history. At most 80 characters. |
+| `name` | Shown in mentions, comment pills and history. At most 80 characters. This, `subtitle`, `color` and `icon` are edited in Settings and through [`update_agent`](decisions/0014-mcp-server.md#webhook-and-agent-settings). |
 | `subtitle` | Its role in a few words (“Reviews PRs and specs”), shown beside its name. Nullable. |
 | `color`, `icon` | The project vocabulary, tinting its pills and avatar. A custom image is refused. |
 | `instructions` | Its role instructions in Markdown, as a workspace's (8,000 characters). Read through `initialize` or `list_agents`. Edited in Settings and through [`update_agent_instructions`](decisions/0014-mcp-server.md#workflow-instructions). |
@@ -574,6 +574,12 @@ or OAuth, acts as one (`mcp_tokens.agent_id`), or, shared (THR-237), as one of s
   the trash stays listed for when it is restored. Only Settings → Agents changes access
   (`PATCH /api/agents/:id` with `access` and `projectIds`, projects of the agent's workspace
   only, behind the `agentAccess` capability); no MCP tool does.
+- **Changes by agents** (THR-332, ADR 0014). `agent_changes` keeps the latest five changes agents
+  made over MCP to each webhook (`webhook_id`) and to each agent (`agent_id`; exactly one is
+  set): the acting agent (`via_agent_id`, which follows a merge, and its name then), the token's
+  name, and `fields`, each a setting with its value `before` and `after`. The webhook and agent
+  lists return them as `agentChanges`. Rows go with their webhook or agent. The table is
+  server-only, left out of backups and cleared by a restore.
 - **Shared tokens** (THR-237, ADR 0014). A token or app's `agent_scope` is `pinned` (the
   default: `agent_id` is its agent), `selected` (it may act as the agents in
   `mcp_token_agents`, token and agent, both cascading) or `all` (any of its owner's agents in its

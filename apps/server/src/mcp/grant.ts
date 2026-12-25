@@ -3,8 +3,9 @@ import { type Column, inArray, type SQL, sql } from 'drizzle-orm';
 import type { AgentGrant } from '../lib/mcpCredential';
 
 /**
- * The tier each MCP tool needs (THR-215, docs/decisions/0014-mcp-server.md): null for reads,
- * which every tier may use within its projects.
+ * The tier each MCP tool needs (THR-215, docs/decisions/0014-mcp-server.md): null for reads of
+ * the board, which every tier may use within its projects. Webhooks are their owner's settings,
+ * so listing them needs what changing them does.
  */
 export const TOOL_ACCESS = {
   list_changes: null,
@@ -30,6 +31,9 @@ export const TOOL_ACCESS = {
   unbind_task_release: 'contributor',
   update_workspace_instructions: 'full',
   update_agent_instructions: 'full',
+  update_agent: 'full',
+  list_webhooks: 'full',
+  update_webhook: 'full',
   create_project: 'full',
   update_project: 'full',
   move_project: 'full',

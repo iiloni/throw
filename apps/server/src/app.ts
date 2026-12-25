@@ -126,6 +126,7 @@ export function createApp() {
       mcpOauth: true,
       workflowInstructions: true,
       mcpInstructionWrites: true,
+      mcpSettingWrites: true,
       commentReactions: true,
       customProjectIcons: true,
       commentReplies: true,

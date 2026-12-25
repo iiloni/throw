@@ -14,6 +14,7 @@ import { z } from 'zod';
 import type { AppEnv } from '../context';
 import { type Db, db, type Transaction } from '../db/client';
 import { agentProjectScopes, agents, mcpTokenAgents, mcpTokens, projects } from '../db/schema';
+import { agentChangesOf } from '../lib/agentChanges';
 import { deleteAgent, mergeAgents } from '../lib/agents';
 import { isPgError, PG_UNIQUE_VIOLATION } from '../lib/pgError';
 import { requireUser } from '../lib/requireUser';
@@ -149,6 +150,7 @@ async function loadAgents(
       ),
     )
     .orderBy(asc(agentProjectScopes.projectId));
+  const changes = await agentChangesOf(queryable, 'agent', agentIds);
   return rows.map((agent) =>
     agentSchema.parse({
       id: agent.id,
@@ -175,6 +177,7 @@ async function loadAgents(
           agentScope: token.agentScope,
           isDefault: token.agentId === agent.id,
         })),
+      agentChanges: changes.get(agent.id) ?? [],
     }),
   );
 }

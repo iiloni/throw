@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { activityChangeSchema } from './activity';
+import { agentChangeSchema } from './agentChanges';
 import { commentMentionSchema } from './mentions';
 import { statusCategorySchema } from './statuses';
 import { timestampSchema } from './sync';
@@ -45,7 +46,7 @@ export const webhookQuietWindowSchema = z
   .min(0)
   .max(MAX_WEBHOOK_QUIET_WINDOW_SECONDS);
 
-const webhookNameSchema = z
+export const webhookNameSchema = z
   .string()
   .trim()
   .min(1)
@@ -233,6 +234,8 @@ export const webhookSchema = z.object({
   /** The receiver's HTTP status, when it answered. */
   lastResponseStatus: z.number().int().nullable(),
   lastError: z.string().nullable(),
+  /** What agents changed about it over MCP, newest first. Absent from servers before THR-332. */
+  agentChanges: z.array(agentChangeSchema).default([]),
 });
 
 export const webhooksResponseSchema = z.object({

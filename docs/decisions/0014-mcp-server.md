@@ -50,9 +50,10 @@ keep their place for when it resumes.
 **An agent's access narrows its tokens (THR-215).** Each agent has an access tier and a
 project scope, read with the credential on every request (`AgentGrant` in
 `lib/mcpCredential.ts`), so a change in Settings applies from the next request. `mcp/grant.ts`
-maps each tool to the tier it needs: reads need none, comments and reactions `read_comment`,
+maps each tool to the tier it needs: reads of the board need none, comments and reactions `read_comment`,
 task writes (including relations, GitHub links and release bindings) `contributor`, and
-project, status, tag and instruction writes `full`. A tool refused for its tier answers with an error that
+project, status, tag and instruction writes `full`, as do an agent's name and look and
+reading or changing webhooks (THR-332). A tool refused for its tier answers with an error that
 names the agent, its tier and the tier needed; one refused because the agent is limited to
 some projects (below) says it needs every project. Both say only people can change access, in
 Settings. Every tool stays listed, so a client learns why rather than that a tool is unknown. An agent limited
@@ -222,6 +223,9 @@ project key changes. Key resolution follows [ADR 0007](0007-task-identifiers.md)
 | `list_agents` | On shared connections, read the roster, default, limits and role instructions. |
 | `update_workspace_instructions` | Edit the workspace workflow with Full access to every project. |
 | `update_agent_instructions` | Edit the acting agent’s role instructions or those of another agent on the same shared connection, subject to the rules below. |
+| `update_agent` | Edit the acting agent’s name, role line, color or icon, or those of another agent on the same shared connection, under the same rules. |
+| `list_webhooks` | List the owner’s webhooks the agent reaches: what each follows, whom it wakes and how its last delivery went. Full access. |
+| `update_webhook` | Edit a webhook’s name, filters and quiet window, or turn it on or off. Full access. |
 | `list_projects` | Find projects, their current keys, appearance, priority names, rail positions and workflow instructions. |
 | `list_statuses` | List a project's statuses, categories, positions and defaults. |
 | `list_tags` | List a project's tags with IDs, parents, appearance, sibling positions and paths. |
@@ -322,6 +326,50 @@ agent IDs so a retry cannot silently change who acted or whose text it changed.
 Instruction edits leave the structure log, change feed and webhooks alone. A project
 creation or a combined edit reports only its other fields. Clients can reread the text
 with the list tools or reconnect for a pinned agent's current role.
+
+## Webhook and agent settings
+
+Added 2026-12-25 (THR-332). Agents tune what wakes them and look after how they appear, so a
+person need not repeat the same edit by hand in each webhook. Only settings that cannot widen
+anyone's access or send the board's activity somewhere new are open. All three tools need `full`
+access, and existing Full agents gain them when the server is upgraded, which it advertises as
+`mcpSettingWrites` for the app's permission texts.
+
+| Agents can change | Only people can, in Settings |
+| --- | --- |
+| A webhook's name, kinds of change, statuses, whose changes it ignores, quiet window, on or off | Its address, signing secret, test sends, project, agent and trigger; creating or deleting one; quiet mode |
+| An agent's name, role line, color and icon, and its role instructions (above) | Its access tier, projects, pause, tokens and which agents a token acts as; creating, merging or deleting one |
+
+- **Reach.** An agent finds only its owner's webhooks in its workspace, and only those that
+  follow nothing outside its projects. One for the whole workspace, or for an agent's mentions
+  beyond one project (no project, or `project_and_mentions`), needs every project, whichever
+  agent it wakes. Any other answers as not found, as one that does not exist would, and
+  `list_webhooks` leaves it out. Reach is checked before a retry can return its saved answer,
+  and again against the project that answer names.
+- **Addresses.** A webhook's URL can hold a secret, so tools return only its host name. A
+  delivery error passes only when it is one of Throw's own sentences (`publicDeliveryError`),
+  as Node's can quote the address. The signing secret is never read.
+- **Same effect as Settings.** `update_webhook` and `PATCH /api/webhooks/:id` share
+  `updateWebhook` (`webhooks/update.ts`), so the rules for combining filters and what happens
+  to waiting deliveries ([ADR 0015](0015-webhooks.md#filters)) are one piece of code.
+- **Loops.** With `ignoreTokenWrites` off, a webhook sends agents' changes too. One linked to an
+  agent never sends that agent's own, but one linked to none can wake an agent with its own
+  writes. The tool says so, and a change that turns this on answers with a `notice`.
+- **Whose look.** `update_agent` picks its target as `update_agent_instructions` does. A name
+  that another agent or person in the workspace has, in any case, is refused with nothing
+  changed: typed mentions link a name only when one participant has it. Settings refuses only
+  the owner's own agents of that exact name, as before. A rename changes what `asAgent` takes
+  from the next call, so ids are the safer reference around one.
+- **Seen and undone in Settings.** An agent can silence its own wakeups, so each change is kept in
+  `agent_changes` with who made it and the old values, in the write's transaction. The latest
+  five of each webhook and agent stay, returned as `agentChanges` beside them. Settings shows the
+  last one under the webhook or on the agent's card, opens the rest, and offers **Undo** while
+  every setting in a change is still as the agent left it. An undo is an ordinary edit in
+  Settings. Edits people make are not recorded. Like webhooks, the table is server-only, left out
+  of backups and cleared by a restore. Role instruction edits are not in it.
+
+Edits compare `before` values, conflict whole and replay as other structure writes do. They leave
+the structure log, change feed and webhooks alone.
 
 ## Shared writes and conflicts
 

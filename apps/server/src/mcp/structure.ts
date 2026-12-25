@@ -43,7 +43,10 @@ function different(current: object, before: object) {
     .map(([field]) => field);
 }
 
-function planEdit<T extends Record<string, Change | undefined>>(current: object, changes: T) {
+export function planEdit<T extends Record<string, Change | undefined>>(
+  current: object,
+  changes: T,
+) {
   const entries = Object.entries(changes).flatMap(([field, change]) =>
     change === undefined ? [] : [[field, change] as const],
   );
@@ -56,7 +59,7 @@ function planEdit<T extends Record<string, Change | undefined>>(current: object,
   return { conflicts: different(current, before), patch };
 }
 
-function outcome<T>(operationId: string, current: T, conflicts: string[] = []) {
+export function outcome<T>(operationId: string, current: T, conflicts: string[] = []) {
   return {
     operationId,
     current,
@@ -113,25 +116,36 @@ export function updateWorkspaceInstructionsTool(
   );
 }
 
+/**
+ * The agent an edit of `what` is for: the acting one, or another its shared token may act as,
+ * which takes reach over every project. Editing one does not act as it.
+ */
+export function editedAgent(
+  actor: McpActor,
+  reference: string | undefined,
+  roster: readonly TokenAgent[] | undefined,
+  what: string,
+) {
+  if (reference === undefined) return actor.viaAgentId;
+  if (roster) {
+    const target = namedAgent(roster, reference);
+    if ('refusal' in target) throw new ToolError(target.refusal);
+    if (target.id !== actor.viaAgentId && actor.projectIds !== null)
+      throw new ToolError(`Editing another agent’s ${what} needs every project.`);
+    return target.id;
+  }
+  const wanted = reference.toLowerCase();
+  if (wanted !== actor.viaAgentId && wanted !== actor.agentName.toLowerCase())
+    throw new ToolError(`A pinned token can edit only its own agent’s ${what}.`);
+  return actor.viaAgentId;
+}
+
 export function updateAgentInstructionsTool(
   actor: McpActor,
   input: McpInput<'update_agent_instructions'>,
   roster?: readonly TokenAgent[],
 ) {
-  let targetId = actor.viaAgentId;
-  if (input.agent !== undefined) {
-    if (roster) {
-      const target = namedAgent(roster, input.agent);
-      if ('refusal' in target) throw new ToolError(target.refusal);
-      targetId = target.id;
-      if (targetId !== actor.viaAgentId && actor.projectIds !== null)
-        throw new ToolError('Editing another agent’s role instructions needs every project.');
-    } else {
-      const wanted = input.agent.toLowerCase();
-      if (wanted !== actor.viaAgentId && wanted !== actor.agentName.toLowerCase())
-        throw new ToolError('A pinned token can edit only its own agent’s role instructions.');
-    }
-  }
+  const targetId = editedAgent(actor, input.agent, roster, 'role instructions');
   // Bind even an implicit or renamed target to its id before looking up a saved result.
   const request = { ...input, targetId, actorId: actor.viaAgentId };
   return structureOperation(

@@ -4,6 +4,7 @@ import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { uuidv7 } from 'uuidv7';
 import type { Db, Transaction } from '../db/client';
 import {
+  agentChanges,
   agents,
   commentActivity,
   commentReactions,
@@ -250,7 +251,13 @@ export async function mergeAgents(
           AND kept.via_agent_id = ${intoId}::uuid AND kept.emoji = r.emoji
       )
   `);
-  for (const log of [taskActivity, commentActivity, structureActivity, commentReactions])
+  for (const log of [
+    taskActivity,
+    commentActivity,
+    structureActivity,
+    commentReactions,
+    agentChanges,
+  ])
     await tx
       .update(log)
       .set({ viaAgentId: intoId })
