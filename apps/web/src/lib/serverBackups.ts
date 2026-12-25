@@ -90,6 +90,9 @@ export const serverBackups = {
   /** Sends an archive to the server, which checks it and adds it to the list. */
   upload: async (file: Blob, onProgress: (sent: number, total: number) => void) => {
     await ensureCompatible();
+    // This kind of request cannot leave out the browser's cookie, which is whichever account
+    // signed in last, so without this page's own token it is not sent (see `credentialsFor`).
+    if (!getAuthToken()) throw new BackupRequestError(401, 'Sign in again to upload a backup.');
     return new Promise<BackupItem>((resolve, reject) => {
       // XMLHttpRequest rather than fetch, which cannot report how much has been sent.
       const request = new XMLHttpRequest();

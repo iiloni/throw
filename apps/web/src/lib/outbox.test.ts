@@ -5,6 +5,8 @@ const mocks = vi.hoisted(() => ({
   // Outlives a page load, as IndexedDB does.
   stored: new Map<string, string>(),
   reading: Promise.resolve(),
+  /** The look of a tab without the outbox at what is left in it. */
+  looking: Promise.resolve(),
   /** The storing of one write, and of several at once. */
   setting: Promise.resolve(),
   replacing: Promise.resolve(),
@@ -72,6 +74,12 @@ vi.mock('./localStore', async (original) => ({
       whileAnswering: (work: Promise<void>) => Promise.race([work, mocks.silence]),
       destroy: async () => {},
     };
+  },
+  queuedWriteIds: async () => {
+    await mocks.looking;
+    return [...mocks.stored.keys()]
+      .filter((key) => key.startsWith('tx:'))
+      .map((key) => key.slice('tx:'.length));
   },
   createOutboxStorage: (_: string, isSigningOut: () => boolean) => ({
     get: async (key: string) => mocks.stored.get(key) ?? null,
@@ -190,6 +198,7 @@ beforeEach(async () => {
   localStorage.clear();
   mocks.stored.clear();
   mocks.reading = Promise.resolve();
+  mocks.looking = Promise.resolve();
   mocks.setting = Promise.resolve();
   mocks.replacing = Promise.resolve();
   mocks.follows = false;
@@ -398,12 +407,60 @@ describe('taking the outbox over from a tab that closed', () => {
 
   it('stops counting what that tab had sent before it closed', async () => {
     await follow();
+    // Only the takeover can tell.
+    mocks.looking = new Promise(() => {});
     mocks.stored.clear();
     await handOver();
     await vi.waitFor(() =>
       expect(status.getSyncStatus()).toMatchObject({ sharedTab: false, pending: 0 }),
     );
     expect(sent()).toEqual([]);
+  });
+
+  it('stops counting what that tab has sent while it stays open, and only that', async () => {
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    create('1', 'Kitchen');
+    create('2', 'Garden');
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(2));
+    mocks.follows = true;
+    await load();
+    expect(status.getSyncStatus()).toMatchObject({ sharedTab: true, pending: 2 });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(status.getSyncStatus().pending).toBe(2);
+
+    const [first] = mocks.stored.keys();
+    mocks.stored.delete(first!);
+    await vi.waitFor(() => expect(status.getSyncStatus().pending).toBe(1), { timeout: 3000 });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(status.getSyncStatus().pending).toBe(1);
+
+    mocks.stored.clear();
+    await vi.waitFor(() => expect(status.getSyncStatus().pending).toBe(0), { timeout: 3000 });
+    expect(status.getSyncStatus().sharedTab).toBe(true);
+  });
+
+  it('counts what that tab queues while it sends the rest', async () => {
+    await follow();
+    const [[key, value]] = [...mocks.stored] as [[string, string]];
+    mocks.stored.delete(key);
+    mocks.stored.set('tx:later', value);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(status.getPendingWriteIds()).toEqual(['later']);
+    // Signing out asks the outbox about them, and must not count them twice.
+    expect(status.getOwnPendingWriteIds()).toEqual([]);
+    mocks.stored.clear();
+    await vi.waitFor(() => expect(status.getSyncStatus().pending).toBe(0), { timeout: 3000 });
+  });
+
+  it('still counts what that tab has while the outbox cannot be read', async () => {
+    await follow();
+    mocks.looking = Promise.reject(new Error('Outbox unavailable'));
+    mocks.looking.catch(() => {});
+    mocks.stored.clear();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(status.getSyncStatus().pending).toBe(1);
+    mocks.looking = Promise.resolve();
+    await vi.waitFor(() => expect(status.getSyncStatus().pending).toBe(0), { timeout: 3000 });
   });
 
   /** The other tab closes. If it only reloaded, it would still have time to come back. */

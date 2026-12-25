@@ -14,12 +14,13 @@ usage() {
     cat <<'USAGE'
 Usage: backup.sh <command>
 
-  create   Back up the database while Throw runs
+  create [--no-attachments]   Back up the database and attachments while Throw runs
   list                        List the backups on the server
   inspect <backup>            Check a backup's files against their checksums
   export <backup> [file]      Copy a backup out of the server's volume
   import <file>               Add a backup made elsewhere to the server's list
-  restore <backup|file> [-y]  Stop Throw, replace its data with a backup, start it again
+  restore <backup|file> [-y] [--no-attachments]
+                              Stop Throw, replace its data with a backup, start it again
   prune --kind K --keep N     Remove all but the newest N backups of one kind
 
 <backup> is a name from 'list'. Set THROW_COMPOSE_DIR when the Compose file is elsewhere.
@@ -121,9 +122,11 @@ case "$command" in
         target=${1:?Usage: backup.sh restore <backup|file> [-y]}
         shift
         yes=false
+        restore_options=()
         for option in "$@"; do
             case "$option" in
                 -y|--yes) yes=true ;;
+                --no-attachments) restore_options+=("$option") ;;
                 *) echo "Unknown restore option: $option" >&2; exit 2 ;;
             esac
         done
@@ -140,7 +143,7 @@ case "$command" in
         fi
         # Nothing may write to the database while its tables are replaced.
         docker compose stop "$app_service"
-        if docker compose run --rm -T "$app_service" node dist/backups/cli.mjs restore "$name" --yes; then
+        if docker compose run --rm -T "$app_service" node dist/backups/cli.mjs restore "$name" --yes ${restore_options[@]+"${restore_options[@]}"}; then
             docker compose up -d --no-deps --wait "$app_service"
             echo "Throw is running with the restored data. Devices re-sync on their own."
         else

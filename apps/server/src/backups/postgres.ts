@@ -144,6 +144,18 @@ export async function databaseInfo(url: string): Promise<DatabaseInfo> {
   }
 }
 
+/** The attachments the database says are here, whose files should be on disk. */
+export async function listedAttachments(url: string) {
+  const sql = connect(url);
+  try {
+    const rows = await sql<{ id: string }[]>`
+      SELECT id FROM attachments WHERE status = 'ready' AND deleted_at IS NULL`;
+    return rows.map((row) => row.id);
+  } finally {
+    await sql.end();
+  }
+}
+
 const journalSchema = z.object({ entries: z.array(z.object({ when: z.number().int() })) });
 
 /** When this build's newest migration was generated. A backup past it came from a newer Throw. */

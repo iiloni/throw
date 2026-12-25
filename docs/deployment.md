@@ -17,7 +17,7 @@ Electric are private to the Docker network; expose only the app through HTTP/2 H
    `POSTGRES_PASSWORD`, and `ELECTRIC_SECRET` values. Generate each with
    `openssl rand -hex 32`; `chmod 600 .env`. Set `THROW_BIND_ADDRESS=127.0.0.1` behind a
    proxy on the same host. Back up `.env` securely outside the server.
-3. Keep the Postgres, Electric and backup volumes in the example. Published images require
+3. Keep the Postgres, Electric, backup and attachments volumes in the example. Published images require
    the package to be public; see [release setup](releases.md). Before the first publication,
    build a checkout with `docker-compose.build.yml` instead (development instructions).
 4. Point DNS and the proxy at host port 3100 (container port 3000), preserving Host and
@@ -66,6 +66,53 @@ networks:
 
 Adapt the resolver and network to the proxy already installed. HTTPS, DNS and certificates
 are operator configuration, not managed by the release workflow.
+
+## Attachments
+
+Files people attach to tasks and comments ([ADR 0025](decisions/0025-attachments.md)) need a volume
+at `/data/attachments`. The Compose examples have one.
+
+### On a server set up before attachments
+
+Updating the image needs no change: Throw starts and works as before, and refuses uploads until the
+volume is there. It says so in its log at startup. To turn attachments on, add two lines to your
+Compose file, under Throw's service and under the top-level `volumes`:
+
+```yaml
+services:
+  throw: # `app` when Throw runs alone
+    volumes:
+      - throw_attachments:/data/attachments
+volumes:
+  throw_attachments:
+```
+
+Then run `docker compose up -d throw`. No setting in `.env` is needed. To use a directory instead,
+make it writable by UID 1000 first (`chown 1000:1000`) and mount that.
+
+Check it with `curl https://tasks.example.com/api/compatibility`, which answers
+`"attachments":true`. If it is false, `docker compose logs throw` says why. A server running outside
+a container needs only `ATTACHMENTS_DIR` set to a directory it can write to.
+
+### Limits
+
+| Setting | Default | |
+| --- | --- | --- |
+| `ATTACHMENT_MAX_MB` | `100` | The largest file, in MiB. At most 2047. |
+| `ATTACHMENT_QUOTA_MB` | `10240` | What one workspace's files may add up to, in MiB. `0` for no limit. |
+| `ATTACHMENT_TYPES` | `*/*` | Media types people may attach, comma separated: `image/*,application/pdf`. |
+| `BACKUP_ATTACHMENTS` | `true` | Whether backups hold the files; see [backups](backups.md#attachments). |
+
+In the combined example their names start with `THROW_`. In your own Compose file, pass them to the
+container under `environment`. A lower limit leaves existing files alone.
+
+Uploads stop when less than 512 MiB of the disk would be left. A removed file counts toward the disk,
+though not the quota, for seven days.
+
+The proxy must let a request body of `ATTACHMENT_MAX_MB` through, and an upload take minutes. nginx
+allows 1 MB unless `client_max_body_size` is set, and Cloudflare 100 MB on its Free and Pro plans.
+Keep the `access` parameter of `/api/attachments` links out of proxy logs, or treat those logs as
+private: a link opens its file for an hour.
 
 ## Connect an MCP client
 
@@ -169,8 +216,7 @@ separate `catch` and `throw` databases/owners, `catch`/`throw` app services, and
 `ELECTRIC_REPLICATION_STREAM_ID` (`catch`/`throw`), since logical slot names are cluster-wide.
 See [Electric configuration](https://electric.ax/docs/sync/api/config#electric_replication_stream_id).
 Each app migrates only its own database at startup. Accounts, auth/Electric secrets, backup
-volumes, and Catch attachments remain separate. Catch's image still contains its attachment
-and other services; Throw never accesses that database or directory.
+and attachment volumes remain separate. Throw never accesses Catch's database or files.
 
 Set `COMPOSE_PROFILES=catch,throw` for both, `catch` for Catch only, or `throw` for Throw only.
 Fill all example credentials and URLs even for one profile, because Compose interpolates

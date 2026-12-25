@@ -95,7 +95,10 @@ to sign-in when none is left. For another account, `signOutAccount` ends its ses
 own token and deletes its database, outbox and per-user state without opening them. Both
 warn first about changes that have not synced. `unsyncedChanges` reads the outbox's store, since
 the account may be open in no tab, or another tab may keep its outbox. A store that cannot be
-read is a reason to ask too, and the question then says so instead of giving a number.
+read is a reason to ask too, and the question then says so instead of giving a number. The server
+gets five seconds in all to drop the browser's push subscription and end the session, then the
+device forgets the account; the request to end it goes on in the background. A push subscription
+the server was not told about in time is dropped by the browser, which gets one second more.
 
 **An expired session keeps its data and leaves the others signed in.** The sync indicator's
 "sign in again" (ADR 0002) forgets only the page's account and returns to its page once the
@@ -117,9 +120,12 @@ until a newer build runs again.
 
 - Preferences that were per device stay per device: theme, app icon, board settings and rail
   widths.
-- The session cookie Better Auth leaves in a browser is the last account to sign in. The
-  bearer token takes precedence over it on every request, which `e2e/accounts.spec.ts` checks
-  by writing as the first account after the second signed in.
+- The session cookie Better Auth leaves in a browser is the last account to sign in, so nothing
+  goes by it. The server reads a session only from the bearer token (`hooks.before` in
+  `auth.ts`), and a request without a token takes no cookies along (`credentialsFor` in
+  `lib/compatibility.ts`, `onRequest` in `lib/auth.ts`), since an older server answers for the
+  cookie's account. Beside a token cookies are still sent: MCP consent needs its own (ADR 0014),
+  and so does a proxy with a sign-in page.
 - A bookmark saved while one account was signed in has no number, and opens whichever account
   was last used once there are several. A numbered address means a different account, or
   nobody, on another device.

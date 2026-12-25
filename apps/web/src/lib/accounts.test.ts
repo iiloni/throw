@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 type SuccessContext = { response: Response; request: { url: string }; data: unknown };
 const mocks = vi.hoisted(() => ({
   success: undefined as ((context: SuccessContext) => void) | undefined,
-  serverSignOut: vi.fn(async () => ({})),
+  serverSignOut: vi.fn(async (_options?: unknown) => ({})),
+  stopRinging: vi.fn(async (_account: unknown) => {}),
   clearLocalData: vi.fn(async () => {}),
   deleteLocalDatabase: vi.fn(async (_userId: string) => {}),
   deleteOutbox: vi.fn((_userId: string) => {}),
@@ -21,6 +22,7 @@ vi.mock('better-auth/react', () => ({
     return { signOut: mocks.serverSignOut };
   },
 }));
+vi.mock('./push', () => ({ stopRinging: mocks.stopRinging }));
 vi.mock('./collections', () => ({ clearLocalData: mocks.clearLocalData }));
 vi.mock('./localStore', () => ({
   deleteLocalDatabase: mocks.deleteLocalDatabase,
@@ -157,6 +159,68 @@ describe('signing out', () => {
     await accounts.signOutCurrentAccount();
     expect(auth.getAccounts()).toEqual([]);
     expect(assign).toHaveBeenCalledWith('/login');
+  });
+
+  describe('while the server never answers', () => {
+    const never = () => new Promise<never>(() => {});
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => {
+      vi.useRealTimers();
+      mocks.serverSignOut.mockImplementation(async () => ({}));
+      mocks.stopRinging.mockImplementation(async () => {});
+    });
+    /** Taking the browser off the server's push list gives up after its own five seconds. */
+    const pushHangs = () =>
+      mocks.stopRinging.mockImplementation(
+        () => new Promise((resolve) => setTimeout(resolve, 5000)),
+      );
+
+    it.each([false, true])('leaves the account in use in five seconds, push: %s', async (push) => {
+      await signInBoth();
+      mocks.serverSignOut.mockImplementation(never);
+      if (push) pushHangs();
+      void accounts.signOutCurrentAccount();
+      await vi.advanceTimersByTimeAsync(4900);
+      expect(mocks.clearLocalData).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(200);
+      // Asked even with no time left to wait, with the token that is then forgotten here.
+      expect(mocks.serverSignOut).toHaveBeenCalledWith({
+        fetchOptions: { auth: { type: 'Bearer', token: 'second-token' }, keepalive: true },
+      });
+      expect(mocks.clearLocalData).toHaveBeenCalledOnce();
+      expect(auth.getAccounts()).toEqual([{ user: first, token: 'first-token' }]);
+      expect(assign).toHaveBeenCalledWith('/');
+    });
+
+    it('ends the session although the reminders cannot be stopped', async () => {
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      await signInBoth();
+      mocks.stopRinging.mockRejectedValueOnce(new Error('No bridge'));
+      await accounts.signOutCurrentAccount();
+      expect(mocks.serverSignOut).toHaveBeenCalledOnce();
+      expect(auth.getAccounts()).toEqual([{ user: first, token: 'first-token' }]);
+      log.mockRestore();
+    });
+
+    it('leaves although the browser never lets go of its push subscription', async () => {
+      await signInBoth();
+      mocks.stopRinging.mockImplementation(never);
+      void accounts.signOutCurrentAccount();
+      await vi.advanceTimersByTimeAsync(6100);
+      expect(mocks.serverSignOut).toHaveBeenCalledOnce();
+      expect(auth.getAccounts()).toEqual([{ user: first, token: 'first-token' }]);
+    });
+
+    it('leaves another account in five seconds, push included', async () => {
+      await signInBoth();
+      const fetchMock = vi.fn(never);
+      vi.stubGlobal('fetch', fetchMock);
+      pushHangs();
+      void accounts.signOutAccount({ user: first, token: 'first-token' });
+      await vi.advanceTimersByTimeAsync(5100);
+      expect(fetchMock).toHaveBeenCalledOnce();
+      expect(auth.getAccounts()).toEqual([{ user: second, token: 'second-token' }]);
+    });
   });
 
   it('finishes although another tab has the database open', async () => {

@@ -10,6 +10,7 @@ the product should do is in [the spec](../spec.md), fields and write rules are i
 | [boards.md](boards.md) | Both boards: lanes, rails, folds, filters, moves, selections, card marks, the compact board, and the dependency graph |
 | [tasks.md](tasks.md) | The task pane and screen, parents, comments, mentions, references, relations and link previews |
 | [activity.md](activity.md) | Activity notifications, Web Push, the Activity page and sidebar |
+| [attachments.md](attachments.md) | Files on tasks and comments: storage, uploads, links, previews and cleanup |
 | [reminders.md](reminders.md) | Personal reminders on the server, the web and Android |
 | [webhooks.md](webhooks.md) | Outbound webhooks and quiet mode |
 | [github.md](github.md) | Repository connections, deliveries, status rules, links, releases and the backfill |

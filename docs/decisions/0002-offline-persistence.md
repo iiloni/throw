@@ -131,7 +131,9 @@ and it did not, since it shows, and for a reminder is sent, as the whole row its
 reminder schedule stays as it was set, and a position is dropped when an older write moved the task
 out of the column it was for. A row that they deleted stays off the screen. While some tab has the outbox, the others
 send their writes straight away and need a connection. A write leaves the outbox once the server has it, not once
-it streams back, so a tab that takes over does not send it again over something newer.
+it streams back, so a tab that takes over does not send it again over something newer. A tab
+that opens beside it while the outbox holds writes counts them as unsent too, and looks in it every
+second until it is empty.
 
 **Signing in or out is a full page load.** Collections open the user's database when their
 module loads, so a page never holds two users' data. Signing out deletes the device's copy

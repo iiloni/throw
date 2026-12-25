@@ -295,6 +295,178 @@ test('switching between the board and its graph cross-fades and settles the new 
   expect(again.arriving).toBeLessThan(0.5);
 });
 
+test('a double tap on the empty graph zooms in about its point, and back out to the fit', async ({
+  page,
+  isMobile,
+}) => {
+  const { headers } = await signUp(page);
+  const { workspaceId, app } = await seed(page.request, headers);
+  await page.goto(`/w/${workspaceId}/p/${app.id}?view=graph`);
+  const designNode = node(page, /^APP-1 Design the schema/);
+  await expect(designNode).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  const canvas = page.locator('[data-graph-canvas]');
+  type Point = { x: number; y: number };
+
+  const view = () =>
+    canvas.evaluate((element) => {
+      const drawing = element.querySelector(':scope > [role="group"]')!;
+      const { a, e, f } = new DOMMatrix(getComputedStyle(drawing).transform);
+      return { scale: a, x: e, y: f };
+    });
+  async function settled() {
+    let last = await view();
+    await expect(async () => {
+      const before = last;
+      await page.waitForTimeout(150);
+      last = await view();
+      expect(last).toEqual(before);
+    }).toPass();
+    return last;
+  }
+  /** A point of the canvas with nothing on it for `room` pixels around. */
+  const emptyPoint = (room: number) =>
+    canvas.evaluate((element, room) => {
+      const box = element.getBoundingClientRect();
+      const empty = (x: number, y: number) => {
+        const hit = document.elementFromPoint(x, y);
+        return (
+          hit !== null &&
+          element.contains(hit) &&
+          !hit.closest('[data-graph-node], [data-graph-overlay]')
+        );
+      };
+      for (let y = box.top + room; y < box.bottom - room; y += 8)
+        for (let x = box.left + room; x < box.right - room; x += 8)
+          if ([-room, 0, room].every((dx) => [-room, 0, room].every((dy) => empty(x + dx, y + dy))))
+            return { x, y };
+      throw new Error('No empty point on the canvas');
+    }, room);
+
+  const session = isMobile ? await page.context().newCDPSession(page) : null;
+  /**
+   * Taps each point in turn, 100 ms apart by the events' own clock, so that a busy host cannot
+   * stretch a double tap into two taps. The last touch moves by `drag` before it lifts.
+   */
+  async function touch(points: Point[], drag = 0) {
+    let timestamp = Date.now() / 1000;
+    const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', touchPoints: Point[]) => {
+      timestamp += 0.05;
+      return session!.send('Input.dispatchTouchEvent', { type, touchPoints, timestamp });
+    };
+    for (const [index, point] of points.entries()) {
+      await send('touchStart', [point]);
+      if (drag && index === points.length - 1)
+        for (const part of [0.5, 1])
+          await send('touchMove', [{ x: point.x, y: point.y + drag * part }]);
+      await send('touchEnd', []);
+    }
+  }
+  const doubleTap = (point: Point) =>
+    session ? touch([point, point]) : page.mouse.dblclick(point.x, point.y);
+
+  const fit = await settled();
+  const box = (await canvas.boundingBox())!;
+  const point = await emptyPoint(8);
+  const under = (at: { scale: number; x: number; y: number }) => ({
+    x: (point.x - box.x - at.x) / at.scale,
+    y: (point.y - box.y - at.y) / at.scale,
+  });
+  const close = Math.min(2, Math.max(1, fit.scale * 2));
+
+  await doubleTap(point);
+  await expect.poll(async () => (await view()).scale).toBeCloseTo(close, 3);
+  const zoomed = await settled();
+  expect(under(zoomed).x).toBeCloseTo(under(fit).x, 0);
+  expect(under(zoomed).y).toBeCloseTo(under(fit).y, 0);
+  expect(await page.evaluate(() => window.visualViewport?.scale)).toBe(1);
+  expect(await page.evaluate(() => String(getSelection()))).toBe('');
+
+  await doubleTap(await emptyPoint(8));
+  await expect.poll(async () => (await view()).scale).toBeCloseTo(fit.scale, 3);
+  const back = await settled();
+  expect(back.x).toBeCloseTo(fit.x, 0);
+  expect(back.y).toBeCloseTo(fit.y, 0);
+
+  if (session) {
+    // Two quick taps far apart are two taps.
+    await touch([point, { x: point.x + 60, y: point.y }]);
+    expect(await settled()).toEqual(back);
+    // Holding the second tap and sliding down zooms in about its point, and sliding up out again.
+    await touch([point, point], 60);
+    const slidIn = await settled();
+    expect(slidIn.scale / fit.scale).toBeCloseTo(Math.exp(60 * 0.008), 2);
+    expect(under(slidIn).x).toBeCloseTo(under(back).x, 0);
+    expect(under(slidIn).y).toBeCloseTo(under(back).y, 0);
+    await touch([point, point], -60);
+    expect((await settled()).scale).toBeCloseTo(fit.scale, 3);
+    // One finger alone still pans.
+    await touch([point], 60);
+    const dragged = await settled();
+    expect(dragged.scale).toBeCloseTo(fit.scale, 3);
+    expect(dragged.y).toBeGreaterThan(back.y + 20);
+    // Two fingers spreading zoom in, and lifting them right after is not a double tap.
+    const fingers = (apart: number) =>
+      [-1, 1].map((side, id) => ({
+        x: box.x + box.width / 2 + side * apart,
+        y: box.y + box.height / 2,
+        id,
+      }));
+    await session.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: fingers(40),
+    });
+    for (const apart of [50, 60])
+      await session.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: fingers(apart),
+      });
+    await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    const pinched = await settled();
+    expect(pinched.scale / dragged.scale).toBeCloseTo(1.5, 1);
+  } else {
+    // A mouse that clicks and then drags pans.
+    await page.mouse.click(point.x, point.y);
+    await page.mouse.down();
+    await page.mouse.move(point.x, point.y + 60, { steps: 4 });
+    await page.mouse.up();
+    const dragged = await settled();
+    expect(dragged.scale).toBeCloseTo(fit.scale, 5);
+    expect(dragged.y).toBeCloseTo(back.y + 60, 0);
+  }
+
+  // Reduced motion gets there without a spring.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.reload();
+  await expect(designNode).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  const still = await settled();
+  const scales = canvas.evaluate(
+    (element) =>
+      new Promise<number[]>((resolve) => {
+        const drawing = element.querySelector<HTMLElement>(':scope > [role="group"]')!;
+        // The inline style: the app gives reduced motion a 0.01 ms transition, which the computed
+        // one would still be at the start of.
+        const seen = new Set<number>();
+        new MutationObserver(() => seen.add(new DOMMatrix(drawing.style.transform).a)).observe(
+          drawing,
+          { attributeFilter: ['style'] },
+        );
+        setTimeout(() => resolve([...seen]), 1500);
+      }),
+  );
+  await doubleTap(await emptyPoint(8));
+  const seen = await scales;
+  expect(seen).toHaveLength(1);
+  expect(seen[0]).toBeCloseTo(Math.min(2, Math.max(1, still.scale * 2)), 3);
+
+  // A single tap on a card still opens its task.
+  await page.reload();
+  await expect(designNode).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  await settled();
+  if (isMobile) await designNode.tap();
+  else await designNode.click();
+  await expect(page.getByLabel('Task', { exact: true })).toBeVisible();
+});
+
 test.describe('a task expanded over the graph', () => {
   test.skip(({ isMobile }) => isMobile, 'A phone’s task already has the whole screen');
 

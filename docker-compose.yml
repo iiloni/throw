@@ -19,6 +19,11 @@ services:
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET}
       AUTH_RATE_LIMIT: ${AUTH_RATE_LIMIT:-true}
       REGISTRATION: ${REGISTRATION:-closed}
+      ATTACHMENTS_DIR: /data/attachments
+      ATTACHMENT_MAX_MB: ${ATTACHMENT_MAX_MB:-100}
+      ATTACHMENT_QUOTA_MB: ${ATTACHMENT_QUOTA_MB:-10240}
+      ATTACHMENT_TYPES: ${ATTACHMENT_TYPES:-*/*}
+      BACKUP_ATTACHMENTS: ${BACKUP_ATTACHMENTS:-true}
       BACKUPS_DIR: /data/backups
       UPDATE_BACKUPS: ${UPDATE_BACKUPS:-true}
       UPDATE_BACKUPS_KEPT: ${UPDATE_BACKUPS_KEPT:-10}
@@ -26,6 +31,8 @@ services:
       WEBHOOK_ALLOWED_HOSTS: ${WEBHOOK_ALLOWED_HOSTS:-}
       WEBHOOK_ALLOWED_CIDRS: ${WEBHOOK_ALLOWED_CIDRS:-}
     volumes:
+      # Without this volume the server refuses attachments (docs/deployment.md#attachments).
+      - ${THROW_ATTACHMENTS_MOUNT:-attachment_data}:/data/attachments
       - ${THROW_BACKUPS_MOUNT:-backup_data}:/data/backups
     healthcheck:
       test:
@@ -73,6 +80,7 @@ services:
         condition: service_healthy
 
 volumes:
+  attachment_data:
   backup_data:
   postgres_data:
   electric_data:
