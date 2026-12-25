@@ -6,7 +6,6 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
 import { z } from 'zod';
-import { isFileId } from '../attachments/storage';
 import type { DatabaseInfo } from './archive';
 import { BackupError, CommandError, RolledBackError } from './errors';
 import { LOCK_TIMEOUT_MS } from './lockTimeout';
@@ -177,7 +176,8 @@ export async function listedAttachments(url: string) {
     const rows = await sql<{ id: string }[]>`
       SELECT id FROM attachments WHERE status = 'ready' AND deleted_at IS NULL`;
     const ids = rows.map((row) => row.id);
-    if (!ids.every(isFileId)) throw new BackupError('The backup’s attachments are damaged.');
+    if (!z.array(z.guid()).safeParse(ids).success)
+      throw new BackupError('The backup’s attachments are damaged.');
     return ids;
   } finally {
     await sql.end();
