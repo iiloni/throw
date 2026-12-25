@@ -3,7 +3,8 @@
 This guide is for people changing Throw's code. It covers the development environment,
 tests and how changes reach `main`.
 
-For how the code is organized and the conventions it follows, read [AGENTS.md](AGENTS.md).
+For the conventions the code follows, read [AGENTS.md](AGENTS.md); for where each feature's code
+is, [the code maps](docs/code/README.md).
 [docs/spec.md](docs/spec.md) describes what is being built, and [docs/decisions](docs/decisions)
 records why the stack looks the way it does.
 

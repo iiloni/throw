@@ -23,6 +23,12 @@ a session or protocol compatibility pauses the outbox; it never discards it. A t
 the server does not apply because of a conflict is not a dropped write: the write succeeds
 and the refusal is recorded in the task's log (ADR 0005).
 
+**A refused value goes with its write.** Each queued update holds the whole row its page had, so the
+ones made after a refused change hold the refused values too. They are corrected as it leaves the
+outbox, in one IndexedDB transaction, and keep every field that they changed themselves
+(`dropRefused` in `lib/rebaseWrite.ts`). The same goes for the fields of a task that the server did
+not apply.
+
 **Writes are safe to replay.** A write can reach the server and lose its response, so the
 outbox may send it again. Creates and deletes that were already applied answer
 `{ txid: null }`.
@@ -39,7 +45,10 @@ did close wait that much longer, unless another tab has something to write first
 takes the outbox over at once and queues its write after them: sent straight away, it would reach
 the server before them, and the older one would win. It was made before the tab had read the
 older ones, so it is also changed to replace what they leave, or the server would refuse a task
-edit as out of date (ADR 0005, `lib/rebaseWrite.ts`). While some tab has the outbox, the others
+edit as out of date (ADR 0005, `lib/rebaseWrite.ts`). It takes over the fields that they changed
+and it did not, since it shows, and for a reminder is sent, as the whole row its page had. A new
+reminder schedule stays as it was set, and a position is dropped when an older write moved the task
+out of the column it was for. A row that they deleted stays off the screen. While some tab has the outbox, the others
 send their writes straight away and need a connection. A write leaves the outbox once the server has it, not once
 it streams back, so a tab that takes over does not send it again over something newer.
 

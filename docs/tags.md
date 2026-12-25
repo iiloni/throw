@@ -55,6 +55,17 @@ All actions use `write()` and the outbox. Do not mutate collections from compone
   slot. Ported from Catch, including ancestry guides, reduced-motion-aware row transitions
   and deferred offscreen contents for large trees. Indentation is visually capped, not depth.
 
+The task pane picks and lists tags, and its unified Tags panel (Primary / Secondary tabs) makes
+new tags through the shell's `NewTagHost` (`components/NewTag`); project settings mounts tag
+management.
+
+The tag form picks a parent with Catch's `components/SearchSelect` in place of a native select: a
+popover beside the field on desktop, and a list opened in place under it on a phone, where the
+form is already a drawer page (ADR 0009).
+
+Every tag tree (pickers, tag settings, board filters) shares one device-wide set of collapsed
+branches (`TagTree/useCollapsedTags.ts`); a tag search opens branches without changing it.
+
 On a phone, picking is a page of the single drawer from
 [ADR 0009](decisions/0009-the-drawer.md), which owns replacement/restoration, modality,
 gestures, Back and focus. On desktop the task pane opens the picker as a panel of its own

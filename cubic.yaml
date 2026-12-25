@@ -17,7 +17,8 @@ reviews:
       - apps/web/src/routeTree.gen.ts
       - apps/server/drizzle/meta/**
   custom_instructions: |
-    Read AGENTS.md and the relevant docs/decisions/ records before reviewing changes.
+    Read AGENTS.md, the docs/rules/ files whose paths match the change and the
+    relevant docs/decisions/ records before reviewing changes.
     Prioritize concrete correctness, security, data-loss and regression findings.
     Explain the trigger and impact of each finding using evidence from the code.
     Avoid formatting nits already covered by Biome, speculative refactors, and

@@ -58,8 +58,8 @@ skipped under that name, since GitHub counts a skipped check as a pass.
 
 Optional [AI code review](ai-reviews.md) is requested separately with the `ai review`
 label. It can run while a PR is a draft, is advisory, and does not authorize merging.
-Agents recommend a review for higher-risk changes and wait for explicit developer
-approval before adding the label (see `AGENTS.md`).
+Agents recommend a review for higher-risk changes and add the label only when the owner asks
+(see [AI code review](ai-reviews.md#when-an-agent-recommends-one)).
 Wait for requested feedback and address useful findings before merge approval.
 The AI request job and cubic's review are not part of the required `validation` check.
 
@@ -144,6 +144,24 @@ Other label events skip CI jobs in a separate concurrency group, leaving any act
 run and its required check alone. Ordinary PR work does not require inventing new labels or adding unrelated
 labels such as `duplicate`, `invalid` or `wontfix`.
 
+Write the PR description for a reviewer who has not seen the conversation, in
+[the template](../.github/pull_request_template.md)'s sections, also when creating the PR through
+a CLI or API. Remove its instructional comments and empty optional notes.
+
+- Lead with the feature, improvement or fix and what it enables or changes. Include motivation
+  or a before/after example when useful; a linked issue is optional. Simple PRs need only a short
+  paragraph plus validation.
+- **Try it** has at most five things to check, where to find each, and what the owner has to
+  decide. With nothing to see, it says "Nothing to see; approve on the checks."
+- Report validation as passed, failed or still pending, with material limitations. Add
+  screenshots or recordings of visual changes when available, and link relevant issues and docs.
+- Leave out conversation history and abandoned approaches unless they explain a tradeoff the
+  reviewer needs. Update the title and description when the scope changes.
+
+Agents assign a reused PR to its author too. A branch still on a worktree placeholder name
+(`t3/<id>`) is renamed first, to the Conventional Commit type and a short description
+(`docs/squash-merge-policy`), so CI runs once against the final name.
+
 1. Work on a branch and open a draft PR targeting `main`. Push iterations while reviewing
    functionality and design. Use targeted local E2E for affected specs or cases with the host-scaled
    worker count:
@@ -152,7 +170,8 @@ labels such as `duplicate`, `invalid` or `wontfix`.
    ./scripts/dev.sh e2e e2e/projects.spec.ts --grep 'create'
    ```
 
-   Leave `merge on pass` absent. For sweeping changes that benefit from broad regression
+   Reserve `--workers=1` for low-memory hosts or isolating a flaky test. Leave `merge on pass`
+   absent. For sweeping changes that benefit from broad regression
    coverage (shared navigation, sync or test infrastructure, for example), agents may
    request the full GitHub suite before approval:
 
@@ -185,6 +204,10 @@ labels such as `duplicate`, `invalid` or `wontfix`.
    gh pr checks <number> --watch
    ```
 
+   Approval means the owner is done testing by hand, so the agent also stops the worktree's
+   stack with `./scripts/dev.sh down` while CI runs. If a failure needs local work, it runs `up`
+   again and `down` once that is finished.
+
 3. Keep the label while fixing test failures. Each subsequent commit reruns the
    selected checks. Pushes and CI label edits cancel older runs. Download screenshots
    and retry traces from the failed workflow's artifacts to investigate. A flaky Playwright
@@ -205,7 +228,8 @@ labels such as `duplicate`, `invalid` or `wontfix`.
    the branch alone when the new commits touch neither the files nor the behavior the PR
    changes. When they do, or the branch conflicts, merge `main` into the branch, review
    how the two changes combine, fix what does not fit, run targeted checks and push, then
-   wait for validation again. Auto-merge skips this look; enable it only when nothing
+   wait for validation again. Also update to pick up a fix for a failure that came from
+   `main`. Auto-merge skips this look; enable it only when nothing
    else is close to merging. Use a Conventional Commit title for a squash merge.
 
 To return to feature iteration, disable any pending auto-merge, make the PR a draft and
@@ -278,7 +302,8 @@ For such a change:
 - `merge on pass` does not start E2E, and `validation` passes on `check` alone. The label
   is still required, because it records approval, so an unlabeled documentation PR reports
   `checks before approval` and stays blocked like any other.
-- `run e2e` still starts the full suite, and `validation` then waits for it.
+- `run e2e` still starts the full suite, and `validation` then waits for it. Agents do not add it
+  to such a PR.
 - The push to `main` skips E2E as well. That run is green without being a full pass.
   Manual CI requests and merge groups always run everything.
 

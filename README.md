@@ -86,7 +86,8 @@ each Git worktree gets its own stack.
 ```
 
 **[Development guide](DEVELOPMENT.md)** covers setup, tests, the Android app and how
-changes get merged. [AGENTS.md](AGENTS.md) describes the architecture and conventions.
+changes get merged. [AGENTS.md](AGENTS.md) has the conventions, and [the code
+maps](docs/code/README.md) say where each feature lives.
 
 > [!NOTE]
 > Throw is not accepting external contributions at the moment. You are welcome to read the
@@ -104,7 +105,7 @@ self-hosted projects, you are encouraged to keep regular backups of your Throw s
 | For | Read |
 | --- | --- |
 | Server admins | [Deployment](docs/deployment.md), [Server backups](docs/backups.md), [Releases and channels](docs/releases.md) |
-| Contributors | [Development](DEVELOPMENT.md), [Architecture and conventions](AGENTS.md), [Product spec](docs/spec.md), [Data model](docs/data-model.md), [Design decisions](docs/decisions), [Pull requests and CI](docs/ci.md) |
+| Contributors | [Development](DEVELOPMENT.md), [Conventions](AGENTS.md), [Code maps](docs/code/README.md), [Product spec](docs/spec.md), [Data model](docs/data-model.md), [Design decisions](docs/decisions), [Pull requests and CI](docs/ci.md) |
 
 ## License
 

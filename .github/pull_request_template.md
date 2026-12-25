@@ -4,6 +4,11 @@
 motivation or a before/after example when useful. Link related issues or docs if there are
 any. Describe the final change for a reviewer who has not seen the conversation. -->
 
+## Try it
+
+<!-- At most five things to check: what to do and where to find it. Then anything the owner has
+to decide. With nothing to see, write "Nothing to see; approve on the checks." -->
+
 ## Validation
 
 <!-- List relevant checks you actually ran and their outcomes. Identify failed or pending
