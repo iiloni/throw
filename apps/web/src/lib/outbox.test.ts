@@ -19,6 +19,8 @@ const mocks = vi.hoisted(() => ({
   device: null as Map<string, { offset: string; rows: Record<string, unknown>[] }> | null,
   /** The reading of a collection's rows from it. */
   opening: async (_id: string) => {},
+  /** Settles once the database has answered nothing for too long. */
+  silence: new Promise<void>(() => {}),
 }));
 
 vi.mock('sonner', () => ({ toast: { error: mocks.toast } }));
@@ -67,6 +69,7 @@ vi.mock('./localStore', async (original) => ({
         },
       },
       rows: { savedPosition: async (id: string) => position(id), isBehind: () => false },
+      whileAnswering: (work: Promise<void>) => Promise.race([work, mocks.silence]),
       destroy: async () => {},
     };
   },
@@ -182,6 +185,7 @@ beforeEach(async () => {
   mocks.follows = false;
   mocks.device = null;
   mocks.opening = async () => {};
+  mocks.silence = new Promise(() => {});
   mocks.toast.mockReset();
   mocks.send.mockReset().mockResolvedValue({ txid: null });
   mocks.request.mockReset().mockResolvedValue({ txid: null, refused: [] });
@@ -820,6 +824,21 @@ describe('changes to one row', () => {
       open();
       await loading;
       expect(shown('comments')).toMatchObject({ body: edited });
+    });
+
+    it('let the page open when the device stops answering, and show if it does after all', async () => {
+      await take(() => change('comments', { body: edited }));
+      let answer = () => {};
+      const answered = new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      mocks.opening = () => answered;
+      mocks.silence = Promise.resolve();
+      await load();
+      expect(shown('comments')).toBeUndefined();
+      expect(kept()).toHaveLength(1);
+      answer();
+      await vi.waitFor(() => expect(shown('comments')).toMatchObject({ body: edited }));
     });
 
     it('are left out once the device has rows that may be newer', async () => {

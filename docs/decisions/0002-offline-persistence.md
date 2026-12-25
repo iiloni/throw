@@ -80,7 +80,8 @@ the whole row, and of a task not the ones the server refused. The next edit of a
 replaces what the server has, and its check (ADR 0005) stays as it was.
 
 Nothing can be edited before that: a page that finds such records loads only once the device has
-given their rows, however slow it is, or the server has answered instead. A queued write holds the
+given their rows, however slow it is, or the server has answered instead. Only a database that has
+answered nothing for 10 seconds ends the wait: the page then opens without rows. A queued write holds the
 whole row as its page had it, so it also gets the fields a taken one set, on the device too. When
 the server refuses it, those are what its row goes back to. A change the server makes beside another,
 such as taking the flag from the previous default status, may not happen there, so it shows only
@@ -139,6 +140,8 @@ devices drop and resync that collection.
   never saved. An older build neither sends nor loses them, but does not show them offline, and
   counts them as unsynced when signing out. Two open tabs that edit the same comment at once still
   race: the later save wins.
+- If a database that was silent for 10 seconds offline answers after all, its rows show a moment before
+  the taken writes do. An edit begun in that moment starts from the older text.
 - After a save that failed, a tab saves no more of that collection until it starts again, takes a
   snapshot, or another tab catches up.
 - A tab still open on a build from before saves were ordered saves without regard to the order, and

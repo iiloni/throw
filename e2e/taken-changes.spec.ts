@@ -56,25 +56,30 @@ const pending = (page: Page) =>
     return getSyncStatus().pending as number;
   });
 
+/** What the device keeps of the changes the server has taken. */
+const takenRecords = (page: Page) =>
+  page.evaluate(async () => {
+    const { createOutboxStorage } = await import(/* @vite-ignore */ '/src/lib/localStore.ts');
+    const { getSignedInUser } = await import(/* @vite-ignore */ '/src/lib/auth.ts');
+    const taken: { value: string }[] = await createOutboxStorage(getSignedInUser().id).taken.all();
+    return taken.map(({ value }) => value);
+  });
+
 /**
  * Waits until the device keeps the change with this text as taken, which takes it out of the outbox
- * in the same step. Closing the page before that has the next one send it again.
+ * in the same step. Closing the page before that has the next one send it again. An earlier change
+ * with the same text must be gone by then (`waitForNoneTaken`).
  */
 const waitForTaken = (page: Page, text: string) =>
   expect
-    .poll(
-      () =>
-        page.evaluate(async (text) => {
-          const { createOutboxStorage } = await import(/* @vite-ignore */ '/src/lib/localStore.ts');
-          const { getSignedInUser } = await import(/* @vite-ignore */ '/src/lib/auth.ts');
-          const taken: { value: string }[] = await createOutboxStorage(
-            getSignedInUser().id,
-          ).taken.all();
-          return taken.some(({ value }) => value.includes(text));
-        }, text),
-      { timeout: APP_LOAD_TIMEOUT },
-    )
+    .poll(async () => (await takenRecords(page)).some((value) => value.includes(text)), {
+      timeout: APP_LOAD_TIMEOUT,
+    })
     .toBe(true);
+
+/** Waits until the rows of all that the server has taken are saved on the device. */
+const waitForNoneTaken = (page: Page) =>
+  expect.poll(() => takenRecords(page), { timeout: 60_000 }).toEqual([]);
 
 /** Adds a word to a comment as the device shows it, as its editor would. */
 const addWord = (page: Page, id: string, word: string) =>
@@ -492,6 +497,7 @@ test('a tag and a reminder the server has show after an offline restart, and cou
     });
     expect(saved).toBeGreaterThan(0);
   }).toPass({ timeout: 60_000 });
+  await waitForNoneTaken(page);
 
   await server.stall('task-tags', 'reminders');
   const startsAt = '2036-05-04T09:30';
@@ -549,6 +555,7 @@ test('a write whose connection drops halfway is not sent again from its start', 
     trashTasks(trashed);
   }, trashed);
   await expect.poll(() => pending(page), { timeout: APP_LOAD_TIMEOUT }).toBe(0);
+  await waitForNoneTaken(page);
 
   // Emptying the trash sends a request for each task. Only the first gets through.
   const purged: string[] = [];
@@ -586,4 +593,32 @@ test('a write whose connection drops halfway is not sent again from its start', 
     expect(await pending(reopened)).toBe(0);
   }).toPass({ timeout: 60_000 });
   expect(purged.toSorted()).toEqual(trashed.toSorted());
+});
+
+test('the app opens offline though the database that holds a taken change never answers', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'The outbox does not depend on the layout.');
+  test.slow();
+  const { projectIds } = await workspaceFixture(page);
+  const id = projectIds.Garden!;
+  const server = await serverSwitch(page);
+  await waitForDeviceSync(page);
+  await server.stall('projects');
+  await renameProject(page, id, 'Yard');
+  await waitForTaken(page, 'Yard');
+  await server.down();
+  // It opens, and is then asked for rows.
+  await page.addInitScript(() => {
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, message: { type?: string }) {
+      if (message.type !== 'execute') post.call(this, message);
+    };
+  });
+  await page.reload();
+  // The routes render once `collections.ts` has loaded, which the change holds up.
+  await expect(page.getByRole('main')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  // Nothing was given up: the next page still has the change to show.
+  await waitForTaken(page, 'Yard');
 });

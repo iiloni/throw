@@ -1405,13 +1405,16 @@ function readOutbox() {
 /**
  * Shows what the server has taken, before anyone can edit the rows from before that. So it waits
  * for the device however long that takes to give the rows; if the server answers and the device
- * does not, the page has them from there. One it cannot decide on is left for the next page.
+ * does not, the page has them from there. With neither, the page opens without rows to edit, and
+ * shows these if the device answers after all. One it cannot decide on is left for the next page.
  */
-const restoreTaken = () =>
-  takenWrites
+function restoreTaken() {
+  const restoring = takenWrites
     .restore(() => void keepTaken(), FOREVER)
     // The app starts without them, as it does without its database.
     .catch((error) => console.warn('What the server has taken could not be read', error));
+  return database ? database.whileAnswering(restoring) : restoring;
+}
 
 /**
  * Has the queued writes keep what the server has taken, or took before they were read, in the same

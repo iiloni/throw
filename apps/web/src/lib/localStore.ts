@@ -25,6 +25,8 @@ import type { SavedRows, TakenStore } from './takenWrites';
 export type LocalDatabase = {
   persistence: PersistedCollectionPersistence;
   rows: SavedRows;
+  /** Settles as `work` on its rows does, or once the database has answered nothing for too long. */
+  whileAnswering: (work: Promise<void>) => Promise<void>;
   /** Closes and deletes the database. The page must reload afterwards. */
   destroy: () => Promise<void>;
 };
@@ -286,33 +288,44 @@ type Unsaved = {
   answeredAt: number;
 };
 
-/** How long a page waits for the device's rows before it asks whether the server is there. */
+/** How long the database may answer nothing before a page stops counting on it. */
 const READ_MS = 10_000;
 
 /**
- * Settles as the read does, but rejects one that is slow while the server answers, which can give
- * the rows instead. Offline the device's are all there is, so it waits on, as it does for a
- * database that is busy with other collections: a cold start has some twenty of them in line.
+ * Calls back once the database has answered nothing for `READ_MS`, and after as long again if told
+ * to go on. One that is busy with other collections is not silent: a cold start has some twenty of
+ * them in line. Returns how to stop.
+ */
+function onSilence(unsaved: Unsaved, onSilent: (goOn: () => void) => void) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const wait = (ms = READ_MS) => {
+    timer = setTimeout(() => {
+      const left = unsaved.answeredAt + READ_MS - performance.now();
+      if (left > 0) wait(left);
+      else onSilent(wait);
+    }, ms);
+  };
+  wait();
+  return () => clearTimeout(timer);
+}
+
+/**
+ * Settles as the read does, but rejects one of a silent database while the server answers, which
+ * can give the rows instead. Offline the device's are all there is, so it waits on.
  */
 function readOrGiveUp<T>(reading: Promise<T>, unsaved: Unsaved) {
   return new Promise<T>((resolve, reject) => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
     let settled = false;
-    const wait = (ms = READ_MS) => {
-      timer = setTimeout(() => {
-        const left = unsaved.answeredAt + READ_MS - performance.now();
-        if (left > 0) return wait(left);
-        checkCompatibility(true).then(
-          () => reject(new Error('The database does not answer.')),
-          () => settled || wait(),
-        );
-      }, ms);
-    };
-    wait();
+    const stop = onSilence(unsaved, (goOn) =>
+      checkCompatibility(true).then(
+        () => reject(new Error('The database does not answer.')),
+        () => settled || goOn(),
+      ),
+    );
     reading.then(resolve, reject).finally(() => {
       unsaved.answeredAt = performance.now();
       settled = true;
-      clearTimeout(timer);
+      stop();
     });
   });
 }
@@ -473,7 +486,15 @@ function orderedAdapters(
     },
     isBehind: (id) => unsaved.behind.has(id) || unsaved.unread.has(id),
   };
-  return { resolve, rows };
+  const whileAnswering = (work: Promise<void>) =>
+    new Promise<void>((resolve, reject) => {
+      const stop = onSilence(unsaved, () => {
+        console.warn('This page goes on without a database that does not answer.');
+        resolve();
+      });
+      work.then(resolve, reject).finally(stop);
+    });
+  return { resolve, rows, whileAnswering };
 }
 
 async function openBrowserDatabase(
@@ -525,7 +546,7 @@ async function openBrowserDatabase(
   coordinator.publish = () => {};
   const subscribe = coordinator.subscribe.bind(coordinator);
   coordinator.subscribe = (collectionId) => subscribe(collectionId, () => {});
-  const { resolve, rows } = orderedAdapters(
+  const { resolve, ...device } = orderedAdapters(
     persistence,
     (id, save) => navigator.locks.request(`${name}:${id}:save`, save),
     onUnread,
@@ -540,7 +561,7 @@ async function openBrowserDatabase(
         return { ...resolved, coordinator };
       },
     },
-    rows,
+    ...device,
     destroy: async () => {
       coordinator.dispose();
       await database.close?.();
@@ -575,10 +596,10 @@ async function openNativeDatabase(
     saving.set(id, saved);
     return saved;
   };
-  const { resolve, rows } = orderedAdapters(persistence, inTurn, onUnread);
+  const { resolve, ...device } = orderedAdapters(persistence, inTurn, onUnread);
   return {
     persistence: { ...persistence, resolvePersistenceForCollection: resolve },
-    rows,
+    ...device,
     destroy: async () => {
       await connection.delete();
       await sqlite.closeConnection(name, false);
