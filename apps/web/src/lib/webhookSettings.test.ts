@@ -39,6 +39,7 @@ const webhook: Webhook = {
   lastDeliveryStatus: null,
   lastResponseStatus: null,
   lastError: null,
+  agentChanges: [],
 };
 
 beforeEach(() => {

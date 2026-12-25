@@ -18,8 +18,8 @@ secret fingerprint and SHA-256/size of every file). ZIP64 and streaming avoid me
 limits. Verification rejects unexpected members, damaged checksums, and Catch archives.
 Any unzip tool can read it; `pg_restore` can read the dump independently of Throw.
 Sessions, MCP tokens and the agents each shared token may act as, OAuth grants, codes, access and refresh tokens, pending consent requests,
-registered OAuth clients, MCP structure replay records, webhooks with their delivery queue and quiet mode, and
-GitHub connections with their delivery IDs, the projects bound to them and the projects' GitHub
+registered OAuth clients, MCP structure replay records, webhooks with their delivery queue and quiet mode,
+Settings' record of what agents changed about webhooks and agents, and GitHub connections with their delivery IDs, the projects bound to them and the projects' GitHub
 status rules are excluded, including when restoring a dump that contains them. After a restore,
 reconnect OAuth clients, issue fresh MCP tokens, recreate webhooks for the clients you want to
 reconnect, and connect the workspace's repositories to GitHub again, bind their projects and

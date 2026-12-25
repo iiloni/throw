@@ -8,6 +8,12 @@ import { expect, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, connectMcp, signUp } from './helpers';
 import { expectSigned, startReceiver } from './webhook-helpers';
 
+/** A UUIDv7, which MCP's settings writes take as their operation id. */
+function operationId() {
+  const time = Date.now().toString(16).padStart(12, '0');
+  return `${time.slice(0, 8)}-${time.slice(8)}-7${randomUUID().slice(15)}`;
+}
+
 test('create, test, turn off and delete a webhook in Settings', async ({ page, isMobile }) => {
   await signUp(page);
   const receiver = await startReceiver();
@@ -497,4 +503,90 @@ test('a webhook narrowed to some kinds of change and statuses sends only those (
   } finally {
     await receiver.close();
   }
+});
+
+test('what an agent changes over MCP shows in Settings and can be undone there (THR-332)', async ({
+  page,
+  isMobile,
+}) => {
+  const account = await signUp(page);
+  const post = async (path: string, data: object) => {
+    const response = await page.request.post(path, { headers: account.headers, data });
+    expect(response.status(), await response.text()).toBe(201);
+    return response.json();
+  };
+  const { workspaces } = webhooksResponseSchema.parse(
+    await (await page.request.get('/api/webhooks', { headers: account.headers })).json(),
+  );
+  const workspaceId = workspaces[0]!.id;
+  const { token } = createMcpTokenResponseSchema.parse(
+    await post('/api/mcp-tokens', {
+      workspaceId,
+      name: 'Harness',
+      agent: { name: 'Orchestrator' },
+    }),
+  );
+  await post('/api/webhooks', {
+    workspaceId,
+    name: 'Wake-up',
+    url: 'https://hooks.example.com/s3cret',
+  });
+
+  const client = await connectMcp(token, 'Harness');
+  try {
+    const listed = await client.callTool({ name: 'list_webhooks', arguments: {} });
+    expect(JSON.stringify(listed)).not.toContain('s3cret');
+    const { items } = z
+      .object({ items: z.array(z.object({ id: z.string(), host: z.string() })) })
+      .parse(listed.structuredContent);
+    expect(items).toMatchObject([{ host: 'hooks.example.com' }]);
+    const tuned = await client.callTool({
+      name: 'update_webhook',
+      arguments: {
+        operationId: operationId(),
+        webhookId: items[0]!.id,
+        changes: {
+          changeTypes: { before: null, after: ['created', 'comments'] },
+          enabled: { before: true, after: false },
+        },
+      },
+    });
+    expect(tuned.structuredContent).toMatchObject({ outcome: 'applied' });
+    const renamed = await client.callTool({
+      name: 'update_agent',
+      arguments: {
+        operationId: operationId(),
+        changes: {
+          name: { before: 'Orchestrator', after: 'Conductor' },
+          color: { before: null, after: 'teal' },
+        },
+      },
+    });
+    expect(renamed.structuredContent).toMatchObject({ outcome: 'applied' });
+  } finally {
+    await client.close();
+  }
+
+  await page.goto('/settings/general');
+  if (isMobile) await page.getByRole('button', { name: 'Settings page: General' }).click();
+  await page.getByRole('link', { name: 'Webhooks' }).click({ timeout: APP_LOAD_TIMEOUT });
+  const toggle = page.getByRole('switch', { name: 'Deliver to Wake-up' });
+  await expect(toggle).not.toBeChecked();
+  await page
+    .getByRole('button', { name: /^Conductor changed deliveries, kinds of change · / })
+    .click();
+  await expect(page.getByText(/Every kind of change.*New tasks, Comments/)).toBeVisible();
+  await page.getByRole('button', { name: /^Undo Conductor’s change/ }).click();
+  await expect(toggle).toBeChecked();
+  // The record stays, with nothing left to undo.
+  await expect(page.getByRole('button', { name: /^Undo Conductor/ })).toHaveCount(0);
+  await expect(page.getByText(/^Personal · All projects · No deliveries yet$/)).toBeVisible();
+
+  await page.goto(`/w/${workspaceId}/agents`);
+  const card = page.getByRole('region', { name: 'Conductor' });
+  await card
+    .getByRole('button', { name: /^Conductor changed name, color · / })
+    .click({ timeout: APP_LOAD_TIMEOUT });
+  await card.getByRole('button', { name: /^Undo Conductor/ }).click();
+  await expect(page.getByRole('region', { name: 'Orchestrator' })).toBeVisible();
 });

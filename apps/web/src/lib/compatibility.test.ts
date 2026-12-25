@@ -216,16 +216,24 @@ describe('client compatibility transport', () => {
   });
 
   it('distinguishes MCP instruction writes from editing instructions in Settings', async () => {
-    const { checkCompatibility, useMcpInstructionWritesSupport } = await import('./compatibility');
+    const { checkCompatibility, useMcpInstructionWritesSupport, useMcpSettingWritesSupport } =
+      await import('./compatibility');
     const { result } = renderHook(useMcpInstructionWritesSupport);
+    // A server from between the two has the instruction tools but not the settings ones (THR-332).
+    const { result: settings } = renderHook(useMcpSettingWritesSupport);
     const settingsOnly = { ...compatible, workflowInstructions: true };
     fetcher
       .mockResolvedValueOnce(json({ ...settingsOnly, mcpInstructionWrites: true }))
+      .mockResolvedValueOnce(
+        json({ ...settingsOnly, mcpInstructionWrites: true, mcpSettingWrites: true }),
+      )
       .mockResolvedValueOnce(json(settingsOnly));
     await act(() => checkCompatibility(true));
-    expect(result.current).toBe(true);
+    expect([result.current, settings.current]).toEqual([true, false]);
     await act(() => checkCompatibility(true));
-    expect(result.current).toBe(false);
+    expect([result.current, settings.current]).toEqual([true, true]);
+    await act(() => checkCompatibility(true));
+    expect([result.current, settings.current]).toEqual([false, false]);
   });
 
   it('keeps instruction writes queued on a server without them, and sends other edits', async () => {

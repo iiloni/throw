@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { Webhook, WebhooksResponse } from '@throw/shared';
 import type { ReactNode } from 'react';
 import { beforeEach, expect, test, vi } from 'vitest';
@@ -64,6 +64,7 @@ const agent: Webhook = {
   lastDeliveryStatus: null,
   lastResponseStatus: null,
   lastError: null,
+  agentChanges: [],
 };
 
 function renderReady(inventory: Partial<WebhooksResponse>) {
@@ -119,6 +120,7 @@ test('lists each webhook with its scope and last delivery, never its secret', ()
     lastDeliveryStatus: 'error' as const,
     lastDeliveryAt: '2026-11-22T10:05:00.000Z',
     lastError: 'The receiver answered HTTP 500',
+    agentChanges: [],
   };
   render(
     <WebhookSettingsContext
@@ -615,4 +617,100 @@ test('offers and sends no filters to a server before THR-165', async () => {
   const body = await fillAndCreate();
   expect(body).not.toHaveProperty('changeTypes');
   expect(body).not.toHaveProperty('ignoreIntegrationWrites');
+});
+
+test('shows what an agent changed under its webhook, and puts it back (THR-332)', async () => {
+  const [next, done] = [
+    '019a0000-0000-7000-8000-0000000000d1',
+    '019a0000-0000-7000-8000-0000000000d2',
+  ];
+  const changed: Webhook = {
+    ...agent,
+    projectId,
+    statusIds: [done],
+    quietWindowSeconds: 30,
+    agentChanges: [
+      {
+        id: '019a0000-0000-7000-8000-0000000000e1',
+        agent: { id: '019a0000-0000-7000-8000-0000000000a1', name: 'Orchestrator' },
+        viaTokenName: 'T3 Code',
+        fields: [
+          { field: 'statusIds', before: [next, done], after: [done] },
+          { field: 'quietWindowSeconds', before: 0, after: 30 },
+        ],
+        createdAt: '2026-12-25T07:12:00.000Z',
+      },
+    ],
+  };
+  const workspaces = (statuses: [string, string][]) => [
+    {
+      id: workspaceId,
+      name: 'Personal',
+      agents: [],
+      projects: [
+        {
+          id: projectId,
+          name: 'Site',
+          key: 'SITE',
+          statuses: statuses.map(([id, name]) => ({ id, name, category: 'active' as const })),
+        },
+      ],
+    },
+  ];
+  const all: [string, string][] = [
+    [next, 'Next'],
+    [done, 'Done'],
+  ];
+  const view = renderReady({ webhooks: [changed], workspaces: workspaces(all) });
+  fireEvent.click(
+    screen.getByRole('button', { name: /^Orchestrator changed status changes, quiet window/ }),
+  );
+  const item = screen.getByRole('listitem');
+  expect(item).toHaveTextContent('Status changes: Next, DoneDone');
+  expect(item).toHaveTextContent('Quiet window: Send at once30 seconds');
+  api.updateWebhook.mockResolvedValue({ webhook: agent });
+  fireEvent.click(within(item).getByRole('button', { name: /^Undo/ }));
+  await waitFor(() => expect(handlers.replaced).toHaveBeenCalledWith(agent));
+  expect(api.updateWebhook).toHaveBeenCalledWith(hookId, {
+    statusIds: [next, done],
+    quietWindowSeconds: 0,
+    undoes: changed.agentChanges[0]!.id,
+  });
+  view.unmount();
+
+  // With one of the old statuses gone, there is nothing to go back to.
+  renderReady({ webhooks: [changed], workspaces: workspaces([[done, 'Done']]) });
+  fireEvent.click(screen.getByRole('button', { name: /^Orchestrator changed/ }));
+  expect(screen.getByRole('listitem')).toHaveTextContent('Done, a missing status');
+  expect(screen.queryByRole('button', { name: /^Undo/ })).not.toBeInTheDocument();
+  cleanup();
+
+  // Following another project since, it still names the statuses it had, with no way back.
+  renderReady({
+    webhooks: [{ ...changed, projectId: null, statusIds: null }],
+    workspaces: workspaces(all),
+  });
+  fireEvent.click(screen.getByRole('button', { name: /^Orchestrator changed/ }));
+  expect(screen.getByRole('listitem')).toHaveTextContent('Status changes: Next, DoneDone');
+  expect(screen.queryByRole('button', { name: /^Undo/ })).not.toBeInTheDocument();
+  cleanup();
+
+  // An agent's mentions alone take no filters, so an old filter cannot come back either.
+  const widened = {
+    ...changed,
+    projectId: null,
+    mentionAgentId: changed.agentChanges[0]!.agent.id,
+    agentTrigger: 'mentions' as const,
+    changeTypes: null,
+    statusIds: null,
+    agentChanges: [
+      {
+        ...changed.agentChanges[0]!,
+        fields: [{ field: 'changeTypes', before: ['moved'], after: null }],
+      },
+    ],
+  };
+  renderReady({ webhooks: [widened], workspaces: workspaces([[done, 'Done']]) });
+  fireEvent.click(screen.getByRole('button', { name: /^Orchestrator changed kinds of change/ }));
+  expect(screen.queryByRole('button', { name: /^Undo/ })).not.toBeInTheDocument();
 });

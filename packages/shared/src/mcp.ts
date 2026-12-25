@@ -1,6 +1,13 @@
 import { z } from 'zod';
 import { activityChangeSchema } from './activity';
-import { agentAccessSchema } from './agents';
+import {
+  agentAccessSchema,
+  agentIconSchema,
+  agentNameSchema,
+  agentSchema,
+  agentSubtitleSchema,
+} from './agents';
+import { colorSchema } from './colors';
 import { reactionEmojiSchema } from './commentReactions';
 import {
   githubReleaseSchema,
@@ -20,6 +27,15 @@ import { timestampSchema } from './sync';
 import { secondaryTagChangesSchema, tagSchema } from './tags';
 import { taskRelationRoleSchema } from './taskRelations';
 import { taskTitleSchema } from './tasks';
+import {
+  webhookAgentTriggerSchema,
+  webhookChangeTypeSchema,
+  webhookChangeTypesSchema,
+  webhookDeliveryStatusSchema,
+  webhookNameSchema,
+  webhookQuietWindowSchema,
+  webhookStatusIdsSchema,
+} from './webhooks';
 
 const uuid = z.uuid();
 const taskRef = uuid.or(
@@ -255,7 +271,63 @@ const structureResult = <T extends z.ZodType>(item: T) =>
 // A stored result from before THR-281 has no instruction snapshot to replay.
 const projectResult = structureResult(project.partial({ instructions: true }));
 const instructionEdit = change(instructionsSchema).extend({ operationId: structureOperationId });
+const isUuid = (value: string) => z.uuid().safeParse(value).success;
 const agentReference = z.string().trim().min(1).max(80);
+const agentLook = agentSchema.pick({
+  id: true,
+  name: true,
+  subtitle: true,
+  color: true,
+  icon: true,
+});
+// Never the address or the signing secret: an address can itself hold a secret (ADR 0015).
+const webhook = z.object({
+  id: uuid,
+  name: z.string(),
+  host: z
+    .string()
+    .nullable()
+    .describe('The receiver’s host. Its full address is shown only in Throw’s Settings.'),
+  project: z
+    .object({ id: uuid, key: z.string(), name: z.string(), trashed: z.boolean() })
+    .nullable()
+    .describe('The one project it follows, or null for every project.'),
+  agent: z
+    .object({ id: uuid, name: z.string() })
+    .nullable()
+    .describe('The agent it is linked to and wakes, or null for a webhook linked to none.'),
+  agentTrigger: webhookAgentTriggerSchema
+    .nullable()
+    .describe(
+      'What wakes the linked agent. mentions: only comments that mention it or reply to it. project_and_mentions: every change in the project, and those comments anywhere. Null without an agent.',
+    ),
+  changeTypes: z
+    .array(webhookChangeTypeSchema)
+    .nullable()
+    .describe('The kinds of change it follows; null for all.'),
+  statusIds: z
+    .array(uuid)
+    .nullable()
+    .describe(
+      'Moves into or out of these statuses count; null for every move, empty for none. Other changes count in every status.',
+    ),
+  statusNames: z.array(z.string()).nullable().describe('The names of statusIds, in order.'),
+  ignoreTokenWrites: z.boolean().describe('Skips changes agents make through MCP.'),
+  ignoreIntegrationWrites: z.boolean().describe('Skips changes GitHub’s connection makes.'),
+  quietWindowSeconds: z
+    .int()
+    .describe('Waits until nothing it follows has changed for this long; 0 sends at once.'),
+  enabled: z.boolean(),
+  lastDelivery: z
+    .object({
+      at: timestampSchema,
+      outcome: webhookDeliveryStatusSchema,
+      responseStatus: z.int().nullable(),
+      error: z.string().nullable(),
+    })
+    .nullable()
+    .describe('How its last delivery went, or null before its first.'),
+});
 const statusResult = structureResult(status.extend({ defaultStatusId: uuid }));
 const tagResult = structureResult(tag);
 
@@ -363,6 +435,69 @@ export const mcpTools = {
     output: structureResult(
       z.object({ id: uuid, name: z.string(), instructions: z.string().nullable() }),
     ),
+  },
+  update_agent: {
+    input: z
+      .strictObject({
+        operationId: structureOperationId,
+        agent: agentReference
+          .optional()
+          .describe(
+            'Target name or UUID, only a UUID when you change a name. Defaults to the acting agent.',
+          ),
+        changes: z
+          .strictObject({
+            name: change(agentNameSchema),
+            subtitle: change(agentSubtitleSchema).describe(
+              'Its role in a few words, such as “Reviews PRs”; null for none.',
+            ),
+            color: change(colorSchema.nullable()),
+            icon: z.strictObject({
+              before: z.string().nullable(),
+              after: agentIconSchema.describe('A bundled project icon’s name, or null.'),
+            }),
+          })
+          .partial()
+          .refine(nonEmpty, 'Supply a change.'),
+      })
+      // A retry sent after the rename would not find the agent under its old name.
+      .refine(({ agent, changes }) => !agent || !changes.name || isUuid(agent), {
+        path: ['agent'],
+        message: 'To change a name, pass agent as its UUID, so that a retry still finds it.',
+      }),
+    output: structureResult(agentLook),
+  },
+  list_webhooks: {
+    input: pageInput,
+    output: uuidPage(webhook),
+  },
+  update_webhook: {
+    input: z.strictObject({
+      operationId: structureOperationId,
+      webhookId: structureId,
+      changes: z
+        .strictObject({
+          name: z.strictObject({ before: z.string(), after: webhookNameSchema }),
+          changeTypes: change(webhookChangeTypesSchema.nullable()).describe(
+            'The whole list of kinds to follow, or null for all.',
+          ),
+          statusIds: z
+            .strictObject({
+              before: z.array(structureId).nullable(),
+              after: webhookStatusIdsSchema.nullable(),
+            })
+            .describe('The whole list of its project’s statuses, or null for every move.'),
+          ignoreTokenWrites: change(z.boolean()),
+          ignoreIntegrationWrites: change(z.boolean()),
+          quietWindowSeconds: change(webhookQuietWindowSchema),
+          enabled: change(z.boolean()),
+        })
+        .partial()
+        .refine(nonEmpty, 'Supply a change.'),
+    }),
+    output: structureResult(webhook).extend({
+      notice: z.string().optional().describe('Something to know about what the change does.'),
+    }),
   },
   create_project: {
     input: z.strictObject({
@@ -687,6 +822,8 @@ const listedAgent = z.object({
   id: uuid,
   name: z.string(),
   subtitle: z.string().nullable(),
+  color: colorSchema.nullable(),
+  icon: z.string().nullable(),
   paused: z.boolean().describe('Calls as a paused agent are refused until its people resume it.'),
   access: agentAccessSchema,
   projectScope: z.enum(['all', 'selected']),

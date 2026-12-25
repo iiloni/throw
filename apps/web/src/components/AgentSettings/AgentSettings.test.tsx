@@ -19,6 +19,7 @@ vi.mock('@/lib/mentionables', () => ({ refreshMentionables }));
 vi.mock('@/lib/haptics', () => ({ haptics: { selection: vi.fn() } }));
 vi.mock('@/lib/compatibility', () => ({
   useMcpInstructionWritesSupport: () => true,
+  useMcpSettingWritesSupport: () => true,
   useInstructionsSupport: () => true,
   useAgentAccessSupport: () => support.agentAccess,
   ensureAgentAccessSupport: support.ensureAgentAccess,
@@ -81,6 +82,7 @@ const agent = (id: string, name: string, extra: Partial<Agent> = {}): Agent => (
   createdAt: '2026-12-01T12:00:00.000Z',
   connections: [],
   sharedConnections: [],
+  agentChanges: [],
   ...extra,
 });
 const reviewer = agent('a1', 'Reviewer', {
@@ -452,6 +454,7 @@ const hook: Webhook = {
   lastDeliveryStatus: null,
   lastResponseStatus: null,
   lastError: null,
+  agentChanges: [],
 };
 const webhookHandlers = {
   retry: vi.fn(),
@@ -582,4 +585,40 @@ test('refreshes linked webhooks when an agent changes, and lists none from an ol
   const old = await showWithWebhooks(inventory({ mentionTargets: false }));
   expect(within(old).queryByText('Orchestrator wake')).toBeNull();
   expect(within(old).queryByText('No webhooks')).toBeNull();
+});
+
+test('shows what an agent changed about an agent, and puts it back (THR-332)', async () => {
+  const renamed = {
+    ...reviewer,
+    agentChanges: [
+      {
+        id: '0199a0a0-0000-7000-8000-0000000000e1',
+        agent: { id: reviewer.id, name: 'Reviewer' },
+        viaTokenName: 'T3 Code laptop',
+        fields: [
+          { field: 'name', before: 'Critic', after: 'Reviewer' },
+          { field: 'color', before: 'dark-blue', after: 'violet' },
+          { field: 'icon', before: 'tag', after: null },
+        ],
+        createdAt: '2026-12-25T07:12:00.000Z',
+      },
+    ],
+  };
+  const card = await show([renamed, spare]);
+  fireEvent.click(
+    within(card).getByRole('button', { name: /^Reviewer changed name, color, icon · / }),
+  );
+  const item = within(card).getByRole('listitem');
+  expect(item).toHaveTextContent('Name: CriticReviewer');
+  expect(item).toHaveTextContent('Color: IndigoViolet');
+  expect(item).toHaveTextContent('Icon: TagNone');
+  api.updateAgent.mockResolvedValue({ ...reviewer, name: 'Critic' });
+  fireEvent.click(within(item).getByRole('button', { name: /^Undo/ }));
+  await screen.findByRole('region', { name: 'Critic' });
+  expect(api.updateAgent).toHaveBeenCalledWith(reviewer.id, {
+    name: 'Critic',
+    color: 'dark-blue',
+    icon: 'tag',
+    undoes: renamed.agentChanges[0]!.id,
+  });
 });

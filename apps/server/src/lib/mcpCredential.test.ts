@@ -18,6 +18,8 @@ const agent = (id: string, name: string, extra: Partial<TokenAgent> = {}): Token
   id: `0199a0a0-0000-7000-8000-0000000000${id}`,
   name,
   subtitle: null,
+  color: null,
+  icon: null,
   instructions: null,
   paused: false,
   access: 'full',

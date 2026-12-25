@@ -27,6 +27,7 @@ import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { api } from '@/lib/api';
 import { WebhookSettingsContext, webhookErrorMessage } from '@/lib/webhookSettings';
+import { WebhookChanges } from './WebhookChanges';
 import {
   changedFilters,
   type FilterValue,
@@ -34,6 +35,7 @@ import {
   filterSummary,
   filtersOf,
   noFilters,
+  quietWindowLabel,
   WebhookFilters,
 } from './WebhookFilters';
 
@@ -79,15 +81,6 @@ function deliverySummary(webhook: Webhook) {
   return webhook.lastDeliveryStatus === 'ok'
     ? `Delivered ${at}`
     : `Failed ${at}${webhook.lastError ? `: ${webhook.lastError}` : ''}`;
-}
-
-/** A quiet window in words: `30 seconds`, `2 minutes`, `1 min 30 s`. */
-function quietWindowLabel(seconds: number) {
-  if (seconds < 60) return `${seconds} second${seconds === 1 ? '' : 's'}`;
-  const minutes = Math.floor(seconds / 60);
-  const rest = seconds % 60;
-  if (rest) return `${minutes} min ${rest} s`;
-  return `${minutes} minute${minutes === 1 ? '' : 's'}`;
 }
 
 export function rowSummary(webhook: Webhook, scope: string) {
@@ -258,6 +251,15 @@ function WebhookList({ inventory }: { inventory: WebhooksResponse }) {
               icon={WebhookIcon}
               label={<span className="break-all">{webhook.name}</span>}
               description={scope ? rowSummary(webhook, scope.label) : 'Workspace access ended'}
+              below={
+                scope && webhook.agentChanges.length > 0 ? (
+                  <WebhookChanges
+                    webhook={webhook}
+                    workspaces={inventory.workspaces}
+                    onChange={settings.replaced}
+                  />
+                ) : undefined
+              }
             >
               {scope ? (
                 <>
