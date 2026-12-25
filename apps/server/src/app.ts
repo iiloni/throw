@@ -18,7 +18,7 @@ import { githubReceiver } from './github/receive';
 import { githubReceiverStore } from './github/store';
 import { bodyLimit, discardUnread } from './lib/bodyLimit';
 import { CLIENT_IP_HEADER, clientIp, proxyList } from './lib/clientIp';
-import { requireCompatibleProtocol } from './lib/protocol';
+import { markAnswer, requireCompatibleProtocol } from './lib/protocol';
 import { requestLogger } from './lib/requestLogger';
 import { mcpEndpoint } from './mcp/http';
 import { oauthManagement } from './mcpOauth/management';
@@ -93,11 +93,14 @@ export function createApp() {
       'electric-cursor',
       'electric-up-to-date',
       'Retry-After',
+      API_PROTOCOL_HEADER,
     ],
   });
   app.use('/api/*', (c, next) =>
     c.req.path === '/api/mcp' || c.req.path.startsWith('/api/oauth/') ? next() : appCors(c, next),
   );
+
+  app.use('/api/*', markAnswer);
 
   // Ahead of every refusal, so a device sending a large file reads why it was refused rather
   // than a broken connection, which it would answer by sending it all again.

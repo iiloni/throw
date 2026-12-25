@@ -9,6 +9,7 @@ import {
   updateAttachmentSchema,
 } from '@throw/shared';
 import { type Context, Hono } from 'hono';
+import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
 import { ATTACHMENT_ACCESS_MS, attachmentLink, readAttachmentAccess } from '../attachments/access';
 import { remakePreview } from '../attachments/previews';
@@ -50,8 +51,10 @@ const REFUSAL_STATUS = {
 function onError(error: Error, c: Context<AppEnv>) {
   if (error instanceof AttachmentError)
     return c.json({ error: error.message, code: error.code }, REFUSAL_STATUS[error.code]);
-  // A device that went away mid-upload, and reads no answer.
-  if (c.req.raw.signal.aborted) return c.json({ error: 'The upload was interrupted' }, 400);
+  // Such as a body that is not JSON.
+  if (error instanceof HTTPException) return error.getResponse();
+  // Cut off on its way, which says nothing about the file, so without an `error` (ADR 0003).
+  if (c.req.raw.signal.aborted) return c.text('The upload was interrupted', 400);
   console.error(error);
   return c.json({ error: 'Internal Server Error' }, 500);
 }

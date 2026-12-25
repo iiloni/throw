@@ -795,7 +795,7 @@ on the server's disk under the row's id.
 | `GET /api/attachments/:id/content?access=…` | The file, or its preview with `&preview=true`; `&download=true` to save it. Ranges and `HEAD` work. |
 | `GET /api/attachments/limits?workspaceId=…` | `{ available, maxBytes, types, quotaBytes, usedBytes }`. |
 
-A refused file answers with a `code`:
+A refused file answers with a `code` beside the `error`:
 
 | Status | `code` | |
 | --- | --- | --- |

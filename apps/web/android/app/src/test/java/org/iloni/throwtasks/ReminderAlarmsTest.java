@@ -170,6 +170,7 @@ public class ReminderAlarmsTest {
         ReminderAlarms.test(context);
         Notification first = notifications.getNotification("test", 0);
         assertEquals(AppIcons.glowColor(context, channel), first.color);
+        assertEquals(R.drawable.ic_stat_throw, first.getSmallIcon().getResId());
         // A preview build switched to Stable, then back, and dev through every icon.
         for (int round = 0; round < 2; round++) {
             for (int i = channel; i >= 0; i--) {
@@ -179,7 +180,7 @@ public class ReminderAlarmsTest {
                 sync(alarms(wall(-1)));
                 Notification posted = notifications.getNotification(TASK, 0);
                 assertEquals(icons[i], AppIcons.glowColor(context, i), posted.color);
-                assertEquals(R.mipmap.ic_launcher_monochrome, posted.getSmallIcon().getResId());
+                assertEquals(R.drawable.ic_stat_throw, posted.getSmallIcon().getResId());
             }
         }
     }

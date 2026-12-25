@@ -166,6 +166,17 @@ export const ensureNotificationsSupport = notifications.ensureSupport;
 export const waitForNotifications = notifications.waitForSupport;
 export const notificationsSupported = notifications.isSupported;
 
+/**
+ * Whether the server marks its answers, going by whether that of the last check arrived marked. A
+ * server from before the mark does not, and a proxy may take it off.
+ */
+let marksAnswers = false;
+
+/** Whether Throw's server may have given this answer, rather than something in front of it. */
+export function mayBeOwnAnswer(response: Response) {
+  return !marksAnswers || response.headers.has(API_PROTOCOL_HEADER);
+}
+
 let checkedUntil = 0;
 let checking: Promise<void> | null = null;
 
@@ -202,6 +213,7 @@ export function checkCompatibility(force = false): Promise<void> {
       const range = compatibilitySchema.safeParse(await response.json());
       // A malformed bootstrap response is retryable, never a Zod write-validation failure.
       if (!range.success) throw new Error('Could not verify API compatibility');
+      marksAnswers = response.headers.has(API_PROTOCOL_HEADER);
       taskSize.remember(server, range.data.taskSize);
       statusColor.remember(server, range.data.statusColor);
       workflowInstructions.remember(server, range.data.workflowInstructions);

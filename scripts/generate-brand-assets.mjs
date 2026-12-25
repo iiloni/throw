@@ -161,6 +161,42 @@ for (const channel of ['stable', 'preview', 'dev']) {
   }
 }
 
+// The notification small icon. Android scales the whole drawable into the status bar's 24 dp
+// box and paints its alpha alone, so the adaptive monochrome layer's safe-zone margin would draw
+// the mark at about 11 dp. Crop its canvas to the mark, centered, with the longer side at 20 dp.
+const monochrome = await readFile(
+  resolve(sourceRoot, 'shared/throw-adaptive-monochrome.svg'),
+  'utf8',
+);
+const monochromeCanvas = 'width="1024" height="1024" viewBox="0 0 1024 1024"';
+assert(
+  monochrome.includes(monochromeCanvas),
+  'The monochrome layer’s canvas changed; review the status bar icon.',
+);
+const monochromePixels = await sharp(Buffer.from(monochrome)).ensureAlpha().raw().toBuffer();
+let [left, top, right, bottom] = [1024, 1024, 0, 0];
+for (let y = 0; y < 1024; y++) {
+  for (let x = 0; x < 1024; x++) {
+    if (monochromePixels[(y * 1024 + x) * 4 + 3] === 0) continue;
+    [left, top] = [Math.min(left, x), Math.min(top, y)];
+    [right, bottom] = [Math.max(right, x + 1), Math.max(bottom, y + 1)];
+  }
+}
+const statusSide = (Math.max(right - left, bottom - top) * 24) / 20;
+const statusX = (left + right - statusSide) / 2;
+const statusY = (top + bottom - statusSide) / 2;
+for (const [density, scale] of densities) {
+  const size = 24 * scale;
+  const cropped = monochrome.replace(
+    monochromeCanvas,
+    `width="${size}" height="${size}" viewBox="${statusX} ${statusY} ${statusSide} ${statusSide}"`,
+  );
+  await output(
+    `${nativeRoot}/main/res/drawable-${density}/ic_stat_throw.png`,
+    await sharp(Buffer.from(cropped)).ensureAlpha().png().toBuffer(),
+  );
+}
+
 for (const ink of ['dark', 'light']) {
   await copy(
     `wordmarks/throw-wordmark-${ink}.svg`,

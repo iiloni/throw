@@ -341,6 +341,41 @@ describe.skipIf(!base)('attachments against Postgres', () => {
     expect(await files()).toEqual([id]);
   });
 
+  it('gives no reason to drop a file whose request was cut off on its way', async () => {
+    const cut = await app.request('http://localhost:3000/api/attachments', {
+      method: 'POST',
+      headers: {
+        [API_PROTOCOL_HEADER]: '1',
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${owner.token}`,
+      },
+      body: '{"id":"0199',
+    });
+    expect([cut.status, await cut.text()]).toEqual([400, 'Malformed JSON in request body']);
+
+    const { id, sent } = announce(await task());
+    await sent;
+    const away = new AbortController();
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        away.abort();
+        controller.error(new Error('gone'));
+      },
+    });
+    const response = await app.request(
+      new Request(`http://localhost:3000/api/attachments/${id}/content`, {
+        method: 'PUT',
+        headers: { [API_PROTOCOL_HEADER]: '1', Authorization: `Bearer ${owner.token}` },
+        body,
+        duplex: 'half',
+        signal: away.signal,
+      } as RequestInit),
+    );
+    expect([response.status, await response.text()]).toEqual([400, 'The upload was interrupted']);
+    expect(await files()).toEqual([]);
+    expect((await put(id)).body.state).toBe('ready');
+  });
+
   it('refuses an id that belongs to another file', async () => {
     const taskId = await task();
     const { id, sent } = announce(taskId);

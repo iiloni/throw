@@ -89,6 +89,25 @@ describe('a context menu', () => {
     expect(haptics.longPress).not.toHaveBeenCalled();
   });
 
+  it('keeps the rest of that touch from what is behind it and from its own items', () => {
+    const onPointerMove = vi.fn();
+    render(
+      <div onPointerMove={onPointerMove}>
+        <Menu />
+      </div>,
+    );
+    const held = row();
+    fireEvent.pointerDown(held, touch);
+    act(() => vi.advanceTimersByTime(LONG_PRESS_MS));
+    fireEvent.pointerMove(held, { ...touch, clientX: 120 });
+    expect(onPointerMove).not.toHaveBeenCalled();
+    fireEvent.pointerUp(screen.getByRole('menuitem', { name: 'Rename' }), touch);
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    // The next touch is an ordinary one.
+    fireEvent.pointerMove(held, touch);
+    expect(onPointerMove).toHaveBeenCalledTimes(1);
+  });
+
   it('is felt once when the browser’s own long press opens it first', () => {
     render(<Menu />);
     fireEvent.pointerDown(row(), touch);

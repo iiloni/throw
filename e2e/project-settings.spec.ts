@@ -2,6 +2,7 @@ import { centre, finger } from './board-helpers';
 import { expect, type Locator, type Page, test } from './fixtures';
 import {
   APP_LOAD_TIMEOUT,
+  OWN_ANSWER,
   shapeRows,
   signUp,
   switcherItem,
@@ -414,7 +415,11 @@ test('offline settings edits persist and replay; refused renames, keys and delet
     .toBe(true);
   await page.route('**/api/statuses/*', async (route) => {
     if (['PATCH', 'DELETE'].includes(route.request().method()))
-      await route.fulfill({ status: 409, json: { error: 'Tasks use this status' } });
+      await route.fulfill({
+        status: 409,
+        headers: OWN_ANSWER,
+        json: { error: 'Tasks use this status' },
+      });
     else await route.continue();
   });
   await statusAction(page, 'Offline review', 'Rename');
@@ -428,7 +433,11 @@ test('offline settings edits persist and replay; refused renames, keys and delet
   await section(page, 'General');
   await page.route('**/api/projects/*', async (route) => {
     if (route.request().method() === 'PATCH')
-      await route.fulfill({ status: 409, json: { error: 'Another project has this key' } });
+      await route.fulfill({
+        status: 409,
+        headers: OWN_ANSWER,
+        json: { error: 'Another project has this key' },
+      });
     else await route.continue();
   });
   await page.getByLabel('Project key', { exact: true }).fill('RACE');
