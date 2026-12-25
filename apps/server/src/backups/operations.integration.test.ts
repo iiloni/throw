@@ -5,13 +5,13 @@ import { join } from 'node:path';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setAside } from '../attachments/storage';
 import { migrationsFolder } from '../db/migrations';
 import { DATABASE, extractFile, openArchive } from './archive';
 import { backUpBeforeUpdate } from './beforeUpdate';
 import { createBackup, restoreBackup } from './operations';
-import { type BackupConfig, listBackups } from './store';
+import { type BackupConfig, listBackups, pruneAfterBackup } from './store';
 import { ZipWriter } from './zip';
 
 const lasting = vi.hoisted(() => ({ value: true }));
@@ -79,6 +79,7 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
       VALUES (${FILE}, ${workspace!}, ${project!}, ${task!}, 'ada', 'photo.png', 'image/png', 'image', 5, 'ready')`;
   });
 
+  afterEach(() => void vi.useRealTimers());
   afterAll(async () => {
     await sql?.end();
     for (const name of databases)
@@ -192,6 +193,34 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
     expect(await sql`SELECT name FROM attachments`).toEqual([{ name: 'photo.png' }]);
   }, 120_000);
 
+  it('keeps the last whole backup while files are missing', async () => {
+    // Names sort by the second they were made in, so each is made on another day.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    let day = 1;
+    const make = () => {
+      vi.setSystemTime(new Date(Date.UTC(2027, 0, day++)));
+      return createBackup(config, everything);
+    };
+    const whole = await make();
+    await rm(file());
+    const partial: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      partial.push(await make());
+      await pruneAfterBackup(config, partial[i]!, 1);
+    }
+    const kept = await listBackups(config);
+    expect(kept.map(({ name }) => name).sort()).toEqual([whole, partial[2]].sort());
+    expect(kept.find(({ name }) => name === partial[2])).toMatchObject({
+      attachments: 0,
+      missingAttachments: 1,
+    });
+    // The files are back, and so is the usual number.
+    await writeFile(file(), 'photo');
+    const next = await make();
+    await pruneAfterBackup(config, next, 1);
+    expect((await listBackups(config)).map(({ name }) => name)).toEqual([next]);
+  }, 120_000);
+
   it('needs no directory for a backup without files', async () => {
     await sql`DELETE FROM attachments`;
     const name = await createBackup(config, { kind: 'manual', includeAttachments: false });
@@ -209,6 +238,7 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
       included: false,
       count: 0,
       bytes: 0,
+      missing: 0,
     });
   }, 120_000);
 });

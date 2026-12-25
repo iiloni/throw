@@ -92,12 +92,13 @@ describe('Throw backup archives', () => {
     // The second file went for good after it was listed.
     const { path, manifest } = await backup({
       dir: from,
+      missing: 2,
       files: [
         { id: FILE, size: 5 },
         { id: GONE, size: 9 },
       ],
     });
-    expect(manifest.attachments).toEqual({ included: true, count: 1, bytes: 5 });
+    expect(manifest.attachments).toEqual({ included: true, count: 1, bytes: 5, missing: 2 });
     const archive = await verifyArchive(path);
     const absent = await absentAttachments(archive, to);
     expect(absent).toEqual([{ id: FILE, size: 5 }]);
@@ -114,7 +115,12 @@ describe('Throw backup archives', () => {
     const { attachments: _, ...older } = { ...manifest, formatVersion: 1 };
     const path = await forge(older, { [DATABASE]: 'PGDMP pretend dump' });
     const archive = await verifyArchive(path);
-    expect(archive.manifest.attachments).toEqual({ included: false, count: 0, bytes: 0 });
+    expect(archive.manifest.attachments).toEqual({
+      included: false,
+      count: 0,
+      bytes: 0,
+      missing: 0,
+    });
     expect(await absentAttachments(archive, dir)).toEqual([]);
   });
 

@@ -14,7 +14,7 @@ import {
   describeBackup,
   destinationStatus,
   listBackups,
-  pruneBackups,
+  pruneAfterBackup,
   readSchedule,
   writeSchedule,
 } from './store';
@@ -71,7 +71,7 @@ export async function runBackup(
       kind,
       includeAttachments: env.BACKUP_ATTACHMENTS,
     });
-    if (keep) await pruneBackups(backupConfig.backupsDir, kind, keep);
+    if (keep) await pruneAfterBackup(backupConfig, name, keep);
     lastBackup = { finishedAt: new Date().toISOString(), name, error: null };
     return name;
   } catch (error) {

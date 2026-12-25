@@ -81,6 +81,11 @@ last seven days are still on the server and come back with the rows that name th
 lets a database-only backup undo a bad update. The CLI prints how many attachments ended up without
 a file.
 
+A backup made while files are missing, as when their volume was left out of the Compose file, still
+succeeds: the rest of the data needs it. The log and the CLI say how many are missing. Such a backup
+does not push out the newest one that has every file, which stays beyond the number kept until a
+whole one replaces it.
+
 Backups from releases before attachments restore as they always have. Those releases refuse a backup
 made by this one, even one without files, as made by a newer version.
 

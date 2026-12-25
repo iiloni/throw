@@ -55,8 +55,10 @@ export const manifestSchema = z.object({
       included: z.boolean(),
       count: z.number().int().nonnegative(),
       bytes: z.number().int().nonnegative(),
+      /** Files its database names that were not on the server. */
+      missing: z.number().int().nonnegative().default(0),
     })
-    .default({ included: false, count: 0, bytes: 0 }),
+    .default({ included: false, count: 0, bytes: 0, missing: 0 }),
   files: z.record(z.string(), fileSchema),
 });
 export type Manifest = z.infer<typeof manifestSchema>;
@@ -74,7 +76,7 @@ type ArchiveInput = Pick<Manifest, 'kind' | 'appVersion' | 'database'> & {
   secret: string;
   dumpFile: string;
   /** Null leaves the files out. */
-  attachments: { dir: string; files: readonly StoredFile[] } | null;
+  attachments: { dir: string; files: readonly StoredFile[]; missing: number } | null;
 };
 
 /** Writes a backup to `path`, which must not exist. The caller removes it on failure. */
@@ -109,7 +111,12 @@ export async function writeArchive(path: string, input: ArchiveInput): Promise<M
       appVersion: input.appVersion,
       secretFingerprint: secretFingerprint(input.secret),
       database: input.database,
-      attachments: { included: input.attachments !== null, count, bytes },
+      attachments: {
+        included: input.attachments !== null,
+        count,
+        bytes,
+        missing: input.attachments?.missing ?? 0,
+      },
       files,
     };
     const encoded = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`);

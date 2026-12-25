@@ -47,6 +47,8 @@ export const backupItemSchema = z.object({
   /** Whether it holds the attachments' files, and how many. Missing from an older server's. */
   includesAttachments: z.boolean().default(false),
   attachments: z.number().int().nonnegative().default(0),
+  /** Attachments in its data whose files the server had already lost when it was made. */
+  missingAttachments: z.number().int().nonnegative().default(0),
   /** False when it was made under another BETTER_AUTH_SECRET: restoring signs everyone out. */
   secretMatches: z.boolean(),
   /** Why this server cannot restore it, or null when it can. */

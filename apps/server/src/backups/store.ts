@@ -106,6 +106,7 @@ export async function describeBackup(config: BackupConfig, name: string): Promis
       tasks: manifest.database.tasks,
       includesAttachments: manifest.attachments.included,
       attachments: manifest.attachments.count,
+      missingAttachments: manifest.attachments.missing,
       secretMatches: manifest.secretFingerprint === secretFingerprint(config.secret),
       problem:
         (manifest.database.latestMigration ?? 0) > known
@@ -124,6 +125,7 @@ export async function describeBackup(config: BackupConfig, name: string): Promis
       tasks: 0,
       includesAttachments: false,
       attachments: 0,
+      missingAttachments: 0,
       secretMatches: true,
       problem: error.message,
     };
@@ -163,14 +165,35 @@ export async function deleteBackup(backupsDir: string, name: string) {
  * Keeps the newest `keep` backups of one kind and removes the older ones. Other kinds are
  * never touched, so a scheduled backup's retention cannot delete one made by hand.
  */
-export async function pruneBackups(backupsDir: string, kind: BackupKind, keep: number) {
+export async function pruneBackups(
+  backupsDir: string,
+  kind: BackupKind,
+  keep: number,
+  spare?: string,
+) {
   const names = (await backupNames(backupsDir))
     .filter((name) => parseBackupFileName(name)?.kind === kind)
     .sort()
     .reverse();
-  const removed = names.slice(Math.max(0, keep));
+  const removed = names.slice(Math.max(0, keep)).filter((name) => name !== spare);
   for (const name of removed) await rm(join(backupsDir, name), { force: true });
   return removed;
+}
+
+/**
+ * Prunes after a new backup. One made while files were missing, as when their volume was left
+ * out of the Compose file, does not replace the last that has them all: that one stays too.
+ */
+export async function pruneAfterBackup(config: BackupConfig, name: string, keep: number) {
+  const { kind, missingAttachments } = await describeBackup(config, name);
+  const whole =
+    missingAttachments > 0
+      ? (await listBackups(config)).find(
+          (backup) =>
+            backup.kind === kind && backup.includesAttachments && backup.missingAttachments === 0,
+        )
+      : undefined;
+  return pruneBackups(config.backupsDir, kind, keep, whole?.name);
 }
 
 /**

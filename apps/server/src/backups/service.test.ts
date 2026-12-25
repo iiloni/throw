@@ -31,6 +31,7 @@ const item = (name: string): BackupItem => ({
   tasks: 0,
   includesAttachments: true,
   attachments: 0,
+  missingAttachments: 0,
   secretMatches: true,
   problem: null,
 });

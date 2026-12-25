@@ -15,6 +15,7 @@ import {
   destinationStatus,
   importBackup,
   listBackups,
+  pruneAfterBackup,
   pruneBackups,
   workDir,
 } from './store';
@@ -44,7 +45,10 @@ const megabytes = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 
 function describe(item: BackupItem) {
   const problem = item.problem ? `  [${item.problem}]` : '';
-  const files = item.includesAttachments ? `${item.attachments} attachments` : 'database only';
+  const missing = item.missingAttachments > 0 ? ` (${item.missingAttachments} missing)` : '';
+  const files = item.includesAttachments
+    ? `${item.attachments} attachments${missing}`
+    : 'database only';
   return `${item.name}  ${megabytes(item.size)}  ${item.tasks} tasks, ${item.users} users, ${files}${problem}`;
 }
 
@@ -95,7 +99,7 @@ async function main() {
       });
       // Backups made before an update share the server's own limit unless told otherwise.
       const kept = keep ?? (kind.data === 'update' ? env.UPDATE_BACKUPS_KEPT : undefined);
-      if (kept) await pruneBackups(config.backupsDir, kind.data, kept);
+      if (kept) await pruneAfterBackup(config, name, kept);
       console.log(describe(await describeBackup(config, name)));
       return;
     }

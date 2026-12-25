@@ -66,10 +66,17 @@ export async function createBackup(config: BackupConfig, options: CreateOptions)
 
     const dumpFile = join(work, DATABASE);
     const startedAt = Date.now();
+    // Asked first: a file named here is still listed below, even if it is removed meanwhile.
+    const expected = options.includeAttachments ? await listedAttachments(config.databaseUrl) : [];
     await dumpDatabase(config.databaseUrl, dumpFile);
-    const attachments = options.includeAttachments
-      ? { dir: attachmentsDir, files: await listOriginals(attachmentsDir, startedAt) }
-      : null;
+    const files = options.includeAttachments ? await listOriginals(attachmentsDir, startedAt) : [];
+    const here = new Set(files.map(({ id }) => id));
+    const missing = expected.filter((id) => !here.has(id)).length;
+    if (missing > 0)
+      console.warn(
+        `The files of ${missing} attachments are not in ${attachmentsDir}, so this backup is without them.`,
+      );
+    const attachments = options.includeAttachments ? { dir: attachmentsDir, files, missing } : null;
     const createdAt = new Date();
     const archive = join(work, 'archive.zip');
     await writeArchive(archive, {
