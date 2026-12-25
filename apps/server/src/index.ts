@@ -3,12 +3,13 @@ import { join } from 'node:path';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
-import { createApp } from './app';
+import { createApp, isFileUpload } from './app';
 import { startAttachmentCleanup } from './attachments/cleanup';
 import { UPLOAD_TIMEOUT_MS } from './attachments/storage';
 import { isBusy, isRestoring, startBackupSchedule } from './backups/service';
 import { env } from './env';
 import { appContentSecurityPolicy, securityHeaders } from './lib/securityHeaders';
+import { closeSlowRequests } from './lib/slowRequests';
 import { startLinkPreviewWorker } from './linkPreviews';
 import { pruneExpiredTickets } from './mcpOauth/tokens';
 import { startNotificationPruner } from './notifications/prune';
@@ -66,10 +67,13 @@ const webhookWorker = startWebhookWorker({ paused: isRestoring });
 // Picks up previews a previous run left pending, then each one a write adds.
 const linkPreviewWorker = startLinkPreviewWorker({ paused: isRestoring });
 
+// Node has one such limit for a whole server, so `closeSlowRequests` keeps its usual five
+// minutes for everything but files.
 const serverOptions = { requestTimeout: UPLOAD_TIMEOUT_MS };
 const server = serve({ fetch: app.fetch, port: env.PORT, serverOptions }, (info) => {
   console.log(`Throw server listening on http://localhost:${info.port}`);
 });
+closeSlowRequests(server, { except: isFileUpload });
 
 // Stop claiming deliveries before exiting. One cut off mid-send is retried once its lease ends.
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {

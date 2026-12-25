@@ -243,6 +243,8 @@ export async function extractAttachments(
   files: readonly StoredFile[],
   dir: string,
 ) {
+  // A server that keeps no attachments may have no such directory, nor be able to make it.
+  if (files.length === 0) return;
   await mkdir(dir, { recursive: true, mode: 0o700 });
   for (const { id } of files)
     await extractFile(archive, `attachments/${id}`, originalPath(id, dir));

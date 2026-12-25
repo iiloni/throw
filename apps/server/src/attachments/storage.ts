@@ -80,13 +80,18 @@ export async function storageProblem(dir = env.ATTACHMENTS_DIR): Promise<string 
 /** What uploads under way have yet to write, which the free space does not show. */
 let expectedBytes = 0;
 
-/** Throws unless a file of `size` bytes can be kept here, besides those on their way. */
-export async function requireStorage(size: number, dir = env.ATTACHMENTS_DIR) {
+/** Throws unless files can be kept here now. */
+export async function requireDirectory(dir = env.ATTACHMENTS_DIR) {
   if (await storageProblem(dir))
     throw new AttachmentError(
       'NO_STORAGE',
       'This server has nowhere to keep attachments yet. Its operator needs to set that up.',
     );
+}
+
+/** Throws unless a file of `size` bytes can be kept here, besides those on their way. */
+export async function requireStorage(size: number, dir = env.ATTACHMENTS_DIR) {
+  await requireDirectory(dir);
   const space = await statfs(dir);
   if (space.bavail * space.bsize < size + expectedBytes + SPACE_MARGIN)
     throw new AttachmentError('NO_SPACE', 'The server is running out of disk space.');
@@ -121,8 +126,8 @@ export async function receiveFile(id: string, body: ReadableStream<Uint8Array>, 
       return part;
     } finally {
       await handle.close().catch(() => {});
-      // What is left of a body that was too long.
-      await reader.cancel().catch(() => {});
+      // Not cancelled: `discardUnread` reads what is left of one that was refused partway.
+      reader.releaseLock();
     }
   } catch (error) {
     await rm(part, { force: true });
@@ -164,12 +169,15 @@ const isFile = (path: string) =>
     () => false,
   );
 
-/** Makes sure a file is in its place, taking it back if it was set aside. */
+/** Makes sure a file is in its place, taking it back if it was set aside. False if it is gone. */
 export async function bringBack(id: string, dir = env.ATTACHMENTS_DIR) {
   if (await isFile(originalPath(id, dir))) return true;
   const found = await rename(removedPath(id, dir), originalPath(id, dir)).then(
     () => true,
-    () => false,
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return false;
+      throw error;
+    },
   );
   if (found) await syncDir(dir);
   return found;

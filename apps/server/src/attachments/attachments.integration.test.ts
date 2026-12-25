@@ -260,12 +260,16 @@ describe.skipIf(!base)('attachments against Postgres', () => {
     expect((await open(path)).status).toBe(200);
   });
 
-  it('reads a refused upload to its end, signed out or outdated', async () => {
-    for (const [headers, status] of [
+  it('reads a refused upload to its end, whoever sent it and however far it got', async () => {
+    const pending = announce(await task(), { size: 1500 });
+    await pending.sent;
+    for (const [headers, status, id = randomUUID()] of [
       [{ [API_PROTOCOL_HEADER]: '1' }, 401],
       [{ [API_PROTOCOL_HEADER]: '999' }, 426],
       [{ [API_PROTOCOL_HEADER]: '1', Authorization: `Bearer ${owner.token}` }, 404],
-    ] as const) {
+      // Too long, which shows in its second of five parts.
+      [{ [API_PROTOCOL_HEADER]: '1', Authorization: `Bearer ${owner.token}` }, 400, pending.id],
+    ] as [Record<string, string>, number, string?][]) {
       let left = 5;
       const body = new ReadableStream<Uint8Array>(
         {
@@ -277,10 +281,12 @@ describe.skipIf(!base)('attachments against Postgres', () => {
         },
         { highWaterMark: 0 },
       );
-      const response = await app.request(
-        `http://localhost:3000/api/attachments/${randomUUID()}/content`,
-        { method: 'PUT', headers, body, duplex: 'half' } as RequestInit,
-      );
+      const response = await app.request(`http://localhost:3000/api/attachments/${id}/content`, {
+        method: 'PUT',
+        headers,
+        body,
+        duplex: 'half',
+      } as RequestInit);
       expect([response.status, left]).toEqual([status, 0]);
     }
   });
@@ -518,6 +524,11 @@ describe.skipIf(!base)('attachments against Postgres', () => {
     expect((await restore()).body).toEqual({ txid: null, state: 'ready' });
     expect(await (await open(path)).text()).toBe('some bytes');
     await request(`attachments/${id}`, 'DELETE');
+    // Not gone while the volume is away, which only its operator can end.
+    lasting.value = false;
+    expect(await restore()).toMatchObject({ status: 503, body: { code: 'NO_STORAGE' } });
+    lasting.value = true;
+    expect(await setAside()).toEqual([id]);
     await rm(join(dir, '.removed', id));
     expect((await restore()).status).toBe(410);
   });

@@ -157,6 +157,6 @@ export async function restoreBackup(
   // Files the replaced data had removed, and this data has again, may still be set aside.
   let missingAttachments = 0;
   for (const id of await listedAttachments(config.databaseUrl))
-    if (!(await bringBack(id, config.attachmentsDir))) missingAttachments += 1;
+    if (!(await bringBack(id, config.attachmentsDir).catch(() => false))) missingAttachments += 1;
   return { manifest, safetyBackup, missingAttachments };
 }

@@ -52,7 +52,7 @@ export const MAX_JSON_BODY_BYTES = 1024 * 1024;
 const jsonBodyLimit = bodyLimit(MAX_JSON_BODY_BYTES);
 
 /** Files are streamed to disk, with limits of their own. */
-const isFileUpload = (path: string) =>
+export const isFileUpload = (path: string) =>
   path === '/api/admin/backups/upload' || /^\/api\/attachments\/[^/]+\/content$/.test(path);
 
 const trustedProxies = proxyList(env.TRUSTED_PROXIES);

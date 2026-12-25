@@ -12,15 +12,22 @@ async function discard(
   { bytes = MAX_DISCARDED_BYTES, ms = MAX_DISCARD_MS } = {},
 ) {
   let size = 0;
-  let timer: NodeJS.Timeout | undefined;
-  const late = new Promise<{ done: true; value?: undefined }>((resolve) => {
-    timer = setTimeout(() => resolve({ done: true }), ms);
-  });
+  let late = false;
+  let giveUp = () => {};
+  const timer = setTimeout(() => {
+    late = true;
+    giveUp();
+  }, ms);
   try {
-    while (size <= bytes) {
-      const { done, value } = await Promise.race([reader.read(), late]);
-      if (done) return;
-      size += value.length;
+    while (size <= bytes && !late) {
+      // A promise of its own for each read. Racing them all against one that outlives them
+      // would keep every chunk in memory until the end.
+      const length = await new Promise<number | null>((resolve, reject) => {
+        giveUp = () => resolve(null);
+        reader.read().then(({ done, value }) => resolve(done ? null : value.length), reject);
+      });
+      if (length === null) return;
+      size += length;
     }
   } catch {
     // The client went away, so nobody reads the answer.

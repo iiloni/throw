@@ -192,6 +192,16 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
     expect(await sql`SELECT name FROM attachments`).toEqual([{ name: 'photo.png' }]);
   }, 120_000);
 
+  it('needs no directory for a backup without files', async () => {
+    await sql`DELETE FROM attachments`;
+    const name = await createBackup(config, { kind: 'manual', includeAttachments: false });
+    // As on a server outside a container whose user cannot make `/data/attachments`.
+    const blocked = join(dir, 'a-file');
+    await writeFile(blocked, '');
+    const elsewhere = { ...config, attachmentsDir: join(blocked, 'attachments') };
+    expect((await restoreBackup(elsewhere, at(name))).missingAttachments).toBe(0);
+  }, 120_000);
+
   it('leaves the files out of the backup before an update', async () => {
     await backUpBeforeUpdate(config, 2);
     const name = await backUpBeforeUpdate({ ...config, appVersion: '0.6.0' }, 2);

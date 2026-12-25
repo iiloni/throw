@@ -19,6 +19,7 @@ import {
   partPath,
   previewPath,
   receiveFile,
+  requireDirectory,
   requireStorage,
   setAside,
   syncDir,
@@ -262,7 +263,11 @@ export async function restoreAttachment(
     if (typeof row === 'string') return row;
     if (!row.deletedAt) return { txid: null, state: stateOf(row) };
     await requireQuota(tx, row.workspaceId, row.size);
-    if (row.status === 'ready' && !(await bringBack(id))) return 'gone';
+    if (row.status === 'ready') {
+      // While its volume is away, a file is not gone.
+      await requireDirectory();
+      if (!(await bringBack(id))) return 'gone';
+    }
     await tx.update(attachments).set({ deletedAt: null }).where(eq(attachments.id, id));
     return { txid: await currentTxid(tx), state: row.status };
   });
