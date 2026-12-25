@@ -737,6 +737,12 @@ export const mcpTools = {
             width: z.int(),
             height: z.int(),
             atSeconds: z.number().nullable().describe('The moment of a video; null for an image.'),
+            sinceSeconds: z
+              .number()
+              .nullable()
+              .describe(
+                'When that picture came on the screen. Well before atSeconds, nothing changed in between, or the video had ended.',
+              ),
           }),
         )
         .describe('The pictures in this answer, in order. They can be smaller than the original.'),

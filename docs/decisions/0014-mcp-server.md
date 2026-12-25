@@ -290,7 +290,8 @@ projects is not found.
   pause, a narrower scope or a revoked token ends an agent's links at once.
 - **An image, inline.** Scaled to fit 1568 px, as WebP on white, for at most 512 KiB.
 - **A video's frames, inline.** Six, evenly spaced, each within 1024 px and 80 KiB and after a line
-  that says when it is. They are a glance, and the only view for a client without a shell, which
+  that says when it is. Each is what the screen showed then: a recording of a still screen goes
+  without new frames, so the line also says since when nothing changed. They are a glance, and the only view for a client without a shell, which
   can ask for up to six moments of its own with `at`. An agent with a shell is told to pull its own.
 - **Why these sizes.** Some clients refuse an answer over 1 MB, and base64 adds a third. The
   data is in `structuredContent` and as text, as for every tool, and pictures follow the text.

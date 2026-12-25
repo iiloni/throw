@@ -307,7 +307,7 @@ describe.skipIf(!base)('attachments over MCP (THR-287)', { timeout: 30_000 }, ()
   it('shows an image within the size clients take, and its original by link', async () => {
     const id = await attach(screenshot, { name: 'shot.png', mimeType: 'image/png' });
     const { data, pictures } = await read(id);
-    expect(data.shown).toEqual([{ width: 1568, height: 784, atSeconds: null }]);
+    expect(data.shown).toEqual([{ width: 1568, height: 784, atSeconds: null, sinceSeconds: null }]);
     expect(pictures).toHaveLength(1);
     expect(pictures[0]!.mimeType).toBe('image/webp');
     expect(await sharp(pictures[0]!.data).metadata()).toMatchObject({
@@ -365,8 +365,19 @@ describe.skipIf(!base)('attachments over MCP (THR-287)', { timeout: 30_000 }, ()
     expect(Buffer.from(original).equals(video)).toBe(true);
 
     const chosen = await read(id, { at: [0.5, 30] });
-    expect(chosen.data.shown).toEqual([{ width: 320, height: 180, atSeconds: 0.5 }]);
+    expect(chosen.data.shown).toEqual([
+      { width: 320, height: 180, atSeconds: 0.5, sinceSeconds: 0.5 },
+    ]);
     expect(chosen.data.notice).toContain('Only 1 of 2 frames');
+
+    const still = await attach(
+      await readFile(new URL('../../../../e2e/fixtures/still.webm', import.meta.url)),
+      { name: 'still.webm', mimeType: 'video/webm' },
+    );
+    expect((await read(still, { at: [3.5] })).content[1]).toEqual({
+      type: 'text',
+      text: 'At 3.5 s, unchanged since 1.9 s:',
+    });
     // Nothing is left beside the originals and previews.
     expect((await readdir(dir)).filter((name) => name.endsWith('.tmp'))).toEqual([]);
   });
@@ -421,7 +432,11 @@ describe.skipIf(!base)('attachments over MCP (THR-287)', { timeout: 30_000 }, ()
     const refused = await post(agent.secret, 'get_attachment', { attachment: id });
     expect(refused.status).toBe(403);
     expect(await refused.text()).not.toContain('access=');
+    // Opening it is not the agent calling, which is what Settings shows.
+    await sql`UPDATE mcp_tokens SET last_used_at = '2026-01-01' WHERE id = ${agent.tokenId}`;
     expect((await download(url)).status).toBe(404);
+    const [token] = await sql`SELECT last_used_at FROM mcp_tokens WHERE id = ${agent.tokenId}`;
+    expect(token!.last_used_at.getUTCMonth()).toBe(0);
     await setAgent(agent.agentId, { paused: false });
     expect((await download(url)).status).toBe(200);
   });

@@ -96,7 +96,11 @@ const viewInTurn = lane(1);
 const execute = promisify(execFile);
 
 /** Runs FFmpeg or ffprobe within the limits, without the server's environment and its secrets. */
-async function run(tool: 'ffmpeg' | 'ffprobe', args: string[], signal?: AbortSignal) {
+async function run(
+  tool: 'ffmpeg' | 'ffprobe',
+  args: string[],
+  { signal, maxBuffer = 1024 * 1024 }: { signal?: AbortSignal; maxBuffer?: number } = {},
+) {
   const { stdout } = await execute(
     'sh',
     ['-c', 'ulimit -v "$0"; exec "$@"', String(FFMPEG_MEMORY_KB), tool, ...args],
@@ -105,8 +109,7 @@ async function run(tool: 'ffmpeg' | 'ffprobe', args: string[], signal?: AbortSig
       timeout: TIMEOUT_MS,
       killSignal: 'SIGKILL',
       signal,
-      // The times of an hour's frames are about 2 MiB.
-      maxBuffer: 4 * 1024 * 1024,
+      maxBuffer,
     },
   );
   return stdout;
@@ -173,11 +176,19 @@ export function readProbe(json: string, kind: 'video' | 'audio'): MediaInfo {
   };
 }
 
-/** Writes one frame of a video as a WebP: its first, or the first from `seekMs` on. */
+/**
+ * Writes one frame of a video as a WebP: its first, or the one `skipMs` after `fromMs`. Decoding
+ * starts at the keyframe before `fromMs`, and what comes before the frame is dropped.
+ */
 function grabFrame(
   source: string,
   target: string,
-  { edge, quality, seekMs }: { edge: number; quality: number; seekMs?: number },
+  {
+    edge,
+    quality,
+    fromMs,
+    skipMs,
+  }: { edge: number; quality: number; fromMs?: number; skipMs?: number },
   signal?: AbortSignal,
 ) {
   return run(
@@ -190,9 +201,10 @@ function grabFrame(
       '-threads',
       '1',
       ...INPUT,
-      ...(seekMs === undefined ? [] : ['-ss', (seekMs / 1000).toFixed(6)]),
+      ...(fromMs ? ['-ss', (fromMs / 1000).toFixed(6)] : []),
       '-i',
       source,
+      ...(skipMs ? ['-ss', (skipMs / 1000).toFixed(6)] : []),
       '-map',
       '0:v:0',
       '-frames:v',
@@ -211,7 +223,7 @@ function grabFrame(
       '1',
       target,
     ],
-    signal,
+    { signal },
   );
 }
 
@@ -261,7 +273,14 @@ export async function inspectMedia(
 }
 
 /** A picture for an agent: a WebP, and the moment of the video it shows, or null for an image. */
-export type Picture = { data: Buffer; width: number; height: number; atMs: number | null };
+export type Picture = {
+  data: Buffer;
+  width: number;
+  height: number;
+  atMs: number | null;
+  /** When it came on the screen, which can be well before `atMs` while nothing moved. */
+  sinceMs: number | null;
+};
 
 /** The image as a WebP within a box and a number of bytes, giving up quality before size. */
 async function fitImage(source: string | Buffer, { edge, bytes }: { edge: number; bytes: number }) {
@@ -293,11 +312,14 @@ async function fitImage(source: string | Buffer, { edge, bytes }: { edge: number
   return null;
 }
 
+type Frame = { ms: number; key: boolean };
+
 /**
- * When each of a video's frames appears, in milliseconds from its start and in order. Read without
- * decoding any, so it is quick, and it gives a length to videos that lack one, as browsers record.
+ * When each of a video's frames appears, from its start and in order, and when the last one ends.
+ * Read without decoding any, so it is quick, and it gives a length to videos that lack one, as
+ * browsers record. `indexed` is false for the containers FFmpeg cannot find keyframes in.
  */
-async function frameTimes(source: string, signal: AbortSignal) {
+async function readFrames(source: string, signal: AbortSignal) {
   const lines = await run(
     'ffprobe',
     [
@@ -307,27 +329,53 @@ async function frameTimes(source: string, signal: AbortSignal) {
       '-select_streams',
       'v:0',
       '-show_entries',
-      'packet=pts_time:format=start_time',
+      'packet=pts_time,dts_time,duration_time,flags:format=format_name,start_time',
       '-of',
       'csv',
       source,
     ],
-    signal,
+    // Some 50 bytes a frame: three hours at 60 a second. One is read at a time.
+    { signal, maxBuffer: 32 * 1024 * 1024 },
   );
-  const times: number[] = [];
+  const frames: (Frame & { endMs: number })[] = [];
   // Some containers do not count from zero, but seeking does.
   let start = 0;
+  let indexed = true;
   for (const line of lines.split('\n')) {
-    const [what, value = ''] = line.split(',');
-    const ms = Number.parseFloat(value) * 1000;
-    if (Number.isNaN(ms)) continue;
-    if (what === 'format') start = ms;
-    else times.push(ms);
+    const fields = line.split(',');
+    if (fields[0] === 'format') {
+      start = Number.parseFloat(fields.at(-1)!) * 1000 || 0;
+      indexed = !/^mpeg(ts)?$/.test(fields[1] ?? '');
+    } else if (fields[0] === 'packet') {
+      const [, shown = '', decoded = '', duration = '', flags = ''] = fields;
+      // AVI has only the second.
+      const ms = Number.parseFloat(shown === 'N/A' ? decoded : shown) * 1000;
+      if (Number.isNaN(ms)) continue;
+      const endMs = ms + (Number.parseFloat(duration) * 1000 || 0);
+      frames.push({ ms, endMs, key: flags.startsWith('K') });
+    }
   }
-  return times
-    .map((ms) => ms - start)
-    .filter((ms) => ms >= 0)
-    .sort((one, other) => one - other);
+  const shown = frames
+    .map(({ ms, endMs, key }) => ({ ms: ms - start, endMs: endMs - start, key }))
+    .filter(({ ms }) => ms >= 0)
+    .sort((one, other) => one.ms - other.ms);
+  return { frames: shown, endMs: shown.at(-1)?.endMs ?? null, indexed };
+}
+
+/** Where to start decoding for the frame on the screen at `atMs`, and what to drop before it. */
+function seekFor(frames: readonly Frame[], indexed: boolean, atMs: number) {
+  // Seeking by itself finds the next frame, but a recording of a still screen can go seconds
+  // without one.
+  const index = Math.max(
+    0,
+    frames.findLastIndex(({ ms }) => ms <= atMs),
+  );
+  const frame = frames[index]?.ms ?? atMs;
+  const key = frames.slice(0, index + 1).findLast((one) => one.key)?.ms ?? frame;
+  // A millisecond early, as the times are rounded. Without an index a seek lands anywhere nearby,
+  // and landing past the keyframe would lose every frame up to the next one.
+  const fromMs = Math.max(0, key - (indexed ? 1 : 1000));
+  return { sinceMs: frame, fromMs, skipMs: Math.max(0, frame - fromMs - 1) };
 }
 
 /** Evenly spaced moments, away from the very start and end, which are often blank. */
@@ -341,21 +389,22 @@ async function viewFrames(
   at: readonly number[] | undefined,
   signal: AbortSignal,
 ) {
-  const frames = await frameTimes(source, signal).catch(() => []);
-  const length = durationMs ?? frames.at(-1) ?? null;
+  const { frames, endMs, indexed } = await readFrames(source, signal).catch(() => ({
+    frames: [],
+    endMs: null,
+    indexed: true,
+  }));
   const pictures: Picture[] = [];
-  for (const atMs of new Set(at ?? spacedTimes(length ?? 0))) {
+  for (const atMs of new Set(at ?? spacedTimes(durationMs ?? endMs ?? 0))) {
     if (signal.aborted) break;
-    if (length !== null && atMs > length) continue;
-    // Seeking finds the next frame, but the one on the screen came before: a recording of a still
-    // screen can go seconds without a new one. A little earlier, as the times are rounded.
-    const frame = frames.findLast((ms) => ms <= atMs) ?? frames[0] ?? atMs;
-    const seekMs = Math.max(0, frame - 1);
+    // One that does not say how long it is may stay on its last frame.
+    if (durationMs !== null && atMs > durationMs) continue;
+    const { sinceMs, ...seek } = seekFor(frames, indexed, atMs);
     try {
-      await grabFrame(source, scratch, { edge: FRAME_VIEW.edge, quality: 90, seekMs }, signal);
+      await grabFrame(source, scratch, { edge: FRAME_VIEW.edge, quality: 90, ...seek }, signal);
       // Its bytes, as sharp caches files by path and each frame is written to the same one.
       const picture = await fitImage(await readFile(scratch), FRAME_VIEW);
-      if (picture) pictures.push({ ...picture, atMs });
+      if (picture) pictures.push({ ...picture, atMs, sinceMs });
     } catch {
       // Past the end, damaged there, or out of time. The other frames are still worth seeing.
     } finally {
@@ -384,7 +433,7 @@ export async function viewMedia(
     if (kind === 'video')
       return viewFrames(source, durationMs, scratch, at, AbortSignal.timeout(VIEW_MS));
     const picture = await fitImage(source, IMAGE_VIEW);
-    return picture ? [{ ...picture, atMs: null }] : [];
+    return picture ? [{ ...picture, atMs: null, sinceMs: null }] : [];
   };
   const wait = AbortSignal.timeout(VIEW_WAIT_MS);
   return viewInTurn(() => inTurn(look, wait), wait).catch(() => (started ? [] : 'busy'));

@@ -100,10 +100,9 @@ describe.skipIf(!ffmpeg)('videos', () => {
     expect(known.map(({ atMs }) => atMs)).toEqual([83, 250, 417, 583, 750, 917]);
     expect(known[0]).toMatchObject({ width: 320, height: 180 });
     expect(known[0]!.data.equals(known[5]!.data)).toBe(false);
-    // Its last frame appears at 11/12 of a second, which stands in for its length.
     const unknown = await viewMedia(source, { kind: 'video', durationMs: null }, preview);
     expect(unknown).toHaveLength(6);
-    expect(unknown).toMatchObject([{ atMs: 76 }, {}, {}, {}, {}, { atMs: 840 }]);
+    expect(unknown).toMatchObject([{ atMs: 83 }, {}, {}, {}, {}, { atMs: 917 }]);
     expect(await readdir(dir)).toEqual(['source']);
 
     // Between two frames the earlier one is still on the screen, as is the last until the end.
@@ -129,5 +128,36 @@ describe.skipIf(!ffmpeg)('videos', () => {
     await writeFile(source, `ffconcat version 1.0\nfile '${other}'\n`);
     expect(await viewMedia(source, video, preview, [0])).toEqual([]);
     expect(await viewMedia(source, { ...video, durationMs: null }, preview)).toEqual([]);
+  }, 30_000);
+
+  it('show the frame on the screen at each moment, whatever the container', async () => {
+    // Both are a grey that gets lighter every second (see their README).
+    const secondsSeen = async (name: string, durationMs: number | null, at: number[]) => {
+      await copyFile(new URL(`../../../../e2e/fixtures/${name}`, import.meta.url), source);
+      const pictures = await viewMedia(source, { kind: 'video', durationMs }, preview, at);
+      if (pictures === 'busy') throw new Error('busy');
+      return Promise.all(
+        pictures.map(async ({ data, sinceMs }) => {
+          const { channels } = await sharp(data).stats();
+          return [Math.round((channels[0]!.mean - 5) / 35), Math.round(sinceMs!)];
+        }),
+      );
+    };
+    // MPEG-TS has no index of its keyframes, which are three seconds apart here.
+    expect(await secondsSeen('gop.m2ts', 6000, [0, 1050, 2950, 3000, 4050, 5990])).toEqual([
+      [0, 0],
+      [1, 1000],
+      [2, 2900],
+      [3, 3000],
+      [4, 4000],
+      [5, 5900],
+    ]);
+    // Nothing moves from 2 to 4 seconds nor from 5 on, and it does not say how long it is.
+    expect(await secondsSeen('still.webm', null, [500, 3500, 4000, 9000])).toEqual([
+      [0, 500],
+      [1, 1900],
+      [4, 4000],
+      [4, 4900],
+    ]);
   }, 30_000);
 });

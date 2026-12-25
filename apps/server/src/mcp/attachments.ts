@@ -17,9 +17,17 @@ function noticeFor(kind: string, shown: number | 'busy', wanted: number) {
   if (kind === 'video' && shown === 0)
     return 'Throw could not read any of the frames, as past the end or in a damaged file. Download the original.';
   if (kind === 'video' && shown < wanted)
-    return `Only ${shown} of ${wanted} frames could be read, as others were past the end or took too long. Ask for other moments with at, or download the original.`;
+    return `Only ${shown} of ${wanted} frames could be read, as others were past the end or took too long, or the video does not say how long it is. Ask for other moments with at, or download the original.`;
   return undefined;
 }
+
+/** A picture that stayed this long is said to have: nothing moved, or the recording had ended. */
+const STILL_MS = 1000;
+const seconds = (ms: number) => Math.round(ms) / 1000;
+const caption = (atMs: number, sinceMs: number) =>
+  atMs - sinceMs >= STILL_MS
+    ? `At ${seconds(atMs)} s, unchanged since ${seconds(sinceMs)} s:`
+    : `At ${seconds(atMs)} s:`;
 
 /**
  * One attached file for an agent (ADR 0014): a link to the original, whatever it is, and what
@@ -42,7 +50,7 @@ export async function getAttachment(actor: McpActor, input: McpInput<'get_attach
       'Throw’s server does not have this file now, though it is still listed. Its operator needs to bring it back.',
     );
 
-  const at = input.at?.map((seconds) => Math.round(seconds * 1000));
+  const at = input.at?.map((moment) => Math.round(moment * 1000));
   const view = await viewMedia(originalPath(id), attachment, partPath(id), at);
   const pictures = view === 'busy' ? [] : view;
   // Made last, so the hour starts when the agent has the link.
@@ -55,10 +63,11 @@ export async function getAttachment(actor: McpActor, input: McpInput<'get_attach
       url: `${publicUrl.origin}${attachmentLink(actor.userId, id, now, agent)}`,
       expiresAt: new Date(now + ATTACHMENT_ACCESS_MS).toISOString(),
     },
-    shown: pictures.map(({ width, height, atMs }) => ({
+    shown: pictures.map(({ width, height, atMs, sinceMs }) => ({
       width,
       height,
-      atSeconds: atMs === null ? null : atMs / 1000,
+      atSeconds: atMs === null ? null : seconds(atMs),
+      sinceSeconds: sinceMs === null ? null : seconds(sinceMs),
     })),
     notice: noticeFor(
       kind,
@@ -66,8 +75,10 @@ export async function getAttachment(actor: McpActor, input: McpInput<'get_attach
       at ? new Set(at).size : MAX_ATTACHMENT_FRAMES,
     ),
   };
-  const content: CallToolResult['content'] = pictures.flatMap(({ data, atMs }) => [
-    ...(atMs === null ? [] : [{ type: 'text' as const, text: `At ${atMs / 1000} s:` }]),
+  const content: CallToolResult['content'] = pictures.flatMap(({ data, atMs, sinceMs }) => [
+    ...(atMs === null || sinceMs === null
+      ? []
+      : [{ type: 'text' as const, text: caption(atMs, sinceMs) }]),
     { type: 'image' as const, data: data.toString('base64'), mimeType: 'image/webp' },
   ]);
   return new WithContent(result, content);
