@@ -88,8 +88,9 @@ such as taking the flag from the previous default status, may not happen there, 
 until the stream goes on. Taken writes do not count as unsynced changes when signing out, which
 deletes them with the outbox.
 
-That needs every transaction the server names to stream: a change waits for its own over whatever
-newer streams, for up to half a minute. Throw relies on Electric for it. A project or status set to
+That needs every transaction the server names to stream. A change whose own never does ends when a
+later one of this device to the same row streams. Until then it shows over what other devices change,
+for up to half a minute. Throw relies on Electric for it not to happen. A project or status set to
 the value it has already answers a real id, not `{ txid: null }`, so that an edit whose first
 response was lost is still kept. Electric (measured on 1.8.1) streams every `UPDATE` in a shape whose
 filter has a subquery, as the `workspace_members` one, even one that changes nothing. In a shape

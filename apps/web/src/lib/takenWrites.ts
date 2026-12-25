@@ -57,7 +57,7 @@ export interface SavedRows {
 
 type Streamed = { utils: { awaitTxId: (txid: number, timeout: number) => Promise<boolean> } };
 
-type Held = TakenMutation & { shown: boolean; over: boolean };
+type Held = TakenMutation & { shown: boolean; over: boolean; onEnd: () => void };
 type Entry = { held: Held[]; kept: Promise<void>; keepingAgain?: boolean };
 /** What is drawn over a row, and what it was made from. */
 type Overlay = { transaction: Transaction; row: object | undefined; from: Held[] };
@@ -234,6 +234,7 @@ export class TakenWrites {
       ...mutation,
       shown: false,
       over: !isNewest(index),
+      onEnd: () => {},
     }));
     const entry: Entry = { held, kept };
     kept.catch(() => {});
@@ -279,6 +280,7 @@ export class TakenWrites {
         utils.awaitTxId(held.txid, FOREVER).then(
           () => {
             streamed = true;
+            this.endBefore(held);
             resolve();
           },
           // The collection has stopped. It may start again.
@@ -319,7 +321,10 @@ export class TakenWrites {
       // The stream may have moved on since the write was sent.
       if (stream.position) look();
     });
-    await Promise.race([arrived, lost]);
+    const ended = new Promise<void>((resolve) => {
+      held.onEnd = resolve;
+    });
+    await Promise.race([arrived, lost, ended]);
     unfollow();
     this.end(held);
     try {
@@ -330,10 +335,22 @@ export class TakenWrites {
     return !this.device?.rows.isBehind(id);
   }
 
+  /**
+   * Ends the changes to a row that the server made before one that has streamed. They have streamed
+   * too, or never will: Electric leaves out a transaction that changed nothing. Followed any
+   * further, one of those would take its place after newer changes and be shown over them.
+   */
+  private endBefore({ txid, mutation: { globalKey } }: Held) {
+    for (const { held } of this.entries.values())
+      for (const each of held)
+        if (each.mutation.globalKey === globalKey && each.txid < txid) this.end(each);
+  }
+
   /** Leaves it to the synced rows. */
   private end(held: Held) {
     if (held.over) return;
     held.over = true;
+    held.onEnd();
     this.draw(held);
   }
 

@@ -247,6 +247,53 @@ describe('a page that opens after a write was taken', () => {
     expect(page.text()).toBe('two');
   });
 
+  it('never shows one that changed nothing over a later change that streamed', async () => {
+    const kept = device();
+    kept.saved.position = at('10_0');
+    const first = kept.open();
+    // The server had this value already, so its transaction never streams.
+    await first.take('nothing', 'one', 7);
+    await first.take('later', 'two', 8);
+    first.writes.show('nothing');
+    first.stream(at('12_0'), { id: 'a', text: 'two' }, 8);
+    await settle();
+    expect(first.text()).toBe('two');
+    expect(kept.taken.size).toBe(0);
+  });
+
+  it('does not show it on the next page either, when this one closes at once', async () => {
+    const kept = device();
+    kept.saved.position = at('10_0');
+    const first = kept.open();
+    await first.take('nothing', 'one', 7);
+    await first.take('later', 'two', 8);
+    // Neither is forgotten before the page closes.
+    kept.store.forget = async () => {};
+    first.stream(at('12_0'), { id: 'a', text: 'two' }, 8);
+    await settle();
+    const next = kept.open();
+    await next.writes.restore();
+    expect(next.text()).toBe('two');
+    next.stream(at('13_0'), { id: 'a', text: 'theirs' }, 9);
+    await settle();
+    expect(next.text()).toBe('theirs');
+  });
+
+  // An accepted limit (ADR 0002). Another device's change that streams first is as a rule older than
+  // this one, which is still to come, and nothing here says that it never will: transaction ids are
+  // not in the order of commits. No request in Throw answers with a transaction that never streams,
+  // which `e2e/taken-changes.spec.ts` checks. If this passes, the limit is gone: make it an `it`.
+  it.fails('never shows one that changed nothing over a newer change of another device', async () => {
+    const kept = device();
+    kept.saved.position = at('10_0');
+    const page = kept.open();
+    await page.take('nothing', 'one', 7);
+    page.writes.show('nothing');
+    page.stream(at('12_0'), { id: 'a', text: 'theirs' }, 8);
+    await settle();
+    expect(page.text()).toBe('theirs');
+  });
+
   it('shows a row it made, and hides one it deleted', async () => {
     for (const [type, before, after] of [
       ['insert', null, 'mine'],
