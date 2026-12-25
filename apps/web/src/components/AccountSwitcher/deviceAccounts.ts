@@ -42,19 +42,28 @@ export function switchTo(account: Account) {
   return true;
 }
 
-/** The sign-out waiting to be confirmed; `SignOutAccountHost` asks. */
-export const signOutRequest = createStore<{ account: Account; pending: number } | null>(null);
+/** What signing out would delete that the server does not have, or null for nothing. */
+export function unsyncedWarning(pending: number | null) {
+  if (pending === 0) return null;
+  if (pending === null)
+    return 'This device could not be checked for changes that have not reached the server. Signing out deletes any there are.';
+  return pending === 1
+    ? 'Signing out deletes 1 change that has not reached the server.'
+    : `Signing out deletes ${pending} changes that have not reached the server.`;
+}
+
+/**
+ * The sign-out waiting to be confirmed; `SignOutAccountHost` asks. `pending` is null when the
+ * device could not say how many changes are unsynced.
+ */
+export const signOutRequest = createStore<{ account: Account; pending: number | null } | null>(
+  null,
+);
 
 /** Signing out deletes the account's data on the device, so it is always asked first. */
 export async function askToSignOut(account: Account) {
   if (account.user.id === getSignedInUser()?.id && !canLeave('signing out')) return false;
-  let pending: number;
-  try {
-    pending = await unsyncedChanges(account);
-  } catch {
-    toast.error('Could not check for unsynced changes. Your account is still signed in.');
-    return false;
-  }
+  const pending = await unsyncedChanges(account).catch(() => null);
   haptics.toggle();
   signOutRequest.set({ account, pending });
   return true;

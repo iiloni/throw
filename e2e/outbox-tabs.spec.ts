@@ -1,6 +1,6 @@
 import { card, taskRow, workspaceFixture } from './board-helpers';
 import { expect, type Page, type Route, test } from './fixtures';
-import { APP_LOAD_TIMEOUT, waitForDeviceSync, waitForQueuedWrites } from './helpers';
+import { APP_LOAD_TIMEOUT, shapeRows, waitForDeviceSync, waitForQueuedWrites } from './helpers';
 
 // Tabs share one outbox per account (ADR 0002).
 
@@ -18,6 +18,17 @@ const syncStatus = (page: Page) =>
     const { getSyncStatus } = await import(/* @vite-ignore */ '/src/lib/syncStatus.ts');
     return getSyncStatus() as { pending: number; offline: boolean; sharedTab: boolean };
   });
+
+/** What the device still keeps of an account: its SQLite files and its outbox. */
+const leftOf = (page: Page, userId: string) =>
+  page.evaluate(async (userId) => {
+    const left: string[] = [];
+    const root = await navigator.storage.getDirectory();
+    for await (const name of root.keys()) if (name.startsWith(`throw-${userId}`)) left.push(name);
+    for (const { name } of await indexedDB.databases())
+      if (name === `throw-outbox-${userId}`) left.push(name);
+    return left;
+  }, userId);
 
 async function openSecondTab(page: Page, title: string) {
   const tab = await page.context().newPage();
@@ -70,6 +81,64 @@ test('a tab that closes leaves the outbox to the next, which sends each change o
   await expect(card(second, 'Second')).toBeVisible();
   // Once each, in order, besides the one whose answer was lost.
   expect(sent).toEqual(['First', 'First', 'Second']);
+  await expect.poll(() => syncStatus(second)).toMatchObject({ pending: 0, sharedTab: false });
+});
+
+test('a change made just after another tab closed comes after what that tab left', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'The outbox does not depend on the layout.');
+  test.slow();
+  const fixture = await workspaceFixture(page);
+  const taskId = fixture.ids['Bake bread']!;
+  const projectId = fixture.projectIds.Garden!;
+  // The server applies a project's changes as they arrive. It refuses a task's that replaces
+  // something else than what it has (ADR 0005).
+  const renameBoth = (tab: Page, name: string) =>
+    tab.evaluate(
+      async ({ projectId, taskId, name }) => {
+        const { updateProject } = await import(/* @vite-ignore */ '/src/lib/projects.ts');
+        const { updateTask } = await import(/* @vite-ignore */ '/src/lib/tasks.ts');
+        // Together, so that neither is made with what the other tab left already on screen.
+        updateProject(projectId, { name });
+        updateTask(taskId, { title: name });
+      },
+      { projectId, taskId, name },
+    );
+  const second = await openSecondTab(page, 'Bake bread');
+  await page.route('**/api/**', (route) => route.abort('connectionrefused'));
+  await renameBoth(page, 'Older');
+  await waitForQueuedWrites(page);
+  await page.close();
+  const sent: string[] = [];
+  second.on('request', (request) => {
+    if (request.method() === 'PATCH' && request.url().endsWith(`/api/projects/${projectId}`))
+      sent.push(request.postDataJSON().name);
+  });
+  // The browser lets go of the closed tab's lock a moment later.
+  await expect
+    .poll(() =>
+      second.evaluate(async (lock) => {
+        const { held = [] } = await navigator.locks.query();
+        return held.some(({ name }) => name === lock);
+      }, `throw-outbox-${fixture.user.id}`),
+    )
+    .toBe(false);
+  expect((await syncStatus(second)).sharedTab).toBe(true);
+  await renameBoth(second, 'Newer');
+
+  await expect.poll(() => sent, { timeout: APP_LOAD_TIMEOUT }).toHaveLength(2);
+  expect(sent).toEqual(['Older', 'Newer']);
+  // Electric streams them a moment after the server has them.
+  await expect
+    .poll(async () => {
+      const projects = await shapeRows(second.request, 'projects', fixture.headers);
+      const task = await taskRow(second, fixture.headers, taskId);
+      return [projects.find(({ id }) => id === projectId)?.name, task?.title];
+    })
+    .toEqual(['Newer', 'Newer']);
+  await expect(card(second, 'Newer')).toBeVisible();
   await expect.poll(() => syncStatus(second)).toMatchObject({ pending: 0, sharedTab: false });
 });
 
@@ -132,4 +201,208 @@ test('tabs opened at once all keep a copy on the device', async ({ page, context
     });
     expect(stored).toBe(true);
   }
+});
+
+test('signing out asks first about changes another tab has queued', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'The outbox does not depend on the layout.');
+  test.slow();
+  const fixture = await workspaceFixture(page);
+  const id = fixture.ids['Bake bread']!;
+  // Opened before the change, so it has not counted it.
+  const second = await openSecondTab(page, 'Bake bread');
+  await second.goto('/settings/account');
+  const signOut = second.getByRole('button', { name: 'Sign out', exact: true });
+  await expect(signOut).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  let offline = true;
+  await page.route('**/api/**', (route) =>
+    offline ? route.abort('connectionrefused') : route.fallback(),
+  );
+  await rename(page, id, 'Queued in the first tab');
+  await waitForQueuedWrites(page);
+
+  await signOut.click();
+  const confirm = second.getByRole('dialog', { name: 'Sign out?' });
+  await expect(confirm).toContainText('Signing out deletes 1 change');
+  await confirm.getByRole('button', { name: 'Cancel' }).click();
+  await expect(confirm).toBeHidden();
+  // Nothing was deleted: the change still reaches the server.
+  offline = false;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect
+    .poll(async () => (await taskRow(second, fixture.headers, id))?.title, {
+      timeout: APP_LOAD_TIMEOUT,
+    })
+    .toBe('Queued in the first tab');
+  await expect.poll(async () => (await syncStatus(page)).pending).toBe(0);
+});
+
+test('a sign-out cut short with its tab leaves the account able to save', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'Signing out does not depend on the layout.');
+  test.slow();
+  const fixture = await workspaceFixture(page);
+  const id = fixture.ids['Bake bread']!;
+  const second = await openSecondTab(page, 'Bake bread');
+  // The server never hears of it. Held in the page, since a browser can still send a request that
+  // a test holds once its tab closes, and before it loads, since the auth client keeps `fetch`.
+  await second.addInitScript(() => {
+    const send = window.fetch;
+    window.fetch = (input, init) =>
+      (input instanceof Request ? input.url : String(input)).endsWith('/api/auth/sign-out')
+        ? new Promise(() => {})
+        : send(input, init);
+  });
+  await second.goto('/settings/account');
+  await second.getByRole('button', { name: 'Sign out', exact: true }).click({
+    timeout: APP_LOAD_TIMEOUT,
+  });
+  const marked = () =>
+    page.evaluate(
+      () => Object.keys(localStorage).filter((key) => key.includes('account-removed')).length,
+    );
+  await expect.poll(marked).toBe(1);
+  await expect(rename(page, id, 'While signing out')).rejects.toThrow('signing out');
+  await second.close();
+
+  await expect.poll(marked).toBe(0);
+  await rename(page, id, 'Saved after all');
+  await expect
+    .poll(async () => (await taskRow(page, fixture.headers, id))?.title, {
+      timeout: APP_LOAD_TIMEOUT,
+    })
+    .toBe('Saved after all');
+});
+
+test('signing out with the account open in two tabs takes it, and its data, off the device', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'Signing out does not depend on the layout.');
+  test.slow();
+  const fixture = await workspaceFixture(page);
+  // Has the account's database open, which keeps the tab below from deleting it.
+  const second = await openSecondTab(page, 'Bake bread');
+  await second.goto('/settings/account');
+  await second.getByRole('button', { name: 'Sign out', exact: true }).click({
+    timeout: APP_LOAD_TIMEOUT,
+  });
+  for (const tab of [page, second]) {
+    await expect(tab).toHaveURL(/\/login/, { timeout: APP_LOAD_TIMEOUT });
+  }
+  await expect.poll(() => leftOf(page, fixture.user.id), { timeout: APP_LOAD_TIMEOUT }).toEqual([]);
+});
+
+test('the tab that keeps the outbox still has it after it reloads, with another open', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'The outbox does not depend on the layout.');
+  test.slow();
+  const fixture = await workspaceFixture(page);
+  const second = await openSecondTab(page, 'Bake bread');
+  let offline = true;
+  await page.route('**/api/**', (route) =>
+    offline ? route.abort('connectionrefused') : route.fallback(),
+  );
+  await rename(page, fixture.ids['Bake bread']!, 'Before the reload');
+  await waitForQueuedWrites(page);
+  await page.reload();
+  await expect(card(page, 'Before the reload')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  // The queued change can show before the rest of what the device holds.
+  await expect(card(page, 'Simmer stock')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  expect(await syncStatus(page)).toMatchObject({ sharedTab: false, pending: 1 });
+  // Offline, only the tab with the outbox can keep a change.
+  await rename(page, fixture.ids['Simmer stock']!, 'After the reload');
+  await waitForQueuedWrites(page);
+  expect(await syncStatus(page)).toMatchObject({ pending: 2 });
+  await expect(card(page, 'After the reload')).toBeVisible();
+  expect((await syncStatus(second)).sharedTab).toBe(true);
+
+  offline = false;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  for (const [task, title] of [
+    ['Bake bread', 'Before the reload'],
+    ['Simmer stock', 'After the reload'],
+  ] as const) {
+    await expect
+      .poll(async () => (await taskRow(page, fixture.headers, fixture.ids[task]!))?.title, {
+        timeout: APP_LOAD_TIMEOUT,
+      })
+      .toBe(title);
+  }
+});
+
+test('signing out and in again beside a tab with an open draft loads, and keeps its changes', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'Signing out does not depend on the layout.');
+  test.slow();
+  const fixture = await workspaceFixture(page);
+  const id = fixture.ids['Bake bread']!;
+  const second = await openSecondTab(page, 'Bake bread');
+  // The first tab keeps the outbox open, and does not leave with the account while a draft is.
+  await page.evaluate(async () => {
+    const { holdUpdateReload } = await import(
+      /* @vite-ignore */ '/src/lib/useUpdateReloadBlocked.ts'
+    );
+    holdUpdateReload();
+  });
+  await second.goto('/settings/account');
+  await second.getByRole('button', { name: 'Sign out', exact: true }).click({
+    timeout: APP_LOAD_TIMEOUT,
+  });
+  await expect(second).toHaveURL(/\/login/, { timeout: APP_LOAD_TIMEOUT });
+  await second.getByLabel('Email').fill(fixture.email);
+  await second.getByLabel('Password').fill('password123');
+  await second.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(second.getByRole('button', { name: /^Account: / })).toBeVisible({
+    timeout: APP_LOAD_TIMEOUT,
+  });
+
+  // What the first tab queues from here on is not the signed-out session's, and stays.
+  await page.route('**/api/**', (route) => route.abort('connectionrefused'));
+  await rename(page, id, 'Queued after signing in again');
+  await waitForQueuedWrites(page);
+  await page.close();
+  const token = await second.evaluate(() => localStorage.getItem('throw-auth-token'));
+  const headers = { Authorization: `Bearer ${token}` };
+  await expect
+    .poll(async () => (await taskRow(second, headers, id))?.title, {
+      timeout: APP_LOAD_TIMEOUT,
+    })
+    .toBe('Queued after signing in again');
+});
+
+test('a tab closed before it could leave a signed-out account leaves no data behind', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'Signing out does not depend on the layout.');
+  test.slow();
+  const fixture = await workspaceFixture(page);
+  const second = await openSecondTab(page, 'Bake bread');
+  await page.evaluate(async (userId) => {
+    const { holdUpdateReload } = await import(
+      /* @vite-ignore */ '/src/lib/useUpdateReloadBlocked.ts'
+    );
+    holdUpdateReload();
+    // SQLite lets go of its files between uses. This one cannot be deleted while the tab is open.
+    const root = await navigator.storage.getDirectory();
+    const file = await root.getFileHandle(`throw-${userId}.held`, { create: true });
+    Object.assign(window, { held: await file.createWritable() });
+  }, fixture.user.id);
+  await second.goto('/settings/account');
+  await second.getByRole('button', { name: 'Sign out', exact: true }).click({
+    timeout: APP_LOAD_TIMEOUT,
+  });
+  await expect(second).toHaveURL(/\/login/, { timeout: APP_LOAD_TIMEOUT });
+  expect(await leftOf(second, fixture.user.id)).not.toEqual([]);
+  await page.close();
+  await second.reload();
+  await expect
+    .poll(() => leftOf(second, fixture.user.id), { timeout: APP_LOAD_TIMEOUT })
+    .toEqual([]);
 });

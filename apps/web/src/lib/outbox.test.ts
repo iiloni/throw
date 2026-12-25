@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { RELOAD_MS } from './outboxLeader';
 
 const mocks = vi.hoisted(() => ({
   // Outlives a page load, as IndexedDB does.
   stored: new Map<string, string>(),
   reading: Promise.resolve(),
-  /** Whether another tab keeps the outbox, and how it hands it over. */
+  /** Whether another tab keeps the outbox, and how it lets go of it. */
   follows: false,
-  handOver: () => {},
+  release: () => {},
   toast: vi.fn(),
   send: vi.fn(),
 }));
@@ -64,10 +65,11 @@ Object.defineProperty(navigator, 'locks', {
       if (!mocks.follows) return callback({});
       if (options.ifAvailable) return callback(null);
       await new Promise<void>((resolve) => {
-        mocks.handOver = resolve;
+        mocks.release = resolve;
       });
       return callback({});
     },
+    query: async () => ({ held: mocks.follows ? [{ name: 'throw-outbox-user-1' }] : [] }),
   },
 });
 
@@ -132,6 +134,17 @@ it('is done with a write once the server has it, not once it streams back', asyn
   expect(sent()).toEqual(['Kitchen']);
 });
 
+it('is not offline once the server has refused a change', async () => {
+  const { ApiError } = await import('./api');
+  mocks.send.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+  mocks.send.mockRejectedValue(new ApiError(404, 'Not found'));
+  create('1', 'Kitchen');
+  await vi.waitFor(() => expect(status.getSyncStatus().offline).toBe(true));
+  // The retry has an answer, though not the one hoped for.
+  await vi.waitFor(() => expect(status.getSyncStatus().pending).toBe(0), { timeout: 5000 });
+  expect(status.getSyncStatus().offline).toBe(false);
+});
+
 describe('taking the outbox over from a tab that closed', () => {
   /** Opens a second tab while the first has a write it could not send. */
   async function follow() {
@@ -144,13 +157,20 @@ describe('taking the outbox over from a tab that closed', () => {
     expect(status.getSyncStatus()).toMatchObject({ sharedTab: true, pending: 1 });
   }
 
+  /** The other tab closes, and does not come back as one that reloads does. */
+  async function handOver() {
+    mocks.follows = false;
+    mocks.release();
+    await vi.advanceTimersByTimeAsync(RELOAD_MS);
+  }
+
   it('sends what that tab left before anything new', async () => {
     await follow();
     let finish = () => {};
     mocks.reading = new Promise<void>((resolve) => {
       finish = resolve;
     });
-    mocks.handOver();
+    await handOver();
     await vi.waitFor(() => expect(status.getSyncStatus().sharedTab).toBe(false));
     create('2', 'Garden');
     await vi.advanceTimersByTimeAsync(1000);
@@ -164,18 +184,80 @@ describe('taking the outbox over from a tab that closed', () => {
   it('stops counting what that tab had sent before it closed', async () => {
     await follow();
     mocks.stored.clear();
-    mocks.handOver();
+    await handOver();
     await vi.waitFor(() =>
       expect(status.getSyncStatus()).toMatchObject({ sharedTab: false, pending: 0 }),
     );
     expect(sent()).toEqual([]);
   });
 
+  /** The other tab closes. If it only reloaded, it would still have time to come back. */
+  async function close() {
+    mocks.follows = false;
+    mocks.release();
+    await vi.advanceTimersByTimeAsync(RELOAD_MS / 10);
+    expect(status.getSyncStatus().sharedTab).toBe(true);
+  }
+
+  it('does so at once for a new write, which goes after what that tab left', async () => {
+    await follow();
+    await close();
+    create('2', 'Garden');
+    create('3', 'Attic');
+    await vi.advanceTimersByTimeAsync(RELOAD_MS * 2);
+    await vi.waitFor(() => expect(sent()).toEqual(['Kitchen', 'Garden', 'Attic']));
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    expect(status.getSyncStatus()).toMatchObject({ sharedTab: false, pending: 0 });
+  });
+
+  it('keeps a write made offline before the wait is over', async () => {
+    await follow();
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    await close();
+    create('2', 'Garden');
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(2));
+    expect(names()).toEqual(['Kitchen', 'Garden']);
+    expect(mocks.toast).not.toHaveBeenCalled();
+  });
+
+  it('shows a new write over an older one of the same row', async () => {
+    await follow();
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    await close();
+    create('1', 'Larder');
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(2));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(names()).toEqual(['Larder']);
+  });
+
+  it('sends a new write straight away when that tab was back first', async () => {
+    await follow();
+    await close();
+    mocks.follows = true;
+    await create('2', 'Garden').isPersisted.promise;
+    expect(sent()).toEqual(['Garden']);
+    expect(mocks.stored.size).toBe(1);
+    expect(status.getSyncStatus()).toMatchObject({ sharedTab: true, pending: 1 });
+  });
+
+  it('undoes and reports a new write it cannot send when that tab was back first', async () => {
+    await follow();
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    await close();
+    mocks.follows = true;
+    await expect(create('2', 'Garden').isPersisted.promise).rejects.toThrow('Server unreachable');
+    expect(names()).toEqual([]);
+    expect(mocks.stored.size).toBe(1);
+    expect(mocks.toast).toHaveBeenCalledExactlyOnceWith('A change could not be saved', {
+      description: 'Throw is open in another tab, and only that tab can save changes offline.',
+    });
+  });
+
   it('sends nothing ahead of what it could not read', async () => {
     await follow();
     mocks.reading = Promise.reject(new DOMException('Unreadable', 'UnknownError'));
     mocks.reading.catch(() => {});
-    mocks.handOver();
+    await handOver();
     await vi.waitFor(() => expect(status.getSyncStatus().sharedTab).toBe(false));
     await expect(create('2', 'Garden').isPersisted.promise).rejects.toThrow('Unreadable');
     expect(names()).toEqual([]);

@@ -6,16 +6,19 @@ const auth = vi.hoisted(() => ({
   changeAccountName: vi.fn(),
   changePassword: vi.fn(),
   signOut: vi.fn(),
+  unsyncedChanges: vi.fn(),
 }));
-const sync = vi.hoisted(() => ({ pending: 0 }));
 
 vi.mock('@/lib/auth', () => ({
   authClient: { changePassword: auth.changePassword },
   changeAccountName: auth.changeAccountName,
   getSignedInUser: () => ({ id: 'user-1', name: 'Old Name', email: 'old@example.com' }),
 }));
-vi.mock('@/lib/accounts', () => ({ signOutCurrentAccount: auth.signOut }));
-vi.mock('@/lib/syncStatus', () => ({ useSyncStatus: () => sync, updateSyncStatus: vi.fn() }));
+vi.mock('@/lib/accounts', () => ({
+  signOutCurrentAccount: auth.signOut,
+  unsyncedChanges: auth.unsyncedChanges,
+}));
+vi.mock('@/lib/syncStatus', () => ({ updateSyncStatus: vi.fn() }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn() } }));
 vi.mock('@/components/ManagementSurface/ManagementSurface', () => ({
   ManagementSurface: ({
@@ -38,7 +41,6 @@ import { ChangeName, ChangePassword, SignOut } from './AccountSettings';
 
 beforeEach(() => {
   for (const mock of Object.values(auth)) mock.mockReset();
-  sync.pending = 0;
 });
 
 it('rejects a blank name, keeps a failed draft and closes once saved', async () => {
@@ -91,19 +93,32 @@ it('checks the new password before sending it and signs other devices out', asyn
   });
 });
 
-it('asks before signing out over unsaved changes, and not otherwise', () => {
-  sync.pending = 2;
-  const view = render(<SignOut />);
-  fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
-  const dialog = screen.getByRole('dialog', { name: 'Sign out?' });
+it('asks before signing out over unsaved changes, and not otherwise', async () => {
+  auth.unsyncedChanges.mockResolvedValue(2);
+  render(<SignOut />);
+  const button = screen.getByRole('button', { name: 'Sign out' });
+  fireEvent.click(button);
+  // Disabled, it would lose the focus that the question returns to it.
+  expect(button).toBeEnabled();
+  const dialog = await screen.findByRole('dialog', { name: 'Sign out?' });
   expect(dialog).toHaveTextContent('deletes 2 changes');
   expect(auth.signOut).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
-  sync.pending = 0;
-  view.rerender(<SignOut />);
+  auth.unsyncedChanges.mockResolvedValue(0);
+  auth.signOut.mockResolvedValue(undefined);
   fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
-  expect(auth.signOut).toHaveBeenCalledOnce();
+  await waitFor(() => expect(auth.signOut).toHaveBeenCalledOnce());
   expect(screen.getByRole('button', { name: 'Sign out' })).toBeDisabled();
+});
+
+it('asks before signing out when it cannot tell whether changes are unsaved', async () => {
+  auth.unsyncedChanges.mockRejectedValue(new Error('Outbox unavailable'));
+  render(<SignOut />);
+  fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+  expect(await screen.findByRole('dialog', { name: 'Sign out?' })).toHaveTextContent(
+    'could not be checked',
+  );
+  expect(auth.signOut).not.toHaveBeenCalled();
 });

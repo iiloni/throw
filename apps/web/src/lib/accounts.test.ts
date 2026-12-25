@@ -7,8 +7,7 @@ const mocks = vi.hoisted(() => ({
   clearLocalData: vi.fn(async () => {}),
   deleteLocalDatabase: vi.fn(async (_userId: string) => {}),
   deleteOutbox: vi.fn((_userId: string) => {}),
-  countQueuedWrites: vi.fn(async (_userId: string) => 3),
-  pending: 0,
+  queuedWriteIds: vi.fn(async (_userId: string): Promise<string[]> => []),
   assign: vi.fn((_url: string | URL) => {}),
   reload: vi.fn(() => {}),
 }));
@@ -24,12 +23,11 @@ vi.mock('better-auth/react', () => ({
 }));
 vi.mock('./collections', () => ({ clearLocalData: mocks.clearLocalData }));
 vi.mock('./localStore', () => ({
-  countQueuedWrites: mocks.countQueuedWrites,
   deleteLocalDatabase: mocks.deleteLocalDatabase,
   deleteOutbox: mocks.deleteOutbox,
+  queuedWriteIds: mocks.queuedWriteIds,
 }));
 vi.mock('./pageLoad', () => ({ loadPage: mocks.assign, reloadPage: mocks.reload }));
-vi.mock('./syncStatus', () => ({ getSyncStatus: () => ({ pending: mocks.pending }) }));
 
 const first = { id: 'first-user', name: 'First', email: 'first@example.com' };
 const second = { id: 'second-user', name: '', email: 'second@example.com' };
@@ -77,7 +75,6 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   vi.clearAllMocks();
-  mocks.pending = 0;
   vi.stubGlobal(
     'fetch',
     vi.fn(async () => new Response('{}')),
@@ -162,16 +159,158 @@ describe('signing out', () => {
     expect(assign).toHaveBeenCalledWith('/login');
   });
 
-  it('counts unsynced changes from the outbox of an account not in use', async () => {
+  it('finishes although another tab has the database open', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
     await signInBoth();
-    mocks.pending = 2;
-    const [firstAccount, secondAccount] = auth.getAccounts();
-    if (!firstAccount || !secondAccount) throw new Error('Accounts are not listed');
-    expect(await accounts.unsyncedChanges(secondAccount)).toBe(2);
-    expect(await accounts.unsyncedChanges(firstAccount)).toBe(3);
-    expect(mocks.countQueuedWrites).toHaveBeenCalledWith(first.id);
-    mocks.countQueuedWrites.mockRejectedValueOnce(new Error('Outbox unavailable'));
-    await expect(accounts.unsyncedChanges(firstAccount)).rejects.toThrow('Outbox unavailable');
+    mocks.clearLocalData.mockRejectedValueOnce(new DOMException('', 'NoModificationAllowedError'));
+    await accounts.signOutCurrentAccount();
+    expect(auth.getAccounts()).toEqual([{ user: first, token: 'first-token' }]);
+    expect(assign).toHaveBeenCalledWith('/');
+    // For that tab, which deletes the database as it leaves.
+    expect(localStorage.getItem(auth.removedKey(second.id))).toBe('true');
+  });
+
+  describe('cut short', () => {
+    /** Another tab is signing this page's account out, and holds the lock until `end`. */
+    async function signingOutElsewhere() {
+      let end = () => {};
+      const held = new Promise<void>((resolve) => {
+        end = resolve;
+      });
+      Object.defineProperty(navigator, 'locks', {
+        configurable: true,
+        value: {
+          request: async (name: string, run: () => unknown) => {
+            if (name.endsWith(':running')) await held;
+            return run();
+          },
+        },
+      });
+      await signInBoth();
+      const mark = auth.removedKey(second.id);
+      localStorage.setItem(mark, 'true');
+      const stop = accounts.followAccountChanges();
+      return { end, stop, marked: () => localStorage.getItem(mark) === 'true' };
+    }
+    beforeEach(() => void vi.useFakeTimers());
+    afterEach(() => {
+      vi.useRealTimers();
+      Reflect.deleteProperty(navigator, 'locks');
+    });
+
+    it('lets the account write again, but not while a tab is still at it', async () => {
+      const { end, stop, marked } = await signingOutElsewhere();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(marked()).toBe(true);
+      end();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(marked()).toBe(false);
+      expect(auth.getAccounts()).toHaveLength(2);
+      expect(mocks.clearLocalData).not.toHaveBeenCalled();
+      stop();
+    });
+
+    it('is not what a finished sign-out was, though its last change arrives late', async () => {
+      const { end, stop, marked } = await signingOutElsewhere();
+      end();
+      await vi.advanceTimersByTimeAsync(100);
+      auth.forgetAccount(second.id);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(marked()).toBe(true);
+      stop();
+    });
+  });
+
+  it('that may still be running is given time before it is dropped where there are no locks', async () => {
+    await signInBoth();
+    localStorage.setItem(auth.removedKey(second.id), 'true');
+    await load();
+    vi.useFakeTimers();
+    try {
+      const stop = accounts.followAccountChanges();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(localStorage.getItem(auth.removedKey(second.id))).toBe('true');
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(localStorage.getItem(auth.removedKey(second.id))).toBeNull();
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  describe('that left a database behind', () => {
+    const marked = (userId: string) => localStorage.getItem(auth.removedKey(userId)) === 'true';
+
+    it('is finished as the app next starts, and tried again until it is', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      await signInBoth();
+      localStorage.setItem(auth.removedKey('gone'), 'true');
+      mocks.deleteLocalDatabase.mockRejectedValueOnce(new Error('Open in another tab'));
+      await accounts.finishSignOuts();
+      expect(marked('gone')).toBe(true);
+      await accounts.finishSignOuts();
+      expect(mocks.deleteLocalDatabase).toHaveBeenCalledTimes(2);
+      expect(mocks.deleteLocalDatabase).toHaveBeenLastCalledWith('gone');
+      expect(mocks.deleteOutbox).toHaveBeenCalledExactlyOnceWith('gone');
+      expect(marked('gone')).toBe(false);
+    });
+
+    it('is no reason to touch an account that is signed in', async () => {
+      await signInBoth();
+      localStorage.setItem(auth.removedKey(first.id), 'true');
+      await accounts.finishSignOuts();
+      expect(mocks.deleteLocalDatabase).not.toHaveBeenCalled();
+      expect(mocks.deleteOutbox).not.toHaveBeenCalled();
+      expect(marked(first.id)).toBe(true);
+    });
+  });
+
+  describe('unsynced changes', () => {
+    async function bothAccounts() {
+      await signInBoth();
+      const [other, inUse] = auth.getAccounts();
+      if (!other || !inUse) throw new Error('Accounts are not listed');
+      return { other, inUse, status: await import('./syncStatus') };
+    }
+
+    it('are what the outbox of an account not in use holds', async () => {
+      const { other, status } = await bothAccounts();
+      status.addPendingWrite('of-this-page');
+      mocks.queuedWriteIds.mockResolvedValueOnce(['1', '2']);
+      expect(await accounts.unsyncedChanges(other)).toBe(2);
+      expect(mocks.queuedWriteIds).toHaveBeenCalledWith(first.id);
+    });
+
+    it('include what another tab has queued for the account in use', async () => {
+      const { inUse, status } = await bothAccounts();
+      mocks.queuedWriteIds.mockResolvedValue(['1', '2', '3']);
+      expect(await accounts.unsyncedChanges(inUse)).toBe(3);
+      // A tab without the outbox sends its own write straight away.
+      status.addPendingWrite('direct');
+      expect(await accounts.unsyncedChanges(inUse)).toBe(4);
+      mocks.queuedWriteIds.mockResolvedValue([]);
+    });
+
+    it('leave out what the server has, whichever tab sent it', async () => {
+      const { inUse, status } = await bothAccounts();
+      status.addPendingWrite('here');
+      // Found in the outbox as this page loaded, and sent since by the tab that keeps it.
+      status.addPendingWrite('there', { elsewhere: true });
+      mocks.queuedWriteIds.mockResolvedValueOnce(['here']);
+      expect(await accounts.unsyncedChanges(inUse)).toBe(1);
+      status.settlePendingWrite('here');
+      // Sent, and about to leave the outbox.
+      mocks.queuedWriteIds.mockResolvedValueOnce(['here']);
+      expect(await accounts.unsyncedChanges(inUse)).toBe(0);
+    });
+
+    it('are unknown, not none, when the outbox cannot be read', async () => {
+      const { other, inUse } = await bothAccounts();
+      for (const account of [other, inUse]) {
+        mocks.queuedWriteIds.mockRejectedValueOnce(new Error('Outbox unavailable'));
+        await expect(accounts.unsyncedChanges(account)).rejects.toThrow('Outbox unavailable');
+      }
+    });
   });
 });
 

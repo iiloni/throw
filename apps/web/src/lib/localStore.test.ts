@@ -1,6 +1,6 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { countQueuedWrites, createOutboxStorage, openLocalDatabase } from './localStore';
+import { createOutboxStorage, openLocalDatabase, queuedWriteIds } from './localStore';
 
 const mocks = vi.hoisted(() => ({ open: vi.fn() }));
 vi.mock('@tanstack/browser-db-sqlite-persistence', async (importOriginal) => ({
@@ -101,7 +101,7 @@ it('resyncs an upgraded collection without resetting other collections during le
   }
 });
 
-it('rejects an outbox count when its transactions store cannot be read', async () => {
+it('rejects rather than listing no writes when its transactions store cannot be read', async () => {
   const close = vi.fn();
   const failure = new Error('Store unavailable');
   const request = {
@@ -115,9 +115,9 @@ it('rejects an outbox count when its transactions store cannot be read', async (
   };
   vi.stubGlobal('indexedDB', { open: () => request });
   try {
-    const count = countQueuedWrites('unreadable');
+    const ids = queuedWriteIds('unreadable');
     request.onsuccess();
-    await expect(count).rejects.toBe(failure);
+    await expect(ids).rejects.toBe(failure);
     expect(close).toHaveBeenCalledOnce();
   } finally {
     vi.unstubAllGlobals();
@@ -148,6 +148,11 @@ describe('reading the outbox', () => {
     });
   }
   afterEach(() => vi.unstubAllGlobals());
+
+  it('lists the writes waiting in it by their ids', async () => {
+    stubConnections(0);
+    expect(await queuedWriteIds('user-1')).toEqual(['1']);
+  });
 
   it('opens it again when the browser has closed its connection', async () => {
     stubConnections(1);

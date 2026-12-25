@@ -67,9 +67,19 @@ export function settlePendingWrite(id: string) {
   if (pendingIds.delete(id)) updateSyncStatus({ pending: pendingIds.size });
 }
 
+/** The writes this tab has to send itself, whether or not its outbox has stored them yet. */
+export function getOwnPendingWriteIds() {
+  return [...pendingIds].filter((id) => !elsewhereIds.has(id));
+}
+
+/** Whether this page saw the write with this transaction id reach the server, or fail for good. */
+export function isSettledWrite(id: string) {
+  return settledIds.has(id);
+}
+
 /** Whether this tab has a write to send, which says by itself whether the server answers. */
 export function hasWriteToSend() {
-  return [...pendingIds].some((id) => !elsewhereIds.has(id));
+  return getOwnPendingWriteIds().length > 0;
 }
 
 /** Whether the write with this transaction id is waiting for the server. */

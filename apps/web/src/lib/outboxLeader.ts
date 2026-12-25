@@ -1,16 +1,28 @@
 import type { LeaderElection } from '@tanstack/offline-transactions';
 
+/** How long a tab that kept the outbox has to come back to it, as it does after a reload. */
+export const RELOAD_MS = 10_000;
+/**
+ * How often a tab looks in that time whether the other one is back. Browsers slow down the timers
+ * of a hidden page from the fifth in a row.
+ */
+const CHECKS = 4;
+
 /**
  * Lets one tab per user keep the outbox, by a Web Lock named after it. The library's own
  * election asks for the lock once, so when that tab closed its queued writes waited until some
  * other tab reloaded. Here every other tab stays in line for the lock, and the next one takes
- * the outbox over and sends what is left.
+ * the outbox over and sends what is left. It first gives a tab that only reloads the time to take
+ * it back: offline, a tab without the outbox can neither send its queued changes nor save more.
+ * A tab with something to write ends that time (`takeOver`).
  */
 export class OutboxLeader implements LeaderElection {
   private leading = false;
   private readonly listeners = new Set<(isLeader: boolean) => void>();
   private readonly stop = new AbortController();
   private release: (() => void) | null = null;
+  /** The time left for a reload: how to end it, and when it is known which tab has the outbox. */
+  private vacancy: { end: () => void; settled: Promise<void> } | null = null;
 
   constructor(private readonly lockName: string) {}
 
@@ -18,13 +30,30 @@ export class OutboxLeader implements LeaderElection {
     return typeof navigator !== 'undefined' && 'locks' in navigator;
   }
 
-  requestLeadership(): Promise<boolean> {
+  async requestLeadership(): Promise<boolean> {
+    const leads = await this.claim();
+    if (!leads) this.waitInLine();
+    return leads;
+  }
+
+  /** Whether the tab with the outbox has gone, and this one leaves it the time to come back. */
+  isVacant() {
+    return this.vacancy !== null;
+  }
+
+  /** Has the outbox now rather than after the wait, unless another tab has it already. */
+  async takeOver() {
+    this.vacancy?.end();
+    await this.vacancy?.settled;
+  }
+
+  /** Takes the lock if no tab has it, and keeps it. */
+  private claim(): Promise<boolean> {
     return new Promise((resolve) => {
       navigator.locks
         .request(this.lockName, { ifAvailable: true }, (lock) => {
-          if (!lock) {
+          if (!lock || this.stop.signal.aborted) {
             resolve(false);
-            this.waitInLine();
             return;
           }
           this.leading = true;
@@ -36,14 +65,38 @@ export class OutboxLeader implements LeaderElection {
   }
 
   private waitInLine() {
+    const { signal } = this.stop;
+    if (signal.aborted) return;
     navigator.locks
-      .request(this.lockName, { signal: this.stop.signal }, () => {
-        this.leading = true;
-        this.notify();
-        return this.hold();
+      // Its turn comes when the tab with the outbox closes or reloads. Keeping the lock through
+      // the wait would keep that tab from having it back.
+      .request(this.lockName, { signal }, () => {
+        let end = () => {};
+        const ended = new Promise<boolean>((resolve) => {
+          end = () => resolve(true);
+        });
+        const settled = Promise.race([ended, this.staysFree()])
+          .then((free) => free && this.claim())
+          .then((leads) => {
+            this.vacancy = null;
+            if (leads) this.notify();
+            else this.waitInLine();
+          });
+        this.vacancy = { end, settled };
       })
       // Released before its turn came.
       .catch(() => {});
+  }
+
+  /** Whether no tab came back for the outbox in the time a reload takes. */
+  private async staysFree() {
+    for (let check = 0; check < CHECKS; check++) {
+      await new Promise((resolve) => setTimeout(resolve, RELOAD_MS / CHECKS));
+      // Asking for the lock instead could keep the other tab from having it back.
+      const { held = [] } = await navigator.locks.query().catch(() => ({ held: [] }));
+      if (held.some(({ name }) => name === this.lockName)) return false;
+    }
+    return true;
   }
 
   private hold() {

@@ -69,7 +69,17 @@ its account signed out in another tab leaves for another account or the sign-in 
 (`followAccountChanges`, from `routes/_app.tsx`), waiting first for any held draft
 (`holdUpdateReload`) to close. The write path checks the removal marker before starting a
 transaction, including while another tab is waiting for the server to sign out. The tab also deletes the account's database if the tab that signed
-it out could not, because this one had it open (`throw-account-removed:<id>`).
+it out could not, because this one had it open (`throw-account-removed:<id>`). If it closes before
+it can, the marker stays, and the next start of the app deletes the database (`finishSignOuts`).
+
+**A sign-out cut short is dropped, not finished.** If the tab that signs an account out closes
+midway, the account is still signed in, and its marker would refuse every change. The sign-out
+holds a Web Lock while it runs. A page of that account waits for the lock, whether it is open or
+loads later, and removes the marker if the account is still listed. Without Web Locks (plain
+HTTP) it allows 30 seconds for the sign-out instead. Finishing the sign-out would
+delete the account's queued changes with nobody there to ask. The cost is that the account stays
+on the device until it is signed out again; if the server had already ended the session, the app
+asks to sign in again.
 
 **An older build's sign-out is noticed.** A build from before the list changes only the
 session keys. `throw-active-account` records whose session this build last put in use; when
@@ -83,8 +93,9 @@ open in no tab keeps its queued changes on the device until it is switched to.
 Settings > Account) it is what it was, then the device carries on as the next account, or goes
 to sign-in when none is left. For another account, `signOutAccount` ends its session with its
 own token and deletes its database, outbox and per-user state without opening them. Both
-should warn first about changes that have not synced; for an account not in use,
-`unsyncedChanges` reads the count from its outbox's store.
+warn first about changes that have not synced. `unsyncedChanges` reads the outbox's store, since
+the account may be open in no tab, or another tab may keep its outbox. A store that cannot be
+read is a reason to ask too, and the question then says so instead of giving a number.
 
 **An expired session keeps its data and leaves the others signed in.** The sync indicator's
 "sign in again" (ADR 0002) forgets only the page's account and returns to its page once the

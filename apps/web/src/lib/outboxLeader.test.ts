@@ -1,5 +1,5 @@
-import { beforeEach, expect, it, vi } from 'vitest';
-import { OutboxLeader } from './outboxLeader';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { OutboxLeader, RELOAD_MS } from './outboxLeader';
 
 type Request = { signal?: AbortSignal; grant: () => void };
 
@@ -37,11 +37,47 @@ function fakeLocks() {
         }
       });
     },
+    query: async () => ({ held: held ? [{ name: 'outbox' }] : [] }),
   };
 }
 
 beforeEach(() => {
+  vi.useFakeTimers();
   Object.defineProperty(navigator, 'locks', { configurable: true, value: fakeLocks() });
+});
+
+afterEach(() => void vi.useRealTimers());
+
+it('gives the outbox back to a tab that reloads, though others are in line', async () => {
+  const [before, second, third] = [1, 2, 3].map(() => new OutboxLeader('outbox'));
+  if (!before || !second || !third) throw new Error('Missing leaders');
+  for (const tab of [before, second, third]) await tab.requestLeadership();
+  before.releaseLeadership();
+  await vi.advanceTimersByTimeAsync(RELOAD_MS / 2);
+  const reloaded = new OutboxLeader('outbox');
+  expect(await reloaded.requestLeadership()).toBe(true);
+  await vi.advanceTimersByTimeAsync(RELOAD_MS * 3);
+  expect([second, third].map((tab) => tab.isLeader())).toEqual([false, false]);
+  // They are still in line for when it closes.
+  reloaded.releaseLeadership();
+  await vi.advanceTimersByTimeAsync(RELOAD_MS);
+  expect([second, third].filter((tab) => tab.isLeader())).toHaveLength(1);
+});
+
+it('gives the outbox back to a tab that reloads twice in a row', async () => {
+  const [before, second] = [1, 2].map(() => new OutboxLeader('outbox'));
+  if (!before || !second) throw new Error('Missing leaders');
+  await before.requestLeadership();
+  await second.requestLeadership();
+  before.releaseLeadership();
+  await vi.advanceTimersByTimeAsync(RELOAD_MS / 5);
+  const once = new OutboxLeader('outbox');
+  expect(await once.requestLeadership()).toBe(true);
+  await vi.advanceTimersByTimeAsync(RELOAD_MS * 0.7);
+  once.releaseLeadership();
+  await vi.advanceTimersByTimeAsync(RELOAD_MS / 2);
+  expect(second.isLeader()).toBe(false);
+  expect(await new OutboxLeader('outbox').requestLeadership()).toBe(true);
 });
 
 it('gives the outbox to one tab, and to the next in line when that one closes', async () => {
@@ -56,12 +92,14 @@ it('gives the outbox to one tab, and to the next in line when that one closes', 
   expect([first, second, third].map((tab) => tab.isLeader())).toEqual([true, false, false]);
 
   first.releaseLeadership();
-  await vi.waitFor(() => expect(second.isLeader()).toBe(true));
+  await vi.advanceTimersByTimeAsync(RELOAD_MS);
+  expect(second.isLeader()).toBe(true);
   expect(changed).toHaveBeenCalledExactlyOnceWith(true);
   expect([first, third].map((tab) => tab.isLeader())).toEqual([false, false]);
 
   second.releaseLeadership();
-  await vi.waitFor(() => expect(third.isLeader()).toBe(true));
+  await vi.advanceTimersByTimeAsync(RELOAD_MS);
+  expect(third.isLeader()).toBe(true);
 });
 
 it('never takes over after it was released while in line', async () => {
@@ -72,6 +110,7 @@ it('never takes over after it was released while in line', async () => {
   await third.requestLeadership();
   second.releaseLeadership();
   first.releaseLeadership();
-  await vi.waitFor(() => expect(third.isLeader()).toBe(true));
+  await vi.advanceTimersByTimeAsync(RELOAD_MS);
+  expect(third.isLeader()).toBe(true);
   expect(second.isLeader()).toBe(false);
 });
