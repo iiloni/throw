@@ -103,10 +103,23 @@ export function localDateTime(now: Date, timeZone: string) {
   };
 }
 
+/** The local date of `now` in the schedule's zone, and whether the schedule's time has come on it. */
+export function backupDay(schedule: Pick<BackupSchedule, 'time' | 'timeZone'>, now: Date) {
+  const { date, time } = localDateTime(now, schedule.timeZone);
+  return { date, reached: time >= schedule.time };
+}
+
+/** The newest local date whose scheduled time has come: today's, or before that yesterday's. */
+export function latestBackupDay(schedule: Pick<BackupSchedule, 'time' | 'timeZone'>, now: Date) {
+  const { date, reached } = backupDay(schedule, now);
+  if (reached) return date;
+  return new Date(Date.parse(date) - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
 /**
- * The local date a scheduled backup is due for at `now`, or null when today's has run or its
- * time has not come. Comparing dates rather than instants also catches up after downtime:
- * a server that was off at the scheduled time runs the backup when it starts.
+ * The local date a scheduled backup is due for at `now`, or null when the newest one has run.
+ * Comparing dates rather than instants also catches up after downtime: a server that was off at
+ * the scheduled time runs the backup when it starts, also when that is after midnight.
  */
 export function backupDueDate(
   schedule: BackupSchedule,
@@ -114,8 +127,11 @@ export function backupDueDate(
   now: Date,
 ): string | null {
   if (!schedule.enabled) return null;
-  const local = localDateTime(now, schedule.timeZone);
-  return local.time >= schedule.time && local.date !== lastRunDate ? local.date : null;
+  const { date, reached } = backupDay(schedule, now);
+  // Without a last run, or with one that a wrong clock put in the future, no day was missed.
+  if (lastRunDate === null || lastRunDate > date) return reached ? date : null;
+  const latest = latestBackupDay(schedule, now);
+  return lastRunDate < latest ? latest : null;
 }
 
 export const backupOverviewSchema = z.object({

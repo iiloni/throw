@@ -1,5 +1,5 @@
 import type { BackupOverview, BackupSchedule } from '@throw/shared';
-import { backupDueDate, localDateTime } from '@throw/shared';
+import { backupDay, backupDueDate, latestBackupDay } from '@throw/shared';
 import { eq } from 'drizzle-orm';
 import type { AuthSession } from '../auth';
 import { db } from '../db/client';
@@ -144,10 +144,17 @@ export async function restorableBackup(name: string) {
 
 export async function saveSchedule(schedule: BackupSchedule, now = new Date()) {
   const previous = await readSchedule(backupConfig.backupsDir);
-  const local = localDateTime(now, schedule.timeZone);
-  // Turning the schedule on, or moving its time, after today's time has passed starts it
-  // tomorrow rather than at once.
-  const lastRunDate = local.time >= schedule.time ? local.date : previous.lastRunDate;
+  const before = previous.schedule;
+  const moved =
+    (schedule.enabled && !before.enabled) ||
+    schedule.time !== before.time ||
+    schedule.timeZone !== before.timeZone;
+  // Turning the schedule on, or moving its time, starts it the next time that time comes rather
+  // than at once. Any other change leaves a backup that is still due due.
+  const latest = latestBackupDay(schedule, now);
+  // Today's has run already when its time moves to later today.
+  const ranToday = previous.lastRunDate === backupDay(schedule, now).date;
+  const lastRunDate = moved && !ranToday ? latest : previous.lastRunDate;
   await writeSchedule(backupConfig.backupsDir, { schedule, lastRunDate });
 }
 

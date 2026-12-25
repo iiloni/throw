@@ -2,8 +2,8 @@ import type { BackupItem } from '@throw/shared';
 import { DEFAULT_BACKUP_SCHEDULE } from '@throw/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createBackup, type RestoreOutcome, restoreBackup } from './operations';
-import { backupOverview, isBusy, runBackup, runRestore } from './service';
-import { destinationStatus, listBackups } from './store';
+import { backupOverview, isBusy, runBackup, runRestore, saveSchedule } from './service';
+import { destinationStatus, listBackups, readSchedule, writeSchedule } from './store';
 
 vi.mock('./operations', () => ({ createBackup: vi.fn(), restoreBackup: vi.fn() }));
 vi.mock('./store', async (actual) => ({
@@ -11,6 +11,7 @@ vi.mock('./store', async (actual) => ({
   listBackups: vi.fn(),
   destinationStatus: vi.fn(),
   readSchedule: vi.fn(async () => ({ schedule: DEFAULT_BACKUP_SCHEDULE, lastRunDate: null })),
+  writeSchedule: vi.fn(async () => {}),
 }));
 
 function deferred<T>() {
@@ -96,5 +97,33 @@ describe('backupOverview', () => {
     const torn = await polled;
     expect(torn.running).toMatchObject({ kind: 'restore' });
     expect(torn.lastRestore).toBeNull();
+  });
+});
+
+describe('the daily schedule', () => {
+  const schedule = { enabled: true, time: '23:30', timeZone: 'UTC', keep: 7 };
+
+  it('starts the next time its time comes, and never twice in a day', async () => {
+    const saved = async (
+      before: Partial<typeof schedule>,
+      lastRunDate: string | null,
+      at: string,
+    ) => {
+      vi.mocked(readSchedule).mockResolvedValueOnce({
+        schedule: { ...schedule, ...before },
+        lastRunDate,
+      });
+      await saveSchedule(schedule, new Date(at));
+      return vi.mocked(writeSchedule).mock.lastCall![1].lastRunDate;
+    };
+    // Turned on in the morning: due tonight, and not for the night before.
+    expect(await saved({ enabled: false }, null, '2026-10-05T08:00:00Z')).toBe('2026-10-04');
+    expect(await saved({ enabled: false }, '2026-01-01', '2026-10-05T23:45:00Z')).toBe(
+      '2026-10-05',
+    );
+    // Moved to tonight after today's has run.
+    expect(await saved({ time: '03:00' }, '2026-10-05', '2026-10-05T08:00:00Z')).toBe('2026-10-05');
+    // Another change leaves last night's, which was missed, due.
+    expect(await saved({ keep: 3 }, '2026-10-03', '2026-10-05T08:00:00Z')).toBe('2026-10-03');
   });
 });
