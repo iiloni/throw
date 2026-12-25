@@ -57,6 +57,10 @@ case in `carriedBy`.
   transaction whether Postgres is behind, and wakes it with an empty commit if so. A role that may
   not see that goes by whether anything was written. Write synced tables in `db.transaction`, as
   `currentTxid` already requires; a bare `db.update` is not covered.
+- Electric deadlocks with a write if it has to set `REPLICA IDENTITY FULL` when a table's first shape
+  opens, so `db/replicaIdentity.ts` sets it at every server start, right after the migrations. It
+  reads the tables from `SHAPES`, those in a `where`'s subquery included, so a new shape needs
+  nothing more.
 - Raw shape messages (what `shapeRows` in `e2e/helpers.ts` returns) hold every value as a
   string: booleans are `true` in a snapshot but `t` in later changes, and `jsonb` is a JSON
   string. The client's parser handles both.

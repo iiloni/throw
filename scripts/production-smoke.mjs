@@ -101,6 +101,13 @@ try {
   let base = `http://${address}`;
   const health = await fetch(`${base}/api/health`);
   assert.equal(health.status, 200);
+  // Set before any device opens a shape, by an owner that is no superuser.
+  assert.equal(
+    sql(
+      "SELECT count(*) FROM pg_class WHERE oid IN ('tasks'::regclass, 'workspace_members'::regclass) AND relreplident = 'f';",
+    ),
+    '2',
+  );
   const web = await fetch(base);
   assert.match(await web.text(), /Throw/);
   const metadata = await fetch(`${base}/build.json`);
