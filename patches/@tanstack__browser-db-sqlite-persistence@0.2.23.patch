@@ -1,8 +1,32 @@
 diff --git a/dist/assets/opfs-worker-uyjx5Rus.js b/dist/assets/opfs-worker-uyjx5Rus.js
-index 00e65b7d530620f8ed226083c652bde9a2d4b093..30962285702a875889036cefd13f01e9567544da 100644
+index 00e65b7d530620f8ed226083c652bde9a2d4b093..99afc90828804ecf135fae65fd1f4ddbedf1af02 100644
 --- a/dist/assets/opfs-worker-uyjx5Rus.js
 +++ b/dist/assets/opfs-worker-uyjx5Rus.js
-@@ -5336,6 +5336,15 @@
+@@ -5136,6 +5136,12 @@
+   const DEFAULT_TEMPORARY_FILES = 10;
+   const LOCK_NOTIFY_INTERVAL = 1e3;
+   const DB_RELATED_FILE_SUFFIXES = ["", "-journal", "-wal"];
++  // Throw: a tab that others wait for keeps the database for a burst of statements, rather than
++  // handing it over after each one. A handover costs far more than most statements, about 80 ms in
++  // Firefox before 162. It lets go once it has asked nothing for IDLE_MS, and at the latest after
++  // the statement or transaction that is running when it has had the database for MAX_HOLD_MS.
++  const MAX_HOLD_MS = 100;
++  const IDLE_MS = 20;
+   const finalizationRegistry = new FinalizationRegistry((releaser) => releaser());
+   class File {
+     /** @type {string} */
+@@ -5169,6 +5175,10 @@
+     handleRequestChannel;
+     /** @type {boolean} */
+     isHandleRequested = false;
++    /** Throw: when this tab got the database, and last finished with it. */
++    heldSince = 0;
++    lastUsed = 0;
++    releaseTimer = 0;
+     constructor(fileHandle) {
+       this.fileHandle = fileHandle;
+     }
+@@ -5336,6 +5346,15 @@
        try {
          const url = new URL(zName, "file://");
          const path = url.pathname;
@@ -18,7 +42,32 @@ index 00e65b7d530620f8ed226083c652bde9a2d4b093..30962285702a875889036cefd13f01e9
          pResOut.setInt32(0, this.accessiblePaths.has(path) ? 1 : 0, true);
          return SQLITE_OK;
        } catch (e) {
-@@ -5578,12 +5587,27 @@
+@@ -5475,11 +5494,8 @@
+       if (!file.persistentFile.handleLockReleaser) {
+         file.persistentFile.handleRequestChannel.onmessage = () => {
+           this.log?.(`received notification for ${file.path}`);
+-          if (file.persistentFile.isFileLocked) {
+-            file.persistentFile.isHandleRequested = true;
+-          } else {
+-            this.#releaseAccessHandle(file);
+-          }
++          file.persistentFile.isHandleRequested = true;
++          this.#releaseAfterBurst(file);
+           file.persistentFile.handleRequestChannel.onmessage = null;
+         };
+         this.#requestAccessHandle(file);
+@@ -5499,7 +5515,9 @@
+       const file = this.mapIdToFile.get(fileId);
+       if (lockType === SQLITE_LOCK_NONE) {
+         if (!file.persistentFile.isLockBusy) {
+-          if (file.persistentFile.isHandleRequested) {
++          // Throw: also here, since back-to-back transactions could be running at every check.
++          file.persistentFile.lastUsed = performance.now();
++          if (file.persistentFile.isHandleRequested && file.persistentFile.lastUsed - file.persistentFile.heldSince >= MAX_HOLD_MS) {
+             this.#releaseAccessHandle(file);
+             file.persistentFile.isHandleRequested = false;
+           }
+@@ -5578,12 +5596,30 @@
            file.persistentFile.handleLockReleaser = await this.#acquireLock(file.persistentFile);
            try {
              this.log?.(`creating access handles for ${file.path}`);
@@ -46,6 +95,31 @@ index 00e65b7d530620f8ed226083c652bde9a2d4b093..30962285702a875889036cefd13f01e9
              }));
 +            const failed = opened.find(({ status }) => status === "rejected");
 +            if (failed) throw failed.reason;
++            file.persistentFile.heldSince = file.persistentFile.lastUsed = performance.now();
++            // Others may have asked while this tab was itself waiting.
++            this.#releaseAfterBurst(file);
            } catch (e) {
              this.log?.(`failed to create access handles for ${file.path}`, e);
              this.#releaseAccessHandle(file);
+@@ -5596,6 +5632,21 @@
+       }
+       return Promise.resolve();
+     }
++    /**
++     * Throw: hands a requested database over once its burst is done, never in a transaction.
++     * @param {File} file 
++     */
++    #releaseAfterBurst(file) {
++      const { persistentFile } = file;
++      clearTimeout(persistentFile.releaseTimer);
++      if (!persistentFile.isHandleRequested || !persistentFile.accessHandle) return;
++      const now = performance.now();
++      const done = now - persistentFile.lastUsed >= IDLE_MS || now - persistentFile.heldSince >= MAX_HOLD_MS;
++      if (done && !persistentFile.isFileLocked) {
++        persistentFile.isHandleRequested = false;
++        this.#releaseAccessHandle(file);
++      } else persistentFile.releaseTimer = setTimeout(() => this.#releaseAfterBurst(file), IDLE_MS);
++    }
+     /**
+      * @param {File} file 
+      */
