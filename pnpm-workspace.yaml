@@ -10,4 +10,5 @@ allowBuilds:
   sharp: false
 
 patchedDependencies:
+  '@tanstack/browser-db-sqlite-persistence@0.2.23': patches/@tanstack__browser-db-sqlite-persistence@0.2.23.patch
   '@tanstack/db-sqlite-persistence-core@0.2.23': patches/@tanstack__db-sqlite-persistence-core@0.2.23.patch
