@@ -318,9 +318,9 @@ export async function restoreDatabase(
         }`,
       );
     }
-    // One transaction, which also refuses statements that cannot run inside one, such as
-    // dropping a database: without a superuser to make a sandbox role, the dump is loaded as
-    // the live database's owner.
+    // Without a superuser to make a sandbox role, the dump is loaded as the live database's
+    // owner, and SQL written to do harm can reach that database: it can end this transaction
+    // itself. docs/backups.md says so.
     await run(
       'pg_restore',
       [

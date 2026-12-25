@@ -46,7 +46,8 @@ The `.env`, TLS/proxy configuration and `schedule.json` are not part of the data
 
 Retention is independent per kind. Manual backups cannot be evicted by the daily schedule.
 Schedules live beside backups and survive database restore. A failed scheduled attempt is
-reported and retried the following day, rather than every minute. Only one app process may
+reported and retried the following day, rather than every minute. A server that was off at the
+scheduled time makes the backup when it starts, also when that is after midnight. Only one app process may
 manage a given backup directory; host CLI operations must not overlap app backup/restore jobs.
 
 Standalone Compose mounts `backup_data` at `/data/backups`. Set `THROW_BACKUPS_MOUNT` to an
@@ -92,7 +93,9 @@ made by this one, even one without files, as made by a newer version.
 ## Updating and recovery
 
 Before startup migrations, the server creates an update backup when migrations are pending
-or the recorded release changed. Failure prevents migration/startup. `UPDATE_BACKUPS=false`
+or the release is not the one that last started (`update.json`, beside the backups). An update that
+cannot start gets one backup a day, however often the server restarts. Failure prevents migration/startup.
+A table that something else keeps locked for a minute fails any backup or restore. `UPDATE_BACKUPS=false`
 is an explicit opt-out. `POSTGRES_MAJOR=17` in the Dockerfile tracks Compose's Postgres major:
 changing Postgres requires matching client tools. Image rollback alone cannot undo migrations.
 
@@ -120,11 +123,18 @@ update backup and avoids duplicating it. Helpers update/restart only the chosen 
 shared Postgres and Catch remain running. Start new deployments/dependencies with Compose
 as documented in [Deployment](deployment.md), rather than with the update helper.
 
-An in-app restore verifies the archive, refuses unknown future migrations or a live schema
-ahead of the running code, and first makes a pre-restore safety backup. It loads/migrates the
-dump into a scratch database, then truncates/refills live tables in one transaction. The
+A restore verifies the archive, refuses unknown future migrations or a live schema
+ahead of the running code, and loads/migrates the dump into a scratch database. Once that has
+worked it puts attachments' files in place, makes a pre-restore safety backup, and
+truncates/refills live tables in one transaction. The
 tables and their Electric publication identity survive; truncation invalidates shapes so
-devices refetch. A failure before commit leaves live data unchanged. The server answers API
+devices refetch. A failure before commit leaves live data unchanged, and older safety backups with it.
+
+It needs free space for a while: about five times the size of the database, plus the attachments
+that the server lacks. It does not start without that. The app sees the backups' disk, and the attachments' if that
+is another, but not the database's own. If the server is stopped halfway, the data is as it was before, or all
+of the backup's. The next start removes the scratch database, and the intermediate files in `.tmp/`
+go within hours. The server answers API
 requests with 503/Retry-After while restoring, except health, and the outbox retries later.
 All users' state is rolled back. Queued device writes can apply after restore. The initiating
 admin's session is put back if that account exists; others sign in again.
@@ -134,8 +144,8 @@ restricted temporary role to load untrusted uploaded SQL. A role with dangerous 
 program-execution or role-creation privileges but without superuser is refused. The combined
 example uses plain CREATEDB/REPLICATION owners and withholds cluster administration credentials.
 With such an owner there is no sandbox role, so an uploaded backup's SQL runs with the owner's
-rights over its own database (within one transaction, so it cannot drop a database). Restore
-only backups you trust, as you would any file that replaces all of a server's data.
+rights, and one written to do harm could change or destroy Throw's live database before anything
+is checked. **Restore only files you trust.**
 Replicating apps still share a trusted cluster; use separate stacks for stronger isolation.
 
 The host restore stops only the app and runs the shipped CLI in a one-off container, so it
