@@ -15,6 +15,7 @@ export const TOOL_ACCESS = {
   list_tags: null,
   list_tasks: null,
   get_task: null,
+  get_attachment: null,
   list_github_releases: null,
   add_comment: 'read_comment',
   add_comment_reaction: 'read_comment',

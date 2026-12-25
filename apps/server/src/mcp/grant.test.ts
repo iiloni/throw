@@ -22,6 +22,7 @@ describe('agent access tiers (THR-215)', () => {
       [
         'add_comment',
         'add_comment_reaction',
+        'get_attachment',
         'get_task',
         'list_changes',
         'list_github_releases',

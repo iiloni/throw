@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
-import { rm } from 'node:fs/promises';
+import { readFile, rm } from 'node:fs/promises';
 import { promisify } from 'node:util';
-import type { Attachment, AttachmentKind } from '@throw/shared';
+import { type Attachment, type AttachmentKind, MAX_ATTACHMENT_FRAMES } from '@throw/shared';
 import sharp from 'sharp';
 import { z } from 'zod';
 
@@ -40,6 +40,16 @@ const INPUT = [
   String(MAX_PIXELS),
 ];
 
+/**
+ * What an agent is shown of a file, small enough for MCP clients. Some refuse an answer over 1 MB,
+ * and base64 adds a third, so everything shown at once stays within 512 KiB.
+ */
+const IMAGE_VIEW = { edge: 1568, bytes: 512 * 1024 };
+const FRAME_VIEW = { edge: 1024, bytes: 80 * 1024 };
+/** How long a view may wait for its turn, and then take in all: a client gives up after 60 seconds. */
+const VIEW_WAIT_MS = 10_000;
+const VIEW_MS = 20_000;
+
 const NOTHING: MediaInfo = {
   width: null,
   height: null,
@@ -48,26 +58,45 @@ const NOTHING: MediaInfo = {
   hasPreview: false,
 };
 
-let active = 0;
-const waiting: (() => void)[] = [];
-
-async function inTurn<T>(work: () => Promise<T>): Promise<T> {
-  if (active >= CONCURRENCY) await new Promise<void>((resolve) => waiting.push(resolve));
-  else active += 1;
-  try {
-    return await work();
-  } finally {
-    // A waiting file takes over this one's place.
-    const next = waiting.shift();
-    if (next) next();
-    else active -= 1;
-  }
+/** Runs up to `size` pieces of work at a time. The others wait in order, or until `signal` aborts. */
+export function lane(size: number) {
+  let active = 0;
+  const waiting: (() => void)[] = [];
+  return async function inTurn<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    signal?.throwIfAborted();
+    if (active >= size)
+      await new Promise<void>((resolve, reject) => {
+        const start = () => {
+          signal?.removeEventListener('abort', giveUp);
+          resolve();
+        };
+        const giveUp = () => {
+          waiting.splice(waiting.indexOf(start), 1);
+          reject(signal?.reason);
+        };
+        waiting.push(start);
+        signal?.addEventListener('abort', giveUp, { once: true });
+      });
+    else active += 1;
+    try {
+      return await work();
+    } finally {
+      // A waiting file takes over this one's place.
+      const next = waiting.shift();
+      if (next) next();
+      else active -= 1;
+    }
+  };
 }
+
+const inTurn = lane(CONCURRENCY);
+/** Views take one of the places above at most, so agents looking at videos never hold up uploads. */
+const viewInTurn = lane(1);
 
 const execute = promisify(execFile);
 
 /** Runs FFmpeg or ffprobe within the limits, without the server's environment and its secrets. */
-async function run(tool: 'ffmpeg' | 'ffprobe', args: string[]) {
+async function run(tool: 'ffmpeg' | 'ffprobe', args: string[], signal?: AbortSignal) {
   const { stdout } = await execute(
     'sh',
     ['-c', 'ulimit -v "$0"; exec "$@"', String(FFMPEG_MEMORY_KB), tool, ...args],
@@ -75,18 +104,27 @@ async function run(tool: 'ffmpeg' | 'ffprobe', args: string[]) {
       env: { PATH: process.env.PATH },
       timeout: TIMEOUT_MS,
       killSignal: 'SIGKILL',
-      maxBuffer: 1024 * 1024,
+      signal,
+      // The times of an hour's frames are about 2 MiB.
+      maxBuffer: 4 * 1024 * 1024,
     },
   );
   return stdout;
 }
 
-async function inspectImage(source: string, preview: string): Promise<MediaInfo> {
+/** An image to work on, with its displayed size, or null when it is not one sharp may decode. */
+async function openImage(source: string | Buffer) {
   const image = sharp(source, { limitInputPixels: MAX_PIXELS, sequentialRead: true }).timeout({
     seconds: TIMEOUT_MS / 1000,
   });
   const { format, autoOrient } = await image.metadata();
-  if (!format || !IMAGE_FORMATS.has(format)) return NOTHING;
+  return format && IMAGE_FORMATS.has(format) ? { image, autoOrient } : null;
+}
+
+async function inspectImage(source: string, preview: string): Promise<MediaInfo> {
+  const opened = await openImage(source);
+  if (!opened) return NOTHING;
+  const { image, autoOrient } = opened;
   const hasPreview = await image
     .rotate()
     .resize(PREVIEW_SIZE, PREVIEW_SIZE, { fit: 'inside', withoutEnlargement: true })
@@ -135,6 +173,48 @@ export function readProbe(json: string, kind: 'video' | 'audio'): MediaInfo {
   };
 }
 
+/** Writes one frame of a video as a WebP: its first, or the first from `seekMs` on. */
+function grabFrame(
+  source: string,
+  target: string,
+  { edge, quality, seekMs }: { edge: number; quality: number; seekMs?: number },
+  signal?: AbortSignal,
+) {
+  return run(
+    'ffmpeg',
+    [
+      '-nostdin',
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-threads',
+      '1',
+      ...INPUT,
+      ...(seekMs === undefined ? [] : ['-ss', (seekMs / 1000).toFixed(6)]),
+      '-i',
+      source,
+      '-map',
+      '0:v:0',
+      '-frames:v',
+      '1',
+      '-vf',
+      `scale=w='min(${edge},iw)':h='min(${edge},ih)':force_original_aspect_ratio=decrease`,
+      '-c:v',
+      'libwebp',
+      '-quality',
+      String(quality),
+      '-threads',
+      '1',
+      '-f',
+      'image2',
+      '-update',
+      '1',
+      target,
+    ],
+    signal,
+  );
+}
+
 async function inspectRecording(
   source: string,
   kind: 'video' | 'audio',
@@ -156,34 +236,7 @@ async function inspectRecording(
     kind,
   );
   if (kind === 'audio') return info;
-  const hasPreview = await run('ffmpeg', [
-    '-nostdin',
-    '-hide_banner',
-    '-loglevel',
-    'error',
-    '-threads',
-    '1',
-    ...INPUT,
-    '-i',
-    source,
-    '-map',
-    '0:v:0',
-    '-frames:v',
-    '1',
-    '-vf',
-    `scale=w='min(${PREVIEW_SIZE},iw)':h='min(${PREVIEW_SIZE},ih)':force_original_aspect_ratio=decrease`,
-    '-c:v',
-    'libwebp',
-    '-quality',
-    '80',
-    '-threads',
-    '1',
-    '-f',
-    'image2',
-    '-update',
-    '1',
-    preview,
-  ]).then(
+  const hasPreview = await grabFrame(source, preview, { edge: PREVIEW_SIZE, quality: 80 }).then(
     () => true,
     () => false,
   );
@@ -205,4 +258,134 @@ export async function inspectMedia(
     if (!info.hasPreview) await rm(preview, { force: true });
     return info;
   });
+}
+
+/** A picture for an agent: a WebP, and the moment of the video it shows, or null for an image. */
+export type Picture = { data: Buffer; width: number; height: number; atMs: number | null };
+
+/** The image as a WebP within a box and a number of bytes, giving up quality before size. */
+async function fitImage(source: string | Buffer, { edge, bytes }: { edge: number; bytes: number }) {
+  const opened = await openImage(source);
+  if (!opened) return null;
+  const { data, info } = await opened.image
+    .rotate()
+    .resize(edge, edge, { fit: 'inside', withoutEnlargement: true })
+    // Models see transparency as black, which hides dark text.
+    .flatten({ background: 'white' })
+    .toColourspace('srgb')
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const { width, height, channels } = info;
+  for (const [scale, quality] of [
+    [1, 85],
+    [1, 60],
+    [0.75, 60],
+    [0.5, 50],
+    [0.25, 50],
+  ] as const) {
+    const fitted = await sharp(data, { raw: { width, height, channels } })
+      .resize(Math.max(1, Math.round(width * scale)))
+      .webp({ quality })
+      .toBuffer({ resolveWithObject: true });
+    if (fitted.data.length <= bytes)
+      return { data: fitted.data, width: fitted.info.width, height: fitted.info.height };
+  }
+  return null;
+}
+
+/**
+ * When each of a video's frames appears, in milliseconds from its start and in order. Read without
+ * decoding any, so it is quick, and it gives a length to videos that lack one, as browsers record.
+ */
+async function frameTimes(source: string, signal: AbortSignal) {
+  const lines = await run(
+    'ffprobe',
+    [
+      '-loglevel',
+      'error',
+      ...INPUT,
+      '-select_streams',
+      'v:0',
+      '-show_entries',
+      'packet=pts_time:format=start_time',
+      '-of',
+      'csv',
+      source,
+    ],
+    signal,
+  );
+  const times: number[] = [];
+  // Some containers do not count from zero, but seeking does.
+  let start = 0;
+  for (const line of lines.split('\n')) {
+    const [what, value = ''] = line.split(',');
+    const ms = Number.parseFloat(value) * 1000;
+    if (Number.isNaN(ms)) continue;
+    if (what === 'format') start = ms;
+    else times.push(ms);
+  }
+  return times
+    .map((ms) => ms - start)
+    .filter((ms) => ms >= 0)
+    .sort((one, other) => one - other);
+}
+
+/** Evenly spaced moments, away from the very start and end, which are often blank. */
+export const spacedTimes = (durationMs: number, count = MAX_ATTACHMENT_FRAMES) =>
+  Array.from({ length: count }, (_, index) => Math.round((durationMs * (index + 0.5)) / count));
+
+async function viewFrames(
+  source: string,
+  durationMs: number | null,
+  scratch: string,
+  at: readonly number[] | undefined,
+  signal: AbortSignal,
+) {
+  const frames = await frameTimes(source, signal).catch(() => []);
+  const length = durationMs ?? frames.at(-1) ?? null;
+  const pictures: Picture[] = [];
+  for (const atMs of new Set(at ?? spacedTimes(length ?? 0))) {
+    if (signal.aborted) break;
+    if (length !== null && atMs > length) continue;
+    // Seeking finds the next frame, but the one on the screen came before: a recording of a still
+    // screen can go seconds without a new one. A little earlier, as the times are rounded.
+    const frame = frames.findLast((ms) => ms <= atMs) ?? frames[0] ?? atMs;
+    const seekMs = Math.max(0, frame - 1);
+    try {
+      await grabFrame(source, scratch, { edge: FRAME_VIEW.edge, quality: 90, seekMs }, signal);
+      // Its bytes, as sharp caches files by path and each frame is written to the same one.
+      const picture = await fitImage(await readFile(scratch), FRAME_VIEW);
+      if (picture) pictures.push({ ...picture, atMs });
+    } catch {
+      // Past the end, damaged there, or out of time. The other frames are still worth seeing.
+    } finally {
+      await rm(scratch, { force: true });
+    }
+  }
+  return pictures;
+}
+
+/**
+ * What an agent can be shown of a file: an image scaled down, or frames of a video, evenly spaced
+ * or at the given moments. Empty when it cannot be read, and `busy` when other files took too
+ * long. `scratch` is a path for its use. Never throws.
+ */
+export async function viewMedia(
+  source: string,
+  file: { kind: AttachmentKind; durationMs: number | null },
+  scratch: string,
+  at?: readonly number[],
+): Promise<Picture[] | 'busy'> {
+  const { kind, durationMs } = file;
+  if (kind !== 'image' && kind !== 'video') return [];
+  let started = false;
+  const look = async () => {
+    started = true;
+    if (kind === 'video')
+      return viewFrames(source, durationMs, scratch, at, AbortSignal.timeout(VIEW_MS));
+    const picture = await fitImage(source, IMAGE_VIEW);
+    return picture ? [{ ...picture, atMs: null }] : [];
+  };
+  const wait = AbortSignal.timeout(VIEW_WAIT_MS);
+  return viewInTurn(() => inTurn(look, wait), wait).catch(() => (started ? [] : 'busy'));
 }

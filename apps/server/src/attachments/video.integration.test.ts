@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { inspectMedia } from './media';
+import { inspectMedia, viewMedia } from './media';
 
 // The server's image has FFmpeg (see the Dockerfile), which `check` and CI run in.
 const ffmpeg = spawnSync('ffmpeg', ['-version']).status === 0;
@@ -91,5 +91,43 @@ describe.skipIf(!ffmpeg)('videos', () => {
   it('are given back as recordings without a picture', async () => {
     await copyFile(fixture, source);
     expect(await inspectMedia(source, 'audio', preview)).toEqual({ ...nothing, durationMs: 1000 });
+  }, 30_000);
+
+  it('show an agent frames, also when they do not say how long they are', async () => {
+    await copyFile(fixture, source);
+    const known = await viewMedia(source, { kind: 'video', durationMs: 1000 }, preview);
+    if (known === 'busy') throw new Error('busy');
+    expect(known.map(({ atMs }) => atMs)).toEqual([83, 250, 417, 583, 750, 917]);
+    expect(known[0]).toMatchObject({ width: 320, height: 180 });
+    expect(known[0]!.data.equals(known[5]!.data)).toBe(false);
+    // Its last frame appears at 11/12 of a second, which stands in for its length.
+    const unknown = await viewMedia(source, { kind: 'video', durationMs: null }, preview);
+    expect(unknown).toHaveLength(6);
+    expect(unknown).toMatchObject([{ atMs: 76 }, {}, {}, {}, {}, { atMs: 840 }]);
+    expect(await readdir(dir)).toEqual(['source']);
+
+    // Between two frames the earlier one is still on the screen, as is the last until the end.
+    const same = await viewMedia(
+      source,
+      { kind: 'video', durationMs: 1000 },
+      preview,
+      [500, 580, 584, 920, 1000],
+    );
+    if (same === 'busy') throw new Error('busy');
+    const [first, still, next, last, end] = same.map(({ data }) => data.toString('base64'));
+    expect(still).toBe(first);
+    expect(next).not.toBe(first);
+    expect(end).toBe(last);
+  }, 30_000);
+
+  it('show nothing of a file that names others, or past the end', async () => {
+    const video = { kind: 'video', durationMs: 1000 } as const;
+    await copyFile(fixture, source);
+    expect(await viewMedia(source, video, preview, [5000])).toEqual([]);
+    const other = join(dir, 'other.mp4');
+    await copyFile(fixture, other);
+    await writeFile(source, `ffconcat version 1.0\nfile '${other}'\n`);
+    expect(await viewMedia(source, video, preview, [0])).toEqual([]);
+    expect(await viewMedia(source, { ...video, durationMs: null }, preview)).toEqual([]);
   }, 30_000);
 });

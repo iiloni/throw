@@ -251,3 +251,20 @@ export function actAs(
     sharedToken: true,
   };
 }
+
+/**
+ * What an agent may do now through a token, for something it was handed earlier, such as a link to
+ * a file. Null once the token is revoked, or the agent is paused or no longer one of the token's.
+ */
+export async function currentActor(tokenId: string, agentId: string): Promise<McpActor | null> {
+  const [row] = await db
+    .select(credentialColumns)
+    .from(mcpTokens)
+    .leftJoin(agents, eq(agents.id, mcpTokens.agentId))
+    .where(eq(mcpTokens.id, tokenId));
+  const credential = row ? credentialOf(row) : null;
+  if (!credential || 'paused' in credential) return null;
+  if (!isShared(credential)) return credential.viaAgentId === agentId ? credential : null;
+  const acting = actAs(credential, await tokenAgents(credential), agentId);
+  return 'refusal' in acting ? null : acting;
+}

@@ -41,7 +41,9 @@ Each agent also has an access tier (`read_comment`, `contributor`, `full`) and a
 (all, or `agent_project_scopes`) (THR-215), set from its Access row in Settings → Agents behind
 the `agentAccess` capability and carried on the MCP actor (`AgentGrant`). `mcp/grant.ts` maps
 every tool to its tier (`TOOL_ACCESS`, checked in `server.ts`) and narrows reads and writes to its
-projects (`inScope`, `reaches`), down to `list_changes`; `initialize` states the limits.
+projects (`inScope`, `reaches`), down to `list_changes`; `initialize` states the limits. A link to
+an attachment outlives its call, so each use checks the agent again (`currentActor` in
+`lib/mcpCredential.ts`).
 
 ## Workflow instructions
 
