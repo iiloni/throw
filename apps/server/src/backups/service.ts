@@ -94,7 +94,11 @@ export async function runRestore(name: string, session: AuthSession['session'] |
   try {
     await Promise.allSettled(liveOperations);
     const outcome = await restoreBackup(backupConfig, backupPath(backupConfig.backupsDir, name));
-    if (session) await keepSession(session);
+    // The data is in: failing to sign the admin in again does not make that a failure.
+    if (session)
+      await keepSession(session).catch((error: unknown) =>
+        console.error('Could not keep the session after the restore', error),
+      );
     lastRestore = {
       finishedAt: new Date().toISOString(),
       name,
