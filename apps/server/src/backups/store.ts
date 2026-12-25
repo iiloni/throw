@@ -26,7 +26,7 @@ import {
 import { z } from 'zod';
 import { isLastingDir } from '../lib/lastingDir';
 import { openArchive, secretFingerprint, verifyArchive } from './archive';
-import { BackupError } from './errors';
+import { BackupError, NoRoomError } from './errors';
 import { latestKnownMigration } from './postgres';
 
 /** Where a server's state lives and what its backups are checked against. */
@@ -42,6 +42,8 @@ export type BackupConfig = {
 const WORK = '.tmp';
 const SCHEDULE = 'schedule.json';
 const STALE_WORK_MS = 6 * 60 * 60 * 1000;
+/** What backups leave free: the disk is often the database's too, and Postgres stops without. */
+const SPACE_MARGIN = 32 * 1024 * 1024;
 
 /**
  * A private directory for one operation's intermediate files, inside the backups directory
@@ -62,6 +64,28 @@ export async function clearStaleWork(backupsDir: string, now = Date.now()) {
       await rm(join(root, name), { recursive: true, force: true });
     }
   }
+}
+
+export const NO_ROOM = 'There is not enough free space for this backup.';
+
+/** Refuses what would fill a disk, before it starts. What goes to the same disk counts together. */
+export async function requireRoom(
+  needs: readonly { dir: string; bytes: number }[],
+  message: (bytes: number) => string = () => NO_ROOM,
+) {
+  const disks: { dev: number; blocks: number; free: number; bytes: number }[] = [];
+  for (const { dir, bytes } of needs) {
+    const [{ dev }, { blocks, bavail, bsize }] = await Promise.all([stat(dir), statfs(dir)]);
+    const free = bavail * bsize;
+    // Subvolumes of one disk are different devices with the same space.
+    const same = disks.find(
+      (disk) => disk.dev === dev || (disk.blocks === blocks && disk.free === free),
+    );
+    if (same) same.bytes += bytes;
+    else disks.push({ dev, blocks, free, bytes });
+  }
+  for (const { free, bytes } of disks)
+    if (free < bytes + SPACE_MARGIN) throw new NoRoomError(message(bytes));
 }
 
 /** The path of a backup by name. Names that are not backup file names never reach the disk. */

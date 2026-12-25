@@ -123,7 +123,7 @@ export async function hasThrowData(url: string) {
 }
 
 /** What a backup's manifest says about the database, read when the backup starts. */
-export async function databaseInfo(url: string): Promise<DatabaseInfo> {
+export async function databaseInfo(url: string): Promise<DatabaseInfo & { size: number }> {
   if (!(await hasThrowData(url))) throw new BackupError('This server has no data to back up yet.');
   const sql = connect(url);
   try {
@@ -148,10 +148,18 @@ export async function databaseInfo(url: string): Promise<DatabaseInfo> {
       latestMigration: migrations?.latest ? Number(migrations.latest) : null,
       users: await count('user'),
       tasks: await count('tasks'),
+      size: await databaseSize(sql),
     };
   } finally {
     await sql.end();
   }
+}
+
+/** The size on disk in bytes of the database a connection is to, indexes included. */
+async function databaseSize(sql: postgres.Sql) {
+  const [row] = await sql<{ size: string }[]>`
+    SELECT pg_database_size(current_database())::text AS size`;
+  return Number(row?.size ?? 0);
 }
 
 /** The attachments the database says are here, whose files should be on disk. */
@@ -262,10 +270,13 @@ export async function restoreDatabase(
   {
     workDir,
     migrationsFolder,
+    onLoaded,
     beforeReplace,
   }: {
     workDir: string;
     migrationsFolder: string;
+    /** Runs once the dump is in the scratch database, with the size that has. */
+    onLoaded?: (size: number) => Promise<unknown>;
     /**
      * Runs once the dump has proved good, just before the live rows are replaced, with the
      * attachments whose files the new rows expect.
@@ -329,6 +340,7 @@ export async function restoreDatabase(
     try {
       await migrate(drizzle(scratch), { migrationsFolder });
       restored = await publicTables(scratch);
+      await onLoaded?.(await databaseSize(scratch));
     } finally {
       await scratch.end();
     }

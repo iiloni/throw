@@ -1,4 +1,4 @@
-import { access, constants, mkdir, rename, rm, statfs } from 'node:fs/promises';
+import { access, constants, mkdir, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { BackupKind } from '@throw/shared';
 import { bringBack, listOriginals, type StoredFile, storageProblem } from '../attachments/storage';
@@ -27,20 +27,28 @@ import {
   deleteBackup,
   freeBackupName,
   pruneBackups,
+  requireRoom,
   workDir,
 } from './store';
 
 // The database of a moment ago is kept before each restore; these are for undoing one.
 const SAFETY_BACKUPS_KEPT = 3;
-const SPACE_MARGIN = 32 * 1024 * 1024;
 
 const totalSize = (files: readonly StoredFile[]) => files.reduce((sum, file) => sum + file.size, 0);
 
-async function requireSpace(dir: string, files: readonly StoredFile[], what: string) {
-  const space = await statfs(dir);
-  if (space.bavail * space.bsize < totalSize(files) + SPACE_MARGIN)
-    throw new BackupError(`There is not enough free space for ${what}.`);
-}
+/**
+ * Refuses a restore that would fill a disk. The disk with the backups is often the database's too,
+ * and a Postgres without room stops for everyone.
+ */
+const requireRestoreRoom = (config: BackupConfig, bytes: number, files: readonly StoredFile[]) =>
+  requireRoom(
+    [
+      { dir: config.backupsDir, bytes },
+      ...(files.length > 0 ? [{ dir: config.attachmentsDir, bytes: totalSize(files) }] : []),
+    ],
+    (needed) =>
+      `Restoring needs about ${Math.ceil(needed / 1024 / 1024)} MB of free space for a while, and the server has less.`,
+  );
 
 type CreateOptions = {
   kind: Exclude<BackupKind, 'upload'>;
@@ -66,11 +74,8 @@ export async function createBackup(config: BackupConfig, options: CreateOptions)
   try {
     const database = await databaseInfo(config.databaseUrl);
     const { attachmentsDir } = config;
-    await requireSpace(
-      config.backupsDir,
-      options.includeAttachments ? await listOriginals(attachmentsDir) : [],
-      'this backup',
-    );
+    const room = (bytes: number) => requireRoom([{ dir: config.backupsDir, bytes }]);
+    await room(options.includeAttachments ? totalSize(await listOriginals(attachmentsDir)) : 0);
 
     const dumpFile = join(work, DATABASE);
     const startedAt = Date.now();
@@ -79,6 +84,8 @@ export async function createBackup(config: BackupConfig, options: CreateOptions)
     await dumpDatabase(config.databaseUrl, dumpFile);
     const files = options.includeAttachments ? await listOriginals(attachmentsDir, startedAt) : [];
     const here = new Set(files.map(({ id }) => id));
+    // The archive has the dump again, beside the files.
+    await room((await stat(dumpFile)).size + totalSize(files));
     const missing = expected.filter((id) => !here.has(id)).length;
     if (missing > 0)
       console.warn(
@@ -136,15 +143,16 @@ export async function restoreBackup(
   if (files.length > 0) {
     const problem = await storageProblem(config.attachmentsDir);
     if (problem) throw new BackupError(`This backup has attachments. ${problem}`);
-    await requireSpace(config.attachmentsDir, files, 'this backup’s attachments');
   }
 
   const hasData = await hasThrowData(config.databaseUrl);
+  let liveSize = 0;
   if (hasData) {
     // A restore fills the tables that are there. Under a database a newer Throw has
     // migrated, that would leave this version's rows in that version's schema, with its
     // data migrations never applied to them.
-    const { latestMigration } = await databaseInfo(config.databaseUrl);
+    const { latestMigration, size } = await databaseInfo(config.databaseUrl);
+    liveSize = size;
     if ((latestMigration ?? 0) > known) {
       throw new BackupError(
         'This server’s database was migrated by a newer version of Throw than the one ' +
@@ -154,20 +162,29 @@ export async function restoreBackup(
     }
   }
 
-  // Whole copies of the database, which would also take the room this one needs.
+  // Whole copies of the database, which would take the room this one needs.
   await dropLeftScratch(config.databaseUrl).catch((error: unknown) =>
     console.error('Could not remove what an interrupted restore left', error),
   );
+
+  // The backup's data is there in the scratch database, as text, and in the tables, whose old rows
+  // stay until the end. As text, images take up to twice the room. The safety backup is on top.
+  const dumpSize = manifest.files[DATABASE]!.size;
+  // An earlier release's backup does not say how large it gets. This server's own data is a guide.
+  const size = manifest.database.size ?? Math.max(liveSize, 3 * dumpSize);
 
   let safetyBackup: string | null = null;
   let missingAttachments = 0;
   const work = await workDir(config.backupsDir);
   try {
+    await requireRestoreRoom(config, dumpSize + 4 * size + liveSize, files);
     const dumpFile = join(work, DATABASE);
     await extractFile(archive, DATABASE, dumpFile);
     await restoreDatabase(config.databaseUrl, dumpFile, {
       workDir: work,
       migrationsFolder: config.migrationsFolder,
+      // Now that its size is known for certain. The scratch database is there already.
+      onLoaded: (loaded) => requireRestoreRoom(config, 3 * loaded + liveSize, files),
       // Only once the backup has proved good: one that fails must not push out the copies from
       // before the restores that worked.
       beforeReplace: async (attachments) => {

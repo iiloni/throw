@@ -13,3 +13,6 @@ export class CommandError extends BackupError {
 
 /** A restore that failed while it replaced the rows, all of which are back as they were. */
 export class RolledBackError extends BackupError {}
+
+/** Something that would fill the disk. */
+export class NoRoomError extends BackupError {}

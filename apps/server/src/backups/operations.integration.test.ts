@@ -170,6 +170,7 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
       ...config,
       databaseUrl: urlOf(databases[1]!),
       attachmentsDir: join(dir, 'new-attachments'),
+      backupsDir: join(dir, 'new-backups'),
     };
     expect(await restoreBackup(fresh, at(name))).toMatchObject({
       safetyBackup: null,
@@ -329,6 +330,31 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
     }
     expect(await listed()).toEqual([FILE]);
     expect(await safetyBackups()).toEqual(kept);
+  }, 60_000);
+
+  it('does not start a restore that the disk has no room for', async () => {
+    await writeFile(file(), Buffer.alloc(64 * MB));
+    const name = await createBackup(config, everything);
+    await sql`UPDATE attachments SET name = 'later.png'`;
+    const unchanged = async () => {
+      expect(await sql`SELECT name FROM attachments`).toEqual([{ name: 'later.png' }]);
+      expect(await safetyBackups()).toEqual([]);
+      expect(await scratch()).toEqual([]);
+    };
+    // For the database, which is there several times over for a while.
+    free(50);
+    await expect(restoreBackup(config, at(name))).rejects.toThrow(/MB of free space/);
+    await unchanged();
+    // And for the files on top, when they go to the same disk.
+    await rm(file());
+    free(130);
+    await expect(restoreBackup(config, at(name))).rejects.toThrow(/MB of free space/);
+    await unchanged();
+    expect(await content()).toBeNull();
+    expect(
+      (await restoreBackup(config, at(name), { withAttachments: false })).safetyBackup,
+    ).toBeTruthy();
+    expect(await sql`SELECT name FROM attachments`).toEqual([{ name: 'photo.png' }]);
   }, 60_000);
 
   it('loses nothing to a restore that is killed halfway, and clears up after it', async () => {
