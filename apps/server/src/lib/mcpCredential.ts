@@ -1,7 +1,8 @@
 import type { AgentAccess, AgentScope, Color } from '@throw/shared';
-import { and, asc, eq, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 import { db } from '../db/client';
 import { agents, mcpTokenAgents, mcpTokens } from '../db/schema';
+import { memberWorkspaces } from './workspaces';
 import type { WriteActor } from './writeActor';
 
 /**
@@ -69,13 +70,7 @@ export const credentialColumns = {
 
 const USE_RESOLUTION_MS = 60_000;
 
-/**
- * Turns a verified credential's row into an actor, a shared token, or the name of its paused
- * agent, and notes when it was used, refused or not, so Settings shows a paused agent's client
- * still calling. The note is written at most once a minute, and after the response's work has
- * its own connection, so a busy client costs one small update a minute.
- */
-export function credentialOf(row: {
+type CredentialRow = {
   tokenId: string;
   userId: string;
   workspaceId: string;
@@ -88,7 +83,15 @@ export function credentialOf(row: {
   projectScope: 'all' | 'selected' | null;
   scopedProjectIds: string[];
   lastUsedAt: Date | null;
-}): McpCredential {
+};
+
+/**
+ * Turns a verified credential's row into an actor, a shared token, or the name of its paused
+ * agent, and notes when it was used, refused or not, so Settings shows a paused agent's client
+ * still calling. The note is written at most once a minute, and after the response's work has
+ * its own connection, so a busy client costs one small update a minute.
+ */
+export function credentialOf(row: CredentialRow): McpCredential {
   if (!row.lastUsedAt || Date.now() - row.lastUsedAt.getTime() >= USE_RESOLUTION_MS) {
     void db
       .update(mcpTokens)
@@ -104,6 +107,10 @@ export function credentialOf(row: {
       )
       .catch(() => undefined);
   }
+  return readCredential(row);
+}
+
+function readCredential(row: CredentialRow): McpCredential {
   const { tokenId, userId, workspaceId, viaTokenName, viaAgentId, agentName, access } = row;
   // A shared token's agents are checked on each call, not here: one paused agent does not
   // refuse the others.
@@ -250,4 +257,27 @@ export function actAs(
     projectIds: agent.projectIds,
     sharedToken: true,
   };
+}
+
+/**
+ * What an agent may do now through a token, for something it was handed earlier, such as a link to
+ * a file. Null once the token is revoked, or the agent is paused or no longer one of the token's.
+ * It does not count as the token calling, which Settings shows.
+ */
+export async function currentActor(tokenId: string, agentId: string): Promise<McpActor | null> {
+  const [row] = await db
+    .select(credentialColumns)
+    .from(mcpTokens)
+    .leftJoin(agents, eq(agents.id, mcpTokens.agentId))
+    .where(
+      and(
+        eq(mcpTokens.id, tokenId),
+        inArray(mcpTokens.workspaceId, memberWorkspaces(db, mcpTokens.userId)),
+      ),
+    );
+  const credential = row ? readCredential(row) : null;
+  if (!credential || 'paused' in credential) return null;
+  if (!isShared(credential)) return credential.viaAgentId === agentId ? credential : null;
+  const acting = actAs(credential, await tokenAgents(credential), agentId);
+  return 'refusal' in acting ? null : acting;
 }

@@ -7,6 +7,7 @@ import {
   agentSchema,
   agentSubtitleSchema,
 } from './agents';
+import { attachmentSchema } from './attachments';
 import { colorSchema } from './colors';
 import { reactionEmojiSchema } from './commentReactions';
 import {
@@ -196,6 +197,30 @@ const comment = z.object({
     .default([])
     .describe('Emoji reactions, grouped by emoji in the order each was first used.'),
 });
+const attachment = attachmentSchema
+  .pick({
+    id: true,
+    userId: true,
+    name: true,
+    mimeType: true,
+    kind: true,
+    size: true,
+    width: true,
+    height: true,
+    durationMs: true,
+    frameRate: true,
+    createdAt: true,
+  })
+  .extend({
+    commentId: uuid
+      .nullable()
+      .describe('The comment it is attached to, or null for one on the task itself.'),
+    status: attachmentSchema.shape.status.describe(
+      'pending until the whole file has reached the server; only a ready one can be read.',
+    ),
+  });
+/** Frames `get_attachment` returns of a video in one call. */
+export const MAX_ATTACHMENT_FRAMES = 6;
 const status = statusSchema.omit({ projectId: true, workspaceId: true });
 const tag = tagSchema
   .pick({ id: true, name: true, parentId: true, color: true, icon: true })
@@ -664,6 +689,7 @@ export const mcpTools = {
     input: z.strictObject({
       task: taskRef,
       subtasks: pageInput.default({ limit: 20 }),
+      attachments: pageInput.default({ limit: 20 }),
       comments: timelinePageInput,
       history: timelinePageInput,
     }),
@@ -680,8 +706,50 @@ export const mcpTools = {
       githubReleases: z.array(githubReleaseSchema).default([]),
       githubLinks: z.array(taskGithubLinkSchema).default([]),
       subtasks: uuidPage(task),
+      attachments: uuidPage(attachment).describe(
+        'Files on the task and its comments. Read one with get_attachment.',
+      ),
       comments: timelinePage(comment),
       history: timelinePage(activity),
+    }),
+  },
+  get_attachment: {
+    input: z.strictObject({
+      attachment: uuid.toLowerCase().describe('An attachment id from get_task.'),
+      at: z
+        .array(z.number().min(0).max(1_000_000))
+        .min(1)
+        .max(MAX_ATTACHMENT_FRAMES)
+        .optional()
+        .describe('For a video: the moments to show, in seconds, instead of evenly spaced ones.'),
+    }),
+    output: z.object({
+      task: taskReference.extend({ effectivelyTrashed: z.boolean() }),
+      attachment,
+      download: z
+        .object({ url: z.url(), expiresAt: timestampSchema })
+        .describe(
+          'The original file, byte for byte. The link needs no credentials and opens only this file, so share it with care. It takes range requests.',
+        ),
+      shown: z
+        .array(
+          z.object({
+            width: z.int(),
+            height: z.int(),
+            atSeconds: z.number().nullable().describe('The moment of a video; null for an image.'),
+            sinceSeconds: z
+              .number()
+              .nullable()
+              .describe(
+                'When that picture came on the screen. Well before atSeconds, nothing changed in between, or the video had ended.',
+              ),
+          }),
+        )
+        .describe('The pictures in this answer, in order. They can be smaller than the original.'),
+      notice: z
+        .string()
+        .optional()
+        .describe('Why there is less to see here than you might expect.'),
     }),
   },
   create_task: {

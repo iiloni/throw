@@ -239,7 +239,8 @@ project key changes. Key resolution follows [ADR 0007](0007-task-identifiers.md)
 | `update_tag` | Rename a tag, edit its appearance or change its parent. |
 | `move_tag` | Place a tag before or after a sibling under the same parent. |
 | `list_tasks` | List tasks or search their titles, descriptions and current keys. Filter by project, status or category, priority, size, tag, parent and trash state. Exclude effectively trashed tasks by default. |
-| `get_task` | Read a task, its relations and whether an open task blocks it, and its subtasks, comments (with their reactions grouped by emoji, what each replies to and whom it @mentions) and history, with cursors for those sections. |
+| `get_task` | Read a task, its relations and whether an open task blocks it, and its subtasks, attachments, comments (with their reactions grouped by emoji, what each replies to and whom it @mentions) and history, with cursors for those sections. |
+| `get_attachment` | Read a file on a task or comment: a link to the original, and an image or frames of a video to look at ([below](#attachments)). |
 | `create_task` | Create a task in a project or create a subtask by supplying its parent. A `notice` says when that parent is already closed. |
 | `update_task` | Edit the title, description, priority or size, change the parent (`parentId`, a task key or id, or `null` for top-level; THR-288), or trash or restore the task. A parent change follows the app's rules and refuses with the reason; a `notice` says when the new parent is closed. |
 | `move_task` | Change status or place a task relative to an existing neighbor in the destination lane. The server computes the position with the existing fractional ordering. It never changes the parent. |
@@ -273,6 +274,34 @@ relation items described in the data model to both tasks' history, which
 and `blocked` says whether an open blocker remains. Relations are informational and never
 stop a move. Primary and secondary are task assignment roles. A tag may
 hold either or both roles.
+
+## Attachments
+
+Added 2026-12-25 (THR-287). Throw should never be why a model lacks information it could use, so
+an agent gets every attached file as it was sent ([ADR 0025](0025-attachments.md)). `get_task`
+pages through a task's files and its comments', with what each is and the `commentId` it is on.
+`get_attachment` reads one. Like other reads it needs no tier, and a file outside the agent's
+projects is not found.
+
+- **The original, by link.** `download.url` opens the one file for an hour and takes range requests.
+  It holds a signed ticket with ids and no credential. Tool answers cannot carry a recording,
+  and a shell can work on a file better than on an answer. The ticket names the token and agent it
+  was given to, which every request looks up again (`currentActor` in `lib/mcpCredential.ts`), so a
+  pause, a narrower scope or a revoked token ends an agent's links at once.
+- **An image, inline.** Scaled to fit 1568 px, as WebP on white, for at most 512 KiB.
+- **A video's frames, inline.** Six, evenly spaced, each within 1024 px and 80 KiB and after a line
+  that says when it is. Each is what the screen showed then: a recording of a still screen goes
+  without new frames, so the line also says since when nothing changed. They are a glance, and the only view for a client without a shell, which
+  can ask for up to six moments of its own with `at`. An agent with a shell is told to pull its own.
+- **Why these sizes.** Some clients refuse an answer over 1 MB, and base64 adds a third. The
+  data is in `structuredContent` and as text, as for every tool, and pictures follow the text.
+- **A picture is extra.** When there is none, or fewer frames than asked for, the answer still has
+  the link, and a `notice` says why. One view is made at a time, in one of the two places media is
+  processed in, so uploads keep the other. It waits for ten seconds at most, and frames get twenty.
+
+A file in the trash reads as its task does, which `effectivelyTrashed` marks. A removed file is not
+found, and one that is listed but missing from the server's disk answers with an error that says so.
+Agents cannot attach files yet, and text files and documents come by link only.
 
 ## Workflow instructions
 

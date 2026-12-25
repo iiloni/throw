@@ -15,8 +15,11 @@ Decision: [ADR 0025](../decisions/0025-attachments.md). Fields and rules:
   here. A file moves on disk only while its advisory lock (`lockFile`) is held.
 - `attachments/storage.ts`: the directory: names, whether it lasts, receiving, setting aside,
   bringing back, and listing for backups.
-- `attachments/media.ts`: sharp and FFmpeg. `previews.ts` makes a lost preview again.
+- `attachments/media.ts`: sharp and FFmpeg. `viewMedia` makes what agents are shown. `previews.ts`
+  makes a lost preview again.
 - `attachments/access.ts` and `response.ts`: signed links, and how a file is served.
+- `mcp/attachments.ts`: the MCP tool `get_attachment` ([ADR 0014](../decisions/0014-mcp-server.md#attachments)).
+  `get_task` lists files in `mcp/read.ts`.
 - `attachments/cleanup.ts`: the hourly sweep. It skips while a backup or restore runs.
 - `lib/lastingDir.ts`: whether a directory outlives the container, for backups too.
 
@@ -24,5 +27,5 @@ Decision: [ADR 0025](../decisions/0025-attachments.md). Fields and rules:
 files are listed after it, so none that it names is missed. A restore puts files in place before the
 database, then takes back what is in `.removed/`.
 
-Tests: `attachments/*.test.ts`, `backups/operations.integration.test.ts` and
+Tests: `attachments/*.test.ts`, `mcp/attachments.integration.test.ts`, `backups/operations.integration.test.ts` and
 `scripts/production-smoke.mjs`, which also starts the image without the volume.
