@@ -146,6 +146,7 @@ export async function restoreBackup(
   }
 
   const hasData = await hasThrowData(config.databaseUrl);
+  let migrated = false;
   let liveSize = 0;
   if (hasData) {
     // A restore fills the tables that are there. Under a database a newer Throw has
@@ -153,6 +154,7 @@ export async function restoreBackup(
     // data migrations never applied to them.
     const { latestMigration, size } = await databaseInfo(config.databaseUrl);
     liveSize = size;
+    migrated = latestMigration === known;
     if ((latestMigration ?? 0) > known) {
       throw new BackupError(
         'This server’s database was migrated by a newer version of Throw than the one ' +
@@ -183,6 +185,7 @@ export async function restoreBackup(
     await restoreDatabase(config.databaseUrl, dumpFile, {
       workDir: work,
       migrationsFolder: config.migrationsFolder,
+      migrated,
       // Now that its size is known for certain. The scratch database is there already.
       onLoaded: (loaded) => requireRestoreRoom(config, 3 * loaded + liveSize, files),
       // Only once the backup has proved good: one that fails must not push out the copies from

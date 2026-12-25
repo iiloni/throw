@@ -179,10 +179,12 @@ describe('the backups directory', () => {
     expect(await readSchedule(config.backupsDir)).toEqual({
       schedule: DEFAULT_BACKUP_SCHEDULE,
       lastRunDate: null,
+      ran: false,
     });
     const state = {
       schedule: { ...DEFAULT_BACKUP_SCHEDULE, enabled: true, time: '04:30', keep: 14 },
       lastRunDate: '2026-10-01',
+      ran: true,
     };
     await writeSchedule(config.backupsDir, state);
     expect(await readSchedule(config.backupsDir)).toEqual(state);

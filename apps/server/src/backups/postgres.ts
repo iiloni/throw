@@ -6,6 +6,7 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
 import { z } from 'zod';
+import { isFileId } from '../attachments/storage';
 import type { DatabaseInfo } from './archive';
 import { BackupError, CommandError, RolledBackError } from './errors';
 import { LOCK_TIMEOUT_MS } from './lockTimeout';
@@ -13,13 +14,17 @@ import { LOCK_TIMEOUT_MS } from './lockTimeout';
 // Each step opens its own connection instead of the server's pool: the CLI runs these with
 // no server, and a restore points one at a scratch database. It stays open until it is ended:
 // a restore's own says that its scratch database is in use (`dropLeftScratch`).
-const connect = (url: string, name = 'throw-backup') =>
-  postgres(url, {
+function connect(url: string, name = 'throw-backup') {
+  const target = new URL(url);
+  // One in the URL would win over the name given here.
+  target.searchParams.delete('application_name');
+  return postgres(target.href, {
     max: 1,
     max_lifetime: null,
     onnotice: () => {},
     connection: { application_name: name, lock_timeout: LOCK_TIMEOUT_MS },
   });
+}
 
 /** The connection as libpq's environment, which keeps the password out of process arguments. */
 function connectionEnv(url: string): NodeJS.ProcessEnv {
@@ -162,13 +167,18 @@ async function databaseSize(sql: postgres.Sql) {
   return Number(row?.size ?? 0);
 }
 
-/** The attachments the database says are here, whose files should be on disk. */
+/**
+ * The attachments the database says are here, whose files should be on disk. In a scratch database
+ * even a column's type is up to the backup's author, and these ids become paths.
+ */
 export async function listedAttachments(url: string) {
   const sql = connect(url);
   try {
     const rows = await sql<{ id: string }[]>`
       SELECT id FROM attachments WHERE status = 'ready' AND deleted_at IS NULL`;
-    return rows.map((row) => row.id);
+    const ids = rows.map((row) => row.id);
+    if (!ids.every(isFileId)) throw new BackupError('The backup’s attachments are damaged.');
+    return ids;
   } finally {
     await sql.end();
   }
@@ -270,11 +280,14 @@ export async function restoreDatabase(
   {
     workDir,
     migrationsFolder,
+    migrated,
     onLoaded,
     beforeReplace,
   }: {
     workDir: string;
     migrationsFolder: string;
+    /** Whether the live database has this build's schema already. */
+    migrated?: boolean;
     /** Runs once the dump is in the scratch database, with the size that has. */
     onLoaded?: (size: number) => Promise<unknown>;
     /**
@@ -360,14 +373,18 @@ export async function restoreDatabase(
       scratchUrl,
     );
 
+    const matchingTables = async () => {
+      const tables = await publicTables(live);
+      if (tables.join() !== restored.join())
+        throw new BackupError('The backup’s tables do not match this version of Throw.');
+      return tables;
+    };
+    if (migrated) await matchingTables();
     await beforeReplace?.(await listedAttachments(scratchUrl));
     // The server's database is migrated already. A new server's (the CLI on a fresh host)
-    // has no tables to restore into yet.
+    // has no tables to restore into yet, and one that is behind is backed up as it is first.
     await migrate(drizzle(live), { migrationsFolder });
-    const tables = await publicTables(live);
-    if (tables.join() !== restored.join()) {
-      throw new BackupError('The backup’s tables do not match this version of Throw.');
-    }
+    const tables = await matchingTables();
     const clearFile = join(workDir, 'clear.sql');
     await writeFile(
       clearFile,

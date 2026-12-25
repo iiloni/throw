@@ -19,7 +19,11 @@ vi.mock('./store', async (actual) => ({
   ...(await actual<typeof import('./store')>()),
   listBackups: vi.fn(),
   destinationStatus: vi.fn(),
-  readSchedule: vi.fn(async () => ({ schedule: DEFAULT_BACKUP_SCHEDULE, lastRunDate: null })),
+  readSchedule: vi.fn(async () => ({
+    schedule: DEFAULT_BACKUP_SCHEDULE,
+    lastRunDate: null,
+    ran: false,
+  })),
   writeSchedule: vi.fn(async () => {}),
 }));
 
@@ -134,10 +138,12 @@ describe('the daily schedule', () => {
       before: Partial<typeof schedule>,
       lastRunDate: string | null,
       at: string,
+      ran = true,
     ) => {
       vi.mocked(readSchedule).mockResolvedValueOnce({
         schedule: { ...schedule, ...before },
         lastRunDate,
+        ran,
       });
       await saveSchedule(schedule, new Date(at));
       return vi.mocked(writeSchedule).mock.lastCall![1].lastRunDate;
@@ -149,12 +155,16 @@ describe('the daily schedule', () => {
     );
     // Moved to tonight after today's has run.
     expect(await saved({ time: '03:00' }, '2026-10-05', '2026-10-05T08:00:00Z')).toBe('2026-10-05');
+    // Turned on at 08:00 with a time that had passed, then moved to tonight: none has run today.
+    expect(await saved({ time: '03:00' }, '2026-10-05', '2026-10-05T08:01:00Z', false)).toBe(
+      '2026-10-04',
+    );
     // Another change leaves last night's, which was missed, due.
     expect(await saved({ keep: 3 }, '2026-10-03', '2026-10-05T08:00:00Z')).toBe('2026-10-03');
   });
 
   it('tries a day once, also when it cannot note that', async () => {
-    vi.mocked(readSchedule).mockResolvedValue({ schedule, lastRunDate: '2026-10-03' });
+    vi.mocked(readSchedule).mockResolvedValue({ schedule, lastRunDate: '2026-10-03', ran: true });
     vi.mocked(writeSchedule).mockRejectedValue(new Error('EROFS: read-only file system'));
     vi.mocked(createBackup).mockReset();
     vi.mocked(createBackup).mockRejectedValue(new BackupError('The server cannot write there.'));

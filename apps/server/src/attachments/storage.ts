@@ -28,6 +28,8 @@ import { isLastingDir } from '../lib/lastingDir';
  */
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const ORIGINAL = new RegExp(`^${UUID}$`);
+/** Whether a file may go by this name. One read from a backup is whatever its author wrote. */
+export const isFileId = (id: string) => ORIGINAL.test(id);
 const PREVIEW = new RegExp(`^(${UUID})\\.webp$`);
 const REMOVED = '.removed';
 

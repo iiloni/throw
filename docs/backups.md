@@ -130,7 +130,7 @@ truncates/refills live tables in one transaction. The
 tables and their Electric publication identity survive; truncation invalidates shapes so
 devices refetch. A failure before commit leaves live data unchanged, and older safety backups with it.
 
-It needs free space for a while: about five times the size of the database, plus the attachments
+It needs free space for a while: five to six times the size of the database, plus the attachments
 that the server lacks. It does not start without that. The app sees the backups' disk, and the attachments' if that
 is another, but not the database's own. If the server is stopped halfway, the data is as it was before, or all
 of the backup's. The next start removes the scratch database, and the intermediate files in `.tmp/`

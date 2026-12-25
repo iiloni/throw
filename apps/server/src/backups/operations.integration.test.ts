@@ -327,6 +327,38 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
     expect(await safetyBackups()).toEqual(kept);
   }, 60_000);
 
+  it('makes no safety backup for a restore onto tables that do not match', async () => {
+    const name = await createBackup(config, databaseOnly);
+    await sql`CREATE TABLE operators_own (a int)`;
+    try {
+      await expect(restoreBackup(config, at(name))).rejects.toThrow(/tables do not match/);
+    } finally {
+      await sql`DROP TABLE operators_own`;
+    }
+    expect(await safetyBackups()).toEqual([]);
+  }, 30_000);
+
+  it('moves no file that a backup names by a path', async () => {
+    const outside = join(dir, 'outside');
+    const database = `throw_test_${suffix}_harm`;
+    databases.push(database);
+    await control.unsafe(`CREATE DATABASE "${database}"`);
+    const harm = connect(urlOf(database));
+    await migrate(drizzle(harm), { migrationsFolder });
+    await harm`CREATE TABLE named (id text, status text, deleted_at timestamptz)`;
+    await harm`INSERT INTO named VALUES ('../outside', 'ready', NULL)`;
+    await harm`DROP TABLE attachments CASCADE`;
+    await harm`ALTER TABLE named RENAME TO attachments`;
+    await harm.end();
+    const name = await createBackup({ ...config, databaseUrl: urlOf(database) }, databaseOnly);
+    // `.removed/../outside` would go to `../outside`.
+    await mkdir(join(config.attachmentsDir, '.removed'));
+    await writeFile(join(config.attachmentsDir, 'outside'), 'mine');
+    await expect(restoreBackup(config, at(name))).rejects.toThrow(/attachments are damaged/);
+    expect(await readFile(outside, 'utf8').catch(() => null)).toBeNull();
+    expect(await listed()).toEqual([FILE]);
+  }, 60_000);
+
   it('does not start a restore that the disk has no room for', async () => {
     await writeFile(file(), Buffer.alloc(64 * MB));
     const name = await createBackup(config, everything);
@@ -412,7 +444,7 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
       await control.unsafe(`CREATE ROLE "${name}"`);
       await control.unsafe(`CREATE DATABASE "${name}" OWNER "${name}"`);
     }
-    // As another server's restore on the same Postgres is seen.
+    // As another server's restore on the same Postgres is seen, whatever a URL calls itself.
     const restoring = postgres(base!, { max: 1, connection: { application_name: used! } });
     try {
       await restoring`SELECT 1`;
@@ -484,6 +516,8 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
       await writeFile(at('.last-version'), '0.5.0\n');
       expect(await backUpBeforeUpdate(config, 9)).toBeNull();
       expect(await backUpBeforeUpdate(next(), 9)).toMatch(/-update/);
+      // It fails, and that release, which would not note it, may have run since.
+      expect(await backUpBeforeUpdate(next(), 9, hours(5))).toMatch(/-update/);
     }, 60_000);
   });
 });

@@ -280,6 +280,8 @@ const scheduleStateSchema = z.object({
   schedule: backupScheduleSchema,
   /** The local date of the last scheduled run, so each day's backup runs once. */
   lastRunDate: z.string().nullable(),
+  /** False when none ran on that date, which only says not to start before the next. */
+  ran: z.boolean().default(true),
 });
 export type ScheduleState = z.infer<typeof scheduleStateSchema>;
 
@@ -293,7 +295,7 @@ export async function readSchedule(backupsDir: string): Promise<ScheduleState> {
       JSON.parse(await readFile(join(backupsDir, SCHEDULE), 'utf8')),
     );
   } catch {
-    return { schedule: DEFAULT_BACKUP_SCHEDULE, lastRunDate: null };
+    return { schedule: DEFAULT_BACKUP_SCHEDULE, lastRunDate: null, ran: false };
   }
 }
 

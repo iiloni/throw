@@ -51,9 +51,11 @@ const writeUpdateState = (config: BackupConfig, state: UpdateState) =>
 async function backupOf(config: BackupConfig, update: string, state: UpdateState, now: number) {
   const age = (name: string) => now - (parseBackupFileName(name)?.createdAt.getTime() ?? 0);
   const { made, finishedAt } = state;
+  // Releases that note no finished update could have run since without a trace.
+  const window = finishedAt ? RETRY_MS : FRESH_MS;
   if (
     made?.update === update &&
-    age(made.name) < RETRY_MS &&
+    age(made.name) < window &&
     existsSync(join(config.backupsDir, made.name))
   )
     return made.name;
