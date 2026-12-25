@@ -12,6 +12,7 @@ import { migrationsFolder } from '../db/migrations';
 import { DATABASE, extractFile, openArchive, writeArchive } from './archive';
 import * as beforeUpdate from './beforeUpdate';
 import { createBackup, restoreBackup } from './operations';
+import { dropLeftScratch } from './postgres';
 import { type BackupConfig, listBackups, pruneAfterBackup } from './store';
 import { ZipWriter } from './zip';
 
@@ -307,4 +308,27 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
       .finally(() => reader.end());
     expect(await listed()).toEqual([FILE]);
   }, 40_000);
+
+  it('clears up after a killed restore at the next start, but not one still under way', async () => {
+    const [left, used] = ['a', 'b'].map((id) => `throw_restore_${id}${suffix.slice(1)}`);
+    for (const name of [left, used]) {
+      await control.unsafe(`CREATE ROLE "${name}"`);
+      await control.unsafe(`CREATE DATABASE "${name}" OWNER "${name}"`);
+    }
+    // As another server's restore on the same Postgres is seen.
+    const restoring = postgres(base!, { max: 1, connection: { application_name: used! } });
+    try {
+      await restoring`SELECT 1`;
+      await dropLeftScratch(config.databaseUrl);
+      expect(await scratch()).toEqual([used, used]);
+    } finally {
+      await restoring.end();
+    }
+    await expect
+      .poll(async () => {
+        await dropLeftScratch(config.databaseUrl);
+        return scratch();
+      })
+      .toEqual([]);
+  }, 30_000);
 });

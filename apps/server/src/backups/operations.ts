@@ -14,6 +14,7 @@ import {
 import { BackupError } from './errors';
 import {
   databaseInfo,
+  dropLeftScratch,
   dumpDatabase,
   hasThrowData,
   latestKnownMigration,
@@ -145,6 +146,11 @@ export async function restoreBackup(
     }
     safetyBackup = await createBackup(config, { kind: 'pre-restore', includeAttachments: false });
   }
+
+  // Whole copies of the database, which would also take the room this one needs.
+  await dropLeftScratch(config.databaseUrl).catch((error: unknown) =>
+    console.error('Could not remove what an interrupted restore left', error),
+  );
 
   const work = await workDir(config.backupsDir);
   try {
