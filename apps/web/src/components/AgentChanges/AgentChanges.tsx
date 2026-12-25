@@ -6,6 +6,7 @@ import { AnimatedHeight } from '@/components/AnimatedHeight/AnimatedHeight';
 import { Button } from '@/components/ui/button';
 import { ApiError } from '@/lib/api';
 import { cn } from '@/lib/utils';
+import { errorBody } from '@/lib/webhookSettings';
 
 /** How a setting reads: its name in the form that edits it, and its values in words. */
 export type SettingWords = Record<string, { label: string; say: (value: unknown) => string }>;
@@ -49,8 +50,8 @@ export function AgentChanges({
   const named = (change: AgentChange) =>
     change.fields
       .map(({ field }) => words[field]?.label ?? field)
-      .join(', ')
-      .toLowerCase();
+      .map((label) => label.charAt(0).toLowerCase() + label.slice(1))
+      .join(', ');
 
   async function putBack(act: () => Promise<unknown>) {
     setBusy(true);
@@ -58,9 +59,8 @@ export function AgentChanges({
       await act();
     } catch (error) {
       toast.error(
-        error instanceof ApiError && error.status === 409
-          ? error.message
-          : 'Could not undo the change. Try again, or edit it here.',
+        (error instanceof ApiError && error.status === 409 && errorBody(error.message)) ||
+          'Could not undo the change. Try again, or edit it here.',
       );
     } finally {
       setBusy(false);

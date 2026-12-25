@@ -17,6 +17,7 @@ const change = (id: number, fields: AgentChange['fields'], name = 'Orchestrator'
 });
 const words: SettingWords = {
   name: { label: 'Name', say: String },
+  ignoreIntegrationWrites: { label: 'Ignore GitHub writes', say: String },
   enabled: { label: 'Deliveries', say: (value) => (value ? 'On' : 'Off') },
 };
 const off = change(2, [{ field: 'enabled', before: true, after: false }]);
@@ -79,7 +80,7 @@ test('says when an undo fails, and offers it again', async () => {
 });
 
 test('says when something newer stops an undo', async () => {
-  const refused = new ApiError(409, 'This was changed again since.');
+  const refused = new ApiError(409, JSON.stringify({ error: 'This was changed again since.' }));
   render(<AgentChanges changes={[off]} words={words} undo={() => () => Promise.reject(refused)} />);
   fireEvent.click(screen.getByRole('button'));
   fireEvent.click(screen.getByRole('button', { name: /^Undo/ }));
@@ -99,4 +100,12 @@ test('shows nothing without changes, and names a setting from a newer server', (
     />,
   );
   expect(screen.getByRole('button', { name: /changed later/ })).toBeInTheDocument();
+  rerender(
+    <AgentChanges
+      changes={[change(1, [{ field: 'ignoreIntegrationWrites', before: false, after: true }])]}
+      words={words}
+      undo={() => null}
+    />,
+  );
+  expect(screen.getByRole('button', { name: /changed ignore GitHub writes/ })).toBeInTheDocument();
 });

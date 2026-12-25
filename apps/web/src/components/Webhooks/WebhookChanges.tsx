@@ -17,6 +17,7 @@ type Status = WebhooksResponse['workspaces'][number]['projects'][number]['status
 
 const onOff = (value: unknown) => (value === true ? 'On' : 'Off');
 
+/** `statuses`: the workspace's, as the webhook may have followed another project at the time. */
 const wordsFor = (statuses: readonly Status[]): SettingWords => ({
   name: { label: 'Name', say: String },
   changeTypes: {
@@ -34,8 +35,9 @@ const wordsFor = (statuses: readonly Status[]): SettingWords => ({
       if (!Array.isArray(value)) return 'Any status';
       if (value.length === 0) return 'No status changes';
       const names = statuses.filter(({ id }) => value.includes(id)).map(({ name }) => name);
-      const gone = value.length - names.length;
-      if (gone) names.push(gone === 1 ? 'a deleted status' : `${gone} deleted statuses`);
+      // Deleted, or of a project in the trash, which the page does not list.
+      const missing = value.length - names.length;
+      if (missing) names.push(missing === 1 ? 'a missing status' : `${missing} missing statuses`);
       return names.join(', ');
     },
   },
@@ -59,14 +61,12 @@ export function WebhookChanges({
   workspaces: WebhooksResponse['workspaces'];
   onChange: (webhook: Webhook) => void;
 }) {
-  const statuses =
-    workspaces
-      .find(({ id }) => id === webhook.workspaceId)
-      ?.projects.find(({ id }) => id === webhook.projectId)?.statuses ?? [];
+  const projects = workspaces.find(({ id }) => id === webhook.workspaceId)?.projects ?? [];
+  const statuses = projects.find(({ id }) => id === webhook.projectId)?.statuses ?? [];
   return (
     <AgentChanges
       changes={webhook.agentChanges}
-      words={wordsFor(statuses)}
+      words={wordsFor(projects.flatMap((project) => project.statuses))}
       undo={(change) => {
         const body = updateWebhookSchema.safeParse(undoFields(change, webhook));
         // A status that is gone, or is another project's, cannot be chosen again, and an agent's

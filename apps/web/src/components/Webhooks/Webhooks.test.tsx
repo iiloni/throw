@@ -681,7 +681,17 @@ test('shows what an agent changed under its webhook, and puts it back (THR-332)'
   // With one of the old statuses gone, there is nothing to go back to.
   renderReady({ webhooks: [changed], workspaces: workspaces([[done, 'Done']]) });
   fireEvent.click(screen.getByRole('button', { name: /^Orchestrator changed/ }));
-  expect(screen.getByRole('listitem')).toHaveTextContent('Done, a deleted status');
+  expect(screen.getByRole('listitem')).toHaveTextContent('Done, a missing status');
+  expect(screen.queryByRole('button', { name: /^Undo/ })).not.toBeInTheDocument();
+  cleanup();
+
+  // Following another project since, it still names the statuses it had, with no way back.
+  renderReady({
+    webhooks: [{ ...changed, projectId: null, statusIds: null }],
+    workspaces: workspaces(all),
+  });
+  fireEvent.click(screen.getByRole('button', { name: /^Orchestrator changed/ }));
+  expect(screen.getByRole('listitem')).toHaveTextContent('Status changes: Next, DoneDone');
   expect(screen.queryByRole('button', { name: /^Undo/ })).not.toBeInTheDocument();
   cleanup();
 

@@ -515,6 +515,27 @@ describe.skipIf(!testPostgres)(
       expect((await settings(made.id)).agentChanges).toEqual([]);
     });
 
+    it('describes a webhook retargeted while the edit waited as it is now', async () => {
+      const made = await hook({ projectId: site.projectId });
+      let waiting: ReturnType<typeof edit> | undefined;
+      await sql.begin(async (tx) => {
+        await tx`UPDATE webhooks SET project_id = ${docs.projectId} WHERE id = ${made.id}`;
+        waiting = edit(lead.secret, made.id, { name: { before: 'Stale', after: 'New' } });
+        await vi.waitFor(
+          async () => {
+            const blocked = await control`SELECT 1 FROM pg_stat_activity
+              WHERE datname = ${database} AND wait_event_type = 'Lock'`;
+            expect(blocked).toHaveLength(1);
+          },
+          { timeout: 5_000 },
+        );
+      });
+      expect((await waiting!).data).toMatchObject({
+        outcome: 'conflict',
+        current: { project: { id: docs.projectId } },
+      });
+    });
+
     it('answers a retry as before, only while the webhook stays in reach', async () => {
       const made = await hook({ projectId: site.projectId });
       const operationId = uuidv7();

@@ -68,7 +68,7 @@ function reachesView(actor: McpActor, view: WebhookView) {
 async function webhookViews(
   queryable: Db | Transaction,
   actor: McpActor,
-  { where, limit, lock }: { where?: SQL; limit?: number; lock?: true },
+  { where, limit }: { where?: SQL; limit?: number },
 ): Promise<WebhookView[]> {
   const query = queryable
     .select({
@@ -95,7 +95,6 @@ async function webhookViews(
     .orderBy(webhooks.id)
     .$dynamic();
   if (limit !== undefined) query.limit(limit);
-  if (lock) query.for('no key update', { of: webhooks });
   const rows = await query;
   const statusIds = rows.flatMap(({ webhook }) => webhook.statusIds ?? []);
   const found = statusIds.length
@@ -188,7 +187,20 @@ export async function updateWebhookTool(
     input,
     mcpTools.update_webhook.output,
     async (tx) => {
-      const [current] = await webhookViews(tx, actor, { where, lock: true });
+      // Locked before it is read: a joined read that waited for the lock would pair the webhook as
+      // it is now with the project and agent it had before.
+      await tx
+        .select({ id: webhooks.id })
+        .from(webhooks)
+        .where(
+          and(
+            where,
+            eq(webhooks.userId, actor.userId),
+            inArray(webhooks.workspaceId, memberWorkspaces(tx, actor.userId, actor.workspaceId)),
+          ),
+        )
+        .for('no key update');
+      const [current] = await webhookViews(tx, actor, { where });
       if (!current) throw missing();
       const { changeTypes, statusIds, ...rest } = changes;
       const { conflicts, patch } = planEdit(

@@ -317,7 +317,13 @@ export const webhookRoutes = new Hono<AppEnv>()
         const [current] = await tx
           .select()
           .from(webhooks)
-          .where(and(eq(webhooks.id, id), eq(webhooks.userId, userId)))
+          .where(
+            and(
+              eq(webhooks.id, id),
+              eq(webhooks.userId, userId),
+              inArray(webhooks.workspaceId, memberWorkspaces(tx, userId)),
+            ),
+          )
           .for('no key update');
         if (!current) return 'webhook';
         const now = metadata(current, await existingStatuses(tx, current));
