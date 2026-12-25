@@ -1,15 +1,13 @@
-import { createReadStream, createWriteStream } from 'node:fs';
-import { rm, stat, statfs } from 'node:fs/promises';
-import { join } from 'node:path';
+import { createReadStream } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import { zValidator } from '@hono/zod-validator';
 import { backupScheduleSchema, createBackupSchema } from '@throw/shared';
 import { type Context, Hono } from 'hono';
 import { issueBackupAccess, readBackupAccess } from '../backups/access';
 import { backupConfig } from '../backups/config';
-import { BackupError } from '../backups/errors';
+import { BackupError, NoRoomError } from '../backups/errors';
 import {
   BUSY,
   backupOverview,
@@ -19,11 +17,12 @@ import {
   runRestore,
   saveSchedule,
 } from '../backups/service';
-import { backupPath, deleteBackup, describeBackup, importBackup, workDir } from '../backups/store';
+import { backupPath, deleteBackup, describeBackup, importBackup } from '../backups/store';
 import type { AppEnv } from '../context';
 import { isAdmin } from '../lib/requireAdmin';
 
 function onError(error: Error, c: Context<AppEnv>) {
+  if (error instanceof NoRoomError) return c.json({ error: error.message }, 507);
   if (error instanceof BackupError) return c.json({ error: error.message }, 400);
   console.error(error);
   return c.json({ error: 'Internal Server Error' }, 500);
@@ -74,23 +73,10 @@ export const backupRoutes = new Hono<AppEnv>()
   })
   .post('/upload', async (c) => {
     if (!c.req.raw.body) return c.json({ error: 'Missing file' }, 400);
+    const source = Readable.fromWeb(c.req.raw.body as NodeReadableStream<Uint8Array>);
     const length = Number(c.req.header('content-length') ?? 0);
-    const work = await workDir(backupConfig.backupsDir);
-    try {
-      const space = await statfs(backupConfig.backupsDir);
-      if (length > space.bavail * space.bsize) {
-        return c.json({ error: 'There is not enough free space for this backup.' }, 507);
-      }
-      const file = join(work, 'upload.zip');
-      await pipeline(
-        Readable.fromWeb(c.req.raw.body as NodeReadableStream<Uint8Array>),
-        createWriteStream(file, { mode: 0o600 }),
-      );
-      const name = await importBackup(backupConfig, file);
-      return c.json(await describeBackup(backupConfig, name), 201);
-    } finally {
-      await rm(work, { recursive: true, force: true });
-    }
+    const name = await importBackup(backupConfig, source, length);
+    return c.json(await describeBackup(backupConfig, name), 201);
   })
   .get('/:name/access', async (c) => {
     const name = c.req.param('name');

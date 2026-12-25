@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { createWriteStream, existsSync } from 'node:fs';
 import {
   access,
-  chmod,
   constants,
   mkdir,
   readdir,
@@ -14,6 +13,8 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { join } from 'node:path';
+import { type Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import {
   type BackupItem,
   type BackupKind,
@@ -222,16 +223,40 @@ export async function pruneAfterBackup(config: BackupConfig, name: string, keep:
   return pruneBackups(config.backupsDir, kind, keep, whole?.name);
 }
 
+/** Stops a file that says nothing of its size, before it fills the disk. */
+function atMost(bytes: number) {
+  let seen = 0;
+  return new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      seen += chunk.byteLength;
+      if (seen > bytes) callback(new NoRoomError(NO_ROOM));
+      else callback(null, chunk);
+    },
+  });
+}
+
 /**
  * Takes in an archive from elsewhere (an upload, or a file given to the CLI) once every file
- * in it matches its checksum. `source` must be on the backups directory's file system.
+ * in it matches its checksum. `length` is its size, as far as it is known.
  */
-export async function importBackup(config: BackupConfig, source: string) {
-  const { manifest } = await verifyArchive(source);
-  const name = await freeBackupName(config.backupsDir, 'upload', new Date(manifest.createdAt));
-  await chmod(source, 0o600);
-  await rename(source, join(config.backupsDir, name));
-  return name;
+export async function importBackup(config: BackupConfig, source: Readable, length = 0) {
+  const work = await workDir(config.backupsDir);
+  try {
+    await requireRoom([{ dir: config.backupsDir, bytes: length }]);
+    const { bavail, bsize } = await statfs(config.backupsDir);
+    const file = join(work, 'import.zip');
+    await pipeline(
+      source,
+      atMost(bavail * bsize - SPACE_MARGIN),
+      createWriteStream(file, { mode: 0o600 }),
+    );
+    const { manifest } = await verifyArchive(file);
+    const name = await freeBackupName(config.backupsDir, 'upload', new Date(manifest.createdAt));
+    await rename(file, join(config.backupsDir, name));
+    return name;
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
 }
 
 export async function destinationStatus(
