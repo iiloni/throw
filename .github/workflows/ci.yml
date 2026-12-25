@@ -40,7 +40,28 @@ jobs:
       parent: ${{ steps.scope.outputs.parent }}
       tree: ${{ steps.scope.outputs.tree }}
       run_e2e: ${{ steps.ci.outputs.run_e2e }}
+      on_main: ${{ steps.main.outputs.contains }}
     steps:
+      # The gate of a manual run is `validation` only for a commit `main` contains. This goes
+      # by the commit, since a branch or tag of any name can point at a PR's head. Without an
+      # answer the gate takes its other name. That must not fail the run, which a release may
+      # be waiting for. `main` is never rewritten, so a yes also holds for later attempts.
+      - name: Look for a manually tested commit on main
+        id: main
+        if: github.event_name == 'workflow_dispatch'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          retries: 3
+          script: |
+            const { data } = await github.rest.repos.compareCommitsWithBasehead({
+              ...context.repo,
+              basehead: `refs/heads/main...${context.sha}`,
+              per_page: 1,
+            });
+            core.info(`Compared with main, ${context.sha} is ${data.status}.`);
+            core.setOutput('contains', ['identical', 'behind'].includes(data.status));
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # A PR's merge commit and the base it is compared with below.
@@ -263,7 +284,8 @@ jobs:
   # because `validation` never reported. GitHub goes by the latest `validation` on a commit,
   # whichever run or PR it came from, so a pass that is already there must be answered by a
   # failing one instead. Only this job's `confirmed` allows the other name: if it is skipped,
-  # cancelled or cannot read the checks, the gate is `validation` and fails.
+  # cancelled or cannot read the checks, the gate is `validation` and fails. It names the run
+  # attempt, because rerunning the gate alone keeps this job's answer from an earlier one.
   # It runs last, since a pass can land while the tests run, and never runs the PR's code.
   waiting:
     name: waiting for approval
@@ -292,7 +314,7 @@ jobs:
             // GitHub accepts success, neutral and skipped. A pending one may still pass.
             const standing = runs.filter(run => !['failure', 'cancelled', 'timed_out'].includes(run.conclusion));
             for (const run of standing) core.info(`${run.conclusion ?? run.status}: ${run.html_url}`);
-            core.setOutput('confirmed', standing.length === 0);
+            core.setOutput('confirmed', standing.length === 0 ? process.env.GITHUB_RUN_ATTEMPT : '');
 
   # A red `checks before approval` from a draft run would stay on the commit after approval,
   # since `validation` has another name and does not replace it. This does, once nothing
@@ -310,11 +332,12 @@ jobs:
   # Require `validation` in branch protection: GitHub accepts conditionally skipped jobs,
   # so requiring the E2E jobs alone would let a PR merge without testing or approval.
   gate:
-    # A skipped job named validation would count as a passing required check.
-    name: ${{ needs.reuse.result == 'skipped' && 'Unrelated label' || needs.waiting.outputs.confirmed == 'true' && 'checks before approval' || 'validation' }}
+    # A skipped job named validation would count as a passing required check, and so would a
+    # manual run's on a PR that is not approved.
+    name: ${{ needs.reuse.result == 'skipped' && 'Unrelated label' || needs.waiting.outputs.confirmed == github.run_attempt && 'checks before approval' || github.event_name == 'workflow_dispatch' && needs.reuse.outputs.on_main != 'true' && 'manual checks' || 'validation' }}
     needs: [reuse, check, android-build, e2e-desktop-passed, e2e-android-passed, e2e-selected, waiting]
     # A draft run that a newer one replaced has nothing to report. `validation` always does.
-    if: always() && needs.reuse.result != 'skipped' && !(cancelled() && needs.waiting.outputs.confirmed == 'true')
+    if: always() && needs.reuse.result != 'skipped' && !(cancelled() && needs.waiting.outputs.confirmed == github.run_attempt)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -338,9 +361,12 @@ jobs:
             });
             core.setOutput('current', pr.state === 'open' && pr.base.ref === eventPR.base.ref &&
               pr.head.sha === eventPR.head.sha && pr.labels.some(label => label.name === 'merge on pass'));
+      - name: Explain a rerun of the gate alone
+        if: needs.waiting.outputs.confirmed && needs.waiting.outputs.confirmed != github.run_attempt
+        run: echo '::error::Only the gate was rerun, so nothing looked for an earlier validation again. Use "Re-run all jobs".'
       - name: Require completed validation
         env:
-          BEFORE_APPROVAL: ${{ needs.waiting.outputs.confirmed == 'true' }}
+          BEFORE_APPROVAL: ${{ needs.waiting.outputs.confirmed == github.run_attempt }}
           EVENT_NAME: ${{ github.event_name }}
           EVENT_ACTION: ${{ github.event.action }}
           E2E_REQUESTED: ${{ needs.reuse.outputs.run_e2e }}
