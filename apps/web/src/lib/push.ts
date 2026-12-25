@@ -45,6 +45,9 @@ function writeItem(key: string, value: string | null) {
 
 const enabledKey = (userId: string) => `throw-push:${userId}`;
 const isEnabled = (userId: string) => readItem(enabledKey(userId)) === 'true';
+/** Kept in place of `true` while an account that had notifications on signs out: off, unless
+ * the sign-out is cut short (`resumePush`). */
+const LEAVING = 'leaving';
 
 /**
  * Notifications are turned on for the browser, and it then rings for every account signed in
@@ -255,7 +258,8 @@ export function disablePush() {
 export function leavePush(account: Account) {
   const { id } = account.user;
   const wanted = deviceWantsPush();
-  writeItem(enabledKey(id), null);
+  // A mark left by an earlier sign-out that was cut short stays, for this account alone.
+  if (wanted) writeItem(enabledKey(id), LEAVING);
   // Notifications are on for the browser: the accounts that stay keep them on, even one the
   // server has not yet been able to save.
   if (wanted) {
@@ -352,6 +356,16 @@ export function syncPush() {
     }
     await refreshPushState();
   });
+}
+
+/**
+ * The account's sign-out was cut short, so it is still here: notifications go back on if they
+ * were on before it, and stay off if they have been turned off since.
+ */
+export async function resumePush(userId: string) {
+  if (readItem(enabledKey(userId)) !== LEAVING) return;
+  writeItem(enabledKey(userId), 'true');
+  await syncPush();
 }
 
 export async function sendTestPush() {

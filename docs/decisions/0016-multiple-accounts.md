@@ -75,11 +75,12 @@ it can, the marker stays, and the next start of the app deletes the database (`f
 **A sign-out cut short is dropped, not finished.** If the tab that signs an account out closes
 midway, the account is still signed in, and its marker would refuse every change. The sign-out
 holds a Web Lock while it runs. A page of that account waits for the lock, whether it is open or
-loads later, and removes the marker if the account is still listed. Without Web Locks (plain
-HTTP) it allows 30 seconds for the sign-out instead. Finishing the sign-out would
-delete the account's queued changes with nobody there to ask. The cost is that the account stays
-on the device until it is signed out again; if the server had already ended the session, the app
-asks to sign in again.
+loads later, and removes the marker if the account is still listed. If notifications were on, it
+also subscribes the browser to push again, as the sign-out may have got as far as dropping that
+(`resumePush`). Without Web Locks (plain HTTP) it allows 30 seconds for the sign-out instead.
+Finishing the sign-out would delete the account's queued changes with nobody there to ask. The
+cost is that the account stays on the device until it is signed out again; if the server had
+already ended the session, the app asks to sign in again.
 
 **An older build's sign-out is noticed.** A build from before the list changes only the
 session keys. `throw-active-account` records whose session this build last put in use; when
