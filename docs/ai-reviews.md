@@ -10,7 +10,7 @@ An agent requests a review only when the owner asks for one. That holds for ever
 incremental one included, because the quota is very small. Agents never apply `ai review`, or
 post `@cubic-dev-ai review this PR` or `@cubic-dev-ai incremental review`, on their own.
 [When an agent recommends one](#when-an-agent-recommends-one) says when they should suggest it.
-Claude's own `/code-review` is a different review with its own rules in
+`/code-review`, which an agent runs itself, is a different review with its own rules in
 [AGENTS.md](../AGENTS.md#reviews). Neither stands in for the other.
 
 Reviews are advisory. The `ai review` label does not approve functionality or

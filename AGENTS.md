@@ -84,7 +84,7 @@ Seeded logins: `admin@example.com` / `adminadmin` and `user@example.com` / `user
 | "approved" or "merge" | Mark the PR ready, add `merge on pass` and merge once CI passes. No review first. |
 | "review" | Request one repo-level AI review (the `ai review` label, cubic), deal with its findings and report back. Do not merge. |
 | "review and merge" | The same review, then merge without asking again, unless a fix changes the look or behavior the owner approved. |
-| "/code-review" | Run Claude's `/code-review`, never the repo-level review in its place, or the other way round. An agent other than Claude has a Claude reviewer run it, through T3's `delegate_task`. With "and merge", as above. |
+| "/code-review" | Run Claude's `/code-review`, never the repo-level review in its place, or the other way round. In Codex, this is its own `codex review --base origin/main --effort high`. Antigravity has no built-in review, so there a Claude reviewer runs it, through T3's `delegate_task`. With "and merge", as above. |
 
 - Changes the owner names in the same message come first. If it isn't clear whether "approved"
   means the PR or only one detail of it, ask.
@@ -124,11 +124,11 @@ Seeded logins: `admin@example.com` / `adminadmin` and `user@example.com` / `user
 
 ## Reviews
 
-- **Claude's `/code-review high` has a standing approval.** Run it once, without asking, before
-  handing over a draft that changes sign-in, sessions, permissions or secrets; the database
-  schema or migrations; sync, offline storage or the outbox; or CI and release workflows or the
-  scripts they run. Documentation and test-only changes don't count. It never approves the merge,
-  and a second pass needs the owner to ask.
+- **`/code-review high`, or your agent's form of it above, has a standing approval.** Run it once,
+  without asking, before handing over a draft that changes sign-in, sessions, permissions or
+  secrets; the database schema or migrations; sync, offline storage or the outbox; or CI and
+  release workflows or the scripts they run. Documentation and test-only changes don't count. It
+  never approves the merge, and a second pass needs the owner to ask.
 - **The repo-level AI review (cubic) runs only when the owner asks**, every pass of it, an
   incremental one included. Its quota is very small: never apply `ai review` or post a
   `@cubic-dev-ai` request otherwise. `docs/ai-reviews.md` says when to recommend one and how to
