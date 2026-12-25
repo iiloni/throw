@@ -77,7 +77,10 @@ export async function storageProblem(dir = env.ATTACHMENTS_DIR): Promise<string 
   );
 }
 
-/** Throws unless a file of `size` bytes can be kept here. */
+/** What uploads under way have yet to write, which the free space does not show. */
+let expectedBytes = 0;
+
+/** Throws unless a file of `size` bytes can be kept here, besides those on their way. */
 export async function requireStorage(size: number, dir = env.ATTACHMENTS_DIR) {
   if (await storageProblem(dir))
     throw new AttachmentError(
@@ -85,7 +88,7 @@ export async function requireStorage(size: number, dir = env.ATTACHMENTS_DIR) {
       'This server has nowhere to keep attachments yet. Its operator needs to set that up.',
     );
   const space = await statfs(dir);
-  if (space.bavail * space.bsize < size + SPACE_MARGIN)
+  if (space.bavail * space.bsize < size + expectedBytes + SPACE_MARGIN)
     throw new AttachmentError('NO_SPACE', 'The server is running out of disk space.');
 }
 
@@ -94,30 +97,48 @@ export async function requireStorage(size: number, dir = env.ATTACHMENTS_DIR) {
  * arrived. Memory stays bounded whatever the size, and nothing sees a partial file.
  */
 export async function receiveFile(id: string, body: ReadableStream<Uint8Array>, expected: number) {
+  await requireStorage(expected);
+  let remaining = expected;
+  expectedBytes += remaining;
   const part = partPath(id);
-  const handle = await open(part, 'wx', 0o600);
-  const reader = body.getReader();
-  let size = 0;
   try {
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > expected) break;
-      await handle.writeFile(value);
+    const handle = await open(part, 'wx', 0o600);
+    const reader = body.getReader();
+    try {
+      const mismatch = () =>
+        new AttachmentError('SIZE_MISMATCH', 'The file is not the size that was announced.');
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (value.byteLength > remaining) throw mismatch();
+        await handle.writeFile(value);
+        remaining -= value.byteLength;
+        expectedBytes -= value.byteLength;
+      }
+      if (remaining > 0) throw mismatch();
+      // The row says `ready` once this is in place, which must stay true through a power cut.
+      await handle.sync();
+      return part;
+    } finally {
+      await handle.close().catch(() => {});
+      // What is left of a body that was too long.
+      await reader.cancel().catch(() => {});
     }
-    if (size !== expected)
-      throw new AttachmentError('SIZE_MISMATCH', 'The file is not the size that was announced.');
-    // The row says `ready` once this is in place, which must stay true through a power cut.
-    await handle.sync();
-    return part;
   } catch (error) {
     await rm(part, { force: true });
     throw error;
   } finally {
-    await handle.close().catch(() => {});
-    // What is left of a body that was too long.
-    await reader.cancel().catch(() => {});
+    expectedBytes -= remaining;
+  }
+}
+
+/** Makes renames in a directory last through a power cut, as the row that relies on them will. */
+export async function syncDir(dir = env.ATTACHMENTS_DIR) {
+  const handle = await open(dir, 'r');
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
   }
 }
 
@@ -146,10 +167,12 @@ const isFile = (path: string) =>
 /** Makes sure a file is in its place, taking it back if it was set aside. */
 export async function bringBack(id: string, dir = env.ATTACHMENTS_DIR) {
   if (await isFile(originalPath(id, dir))) return true;
-  return rename(removedPath(id, dir), originalPath(id, dir)).then(
+  const found = await rename(removedPath(id, dir), originalPath(id, dir)).then(
     () => true,
     () => false,
   );
+  if (found) await syncDir(dir);
+  return found;
 }
 
 const namesIn = (dir: string) =>
@@ -195,8 +218,12 @@ export async function listOriginals(dir: string, removedSince?: number): Promise
       if (info?.isFile() && info.mtimeMs >= since) files.set(name, { id: name, size: info.size });
     }
   };
-  if (removedSince !== undefined) await add(join(dir, REMOVED), removedSince);
   await add(dir);
+  if (removedSince !== undefined) {
+    // In this order, and the first again, a file that is moved either way meanwhile is seen.
+    await add(join(dir, REMOVED), removedSince);
+    await add(dir);
+  }
   return [...files.values()].sort((a, b) => a.id.localeCompare(b.id));
 }
 

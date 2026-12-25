@@ -143,7 +143,7 @@ case "$command" in
         fi
         # Nothing may write to the database while its tables are replaced.
         docker compose stop "$app_service"
-        if docker compose run --rm -T "$app_service" node dist/backups/cli.mjs restore "$name" --yes "${restore_options[@]}"; then
+        if docker compose run --rm -T "$app_service" node dist/backups/cli.mjs restore "$name" --yes ${restore_options[@]+"${restore_options[@]}"}; then
             docker compose up -d --no-deps --wait "$app_service"
             echo "Throw is running with the restored data. Devices re-sync on their own."
         else

@@ -29,13 +29,17 @@ async function discard(
   }
 }
 
-/** Reads a body nobody needs, so that the client gets to read the answer (see `bodyLimit`). */
-export const discardBody = async (
-  body: ReadableStream<Uint8Array<ArrayBuffer>> | null,
-  limits?: { bytes: number; ms: number },
-) => {
-  if (body) await discard(body.getReader(), limits);
-};
+/**
+ * Holds an answer given without reading the body, such as a refusal, until the body has been
+ * read, for the reason `bodyLimit` does. For requests whose handler reads it with a reader.
+ */
+export const discardUnread =
+  (limits: () => { bytes: number; ms: number }): MiddlewareHandler =>
+  async (c, next) => {
+    const { body } = c.req.raw;
+    await next();
+    if (body && !body.locked) await discard(body.getReader(), limits());
+  };
 
 /**
  * Refuses a request body over `maxSize` with 413, as Hono's body limit does, but only once the

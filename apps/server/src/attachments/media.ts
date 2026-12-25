@@ -1,10 +1,9 @@
 import { execFile } from 'node:child_process';
-import { access, rename, rm } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import type { Attachment, AttachmentKind } from '@throw/shared';
 import sharp from 'sharp';
 import { z } from 'zod';
-import { originalPath, partPath, previewPath } from './storage';
 
 /**
  * Reads what uploaded media is and makes its preview. The files are whatever someone sent, so
@@ -36,7 +35,7 @@ const INPUT = [
   '-protocol_whitelist',
   'file',
   '-format_whitelist',
-  'mov,matroska,webm,avi,mpeg,mpegts,flv,ogg',
+  'mov,matroska,webm,avi,mpeg,mpegts,flv,ogg,mp3,wav,flac,aac,amr',
   '-max_pixels',
   String(MAX_PIXELS),
 ];
@@ -206,33 +205,4 @@ export async function inspectMedia(
     if (!info.hasPreview) await rm(preview, { force: true });
     return info;
   });
-}
-
-const remaking = new Map<string, Promise<boolean>>();
-/** Previews this process could not make again, so asking for one repeatedly costs nothing. */
-const hopeless = new Set<string>();
-
-/**
- * Makes a preview again that should be there: backups leave them out. Requests for the same
- * one share the work.
- */
-export function remakePreview(id: string, kind: AttachmentKind): Promise<boolean> {
-  if (hopeless.has(id)) return Promise.resolve(false);
-  const running = remaking.get(id);
-  if (running) return running;
-  const part = partPath(id);
-  const work = (async () => {
-    // A lost original may yet be restored.
-    const found = await access(originalPath(id)).then(
-      () => true,
-      () => false,
-    );
-    if (!found) return false;
-    const { hasPreview } = await inspectMedia(originalPath(id), kind, part);
-    if (hasPreview) await rename(part, previewPath(id));
-    else hopeless.add(id);
-    return hasPreview;
-  })().finally(() => remaking.delete(id));
-  remaking.set(id, work);
-  return work;
 }

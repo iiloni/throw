@@ -9,12 +9,13 @@ Decision: [ADR 0025](../decisions/0025-attachments.md). Fields and rules:
 - `packages/shared/src/attachments.ts`: the synced row, requests, answers and refusal codes, and
   which media types are an image, a video or audio.
 - `routes/attachments.ts`: the API. `attachmentContentRoutes` serves files and is mounted ahead of
-  the protocol and session checks in `app.ts`. An upload is also exempt there from the JSON limit.
+  the protocol and session checks in `app.ts`. An upload is also exempt there from the JSON limit, and
+  `discardUnread` reads the rest of one that is refused, so its device sees why.
 - `attachments/writes.ts`: every change to a row, with its membership check, quota and locks. Start
   here. A file moves on disk only while its advisory lock (`lockFile`) is held.
 - `attachments/storage.ts`: the directory: names, whether it lasts, receiving, setting aside,
   bringing back, and listing for backups.
-- `attachments/media.ts`: sharp and FFmpeg, and making a lost preview again.
+- `attachments/media.ts`: sharp and FFmpeg. `previews.ts` makes a lost preview again.
 - `attachments/access.ts` and `response.ts`: signed links, and how a file is served.
 - `attachments/cleanup.ts`: the hourly sweep. It skips while a backup or restore runs.
 - `lib/lastingDir.ts`: whether a directory outlives the container, for backups too.

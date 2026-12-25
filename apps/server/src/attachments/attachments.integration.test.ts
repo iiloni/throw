@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { API_PROTOCOL_HEADER, attachmentLimitsSchema, STARTER_STATUSES } from '@throw/shared';
@@ -245,6 +245,46 @@ describe.skipIf(!base)('attachments against Postgres', () => {
     expect(await files()).toEqual([id, `${id}.webp`]);
   });
 
+  it('tries a preview again after its file was away for a moment', async () => {
+    const image = await sharp({ create: { width: 9, height: 9, channels: 3, background: 'teal' } })
+      .png()
+      .toBuffer();
+    const { id, sent } = announce(await task(), { mimeType: 'image/png', size: image.length });
+    await sent;
+    await put(id, image);
+    const path = `${await link(id)}&preview=true`;
+    await rm(join(dir, `${id}.webp`));
+    await rename(join(dir, id), join(dir, 'elsewhere'));
+    expect((await open(path)).status).toBe(404);
+    await rename(join(dir, 'elsewhere'), join(dir, id));
+    expect((await open(path)).status).toBe(200);
+  });
+
+  it('reads a refused upload to its end, signed out or outdated', async () => {
+    for (const [headers, status] of [
+      [{ [API_PROTOCOL_HEADER]: '1' }, 401],
+      [{ [API_PROTOCOL_HEADER]: '999' }, 426],
+      [{ [API_PROTOCOL_HEADER]: '1', Authorization: `Bearer ${owner.token}` }, 404],
+    ] as const) {
+      let left = 5;
+      const body = new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            if (left === 0) return controller.close();
+            left -= 1;
+            controller.enqueue(new Uint8Array(1024));
+          },
+        },
+        { highWaterMark: 0 },
+      );
+      const response = await app.request(
+        `http://localhost:3000/api/attachments/${randomUUID()}/content`,
+        { method: 'PUT', headers, body, duplex: 'half' } as RequestInit,
+      );
+      expect([response.status, left]).toEqual([status, 0]);
+    }
+  });
+
   it('never serves a page, whatever an upload says it is', async () => {
     const taskId = await task();
     const page = Buffer.from('<!doctype html><script>alert(1)</script>');
@@ -374,10 +414,10 @@ describe.skipIf(!base)('attachments against Postgres', () => {
     expect(await link(id, member)).not.toBeNull();
 
     const shared = await attach(taskId);
-    const rename = () =>
+    const renamed = () =>
       answer(request(`attachments/${shared}`, 'PATCH', { name: 'b.txt' }, member));
-    expect((await rename()).body.txid).toEqual(expect.any(Number));
-    expect((await rename()).body.txid).toBeNull();
+    expect((await renamed()).body.txid).toEqual(expect.any(Number));
+    expect((await renamed()).body.txid).toBeNull();
     expect((await request(`attachments/${shared}`, 'DELETE', undefined, member)).status).toBe(200);
   });
 

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, statfs, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -131,6 +131,24 @@ describe('listing for a backup', () => {
 });
 
 describe('storage', () => {
+  it('counts what other uploads have yet to write', async () => {
+    const { bavail, bsize } = await statfs(dir);
+    const nearlyAll = bavail * bsize - 600 * 1024 * 1024;
+    let finish = () => {};
+    const slow = new ReadableStream<Uint8Array>({
+      start(controller) {
+        finish = () => controller.close();
+      },
+    });
+    const first = receiveFile(A, slow, nearlyAll);
+    await vi.waitFor(async () => expect(await readdir(dir)).toHaveLength(1));
+    const other = 200 * 1024 * 1024;
+    await expect(requireStorage(other)).rejects.toMatchObject({ code: 'NO_SPACE' });
+    finish();
+    await expect(first).rejects.toMatchObject({ code: 'SIZE_MISMATCH' });
+    await requireStorage(other);
+  });
+
   it('refuses a directory the next update would delete', async () => {
     expect(await storageProblem()).toBeNull();
     vi.mocked(isLastingDir).mockResolvedValue(false);

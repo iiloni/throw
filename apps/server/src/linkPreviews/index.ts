@@ -189,7 +189,7 @@ const IDLE_POLL_MS = 60_000;
 /**
  * Fetches pending previews in the background: those left by a restart at startup, then each
  * commit that adds one wakes it through LISTEN, with an idle poll for a missed notification. A
- * URL linked from several workspaces is fetched once. Pauses while a backup or restore runs,
+ * URL linked from several workspaces is fetched once. Pauses while a restore runs,
  * and never starts while `LINK_PREVIEWS` is off.
  */
 export function startLinkPreviewWorker({

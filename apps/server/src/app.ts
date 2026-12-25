@@ -7,7 +7,8 @@ import {
 } from '@throw/shared';
 import { type Context, Hono } from 'hono';
 import { cors } from 'hono/cors';
-import { storageProblem } from './attachments/storage';
+import { storageProblem, UPLOAD_TIMEOUT_MS } from './attachments/storage';
+import { maxAttachmentBytes } from './attachments/writes';
 import { auth } from './auth';
 import { isRestoring } from './backups/service';
 import type { AppEnv } from './context';
@@ -15,7 +16,7 @@ import { env, NATIVE_APP_ORIGINS } from './env';
 import { githubSecretKey } from './github/config';
 import { githubReceiver } from './github/receive';
 import { githubReceiverStore } from './github/store';
-import { bodyLimit } from './lib/bodyLimit';
+import { bodyLimit, discardUnread } from './lib/bodyLimit';
 import { CLIENT_IP_HEADER, clientIp, proxyList } from './lib/clientIp';
 import { requireCompatibleProtocol } from './lib/protocol';
 import { requestLogger } from './lib/requestLogger';
@@ -98,6 +99,12 @@ export function createApp() {
     c.req.path === '/api/mcp' || c.req.path.startsWith('/api/oauth/') ? next() : appCors(c, next),
   );
 
+  // Ahead of every refusal, so a device sending a large file reads why it was refused rather
+  // than a broken connection, which it would answer by sending it all again.
+  app.use(
+    '/api/attachments/:id/content',
+    discardUnread(() => ({ bytes: maxAttachmentBytes(), ms: UPLOAD_TIMEOUT_MS })),
+  );
   app.use('/api/*', async (c, next) => {
     if (isRestoring() && c.req.path !== '/api/health') {
       c.header('Retry-After', '3');

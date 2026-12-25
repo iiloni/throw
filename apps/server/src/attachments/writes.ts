@@ -21,6 +21,7 @@ import {
   receiveFile,
   requireStorage,
   setAside,
+  syncDir,
 } from './storage';
 
 const MIB = 1024 * 1024;
@@ -46,7 +47,7 @@ const reachable = (queryable: typeof db | Transaction, userId: string, id: strin
  * Held while a file's place on disk is changed to match its row, so that an upload, a removal,
  * an undo and the sweep never work on one file at once.
  */
-const lockFile = (tx: Transaction, id: string) =>
+export const lockFile = (tx: Transaction, id: string) =>
   tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`attachment:${id}`}, 0))`);
 
 /** What a workspace's attachments add up to. Uploads still under way hold their place. */
@@ -167,7 +168,6 @@ export async function uploadAttachment(
   userId: string,
   body: ReadableStream<Uint8Array>,
 ): Promise<AttachmentWriteResult | 'not-found'> {
-  await requireStorage(row.size);
   const part = await receiveFile(row.id, body, row.size);
   const preview = partPath(row.id);
   try {
@@ -183,6 +183,7 @@ export async function uploadAttachment(
       if (stateOf(current) !== 'pending') return { txid: null, state: stateOf(current) };
       await rename(part, originalPath(row.id));
       if (info.hasPreview) await rename(preview, previewPath(row.id));
+      await syncDir();
       await tx
         .update(attachments)
         .set({ ...info, status: 'ready' })

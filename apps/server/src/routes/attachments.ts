@@ -11,7 +11,7 @@ import {
 import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { ATTACHMENT_ACCESS_MS, attachmentLink, readAttachmentAccess } from '../attachments/access';
-import { remakePreview } from '../attachments/media';
+import { remakePreview } from '../attachments/previews';
 import { fileResponse } from '../attachments/response';
 import { AttachmentError, originalPath, previewPath, storageProblem } from '../attachments/storage';
 import {
@@ -29,7 +29,6 @@ import {
 import type { AppEnv } from '../context';
 import { db } from '../db/client';
 import { env } from '../env';
-import { discardBody } from '../lib/bodyLimit';
 import { requireUser } from '../lib/requireUser';
 import { isMember } from '../lib/workspaces';
 
@@ -56,13 +55,6 @@ function onError(error: Error, c: Context<AppEnv>) {
   console.error(error);
   return c.json({ error: 'Internal Server Error' }, 500);
 }
-
-/**
- * Reads on for an upload the server does not need, from the one who may send it. Without the
- * whole of it read, a device would see a broken connection and send it all again.
- */
-const discardUpload = (body: Parameters<typeof discardBody>[0]) =>
-  discardBody(body, { bytes: maxAttachmentBytes(), ms: 10 * 60 * 1000 });
 
 /**
  * Files themselves, for `<img>` and `<video>` tags and agents' downloads, which send no session
@@ -137,29 +129,17 @@ export const attachmentRoutes = new Hono<AppEnv>()
     const userId = c.get('user')!.id;
     const { body } = c.req.raw;
     const found = await findUpload(userId, c.req.valid('param').id);
-    // Every answer waits for the rest of the body, within limits, or the client would see a
-    // broken connection instead (see `bodyLimit`).
-    if (found === 'not-found' || found === 'not-uploader') {
-      await discardBody(body);
-      return found === 'not-found'
-        ? c.json({ error: 'Not found' }, 404)
-        : c.json({ error: 'Only the one who attached it can upload it' }, 403);
-    }
-    if (found.state !== 'pending') {
-      await discardUpload(body);
+    // Any answer without the body read waits for the rest of it (`discardUnread` in `app.ts`).
+    if (found === 'not-found') return c.json({ error: 'Not found' }, 404);
+    if (found === 'not-uploader')
+      return c.json({ error: 'Only the one who attached it can upload it' }, 403);
+    if (found.state !== 'pending')
       return c.json({ txid: null, state: found.state } satisfies AttachmentWrite);
-    }
     if (!body) return c.json({ error: 'Missing file' }, 400);
     const length = c.req.header('content-length');
-    if (length !== undefined && Number(length) !== found.size) {
-      await discardUpload(body);
+    if (length !== undefined && Number(length) !== found.size)
       throw new AttachmentError('SIZE_MISMATCH', 'The file is not the size that was announced.');
-    }
-    const result = await uploadAttachment(found, userId, body).catch(async (error: unknown) => {
-      // Refused before it was read, as when there is nowhere to keep it.
-      if (!body.locked) await discardUpload(body);
-      throw error;
-    });
+    const result = await uploadAttachment(found, userId, body);
     if (result === 'not-found') return c.json({ error: 'Not found' }, 404);
     return c.json(result satisfies AttachmentWrite);
   })

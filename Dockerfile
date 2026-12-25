@@ -31,7 +31,7 @@ RUN set -eu; \
         --disable-autodetect --disable-network --disable-devices --disable-hwaccels \
         --disable-doc --disable-debug --disable-ffplay \
         --disable-protocols --enable-protocol=file \
-        --disable-demuxers --enable-demuxer=mov,matroska,avi,mpegps,mpegts,flv,ogg \
+        --disable-demuxers --enable-demuxer=mov,matroska,avi,mpegps,mpegts,flv,ogg,mp3,wav,flac,aac,amr \
         --disable-decoders --enable-decoder=h264,hevc,libdav1d,vp8,vp9,mpeg4,mpeg1video,mpeg2video,h263,mjpeg,prores,theora,flv \
         --disable-encoders --enable-encoder=libwebp --disable-muxers --enable-muxer=image2 \
         --enable-libdav1d --enable-libwebp; \
@@ -43,7 +43,7 @@ RUN set -eu; \
 FROM node:24-bookworm-slim AS runtime
 ARG POSTGRES_MAJOR=17
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl libdav1d6 libwebp7 libwebpmux3 \
+    && apt-get install -y --no-install-recommends ca-certificates curl libdav1d6 libwebp7 \
     && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
         -o /usr/share/keyrings/postgresql.asc \
     && . /etc/os-release \

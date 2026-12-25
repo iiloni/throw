@@ -6,7 +6,7 @@ import { Hono } from 'hono';
 import { createApp } from './app';
 import { startAttachmentCleanup } from './attachments/cleanup';
 import { UPLOAD_TIMEOUT_MS } from './attachments/storage';
-import { isBusy, startBackupSchedule } from './backups/service';
+import { isBusy, isRestoring, startBackupSchedule } from './backups/service';
 import { env } from './env';
 import { appContentSecurityPolicy, securityHeaders } from './lib/securityHeaders';
 import { startLinkPreviewWorker } from './linkPreviews';
@@ -62,9 +62,9 @@ const attachmentCleanup = startAttachmentCleanup();
 const activityPush = startActivityPush();
 // Listening before the first request, so no write commits a push with nobody to send it.
 await activityPush.ready;
-const webhookWorker = startWebhookWorker({ paused: isBusy });
+const webhookWorker = startWebhookWorker({ paused: isRestoring });
 // Picks up previews a previous run left pending, then each one a write adds.
-const linkPreviewWorker = startLinkPreviewWorker({ paused: isBusy });
+const linkPreviewWorker = startLinkPreviewWorker({ paused: isRestoring });
 
 const serverOptions = { requestTimeout: UPLOAD_TIMEOUT_MS };
 const server = serve({ fetch: app.fetch, port: env.PORT, serverOptions }, (info) => {

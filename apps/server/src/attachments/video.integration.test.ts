@@ -69,6 +69,25 @@ describe.skipIf(!ffmpeg)('videos', () => {
     }
   }, 60_000);
 
+  it('are not the only thing with a length: a plain WAV has one too', async () => {
+    const [rate, seconds] = [8000, 2];
+    const header = Buffer.alloc(44);
+    header.write('RIFF', 0);
+    header.writeUInt32LE(36 + rate * seconds, 4);
+    header.write('WAVEfmt ', 8);
+    header.writeUInt32LE(16, 16);
+    header.writeUInt16LE(1, 20);
+    header.writeUInt16LE(1, 22);
+    header.writeUInt32LE(rate, 24);
+    header.writeUInt32LE(rate, 28);
+    header.writeUInt16LE(1, 32);
+    header.writeUInt16LE(8, 34);
+    header.write('data', 36);
+    header.writeUInt32LE(rate * seconds, 40);
+    await writeFile(source, Buffer.concat([header, Buffer.alloc(rate * seconds, 128)]));
+    expect(await inspectMedia(source, 'audio', preview)).toEqual({ ...nothing, durationMs: 2000 });
+  }, 30_000);
+
   it('are given back as recordings without a picture', async () => {
     await copyFile(fixture, source);
     expect(await inspectMedia(source, 'audio', preview)).toEqual({ ...nothing, durationMs: 1000 });

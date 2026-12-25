@@ -5,7 +5,7 @@ import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { backupKindSchema } from '@throw/shared';
 import { z } from 'zod';
-import { openOriginal, originalPath, type StoredFile } from '../attachments/storage';
+import { openOriginal, originalPath, type StoredFile, syncDir } from '../attachments/storage';
 import { BackupError } from './errors';
 import { readZip, type ZipEntry, ZipWriter } from './zip';
 
@@ -211,7 +211,7 @@ export async function extractFile(
   const temporary = `${destination}.${randomUUID()}.tmp`;
   const { stream, digest } = hasher();
   try {
-    await pipeline(await entry.open(), stream, createWriteStream(temporary, { mode }));
+    await pipeline(await entry.open(), stream, createWriteStream(temporary, { mode, flush: true }));
     if (digest() !== expected.sha256) {
       throw new BackupError(`The backup is damaged: ${name} does not match its checksum.`);
     }
@@ -246,4 +246,5 @@ export async function extractAttachments(
   await mkdir(dir, { recursive: true, mode: 0o700 });
   for (const { id } of files)
     await extractFile(archive, `attachments/${id}`, originalPath(id, dir));
+  await syncDir(dir);
 }
