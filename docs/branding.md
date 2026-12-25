@@ -132,6 +132,10 @@ also live in `main/res` with channel suffixes. Native identity is `org.iloni.thr
   Catch's shared note, Throw's ribbons and project accent take the channel's color.
   Android 13's `mipmap-anydpi-v33` also references the shared alpha-only monochrome PNG.
   Android applies masking and tinting.
+- The notification small icon, `drawable-*/ic_stat_throw.png`, is the same monochrome source
+  with its canvas cropped to the mark, centered with its longer side at 20 dp of the 24 dp box.
+  Android paints only its alpha, so the project details stay holes. Every channel shares it.
+  The launcher's monochrome PNG would draw the mark at about 11 dp there.
 - Each launcher alias uses its channel's icon for both icon and round icon. The
   application icon (app info, recents, and the notification shade where SystemUI draws app
   icons) is fixed in the APK and no switcher choice changes it: stable and preview builds
