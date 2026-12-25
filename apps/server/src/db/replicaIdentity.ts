@@ -23,7 +23,7 @@ export function syncedTables(shapes: Record<string, { table: string; where: stri
  * it, Electric takes only the `SHARE` lock, which a write at most waits for.
  *
  * Here each table is a transaction of its own that takes one lock, so it cannot deadlock. This
- * runs at every start rather than as a migration, so a table synced later needs nothing more.
+ * runs after the migrations at every start, not as one, so a table synced later needs nothing more.
  * A failure is only reported: Electric then sets the table up itself, as described above.
  */
 export async function setReplicaIdentities(sql: Sql, tables = syncedTables()) {
