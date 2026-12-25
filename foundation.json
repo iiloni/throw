@@ -30,7 +30,6 @@
     "scripts/worktree-processes.sh": "17a49ecb31a93ae8d73731332295d56542d00e36c017fc7a2d6c911561a8792e"
   },
   "forks": {
-    "scripts/change-scope.ts": "Until https://github.com/iiloni/foundation/pull/8 merges (THR-329); then sync and remove this.",
     "scripts/ci-validation.sh": "Until https://github.com/iiloni/foundation/pull/8 merges (THR-329); then sync and remove this.",
     "scripts/pr-ci-reuse.test.ts": "Until https://github.com/iiloni/foundation/pull/8 merges (THR-329); then sync and remove this.",
     "scripts/pr-ci-reuse.ts": "Until https://github.com/iiloni/foundation/pull/8 merges (THR-329); then sync and remove this."

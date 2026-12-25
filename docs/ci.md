@@ -263,7 +263,6 @@ A change needs no E2E when every file it touches is one the app, its image and i
 never load. [`scripts/change-scope.ts`](../scripts/change-scope.ts) holds the list:
 
 - `docs/**`
-- Agent rules in the root `.claude/rules/**`
 - Markdown in the repository root (`README.md`, `AGENTS.md`, `DEVELOPMENT.md`, ...)
 - `.github/pull_request_template.md`, `LICENSE`, `.gitignore` and `cubic.yaml`
 
