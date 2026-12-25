@@ -85,6 +85,9 @@ const requests: [method: string, path: string, body?: object][] = [
     },
   ],
   ['POST', 'notifications/read', { workspaceId: other, before: '2026-01-01T00:00:00.000Z' }],
+  // Not sent by the app yet (ADR 0025).
+  ['POST', 'attachments', { id, taskId: other, name: 'a.png', mimeType: 'image/png', size: 1 }],
+  ['PATCH', `attachments/${id}`, { name: 'Nobody’s' }],
 ];
 
 describe.skipIf(!base)('refusals of queued changes against Postgres', () => {
@@ -141,9 +144,18 @@ describe.skipIf(!base)('refusals of queued changes against Postgres', () => {
     vi.unstubAllEnvs();
   });
 
-  it.each(requests)('says why to %s %s for rows out of reach', async (method, path, body) => {
-    await expectRefusal(await request(method, path, JSON.stringify(body)), 404);
-  });
+  // They take no JSON, so nothing about them is malformed but the id.
+  const others: typeof requests = [
+    ['PUT', `attachments/${id}/content`],
+    ['POST', `attachments/${id}/restore`],
+  ];
+
+  it.each([...requests, ...others])(
+    'says why to %s %s for rows out of reach',
+    async (method, path, body) => {
+      await expectRefusal(await request(method, path, JSON.stringify(body)), 404);
+    },
+  );
 
   it.each([...requests, ['POST', 'workspaces'], ['POST', 'comment-reads']] as typeof requests)(
     'says why to a malformed %s %s',
@@ -155,6 +167,7 @@ describe.skipIf(!base)('refusals of queued changes against Postgres', () => {
   it.each([
     'PATCH tasks',
     'PATCH comments',
+    'PATCH attachments',
     'DELETE workspaces',
     'DELETE projects',
     'DELETE statuses',
@@ -164,10 +177,14 @@ describe.skipIf(!base)('refusals of queued changes against Postgres', () => {
     'DELETE comments',
     'DELETE comment-reactions',
     'DELETE reminders',
+    'DELETE attachments',
+    'PUT attachments content',
+    'POST attachments restore',
   ])('says why to %s without a valid id', async (route) => {
-    const [method = '', path] = route.split(' ');
+    const [method = '', path, action] = route.split(' ');
     const body = method === 'DELETE' ? undefined : '{}';
-    await expectRefusal(await request(method, `${path}/nonsense`, body), 400);
+    const target = [path, 'nonsense', ...(action ? [action] : [])].join('/');
+    await expectRefusal(await request(method, target, body), 400);
   });
 
   it('says why to one that is too large', async () => {

@@ -38,6 +38,11 @@ export const compatibilitySchema = protocolRangeSchema.safeExtend({
   /** The `comment-reads` shape and `/api/comment-reads`, read state across devices (THR-240). */
   commentReads: z.boolean().default(false),
   notifications: z.boolean().default(false),
+  /**
+   * `/api/attachments` (ADR 0025), while the server has somewhere lasting to keep files. A
+   * server that takes them says false until its operator mounts a volume for them.
+   */
+  attachments: z.boolean().default(false),
 });
 
 export const SUPPORTED_API_PROTOCOLS: ProtocolRange = { min: 1, max: API_PROTOCOL_VERSION };

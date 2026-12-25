@@ -1,6 +1,8 @@
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { bodyLimit } from './bodyLimit';
+import { bodyLimit, discardUnread } from './bodyLimit';
 
 const app = new Hono()
   .use(bodyLimit(8))
@@ -79,5 +81,48 @@ describe('bodyLimit', () => {
     await vi.advanceTimersByTimeAsync(1);
     await answered;
     expect(status).toBe(413);
+  });
+});
+
+describe('discardUnread', () => {
+  const refusing = (limits: { bytes: number; ms: number }) =>
+    new Hono().use(discardUnread(() => limits)).put('/', (c) => c.json({ error: 'No' }, 401));
+  const put = (to: Hono, body: ReadableStream) =>
+    to.request('/', { method: 'PUT', body, duplex: 'half' } as RequestInit);
+
+  it('drops what it reads as it goes, however large the body', async () => {
+    setFlagsFromString('--expose-gc');
+    const collect = runInNewContext('gc') as () => void;
+    const chunks: WeakRef<Uint8Array>[] = [];
+    let held = Number.NaN;
+    const body = new ReadableStream<Uint8Array>(
+      {
+        async pull(controller) {
+          if (chunks.length === 100) {
+            // What a turn of the event loop kept alive is free by the next.
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            collect();
+            held = chunks.filter((chunk) => chunk.deref()).length;
+            return controller.close();
+          }
+          await new Promise((resolve) => setImmediate(resolve));
+          const chunk = new Uint8Array(1024);
+          chunks.push(new WeakRef(chunk));
+          controller.enqueue(chunk);
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const response = await put(refusing({ bytes: 1024 * 1024, ms: 60_000 }), body);
+    expect(response.status).toBe(401);
+    expect(held).toBeLessThan(5);
+  });
+
+  it('answers anyway once a body takes too long or is too large', async () => {
+    const never = new ReadableStream({ pull: () => new Promise(() => {}) }, { highWaterMark: 0 });
+    expect((await put(refusing({ bytes: 1024, ms: 50 }), never)).status).toBe(401);
+    const { read, body } = pieces('1234', '5678', '9', '0');
+    expect((await put(refusing({ bytes: 5, ms: 60_000 }), body)).status).toBe(401);
+    expect(read).toEqual({ count: 2, done: false });
   });
 });

@@ -24,12 +24,15 @@ Startup backs up before pending migrations or release changes and fails closed w
 backup fails, unless explicitly opted out. PostgreSQL 17 client tools ship in both dev and
 production images. Host helpers use the same CLI and target a single application service.
 
-Throw differs only where its model requires it: no attachments/media previews, archive
-format `throw-backup` with database + manifest only, and users/tasks display counts. It
+Throw differs only where its model requires it: archive format `throw-backup`, and users/tasks display counts. It
 cannot restore Catch archives. The app cannot determine the storage device of remote
 Postgres, so it conservatively asks operators to verify disk separation rather than claim
 that a mount survives disk failure. Backups are unencrypted and require off-server copies.
 Only one app process manages a directory; host operations must not overlap its jobs.
+
+Archives hold attachments' originals since format version 2 ([ADR 0025](0025-attachments.md)).
+Version 1, the database and manifest alone, still restores. Backups made before an update or a
+restore leave files out, as neither removes any.
 
 No synced tables, queued-write formats, collection schemas or protocol constants change.
 The server admin role already exists. New backup routes are protocol-gated; plain download

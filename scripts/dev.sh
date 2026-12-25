@@ -62,7 +62,7 @@ install_dependencies() {
     docker volume create throw-pnpm-store >/dev/null
     "${compose[@]}" run --rm --no-deps -u root app sh -c '
         chown "$1:$2" /workspace/node_modules /workspace/apps/*/node_modules \
-            /workspace/packages/*/node_modules /pnpm-store /pnpm-cache
+            /workspace/packages/*/node_modules /pnpm-store /pnpm-cache /data/attachments
     ' sh "$THROW_UID" "$THROW_GID"
     "${compose[@]}" run --rm --no-deps app pnpm install --frozen-lockfile
 }
@@ -163,9 +163,6 @@ case "$command" in
         # HMR timestamps give direct imports in tests a second copy of module state.
         # Start with a fresh Vite process and wait for the API before signing up users.
         "${compose[@]}" up -d --no-deps --wait --force-recreate app
-        # A table's first shape locks it, which can fail a test's write (THR-314).
-        "${compose[@]}" exec -T app pnpm --silent --filter @throw/server exec \
-            tsx ../../scripts/prepare-shapes.mjs
         E2E_BASE_URL="http://localhost:$(env_value THROW_PORT)" \
             pnpm --dir "$repo_root" exec playwright test "$@"
         ;;

@@ -52,6 +52,28 @@ const envSchema = z.object({
     .default('true')
     .transform((v) => v === 'true'),
   UPDATE_BACKUPS_KEPT: z.coerce.number().int().min(1).default(10),
+  /** Where attachments are kept. In a container this must be on a mounted volume (ADR 0025). */
+  ATTACHMENTS_DIR: z.string().default('/data/attachments'),
+  /** The largest file, in MiB. Sizes are Postgres integers, so under 2 GiB. */
+  ATTACHMENT_MAX_MB: z.coerce.number().int().min(1).max(2047).default(100),
+  /** What one workspace's attachments may add up to, in MiB. 0 for no limit. */
+  ATTACHMENT_QUOTA_MB: z.coerce.number().int().min(0).default(10_240),
+  /** The media types people may attach: exact, `type/*`, or everything. Comma separated. */
+  ATTACHMENT_TYPES: z
+    .string()
+    .default('*/*')
+    .transform((value) => list(value.toLowerCase()))
+    .refine(
+      (entries) =>
+        entries.length > 0 &&
+        entries.every((entry) => /^(\*\/\*|[\w.+-]+\/(\*|[\w.+-]+))$/.test(entry)),
+      'Use media types such as image/* or application/pdf',
+    ),
+  /** Whether manual and scheduled backups hold the attachments' files. */
+  BACKUP_ATTACHMENTS: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((value) => value === 'true'),
   THROW_CHANNEL: releaseChannelSchema.default('dev'),
   /**
    * Webhook hosts the operator trusts on a private network, such as a tailnet: exact names

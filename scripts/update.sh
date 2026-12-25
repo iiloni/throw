@@ -41,7 +41,7 @@ elif [[ -z "$(docker compose ps -a -q "$app_service" 2>/dev/null)" ]]; then
 else
     # Made by the version that wrote the data, before anything is replaced. If it fails the
     # update stops here, with Throw still running as it was. The backup covers only this
-    # app’s database.
+    # app’s database: an update leaves the attachments' files where they are.
     echo "Backing up the database..."
     "$script_dir/backup.sh" create --kind update
 fi

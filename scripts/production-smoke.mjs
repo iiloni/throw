@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,6 +37,12 @@ writeFileSync(
 writeFileSync(
   override,
   `services:\n  throw:\n    ports: !override\n      - '127.0.0.1::3000'\n    environment:\n      AUTH_RATE_LIMIT: false\n`,
+);
+// A server updated without the attachments volume in its Compose file.
+const withoutFiles = join(work, 'without-files.yaml');
+writeFileSync(
+  withoutFiles,
+  `services:\n  throw:\n    volumes: !override\n      - throw_backups:/data/backups\n`,
 );
 const compose = [
   'compose',
@@ -101,6 +107,13 @@ try {
   let base = `http://${address}`;
   const health = await fetch(`${base}/api/health`);
   assert.equal(health.status, 200);
+  // Set before any device opens a shape, by an owner that is no superuser.
+  assert.equal(
+    sql(
+      "SELECT count(*) FROM pg_class WHERE oid IN ('tasks'::regclass, 'workspace_members'::regclass) AND relreplident = 'f';",
+    ),
+    '2',
+  );
   const web = await fetch(base);
   assert.match(await web.text(), /Throw/);
   const metadata = await fetch(`${base}/build.json`);
@@ -127,6 +140,7 @@ try {
   });
   if (!signup.ok) throw new Error(`Sign-up failed (${signup.status}): ${await signup.text()}`);
   const token = signup.headers.get('set-auth-token');
+  const { user } = await signup.json();
   assert.ok(token);
   const updates = await fetch(`${base}/api/updates`, {
     headers: { Authorization: `Bearer ${token}` },
@@ -203,6 +217,63 @@ try {
     INSERT INTO project_github_settings (project_id, pr_merged_status_id)
       VALUES ('${projectId}', '${statusId}');
   `);
+  sql(`INSERT INTO workspace_members (workspace_id, user_id, role)
+       VALUES ('${id}', '${user.id}', 'owner');`);
+  const announce = (attachment, name, mimeType, size) =>
+    fetch(`${base}/api/attachments`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ id: attachment, taskId, name, mimeType, size }),
+    });
+  const uploads = [];
+  for (const [path, mimeType, details] of [
+    ['e2e/fixtures/video.mp4', 'video/mp4', '320|180|1000|12|true'],
+    ['apps/web/public/apple-touch-icon.png', 'image/png', '180|180|||true'],
+    ['LICENSE', 'text/plain', '||||false'],
+  ]) {
+    const attachment = randomUUID();
+    const bytes = readFileSync(join(root, path));
+    assert.equal((await announce(attachment, path, mimeType, bytes.length)).status, 201);
+    const sent = await fetch(`${base}/api/attachments/${attachment}/content`, {
+      method: 'PUT',
+      headers: { ...headers, 'Content-Type': mimeType },
+      body: bytes,
+    });
+    assert.equal(sent.status, 200, path);
+    assert.equal((await sent.json()).state, 'ready');
+    assert.equal(
+      sql(
+        `SELECT concat_ws('|', coalesce(width::text, ''), coalesce(height::text, ''),
+           coalesce(duration_ms::text, ''), coalesce(frame_rate::text, ''), has_preview::text)
+         FROM attachments WHERE id = '${attachment}';`,
+      ),
+      details,
+      path,
+    );
+    uploads.push({ id: attachment, bytes, preview: details.endsWith('true') });
+  }
+  const access = await fetch(`${base}/api/attachments/access`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ ids: uploads.map((upload) => upload.id) }),
+  });
+  const { links } = await access.json();
+  const checkFiles = async () => {
+    for (const upload of uploads) {
+      const { path } = links.find((link) => link.id === upload.id);
+      const original = await fetch(`${base}${path}`);
+      assert.equal(original.status, 200);
+      assert.ok(upload.bytes.equals(Buffer.from(await original.arrayBuffer())));
+      const part = await fetch(`${base}${path}`, { headers: { Range: 'bytes=5-9' } });
+      assert.equal(part.status, 206);
+      assert.ok(upload.bytes.subarray(5, 10).equals(Buffer.from(await part.arrayBuffer())));
+      const preview = await fetch(`${base}${path}&preview=true`);
+      assert.equal(preview.status, upload.preview ? 200 : 404);
+      if (upload.preview) assert.equal(preview.headers.get('content-type'), 'image/webp');
+      await preview.arrayBuffer();
+    }
+  };
+  await checkFiles();
   // GitHub connections, the projects that follow them and their rules are server-only.
   const githubTables = [
     'github_connections',
@@ -231,7 +302,21 @@ try {
   const name = made.split(/\s/)[0];
   assert.match(name, /^throw-backup-.*-manual.zip$/);
   dc(['exec', '-T', 'throw', 'node', 'dist/backups/cli.mjs', 'inspect', name]);
+  // Without the volume it starts and works, and takes no files into the container's own disk.
+  dc(['-f', withoutFiles, 'up', '-d', '--no-deps', '--wait', 'throw']);
+  base = `http://${dc(['port', 'throw', '3000'], { capture: true })}`;
+  const without = await fetch(`${base}/api/compatibility`).then((response) => response.json());
+  assert.equal(without.attachments, false);
+  assert.equal((await fetch(`${base}/api/mcp-tokens`, { headers })).status, 200);
+  const refused = await announce(randomUUID(), 'lost.txt', 'text/plain', 4);
+  assert.equal(refused.status, 503);
+  assert.equal((await refused.json()).code, 'NO_STORAGE');
+  dc(['up', '-d', '--no-deps', '--wait', 'throw']);
+  base = `http://${dc(['port', 'throw', '3000'], { capture: true })}`;
+  await checkFiles();
   sql(`UPDATE workspaces SET name = 'after backup' WHERE id = '${id}';`);
+  sql('DELETE FROM attachments;');
+  dc(['exec', '-T', 'throw', 'sh', '-c', 'rm -r /data/attachments/*']);
   sql(`DELETE FROM github_releases WHERE id = '${releaseId}';`);
   sql("DELETE FROM invites WHERE label = 'restore fixture';");
   // Restore into the same live tables; observe their identity as Electric does.
@@ -274,6 +359,8 @@ try {
   dc(['up', '-d', '--no-deps', '--wait', 'throw']);
   base = `http://${dc(['port', 'throw', '3000'], { capture: true })}`;
   assert.equal((await fetch(`${base}/api/health`)).status, 200);
+  // The files are back, with previews made again.
+  await checkFiles();
   // Force a release change: startup must back up before migrating/serving the app.
   dc([
     'exec',
@@ -315,7 +402,7 @@ try {
   }
   assert.match(scheduled, /-scheduled.zip/);
   console.log(
-    'PASS: production boot/migrations/web metadata, non-superuser backup/restore, session and MCP token exclusion, table identity, sibling database preservation, scratch cleanup, pre-update and scheduled backups.',
+    'PASS: production boot/migrations/web metadata, attachments with video posters, refusing them without a volume, non-superuser backup/restore with files, session and MCP token exclusion, table identity, sibling database preservation, scratch cleanup, pre-update and scheduled backups.',
   );
 } catch (error) {
   dc(['logs', '--tail', '80', 'throw'], { allowFailure: true });
