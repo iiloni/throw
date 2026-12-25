@@ -454,9 +454,10 @@ export const compatibleShapeFetch: typeof fetch = async (input, init) => {
       return response;
     } catch (error) {
       if (!(error instanceof CompatibilityError)) {
+        if (signal?.aborted) throw error;
         // A check that was answered with an error need not be made again.
         if (error instanceof CheckError) updateSyncStatus({ offline: true });
-        else if (!signal?.aborted) await reachServer(signal).catch(() => {});
+        else await reachServer(signal).catch(() => {});
         throw error;
       }
       await waitForSync(() => !getSyncStatus().incompatibility, signal);

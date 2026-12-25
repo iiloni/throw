@@ -441,6 +441,18 @@ describe('client compatibility transport', () => {
       expect(getSyncStatus().offline).toBe(false);
     });
 
+    it('is not offline over a check that fails after Electric called its request off', async () => {
+      const controller = new AbortController();
+      fetcher.mockImplementationOnce(async () => {
+        controller.abort();
+        return new Response('Bad gateway', { status: 502 });
+      });
+      const { compatibleShapeFetch } = await import('./compatibility');
+      const { getSyncStatus } = await import('./syncStatus');
+      await expect(compatibleShapeFetch(SHAPE, { signal: controller.signal })).rejects.toThrow();
+      expect(getSyncStatus().offline).toBe(false);
+    });
+
     it('leaves it to a write that is waiting to say the server is back', async () => {
       fetcher.mockResolvedValueOnce(json(compatible)).mockImplementation(async () => rows());
       const { compatibleShapeFetch } = await import('./compatibility');
