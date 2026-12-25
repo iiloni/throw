@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   release: () => {},
   toast: vi.fn(),
   send: vi.fn(),
+  /** Changes to rows other than new workspaces: the request's name, the row's id and the body. */
+  request: vi.fn(),
 }));
 
 vi.mock('sonner', () => ({ toast: { error: mocks.toast } }));
@@ -50,7 +52,15 @@ vi.mock('./localStore', async (original) => ({
 }));
 vi.mock('./api', async (original) => ({
   ...(await original<typeof import('./api')>()),
-  api: { createWorkspace: ({ name }: { name: string }) => mocks.send(name) },
+  api: {
+    createWorkspace: ({ name }: { name: string }) => mocks.send(name),
+    ...Object.fromEntries(
+      ['updateProject', 'updateTask', 'saveReminder', 'deleteReminder', 'deleteComment'].map(
+        (name) => [name, (id: string, body?: unknown) => mocks.request(name, id, body)],
+      ),
+    ),
+    updateComment: (id: string, body: unknown) => mocks.request('updateComment', id, body),
+  },
 }));
 
 /** The lock of the tab that keeps the outbox: granted at once, unless another tab has it. */
@@ -114,6 +124,7 @@ beforeEach(async () => {
   mocks.follows = false;
   mocks.toast.mockReset();
   mocks.send.mockReset().mockResolvedValue({ txid: null });
+  mocks.request.mockReset().mockResolvedValue({ txid: null, refused: [] });
   await load();
 });
 afterEach(() => {
@@ -289,4 +300,133 @@ it('opens without an outbox it cannot read, and sends it on returning to the app
   window.dispatchEvent(new Event('online'));
   await vi.waitFor(() => expect(sent()).toEqual(['Kitchen']));
   await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+});
+
+describe('two queued changes to one row', () => {
+  const id = '019bd4c0-0000-7000-8000-0000000000aa';
+  const other = '019bd4c0-0000-7000-8000-0000000000bb';
+  const createdAt = '2026-12-01T08:00:00.000Z';
+  const task = {
+    id,
+    workspaceId: other,
+    projectId: other,
+    number: 1,
+    title: 'Bake',
+    description: [],
+    priority: 3,
+    size: null,
+    statusId: other,
+    parentId: null,
+    primaryTagId: null,
+    position: 'a0',
+    createdAt,
+    closedAt: null,
+    deletedAt: null,
+    descriptionVersion: null,
+  };
+  const reminder = {
+    taskId: id,
+    userId: 'user-1',
+    workspaceId: other,
+    kind: 'time',
+    startsAt: '2027-01-01T08:00',
+    timeZone: null,
+    recurrence: null,
+    nextAt: '2027-01-01T08:00',
+    snoozedUntil: null,
+    lastFiredAt: null,
+  };
+  const comment = {
+    id,
+    workspaceId: other,
+    projectId: other,
+    taskId: id,
+    userId: 'user-1',
+    body: [{ id: 'a', type: 'paragraph', content: [{ type: 'text', text: 'Old', styles: {} }] }],
+    createdAt,
+    editedAt: null,
+  };
+  const project = {
+    id,
+    workspaceId: other,
+    name: 'Garden',
+    color: 'green',
+    icon: 'folder',
+    position: 'a0',
+    priorityNames: ['', '', '', '', ''],
+    key: 'GAR',
+    deletedAt: null,
+  };
+  type Name = 'tasks' | 'reminders' | 'comments' | 'projects';
+  const rows = { tasks: task, reminders: reminder, comments: comment, projects: project };
+  const collection = (name: Name) =>
+    collections[`${name}Collection`] as unknown as {
+      get(id: string): Record<string, unknown> | undefined;
+      update(id: string, change: (draft: object) => void): void;
+      delete(id: string): void;
+      _state: { syncedData: Map<string, object> };
+    };
+  /** What the server has, as this page knows it. */
+  const sync = () => {
+    for (const name of Object.keys(rows) as Name[])
+      collection(name)._state.syncedData.set(id, { ...rows[name] });
+  };
+  const change = (name: Name, changes: object) =>
+    void collections
+      .write(() => collection(name).update(id, (draft) => void Object.assign(draft, changes)))
+      .isPersisted.promise.catch(() => {});
+  const remove = (name: Name) =>
+    void collections.write(() => collection(name).delete(id)).isPersisted.promise.catch(() => {});
+  const shown = (name: Name) => collection(name).get(id);
+  const offline = () => mocks.request.mockRejectedValue(new TypeError('Failed to fetch'));
+  const reconnect = () => {
+    mocks.request.mockReset().mockResolvedValue({ txid: null, refused: [] });
+    window.dispatchEvent(new Event('online'));
+  };
+
+  /** One tab makes the older change offline and closes. The next makes its own right after. */
+  async function leaveBoth(older: () => void, newer: () => void) {
+    offline();
+    sync();
+    older();
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(1));
+    mocks.follows = true;
+    await load();
+    sync();
+    mocks.follows = false;
+    mocks.release();
+    await vi.advanceTimersByTimeAsync(RELOAD_MS / 10);
+    newer();
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(2));
+    await vi.advanceTimersByTimeAsync(100);
+  }
+  async function reload() {
+    await load();
+    sync();
+  }
+
+  it('keeps a row deleted that the older one deleted', async () => {
+    await leaveBoth(
+      () => remove('comments'),
+      () => change('comments', { editedAt: createdAt }),
+    );
+    expect(shown('comments')).toBeUndefined();
+    await reload();
+    expect(shown('comments')).toBeUndefined();
+  });
+
+  it('shows a reminder set again, which the server saves though the older one deleted it', async () => {
+    const snoozedUntil = new Date('2027-01-02T08:00:00Z');
+    await leaveBoth(
+      () => remove('reminders'),
+      () => change('reminders', { snoozedUntil }),
+    );
+    expect(shown('reminders')).toMatchObject({ snoozedUntil });
+    reconnect();
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    expect(mocks.request.mock.calls.map(([name]) => name).slice(-2)).toEqual([
+      'deleteReminder',
+      'saveReminder',
+    ]);
+  });
 });

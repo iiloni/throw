@@ -31,3 +31,22 @@ export function rebaseWrite<T extends Update>(
     return { ...mutation, original };
   });
 }
+
+type Write = Pick<PendingMutation, 'type' | 'globalKey'> & { optimistic: boolean };
+
+/**
+ * Keeps a row that `older` writes deleted off the screen, though this page changed it before it
+ * knew. An update shows as the whole row, which would bring it back until the server refuses it.
+ */
+export function hideDeleted(
+  mutations: readonly Write[],
+  older: readonly Omit<Write, 'optimistic'>[],
+) {
+  for (const mutation of mutations) {
+    if (mutation.type !== 'update') continue;
+    const last = older.findLast(
+      ({ type, globalKey }) => globalKey === mutation.globalKey && type !== 'update',
+    );
+    if (last?.type === 'delete') mutation.optimistic = false;
+  }
+}

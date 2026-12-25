@@ -85,7 +85,7 @@ import {
 } from './localStore';
 import { orderQueuedWrites } from './orderQueuedWrites';
 import { OutboxLeader } from './outboxLeader';
-import { rebaseWrite } from './rebaseWrite';
+import { hideDeleted, rebaseWrite } from './rebaseWrite';
 import { reportRefusedChanges } from './refusedChanges';
 import { getServerUrl } from './serverUrl';
 import {
@@ -1115,6 +1115,9 @@ function readOutbox() {
 
 type OptimisticState = Collection['_state'];
 
+/** Whether the server only changes the row while it has it. It saves a reminder either way. */
+const needsRow = ({ collection }: PendingMutation) => collection.id !== remindersCollection.id;
+
 /**
  * Shows the writes found in the outbox by when they were made. The package restores them as if
  * they were made now, and the newest write to a row is the one that shows, so an older one would
@@ -1122,6 +1125,7 @@ type OptimisticState = Collection['_state'];
  */
 function showInOrder() {
   const touched = new Set<OptimisticState>();
+  const older: PendingMutation[] = [];
   // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to them.
   for (const [id, restored] of executor['restorationTransactions']) {
     const createdAt = queuedAt.get(id);
@@ -1132,6 +1136,8 @@ function showInOrder() {
     // Out and in again, since they are sorted as they go in.
     for (const state of states) state.transactions.delete(restored.id);
     restored.createdAt = createdAt;
+    hideDeleted(restored.mutations.filter(needsRow), older);
+    older.push(...restored.mutations);
     for (const state of states) {
       state.transactions.set(restored.id, restored);
       touched.add(state);
@@ -1159,6 +1165,9 @@ async function persistAfterOlder(queued: OfflineTransaction, early = false) {
   const older = [...executor['restorationTransactions'].values()].flatMap(
     ({ mutations }) => mutations,
   );
+  hideDeleted(queued.mutations.filter(needsRow), older);
+  for (const state of new Set(queued.mutations.map(({ collection }) => collection._state)))
+    state.recomputeOptimisticState(true);
   await persistWrite({ ...queued, mutations: rebaseWrite(queued.mutations, older, rebasedFields) });
 }
 // biome-ignore lint/complexity/useLiteralKeys: private, as above.
