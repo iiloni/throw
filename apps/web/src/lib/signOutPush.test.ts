@@ -191,6 +191,23 @@ describe('notifications after a sign-out that was cut short', () => {
     expect(savedFor()).toEqual(['ada-token']);
   });
 
+  it('stay off for an account added since, when the one cut short is signed out', async () => {
+    await ringing();
+    await cutSignOutShort();
+    await signIn(bob);
+    await start();
+    const account = auth.getAccounts().find(({ user }) => user.id === ada.id);
+    if (!account) throw new Error('Ada is not listed');
+    vi.stubGlobal('fetch', async () => new Response('{}'));
+    void accounts.signOutAccount(account);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(auth.getAccounts().map(({ user }) => user.id)).toEqual([bob.id]);
+    closeTab();
+    await start();
+    expect(localStorage.getItem('throw-push:bob')).toBeNull();
+    expect(mocks.save).not.toHaveBeenCalled();
+  });
+
   it('stay off where they were off', async () => {
     await signIn(ada);
     await start();

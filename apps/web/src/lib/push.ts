@@ -257,9 +257,9 @@ export function disablePush() {
  */
 export function leavePush(account: Account) {
   const { id } = account.user;
-  // Still marked when an earlier sign-out was cut short and this one came before `resumePush`.
-  const wanted = deviceWantsPush() || readItem(enabledKey(id)) === LEAVING;
-  writeItem(enabledKey(id), wanted ? LEAVING : null);
+  const wanted = deviceWantsPush();
+  // A mark left by an earlier sign-out that was cut short stays, for this account alone.
+  if (wanted) writeItem(enabledKey(id), LEAVING);
   // Notifications are on for the browser: the accounts that stay keep them on, even one the
   // server has not yet been able to save.
   if (wanted) {
