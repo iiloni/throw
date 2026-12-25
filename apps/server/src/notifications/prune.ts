@@ -6,15 +6,18 @@ import { env } from '../env';
 
 export async function pruneNotifications() {
   await withLiveDatabase(async () => {
-    await db
-      .delete(notifications)
-      .where(
-        and(
-          isNotNull(notifications.readAt),
-          lte(notifications.lastEventAt, notifications.readAt),
-          lt(notifications.readAt, sql`now() - interval '30 days'`),
+    // In a transaction so that `db/walNudge.ts` checks that it reaches Electric.
+    await db.transaction((tx) =>
+      tx
+        .delete(notifications)
+        .where(
+          and(
+            isNotNull(notifications.readAt),
+            lte(notifications.lastEventAt, notifications.readAt),
+            lt(notifications.readAt, sql`now() - interval '30 days'`),
+          ),
         ),
-      );
+    );
   });
 }
 

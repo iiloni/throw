@@ -47,6 +47,11 @@ it to `writableCollections` and `send()` in `collections.ts`.
   a shape when membership changes, so do not denormalize a user id onto rows to filter them.
 - The shape proxy answers `no-store`. Electric's responses are cacheable, and a browser that
   kept them would restart a reload from an old snapshot that counts as caught up.
+- Postgres 16 and later can leave Electric waiting up to 20 seconds for a commit on a quiet
+  server, until the release after 17.12 and 18.7. `db/walNudge.ts` checks 250 ms after a
+  transaction whether Postgres is behind, and wakes it with an empty commit if so. A role that may
+  not see that goes by whether anything was written. Write synced tables in `db.transaction`, as
+  `currentTxid` already requires; a bare `db.update` is not covered.
 - Raw shape messages (what `shapeRows` in `e2e/helpers.ts` returns) hold every value as a
   string: booleans are `true` in a snapshot but `t` in later changes, and `jsonb` is a JSON
   string. The client's parser handles both.
