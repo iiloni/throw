@@ -435,8 +435,10 @@ describe.skipIf(!base)('attachments over MCP (THR-287)', { timeout: 30_000 }, ()
     // Opening it is not the agent calling, which is what Settings shows.
     await sql`UPDATE mcp_tokens SET last_used_at = '2026-01-01' WHERE id = ${agent.tokenId}`;
     expect((await download(url)).status).toBe(404);
-    const [token] = await sql`SELECT last_used_at FROM mcp_tokens WHERE id = ${agent.tokenId}`;
-    expect(token!.last_used_at.getUTCMonth()).toBe(0);
+    expect(
+      await sql`SELECT id FROM mcp_tokens
+        WHERE id = ${agent.tokenId} AND last_used_at = '2026-01-01'`,
+    ).toHaveLength(1);
     await setAgent(agent.agentId, { paused: false });
     expect((await download(url)).status).toBe(200);
   });
