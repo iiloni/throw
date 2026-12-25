@@ -1,0 +1,51 @@
+diff --git a/dist/assets/opfs-worker-uyjx5Rus.js b/dist/assets/opfs-worker-uyjx5Rus.js
+index 00e65b7d530620f8ed226083c652bde9a2d4b093..30962285702a875889036cefd13f01e9567544da 100644
+--- a/dist/assets/opfs-worker-uyjx5Rus.js
++++ b/dist/assets/opfs-worker-uyjx5Rus.js
+@@ -5336,6 +5336,15 @@
+       try {
+         const url = new URL(zName, "file://");
+         const path = url.pathname;
++        // Throw: every tab keeps its own accessiblePaths, so ask the file whether there is a rollback
++        // journal. SQLite asks while it holds the lock, with the handle open. A tab that closed in
++        // the middle of a commit leaves its journal behind; missing it means reading, and then
++        // writing on top of, a half-written database.
++        const journal = path.endsWith("-journal") ? this.persistentFiles.get(path) : void 0;
++        if (journal?.accessHandle) {
++          if (journal.accessHandle.getSize() > 0) this.accessiblePaths.add(path);
++          else this.accessiblePaths.delete(path);
++        }
+         pResOut.setInt32(0, this.accessiblePaths.has(path) ? 1 : 0, true);
+         return SQLITE_OK;
+       } catch (e) {
+@@ -5578,12 +5587,27 @@
+           file.persistentFile.handleLockReleaser = await this.#acquireLock(file.persistentFile);
+           try {
+             this.log?.(`creating access handles for ${file.path}`);
+-            await Promise.all(DB_RELATED_FILE_SUFFIXES.map(async (suffix) => {
++            // Throw: the browser can hand over a closed or reloaded tab's lock before it closes that
++            // tab's handles. Holding the lock, wait for them instead of failing the statement. Let
++            // all three files settle, so that no handle opens after a failure and is never closed.
++            // Two seconds is less than a starting tab waits for its turn (`openInTurn`).
++            const inUse = ["NoModificationAllowedError", "InvalidStateError"];
++            const deadline = Date.now() + 2e3;
++            const opened = await Promise.allSettled(DB_RELATED_FILE_SUFFIXES.map(async (suffix) => {
+               const persistentFile = this.persistentFiles.get(file.path + suffix);
+-              if (persistentFile) {
+-                persistentFile.accessHandle = await persistentFile.fileHandle.createSyncAccessHandle();
++              if (!persistentFile) return;
++              for (; ; ) {
++                try {
++                  persistentFile.accessHandle = await persistentFile.fileHandle.createSyncAccessHandle();
++                  return;
++                } catch (e) {
++                  if (!inUse.includes(e?.name) || Date.now() > deadline) throw e;
++                  await new Promise((resolve) => setTimeout(resolve, 10));
++                }
+               }
+             }));
++            const failed = opened.find(({ status }) => status === "rejected");
++            if (failed) throw failed.reason;
+           } catch (e) {
+             this.log?.(`failed to create access handles for ${file.path}`, e);
+             this.#releaseAccessHandle(file);
