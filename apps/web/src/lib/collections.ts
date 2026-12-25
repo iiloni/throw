@@ -619,7 +619,10 @@ const writableCollections = {
 
 type WritableCollection = (typeof writableCollections)[keyof typeof writableCollections];
 
-const outboxStorage = createOutboxStorage(user?.id ?? null);
+/** Nothing of an account may be written down once it is being signed out. */
+const isSigningOut = () => user !== null && localStorage.getItem(removedKey(user.id)) === 'true';
+
+const outboxStorage = createOutboxStorage(user?.id ?? null, isSigningOut);
 
 /** What the outbox stores along with a write that is taken, both or neither, by the write's id. */
 const alongside = new Map<string, () => ReadonlyMap<string, string>>();
@@ -633,8 +636,6 @@ const takenWrites = new TakenWrites(
       store: {
         ...outboxStorage.taken,
         take: async (id, value) => {
-          // The outbox may be deleted by now, and this would make it anew.
-          if (isSigningOut()) throw new Error('This account is signing out.');
           const others = alongside.get(id)?.() ?? [];
           alongside.delete(id);
           return outboxStorage.replace(new Map([...others, [takenKey(id), value]]), queuedKey(id));
@@ -763,9 +764,6 @@ function takeOut(id: string, mutations: PendingMutation[], accepted: ReadonlySet
     if (state.pendingSyncedTransactions.length > 0) state.commitPendingTransactions();
   }
 }
-
-/** Nothing of an account may be written down once it is being signed out. */
-const isSigningOut = () => user !== null && localStorage.getItem(removedKey(user.id)) === 'true';
 
 /** How far each of these changes' collections has been read before they are sent. */
 async function placesOf(mutations: readonly PendingMutation[]) {

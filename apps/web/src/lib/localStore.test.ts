@@ -1,7 +1,7 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import type { PersistedTx } from '@tanstack/db-sqlite-persistence-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createOutboxStorage, openLocalDatabase, queuedWriteIds } from './localStore';
+import { createOutboxStorage, deleteOutbox, openLocalDatabase, queuedWriteIds } from './localStore';
 
 const mocks = vi.hoisted(() => ({ open: vi.fn() }));
 vi.mock('@tanstack/browser-db-sqlite-persistence', async (importOriginal) => ({
@@ -467,6 +467,102 @@ it('keeps a write out of the outbox once it has left, however it is stored after
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+describe('an account that is signing out', () => {
+  let isSigningOut = false;
+  /** The device's databases, and the connections to them. */
+  const databases = new Map<string, Map<string, string>>();
+  const connections: { closed: boolean }[] = [];
+
+  beforeEach(() => {
+    isSigningOut = false;
+    databases.clear();
+    connections.length = 0;
+    const ask = <T>(answer: () => T) => {
+      const request = { result: undefined as T, onsuccess: () => {} };
+      queueMicrotask(() => {
+        request.result = answer();
+        request.onsuccess();
+      });
+      return request;
+    };
+    const connect = (name: string) => {
+      // Opening one that is not there makes it.
+      const rows = databases.get(name) ?? new Map<string, string>();
+      databases.set(name, rows);
+      const connection = {
+        closed: false,
+        close: () => {
+          connection.closed = true;
+        },
+        transaction: () => {
+          if (connection.closed) throw new DOMException('Closing.', 'InvalidStateError');
+          const transaction = {
+            oncomplete: () => {},
+            objectStore: () => ({
+              transaction,
+              getAllKeys: () => ask(() => [...rows.keys()]),
+              get: (key: string) => ask(() => rows.get(key)),
+              put: (value: string, key: string) => ask(() => void rows.set(key, value)),
+              delete: (key: string) => ask(() => void rows.delete(key)),
+            }),
+          };
+          setTimeout(() => transaction.oncomplete());
+          return transaction;
+        },
+      };
+      connections.push(connection);
+      return connection;
+    };
+    vi.stubGlobal('indexedDB', {
+      open: (name: string) => ask(() => connect(name)),
+      deleteDatabase: (name: string) => databases.delete(name),
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    ['a write the server has taken', { 'taken:1': 'again' }, 'tx:1'],
+    ['what a refused write leaves', { 'tx:2': 'corrected' }, 'tx:1'],
+    ['a queued write that is stored again', { 'tx:2': 'corrected' }, null],
+    ['a taken write that is over', {}, 'taken:1'],
+  ])('does not get its outbox back for %s', async (_, entries, gone) => {
+    for (const closed of ['before', 'as it is stored', 'by the deletion']) {
+      isSigningOut = false;
+      const outbox = createOutboxStorage('user-1', () => isSigningOut);
+      await outbox.set('tx:1', 'first');
+      await outbox.set('tx:2', 'second');
+      if (gone === 'taken:1') await outbox.replace(new Map([['taken:1', 'first']]), 'tx:1');
+      const signOut = () => {
+        isSigningOut = true;
+        for (const connection of connections) connection.closed = true;
+        deleteOutbox('user-1');
+      };
+      const [connection] = connections.slice(-1) as unknown as { onversionchange: () => void }[];
+      if (closed === 'by the deletion') connection?.onversionchange();
+      if (closed !== 'as it is stored') signOut();
+      const stored =
+        gone === 'taken:1'
+          ? outbox.taken?.forget('1')
+          : gone
+            ? outbox.replace(new Map(Object.entries(entries)), gone)
+            : outbox.set('tx:2', 'corrected');
+      // Asked for while the account stood, and refused by the browser after.
+      if (closed === 'as it is stored') signOut();
+      await stored?.catch(() => {});
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect([closed, ...databases.keys()]).toEqual([closed]);
+    }
+  });
+
+  it('keeps its writes until then', async () => {
+    const outbox = createOutboxStorage('user-1', () => isSigningOut);
+    await outbox.set('tx:1', 'first');
+    connections[0]!.closed = true;
+    await outbox.replace(new Map([['taken:1', 'first']]), 'tx:1');
+    expect(await outbox.keys()).toEqual(['taken:1']);
+  });
 });
 
 describe('a database that stops answering while the server cannot be reached', () => {

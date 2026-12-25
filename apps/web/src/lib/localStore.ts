@@ -80,7 +80,11 @@ class IndexedDBOutbox extends IndexedDBAdapter implements OutboxStorage {
   /** Queued writes that have left. One stored again, with its rows corrected, would be resent. */
   private readonly gone = new Set<string>();
 
-  constructor(name: string, store: string) {
+  constructor(
+    name: string,
+    store: string,
+    private readonly isSigningOut: () => boolean,
+  ) {
     super(name, store);
     // biome-ignore lint/complexity/useLiteralKeys: private.
     const open = this['openDB'].bind(this);
@@ -108,6 +112,7 @@ class IndexedDBOutbox extends IndexedDBAdapter implements OutboxStorage {
   }
 
   override async set(key: string, value: string) {
+    this.refuseWhileSigningOut();
     if (!this.gone.has(key)) await super.set(key, value);
   }
 
@@ -124,12 +129,22 @@ class IndexedDBOutbox extends IndexedDBAdapter implements OutboxStorage {
       );
       return kept.flatMap(({ id, value }) => (value === null ? [] : [{ id, value }]));
     },
-    forget: (id: string) => this.delete(takenKey(id)),
+    forget: async (id: string) => {
+      this.refuseWhileSigningOut();
+      await this.delete(takenKey(id));
+    },
   };
+
+  /** The outbox may be deleted by then, and opening it again would make it anew. */
+  private refuseWhileSigningOut() {
+    if (this.isSigningOut()) throw new Error('This account is signing out.');
+  }
 
   replace(entries: ReadonlyMap<string, string>, key: string) {
     if (key.startsWith(QUEUED)) this.gone.add(key);
     return this.again(async () => {
+      // Each time: the sign-out may be why the first connection was closed.
+      this.refuseWhileSigningOut();
       // biome-ignore lint/complexity/useLiteralKeys: private.
       const store = await this['getStore']('readwrite');
       // biome-ignore lint/complexity/useLiteralKeys: private.
@@ -169,8 +184,12 @@ class IndexedDBOutbox extends IndexedDBAdapter implements OutboxStorage {
  * Where the outbox of writes that have not reached the server is kept: IndexedDB, per user.
  * Signed out there is nothing to write, so it stays in memory.
  */
-export function createOutboxStorage(userId: string | null): OutboxStorage {
-  return userId ? new IndexedDBOutbox(outboxName(userId), 'transactions') : new MemoryStorage();
+export function createOutboxStorage(
+  userId: string | null,
+  isSigningOut = () => false,
+): OutboxStorage {
+  if (!userId) return new MemoryStorage();
+  return new IndexedDBOutbox(outboxName(userId), 'transactions', isSigningOut);
 }
 
 export function deleteOutbox(userId: string) {

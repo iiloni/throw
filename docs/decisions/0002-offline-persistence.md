@@ -86,7 +86,8 @@ whole row as its page had it, so it also gets the fields a taken one set, on the
 the server refuses it, those are what its row goes back to. A change the server makes beside another,
 such as taking the flag from the previous default status, may not happen there, so it shows only
 until the stream goes on. Taken writes do not count as unsynced changes when signing out, which
-deletes them with the outbox.
+deletes them with the outbox. Neither they nor queued writes are stored once an account is signing
+out, since that could make its deleted outbox anew.
 
 That needs every transaction the server names to stream. A change whose own never does ends when a
 later one of this device to the same row streams. Until then it shows over what other devices change,
@@ -146,7 +147,8 @@ devices drop and resync that collection.
   kept, since nothing says where in the log it is, nor is one to a collection that the device has
   never saved. An older build neither sends nor loses them, but does not show them offline, and
   counts them as unsynced when signing out. Two open tabs that edit the same comment at once still
-  race: the later save wins.
+  race: the later save wins. Postgres numbers transactions as they start, so of two at once the lower can
+  be committed last. Its change is then not shown until it streams too, a moment after the other.
 - If a database that was silent for 10 seconds offline answers after all, its rows show a moment before
   the taken writes do. An edit begun in that moment starts from the older text.
 - After a save that failed, a tab saves no more of that collection until it starts again, takes a

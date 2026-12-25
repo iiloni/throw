@@ -73,7 +73,7 @@ vi.mock('./localStore', async (original) => ({
       destroy: async () => {},
     };
   },
-  createOutboxStorage: () => ({
+  createOutboxStorage: (_: string, isSigningOut: () => boolean) => ({
     get: async (key: string) => mocks.stored.get(key) ?? null,
     set: async (key: string, value: string) => {
       await mocks.setting;
@@ -86,6 +86,7 @@ vi.mock('./localStore', async (original) => ({
     },
     clear: async () => mocks.stored.clear(),
     replace: async (entries: ReadonlyMap<string, string>, key: string) => {
+      if (isSigningOut()) throw new Error('This account is signing out.');
       await mocks.replacing;
       for (const [entry, value] of entries) mocks.stored.set(entry, value);
       mocks.stored.delete(key);
