@@ -259,13 +259,62 @@ jobs:
     steps:
       - run: test "${{ needs.e2e-android.result }}" = success
 
-  # Require this check in branch protection: GitHub accepts conditionally skipped jobs,
+  # Without approval the gate reports as `checks before approval`, and GitHub holds the PR
+  # because `validation` never reported. GitHub goes by the latest `validation` on a commit,
+  # whichever run or PR it came from, so a pass that is already there must be answered by a
+  # failing one instead. Only this job's `confirmed` allows the other name: if it is skipped,
+  # cancelled or cannot read the checks, the gate is `validation` and fails.
+  # It runs last, since a pass can land while the tests run, and never runs the PR's code.
+  waiting:
+    name: waiting for approval
+    needs: [reuse, check, android-build, e2e-desktop-passed, e2e-android-passed, e2e-selected]
+    # Taking the approval back always reports a failing `validation`.
+    if: always() && needs.reuse.result != 'skipped' && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'merge on pass') && !(github.event.action == 'unlabeled' && github.event.label.name == 'merge on pass')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      checks: read
+    outputs:
+      confirmed: ${{ steps.standing.outputs.confirmed }}
+    steps:
+      - name: Look for a validation this commit could merge on
+        id: standing
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: |
+            const runs = await github.paginate(github.rest.checks.listForRef, {
+              ...context.repo,
+              ref: context.payload.pull_request.head.sha,
+              check_name: 'validation',
+              filter: 'all',
+              per_page: 100,
+            });
+            // GitHub accepts success, neutral and skipped. A pending one may still pass.
+            const standing = runs.filter(run => !['failure', 'cancelled', 'timed_out'].includes(run.conclusion));
+            for (const run of standing) core.info(`${run.conclusion ?? run.status}: ${run.html_url}`);
+            core.setOutput('confirmed', standing.length === 0);
+
+  # A red `checks before approval` from a draft run would stay on the commit after approval,
+  # since `validation` has another name and does not replace it. This does, once nothing
+  # failed. Nothing requires it, and it runs beside the gate so that it never delays it.
+  settled:
+    name: ${{ contains(github.event.pull_request.labels.*.name, 'merge on pass') && 'checks before approval' || 'settled checks' }}
+    needs: [reuse, check, android-build, e2e-desktop-passed, e2e-android-passed, e2e-selected]
+    if: ${{ !failure() && !cancelled() && needs.reuse.result == 'success' && github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'merge on pass') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - run: echo 'Approved, and nothing that ran failed. `validation` decides whether this can merge.'
+
+  # Require `validation` in branch protection: GitHub accepts conditionally skipped jobs,
   # so requiring the E2E jobs alone would let a PR merge without testing or approval.
   gate:
     # A skipped job named validation would count as a passing required check.
-    name: ${{ needs.reuse.result == 'skipped' && 'Unrelated label' || 'validation' }}
-    needs: [reuse, check, android-build, e2e-desktop-passed, e2e-android-passed, e2e-selected]
-    if: always() && needs.reuse.result != 'skipped'
+    name: ${{ needs.reuse.result == 'skipped' && 'Unrelated label' || needs.waiting.outputs.confirmed == 'true' && 'checks before approval' || 'validation' }}
+    needs: [reuse, check, android-build, e2e-desktop-passed, e2e-android-passed, e2e-selected, waiting]
+    # A draft run that a newer one replaced has nothing to report. `validation` always does.
+    if: always() && needs.reuse.result != 'skipped' && !(cancelled() && needs.waiting.outputs.confirmed == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -291,6 +340,7 @@ jobs:
               pr.head.sha === eventPR.head.sha && pr.labels.some(label => label.name === 'merge on pass'));
       - name: Require completed validation
         env:
+          BEFORE_APPROVAL: ${{ needs.waiting.outputs.confirmed == 'true' }}
           EVENT_NAME: ${{ github.event_name }}
           EVENT_ACTION: ${{ github.event.action }}
           E2E_REQUESTED: ${{ needs.reuse.outputs.run_e2e }}
@@ -309,7 +359,7 @@ jobs:
         run: bash scripts/ci-validation.sh
       # Main and Release verify this marker and the jobs for the recorded scope.
       - name: Validated PR ${{ github.event.pull_request.number }} on ${{ needs.reuse.outputs.parent }} with tree ${{ needs.reuse.outputs.tree }} using ${{ needs.reuse.outputs.pr_ci_source && 'full' || needs.reuse.outputs.scope }} at ${{ github.sha }}
-        if: github.event_name == 'pull_request' && needs.reuse.outputs.parent != ''
+        if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'merge on pass') && needs.reuse.outputs.parent != ''
         env:
           TREE: ${{ needs.reuse.outputs.tree }}
           BASE: ${{ needs.reuse.outputs.parent }}

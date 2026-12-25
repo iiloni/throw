@@ -4,9 +4,9 @@ Throw's [CI workflow](../.github/workflows/ci.yml) runs brand checks, lint, type
 and script tests on PR updates. The [change classifier](../scripts/change-scope.ts) compares
 the entire PR merge tree with its first parent. It selects package tests, builds and the
 Docker-backed tests to run when approved. The required **`validation`** check enforces this
-plan and requires `merge on pass`. A draft without approval deliberately fails the gate even
-if all its tests pass. Adding `run e2e` forces the full plan, including native builds, without
-granting approval.
+plan and requires `merge on pass`. Until a PR has that label, it reports
+[`checks before approval`](#before-approval) instead. Adding `run e2e` forces the full plan,
+including native builds, without granting approval.
 
 | PR changes, ignoring documentation | Package tests and builds | Native Android | Docker tests on approval |
 | --- | --- | --- | --- |
@@ -30,6 +30,31 @@ CI checks current approval for the tested head before passing the gate. Only a v
 full suite can satisfy a full test request. See [What gets merged](#what-gets-merged)
 for post-merge reuse and
 [release setup](releases.md) for validation of tagged commits.
+
+### Before approval
+
+A PR without `merge on pass` gets **`checks before approval`** in place of `validation`. It
+passes when the jobs that ran passed and fails when one failed; E2E that nobody has requested
+yet is not a failure. GitHub blocks the merge while the required `validation` has not reported
+("Expected — Waiting for status to be reported"), so a green draft still cannot merge.
+
+GitHub goes by the latest `validation` on a commit, whichever run or PR it came from. A pass
+that is already there therefore has to be answered with a failing `validation`, not with
+silence. The gate keeps the name `validation`, and fails, on a PR without approval when:
+
+- `merge on pass` was just removed;
+- the head commit has any `validation` that did not fail, from this PR before it was reopened
+  or relabeled, from another PR or branch with the same commit, or from an earlier attempt;
+- the `waiting for approval` job, which looks for those just before the gate runs, was
+  cancelled or could not read them.
+
+An approved run in which nothing failed also reports `checks before approval`, which clears a
+red one that a draft run left on the same commit. A draft run that a newer one replaced
+reports nothing.
+
+After approval is withdrawn, `validation` stays red on that commit until the next push or a new
+approval. Pushes, merge groups and manual runs always report `validation`. The gate is never
+skipped under that name, since GitHub counts a skipped check as a pass.
 
 Optional [AI code review](ai-reviews.md) is requested separately with the `ai review`
 label. It can run while a PR is a draft, is advisory, and does not authorize merging.
@@ -209,7 +234,8 @@ Agents assign a reused PR to its author too. A branch still on a worktree placeh
 
 To return to feature iteration, disable any pending auto-merge, make the PR a draft and
 remove `merge on pass`. Removing the label withdraws merge authorization and triggers a
-new run that fails the gate. E2E continues if `run e2e` remains; remove both labels to
+new run that fails `validation`. A pass from before stays until that run reports, so disable
+auto-merge and make the PR a draft first. E2E continues if `run e2e` remains; remove both labels to
 stop requesting the full suite.
 To repeat the same test plan, use **Re-run all jobs** on the latest CI run that
 ran the tests. A manual rerun runs fresh checks using the original event's label state.
@@ -274,8 +300,8 @@ For such a change:
 
 - `check` still runs: lint, type checks, unit tests and builds.
 - `merge on pass` does not start E2E, and `validation` passes on `check` alone. The label
-  is still required, because it records approval, so an unlabeled documentation PR fails
-  `validation` like any other.
+  is still required, because it records approval, so an unlabeled documentation PR reports
+  `checks before approval` and stays blocked like any other.
 - `run e2e` still starts the full suite, and `validation` then waits for it. Agents do not add it
   to such a PR.
 - The push to `main` skips E2E as well. That run is green without being a full pass.

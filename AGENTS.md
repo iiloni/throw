@@ -106,8 +106,8 @@ Seeded logins: `admin@example.com` / `adminadmin` and `user@example.com` / `user
 - Run targeted E2E for what you changed, not the full suite. For a sweeping change (shared
   navigation, sync, test infrastructure), or when the user asks, add `run e2e` to run it on
   GitHub, and remove it once finished if later commits don't need it. It never permits merging.
-- A PR without `merge on pass` deliberately fails `validation`, even if `run e2e` tests
-  pass; require that check in branch protection so testing alone cannot permit merging.
+- Without `merge on pass`, a PR reports `checks before approval`, which is red only when something
+  failed, and GitHub blocks the merge because the required `validation` check never reported.
   `merge on pass` means functionality and design are approved and authorizes merging
   once required checks pass. Never add it without that approval.
 - A change confined to documentation skips E2E but still needs `merge on pass`.
