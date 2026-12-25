@@ -12,6 +12,34 @@ const collapse = (page: Page, name: string) =>
 const segment = (name: string) => new RegExp(`^${name}, \\d+ tasks?$`);
 const AUTO = 'Auto-collapse when empty';
 
+/**
+ * Keeps the app from saving task rows on this device, as a slow disk does, until released: another
+ * page holds the lock each save takes (`saveInOrder` in `lib/localStore.ts`).
+ */
+async function holdTaskSaves(page: Page) {
+  const holder = await page.context().newPage();
+  await holder.route('**/holder', (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }),
+  );
+  const userId = await page.evaluate(async () => {
+    const { getSignedInUser } = await import(/* @vite-ignore */ '/src/lib/auth.ts');
+    return getSignedInUser().id as string;
+  });
+  await holder.goto(new URL('/holder', page.url()).href);
+  await holder.evaluate(
+    (name) =>
+      new Promise<void>((held) => {
+        void navigator.locks.request(name, () => {
+          held();
+          return new Promise(() => {});
+        });
+      }),
+    `throw-${userId}:tasks:save`,
+  );
+  // Closing the page lets go of the lock.
+  return () => holder.close();
+}
+
 /** The fixture's board with an empty active column, Testing, between Build and Review. */
 async function withTesting(page: Page) {
   const board = await fixture(page);
@@ -86,6 +114,51 @@ test.describe('desktop', () => {
     await expect(region(page, 'Testing').getByRole('article')).toHaveCount(1);
     await board.move(board.ids['Review this']!, board.testing, board.status('Review'));
     await expect(expand(page, 'Testing')).toBeVisible();
+  });
+
+  test('a column opened by hand stays open when the device reloads with older rows', async ({
+    page,
+  }) => {
+    const board = await withTesting(page);
+    const id = board.ids['Earlier position']!;
+    const cards = region(page, 'Testing').getByRole('article');
+    await collapse(page, 'Testing').click({ button: 'right' });
+    await page.getByRole('menuitemcheckbox', { name: AUTO }).click();
+    await expect(expand(page, 'Testing')).toBeVisible();
+    await board.move(id, board.status('Build'), board.testing);
+    await expect(cards).toHaveCount(1);
+    const stored = () =>
+      page.evaluate(async (id) => {
+        const { tasksCollection } = await import(/* @vite-ignore */ '/src/lib/collections.ts');
+        const rows: { key: string; value: { statusId: string } }[] =
+          await tasksCollection.config.persistence.adapter.scanRows('tasks');
+        return rows.find((row) => row.key === id)?.value.statusId;
+      }, id);
+    await expect.poll(stored).toBe(board.testing);
+
+    // The card leaves from another device, on screen but not yet saved on this one.
+    const release = await holdTaskSaves(page);
+    await board.move(id, board.testing, board.status('Build'));
+    await expect(expand(page, 'Testing')).toBeVisible();
+    await expand(page, 'Testing').click();
+    await expect(collapse(page, 'Testing')).toBeVisible();
+
+    // The next start shows the older rows, with the card still in the column, until sync answers.
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    await page.route('**/api/shapes/tasks?**', async (route) => {
+      await answered;
+      await route.continue();
+    });
+    await page.reload({ waitUntil: 'commit' });
+    await release();
+    await expect(cards).toHaveCount(1, { timeout: APP_LOAD_TIMEOUT });
+    answer();
+    await expect(region(page, 'Build').locator(`[data-card-id="${id}"]`)).toBeVisible();
+    await expect(collapse(page, 'Testing')).toBeVisible();
+    await expect(cards).toHaveCount(0);
   });
 
   test('a card carried from the keyboard opens an auto-collapsed column, which folds again if it moves on', async ({

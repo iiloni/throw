@@ -85,13 +85,18 @@ export function alignedWrites(data: BoardData, projectIds: readonly string[]): B
  * What a board's boundary does around the data it adapts: hands it to the board, applies the
  * device's board settings, and lets Escape put back, deselect or close, in that order.
  */
-export function useBoardBoundary(data: BoardData, actions: BoardActions, awaitingTasks: boolean) {
+export function useBoardBoundary(
+  data: BoardData,
+  actions: BoardActions,
+  awaitingTasks: boolean,
+  catchingUp = false,
+) {
   // The board's own settings, read from its data: the store may still show the board before.
   const { settings } = useBoardSettingsOf(overrideTarget(data.project));
   configureDrag({ heldColumn: settings.heldColumn });
   useLayoutEffect(() => {
-    receiveBoard(data, actions, awaitingTasks);
-  }, [data, actions, awaitingTasks]);
+    receiveBoard(data, actions, awaitingTasks, catchingUp);
+  }, [data, actions, awaitingTasks, catchingUp]);
   useEffect(() => {
     function close(event: KeyboardEvent) {
       if (

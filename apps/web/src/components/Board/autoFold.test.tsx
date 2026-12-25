@@ -67,9 +67,9 @@ const NEXT = 'thr-next';
 const REVIEW = 'thr-review';
 
 /** The project board with these tasks, as sync gives it. */
-function sync(tasks: Task[], awaitingTasks = false) {
+function sync(tasks: Task[], awaitingTasks = false, catchingUp = false) {
   const data: BoardData = { project: thr, tasks };
-  act(() => receiveBoard(data, actions, awaitingTasks));
+  act(() => receiveBoard(data, actions, awaitingTasks, catchingUp));
   return data;
 }
 
@@ -151,6 +151,61 @@ describe('auto-collapse when empty', () => {
     sync([task('a', 'thr', REVIEW)]);
     // No trigger: the column never emptied, so the fold made by hand holds.
     expect(folds.current.isCollapsed(REVIEW)).toBe(true);
+  });
+
+  describe('after a fresh load, while the device catches up', () => {
+    /** Review on auto and last seen empty, then a fresh load that shows the device's own rows. */
+    function reload(openedByHand: boolean, stored: Task[]) {
+      sync([task('a', 'thr', NEXT)]);
+      const folds = columns();
+      act(() => folds.current.setFoldsWhenEmpty(REVIEW, true));
+      if (openedByHand) act(() => folds.current.setCollapsed(REVIEW, false));
+      board.set(initialBoard());
+      sync(stored, false, true);
+      return folds;
+    }
+
+    it('keeps a column opened by hand open when the stored rows are older', () => {
+      const folds = reload(true, [task('a', 'thr', REVIEW)]);
+      expect(folds.current.isCollapsed(REVIEW)).toBe(false);
+      sync([task('a', 'thr', NEXT)], false, true);
+      expect(folds.current.isCollapsed(REVIEW)).toBe(false);
+      sync([task('a', 'thr', NEXT)]);
+      expect(folds.current.isCollapsed(REVIEW)).toBe(false);
+      // The next card in and out ends it as ever.
+      sync([task('a', 'thr', REVIEW)]);
+      sync([task('a', 'thr', NEXT)]);
+      expect(folds.current.isCollapsed(REVIEW)).toBe(true);
+    });
+
+    it('opens a column that filled while the app was closed', () => {
+      const folds = reload(false, [task('a', 'thr', NEXT)]);
+      sync([task('a', 'thr', REVIEW)]);
+      expect(folds.current.isCollapsed(REVIEW)).toBe(false);
+    });
+
+    it('settles once caught up, also when the rows were already the latest', () => {
+      const tasks = [task('a', 'thr', REVIEW)];
+      const folds = reload(false, tasks);
+      expect(folds.current.isCollapsed(REVIEW)).toBe(true);
+      const data: BoardData = { project: thr, tasks };
+      act(() => receiveBoard(data, actions, false, true));
+      act(() => receiveBoard(data, actions));
+      expect(folds.current.isCollapsed(REVIEW)).toBe(false);
+    });
+
+    it('opens to a card dropped into it without waiting', () => {
+      const folds = reload(false, [task('a', 'thr', NEXT)]);
+      sync([task('a', 'thr', REVIEW)], false, true);
+      expect(folds.current.isCollapsed(REVIEW)).toBe(false);
+    });
+
+    it('keeps a fold made by hand meanwhile', () => {
+      const folds = reload(true, [task('a', 'thr', REVIEW)]);
+      act(() => folds.current.setCollapsed(REVIEW, true));
+      sync([task('a', 'thr', REVIEW)]);
+      expect(folds.current.isCollapsed(REVIEW)).toBe(true);
+    });
   });
 
   it('stays a strip under a held card, and opens once the drop lands', () => {

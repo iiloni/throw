@@ -135,10 +135,13 @@ once; Open and Fold there turn it off, and Auto again folds an empty column open
 `throw-board-auto-fold:<board id>` keeps each such column's fold and whether it was empty when
 last seen, and a `board` subscriber in `state.ts` (`settleAutoFolds`) folds or opens it as it
 empties or fills, which also ends a fold made by hand (`setCollapsed` writes there while it is
-on). Empty counts every card, not what the search or filters leave; held sync waits, so a column
-never folds under a drag, and a strip takes a drop as before and opens with it, the landing copy
-keeping to the card's width while its column opens (`followWidth` in `drag.ts`). A keyboard carry
-opens one for its focused card and folds it again if the card moves on or is put back
+on). While the rows a device starts from catch up with the server (`catchingUp`), a column that
+merely differs from when it was last seen waits, since those rows can be older than what it
+last showed; one that changes on screen, as by a drop, does not. Offline nothing waits. Empty
+counts every card, not what the search or filters leave; held sync waits, so a column never
+folds under a drag, and a strip takes a drop as before and opens with it, the landing copy
+keeping to the card's width while its column opens (`followWidth` in `drag.ts`). A keyboard
+carry opens one for its focused card and folds it again if the card moves on or is put back
 (`carryOpened`).
 
 ## Search, filters and sort
