@@ -173,10 +173,13 @@ export async function fetchAndSave(url: string, options: FetchOptions = {}) {
   } catch {
     values = { status: 'failed' };
   }
-  await db
-    .update(linkPreviews)
-    .set({ ...values, fetchedAt: sql`now()` })
-    .where(and(eq(linkPreviews.url, url), eq(linkPreviews.status, 'pending')));
+  // In a transaction so that `db/walNudge.ts` checks that it reaches Electric.
+  await db.transaction((tx) =>
+    tx
+      .update(linkPreviews)
+      .set({ ...values, fetchedAt: sql`now()` })
+      .where(and(eq(linkPreviews.url, url), eq(linkPreviews.status, 'pending'))),
+  );
 }
 
 const CONCURRENCY = 4;

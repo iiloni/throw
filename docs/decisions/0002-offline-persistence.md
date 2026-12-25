@@ -15,6 +15,27 @@ browser, and the Capacitor SQLite plugin on Android. Electric identifies a shape
 alone and every user syncs the same URLs, so users never share a database. Without a
 database (private browsing, an old browser) the app still works online, in memory.
 
+**Saved rows are those of the offset saved with them.** Every tab streams and saves by itself, and
+the persistence package numbers saves per tab. Two tabs could number a save alike, and the second
+was dropped, or a slow tab could put older rows back after a newer save; the offset saved next then
+claimed rows the device did not have, and Electric never sent them again. `saveInOrder` in
+`lib/localStore.ts` runs a collection's saves one at a time across tabs (a Web Lock), numbers them
+itself, and takes only a save whose offset is past the saved one in the same log. A save that fails,
+or that does not follow the saved rows, is not made, and that tab saves no more of the collection
+until it starts again, takes a new snapshot or finds that another tab saved as much: its screen
+stays right, and the next start streams the rest from the older offset. This relies on collections
+syncing eagerly, since every full snapshot then truncates. Tabs do not relay rows to each other,
+because a relayed row could be older than the one shown.
+
+Electric's collection holds back what streams until the device's rows are loaded, and then stamps
+all of it with the last offset it read. `ShapeLogs.fetchFor` (`lib/shapeLog.ts`) therefore asks for
+nothing more, once a stream has caught up, until those rows are there.
+
+If the device's rows cannot be read, or the database has answered nothing for ten seconds while the
+server answers, the collection starts over without the device: that page takes all rows from the
+server and saves none, and the next page tries the device again. Offline it waits on, since the
+device's rows are all there is.
+
 **Writes go through an outbox.** `write()` applies a change to the collections at once and
 stores it in IndexedDB before sending it. The outbox sends writes in order and retries
 until the server has them. A write is dropped only when it can never succeed (the server
@@ -36,6 +57,56 @@ outbox may send it again. Creates and deletes that were already applied answer
 **The optimistic copy hands over on the transaction id.** A write route returns the id of
 its Postgres transaction, and the client keeps the optimistic row until Electric streams
 that transaction back.
+
+**A write the server has taken leaves the outbox, and shows until its rows are saved.** Kept in the
+outbox until it streamed back, it was sent again by the next start over anything newer. Dropped
+instead, a page that opened offline showed the rows from before it, and the next edit of a text that
+is saved whole, such as a comment, put the older text over the newer. So `pushWrites` moves it, in
+one IndexedDB transaction, from its `tx:` key to a record of its own under `taken:` in the same
+store (`lib/takenWrites.ts`, kept as in Catch where it can be, with a few parts that only Catch
+uses). Pages show it over the
+synced rows and under every write that is still queued, and never send it.
+
+A write can take several requests, such as emptying the trash. One that fails after the server has
+taken some of its changes is split: those are kept as taken, and only the rest is tried again, or
+undone if the server refuses it. One answered `{ txid: null }`, since the server had it from a try whose
+answer was lost, stays in the write until the rest is through. Nothing else would show it.
+
+It must not cover anything newer than itself. Electric's log is in the order of commits, so all that
+the device had read of it before it sent the write is older. The record holds that place
+(`sentAt`), the further of what this tab had streamed and what any tab had saved, which moves along
+with the stream until the write's own transaction arrives. A page shows a write that an earlier one
+left only when its saved rows are in the same log and no further along than that. If that cannot be
+told, the server's row stands and the record is dropped. Shown are the fields the request set, not
+the whole row, and of a task not the ones the server refused. The next edit of a task therefore
+replaces what the server has, and its check (ADR 0005) stays as it was.
+
+Nothing can be edited before that: a page that finds such records loads only once the device has
+given their rows, however slow it is, or the server has answered instead. Only a database that has
+answered nothing for 10 seconds ends the wait: the page then opens without rows. A queued write holds the
+whole row as its page had it, so it also gets the fields a taken one set, on the device too. When
+the server refuses it, those are what its row goes back to. A change the server makes beside another,
+such as taking the flag from the previous default status, may not happen there, so it shows only
+until the stream goes on. Taken writes do not count as unsynced changes when signing out, which
+deletes them with the outbox. Neither they nor queued writes are stored once an account is signing
+out, since that could make its deleted outbox anew.
+
+That needs every transaction the server names to stream. A change whose own never does ends when a
+later one of this device to the same row streams. Until then it shows over what other devices change,
+for up to half a minute. Throw relies on Electric for it not to happen. A project or status set to
+the value it has already answers a real id, not `{ txid: null }`, so that an edit whose first
+response was lost is still kept. Electric (measured on 1.8.1) streams every `UPDATE` in a shape whose
+filter has a subquery, as the `workspace_members` one, even one that changes nothing. In a shape
+filtered by `user_id` alone it leaves out one that changes no synced column, so reminders, comment
+reads and notifications answer null for those. An Electric upgrade, or a change to a shape's filter,
+must pass the tests in `e2e/taken-changes.spec.ts` for changes that the server had already.
+
+It may stream late, though. Postgres 17.12 can miss the wakeup for a commit and hold back all that
+follows for every shape, until the next write or Electric's next status update, every 20 seconds by
+default. The server wakes it after its own writes (`db/walNudge.ts`, THR-333), but clients also meet
+servers from before that. So the two limits after which a write is no longer waited for,
+`SYNC_WAIT_MS` and `GIVE_UP_MS`, stay well above 20 seconds. Given up sooner, a change could go back
+to the older row while the app is open, and the next edit could start from it.
 
 **One tab keeps the outbox.** Tabs elect a leader with Web Locks (`lib/outboxLeader.ts`), and
 the others wait in line for it. When that tab closes, the next takes the outbox over and sends
@@ -73,3 +144,17 @@ devices drop and resync that collection.
 - The outbox's format is device data. Changing what a queued write looks like needs a
   migration that keeps queued writes.
 - The dev server has no service worker, so offline tests block `/api` instead.
+- Some cases of taken writes are accepted. If the page closes between the server's answer and the move
+  to `taken:`, the write is sent again, and one of several requests from its start if the page
+  closes while they are being sent. One that is replayed and answered `{ txid: null }` is not
+  kept, since nothing says where in the log it is, nor is one to a collection that the device has
+  never saved. An older build neither sends nor loses them, but does not show them offline, and
+  counts them as unsynced when signing out. Two open tabs that edit the same comment at once still
+  race: the later save wins. Postgres numbers transactions as they start, so of two at once the lower can
+  be committed last. Its change is then not shown until it streams too, a moment after the other.
+- If a database that was silent for 10 seconds offline answers after all, its rows show a moment before
+  the taken writes do. An edit begun in that moment starts from the older text.
+- After a save that failed, a tab saves no more of that collection until it starts again, takes a
+  snapshot, or another tab catches up.
+- A tab still open on a build from before saves were ordered saves without regard to the order, and
+  can leave the device's rows behind their offset. Such a row is right again once it changes.

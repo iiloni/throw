@@ -83,10 +83,12 @@ import {
   createOutboxStorage,
   deleteOutbox,
   openLocalDatabase,
+  queuedKey,
+  takenKey,
 } from './localStore';
 import { orderQueuedWrites } from './orderQueuedWrites';
 import { OutboxLeader } from './outboxLeader';
-import { dropRefused, hideDeleted, rebaseWrite, refusedColumns } from './rebaseWrite';
+import { dropRefused, hideDeleted, keepUnder, rebaseWrite, refusedColumns } from './rebaseWrite';
 import { reportRefusedChanges } from './refusedChanges';
 import { getServerUrl } from './serverUrl';
 import {
@@ -100,6 +102,7 @@ import {
   remindersShapeFetch,
   shapeFetch,
 } from './shapeFetch';
+import { ShapeLogs } from './shapeLog';
 import { CRITICAL_COLLECTIONS, startupPhases } from './startupPhases';
 import {
   noteLocalWrite,
@@ -115,6 +118,7 @@ import {
   settlePendingWrite,
   updateSyncStatus,
 } from './syncStatus';
+import { FOREVER, overlayId, type TakenMutation, TakenWrites } from './takenWrites';
 import { taskTimeline } from './timeline';
 import { writeRefusalMessage } from './writeRefusal';
 import {
@@ -136,7 +140,10 @@ import {
 // Collections read from and write to the signed-in user's store on this device, so the app
 // shows and edits its data without a connection (ADR 0002).
 const user = await resolveSignedInUser();
-const database = user ? await openLocalDatabase(user.id) : null;
+const shapeLogs = new ShapeLogs();
+const database = user
+  ? await openLocalDatabase(user.id, (collectionId) => shapeLogs.of(collectionId).startOver())
+  : null;
 if (database) startupPhases.beginStartup();
 
 /** Who this device's writes come from, as the server will record it. */
@@ -173,7 +180,7 @@ export function useLocalRowsReady(...collections: string[]) {
 function persisted<TOptions extends object>(options: TOptions, schemaVersion: number): TOptions {
   const id = (options as { id?: string }).id ?? '';
   const wrapped = persistedCollectionOptions({
-    ...(options as PersistedSyncWrappedOptions<object, string | number>),
+    ...shapeLogs.follow(options as PersistedSyncWrappedOptions<object, string | number>),
     // Collections outside the critical set touch the device only once its rows are in.
     persistence: database
       ? startupPhases.persistenceFor(
@@ -186,13 +193,21 @@ function persisted<TOptions extends object>(options: TOptions, schemaVersion: nu
   });
   // Eager persistence publishes its baseline in a commit, including for empty tables.
   // The collection's normal ready state also waits for Electric to catch up.
-  if (database) wrapped.sync = startupPhases.trackSync(wrapped.sync);
+  const sync = database ? startupPhases.trackSync(wrapped.sync) : wrapped.sync;
+  wrapped.sync = {
+    ...sync,
+    sync: shapeLogs.startingOver(id, (params) => {
+      const running = sync.sync(params);
+      return typeof running === 'object' ? running : { cleanup: running || undefined };
+    }),
+  };
   return wrapped as unknown as TOptions;
 }
 
-const shapeOptions = (shape: string) => ({
+/** The stream of a collection, whose id is the name of its shape. */
+const shapeOptions = (shape: string, fetch: typeof globalThis.fetch = shapeFetch) => ({
   url: `${getServerUrl()}/api/shapes/${shape}`,
-  fetchClient: shapeFetch,
+  fetchClient: shapeLogs.fetchFor(shape, fetch),
   headers: { Authorization: () => `Bearer ${getAuthToken() ?? ''}` },
   columnMapper: snakeCamelMapper(),
   // Server times are kept as ISO strings, which compare in order (see `timestampSchema`).
@@ -255,7 +270,7 @@ export const projectIconsCollection = createCollection(
       id: 'project-icons',
       schema: projectIconSchema,
       getKey: (icon) => icon.projectId,
-      shapeOptions: { ...shapeOptions('project-icons'), fetchClient: projectIconsShapeFetch },
+      shapeOptions: shapeOptions('project-icons', projectIconsShapeFetch),
     }),
     1,
   ),
@@ -342,7 +357,7 @@ export const taskGithubLinksCollection = createCollection(
       id: 'task-github-links',
       schema: taskGithubLinkSchema,
       getKey: (link) => link.id,
-      shapeOptions: { ...shapeOptions('task-github-links'), fetchClient: githubLinksShapeFetch },
+      shapeOptions: shapeOptions('task-github-links', githubLinksShapeFetch),
     }),
     1,
   ),
@@ -354,7 +369,7 @@ export const githubReleasesCollection = createCollection(
       id: 'github-releases',
       schema: githubReleaseSchema,
       getKey: (link) => link.id,
-      shapeOptions: { ...shapeOptions('github-releases'), fetchClient: githubReleasesShapeFetch },
+      shapeOptions: shapeOptions('github-releases', githubReleasesShapeFetch),
     }),
     1,
   ),
@@ -366,10 +381,7 @@ export const taskGithubReleasesCollection = createCollection(
       id: 'task-github-releases',
       schema: taskGithubReleaseSchema,
       getKey: (link) => link.id,
-      shapeOptions: {
-        ...shapeOptions('task-github-releases'),
-        fetchClient: githubReleasesShapeFetch,
-      },
+      shapeOptions: shapeOptions('task-github-releases', githubReleasesShapeFetch),
     }),
     1,
   ),
@@ -485,10 +497,7 @@ export const commentReactionsCollection = createCollection(
       id: 'comment-reactions',
       schema: commentReactionSchema,
       getKey: (reaction) => reaction.id,
-      shapeOptions: {
-        ...shapeOptions('comment-reactions'),
-        fetchClient: commentReactionsShapeFetch,
-      },
+      shapeOptions: shapeOptions('comment-reactions', commentReactionsShapeFetch),
     }),
     // 2: `via_agent_id` (THR-238).
     2,
@@ -507,7 +516,7 @@ export const linkPreviewsCollection = createCollection(
       id: 'link-previews',
       schema: linkPreviewSchema,
       getKey: linkPreviewKey,
-      shapeOptions: { ...shapeOptions('link-previews'), fetchClient: linkPreviewsShapeFetch },
+      shapeOptions: shapeOptions('link-previews', linkPreviewsShapeFetch),
     }),
     1,
   ),
@@ -526,8 +535,7 @@ export const remindersCollection = createCollection(
       schema: reminderSchema,
       getKey: (reminder) => reminder.taskId,
       shapeOptions: {
-        ...shapeOptions('reminders'),
-        fetchClient: remindersShapeFetch,
+        ...shapeOptions('reminders', remindersShapeFetch),
         // A snooze and a ring are instants, which the reminder arithmetic reads as dates.
         parser: { timestamptz: (value: string) => new Date(parseTimestamptz(value)) },
       },
@@ -547,7 +555,7 @@ export const commentReadsCollection = createCollection(
       id: 'comment-reads',
       schema: commentReadSchema,
       getKey: (read) => read.taskId,
-      shapeOptions: { ...shapeOptions('comment-reads'), fetchClient: commentReadsShapeFetch },
+      shapeOptions: shapeOptions('comment-reads', commentReadsShapeFetch),
     }),
     1,
   ),
@@ -565,7 +573,7 @@ export const notificationsCollection = createCollection(
       id: 'notifications',
       schema: taskNotificationSchema,
       getKey: (notification) => notification.taskId,
-      shapeOptions: { ...shapeOptions('notifications'), fetchClient: notificationsShapeFetch },
+      shapeOptions: shapeOptions('notifications', notificationsShapeFetch),
     }),
     1,
   ),
@@ -611,6 +619,32 @@ const writableCollections = {
 
 type WritableCollection = (typeof writableCollections)[keyof typeof writableCollections];
 
+/** Nothing of an account may be written down once it is being signed out. */
+const isSigningOut = () => user !== null && localStorage.getItem(removedKey(user.id)) === 'true';
+
+const outboxStorage = createOutboxStorage(user?.id ?? null, isSigningOut);
+
+/** What the outbox stores along with a write that is taken, both or neither, by the write's id. */
+const alongside = new Map<string, () => ReadonlyMap<string, string>>();
+
+/** Writes the server has taken, which stay on the device until their rows are (ADR 0002). */
+const takenWrites = new TakenWrites(
+  shapeLogs,
+  writableCollections,
+  database &&
+    outboxStorage.taken && {
+      store: {
+        ...outboxStorage.taken,
+        take: async (id, value) => {
+          const others = alongside.get(id)?.() ?? [];
+          alongside.delete(id);
+          return outboxStorage.replace(new Map([...others, [takenKey(id), value]]), queuedKey(id));
+        },
+      },
+      rows: database.rows,
+    },
+);
+
 /** How long to wait for Electric to stream a write back before letting it settle anyway. */
 const SYNC_WAIT_MS = 30_000;
 
@@ -623,47 +657,68 @@ async function pushWrites({
   transaction,
   idempotencyKey,
 }: {
+  /** What the outbox has of it: its `mutations` are the ones it stores, and tries again. */
   transaction: Pick<OfflineTransaction, 'id' | 'mutations'> & { metadata: Record<string, unknown> };
   idempotencyKey: string;
 }) {
+  const { mutations } = transaction;
   const waits: { collections: WritableCollection[]; txid: number }[] = [];
   const refused: Refusal[] = [];
+  const taken: TakenMutation[] = [];
+  /** The changes the server has, also those it had from an earlier try. */
   const accepted = new Set<PendingMutation>();
+  /** Those of requests that it named no transaction for, which would tell when they stream. */
+  const unnamed = new Set<PendingMutation>();
   try {
     // A workspace must exist before its projects. Preserve mutation order, also during a
     // retry after only the first requests reached the server.
-    for (const mutation of transaction.mutations) {
-      const sent = send(mutation, transaction.mutations, idempotencyKey, transaction.metadata);
+    for (const [mutation, ...carried] of requestsOf(mutations)) {
+      const places = await placesOf([mutation, ...carried]);
+      const sent = send(mutation, mutations, idempotencyKey, transaction.metadata);
       if (!sent) continue;
       const response = await sent.request;
-      accepted.add(mutation);
+      const columns = refusedColumns((response.refused ?? []).map(({ field }) => field));
+      for (const each of [mutation, ...carried]) {
+        accepted.add(each);
+        const txid = txidOf(each, mutation, response);
+        const changes = sentFields(each, each === mutation ? columns : []);
+        const isEmpty = each.type === 'update' && Object.keys(changes).length === 0;
+        // What goes with a request stays with it, or it would be sent by itself.
+        if (each === mutation ? txid === null && !isEmpty : unnamed.has(mutation))
+          unnamed.add(each);
+        if (txid === null || isEmpty) continue;
+        const sentAt = places.get(each.collection.id) ?? null;
+        const implied = each !== mutation && isImplied(each, mutation);
+        taken.push({ mutation: { ...each, changes }, txid, sentAt, implied });
+      }
       if (response.txid !== null) waits.push({ collections: sent.waitOn, txid: response.txid });
       if (response.tasksTxid !== undefined)
         waits.push({ collections: [tasksCollection], txid: response.tasksTxid });
       if (response.secondaryTagsTxid !== undefined)
         waits.push({ collections: [taskTagsCollection], txid: response.secondaryTagsTxid });
-      if (response.refused?.length)
-        refused.push({
-          mutation,
-          columns: refusedColumns(response.refused.map(({ field }) => field)),
-        });
+      if (columns.length > 0) refused.push({ mutation, columns });
     }
   } catch (error) {
     const classified = classifyWriteError(error, transaction.metadata.quiet === true);
+    // An unnamed one stays in a write that is tried again, or this page would show the row without it.
+    // The server knows it from the last time.
+    const isRetried = !(classified instanceof NonRetriableError);
+    const done = new Set([...accepted].filter((each) => !isRetried || !unnamed.has(each)));
+    const known = refused.filter(({ mutation }) => done.has(mutation));
+    if (done.size > 0) await splitTaken(transaction, done, known, taken);
     if (classified instanceof NonRetriableError) {
       // Those without a request of their own were to go with one that did not get through.
-      for (const mutation of transaction.mutations)
-        if (!accepted.has(mutation)) refused.push({ mutation });
-      await leaveOutbox(transaction.id, refused);
+      const left = mutations.map((mutation) => ({ mutation }));
+      await leaveOutbox(transaction.id, left);
       settlePendingWrite(transaction.id);
     }
     throw classified;
   }
   updateSyncStatus({ offline: false, signedOut: false });
+  // Now rather than once it streams back: if this page closed in between, the next one would send
+  // it again, over anything newer. That page shows it instead. The outbox removes it once more.
+  await leaveOutbox(transaction.id, refused, taken);
   settlePendingWrite(transaction.id);
-  // Now rather than once it streams back: if this tab closed in between, the next one to take
-  // the outbox over would send it again, over anything newer. The outbox removes it once more.
-  await leaveOutbox(transaction.id, refused);
   await Promise.all(
     waits.flatMap(({ collections, txid }) =>
       // The server has the write; a slow stream only delays the hand-over.
@@ -672,6 +727,106 @@ async function pushWrites({
       ),
     ),
   );
+  takenWrites.show(transaction.id);
+}
+
+/**
+ * Takes what the server has of a write that failed out of it, and keeps that as taken. A retry
+ * would send it once more, over anything newer, and a refusal of the rest would undo it here.
+ */
+async function splitTaken(
+  { id, mutations }: { id: string; mutations: PendingMutation[] },
+  accepted: ReadonlySet<PendingMutation>,
+  refused: readonly Refusal[],
+  taken: readonly TakenMutation[],
+) {
+  const corrected = refused.flatMap((refusal) => dropFromLater(id, refusal));
+  const others = () =>
+    stored(queuedWrites().filter((write) => write.id === id || hasAny(write, corrected)));
+  const part = `${id}:${taken[0]?.txid}`;
+  alongside.set(part, others);
+  const kept = takenWrites.take(part, taken, false);
+  // Shown under the write before it is taken out of it, so that it never leaves the screen.
+  takenWrites.show(part);
+  takeOut(id, mutations, accepted);
+  if (await kept) return;
+  alongside.delete(part);
+  await Promise.all([...others()].map(([key, write]) => outboxStorage.set(key, write))).catch(
+    (error) => console.warn('A change could not be stored without what the server has', error),
+  );
+}
+
+/** Takes these changes out of a write, where it is shown and in the outbox's own list of it. */
+function takeOut(id: string, mutations: PendingMutation[], accepted: ReadonlySet<PendingMutation>) {
+  const rows = new Set([...accepted].map(({ globalKey }) => globalKey));
+  const states = new Set(mutations.map(({ collection }) => collection._state));
+  const lists = new Set([mutations]);
+  // One found in the outbox shows a list of its own.
+  for (const state of states) lists.add(state.transactions.get(id)?.mutations ?? mutations);
+  for (const list of lists)
+    list.splice(0, list.length, ...list.filter(({ globalKey }) => !rows.has(globalKey)));
+  const left = new Set(mutations.map(({ collection }) => collection._state));
+  for (const state of states) {
+    // Nothing would tell a collection with none of the write's rows left that it is done, and the
+    // rows that stream would wait for it.
+    if (!left.has(state)) state.transactions.delete(id);
+    state.recomputeOptimisticState(true);
+    if (state.pendingSyncedTransactions.length > 0) state.commitPendingTransactions();
+  }
+}
+
+/** How far each of these changes' collections has been read before they are sent. */
+async function placesOf(mutations: readonly PendingMutation[]) {
+  const collections = new Set(mutations.map(({ collection }) => collection));
+  const places = [...collections].map(async (collection) => {
+    // Also of one that nothing has used yet.
+    collection.startSyncImmediate();
+    return [collection.id, await takenWrites.placeOf(collection.id)] as const;
+  });
+  return new Map(await Promise.all(places));
+}
+
+/** The transaction the server made a change in, or null when it had nothing to change. */
+function txidOf(
+  { collection }: PendingMutation,
+  { collection: requested, type }: PendingMutation,
+  { txid, tasksTxid, secondaryTagsTxid }: WriteResponse,
+) {
+  // The server says whether it changed a task's tags, or the tasks of a deleted one. The rows of
+  // anything else that is deleted go in the same transaction.
+  const isTag = requested.id === tagsCollection.id || requested.id === taskTagsCollection.id;
+  if (type === 'delete' && !isTag) return txid;
+  if (collection.id === taskTagsCollection.id) return secondaryTagsTxid ?? null;
+  if (collection.id === tasksCollection.id && isTag) return tasksTxid ?? null;
+  return txid;
+}
+
+/**
+ * The fields the request for a change set on the server's row, as they show here, without the
+ * `refused` ones. Of an insert, those that replace the ones of a row the server has already.
+ */
+function sentFields(
+  mutation: PendingMutation,
+  refused: readonly string[],
+): Record<string, unknown> {
+  const { collection, type, modified, changes } = mutation;
+  if (type === 'delete') return {};
+  // A reminder is saved whole, and the server works out `nextAt` from a new schedule as this page
+  // did. Of the schedule it had, it keeps its own, which may have moved on since the change was made.
+  if (collection.id === remindersCollection.id) {
+    const isRescheduled =
+      type === 'insert' || ['startsAt', 'timeZone', 'recurrence'].some((field) => field in changes);
+    const sent = { ...changes, ...saveReminderSchema.parse(modified), nextAt: null };
+    const { nextAt = modified.nextAt }: { nextAt?: unknown } = isRescheduled
+      ? modified
+      : serverRow(mutation);
+    return {
+      ...Object.fromEntries(Object.keys(sent).map((field) => [field, modified[field]])),
+      nextAt,
+    };
+  }
+  if (type === 'insert') return {};
+  return Object.fromEntries(Object.entries(changes).filter(([field]) => !refused.includes(field)));
 }
 
 type WriteResponse = TagWriteResponse & { refused?: RefusedField[] };
@@ -682,29 +837,47 @@ interface Refusal {
   columns?: readonly string[];
 }
 
+/** The writes that this tab sends, as they are in memory. */
+function queuedWrites(): OfflineTransaction[] {
+  // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to them.
+  const queue: OfflineTransaction[] = executor['scheduler'].getAllPendingTransactions();
+  return [...new Set([...queue, ...storing])];
+}
+
+const hasAny = ({ mutations }: OfflineTransaction, changes: readonly PendingMutation[]) =>
+  mutations.some((mutation) => changes.includes(mutation));
+
+/** Writes as the outbox stores them, by key. */
+function stored(writes: readonly OfflineTransaction[]) {
+  if (writes.length === 0) return new Map<string, string>();
+  // biome-ignore lint/complexity/useLiteralKeys: private, as above.
+  const { serializer } = executor['outbox'] as unknown as {
+    serializer: { serialize: (write: OfflineTransaction) => string };
+  };
+  return new Map(writes.map((write) => [queuedKey(write.id), serializer.serialize(write)]));
+}
+
 /**
  * Takes a write out of the outbox, and what the server refused of it out of the writes after it:
- * each holds the row as it was with the refused values. Both at once, so that a page that closes
- * in between leaves an outbox that can be sent as it is.
+ * each holds the row as it was with the refused values. What the server has `taken` of it is kept
+ * beside the outbox. All at once, so that a page that closes in between leaves an outbox that can
+ * be sent as it is.
  */
-async function leaveOutbox(id: string, refused: readonly Refusal[]) {
+async function leaveOutbox(
+  id: string,
+  refused: readonly Refusal[],
+  taken: readonly TakenMutation[] = [],
+) {
   try {
     const corrected = refused.flatMap((refusal) => dropFromLater(id, refusal));
-    // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to them.
-    const queue: OfflineTransaction[] = executor['scheduler'].getAllPendingTransactions();
-    const later = [...queue, ...storing].filter(
-      (write) => write.id !== id && write.mutations.some((each) => corrected.includes(each)),
-    );
-    if (later.length > 0) {
-      // biome-ignore lint/complexity/useLiteralKeys: private, as above.
-      const { serializer } = executor['outbox'] as unknown as {
-        serializer: { serialize: (write: OfflineTransaction) => string };
-      };
-      const entries = later.map(
-        (write) => [`tx:${write.id}`, serializer.serialize(write)] as const,
-      );
-      return await outboxStorage.replace(new Map(entries), `tx:${id}`);
+    const later = () =>
+      stored(queuedWrites().filter((write) => write.id !== id && hasAny(write, corrected)));
+    if (taken.length > 0) {
+      alongside.set(id, later);
+      if (await takenWrites.take(id, taken)) return;
+      alongside.delete(id);
     }
+    if (corrected.length > 0) return await outboxStorage.replace(later(), queuedKey(id));
   } catch (error) {
     // They are still sent. Only a reload before that brings the refused values back.
     console.warn('The changes after a refused one could not be corrected', error);
@@ -732,9 +905,25 @@ function dropFromLater(id: string, { mutation, columns }: Refusal): PendingMutat
     state.recomputeOptimisticState(true);
     return [];
   }
-  const corrected = dropRefused(mutation, later, state.syncedData.get(mutation.key), columns);
+  const corrected = dropRefused(mutation, later, serverRow(mutation), columns);
   state.recomputeOptimisticState(true);
   return corrected;
+}
+
+/**
+ * What the server has of a row, as far as this page knows: also what it has streamed that waits for
+ * a write to be sent, and what the server took and has not streamed.
+ */
+function serverRow({ collection, key, globalKey }: PendingMutation): object {
+  const { syncedData, pendingSyncedTransactions, transactions } = collection._state;
+  const taken = transactions.get(overlayId(globalKey))?.mutations[0];
+  const row = { ...syncedData.get(key), ...taken?.modified };
+  for (const { operations } of pendingSyncedTransactions)
+    for (const operation of operations)
+      if ('value' in operation && operation.type !== 'delete' && operation.key === key)
+        Object.assign(row, operation.value);
+  // Newer than all of those.
+  return Object.assign(row, taken?.changes);
 }
 
 /** One mutation's request, and the collections whose shapes will stream its transaction. */
@@ -748,15 +937,108 @@ const sending = (request: Promise<WriteResponse>, ...waitOn: WritableCollection[
   waitOn,
 });
 
-const deletedInWrite = (mutations: readonly PendingMutation[], collectionId: string, key: string) =>
-  mutations.some(
-    (other) =>
-      other.type === 'delete' && other.collection.id === collectionId && String(other.key) === key,
-  );
+/**
+ * The change in the same write whose request has the server make this one too, or undefined when
+ * it is sent by itself.
+ */
+function carriedBy(
+  mutation: PendingMutation,
+  mutations: readonly PendingMutation[],
+): PendingMutation | undefined {
+  const { collection, type } = mutation;
+  const row = type === 'delete' ? mutation.original : mutation.modified;
+  const find = (
+    { id }: WritableCollection,
+    key: string | null,
+    ...types: PendingMutation['type'][]
+  ) =>
+    mutations.find(
+      (other) =>
+        other.collection.id === id && String(other.key) === key && types.includes(other.type),
+    );
+  switch (collection.id) {
+    case statusesCollection.id: {
+      const { projectId } = row as Status;
+      // A new project's statuses are created with it, and purging a project removes them.
+      if (type !== 'update') return find(projectsCollection, projectId, type);
+      const changes = mutation.changes as Partial<Status>;
+      if (changes.isDefault !== false || statusUpdateRequest(changes)) return undefined;
+      return mutations.find(
+        (other) =>
+          other.collection.id === collection.id &&
+          (other.changes as Partial<Status>).isDefault === true &&
+          (other.modified as Status).projectId === projectId,
+      );
+    }
+    case tagsCollection.id: {
+      const { projectId, parentId } = row as Tag;
+      return (
+        find(projectsCollection, projectId, 'delete') ??
+        (type === 'delete' ? find(tagsCollection, parentId, 'delete') : undefined)
+      );
+    }
+    case taskTagsCollection.id: {
+      // Creates carry initial secondaries. Branch deletion/purges derive cleanup on the server.
+      const { taskId, tagId, projectId } = row as TaskTag;
+      return (
+        find(tagsCollection, tagId, 'delete') ??
+        find(tasksCollection, taskId, 'insert', 'delete') ??
+        find(projectsCollection, projectId, 'delete')
+      );
+    }
+    case tasksCollection.id: {
+      // Purging a task or project removes the subtasks and tasks under it on the server.
+      const { projectId, parentId } = row as Task;
+      if (type === 'delete')
+        return (
+          find(projectsCollection, projectId, 'delete') ?? find(tasksCollection, parentId, 'delete')
+        );
+      // A deleted branch clears current server assignments atomically.
+      const cleared = Object.keys(mutation.changes).every((field) => field === 'primaryTagId');
+      if (type !== 'update' || !cleared) return undefined;
+      return find(tagsCollection, (mutation.original as Task).primaryTagId ?? null, 'delete');
+    }
+    case commentReactionsCollection.id:
+      if (type !== 'delete') return undefined;
+      return find(commentsCollection, (row as CommentReaction).commentId, 'delete');
+    case commentReadsCollection.id:
+    case notificationsCollection.id: {
+      // One request marks all that a write reads. With notifications, the server advances comment
+      // reads itself (ADR 0023).
+      const first =
+        mutations.find((other) => other.collection.id === notificationsCollection.id) ??
+        mutations.find((other) => other.collection.id === collection.id);
+      return first === mutation ? undefined : first;
+    }
+  }
+}
+
+/** The changes of a write that are sent, in order, each followed by those that go with it. */
+function requestsOf(mutations: readonly PendingMutation[]) {
+  const requests = new Map<PendingMutation, [PendingMutation, ...PendingMutation[]]>();
+  for (const mutation of mutations)
+    if (!carriedBy(mutation, mutations)) requests.set(mutation, [mutation]);
+  for (const mutation of mutations) {
+    let sent = carriedBy(mutation, mutations);
+    for (let next = sent; next; next = carriedBy(next, mutations)) sent = next;
+    if (sent) requests.get(sent)?.push(mutation);
+  }
+  return requests.values();
+}
+
+/**
+ * Whether the server makes a change beside the one it was `sent`, and so may have found nothing to
+ * change: comments read with notifications, and the flag another default status takes. Rows that go
+ * with a deleted one are gone either way.
+ */
+const isImplied = ({ collection, type }: PendingMutation, sent: PendingMutation) =>
+  (collection.id === commentReadsCollection.id &&
+    sent.collection.id === notificationsCollection.id) ||
+  (collection.id === statusesCollection.id && type === 'update');
 
 /**
  * The API call for one mutation, or null when there is nothing to send. `mutations` is the
- * whole write, since some rows travel with another's request.
+ * whole write, since some rows travel with another's request (`carriedBy`).
  */
 function send(
   mutation: PendingMutation,
@@ -765,11 +1047,6 @@ function send(
   metadata: Record<string, unknown> = {},
 ): Sent | null {
   const key = String(mutation.key);
-  const deletedTags = new Set(
-    mutations
-      .filter((other) => other.collection.id === tagsCollection.id && other.type === 'delete')
-      .map((other) => String(other.key)),
-  );
   if (mutation.collection.id === workspacesCollection.id) {
     switch (mutation.type) {
       case 'insert':
@@ -839,36 +1116,20 @@ function send(
   }
   if (mutation.collection.id === statusesCollection.id) {
     switch (mutation.type) {
-      case 'insert': {
-        const status = mutation.modified as Status;
-        const withProject = mutations.some(
-          (other) =>
-            other.type === 'insert' &&
-            other.collection.id === projectsCollection.id &&
-            String(other.key) === status.projectId,
+      case 'insert':
+        return sending(
+          api.createStatus(createStatusSchema.parse(mutation.modified)),
+          statusesCollection,
         );
-        return withProject
-          ? null
-          : sending(api.createStatus(createStatusSchema.parse(status)), statusesCollection);
-      }
       case 'update': {
         const body = statusUpdateRequest(mutation.changes as Partial<Status>);
         return body ? sending(api.updateStatus(key, body), statusesCollection) : null;
       }
       case 'delete':
-        // Purging a project removes its statuses on the server.
-        return deletedInWrite(
-          mutations,
-          projectsCollection.id,
-          (mutation.original as Status).projectId,
-        )
-          ? null
-          : sending(api.deleteStatus(key), statusesCollection);
+        return sending(api.deleteStatus(key), statusesCollection);
     }
   }
   if (mutation.collection.id === tagsCollection.id) {
-    const tag = (mutation.type === 'delete' ? mutation.original : mutation.modified) as Tag;
-    if (deletedInWrite(mutations, projectsCollection.id, tag.projectId)) return null;
     switch (mutation.type) {
       case 'insert':
         return sending(api.createTag(tagCreateRequest(mutation.modified as Tag)), tagsCollection);
@@ -878,23 +1139,11 @@ function send(
         return sending(api.updateTag(key, updateTagSchema.parse(changes)), tagsCollection);
       }
       case 'delete':
-        return tag.parentId && deletedInWrite(mutations, tagsCollection.id, tag.parentId)
-          ? null
-          : sending(api.deleteTag(key), tagsCollection);
+        return sending(api.deleteTag(key), tagsCollection);
     }
   }
   if (mutation.collection.id === taskTagsCollection.id) {
     const row = (mutation.type === 'delete' ? mutation.original : mutation.modified) as TaskTag;
-    const task = mutations.find(
-      (other) => other.collection.id === tasksCollection.id && String(other.key) === row.taskId,
-    );
-    // Creates carry initial secondaries. Branch deletion/purges derive cleanup on the server.
-    if (
-      deletedTags.has(row.tagId) ||
-      (task && (task.type === 'insert' || task.type === 'delete')) ||
-      deletedInWrite(mutations, projectsCollection.id, row.projectId)
-    )
-      return null;
     return sending(
       api
         .updateTask(row.taskId, {
@@ -916,14 +1165,6 @@ function send(
           tasksCollection,
         );
       case 'update': {
-        // A deleted branch clears current server assignments atomically.
-        const original = mutation.original as Task;
-        if (
-          original.primaryTagId &&
-          deletedTags.has(original.primaryTagId) &&
-          Object.keys(mutation.changes).every((field) => field === 'primaryTagId')
-        )
-          return null;
         const body = taskUpdateRequest(
           mutation.original as Task,
           mutation.modified as Task,
@@ -952,13 +1193,6 @@ function send(
         );
       }
       case 'delete': {
-        // Purging a task or project removes the subtasks and tasks under it on the server.
-        const task = mutation.original as Task;
-        if (
-          deletedInWrite(mutations, projectsCollection.id, task.projectId) ||
-          (task.parentId !== null && deletedInWrite(mutations, tasksCollection.id, task.parentId))
-        )
-          return null;
         const taskIds = new Set([
           key,
           ...mutations.flatMap((other) =>
@@ -1024,12 +1258,8 @@ function send(
       case 'update':
         // A reaction is added or removed, never edited.
         return null;
-      case 'delete': {
-        const reaction = mutation.original as CommentReaction;
-        // Gone with a comment deleted in the same write.
-        if (deletedInWrite(mutations, commentsCollection.id, reaction.commentId)) return null;
+      case 'delete':
         return sending(api.removeCommentReaction(key), commentReactionsCollection);
-      }
     }
   }
   if (mutation.collection.id === remindersCollection.id) {
@@ -1043,13 +1273,10 @@ function send(
         );
   }
   if (mutation.collection.id === commentReadsCollection.id) {
-    // Read with notifications, the server advances comment reads itself (ADR 0023).
-    if (mutations.some((other) => other.collection.id === notificationsCollection.id)) return null;
-    // Every task a write marks goes in one request, sent with the first; rows are never deleted.
+    // Every task a write marks goes in one request; rows are never deleted.
     const reads = mutations.filter(
       (other) => other.collection.id === commentReadsCollection.id && other.type !== 'delete',
     );
-    if (reads[0] !== mutation) return null;
     return sending(
       api.markCommentReads({
         reads: reads.map((read) => ({
@@ -1066,7 +1293,6 @@ function send(
     const reads = mutations.filter(
       (other) => other.collection.id === notificationsCollection.id && other.type === 'update',
     );
-    if (reads[0] !== mutation) return null;
     return sending(
       api.markNotificationsRead(
         notificationReadsRequest(
@@ -1156,7 +1382,6 @@ function countRestoredWrites(queued: readonly { id: string; createdAt: Date }[])
 const leader = OutboxLeader.isSupported()
   ? new OutboxLeader(`throw-outbox-${user?.id ?? ''}`)
   : undefined;
-const outboxStorage = createOutboxStorage(user?.id ?? null);
 const executor = startOfflineExecutor({
   collections: writableCollections,
   mutationFns: { push: pushWrites },
@@ -1179,8 +1404,11 @@ let unread = false;
 const readQueue = executor['loadAndReplayTransactions'].bind(executor);
 function readOutbox() {
   unread = false;
-  const read = readQueue()
+  // What the server has goes first, since the oldest of the others is sent as soon as it is read.
+  const read = restoreTaken()
+    .then(readQueue)
     .then(showInOrder)
+    .then(keepTaken)
     .finally(() => {
       reading = null;
     });
@@ -1190,6 +1418,48 @@ function readOutbox() {
     unread = true;
     console.warn('Could not read the changes waiting on this device', error);
   });
+}
+
+/**
+ * Shows what the server has taken, before anyone can edit the rows from before that. So it waits
+ * for the device however long that takes to give the rows; if the server answers and the device
+ * does not, the page has them from there. With neither, the page opens without rows to edit, and
+ * shows these if the device answers after all. One it cannot decide on is left for the next page.
+ */
+function restoreTaken() {
+  const restoring = takenWrites
+    .restore(() => void keepTaken(), FOREVER)
+    // The app starts without them, as it does without its database.
+    .catch((error) => console.warn('What the server has taken could not be read', error));
+  return database ? database.whileAnswering(restoring) : restoring;
+}
+
+/**
+ * Has the queued writes keep what the server has taken, or took before they were read, in the same
+ * rows. They are stored so as well: the next page may find that change saved and only them left,
+ * and would show the row as they had it.
+ */
+async function keepTaken() {
+  const corrected: PendingMutation[] = [];
+  for (const { mutations } of takenWrites.shown()) {
+    for (const mutation of mutations) {
+      const state = mutation.collection._state;
+      const later = [...state.transactions.values()]
+        .filter(({ id }) => id !== overlayId(mutation.globalKey))
+        .filter((write) => write.state === 'pending' || write.state === 'persisting')
+        .flatMap((write) => write.mutations)
+        .filter(({ globalKey }) => globalKey === mutation.globalKey);
+      if (mutation.type === 'delete') hideDeleted(later.filter(needsRow), [mutation]);
+      else corrected.push(...keepUnder(mutation.changes, later));
+      state.recomputeOptimisticState(true);
+    }
+  }
+  try {
+    const writes = stored(queuedWrites().filter((write) => hasAny(write, corrected)));
+    await Promise.all([...writes].map(([key, write]) => outboxStorage.set(key, write)));
+  } catch (error) {
+    console.warn('What the server has could not be stored with the changes after it', error);
+  }
 }
 
 type OptimisticState = Collection['_state'];
@@ -1293,6 +1563,8 @@ onlineDetector.subscribe(() => {
 
 // Restores the writes an earlier visit left in the outbox, so they show until they sync.
 await executor.waitForInit();
+// A tab without the outbox shows what the server has taken too.
+if (!executor.isOfflineEnabled) await restoreTaken();
 // In a tab without the outbox they settle only if it takes the outbox over, since the tab that
 // has it sends them.
 for (const queued of await executor.peekOutbox().catch(() => [])) {
@@ -1317,7 +1589,7 @@ export function write(
     notificationCatchUp?: NotificationCatchUp;
   } = {},
 ): Transaction {
-  if (user && localStorage.getItem(removedKey(user.id)) === 'true') {
+  if (isSigningOut()) {
     const reason = 'This account is signing out. Changes cannot be saved.';
     if (!quiet) reportUnsaved(reason);
     throw new Error(reason);
