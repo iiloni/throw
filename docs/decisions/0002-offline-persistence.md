@@ -98,6 +98,12 @@ filtered by `user_id` alone it leaves out one that changes no synced column, so 
 reads and notifications answer null for those. An Electric upgrade, or a change to a shape's filter,
 must pass the tests in `e2e/taken-changes.spec.ts` for changes that the server had already.
 
+It may stream late, though. Postgres 17.12 can miss the wakeup for a commit and hold back all that
+follows for every shape, until the next write or Electric's next status update, every 20 seconds by
+default (THR-333). So the two limits after which a write is no longer waited for, `SYNC_WAIT_MS` and
+`GIVE_UP_MS`, stay well above that. Given up sooner, a change could go back to the older row while
+the app is open, and the next edit could start from it.
+
 **One tab keeps the outbox.** Tabs elect a leader with Web Locks (`lib/outboxLeader.ts`), and
 the others wait in line for it. When that tab closes, the next takes the outbox over and sends
 what was left in it before anything new. It waits 10 seconds first, so that a tab that only
