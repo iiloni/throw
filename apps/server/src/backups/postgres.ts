@@ -8,10 +8,16 @@ import postgres from 'postgres';
 import { z } from 'zod';
 import type { DatabaseInfo } from './archive';
 import { BackupError } from './errors';
+import { LOCK_TIMEOUT_MS } from './lockTimeout';
 
 // Each step opens its own connection instead of the server's pool: the CLI runs these with
 // no server, and a restore points one at a scratch database.
-const connect = (url: string) => postgres(url, { max: 1, onnotice: () => {} });
+const connect = (url: string) =>
+  postgres(url, {
+    max: 1,
+    onnotice: () => {},
+    connection: { lock_timeout: LOCK_TIMEOUT_MS },
+  });
 
 /** The connection as libpq's environment, which keeps the password out of process arguments. */
 function connectionEnv(url: string): NodeJS.ProcessEnv {
@@ -177,6 +183,7 @@ export async function dumpDatabase(url: string, file: string) {
       // Electric's publication belongs to the running server, not to the data.
       '--no-publications',
       '--no-subscriptions',
+      `--lock-wait-timeout=${LOCK_TIMEOUT_MS}`,
       ...WITHOUT_CREDENTIALS,
       '--file',
       file,
@@ -300,7 +307,9 @@ export async function restoreDatabase(
     const clearFile = join(workDir, 'clear.sql');
     await writeFile(
       clearFile,
-      tables.length > 0 ? `TRUNCATE TABLE ${tables.join(', ')} CASCADE;\n` : '',
+      tables.length > 0
+        ? `SET LOCAL lock_timeout = ${LOCK_TIMEOUT_MS};\nTRUNCATE TABLE ${tables.join(', ')} CASCADE;\n`
+        : '',
     );
     const resetFeedFile = join(workDir, 'reset-feed.sql');
     // Archived transaction IDs belong to the source cluster. Make the restored history

@@ -1,26 +1,37 @@
+import { spawn } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, statfs, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setAside } from '../attachments/storage';
+import { removedPath, setAside } from '../attachments/storage';
 import { migrationsFolder } from '../db/migrations';
-import { DATABASE, extractFile, openArchive } from './archive';
-import { backUpBeforeUpdate } from './beforeUpdate';
+import { DATABASE, extractFile, openArchive, writeArchive } from './archive';
+import * as beforeUpdate from './beforeUpdate';
 import { createBackup, restoreBackup } from './operations';
 import { type BackupConfig, listBackups, pruneAfterBackup } from './store';
 import { ZipWriter } from './zip';
 
 const lasting = vi.hoisted(() => ({ value: true }));
 vi.mock('../lib/lastingDir', () => ({ isLastingDir: async () => lasting.value }));
+vi.mock('./lockTimeout', () => ({ LOCK_TIMEOUT_MS: 2000 }));
+vi.mock('node:fs/promises', async (actual) => {
+  const fs = await actual<typeof import('node:fs/promises')>();
+  return { ...fs, statfs: vi.fn(fs.statfs) };
+});
 
 /** Backs up and restores real databases with the real pg_dump, pg_restore and psql. */
 const base = process.env.THROW_TEST_POSTGRES;
 const FILE = '0199a0a0-0000-7000-8000-00000000000a';
 const connect = (url: string) => postgres(url, { max: 1, onnotice: () => {} });
+const { backUpBeforeUpdate } = beforeUpdate;
+const started = async (config: BackupConfig) =>
+  (beforeUpdate as unknown as { finishUpdate?: (c: BackupConfig) => Promise<void> }).finishUpdate?.(
+    config,
+  );
 
 describe.skipIf(!base)('backing up and restoring attachments', () => {
   const suffix = randomBytes(6).toString('hex');
@@ -79,7 +90,10 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
       VALUES (${FILE}, ${workspace!}, ${project!}, ${task!}, 'ada', 'photo.png', 'image/png', 'image', 5, 'ready')`;
   });
 
-  afterEach(() => void vi.useRealTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.mocked(statfs).mockReset();
+  });
   afterAll(async () => {
     await sql?.end();
     for (const name of databases)
@@ -89,6 +103,44 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
   });
 
   const everything = { kind: 'manual', includeAttachments: true } as const;
+  const databaseOnly = { kind: 'manual', includeAttachments: false } as const;
+  const MB = 1024 * 1024;
+  /** Says a disk has this much left, without filling one. */
+  const free = (megabytes: number) =>
+    vi.mocked(statfs).mockResolvedValue({ bavail: megabytes, bsize: MB } as never);
+  const safetyBackups = async () =>
+    (await listBackups(config))
+      .filter(({ kind }) => kind === 'pre-restore')
+      .map(({ name }) => name);
+  /** The databases and roles a restore works in, which none may leave behind. */
+  const scratch = async () =>
+    (
+      await control`
+        SELECT datname AS name FROM pg_database WHERE datname LIKE 'throw_restore_%'
+        UNION ALL SELECT rolname FROM pg_roles WHERE rolname LIKE 'throw_restore_%'`
+    ).map(({ name }) => name as string);
+  /** A session that has a table in use until it is ended. */
+  async function hold(statement: string) {
+    const holder = connect(config.databaseUrl);
+    await holder.unsafe(`BEGIN; ${statement}`);
+    return holder;
+  }
+  /** An archive around a dump that is none, with all its checksums right. */
+  async function nonsense() {
+    const dumpFile = join(dir, 'nonsense');
+    await writeFile(dumpFile, 'nonsense');
+    const path = join(dir, `nonsense-${randomUUID()}.zip`);
+    await writeArchive(path, {
+      kind: 'manual',
+      createdAt: new Date(),
+      appVersion: null,
+      secret: 'a-secret',
+      database: { postgres: '17', migrations: 1, latestMigration: 1, users: 1, tasks: 1, size: 1 },
+      dumpFile,
+      attachments: null,
+    });
+    return path;
+  }
 
   it('puts back every row and file, and can undo it', async () => {
     const name = await createBackup(config, everything);
@@ -241,4 +293,18 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
       missing: 0,
     });
   }, 120_000);
+
+  it('gives up on a table that something else holds for good', async () => {
+    const name = await createBackup(config, databaseOnly);
+    const writer = await hold('LOCK TABLE tasks IN ACCESS EXCLUSIVE MODE');
+    await expect(createBackup(config, databaseOnly))
+      .rejects.toThrow(/lock timeout/)
+      .finally(() => writer.end());
+    // Reading a table is enough to keep a restore from emptying it.
+    const reader = await hold('SELECT 1 FROM tasks');
+    await expect(restoreBackup(config, at(name)))
+      .rejects.toThrow(/lock timeout/)
+      .finally(() => reader.end());
+    expect(await listed()).toEqual([FILE]);
+  }, 40_000);
 });

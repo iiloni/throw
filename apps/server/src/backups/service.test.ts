@@ -1,8 +1,16 @@
 import type { BackupItem } from '@throw/shared';
 import { DEFAULT_BACKUP_SCHEDULE } from '@throw/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { BackupError } from './errors';
 import { createBackup, type RestoreOutcome, restoreBackup } from './operations';
-import { backupOverview, isBusy, runBackup, runRestore, saveSchedule } from './service';
+import {
+  backupOverview,
+  isBusy,
+  runBackup,
+  runDueBackup,
+  runRestore,
+  saveSchedule,
+} from './service';
 import { destinationStatus, listBackups, readSchedule, writeSchedule } from './store';
 
 vi.mock('./operations', () => ({ createBackup: vi.fn(), restoreBackup: vi.fn() }));
