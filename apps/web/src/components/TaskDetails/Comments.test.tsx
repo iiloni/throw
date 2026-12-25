@@ -21,6 +21,7 @@ const fake = vi.hoisted(() => ({
   toggleReaction: vi.fn(() => true),
   desktop: true,
   mentionables: [] as Parameters<typeof mentionNames>[0],
+  looks: '',
 }));
 
 vi.mock('@/lib/collections', () => ({ signedInUserId: 'me' }));
@@ -38,7 +39,7 @@ vi.mock('@/lib/mentionables', async () => {
   const { useMemo } = await import('react');
   return {
     useMentionNames: () => useMemo(() => mentionNames(fake.mentionables), []),
-    useAgentLooksKey: () => '',
+    useAgentLooksKey: () => fake.looks,
     useMentionables: () => fake.mentionables,
     useAgent: (_workspaceId: string, agentId: string | null | undefined) =>
       fake.mentionables.find((item) => item.kind === 'agent' && item.id === agentId) ?? null,
@@ -85,6 +86,7 @@ const list = (comments: Comment[], pending = false) =>
 beforeEach(() => {
   vi.clearAllMocks();
   fake.desktop = true;
+  fake.looks = '';
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: false,
     media: query,
@@ -165,6 +167,28 @@ it('names an agent’s comment by its agent, in its color, with the token as its
 it('marks a comment the server has not dated yet', () => {
   render(<CommentList loading={false} comments={list([comment({ createdAt: null })], true)} />);
   expect(screen.getByRole('article', { name: 'You commented' })).toHaveTextContent('Pending sync');
+});
+
+it('keeps its editor when the server’s copy only reorders the keys, and redraws a real change', () => {
+  const thread = (item: Comment, pending = false) => (
+    <CommentList loading={false} comments={list([item], pending)} />
+  );
+  const { rerender } = render(thread(comment({ createdAt: null }), true));
+  const posted = screen.getByText('Ready for review');
+  // As `jsonb` returns it.
+  const synced = [{ content: [{ text: 'Ready for review', type: 'text' }], type: 'paragraph' }];
+  rerender(thread(comment({ body: synced })));
+  expect(screen.queryByText('Pending sync')).toBeNull();
+  expect(screen.getByText('Ready for review')).toBe(posted);
+
+  rerender(thread(comment({ body: body('Shipped') })));
+  const edited = screen.getByText('Shipped');
+  expect(edited).not.toBe(posted);
+
+  // An agent's color, which a drawn mention reads once.
+  fake.looks = 'agent:blue';
+  rerender(thread(comment({ body: body('Shipped') })));
+  expect(screen.getByText('Shipped')).not.toBe(edited);
 });
 
 it('asks before deleting, and keeps the comment when told to', () => {

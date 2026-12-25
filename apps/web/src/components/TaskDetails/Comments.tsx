@@ -49,6 +49,7 @@ import {
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
 import { blockText } from '@/lib/blockText';
+import { canonicalJson } from '@/lib/canonicalJson';
 import { copyText } from '@/lib/clipboard';
 import { signedInUserId } from '@/lib/collections';
 import { deleteComment, editComment } from '@/lib/comments';
@@ -585,7 +586,8 @@ const CommentCard = memo(function CommentCard({
           ) : (
             <div className="comment-body">
               <LazyDescriptionEditor
-                key={`${looks}|${JSON.stringify(body)}`}
+                // The server's copy has the same text with its keys reordered: it keeps the editor.
+                key={`${looks}|${canonicalJson(body)}`}
                 initialContent={body}
                 referencesFor={comment.taskId}
                 mentionsIn={comment.workspaceId}
