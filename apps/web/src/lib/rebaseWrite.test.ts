@@ -78,6 +78,15 @@ describe('a task', () => {
     expect(write.modified).toEqual({ ...open, ...done, title: 'Newer' });
   });
 
+  it('leaves a dropped position out of the ones after it too', () => {
+    const older = [update('a', open, { priority: 1 })];
+    const changed = new Set<string>();
+    const first = update('a', open, { position: 'a5' });
+    const next = update('a', first.modified, { title: 'Newer' });
+    onTop(older, first, changed);
+    expect(onTop(older, next, changed).modified).toEqual({ ...open, priority: 1, title: 'Newer' });
+  });
+
   it('keeps a position for the column that it names itself', () => {
     const older = [update('a', open, done)];
     const write = onTop(older, update('a', open, { statusId: 'doing', position: 'c0' }));
@@ -149,5 +158,14 @@ describe('what the server refused of a write', () => {
     dropRefused(refused, [later], undefined, refusedColumns(['statusId']));
     expect(later.changes).toEqual({ title: 'Mine' });
     expect(later.modified).toEqual({ ...open, title: 'Mine' });
+  });
+
+  it('leaves a place dropped with it out of the ones after that', () => {
+    const refused = change(open, { priority: 1 });
+    const second = next(refused, { position: 'a5' });
+    const third = next(second, { title: 'Mine' });
+    dropRefused(refused, [second, third], undefined);
+    expect(second.changes).toEqual({});
+    expect(third.modified).toEqual({ ...open, title: 'Mine' });
   });
 });

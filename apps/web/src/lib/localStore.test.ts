@@ -175,6 +175,7 @@ it('stores corrected writes and removes the refused one in one transaction', asy
   const request = {
     onsuccess: () => {},
     result: {
+      close: () => {},
       transaction: () => {
         const transaction = { oncomplete: () => {}, onabort: () => {}, error: null };
         transactions.push(transaction);
@@ -202,8 +203,11 @@ it('stores corrected writes and removes the refused one in one transaction', asy
       ['delete', 'tx:1'],
     ]);
     expect(transactions).toHaveLength(1);
-    transactions[0]!.error = new Error('Full');
+    // The browser closed the connection, so it is all asked again on a new one.
     transactions[0]!.onabort();
+    await vi.waitFor(() => expect(asked).toHaveLength(4));
+    transactions[1]!.error = new Error('Full');
+    transactions[1]!.onabort();
     await expect(stored).rejects.toThrow('Full');
   } finally {
     vi.unstubAllGlobals();

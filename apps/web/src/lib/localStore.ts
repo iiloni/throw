@@ -79,25 +79,31 @@ class IndexedDBOutbox extends IndexedDBAdapter implements OutboxStorage {
     return this.read((store) => store.getAllKeys() as IDBRequest<string[]>);
   }
 
-  async replace(entries: ReadonlyMap<string, string>, key: string) {
-    // biome-ignore lint/complexity/useLiteralKeys: private.
-    const store = await this['getStore']('readwrite');
-    // biome-ignore lint/complexity/useLiteralKeys: private.
-    return this['waitForWrite'](store, () => {
-      for (const [entry, value] of entries) store.put(value, entry);
-      store.delete(key);
+  replace(entries: ReadonlyMap<string, string>, key: string) {
+    return this.again(async () => {
+      // biome-ignore lint/complexity/useLiteralKeys: private.
+      const store = await this['getStore']('readwrite');
+      // biome-ignore lint/complexity/useLiteralKeys: private.
+      await this['waitForWrite'](store, () => {
+        for (const [entry, value] of entries) store.put(value, entry);
+        store.delete(key);
+      });
     });
   }
 
-  private async read<T>(ask: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
-    const attempt = async () => {
+  private read<T>(ask: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+    return this.again(async () => {
       // biome-ignore lint/complexity/useLiteralKeys: private.
       const request = ask(await this['getStore']('readonly'));
       return new Promise<T>((resolve, reject) => {
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
       });
-    };
+    });
+  }
+
+  /** Makes a failed attempt once more, on a new connection. */
+  private async again<T>(attempt: () => Promise<T>): Promise<T> {
     try {
       return await attempt();
     } catch {

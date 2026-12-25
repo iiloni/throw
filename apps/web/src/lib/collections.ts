@@ -628,15 +628,15 @@ async function pushWrites({
 }) {
   const waits: { collections: WritableCollection[]; txid: number }[] = [];
   const refused: Refusal[] = [];
-  let next = 0;
+  const accepted = new Set<PendingMutation>();
   try {
     // A workspace must exist before its projects. Preserve mutation order, also during a
     // retry after only the first requests reached the server.
-    for (const [index, mutation] of transaction.mutations.entries()) {
-      next = index;
+    for (const mutation of transaction.mutations) {
       const sent = send(mutation, transaction.mutations, idempotencyKey, transaction.metadata);
       if (!sent) continue;
       const response = await sent.request;
+      accepted.add(mutation);
       if (response.txid !== null) waits.push({ collections: sent.waitOn, txid: response.txid });
       if (response.tasksTxid !== undefined)
         waits.push({ collections: [tasksCollection], txid: response.tasksTxid });
@@ -651,8 +651,9 @@ async function pushWrites({
   } catch (error) {
     const classified = classifyWriteError(error, transaction.metadata.quiet === true);
     if (classified instanceof NonRetriableError) {
-      // The server has the changes before it.
-      refused.push(...transaction.mutations.slice(next).map((mutation) => ({ mutation })));
+      // Those without a request of their own were to go with one that did not get through.
+      for (const mutation of transaction.mutations)
+        if (!accepted.has(mutation)) refused.push({ mutation });
       await leaveOutbox(transaction.id, refused);
       settlePendingWrite(transaction.id);
     }
@@ -691,7 +692,7 @@ async function leaveOutbox(id: string, refused: readonly Refusal[]) {
     const corrected = refused.flatMap((refusal) => dropFromLater(id, refusal));
     // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to them.
     const queue: OfflineTransaction[] = executor['scheduler'].getAllPendingTransactions();
-    const later = queue.filter(
+    const later = [...queue, ...storing].filter(
       (write) => write.id !== id && write.mutations.some((each) => corrected.includes(each)),
     );
     if (later.length > 0) {
@@ -713,7 +714,6 @@ async function leaveOutbox(id: string, refused: readonly Refusal[]) {
 
 /** Corrects the changes made to a row after a refused one, and returns them. */
 function dropFromLater(id: string, { mutation, columns }: Refusal): PendingMutation[] {
-  if (mutation.type !== 'update') return [];
   const state = mutation.collection._state;
   const writes = [...state.transactions.values()];
   const place = writes.findIndex((write) => write.id === id);
@@ -723,6 +723,15 @@ function dropFromLater(id: string, { mutation, columns }: Refusal): PendingMutat
     .filter((write) => write.state === 'pending' || write.state === 'persisting')
     .flatMap((write) => write.mutations)
     .filter(({ globalKey }) => globalKey === mutation.globalKey);
+  if (mutation.type !== 'update') {
+    // An update shows as the whole row, also of one that was not created. One that was not
+    // deleted after all shows it again (`hideDeleted`).
+    const until = later.findIndex(({ type }) => type !== 'update');
+    for (const update of until < 0 ? later : later.slice(0, until))
+      update.optimistic = mutation.type === 'delete';
+    state.recomputeOptimisticState(true);
+    return [];
+  }
   const corrected = dropRefused(mutation, later, state.syncedData.get(mutation.key), columns);
   state.recomputeOptimisticState(true);
   return corrected;
@@ -1222,8 +1231,18 @@ function showInOrder() {
 // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to learn of a takeover's.
 executor['loadAndReplayTransactions'] = readOutbox;
 // biome-ignore lint/complexity/useLiteralKeys: private, as above.
-const persistWrite = executor['persistTransaction'].bind(executor);
+const persist = executor['persistTransaction'].bind(executor);
+async function persistWrite(queued: OfflineTransaction) {
+  storing.add(queued);
+  try {
+    await persist(queued);
+  } finally {
+    storing.delete(queued);
+  }
+}
 const rebasedFields = new Set<string>();
+/** The writes on their way into the outbox. The package queues each once it is stored. */
+const storing = new Set<OfflineTransaction>();
 
 /**
  * Stores a write after the older ones. A tab that takes the outbox over can be written to before

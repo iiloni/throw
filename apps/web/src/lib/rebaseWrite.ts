@@ -60,7 +60,11 @@ export function rebaseWrite(
     for (const write of older) {
       if (write.type !== 'update' || write.globalKey !== mutation.globalKey) continue;
       const before = write.original as Row;
-      for (const [field, value] of Object.entries(write.changes as Row)) {
+      const changes = { ...(write.changes as Row) };
+      // In another column, whatever position this page has since given it means nothing.
+      if (LANE.some((field) => field in changes))
+        changes.position = (write.modified as Row).position;
+      for (const [field, value] of Object.entries(changes)) {
         if (changed.has(name(field))) continue;
         left[field] = value;
         // Unless this page replaced something else, such as its own edit from earlier.
@@ -118,8 +122,12 @@ export function dropRefused<T extends Update>(
       }
       mutation.original = original;
     }
+    const placed = 'position' in mutation.changes;
     setUnder(mutation, row);
     corrected.push(mutation);
+    // Dropped, its position goes from the ones after it too.
+    if (placed && !('position' in mutation.changes))
+      row.position = (mutation.modified as Row).position;
     // From here on the row has this one's values.
     for (const field of settledBy(mutation.changes)) delete row[field];
   }
