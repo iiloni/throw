@@ -51,7 +51,9 @@ there.
 Both places hold BlockNote back until they have opened. Read-only text (a thread's comments) then
 takes its editor one painted frame at a time, text in view first and the rest when the page is
 idle, showing its `DescriptionPreview` until then (`useEditorTurn` in
-`DescriptionEditor/editorTurns.ts`, THR-284).
+`DescriptionEditor/editorTurns.ts`, THR-284). A comment keeps its editor
+when the server's copy arrives, and takes a new one when its text or an agent's color changes (its
+key in `TaskDetails/Comments.tsx`, by `lib/canonicalJson.ts`).
 
 ## The expanded pane and the workspace
 
@@ -113,8 +115,12 @@ Dockerfile's deploy).
 The activity log syncs to devices and comments are built (`lib/comments.ts`), with a timeline
 query in `collections.ts` and the task's tabs in `TaskDetails/TaskTimeline.tsx`. The History tab's
 newest-first rail is `TaskDetails/TaskHistory.tsx`, worded by `history.ts`; comment cards, their
-list motion, the composer prompt and a mouse's right-click menu of a card's actions (THR-282) are
-`TaskDetails/Comments.tsx`.
+list motion, the composer prompt and the menu of a card's actions are `TaskDetails/Comments.tsx`.
+A right click opens that menu (THR-282), and so does a finger's long press (THR-323), which adds
+Copy text (`lib/blockText.ts`: the words as read, not Markdown) because a finger then selects no
+text in a comment. The card goes by the pointer that last came to it (`data-pointer`), not by the
+device, and a hold on a link, button, image, mention or task reference opens no menu
+(`leavesHold` on `ContextMenuTrigger`).
 
 The timeline marks a task's comments read while its Comments tab shows them (`useMarkCommentsRead`
 in `lib/commentReads.ts`), in the device's own record (`lib/commentsSeen.ts`, whose `since` is

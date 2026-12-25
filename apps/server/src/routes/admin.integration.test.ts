@@ -162,6 +162,118 @@ describe.skipIf(!testPostgres)('admin API against Postgres', { timeout: 30_000 }
     }
   });
 
+  /** An account whose password change is about to be sent, and what is left of it afterwards. */
+  async function changingPassword(name: string) {
+    const target = await account(name);
+    const [row] = await sql`SELECT email FROM "user" WHERE id=${target.id}`;
+    const reset = async () => {
+      const response = await act(`users/${target.id}/reset-password`, 'POST');
+      expect(response.status).toBe(200);
+      return resetUserPasswordResponseSchema.parse(await response.json()).temporaryPassword;
+    };
+    const change = (currentPassword = 'password123', newPassword = 'new-password') =>
+      request(
+        'auth/change-password',
+        'POST',
+        { currentPassword, newPassword, revokeOtherSessions: true },
+        target.token,
+      );
+    const login = async (password: string) =>
+      (await request('auth/sign-in/email', 'POST', { email: row!.email, password })).status;
+    const sessions = () => sql`SELECT id FROM session WHERE user_id=${target.id}`;
+    return { target, reset, change, login, sessions };
+  }
+
+  it('changes a password, ending the other sessions for a new one', async () => {
+    const { change, login, sessions, target } = await changingPassword('Change');
+    expect(await login('password123')).toBe(200);
+    const changed = await change();
+    expect(changed.status, await changed.clone().text()).toBe(200);
+    expect(await sessions()).toHaveLength(1);
+    const token = changed.headers.get('set-auth-token')!;
+    expect((await request('mcp-tokens', 'GET', undefined, token)).status).toBe(200);
+    expect((await request('mcp-tokens', 'GET', undefined, target.token)).status).toBe(401);
+    expect(await login('password123')).toBe(401);
+    expect(await login('new-password')).toBe(200);
+  });
+
+  it('keeps a reset made while a password change was verifying the old one', async () => {
+    const { reset, change, login, sessions } = await changingPassword('Reset before change');
+    const { password } = await (await import('../auth')).auth.$context;
+    const verify = password.verify;
+    let temporary = '';
+    const verifier = vi.spyOn(password, 'verify').mockImplementationOnce(async (input) => {
+      const valid = await verify(input);
+      expect(valid).toBe(true);
+      temporary = await reset();
+      return valid;
+    });
+    try {
+      const changed = await change();
+      expect(changed.status).toBe(401);
+      expect(changed.headers.has('set-auth-token')).toBe(false);
+    } finally {
+      verifier.mockRestore();
+    }
+    expect(await sessions()).toHaveLength(0);
+    expect(await login('new-password')).toBe(401);
+    expect(await login(temporary)).toBe(200);
+  });
+
+  it('leaves no session when a reset follows the change it was made for', async () => {
+    const { reset, change, login, sessions } = await changingPassword('Reset after change');
+    const { internalAdapter } = await (await import('../auth')).auth.$context;
+    const end = internalAdapter.deleteUserSessions;
+    let temporary = '';
+    const ending = vi
+      .spyOn(internalAdapter, 'deleteUserSessions')
+      .mockImplementationOnce(async (userId) => {
+        await end(userId);
+        temporary = await reset();
+      });
+    try {
+      const changed = await change();
+      expect(temporary).not.toBe('');
+      expect(changed.status).toBe(401);
+      expect(changed.headers.has('set-auth-token')).toBe(false);
+    } finally {
+      ending.mockRestore();
+    }
+    expect(await sessions()).toHaveLength(0);
+    expect(await login('new-password')).toBe(401);
+    expect(await login(temporary)).toBe(200);
+  });
+
+  it('answers only for the token a request carries, never for the browser’s cookie', async () => {
+    const email = `${randomUUID()}@example.com`;
+    const signedUp = await request('auth/sign-up/email', 'POST', {
+      name: 'Cookie',
+      email,
+      password: 'password123',
+    });
+    const cookie = signedUp.headers.get('set-cookie')!.split(';')[0]!;
+    const own = await account('Token');
+    const session = async (path: string, authorization?: string) => {
+      const response = await app.request(`http://localhost:3000/api/${path}`, {
+        headers: {
+          [API_PROTOCOL_HEADER]: '1',
+          Origin: 'http://localhost:3000',
+          Cookie: cookie,
+          ...(authorization === undefined ? {} : { Authorization: authorization }),
+        },
+      });
+      return { status: response.status, body: await response.text() };
+    };
+    const [value] = own.token.split('.');
+    // None, an empty one, and one this server did not sign.
+    for (const authorization of [undefined, 'Bearer ', `Bearer ${value}.forged`]) {
+      expect((await session('mcp-tokens', authorization)).status).toBe(401);
+      expect((await session('auth/get-session', authorization)).body).toBe('null');
+    }
+    expect((await session('mcp-tokens', `Bearer ${own.token}`)).status).toBe(200);
+    expect((await session('auth/get-session', `Bearer ${own.token}`)).body).toContain(own.id);
+  });
+
   it('resets credentials, revokes sessions and deletes only last-member workspaces', async () => {
     const target = await account('Reset');
     const [row] = await sql`SELECT email FROM "user" WHERE id=${target.id}`;

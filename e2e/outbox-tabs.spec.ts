@@ -1,7 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { card, taskRow, workspaceFixture } from './board-helpers';
 import { expect, type Page, type Route, test } from './fixtures';
-import { APP_LOAD_TIMEOUT, shapeRows, waitForDeviceSync, waitForQueuedWrites } from './helpers';
+import {
+  APP_LOAD_TIMEOUT,
+  OWN_ANSWER,
+  shapeRows,
+  waitForDeviceSync,
+  waitForQueuedWrites,
+} from './helpers';
 
 // Tabs share one outbox per account (ADR 0002).
 
@@ -254,7 +260,7 @@ for (const theirs of [false, true])
       if (server === 'gone' || route.request().method() !== 'PATCH')
         return route.abort('connectionrefused');
       server = 'gone';
-      return route.fulfill({ status: 400, json: { error: 'Invalid change' } });
+      return route.fulfill({ status: 400, headers: OWN_ANSWER, json: { error: 'Invalid change' } });
     });
     await rename(page, id, 'Refused');
     await page.evaluate(async (id) => {
@@ -450,6 +456,51 @@ test('signing out asks first about changes another tab has queued', async ({ pag
     })
     .toBe('Queued in the first tab');
   await expect.poll(async () => (await syncStatus(page)).pending).toBe(0);
+});
+
+test('a tab stops saying that it saves once the tab with the outbox has sent the changes', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'The outbox does not depend on the layout.');
+  test.slow();
+  const fixture = await workspaceFixture(page);
+  const [bread, stock] = [fixture.ids['Bake bread']!, fixture.ids['Simmer stock']!];
+  let holding = [bread, stock];
+  await page.route(/\/api\/tasks\/[^/]+$/, (route) =>
+    holding.some((id) => route.request().url().endsWith(id))
+      ? route.abort('connectionrefused')
+      : route.fallback(),
+  );
+  await rename(page, bread, 'Sent first');
+  await rename(page, stock, 'Sent last');
+  await waitForQueuedWrites(page);
+  // Opened after the changes, so it finds both in the outbox.
+  const second = await openSecondTab(page, 'Bake bread');
+  const saving = second.getByRole('status').filter({ hasText: 'Saving…' });
+  await expect(saving).toBeVisible();
+  expect(await syncStatus(second)).toMatchObject({ pending: 2 });
+
+  const pendingIds = (tab: Page) =>
+    tab.evaluate(async () => {
+      const { getPendingWriteIds } = await import(/* @vite-ignore */ '/src/lib/syncStatus.ts');
+      return getPendingWriteIds() as string[];
+    });
+  const retry = () => page.evaluate(() => window.dispatchEvent(new Event('online')));
+  // Queued after the second tab opened, and left waiting with the last.
+  await rename(page, stock, 'Sent after that');
+  await waitForQueuedWrites(page);
+  holding = [stock];
+  await retry();
+  await expect.poll(async () => (await syncStatus(page)).pending).toBe(2);
+  await expect.poll(() => pendingIds(second)).toEqual(await pendingIds(page));
+  await expect(saving).toBeVisible();
+
+  holding = [];
+  await retry();
+  await expect.poll(async () => (await syncStatus(page)).pending).toBe(0);
+  await expect(saving).toBeHidden();
+  expect(await syncStatus(second)).toMatchObject({ pending: 0, sharedTab: true });
 });
 
 test('a sign-out cut short with its tab leaves the account able to save', async ({

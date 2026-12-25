@@ -49,9 +49,19 @@ device's rows are all there is.
 stores it in IndexedDB before sending it. The outbox sends writes in order and retries
 until the server has them. A write is dropped only when it can never succeed (the server
 refused it, or the row was deleted elsewhere), and the user is told. Losing a connection,
-a session or protocol compatibility pauses the outbox; it never discards it. A task change
+a session or protocol compatibility pauses the outbox; it never discards it. Neither does an answer
+that is not the server's own, such as a proxy's (ADR 0003, and below). A task change
 the server does not apply because of a conflict is not a dropped write: the write succeeds
 and the refusal is recorded in the task's log (ADR 0005).
+
+**A change that something in front of the server refuses is kept.** A proxy, firewall or tunnel can
+answer 403, 404 or 413 to a request the server never saw: while the server restarts, or for good, when
+a rule dislikes the text. The change stays first in the outbox and is tried again, up to a minute
+apart. It is not skipped, since the ones after it may build on it. So the sync indicator says
+“Blocked”, and its details name the change and let the user discard it (`discardBlockedWrite`), which
+undoes it as a refusal does and sends the rest. Without that, one change that can never get through
+would hold up the outbox until the user signs out, which deletes all of it. A tab without the outbox
+cannot keep the change: it undoes it and says why.
 
 **A refused value goes with its write.** Each queued update holds the whole row its page had, so the
 ones made after a refused change hold the refused values too. They are corrected as it leaves the
@@ -130,7 +140,9 @@ and it did not, since it shows, and for a reminder is sent, as the whole row its
 reminder schedule stays as it was set, and a position is dropped when an older write moved the task
 out of the column it was for. A row that they deleted stays off the screen. While some tab has the outbox, the others
 send their writes straight away and need a connection. A write leaves the outbox once the server has it, not once
-it streams back, so a tab that takes over does not send it again over something newer.
+it streams back, so a tab that takes over does not send it again over something newer. A tab
+that opens beside it while the outbox holds writes counts them as unsent too, and looks in it every
+second until it is empty.
 
 **Signing in or out is a full page load.** Collections open the user's database when their
 module loads, so a page never holds two users' data. Signing out deletes the device's copy

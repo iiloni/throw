@@ -127,3 +127,49 @@ test('the shared Android monochrome keeps transparent project-detail knockouts',
     assert.equal(data[(py * 432 + px) * 4 + 3], 0);
   }
 });
+
+test('the status bar icon fills 20 dp of its 24 dp box and keeps the knockouts', async () => {
+  for (const [density, size] of [
+    ['mdpi', 24],
+    ['hdpi', 36],
+    ['xhdpi', 48],
+    ['xxhdpi', 72],
+    ['xxxhdpi', 96],
+  ] as const) {
+    const { data, info } = await sharp(`${launcher}/drawable-${density}/ic_stat_throw.png`)
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    assert.deepEqual([info.width, info.height, info.channels], [size, size, 4]);
+    const alpha = (x: number, y: number) => data[(y * size + x) * 4 + 3]!;
+    let [left, top, right, bottom]: number[] = [size, size, 0, 0];
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        if (alpha(x, y) <= 8) continue;
+        [left, top] = [Math.min(left!, x), Math.min(top!, y)];
+        [right, bottom] = [Math.max(right!, x + 1), Math.max(bottom!, y + 1)];
+      }
+    }
+    const longer = Math.max(right! - left!, bottom! - top!);
+    // Antialiasing can spill into one more pixel on each side.
+    assert(Math.abs(longer - (20 * size) / 24) <= 2, `${density}: ${longer} px`);
+    assert(Math.abs(left! + right! - size) <= 2, `${density}: not centered horizontally`);
+    assert(Math.abs(top! + bottom! - size) <= 2, `${density}: not centered vertically`);
+    // Too few pixels below this for a hole's center to be fully clear.
+    if (size < 72) continue;
+    // Tile-local centers of the accent, the line and solid tile, through the source's 16°
+    // rotation and adaptive matrix. The mark spans (261, 321) to (762, 713) of the 1024 canvas.
+    const side = (501 * 24) / 20;
+    const radians = (16 * Math.PI) / 180;
+    for (const [localX, localY, expected] of [
+      [-55, -67, 0],
+      [4, 70, 0],
+      [60, -60, 255],
+    ] as const) {
+      const x = 732 + localX * Math.cos(radians) - localY * Math.sin(radians);
+      const y = 459 + localX * Math.sin(radians) + localY * Math.cos(radians);
+      const px = Math.floor(((0.55 * x + 241.95 - (1023 - side) / 2) * size) / side);
+      const py = Math.floor(((0.55 * y + 189.7 - (1034 - side) / 2) * size) / side);
+      assert.equal(alpha(px, py), expected, `${density}: (${localX}, ${localY})`);
+    }
+  }
+});

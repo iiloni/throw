@@ -166,6 +166,17 @@ export const ensureNotificationsSupport = notifications.ensureSupport;
 export const waitForNotifications = notifications.waitForSupport;
 export const notificationsSupported = notifications.isSupported;
 
+/**
+ * Whether the server marks its answers, going by whether that of the last check arrived marked. A
+ * server from before the mark does not, and a proxy may take it off.
+ */
+let marksAnswers = false;
+
+/** Whether Throw's server may have given this answer, rather than something in front of it. */
+export function mayBeOwnAnswer(response: Response) {
+  return !marksAnswers || response.headers.has(API_PROTOCOL_HEADER);
+}
+
 let checkedUntil = 0;
 let checking: Promise<void> | null = null;
 
@@ -202,6 +213,7 @@ export function checkCompatibility(force = false): Promise<void> {
       const range = compatibilitySchema.safeParse(await response.json());
       // A malformed bootstrap response is retryable, never a Zod write-validation failure.
       if (!range.success) throw new Error('Could not verify API compatibility');
+      marksAnswers = response.headers.has(API_PROTOCOL_HEADER);
       taskSize.remember(server, range.data.taskSize);
       statusColor.remember(server, range.data.statusColor);
       workflowInstructions.remember(server, range.data.workflowInstructions);
@@ -267,11 +279,21 @@ function headersOf(input: Parameters<typeof fetch>[0], init?: RequestInit) {
   return headers;
 }
 
+/**
+ * The browser's session cookie is whichever account signed in last. An older server answers
+ * for that one when a request has no token, as on a page whose account another tab signed out, so
+ * such a request takes no cookies along. Beside a token they are harmless, and needed by MCP
+ * consent (ADR 0014) and by a proxy with a sign-in of its own.
+ */
+export function credentialsFor(headers: Headers): RequestCredentials {
+  return /^Bearer \S/.test(headers.get('Authorization') ?? '') ? 'same-origin' : 'omit';
+}
+
 export const compatibleFetch: typeof fetch = async (input, init) => {
   await ensureCompatible();
   const headers = headersOf(input, init);
   headers.set(API_PROTOCOL_HEADER, String(API_PROTOCOL_VERSION));
-  const response = await fetch(input, { ...init, headers });
+  const response = await fetch(input, { ...init, credentials: credentialsFor(headers), headers });
   if (response.status === 401 && !sentStaleToken(headers)) updateSyncStatus({ signedOut: true });
   await observeProtocolResponse(response);
   return response;

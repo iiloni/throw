@@ -27,6 +27,7 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'throw-store-'));
   config = {
     databaseUrl: 'postgres://unused',
+    attachmentsDir: join(dir, 'attachments'),
     backupsDir: join(dir, 'backups'),
     migrationsFolder,
     secret: 'a-secret',
@@ -52,6 +53,7 @@ async function archive(path: string, { latestMigration = 1, secret = 'a-secret' 
       tasks: 3,
     },
     dumpFile,
+    attachments: null,
   });
 }
 
@@ -85,6 +87,8 @@ describe('the backups directory', () => {
       appVersion: '0.4.0',
       users: 1,
       tasks: 3,
+      includesAttachments: false,
+      attachments: 0,
       secretMatches: true,
       problem: null,
     });

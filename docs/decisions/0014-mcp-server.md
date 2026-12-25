@@ -170,8 +170,8 @@ client name. The consent page says so and shows the callback host.
 an account and none of its synced data. Signed out, it goes through `/login` and back with
 `requestId` intact. Any account may return to it, even after another's session expired here.
 It names the account deciding and switches to others on the device (ADR 0016) by a full load.
-A request without the page's own token is never sent: the server would answer for the session
-cookie's account, which may be another. With several workspaces none is chosen beforehand.
+A request without the page's own token is never sent: an older server would answer for the session
+cookie's account, which may be another (ADR 0016). With several workspaces none is chosen beforehand.
 `/settings/mcp` lists Connected apps (`components/ConnectedApps`) above the static tokens, and
 omits the section on a server without OAuth.
 

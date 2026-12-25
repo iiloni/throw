@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 /** Change only for incompatible API/sync contracts; see docs/decisions/0003-api-compatibility.md. */
 export const API_PROTOCOL_VERSION = 1;
+/** On a request, the protocol the client speaks. On an answer, the mark that Throw itself gave it. */
 export const API_PROTOCOL_HEADER = 'X-Throw-Protocol';
 
 export const protocolRangeSchema = z
@@ -37,6 +38,11 @@ export const compatibilitySchema = protocolRangeSchema.safeExtend({
   /** The `comment-reads` shape and `/api/comment-reads`, read state across devices (THR-240). */
   commentReads: z.boolean().default(false),
   notifications: z.boolean().default(false),
+  /**
+   * `/api/attachments` (ADR 0025), while the server has somewhere lasting to keep files. A
+   * server that takes them says false until its operator mounts a volume for them.
+   */
+  attachments: z.boolean().default(false),
 });
 
 export const SUPPORTED_API_PROTOCOLS: ProtocolRange = { min: 1, max: API_PROTOCOL_VERSION };

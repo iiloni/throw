@@ -92,7 +92,20 @@ describe('protocol gate', () => {
       reminders: true,
       commentReads: true,
       notifications: true,
+      // Whether this machine has somewhere lasting for them.
+      attachments: expect.any(Boolean),
     });
+  });
+
+  it.each([
+    ['the check a device learns it from', '/api/compatibility', 200],
+    ['a refused protocol', '/api/shapes/projects?offset=-1', 426],
+    ['a route it does not have', '/api/not-yet', 426],
+  ])('marks %s as its own answer, readable from another origin', async (_name, path, status) => {
+    const res = await app.request(path, { headers: { Origin: 'https://localhost' } });
+    expect(res.status).toBe(status);
+    expect(res.headers.get(API_PROTOCOL_HEADER)).toBe(String(SUPPORTED_API_PROTOCOLS.max));
+    expect(res.headers.get('Access-Control-Expose-Headers')).toContain(API_PROTOCOL_HEADER);
   });
 
   it('answers health checks without a protocol header', async () => {

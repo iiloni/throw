@@ -128,6 +128,9 @@ integrations.
   page's image, title, description and site on a hint of the site's color. The server fetches
   them safely and keeps copies of their images; a pull request or issue the task already has
   as a GitHub link is not shown twice ([ADR 0020](decisions/0020-link-previews.md)).
+- Attachments: files on tasks and comments, kept on the server, with previews of images and videos.
+  The server takes, serves and backs them up; the app does not show them yet
+  ([ADR 0025](decisions/0025-attachments.md)).
 
 ### Out of scope
 
@@ -137,7 +140,7 @@ integrations.
 | Milestones | Room is left: one optional reference on a task. |
 | Task dates, recurring tasks | Arrive with or after milestones. |
 | Cycles and sprints | Not planned. |
-| Attachments, images in descriptions | First follow-up after launch. |
+| Images in descriptions | Follow with attachments in the app. |
 | List view | The board is the only layout for work itself. The [dependency graph](#the-dependency-graph) is a companion view of blocking relations, not a second way to arrange tasks: nothing is moved or ordered in it. |
 | Filtering by tag across projects | Tags are per project. |
 | Automation inside Throw | Scheduled jobs and rules that change tasks are out of scope, except a project's opt-in GitHub status rules, which follow verified GitHub events. Webhooks only notify. |
@@ -922,7 +925,11 @@ projects, so it works offline.
   the task screen on a phone. The view and the open task stay in the address.
 - It fits itself to the space until moved. A wheel zooms about the pointer (Shift or a
   sideways swipe pans), a drag pans, two fingers pinch; buttons zoom, reset to 100% and fit,
-  and `+`, `-` and `0` do the same from the keyboard.
+  and `+`, `-` and `0` do the same from the keyboard. A double tap or double-click on the empty
+  canvas zooms in about its point, to 100% or to twice the fit if that is more (never past 200%);
+  once that close, it goes back to the fit. On a touch screen, holding the second tap and sliding
+  zooms about that point with the finger, down for in and up for out. On a card the first tap opens
+  the task at once, so a double tap there does not zoom.
 - The desktop rail's Dependency graph button toggles it. On a phone the project switcher's footer switches, and the graph's dock goes back
   to the board, opens the graph's settings as a drawer page and fits the graph. Moving
   between boards keeps the graph, and switching cross-fades as between boards: the graph's

@@ -13,7 +13,14 @@ import { TaskContentContext } from '@/components/Board/taskContent';
 import { DependencyGraph } from './DependencyGraph';
 import { GraphNodeCard } from './GraphNodeCard';
 import type { GraphNode } from './graphModel';
-import { clampScale, fitView, revealRect, wheelFactor, zoomAround } from './viewport';
+import {
+  clampScale,
+  doubleTapScale,
+  fitView,
+  revealRect,
+  wheelFactor,
+  zoomAround,
+} from './viewport';
 
 vi.mock('@/lib/collections', () => ({
   useTaskRelations: () => ({ relations: [] }),
@@ -57,6 +64,15 @@ describe('viewport', () => {
     expect(view).toEqual({ x: -90, y: -80, scale: 2 });
     // The content point under (110, 120) was (100, 100); it is still there.
     expect(view.x + 100 * view.scale).toBe(110);
+  });
+
+  it('double taps in to 100%, or twice a fit near it, and from there back to the fit', () => {
+    expect(doubleTapScale(0.3, 0.3)).toBe(1);
+    // Partway in still goes the rest of the way.
+    expect(doubleTapScale(0.6, 0.3)).toBe(1);
+    expect(doubleTapScale(1, 0.3)).toBeNull();
+    expect(doubleTapScale(1, 1)).toBe(2);
+    expect(doubleTapScale(2, 1)).toBeNull();
   });
 
   it('reveals a node off screen with the least movement, and leaves one in sight alone', () => {

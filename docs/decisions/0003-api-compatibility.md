@@ -23,6 +23,17 @@ client, so an incompatible one can still tell the user what to update.
 until one side is updated. A protocol rejection is never treated as a permanent failure of
 a write, and local data is never cleared to recover.
 
+**The server marks its own answers.** Every `/api/*` answer carries `X-Throw-Protocol`, which CORS
+exposes to the Android app. A device drops a queued change over a 4xx only when the answer has the
+mark and an `error` in its JSON body. Anything else may come from a proxy, and is tried again
+(ADR 0002). Servers up to v0.5.4 do not mark their answers. The device tells by the answer to its
+last `/api/compatibility` check: if that came without the mark, the `error` alone decides, so an older
+server, or one behind a proxy that takes the header off, can still refuse a change. Older apps ignore
+the mark. Two answers have no `error` on purpose, since they say nothing about the change: a route
+that the server does not have, which an update can add, and a body that was cut off on its way.
+A 2xx to a write counts only when it names a `txid` or null, as every server's do: a sign-in page or
+gateway that answers with JSON of its own has not saved the change.
+
 **The version changes only for incompatible contracts.** UI changes, compatible fixes and
 additions with a fallback leave it alone.
 
@@ -40,6 +51,8 @@ have no `instructions`, the new client hides the field and keeps queued instruct
 an older client ignores the column and leaves it alone when it edits other fields.
 Servers that also let Full agents edit instructions over MCP advertise `mcpInstructionWrites`.
 `mcpSettingWrites` says the same of webhooks' filters and agents' names and looks (THR-332).
+`attachments` can be false on a server that has the feature: it says whether there is somewhere to
+keep files now, so it can change without an upgrade ([ADR 0025](0025-attachments.md)).
 OAuth consent and Settings describe each permission only when the server advertises it.
 
 ## Consequences
@@ -50,6 +63,8 @@ OAuth consent and Settings describe each permission only when the server adverti
 
 - Backup downloads are a data exception: plain browser links use an expiring
   signed ticket and a current server-admin check instead of protocol/auth headers (ADR 0011).
+- Attached files are read through `GET /api/attachments/:id/content` with a signed ticket in the
+  link instead of the headers, and a membership check on each request (ADR 0025).
 - `/api/mcp` is an external protocol endpoint. The MCP transport handles MCP protocol
   versions, and requests use a separate credential. Its public OAuth and discovery endpoints
   also use their external protocol. Signed-in consent and grant management use the app gate. The app's token management routes
