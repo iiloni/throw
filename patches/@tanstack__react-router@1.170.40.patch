@@ -1,0 +1,110 @@
+diff --git a/dist/cjs/lazyRouteComponent.cjs b/dist/cjs/lazyRouteComponent.cjs
+index 251496c13b4830624e1d764d9005a9c7b54e38bf..6c9562659ef649af54c038c7378c992709e1b6be 100644
+--- a/dist/cjs/lazyRouteComponent.cjs
++++ b/dist/cjs/lazyRouteComponent.cjs
+@@ -5,6 +5,11 @@ let react = require("react");
+ react = require_runtime.__toESM(react, 1);
+ let _tanstack_router_core_isServer = require("@tanstack/router-core/isServer");
+ //#region src/lazyRouteComponent.tsx
++// How long a page that began to leave while a route's code was loading has to do so. Leaving
++// cancels the request, which must not count as a missing module: the reload that follows
++// would cancel the leaving. A page still here after this never left (a download, Stop).
++const LEAVE_TIMEOUT = 1e4;
++
+ /**
+ * Wrap a dynamic import to create a route component that supports
+ * `.preload()` and friendly reload-on-module-missing behavior.
+@@ -21,7 +26,18 @@ function lazyRouteComponent(importer, exportName) {
+ 	const load = () => {
+ 		if (!loadPromise) {
+ 			error = void 0;
+-			loadPromise = importer().then((res) => {
++			const inBrowser = !(_tanstack_router_core_isServer.isServer ?? typeof window === "undefined");
++			let left = false;
++			const onLeave = () => {
++				left = true;
++			};
++			if (inBrowser) window.addEventListener("beforeunload", onLeave);
++			loadPromise = importer().finally(() => {
++				if (inBrowser) window.removeEventListener("beforeunload", onLeave);
++			}).catch(async (err) => {
++				if (left && (0, _tanstack_router_core.isModuleNotFoundError)(err)) await new Promise((resolve) => setTimeout(resolve, LEAVE_TIMEOUT));
++				throw err;
++			}).then((res) => {
+ 				if (!(_tanstack_router_core_isServer.isServer ?? typeof window === "undefined")) {
+ 					loadPromise = void 0;
+ 					lazyComp.preload = void 0;
+diff --git a/dist/esm/lazyRouteComponent.js b/dist/esm/lazyRouteComponent.js
+index 216225ae48f77c1669d003257ad317493404650f..85c5e55b0c055f076c7d952447502c87d7ac2c30 100644
+--- a/dist/esm/lazyRouteComponent.js
++++ b/dist/esm/lazyRouteComponent.js
+@@ -3,6 +3,11 @@ import { isModuleNotFoundError } from "@tanstack/router-core";
+ import * as React$1 from "react";
+ import { isServer } from "@tanstack/router-core/isServer";
+ //#region src/lazyRouteComponent.tsx
++// How long a page that began to leave while a route's code was loading has to do so. Leaving
++// cancels the request, which must not count as a missing module: the reload that follows
++// would cancel the leaving. A page still here after this never left (a download, Stop).
++const LEAVE_TIMEOUT = 1e4;
++
+ /**
+ * Wrap a dynamic import to create a route component that supports
+ * `.preload()` and friendly reload-on-module-missing behavior.
+@@ -19,7 +24,18 @@ function lazyRouteComponent(importer, exportName) {
+ 	const load = () => {
+ 		if (!loadPromise) {
+ 			error = void 0;
+-			loadPromise = importer().then((res) => {
++			const inBrowser = !(isServer ?? typeof window === "undefined");
++			let left = false;
++			const onLeave = () => {
++				left = true;
++			};
++			if (inBrowser) window.addEventListener("beforeunload", onLeave);
++			loadPromise = importer().finally(() => {
++				if (inBrowser) window.removeEventListener("beforeunload", onLeave);
++			}).catch(async (err) => {
++				if (left && isModuleNotFoundError(err)) await new Promise((resolve) => setTimeout(resolve, LEAVE_TIMEOUT));
++				throw err;
++			}).then((res) => {
+ 				if (!(isServer ?? typeof window === "undefined")) {
+ 					loadPromise = void 0;
+ 					lazyComp.preload = void 0;
+diff --git a/src/lazyRouteComponent.tsx b/src/lazyRouteComponent.tsx
+index a7b58c449914f93cffa02233cb95324efc660309..4be3c105c4559a1d24ec25966475900c8eb7ebde 100644
+--- a/src/lazyRouteComponent.tsx
++++ b/src/lazyRouteComponent.tsx
+@@ -4,6 +4,11 @@ import { isServer } from '@tanstack/router-core/isServer'
+ import { reactUse } from './utils'
+ import type { AsyncRouteComponent } from './route'
+ 
++// How long a page that began to leave while a route's code was loading has to do so. Leaving
++// cancels the request, which must not count as a missing module: the reload that follows
++// would cancel the leaving. A page still here after this never left (a download, Stop).
++const LEAVE_TIMEOUT = 10_000
++
+ /**
+  * Wrap a dynamic import to create a route component that supports
+  * `.preload()` and friendly reload-on-module-missing behavior.
+@@ -29,7 +34,21 @@ export function lazyRouteComponent<
+   const load = () => {
+     if (!loadPromise) {
+       error = undefined
++      const inBrowser = !(isServer ?? typeof window === 'undefined')
++      let left = false
++      const onLeave = () => {
++        left = true
++      }
++      if (inBrowser) window.addEventListener('beforeunload', onLeave)
+       loadPromise = importer()
++        .finally(() => {
++          if (inBrowser) window.removeEventListener('beforeunload', onLeave)
++        })
++        .catch(async (err) => {
++          if (left && isModuleNotFoundError(err))
++            await new Promise((resolve) => setTimeout(resolve, LEAVE_TIMEOUT))
++          throw err
++        })
+         .then((res) => {
+           // Resolved clients have no preload work; SSR can reuse the import.
+           if (!(isServer ?? typeof window === 'undefined')) {
