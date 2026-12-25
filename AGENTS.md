@@ -110,6 +110,8 @@ Seeded logins: `admin@example.com` / `adminadmin` and `user@example.com` / `user
   failed, and GitHub blocks the merge because the required `validation` check never reported.
   `merge on pass` means functionality and design are approved and authorizes merging
   once required checks pass. Never add it without that approval.
+- After a push, wait until its CI run is listed before adding `merge on pass` or `run e2e`, or one
+  run can cancel the other (`docs/ci.md`, step 2).
 - A change confined to documentation skips E2E but still needs `merge on pass`.
 - Once approved: run `./scripts/dev.sh down`, mark the PR ready, add the label, and watch the
   latest commit's checks. Fix failures with the label left on. If a fix changes the approved
