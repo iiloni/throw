@@ -58,6 +58,31 @@ outbox may send it again. Creates and deletes that were already applied answer
 its Postgres transaction, and the client keeps the optimistic row until Electric streams
 that transaction back.
 
+**A write the server has taken leaves the outbox, and shows until its rows are saved.** Kept in the
+outbox until it streamed back, it was sent again by the next start over anything newer. Dropped
+instead, a page that opened offline showed the rows from before it, and the next edit of a text that
+is saved whole, such as a comment, put the older text over the newer. So `pushWrites` moves it, in
+one IndexedDB transaction, from its `tx:` key to a record of its own under `taken:` in the same
+store (`lib/takenWrites.ts`, the same as in Catch but for how long it waits). Pages show it over the
+synced rows and under every write that is still queued, and never send it.
+
+It must not cover anything newer than itself. Electric's log is in the order of commits, so all that
+the device had read of it before it sent the write is older. The record holds that place
+(`sentAt`), the further of what this tab had streamed and what any tab had saved, which moves along
+with the stream until the write's own transaction arrives. A page shows a write that an earlier one
+left only when its saved rows are in the same log and no further along than that. If that cannot be
+told, the server's row stands and the record is dropped. Shown are the fields the request set, not
+the whole row, and of a task not the ones the server refused. The next edit of a task therefore
+replaces what the server has, and its check (ADR 0005) stays as it was.
+
+Nothing can be edited before that: a page that finds such records loads only once the device has
+given their rows, however slow it is, or the server has answered instead. A queued write holds the
+whole row as its page had it, so it also gets the fields a taken one set, on the device too. When
+the server refuses it, those are what its row goes back to. A change the server makes beside another,
+such as taking the flag from the previous default status, may not happen there, so it shows only
+until the stream goes on. Taken writes do not count as unsynced changes when signing out, which
+deletes them with the outbox.
+
 **One tab keeps the outbox.** Tabs elect a leader with Web Locks (`lib/outboxLeader.ts`), and
 the others wait in line for it. When that tab closes, the next takes the outbox over and sends
 what was left in it before anything new. It waits 10 seconds first, so that a tab that only
@@ -94,5 +119,13 @@ devices drop and resync that collection.
 - The outbox's format is device data. Changing what a queued write looks like needs a
   migration that keeps queued writes.
 - The dev server has no service worker, so offline tests block `/api` instead.
+- Some cases of taken writes are accepted. If the page closes between the server's answer and the move
+  to `taken:`, the write is sent again. One that is replayed and answered `{ txid: null }` is not
+  kept, since nothing says where in the log it is, nor is one to a collection that the device has
+  never saved. An older build neither sends nor loses them, but does not show them offline, and
+  counts them as unsynced when signing out. Two open tabs that edit the same comment at once still
+  race: the later save wins.
+- After a save that failed, a tab saves no more of that collection until it starts again, takes a
+  snapshot, or another tab catches up.
 - A tab still open on a build from before saves were ordered saves without regard to the order, and
   can leave the device's rows behind their offset. Such a row is right again once it changes.

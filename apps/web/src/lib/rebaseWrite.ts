@@ -112,16 +112,34 @@ export function dropRefused<T extends Update>(
     if (!columns || columns.includes(field)) row[field] = { ...before, ...synced }[field];
   }
   refused.modified = { ...(refused.modified as Row), ...row };
+  return setUnderAll(later, row, (mutation) => {
+    if (columns) return;
+    const original = { ...(mutation.original as Row) };
+    for (const field of Object.keys(mutation.changes)) {
+      if (field in row && original[field] === values[field]) original[field] = before[field];
+    }
+    mutation.original = original;
+  });
+}
+
+/**
+ * Has the `later` updates of a row keep the fields of a change that the server has taken, except
+ * those they changed too, and returns the ones it went through. What each replaces in its own
+ * fields stays as it was: the server is to compare it with what it holds (ADR 0005).
+ */
+export const keepUnder = <T extends Update>(taken: object, later: readonly T[]) =>
+  setUnderAll(later, { ...taken });
+
+/** Sets `row`, which it uses up, under each update until one has the row anew or deletes it. */
+function setUnderAll<T extends Update>(
+  later: readonly T[],
+  row: Row,
+  correct: (mutation: T) => void = () => {},
+) {
   const corrected: T[] = [];
   for (const mutation of later) {
     if (mutation.type !== 'update' || Object.keys(row).length === 0) break;
-    if (!columns) {
-      const original = { ...(mutation.original as Row) };
-      for (const field of Object.keys(mutation.changes)) {
-        if (field in row && original[field] === values[field]) original[field] = before[field];
-      }
-      mutation.original = original;
-    }
+    correct(mutation);
     const placed = 'position' in mutation.changes;
     setUnder(mutation, row);
     corrected.push(mutation);

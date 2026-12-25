@@ -345,7 +345,10 @@ describe('reading the outbox', () => {
           close: () => {},
           transaction: () => {
             if (closed) throw new DOMException('The connection is closing.', 'InvalidStateError');
-            const store = { getAllKeys: () => answer(['tx:1']), get: () => answer('write') };
+            const store = {
+              getAllKeys: () => answer(['tx:1', 'taken:2']),
+              get: () => answer('write'),
+            };
             return { objectStore: () => store };
           },
         });
@@ -354,7 +357,7 @@ describe('reading the outbox', () => {
   }
   afterEach(() => vi.unstubAllGlobals());
 
-  it('lists the writes waiting in it by their ids', async () => {
+  it('lists the writes waiting in it by their ids, without those the server has', async () => {
     stubConnections(0);
     expect(await queuedWriteIds('user-1')).toEqual(['1']);
   });
@@ -362,7 +365,7 @@ describe('reading the outbox', () => {
   it('opens it again when the browser has closed its connection', async () => {
     stubConnections(1);
     const outbox = createOutboxStorage('user-1');
-    expect(await outbox.keys()).toEqual(['tx:1']);
+    expect(await outbox.keys()).toEqual(['tx:1', 'taken:2']);
     expect(await outbox.get('tx:1')).toBe('write');
   });
 
@@ -414,6 +417,53 @@ it('stores corrected writes and removes the refused one in one transaction', asy
     transactions[1]!.error = new Error('Full');
     transactions[1]!.onabort();
     await expect(stored).rejects.toThrow('Full');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps a write out of the outbox once it has left, however it is stored after that', async () => {
+  const stored = new Map<string, string>();
+  const ask = <T>(answer: () => T) => {
+    const request = { result: undefined as T, onsuccess: () => {} };
+    queueMicrotask(() => {
+      request.result = answer();
+      request.onsuccess();
+    });
+    return request;
+  };
+  vi.stubGlobal('indexedDB', {
+    open: () =>
+      ask(() => ({
+        close: () => {},
+        transaction: () => {
+          const transaction = {
+            oncomplete: () => {},
+            objectStore: () => ({
+              transaction,
+              getAllKeys: () => ask(() => [...stored.keys()]),
+              get: (key: string) => ask(() => stored.get(key)),
+              put: (value: string, key: string) => ask(() => void stored.set(key, value)),
+              delete: (key: string) => ask(() => void stored.delete(key)),
+            }),
+          };
+          setTimeout(() => transaction.oncomplete());
+          return transaction;
+        },
+      })),
+  });
+  try {
+    const outbox = createOutboxStorage('user-1');
+    await outbox.set('tx:1', 'first');
+    await outbox.set('tx:2', 'second');
+    await outbox.replace(new Map([['taken:1', 'first']]), 'tx:1');
+    // Corrections that were already on their way.
+    await outbox.set('tx:1', 'corrected');
+    await outbox.replace(new Map([['tx:1', 'corrected']]), 'tx:2');
+    expect(await outbox.keys()).toEqual(['taken:1']);
+    expect(await outbox.taken?.all()).toEqual([{ id: '1', value: 'first' }]);
+    await outbox.taken?.forget('1');
+    expect(await outbox.taken?.all()).toEqual([]);
   } finally {
     vi.unstubAllGlobals();
   }

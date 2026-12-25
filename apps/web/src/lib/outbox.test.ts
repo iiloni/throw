@@ -15,6 +15,10 @@ const mocks = vi.hoisted(() => ({
   send: vi.fn(),
   /** Changes to rows other than new workspaces: the request's name, the row's id and the body. */
   request: vi.fn(),
+  /** What the device's database holds of each collection, or null for a page that has none. */
+  device: null as Map<string, { offset: string; rows: Record<string, unknown>[] }> | null,
+  /** The reading of a collection's rows from it. */
+  opening: async (_id: string) => {},
 }));
 
 vi.mock('sonner', () => ({ toast: { error: mocks.toast } }));
@@ -41,7 +45,31 @@ vi.mock('./shapeFetch', () => {
 });
 vi.mock('./localStore', async (original) => ({
   ...(await original<typeof import('./localStore')>()),
-  openLocalDatabase: async () => null,
+  openLocalDatabase: async () => {
+    const { device } = mocks;
+    if (!device) return null;
+    const position = (id: string) => ({ handle: 'log', offset: device.get(id)?.offset ?? '0_0' });
+    return {
+      persistence: {
+        adapter: {
+          loadSubset: async (id: string) => {
+            await mocks.opening(id);
+            return (device.get(id)?.rows ?? []).map((value) => ({
+              key: value.id ?? value.taskId,
+              value,
+            }));
+          },
+          loadCollectionMetadata: async (id: string) => [
+            { key: 'electric:resume', value: { kind: 'resume', ...position(id) } },
+          ],
+          applyCommittedTx: async () => {},
+          ensureIndex: async () => {},
+        },
+      },
+      rows: { savedPosition: async (id: string) => position(id), isBehind: () => false },
+      destroy: async () => {},
+    };
+  },
   createOutboxStorage: () => ({
     get: async (key: string) => mocks.stored.get(key) ?? null,
     set: async (key: string, value: string) => {
@@ -59,6 +87,13 @@ vi.mock('./localStore', async (original) => ({
       for (const [entry, value] of entries) mocks.stored.set(entry, value);
       mocks.stored.delete(key);
     },
+    taken: {
+      all: async () =>
+        [...mocks.stored]
+          .filter(([key]) => key.startsWith('taken:'))
+          .map(([key, value]) => ({ id: key.slice('taken:'.length), value })),
+      forget: async (id: string) => void mocks.stored.delete(`taken:${id}`),
+    },
   }),
 }));
 vi.mock('./api', async (original) => ({
@@ -73,6 +108,7 @@ vi.mock('./api', async (original) => ({
         'saveReminder',
         'deleteReminder',
         'deleteComment',
+        'deleteTag',
       ].map((name) => [name, (id: string, body?: unknown) => mocks.request(name, id, body)]),
     ),
     updateComment: (id: string, body: unknown) => mocks.request('updateComment', id, body),
@@ -144,6 +180,8 @@ beforeEach(async () => {
   mocks.setting = Promise.resolve();
   mocks.replacing = Promise.resolve();
   mocks.follows = false;
+  mocks.device = null;
+  mocks.opening = async () => {};
   mocks.toast.mockReset();
   mocks.send.mockReset().mockResolvedValue({ txid: null });
   mocks.request.mockReset().mockResolvedValue({ txid: null, refused: [] });
@@ -324,7 +362,7 @@ it('opens without an outbox it cannot read, and sends it on returning to the app
   await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
 });
 
-describe('two queued changes to one row', () => {
+describe('changes to one row', () => {
   const id = '019bd4c0-0000-7000-8000-0000000000aa';
   const other = '019bd4c0-0000-7000-8000-0000000000bb';
   const createdAt = '2026-12-01T08:00:00.000Z';
@@ -703,6 +741,201 @@ describe('two queued changes to one row', () => {
       reconnect();
       await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
       expect(requests()).toEqual([{ name: 'Yard' }]);
+    });
+  });
+
+  describe('that the server has taken, and which have not streamed back', () => {
+    const queued = () => [...mocks.stored.keys()].filter((key) => key.startsWith('tx:'));
+    const kept = () => [...mocks.stored.keys()].filter((key) => key.startsWith('taken:'));
+    const accept = (response: object = {}) =>
+      mocks.request.mockReset().mockResolvedValue({ txid: 9, refused: [], ...response });
+    const tag = '019bd4c0-0000-7000-8000-0000000000ff';
+
+    beforeEach(async () => {
+      const at = { offset: '5_0' };
+      mocks.device = new Map([
+        ['tasks', { ...at, rows: [{ ...task, primaryTagId: tag }] }],
+        ['reminders', { ...at, rows: [reminder] }],
+        ['comments', { ...at, rows: [comment] }],
+        ['projects', { ...at, rows: [project] }],
+        [
+          'statuses',
+          { ...at, rows: [defaultStatus, { ...defaultStatus, id: other, isDefault: false }] },
+        ],
+        [
+          'tags',
+          {
+            ...at,
+            rows: [
+              {
+                id: tag,
+                workspaceId: other,
+                projectId: other,
+                name: 'Herbs',
+                parentId: null,
+                icon: null,
+                color: null,
+                position: null,
+              },
+            ],
+          },
+        ],
+      ]);
+      await load();
+      await vi.waitFor(() => expect(shown('comments')).toBeDefined());
+    });
+
+    /** Has the server take what `make` changes, and closes the page before it streams back. */
+    async function take(make: () => void, response?: object) {
+      accept(response);
+      make();
+      await vi.waitFor(() => expect(kept()).toHaveLength(1));
+      expect(queued()).toEqual([]);
+      mocks.request.mockReset();
+      offline();
+    }
+
+    it('show on a page that opens offline, and are not sent again', async () => {
+      await take(() => change('comments', { body: edited }));
+      await load();
+      expect(shown('comments')).toMatchObject({ body: edited });
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(mocks.request).not.toHaveBeenCalled();
+      expect(status.getSyncStatus().pending).toBe(0);
+    });
+
+    it('are shown before the page can be used, however slow the device is', async () => {
+      await take(() => change('comments', { body: edited }));
+      let open = () => {};
+      const opened = new Promise<void>((resolve) => {
+        open = resolve;
+      });
+      mocks.opening = async (id) => (id === 'comments' ? opened : undefined);
+      let isLoaded = false;
+      const loading = load().then(() => {
+        isLoaded = true;
+      });
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(isLoaded).toBe(false);
+      open();
+      await loading;
+      expect(shown('comments')).toMatchObject({ body: edited });
+    });
+
+    it('are left out once the device has rows that may be newer', async () => {
+      await take(() => change('comments', { body: edited }));
+      mocks.device?.set('comments', { offset: '7_0', rows: [comment] });
+      await load();
+      expect(shown('comments')).toMatchObject({ body: comment.body });
+      await vi.waitFor(() => expect(kept()).toEqual([]));
+    });
+
+    it('do not include what was refused', async () => {
+      await take(() => change('tasks', { title: 'Refused', size: 2 }), {
+        refused: [{ field: 'title', reason: 'stale' }],
+      });
+      await load();
+      expect(shown('tasks')).toMatchObject({ title: 'Bake', size: 2 });
+    });
+
+    it('are replaced by the next edit, which the server compares with them', async () => {
+      await take(() => change('tasks', { title: 'Bake bread' }));
+      await load();
+      change('tasks', { title: 'Bake bread today' });
+      await vi.waitFor(() => expect(mocks.request).toHaveBeenCalled());
+      expect(requests()).toMatchObject([
+        { changes: { title: { before: 'Bake bread', after: 'Bake bread today' } } },
+      ]);
+    });
+
+    it('include when a reminder rings, which the server works out', async () => {
+      const startsAt = '2027-03-01T09:00';
+      const moved = { startsAt, nextAt: startsAt };
+      // This page has streamed a schedule that the device has not saved, and changes its zone.
+      collection('reminders')._state.syncedData.set(id, { ...reminder, ...moved });
+      await take(() => change('reminders', { timeZone: 'Europe/Helsinki' }));
+      await load();
+      expect(shown('reminders')).toMatchObject({ ...moved, timeZone: 'Europe/Helsinki' });
+    });
+
+    it('include what the server did along with them', async () => {
+      const { statusesCollection, write } = collections;
+      await take(
+        () =>
+          void write(() => {
+            statusesCollection.update(id, (draft) => {
+              draft.isDefault = false;
+            });
+            statusesCollection.update(other, (draft) => {
+              draft.isDefault = true;
+            });
+          }),
+      );
+      await load();
+      expect(shown('statuses')).toMatchObject({ isDefault: false });
+      expect(collections.statusesCollection.get(other)).toMatchObject({ isDefault: true });
+    });
+
+    it.each([
+      ['say that the server cleared its tasks', { tasksTxid: 9 }, null],
+      ['leave its tasks alone when the server found none', {}, tag],
+    ])('of a deleted tag, %s', async (_, response, primaryTagId) => {
+      const { deleteTag } = await import('./tags');
+      await take(() => deleteTag(tag), response);
+      await load();
+      expect(collections.tagsCollection.has(tag)).toBe(false);
+      expect(shown('tasks')).toMatchObject({ primaryTagId });
+    });
+
+    it('show under a change that another tab had queued without them', async () => {
+      offline();
+      change('tasks', { priority: 1 });
+      await vi.waitFor(() => expect(queued()).toHaveLength(1));
+      mocks.follows = true;
+      await load();
+      accept();
+      change('tasks', { title: 'Bake bread' });
+      await vi.waitFor(() => expect(kept()).toHaveLength(1));
+      offline();
+      mocks.follows = false;
+      await load();
+      expect(shown('tasks')).toMatchObject({ title: 'Bake bread', priority: 1 });
+      // The next page may find the title saved, and only the other left.
+      const [stored] = queued().map((key) => JSON.parse(mocks.stored.get(key) ?? ''));
+      expect(stored.mutations[0].modified).toMatchObject({ title: 'Bake bread', priority: 1 });
+    });
+
+    it('are what a row goes back to when a later change is refused', async () => {
+      const { ApiError } = await import('./api');
+      mocks.request
+        .mockReset()
+        .mockResolvedValueOnce({ txid: 9 })
+        .mockRejectedValueOnce(new ApiError(409, 'Refused'))
+        .mockRejectedValue(new TypeError('Failed to fetch'));
+      change('projects', { name: 'Yard' });
+      change('projects', { name: 'Refused' });
+      change('projects', { color: 'blue' });
+      await vi.advanceTimersByTimeAsync(40_000);
+      expect(queued()).toHaveLength(1);
+      expect(shown('projects')).toMatchObject({ name: 'Yard', color: 'blue' });
+      await load();
+      expect(shown('projects')).toMatchObject({ name: 'Yard', color: 'blue' });
+    });
+
+    it('are not written down once the account is signing out', async () => {
+      let answer = (_: object) => {};
+      mocks.request.mockReset().mockReturnValue(
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      );
+      change('comments', { body: edited });
+      await vi.waitFor(() => expect(mocks.request).toHaveBeenCalled());
+      localStorage.setItem('throw-account-removed:user-1', 'true');
+      answer({ txid: 9 });
+      await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+      await vi.advanceTimersByTimeAsync(100);
+      expect(kept()).toEqual([]);
     });
   });
 });

@@ -25,7 +25,8 @@ paths:
    stores them in an outbox, which sends them to the REST API in order, retrying until the
    server has them. The API returns the Postgres `txid` so the optimistic state is dropped
    once Electric streams that transaction back, or `{ txid: null }` for a replayed write it
-   already applied.
+   already applied. A write the server has leaves the outbox at once, and is kept beside it and
+   shown, but never sent again, until its rows are saved on the device (`lib/takenWrites.ts`).
 5. IDs are UUIDv7 and are generated **on the client** so rows can be created offline.
 6. Components call actions in `apps/web/src/lib` (such as `lib/projects.ts`) rather than
    mutating a collection directly. Those actions wrap their changes in `write()`; collections
@@ -37,7 +38,9 @@ Add it to the Drizzle schema with a `workspaceId` (or a parent that has one), ge
 migration, add a Zod schema to `packages/shared`, add a shape in `routes/shapes.ts` with a
 membership filter and a column allowlist, add write routes that check membership, return
 `{ txid }` and are safe to replay, then add a persisted collection. If clients write to it, add
-it to `writableCollections` and `send()` in `collections.ts`.
+it to `writableCollections` and `send()` in `collections.ts`. A request that sets other fields than
+the mutation's `changes` needs a case in `sentFields`, and a change made by another one's request a
+case in `carriedBy`.
 
 ## Shapes
 
@@ -54,10 +57,10 @@ it to `writableCollections` and `send()` in `collections.ts`.
 ## Collections
 
 - TanStack DB is pre-1.0. Keep its usage inside `src/lib/collections.ts`, `src/lib/localStore.ts`,
-  `src/lib/shapeLog.ts` (which wraps a collection's sync) and route files so upgrades stay
-  contained.
+  `src/lib/shapeLog.ts` and `src/lib/takenWrites.ts` (which wrap a collection's sync and draw over
+  its synced rows) and route files so upgrades stay contained.
 - Every tab streams and saves rows by itself. `saveInOrder` (`localStore.ts`) keeps the saved rows
-  those of the offset saved with them (ADR 0002). It needs every collection to sync eagerly and to
+  those of the offset saved with them, which the taken writes rely on (ADR 0002). It needs every collection to sync eagerly and to
   fetch through `shapeLogs.fetchFor`, which `shapeOptions` in `collections.ts` does.
 - Bump a collection's `schemaVersion` in `collections.ts` whenever the columns its shape syncs
   change, or devices keep reading rows of the old shape from their local database.
