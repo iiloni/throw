@@ -3,8 +3,11 @@ import type { Sql } from 'postgres';
 /** Long enough for the WAL sender to have gone to sleep, short enough that nobody notices. */
 export const WAL_NUDGE_MS = 250;
 
-const code = (error: unknown) =>
-  error instanceof Error && 'code' in error ? String(error.code) : '';
+/** What a query fails with while the pool closes or Postgres restarts. The next check finds out. */
+const isConnectionError = (error: unknown) =>
+  error instanceof Error &&
+  'code' in error &&
+  /^(CONNECTION_|CONNECT_TIMEOUT|ECONN|EPIPE|57P0)/.test(String(error.code));
 
 /**
  * Checks shortly after each transaction that Postgres is sending it to Electric, and wakes it
@@ -23,23 +26,44 @@ export function nudgeWalAfterCommits(client: Sql, delay = WAL_NUDGE_MS) {
   let timer: NodeJS.Timeout | undefined;
   let again = false;
   let warned = false;
+  // Only for a role that may not see how far the WAL sender is; see `isBehind`.
+  let lastSnapshot: string | undefined;
+  let followUp = false;
 
-  async function nudge() {
+  const snapshot = async () =>
+    (await client`SELECT pg_current_snapshot()::text AS snapshot`)[0]?.snapshot as string;
+
+  /**
+   * Postgres shows a WAL sender's position only to superusers and `pg_read_all_stats`. For any
+   * other role, such as the one in `deploy/combined`, `behind` is null, and this goes by whether
+   * anything was written since the last check. It then says so once more, for a commit that the
+   * first nudge came too soon after. Reads and an idle server write nothing.
+   */
+  async function isBehind() {
+    const [sender] = await client`
+      SELECT count(*)::int AS senders, bool_or(sent_lsn < pg_current_wal_flush_lsn()) AS behind
+      FROM pg_stat_replication JOIN pg_stat_activity USING (pid)
+      WHERE datname = current_database()`;
+    if (!sender?.senders) return false;
+    if (sender.behind !== null) return sender.behind as boolean;
+    const wrote = (await snapshot()) !== lastSnapshot;
+    const nudge = wrote || followUp;
+    followUp = wrote;
+    return nudge;
+  }
+
+  async function check() {
     timer = undefined;
     if (again) schedule();
     try {
-      // The message goes to the WAL and to no table, so Electric has nothing to stream for it.
-      // `sent_lsn` is null when Electric connects as a role this one may not inspect.
-      await client`
-        SELECT pg_logical_emit_message(true, 'throw_nudge', '')
-        WHERE EXISTS (
-          SELECT FROM pg_stat_replication sender JOIN pg_stat_activity USING (pid)
-          WHERE datname = current_database()
-            AND (sent_lsn IS NULL OR sent_lsn < pg_current_wal_flush_lsn())
-        )`;
+      if (await isBehind()) {
+        // The message goes to the WAL and to no table, so Electric has nothing to stream for it.
+        await client`SELECT pg_logical_emit_message(true, 'throw_nudge', '')`;
+        lastSnapshot = await snapshot();
+      }
+      warned = false;
     } catch (error) {
-      // The pool closes at shutdown, and connections drop when Postgres restarts.
-      if (warned || code(error).startsWith('CONNECTION_')) return;
+      if (warned || isConnectionError(error)) return;
       warned = true;
       console.error('Could not check that Postgres is sending changes to Electric.', error);
     }
@@ -47,7 +71,7 @@ export function nudgeWalAfterCommits(client: Sql, delay = WAL_NUDGE_MS) {
 
   function schedule() {
     again = false;
-    timer = setTimeout(nudge, delay).unref();
+    timer = setTimeout(check, delay).unref();
   }
 
   client.begin = (async (...args: unknown[]) => {
