@@ -84,6 +84,7 @@ import {
   deleteOutbox,
   openLocalDatabase,
   queuedKey,
+  queuedWriteIds,
   takenKey,
 } from './localStore';
 import { orderQueuedWrites } from './orderQueuedWrites';
@@ -114,6 +115,7 @@ import {
 import {
   addPendingWrite,
   getPendingWriteIds,
+  getPendingWriteIdsElsewhere,
   getSyncStatus,
   settlePendingWrite,
   updateSyncStatus,
@@ -647,6 +649,9 @@ const takenWrites = new TakenWrites(
 
 /** How long to wait for Electric to stream a write back before letting it settle anyway. */
 const SYNC_WAIT_MS = 30_000;
+
+/** How often a tab looks whether the one with the outbox is done with the writes counted here. */
+const ELSEWHERE_CHECK_MS = 1000;
 
 /**
  * Sends one queued transaction to the API, then waits until Electric streams it back so the
@@ -1660,11 +1665,35 @@ onlineDetector.subscribe(() => {
 await executor.waitForInit();
 // A tab without the outbox shows what the server has taken too.
 if (!executor.isOfflineEnabled) await restoreTaken();
-// In a tab without the outbox they settle only if it takes the outbox over, since the tab that
-// has it sends them.
+// A tab without the outbox counts them too, though the tab that has it sends them.
 for (const queued of await executor.peekOutbox().catch(() => [])) {
   restoredWrites.add(queued.id);
   addPendingWrite(queued.id, { elsewhere: !executor.isOfflineEnabled });
+}
+if (user) void followElsewhere(user.id);
+
+/**
+ * Stops counting the writes another tab sends once they have left the outbox, as they do when the
+ * server has them or they are dropped. Counts those it queues meanwhile, so that this tab does not
+ * seem done before the outbox is empty. Read from the outbox rather than told by that tab, which
+ * may close before it tells or run an older version. Ends early if this tab takes the outbox over,
+ * since it then sends them itself.
+ */
+async function followElsewhere(userId: string) {
+  while (getPendingWriteIdsElsewhere().length > 0) {
+    await new Promise((resolve) => setTimeout(resolve, ELSEWHERE_CHECK_MS));
+    if (document.hidden) continue;
+    // One that cannot be read may still hold them all.
+    const queued = await queuedWriteIds(userId).catch(() => null);
+    // Those of a tab that took the outbox over meanwhile are its own.
+    if (!queued || executor.isOfflineEnabled) continue;
+    const held = new Set(queued);
+    for (const id of held) {
+      restoredWrites.add(id);
+      addPendingWrite(id, { elsewhere: true });
+    }
+    for (const id of getPendingWriteIdsElsewhere()) if (!held.has(id)) settlePendingWrite(id);
+  }
 }
 
 /** Why this device could not keep a write that the server did not refuse. */

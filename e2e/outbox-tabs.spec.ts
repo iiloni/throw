@@ -458,6 +458,51 @@ test('signing out asks first about changes another tab has queued', async ({ pag
   await expect.poll(async () => (await syncStatus(page)).pending).toBe(0);
 });
 
+test('a tab stops saying that it saves once the tab with the outbox has sent the changes', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'The outbox does not depend on the layout.');
+  test.slow();
+  const fixture = await workspaceFixture(page);
+  const [bread, stock] = [fixture.ids['Bake bread']!, fixture.ids['Simmer stock']!];
+  let holding = [bread, stock];
+  await page.route(/\/api\/tasks\/[^/]+$/, (route) =>
+    holding.some((id) => route.request().url().endsWith(id))
+      ? route.abort('connectionrefused')
+      : route.fallback(),
+  );
+  await rename(page, bread, 'Sent first');
+  await rename(page, stock, 'Sent last');
+  await waitForQueuedWrites(page);
+  // Opened after the changes, so it finds both in the outbox.
+  const second = await openSecondTab(page, 'Bake bread');
+  const saving = second.getByRole('status').filter({ hasText: 'Saving…' });
+  await expect(saving).toBeVisible();
+  expect(await syncStatus(second)).toMatchObject({ pending: 2 });
+
+  const pendingIds = (tab: Page) =>
+    tab.evaluate(async () => {
+      const { getPendingWriteIds } = await import(/* @vite-ignore */ '/src/lib/syncStatus.ts');
+      return getPendingWriteIds() as string[];
+    });
+  const retry = () => page.evaluate(() => window.dispatchEvent(new Event('online')));
+  // Queued after the second tab opened, and left waiting with the last.
+  await rename(page, stock, 'Sent after that');
+  await waitForQueuedWrites(page);
+  holding = [stock];
+  await retry();
+  await expect.poll(async () => (await syncStatus(page)).pending).toBe(2);
+  await expect.poll(() => pendingIds(second)).toEqual(await pendingIds(page));
+  await expect(saving).toBeVisible();
+
+  holding = [];
+  await retry();
+  await expect.poll(async () => (await syncStatus(page)).pending).toBe(0);
+  await expect(saving).toBeHidden();
+  expect(await syncStatus(second)).toMatchObject({ pending: 0, sharedTab: true });
+});
+
 test('a sign-out cut short with its tab leaves the account able to save', async ({
   page,
   isMobile,

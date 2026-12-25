@@ -85,6 +85,11 @@ export function getOwnPendingWriteIds() {
   return [...pendingIds].filter((id) => !elsewhereIds.has(id));
 }
 
+/** The writes counted here that another tab sends. */
+export function getPendingWriteIdsElsewhere() {
+  return [...pendingIds].filter((id) => elsewhereIds.has(id));
+}
+
 /** Whether this page saw the write with this transaction id reach the server, or fail for good. */
 export function isSettledWrite(id: string) {
   return settledIds.has(id);
