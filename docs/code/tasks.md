@@ -51,7 +51,9 @@ there.
 Both places hold BlockNote back until they have opened. Read-only text (a thread's comments) then
 takes its editor one painted frame at a time, text in view first and the rest when the page is
 idle, showing its `DescriptionPreview` until then (`useEditorTurn` in
-`DescriptionEditor/editorTurns.ts`, THR-284).
+`DescriptionEditor/editorTurns.ts`, THR-284). A comment keeps its editor
+when the server's copy arrives, and takes a new one when its text or an agent's color changes (its
+key in `TaskDetails/Comments.tsx`, by `lib/canonicalJson.ts`).
 
 ## The expanded pane and the workspace
 
