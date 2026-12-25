@@ -7,6 +7,9 @@ export const RELOAD_MS = 10_000;
  * of a hidden page from the fifth in a row.
  */
 const CHECKS = 4;
+/** Tabs in line have the lock for an instant each. One that keeps the outbox has it for longer. */
+const CLAIMS = 3;
+const CLAIM_PAUSE_MS = 50;
 
 /**
  * Lets one tab per user keep the outbox, by a Web Lock named after it. The library's own
@@ -64,6 +67,15 @@ export class OutboxLeader implements LeaderElection {
     });
   }
 
+  /** As `claim`, but not put off by another tab in line that has the lock just then. */
+  private async claimFromLine() {
+    for (let left = CLAIMS; left > 0; left--) {
+      if (await this.claim()) return true;
+      if (left > 1) await new Promise((resolve) => setTimeout(resolve, CLAIM_PAUSE_MS));
+    }
+    return false;
+  }
+
   private waitInLine() {
     const { signal } = this.stop;
     if (signal.aborted) return;
@@ -76,7 +88,7 @@ export class OutboxLeader implements LeaderElection {
           end = () => resolve(true);
         });
         const settled = Promise.race([ended, this.staysFree()])
-          .then((free) => free && this.claim())
+          .then((free) => free && this.claimFromLine())
           .then((leads) => {
             this.vacancy = null;
             if (leads) this.notify();
