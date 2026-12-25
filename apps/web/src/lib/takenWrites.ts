@@ -338,7 +338,8 @@ export class TakenWrites {
   /**
    * Ends the changes to a row that the server made before one that has streamed. They have streamed
    * too, or never will: Electric leaves out a transaction that changed nothing. Followed any
-   * further, one of those would take its place after newer changes and be shown over them.
+   * further, one of those would take its place after newer changes and be shown over them. Two that
+   * were sent at once may stream in the other order: then the row is right again a moment later.
    */
   private endBefore({ txid, mutation: { globalKey } }: Held) {
     for (const { held } of this.entries.values())

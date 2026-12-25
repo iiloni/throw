@@ -279,6 +279,23 @@ describe('a page that opens after a write was taken', () => {
     expect(next.text()).toBe('theirs');
   });
 
+  it('ends on what the server has when two changes were committed in the other order', async () => {
+    const kept = device();
+    kept.saved.position = at('10_0');
+    // Two tabs sent them at once. The first got its number first, and was committed last.
+    await kept.open().take('first', 'one', 7);
+    await kept.open().take('second', 'two', 8);
+    const page = kept.open();
+    await page.writes.restore();
+    page.stream(at('12_0'), { id: 'a', text: 'two' }, 8);
+    await settle();
+    page.stream(at('13_0'), { id: 'a', text: 'one' }, 7);
+    await settle();
+    expect(page.text()).toBe('one');
+    expect(kept.saved.row?.text).toBe('one');
+    expect(kept.taken.size).toBe(0);
+  });
+
   // An accepted limit (ADR 0002). Another device's change that streams first is as a rule older than
   // this one, which is still to come, and nothing here says that it never will: transaction ids are
   // not in the order of commits. No request in Throw answers with a transaction that never streams,
