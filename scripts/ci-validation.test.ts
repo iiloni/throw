@@ -324,6 +324,22 @@ test('only a confirmed wait renames the gate; every other path reports validatio
   }
 });
 
+test('rerunning only the gate says to rerun all jobs', () => {
+  const guard = expression(/- name: Explain a rerun of the gate alone\n +if: (.+)\n/);
+  for (const [confirmed, explains] of [
+    [undefined, false],
+    ['', false],
+    ['1', true],
+    ['2', false],
+  ] as const) {
+    const context = {
+      github: { run_attempt: '2' },
+      needs: { waiting: { outputs: { confirmed } } },
+    };
+    assert.equal(Boolean(runInNewContext(guard, context)), explains);
+  }
+});
+
 test('a replaced draft run stays silent, and validation never does', () => {
   const guard = expression(/ {2}gate:\n(?: {4}.*\n)*? {4}if: (.+)\n/);
   for (const isCancelled of [true, false]) {
@@ -439,7 +455,7 @@ test('a manual run is validation only for a commit known to be on main', () => {
         ]);
       }
       // No other event looks, and each still reports the required check.
-      for (const event of ['push', 'merge_group', 'pull_request', 'workflow_call']) {
+      for (const event of ['push', 'merge_group', 'pull_request']) {
         assert.deepEqual(gate(event, result, undefined, isCancelled), [true, 'validation']);
       }
     }

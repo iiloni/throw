@@ -361,6 +361,9 @@ jobs:
             });
             core.setOutput('current', pr.state === 'open' && pr.base.ref === eventPR.base.ref &&
               pr.head.sha === eventPR.head.sha && pr.labels.some(label => label.name === 'merge on pass'));
+      - name: Explain a rerun of the gate alone
+        if: needs.waiting.outputs.confirmed && needs.waiting.outputs.confirmed != github.run_attempt
+        run: echo '::error::Only the gate was rerun, so nothing looked for an earlier validation again. Use "Re-run all jobs".'
       - name: Require completed validation
         env:
           BEFORE_APPROVAL: ${{ needs.waiting.outputs.confirmed == github.run_attempt }}
