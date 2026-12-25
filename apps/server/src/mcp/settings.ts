@@ -38,21 +38,31 @@ function hostOf(url: string) {
 }
 
 /**
- * Whether everything a webhook follows is within the agent's projects. One for the whole
- * workspace, or for an agent's mentions beyond its project, takes every project.
+ * The webhooks an agent limited to some projects reaches: those that follow only its projects,
+ * and those that wake it, for its mentions anywhere too, since a linked webhook sends nothing
+ * from a project its agent does not reach. One for the whole workspace, or for another agent's
+ * mentions beyond one project, takes every project.
  */
 function follows(actor: McpActor) {
   if (actor.projectIds === null) return undefined;
-  return and(
-    inScope(actor, webhooks.projectId),
-    or(isNull(webhooks.mentionAgentId), eq(webhooks.agentTrigger, 'mentions')),
+  const own = eq(webhooks.mentionAgentId, actor.viaAgentId);
+  return or(
+    and(own, isNull(webhooks.projectId)),
+    and(
+      inScope(actor, webhooks.projectId),
+      or(own, isNull(webhooks.mentionAgentId), eq(webhooks.agentTrigger, 'mentions')),
+    ),
   );
 }
 
 /** The same, of a webhook as an earlier call described it. */
-const reachesView = (actor: McpActor, view: WebhookView) =>
-  actor.projectIds === null ||
-  (reaches(actor, view.project?.id ?? null) && view.agentTrigger !== 'project_and_mentions');
+function reachesView(actor: McpActor, view: WebhookView) {
+  if (actor.projectIds === null) return true;
+  const own = view.agent?.id === actor.viaAgentId;
+  return view.project
+    ? reaches(actor, view.project.id) && (own || view.agentTrigger !== 'project_and_mentions')
+    : own;
+}
 
 /** The owner's webhooks the agent can reach, without their addresses or secrets. */
 async function webhookViews(

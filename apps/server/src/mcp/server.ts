@@ -251,7 +251,7 @@ export function throwMcpServer(connection: McpActor | SharedCredential, instruct
   register(
     'list_webhooks',
     mcpTools.list_webhooks,
-    'List your owner’s webhooks in this workspace: what each follows, the agent it wakes, whether it is on and how its last delivery went. Requires Full access. An agent limited to some projects sees only webhooks that follow nothing outside them. Addresses are cut to their host, and signing secrets are never returned.',
+    'List your owner’s webhooks in this workspace: what each follows, the agent it wakes, whether it is on and how its last delivery went. Requires Full access. An agent limited to some projects sees only webhooks that follow nothing outside them, and those that wake it. Addresses are cut to their host, and signing secrets are never returned.',
     listWebhooksTool,
     true,
   );

@@ -321,12 +321,22 @@ describe.skipIf(!testPostgres)(
       expect(await settings(made.id)).toMatchObject({ enabled: true, agentChanges: [] });
     });
 
-    it('reaches only its owner’s webhooks that stay within its projects', async () => {
+    it('reaches only its owner’s webhooks that wake it or stay within its projects', async () => {
       const inside = await hook({ name: 'Inside', projectId: site.projectId });
       const own = await hook({
         name: 'Own mentions here',
         projectId: site.projectId,
         mentionAgentId: scoped.agentId,
+      });
+      const anywhere = await hook({
+        name: 'Own mentions anywhere',
+        mentionAgentId: scoped.agentId,
+      });
+      const both = await hook({
+        name: 'Site and own mentions',
+        projectId: site.projectId,
+        mentionAgentId: scoped.agentId,
+        agentTrigger: 'project_and_mentions',
       });
       const outside = [
         await hook({ name: 'Docs', projectId: docs.projectId }),
@@ -341,11 +351,13 @@ describe.skipIf(!testPostgres)(
       ];
       const theirs = await hook({ name: 'Theirs' }, stranger);
       expect(names((await call(lead.secret, 'list_webhooks')).data).sort()).toEqual(
-        [inside, own, ...outside].map(({ name }) => name).sort(),
+        [inside, own, anywhere, both, ...outside].map(({ name }) => name).sort(),
       );
       expect(names((await call(scoped.secret, 'list_webhooks')).data)).toEqual([
         'Inside',
         'Own mentions here',
+        'Own mentions anywhere',
+        'Site and own mentions',
       ]);
       // One it cannot reach answers just as one that does not exist.
       const off = { enabled: { before: true, after: false } };
@@ -356,6 +368,28 @@ describe.skipIf(!testPostgres)(
       expect((await edit(lead.secret, theirs.id, off)).error).toBe('Webhook not found.');
       expect((await edit(scoped.secret, inside.id, off)).data.outcome).toBe('applied');
       expect(await sql`SELECT name FROM webhooks WHERE NOT enabled`).toEqual([{ name: 'Inside' }]);
+
+      // Those that wake it, it can tune, until one is linked to another agent, retries included.
+      for (const { id } of [anywhere, both]) {
+        const operationId = uuidv7();
+        const tuned = (await edit(scoped.secret, id, off, operationId)).data;
+        expect(tuned).toMatchObject({ outcome: 'applied', current: { enabled: false } });
+        expect((await edit(scoped.secret, id, off, operationId)).data).toEqual(tuned);
+        await ok(await request(`webhooks/${id}`, 'PATCH', { mentionAgentId: lead.agentId }));
+        expect((await edit(scoped.secret, id, off, operationId)).error).toBe(nowhere);
+        await ok(await request(`webhooks/${id}`, 'PATCH', { mentionAgentId: scoped.agentId }));
+      }
+      // Not one whose project has left its reach, whose name it may not read.
+      await ok(
+        await request(`agents/${scoped.agentId}`, 'PATCH', { projectIds: [docs.projectId] }),
+      );
+      expect(names((await call(scoped.secret, 'list_webhooks')).data)).toEqual([
+        'Own mentions anywhere',
+        'Docs',
+      ]);
+      await ok(
+        await request(`agents/${scoped.agentId}`, 'PATCH', { projectIds: [site.projectId] }),
+      );
 
       const none = await caller('Nowhere', { projectIds: [] });
       expect((await call(none.secret, 'list_webhooks')).data.items).toEqual([]);

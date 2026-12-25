@@ -341,11 +341,12 @@ access, and existing Full agents gain them when the server is upgraded, which it
 | An agent's name, role line, color and icon, and its role instructions (above) | Its access tier, projects, pause, tokens and which agents a token acts as; creating, merging or deleting one |
 
 - **Reach.** An agent finds only its owner's webhooks in its workspace, and only those that
-  follow nothing outside its projects. One for the whole workspace, or for an agent's mentions
-  beyond one project (no project, or `project_and_mentions`), needs every project, whichever
-  agent it wakes. Any other answers as not found, as one that does not exist would, and
-  `list_webhooks` leaves it out. Reach is checked before a retry can return its saved answer,
-  and again against the project that answer names.
+  follow nothing outside its projects or that wake it. Its own may follow its mentions anywhere
+  (no project, or `project_and_mentions` with a project it reaches), as a linked webhook sends
+  nothing from a project its agent does not reach. One for the whole workspace, or for another
+  agent's mentions beyond one project, needs every project. Any other answers as not found, as
+  one that does not exist would, and `list_webhooks` leaves it out. Reach is checked before a
+  retry can return its saved answer, and again against the project and agent that answer names.
 - **Addresses.** A webhook's URL can hold a secret, so tools return only its host name. A
   delivery error passes only when it is one of Throw's own sentences (`publicDeliveryError`),
   as Node's can quote the address. The signing secret is never read.

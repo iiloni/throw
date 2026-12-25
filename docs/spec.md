@@ -95,8 +95,9 @@ integrations.
 - Outbound webhooks that wake an external agent when a workspace or project changes. Each
   sends a small signed notice and the agent reads the change from the MCP feed. A user
   creates them in Settings, where their address, secret and target stay. A Full agent can list
-  the ones within its projects and tune their filters, quiet window and whether they are on
-  ([ADR 0014](decisions/0014-mcp-server.md#webhook-and-agent-settings)). A webhook can filter by kind of change and source. A project webhook
+  the ones that wake it or stay within its projects and tune their filters, quiet window and
+  whether they are on ([ADR 0014](decisions/0014-mcp-server.md#webhook-and-agent-settings)).
+  A webhook can filter by kind of change and source. A project webhook
   can limit status changes to moves into or out of chosen statuses. Comments, edits, GitHub
   links, new tasks and deletions still count in every status. If someone renames a task
   while moving it, the webhook can announce just the title change. Webhooks run no rules
