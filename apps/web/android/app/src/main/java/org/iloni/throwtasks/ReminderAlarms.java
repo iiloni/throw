@@ -238,8 +238,10 @@ final class ReminderAlarms {
         // accent. A shade that shows app icons instead (SystemUI's notifications redesign) draws
         // the APK's manifest icon, which no app can change at runtime; preview builds use
         // Stable's there, as Catch does (THR-256).
+        // The small icon has its own drawable, cropped to the mark: the launcher's monochrome
+        // layer keeps the adaptive safe zone, which would halve the mark in the status bar.
         int icon = AppIcons.selectedIndex(context);
-        return new NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.mipmap.ic_launcher_monochrome)
+        return new NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_stat_throw)
                 .setColor(AppIcons.glowColor(context, icon))
                 .setContentTitle(title).setContentText(body.isEmpty() ? null : body)
                 .setCategory(NotificationCompat.CATEGORY_REMINDER).setPriority(NotificationCompat.PRIORITY_HIGH)

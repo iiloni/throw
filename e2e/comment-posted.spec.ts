@@ -78,14 +78,12 @@ async function expectPostedInView(page: Page, scope: Locator, text: string) {
  * scroll anchoring happens to keep a comment posted at the scroller's foot in view by itself,
  * where Firefox's does not, so anchoring is off.
  *
- * The comment's write is held meanwhile. The server's copy gives the card a new editor, whose
- * mount shortens the thread for a moment: anchoring keeps the reader's place through that, and
- * a slow page can sync after the scroll has come to rest, with nothing else to keep it
- * (THR-312). `sync` gives the browser its anchoring back, as readers have it, then lets the
- * write go.
+ * The comment's write is held meanwhile, so its sync is followed by itself once the scroll has
+ * come to rest. Anchoring stays off through it: the card keeps its editor as it takes the
+ * server's copy (THR-313), so nothing moves the thread.
  */
 async function appScrollsAlone(page: Page) {
-  const style = await page.addStyleTag({
+  await page.addStyleTag({
     content: '[data-slot="scroll-area-viewport"] { overflow-anchor: none }',
   });
   let release = () => {};
@@ -96,25 +94,24 @@ async function appScrollsAlone(page: Page) {
     if (route.request().method() === 'POST') await released;
     await route.continue();
   });
-  return async () => {
-    await style.evaluate((element) => element.parentNode?.removeChild(element));
-    release();
-  };
+  return release;
 }
 
-/** Lets the comment `text` sync: it takes the server's copy, and is still in full view. */
-async function expectInViewOnceSynced(
-  page: Page,
-  scope: Locator,
-  text: string,
-  sync: () => Promise<void>,
-) {
+/**
+ * Lets the comment `text` sync: it takes the server's copy in the editor it has (THR-313), and
+ * is still in full view.
+ */
+async function expectInViewOnceSynced(page: Page, scope: Locator, text: string, sync: () => void) {
   const posted = commentsIn(scope).filter({ hasText: text });
   await expect(posted.getByText('Pending sync')).toBeVisible();
-  await sync();
+  const editor = posted.locator('.bn-editor');
+  await expect(editor).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  const mounted = await editor.elementHandle();
+  sync();
   await expect(posted.getByText('Pending sync')).toHaveCount(0, { timeout: APP_LOAD_TIMEOUT });
-  await expect(posted.locator('.bn-editor')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
   await expectPostedInView(page, scope, text);
+  await expect(editor).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  expect(await editor.evaluate((element, before) => element === before, mounted)).toBe(true);
 }
 
 /**

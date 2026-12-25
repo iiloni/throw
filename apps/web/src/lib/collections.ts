@@ -669,14 +669,20 @@ async function pushWrites({
   const accepted = new Set<PendingMutation>();
   /** Those of requests that it named no transaction for, which would tell when they stream. */
   const unnamed = new Set<PendingMutation>();
+  const requests = [...requestsOf(mutations)];
+  /** How many of them are through. */
+  let through = 0;
+  if (!executor.isOfflineEnabled) sentDirectly.add(transaction.id);
   try {
+    if (discarded.has(transaction.id)) throw new NonRetriableError('Discarded');
     // A workspace must exist before its projects. Preserve mutation order, also during a
     // retry after only the first requests reached the server.
-    for (const [mutation, ...carried] of requestsOf(mutations)) {
+    for (const [index, [mutation, ...carried]] of requests.entries()) {
+      through = index;
       const places = await placesOf([mutation, ...carried]);
       const sent = send(mutation, mutations, idempotencyKey, transaction.metadata);
       if (!sent) continue;
-      const response = await sent.request;
+      const response = ownAnswer(await sent.request);
       const columns = refusedColumns((response.refused ?? []).map(({ field }) => field));
       for (const each of [mutation, ...carried]) {
         accepted.add(each);
@@ -699,7 +705,15 @@ async function pushWrites({
       if (columns.length > 0) refused.push({ mutation, columns });
     }
   } catch (error) {
-    const classified = classifyWriteError(error, transaction.metadata.quiet === true);
+    const quiet = transaction.metadata.quiet === true || discarded.has(transaction.id);
+    const classified = classifyWriteError(error, quiet);
+    // What was sent directly is undone rather than tried again, so it holds nothing up.
+    if (classified instanceof BlockedError && !sentDirectly.has(transaction.id))
+      noteBlocked(
+        transaction.id,
+        requests.slice(through).map(([mutation]) => mutation),
+      );
+    else updateSyncStatus({ blocked: null });
     // An unnamed one stays in a write that is tried again, or this page would show the row without it.
     // The server knows it from the last time.
     const isRetried = !(classified instanceof NonRetriableError);
@@ -714,7 +728,7 @@ async function pushWrites({
     }
     throw classified;
   }
-  updateSyncStatus({ offline: false, signedOut: false });
+  updateSyncStatus({ offline: false, signedOut: false, blocked: null });
   // Now rather than once it streams back: if this page closed in between, the next one would send
   // it again, over anything newer. That page shows it instead. The outbox removes it once more.
   await leaveOutbox(transaction.id, refused, taken);
@@ -1150,6 +1164,7 @@ function send(
           changeId: changeIdFor(idempotencyKey, key),
           changes: { secondaryTags: [{ tagId: row.tagId, present: mutation.type !== 'delete' }] },
         })
+        .then(ownAnswer)
         .then((response) => {
           reportRefusedChanges(row.taskId, response.refused, changeIdFor(idempotencyKey, key));
           return response;
@@ -1173,22 +1188,25 @@ function send(
         );
         if (!body) return null;
         return sending(
-          api.updateTask(key, body).then((response) => {
-            if (body.changes.description) {
-              try {
-                settleDescriptionDraft(
-                  key,
-                  body.changes.description.after,
-                  response.refused.some((field) => field.field === 'description'),
-                );
-              } catch {
-                // A recovery draft must not turn an acknowledged write into a retry.
-                toast.error('Description recovery could not be stored on this device');
+          api
+            .updateTask(key, body)
+            .then(ownAnswer)
+            .then((response) => {
+              if (body.changes.description) {
+                try {
+                  settleDescriptionDraft(
+                    key,
+                    body.changes.description.after,
+                    response.refused.some((field) => field.field === 'description'),
+                  );
+                } catch {
+                  // A recovery draft must not turn an acknowledged write into a retry.
+                  toast.error('Description recovery could not be stored on this device');
+                }
               }
-            }
-            reportRefusedChanges(key, response.refused, body.changeId);
-            return response;
-          }),
+              reportRefusedChanges(key, response.refused, body.changeId);
+              return response;
+            }),
           tasksCollection,
         );
       }
@@ -1319,6 +1337,10 @@ function classifyWriteError(error: unknown, quiet: boolean): Error {
   if (error instanceof CompatibilityError) return new Error(error.message);
   if (error instanceof NonRetriableError) return reject(error.message, quiet);
   if (error instanceof z.ZodError) return reject('Invalid change', quiet);
+  if (error instanceof BlockedError) {
+    updateSyncStatus({ offline: false });
+    return error;
+  }
   if (error instanceof ApiError) {
     if (error.status === 401) {
       // A replaced token says nothing about the current session; the retry sends the new one.
@@ -1331,6 +1353,7 @@ function classifyWriteError(error: unknown, quiet: boolean): Error {
     }
     // Refused, so the server is there, and no later success of this write will say so.
     updateSyncStatus({ offline: false });
+    if (!error.refused) return new BlockedError();
     // A 404 is an edit to something deleted on another device before it arrived.
     if (error.status === 404) return reject('It was deleted on another device.', quiet);
     return reject(writeRefusalMessage(error.message) ?? 'The server turned it down.', quiet);
@@ -1338,6 +1361,78 @@ function classifyWriteError(error: unknown, quiet: boolean): Error {
   // `fetch` rejects when the server cannot be reached.
   updateSyncStatus({ offline: true });
   return new Error('Server unreachable');
+}
+
+/** Something in front of the server refused a write, which says nothing about the write itself. */
+class BlockedError extends Error {
+  constructor() {
+    super('Refused on the way to the server');
+  }
+}
+
+/**
+ * Every write route of every server names a transaction, or null. A sign-in page or a gateway that
+ * answers with JSON of its own does not, and the server never saw the write.
+ */
+function ownAnswer<Answer extends WriteResponse>(answer: Answer): Answer {
+  if ((answer as Partial<WriteResponse> | null)?.txid === undefined) throw new BlockedError();
+  return answer;
+}
+
+/** Writes this tab sent without the outbox, which nothing sends again. */
+const sentDirectly = new Set<string>();
+
+/** Writes the user gave up on, which are dropped in place of their next try. */
+const discarded = new Set<string>();
+
+const changeNames: Record<keyof typeof writableCollections, string> = {
+  workspaces: 'Workspace',
+  projects: 'Project',
+  statuses: 'Status',
+  tasks: 'Task',
+  comments: 'Comment on',
+  commentReactions: 'Reaction on',
+  tags: 'Tag',
+  taskTags: 'Tags of',
+  taskRelations: 'Relation of',
+  reminders: 'Reminder for',
+  commentReads: 'Read mark on',
+  notifications: 'Read mark on',
+};
+
+/** What a write changes, for the user to tell which one it is. */
+function changeLabel({ collection, type, original, modified }: PendingMutation) {
+  const [name] = Object.entries(writableCollections).find(([, { id }]) => id === collection.id)!;
+  const noun = changeNames[name as keyof typeof changeNames];
+  const row = (type === 'delete' ? original : modified) as Partial<
+    Record<'title' | 'name' | 'taskId' | 'sourceTaskId', string>
+  >;
+  const title =
+    row.title ?? row.name ?? tasksCollection.get(row.taskId ?? row.sourceTaskId ?? '')?.title;
+  return title ? `${noun} “${title}”` : noun.replace(/ \w+$/, '');
+}
+
+/** Notes the write that is held up, by the changes of it that are left to send. */
+function noteBlocked(id: string, [first, ...others]: PendingMutation[]) {
+  if (!first) return;
+  const label = `${changeLabel(first)}${others.length > 0 ? ` and ${others.length} more` : ''}`;
+  const { blocked } = getSyncStatus();
+  if (blocked?.id !== id || blocked.label !== label) updateSyncStatus({ blocked: { id, label } });
+}
+
+/**
+ * Drops a change that something in front of the server keeps refusing, and undoes it here, so that
+ * the ones after it are sent. One that gets through after all before then stays.
+ */
+export async function discardBlockedWrite(id: string) {
+  if (getSyncStatus().blocked?.id !== id) return;
+  discarded.add(id);
+  // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to send before the wait is over.
+  const sender = executor['executor'];
+  // It may be on its way now, which can end in another wait.
+  await sender?.executeAll();
+  sender?.resetRetryDelays();
+  await sender?.executeAll();
 }
 
 function reject(reason: string, quiet: boolean) {
@@ -1572,6 +1667,15 @@ for (const queued of await executor.peekOutbox().catch(() => [])) {
   addPendingWrite(queued.id, { elsewhere: !executor.isOfflineEnabled });
 }
 
+/** Why this device could not keep a write that the server did not refuse. */
+function unsentReason(id: string, error: unknown) {
+  // By how it was sent, not by which tab has the outbox now: this one may have taken it over since.
+  if (!sentDirectly.has(id)) return 'It could not be stored on this device.';
+  return error instanceof BlockedError
+    ? 'Something between this device and your server refused it.'
+    : 'Throw is open in another tab, and only that tab can save changes offline.';
+}
+
 /**
  * Applies the changes `mutate` makes to the collections optimistically and queues them for
  * the server. The returned transaction's `isPersisted.promise` settles once the server has
@@ -1614,13 +1718,8 @@ export function write(
       settlePendingWrite(transaction.id);
       // `pushWrites` reports the changes the server refused. Anything else failed on the
       // device: in a tab without the outbox, a write that could not be sent straight away.
-      if (!(error instanceof NonRetriableError) && !quiet) {
-        reportUnsaved(
-          getSyncStatus().sharedTab
-            ? 'Throw is open in another tab, and only that tab can save changes offline.'
-            : 'It could not be stored on this device.',
-        );
-      }
+      if (!(error instanceof NonRetriableError) && !quiet)
+        reportUnsaved(unsentReason(transaction.id, error));
     },
   );
   return transaction;

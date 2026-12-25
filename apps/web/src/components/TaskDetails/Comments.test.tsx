@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { type Comment, type CommentReaction, mentionLink, type mentionNames } from '@throw/shared';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { LONG_PRESS_MS } from '@/components/ui/context-menu';
+import { haptics } from '@/lib/haptics';
 import { CommentComposer } from './CommentComposer';
 import { CommentList, CommentPrompt } from './Comments';
 
@@ -18,8 +20,8 @@ const fake = vi.hoisted(() => ({
   editComment: vi.fn(),
   toggleReaction: vi.fn(() => true),
   desktop: true,
-  pointerFine: true,
   mentionables: [] as Parameters<typeof mentionNames>[0],
+  looks: '',
 }));
 
 vi.mock('@/lib/collections', () => ({ signedInUserId: 'me' }));
@@ -30,14 +32,14 @@ vi.mock('@/lib/comments', () => ({
 }));
 vi.mock('@/lib/media', () => ({
   useDesktop: () => fake.desktop,
-  useMedia: (query: string) => (query === '(pointer: fine)' ? fake.pointerFine : false),
+  useMedia: () => false,
 }));
 vi.mock('@/lib/mentionables', async () => {
   const { mentionNames } = await import('@throw/shared');
   const { useMemo } = await import('react');
   return {
     useMentionNames: () => useMemo(() => mentionNames(fake.mentionables), []),
-    useAgentLooksKey: () => '',
+    useAgentLooksKey: () => fake.looks,
     useMentionables: () => fake.mentionables,
     useAgent: (_workspaceId: string, agentId: string | null | undefined) =>
       fake.mentionables.find((item) => item.kind === 'agent' && item.id === agentId) ?? null,
@@ -84,7 +86,7 @@ const list = (comments: Comment[], pending = false) =>
 beforeEach(() => {
   vi.clearAllMocks();
   fake.desktop = true;
-  fake.pointerFine = true;
+  fake.looks = '';
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: false,
     media: query,
@@ -165,6 +167,28 @@ it('names an agent’s comment by its agent, in its color, with the token as its
 it('marks a comment the server has not dated yet', () => {
   render(<CommentList loading={false} comments={list([comment({ createdAt: null })], true)} />);
   expect(screen.getByRole('article', { name: 'You commented' })).toHaveTextContent('Pending sync');
+});
+
+it('keeps its editor when the server’s copy only reorders the keys, and redraws a real change', () => {
+  const thread = (item: Comment, pending = false) => (
+    <CommentList loading={false} comments={list([item], pending)} />
+  );
+  const { rerender } = render(thread(comment({ createdAt: null }), true));
+  const posted = screen.getByText('Ready for review');
+  // As `jsonb` returns it.
+  const synced = [{ content: [{ text: 'Ready for review', type: 'text' }], type: 'paragraph' }];
+  rerender(thread(comment({ body: synced })));
+  expect(screen.queryByText('Pending sync')).toBeNull();
+  expect(screen.getByText('Ready for review')).toBe(posted);
+
+  rerender(thread(comment({ body: body('Shipped') })));
+  const edited = screen.getByText('Shipped');
+  expect(edited).not.toBe(posted);
+
+  // An agent's color, which a drawn mention reads once.
+  fake.looks = 'agent:blue';
+  rerender(thread(comment({ body: body('Shipped') })));
+  expect(screen.getByText('Shipped')).not.toBe(edited);
 });
 
 it('asks before deleting, and keeps the comment when told to', () => {
@@ -573,19 +597,75 @@ describe('the comment menu (THR-282)', () => {
     expect(items()).toEqual(['Reply', 'Add reaction']);
   });
 
-  it('has none where there is nothing to do, nor on a touch screen', () => {
+  it('has none where there is nothing to do', () => {
     render(<CommentList loading={false} comments={list([other])} />);
     fireEvent.contextMenu(screen.getByRole('article', { name: 'Another member commented' }));
     expect(screen.queryByRole('menu')).toBeNull();
   });
 
-  it('leaves a finger’s hold to select text', () => {
-    fake.pointerFine = false;
-    render(<CommentList loading={false} comments={list([comment()])} onReply={vi.fn()} />);
-    const own = screen.getByRole('article', { name: 'You commented' });
-    expect(own).not.toHaveClass('select-none');
-    fireEvent.contextMenu(own);
-    expect(screen.queryByRole('menu')).toBeNull();
+  describe('from a finger’s hold (THR-323)', () => {
+    const touch = { pointerType: 'touch', pointerId: 1, button: 0, clientX: 40, clientY: 40 };
+    const hold = (element: Element) => {
+      fireEvent.pointerDown(element, touch);
+      act(() => vi.advanceTimersByTime(LONG_PRESS_MS));
+    };
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it('opens, felt, with Copy text beside what the comment allows', async () => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+      render(
+        <CommentList loading={false} comments={list([other])} reactions={[]} onReply={vi.fn()} />,
+      );
+      hold(screen.getByText('Ready for review'));
+      expect(items()).toEqual(['Reply', 'Add reaction', 'Copy text']);
+      expect(haptics.longPress).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        fireEvent.click(within(menu()).getByRole('menuitem', { name: 'Copy text' }));
+      });
+      expect(writeText).toHaveBeenCalledWith('Ready for review');
+    });
+
+    it('still offers the text of a comment with nothing else to do', () => {
+      render(<CommentList loading={false} comments={list([other])} />);
+      hold(screen.getByText('Ready for review'));
+      expect(items()).toEqual(['Copy text']);
+    });
+
+    it('opens nothing on a comment with no text and nothing to do', () => {
+      render(<CommentList loading={false} comments={list([{ ...other, body: body('') }])} />);
+      hold(screen.getByRole('article', { name: 'Another member commented' }));
+      expect(screen.queryByRole('menu')).toBeNull();
+    });
+
+    it('leaves a held button, and a comment being edited, alone', () => {
+      render(<CommentList loading={false} comments={list([comment()])} onReply={vi.fn()} />);
+      const own = screen.getByRole('article', { name: 'You commented' });
+      const edit = within(own).getByRole('button', { name: 'Edit comment' });
+      hold(edit);
+      // Past Radix's own, longer hold too.
+      act(() => vi.advanceTimersByTime(1000));
+      expect(screen.queryByRole('menu')).toBeNull();
+      fireEvent.pointerUp(edit, touch);
+      fireEvent.click(edit);
+      hold(within(own).getByRole('region', { name: 'Comment editor' }));
+      act(() => vi.advanceTimersByTime(1000));
+      expect(screen.queryByRole('menu')).toBeNull();
+      expect(own.className).not.toContain('select-none');
+    });
+
+    it('goes by the pointer in use where a device has both', () => {
+      render(<CommentList loading={false} comments={list([comment()])} />);
+      const own = screen.getByRole('article', { name: 'You commented' });
+      hold(own);
+      expect(items()).toEqual(['Copy text', 'Edit comment', 'Delete comment']);
+      fireEvent.pointerUp(own, touch);
+      fireEvent.keyDown(menu(), { key: 'Escape' });
+      fireEvent.pointerDown(own, { ...touch, pointerType: 'mouse', button: 2 });
+      fireEvent.contextMenu(own);
+      expect(items()).toEqual(['Edit comment', 'Delete comment']);
+    });
   });
 
   it('leaves a link’s right click to the browser', () => {

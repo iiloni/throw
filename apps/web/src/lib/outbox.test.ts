@@ -143,6 +143,12 @@ Object.defineProperty(navigator, 'locks', {
   },
 });
 
+/** An answer to a write: a refusal of Throw's server, or of something in front of it. */
+async function answer(code: number, { refused }: { refused: boolean }) {
+  const { ApiError } = await import('./api');
+  return new ApiError(code, 'Refused', false, undefined, refused);
+}
+
 let collections: typeof import('./collections');
 let status: typeof import('./syncStatus');
 
@@ -214,14 +220,144 @@ it('is done with a write once the server has it, not once it streams back', asyn
 });
 
 it('is not offline once the server has refused a change', async () => {
-  const { ApiError } = await import('./api');
   mocks.send.mockRejectedValueOnce(new TypeError('Failed to fetch'));
-  mocks.send.mockRejectedValue(new ApiError(404, 'Not found'));
+  mocks.send.mockRejectedValue(await answer(404, { refused: true }));
   create('1', 'Kitchen');
   await vi.waitFor(() => expect(status.getSyncStatus().offline).toBe(true));
   // The retry has an answer, though not the one hoped for.
   await vi.waitFor(() => expect(status.getSyncStatus().pending).toBe(0), { timeout: 5000 });
   expect(status.getSyncStatus().offline).toBe(false);
+});
+
+describe('a change that something in front of the server refuses', () => {
+  const label = 'Workspace “Kitchen”';
+
+  it.each([400, 403, 404, 413, 422])('is kept, and sent before the next (%i)', async (code) => {
+    mocks.send.mockRejectedValue(await answer(code, { refused: false }));
+    const { id } = create('1', 'Kitchen');
+    create('2', 'Garden');
+    await vi.waitFor(() => expect(status.getSyncStatus().blocked).toEqual({ id, label }));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(names()).toEqual(['Kitchen', 'Garden']);
+    expect(new Set(sent())).toEqual(new Set(['Kitchen']));
+    expect(mocks.stored.size).toBe(2);
+
+    await load();
+    expect(names()).toEqual(['Kitchen', 'Garden']);
+    await vi.waitFor(() => expect(status.getSyncStatus().blocked).toEqual({ id, label }));
+    mocks.send.mockReset().mockResolvedValue({ txid: null });
+    window.dispatchEvent(new Event('online'));
+    await vi.waitFor(() => expect(sent()).toEqual(['Kitchen', 'Garden']));
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    expect(status.getSyncStatus()).toMatchObject({ pending: 0, blocked: null, offline: false });
+    expect(mocks.toast).not.toHaveBeenCalled();
+  });
+
+  it.each([{ status: 'ok' }, null, []])(
+    'is kept when that says it went well, in words of its own (%j)',
+    async (foreign) => {
+      mocks.send.mockResolvedValueOnce(foreign);
+      create('1', 'Kitchen');
+      await vi.waitFor(() => expect(status.getSyncStatus().blocked).toMatchObject({ label }));
+      expect(mocks.stored.size).toBe(1);
+      window.dispatchEvent(new Event('online'));
+      await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+      expect(sent()).toEqual(['Kitchen', 'Kitchen']);
+    },
+  );
+
+  it('is named by what was refused, not by the rows that go with it', async () => {
+    const { tagsCollection, tasksCollection, commentsCollection, write } = collections;
+    const [tag, task, other] = ['a', 'b', 'c'].map(
+      (last) => `019bd4c0-0000-7000-8000-00000000000${last}`,
+    ) as [string, string, string];
+    const synced = (collection: object) =>
+      (collection as { _state: { syncedData: Map<string, object> } })._state.syncedData;
+    synced(tagsCollection).set(tag, { id: tag, name: 'Urgent', projectId: other, parentId: null });
+    synced(tasksCollection).set(task, {
+      id: task,
+      workspaceId: other,
+      projectId: other,
+      number: 1,
+      title: 'Bake',
+      description: [],
+      priority: 3,
+      size: null,
+      statusId: other,
+      parentId: null,
+      primaryTagId: tag,
+      position: 'a0',
+      createdAt: '2026-12-01T08:00:00.000Z',
+      closedAt: null,
+      deletedAt: null,
+      descriptionVersion: null,
+    });
+    synced(commentsCollection).set(other, { id: other, taskId: task });
+    mocks.request.mockRejectedValue(await answer(403, { refused: false }));
+    write(() => {
+      tasksCollection.update(task, (draft) => {
+        draft.primaryTagId = null;
+      });
+      tagsCollection.delete(tag);
+      commentsCollection.delete(other);
+    }).isPersisted.promise.catch(() => {});
+    await vi.waitFor(() =>
+      expect(status.getSyncStatus().blocked?.label).toBe('Tag “Urgent” and 1 more'),
+    );
+  });
+
+  it('is offline rather than blocked once the connection is gone', async () => {
+    mocks.send.mockRejectedValueOnce(await answer(403, { refused: false }));
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    create('1', 'Kitchen');
+    await vi.waitFor(() => expect(status.getSyncStatus().blocked).not.toBeNull());
+    await vi.waitFor(
+      () => expect(status.getSyncStatus()).toMatchObject({ blocked: null, offline: true }),
+      { timeout: 5000 },
+    );
+  });
+
+  it.each(['waiting', 'being sent'])(
+    'can be discarded, which sends the next (while it is %s)',
+    async (when) => {
+      const refusal = await answer(403, { refused: false });
+      mocks.send.mockRejectedValue(refusal);
+      const { id } = create('1', 'Kitchen');
+      create('2', 'Garden');
+      await vi.waitFor(() => expect(status.getSyncStatus().blocked).not.toBeNull());
+      let refuse = () => {};
+      if (when === 'being sent') {
+        mocks.send.mockReturnValueOnce(
+          new Promise((_, reject) => {
+            refuse = () => reject(refusal);
+          }),
+        );
+        const tries = sent().length;
+        window.dispatchEvent(new Event('online'));
+        await vi.waitFor(() => expect(sent()).toHaveLength(tries + 1));
+      }
+      mocks.send.mockClear().mockImplementation(async () => ({ txid: null }));
+      const discarding = collections.discardBlockedWrite(id);
+      refuse();
+      await discarding;
+      await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+      expect(sent()).toEqual(['Garden']);
+      expect(names()).not.toContain('Kitchen');
+      expect(status.getSyncStatus()).toMatchObject({ pending: 0, blocked: null });
+      expect(mocks.toast).not.toHaveBeenCalled();
+    },
+  );
+
+  it('is not discarded once it got through', async () => {
+    mocks.send.mockRejectedValueOnce(await answer(403, { refused: false }));
+    const { id } = create('1', 'Kitchen');
+    await vi.waitFor(() => expect(status.getSyncStatus().blocked).not.toBeNull());
+    window.dispatchEvent(new Event('online'));
+    await vi.waitFor(() => expect(status.getSyncStatus().pending).toBe(0));
+    await collections.discardBlockedWrite(id);
+    expect(sent()).toEqual(['Kitchen', 'Kitchen']);
+    expect(names()).toEqual([]);
+  });
 });
 
 describe('taking the outbox over from a tab that closed', () => {
@@ -327,6 +463,38 @@ describe('taking the outbox over from a tab that closed', () => {
     await expect(create('2', 'Garden').isPersisted.promise).rejects.toThrow('Server unreachable');
     expect(names()).toEqual([]);
     expect(mocks.stored.size).toBe(1);
+    expect(mocks.toast).toHaveBeenCalledExactlyOnceWith('A change could not be saved', {
+      description: 'Throw is open in another tab, and only that tab can save changes offline.',
+    });
+  });
+
+  it('undoes one that something in front of the server refuses, and says so', async () => {
+    await follow();
+    mocks.send.mockRejectedValue(await answer(403, { refused: false }));
+    await expect(create('2', 'Garden').isPersisted.promise).rejects.toThrow();
+    expect(names()).toEqual([]);
+    // Nothing waits for it: this tab does not try again.
+    expect(status.getSyncStatus().blocked).toBeNull();
+    expect(mocks.toast).toHaveBeenCalledExactlyOnceWith('A change could not be saved', {
+      description: 'Something between this device and your server refused it.',
+    });
+  });
+
+  it('says why one could not be saved that it sent before it took the outbox over', async () => {
+    await follow();
+    let lose = () => {};
+    mocks.send.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        lose = () => reject(new TypeError('Failed to fetch'));
+      }),
+    );
+    const { promise } = create('2', 'Garden').isPersisted;
+    promise.catch(() => {});
+    await vi.waitFor(() => expect(sent()).toEqual(['Garden']));
+    await handOver();
+    await vi.waitFor(() => expect(status.getSyncStatus().sharedTab).toBe(false));
+    lose();
+    await expect(promise).rejects.toThrow('Server unreachable');
     expect(mocks.toast).toHaveBeenCalledExactlyOnceWith('A change could not be saved', {
       description: 'Throw is open in another tab, and only that tab can save changes offline.',
     });
@@ -600,8 +768,8 @@ describe('changes to one row', () => {
       await vi.advanceTimersByTimeAsync(100);
     }
     const refusal = async (code: number) => {
-      const { ApiError } = await import('./api');
-      return () => Promise.reject(new ApiError(code, 'Refused'));
+      const error = await answer(code, { refused: true });
+      return () => Promise.reject(error);
     };
 
     it.each([false, true])('drops it for good (queued before a reload: %s)', async (reloads) => {
@@ -948,11 +1116,10 @@ describe('changes to one row', () => {
     });
 
     it('are what a row goes back to when a later change is refused', async () => {
-      const { ApiError } = await import('./api');
       mocks.request
         .mockReset()
         .mockResolvedValueOnce({ txid: 9 })
-        .mockRejectedValueOnce(new ApiError(409, 'Refused'))
+        .mockRejectedValueOnce(await answer(409, { refused: true }))
         .mockRejectedValue(new TypeError('Failed to fetch'));
       change('projects', { name: 'Yard' });
       change('projects', { name: 'Refused' });
@@ -1060,8 +1227,7 @@ describe('changes to one row', () => {
       });
 
       it('stay when the server refuses the rest', async () => {
-        const { ApiError } = await import('./api');
-        await halfTake(new ApiError(409, 'Refused'));
+        await halfTake(await answer(409, { refused: true }));
         await vi.waitFor(() => expect(queued()).toEqual([]));
         await vi.advanceTimersByTimeAsync(100);
         expect(shown('comments')).toMatchObject({ body: edited });

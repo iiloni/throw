@@ -6,6 +6,7 @@ import {
 } from '@throw/shared';
 import {
   CloudUpload,
+  Copy,
   PanelRightClose,
   Pencil,
   PenLine,
@@ -32,6 +33,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { toast } from 'sonner';
 import { AgentAvatar } from '@/components/AgentAvatar/AgentAvatar';
 import { LazyDescriptionEditor } from '@/components/DescriptionEditor/LazyDescriptionEditor';
 import { Hint } from '@/components/Hint/Hint';
@@ -46,10 +48,13 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
+import { blockText } from '@/lib/blockText';
+import { canonicalJson } from '@/lib/canonicalJson';
+import { copyText } from '@/lib/clipboard';
 import { signedInUserId } from '@/lib/collections';
 import { deleteComment, editComment } from '@/lib/comments';
 import { haptics } from '@/lib/haptics';
-import { useDesktop, useMedia } from '@/lib/media';
+import { useDesktop } from '@/lib/media';
 import { useAgent, useAgentLooksKey, useMentionNames } from '@/lib/mentionables';
 import { animateSteadySpring, curves, springs, stopSteady } from '@/lib/motion';
 import type { TimelineItem } from '@/lib/timeline';
@@ -373,15 +378,12 @@ function AgentPill({ agent, tokenName }: { agent: Mentionable | null; tokenName:
 }
 
 /**
- * One comment. Its author edits it in place: the text gives way to the editor on the same
- * card, and the card springs between their heights.
- */
-/**
  * Whether a right click on a comment is for the browser's own menu: on a link, or on text
  * selected in it, where copying or opening the link is what is wanted.
  */
 function wantsNativeMenu(event: React.MouseEvent<HTMLElement>) {
   if (event.target instanceof Element && event.target.closest('a[href]')) return true;
+  if (touched(event.currentTarget)) return false;
   const selection = window.getSelection();
   return (
     selection !== null &&
@@ -391,6 +393,34 @@ function wantsNativeMenu(event: React.MouseEvent<HTMLElement>) {
   );
 }
 
+/**
+ * Which pointer last came to a comment, kept on its card (`data-pointer`): a tablet with a mouse
+ * and a laptop with a touch screen have both, so the device cannot say. A finger's hold opens the
+ * menu, so the text under it is not selectable; a mouse still selects it. Written to the element
+ * rather than to state, so a touch that only scrolls past redraws nothing.
+ */
+function followPointer(event: React.PointerEvent<HTMLElement>) {
+  event.currentTarget.dataset.pointer = event.pointerType === 'mouse' ? 'mouse' : 'touch';
+}
+const touched = (card: HTMLElement) => card.dataset.pointer === 'touch';
+
+/** What a finger taps in a comment rather than reads, where a hold opens no menu. */
+const leavesHold = (target: Element) =>
+  target.closest('a[href], button, img, input, .mention, .task-ref') !== null;
+
+async function copyComment(text: string) {
+  try {
+    await copyText(text);
+    toast('Comment copied');
+  } catch {
+    toast('Could not copy the comment');
+  }
+}
+
+/**
+ * One comment. Its author edits it in place: the text gives way to the editor on the same
+ * card, and the card springs between their heights.
+ */
 const CommentCard = memo(function CommentCard({
   comment,
   pending,
@@ -426,11 +456,14 @@ const CommentCard = memo(function CommentCard({
   const body = useMemo(() => withMentionNames(comment.body, names), [comment.body, names]);
   const looks = useAgentLooksKey(comment.workspaceId);
   // A mouse finds the header's actions on hover, at the comment's top: a right click anywhere
-  // on a long one offers them where it is read (THR-282). A finger always sees them, and holds
-  // to select text.
-  const pointerFine = useMedia('(pointer: fine)');
+  // on a long one offers them where it is read (THR-282). A finger holds the comment for them
+  // (THR-323), and can copy its text there, since its hold no longer selects any.
   const ownActions = own && !editing && !deleting;
-  const menu = pointerFine && (canReply || canReact || ownActions);
+  const menu = canReply || canReact || ownActions;
+  const text = useMemo(() => blockText(body), [body]);
+  const copyable = !editing && text !== '';
+  const [byTouch, setByTouch] = useState(false);
+  const canCopy = copyable && byTouch;
   const article = (
     <article
       aria-label={`${speaker(comment, agent?.name)} commented`}
@@ -439,8 +472,12 @@ const CommentCard = memo(function CommentCard({
         'group/comment px-3.5 pt-2.5 pb-3 transition-shadow duration-200 sm:px-4',
         editing && 'focus-within:ring-ring/45',
       )}
+      onPointerEnter={followPointer}
+      onPointerDown={followPointer}
       onContextMenuCapture={(event) => {
-        if (wantsNativeMenu(event)) event.stopPropagation();
+        const touch = touched(event.currentTarget);
+        if (wantsNativeMenu(event) || (!menu && !touch)) event.stopPropagation();
+        else setByTouch(touch);
       }}
     >
       <div className="flex min-h-7 items-center gap-2.5">
@@ -549,7 +586,8 @@ const CommentCard = memo(function CommentCard({
           ) : (
             <div className="comment-body">
               <LazyDescriptionEditor
-                key={`${looks}|${JSON.stringify(body)}`}
+                // The server's copy has the same text with its keys reordered: it keeps the editor.
+                key={`${looks}|${canonicalJson(body)}`}
                 initialContent={body}
                 referencesFor={comment.taskId}
                 mentionsIn={comment.workspaceId}
@@ -619,20 +657,27 @@ const CommentCard = memo(function CommentCard({
     <ContextMenu>
       <ContextMenuTrigger
         asChild
-        disabled={!menu}
-        // The text stays selectable, and a finger's hold keeps the browser's own callout.
-        className="select-auto [-webkit-touch-callout:default]"
+        disabled={!menu && !copyable}
+        leavesHold={leavesHold}
+        // A mouse selects the text, and so does a finger while the comment is edited.
+        className={cn(
+          'select-auto [&_a]:[-webkit-touch-callout:default]',
+          !editing &&
+            'data-[pointer=touch]:select-none pointer-coarse:not-data-[pointer=mouse]:select-none',
+        )}
       >
         {article}
       </ContextMenuTrigger>
       <ContextMenuContent
         aria-label="Comment actions"
         data-comment-menu={comment.id}
+        // React passes its touches on to the task's tabs, which it is drawn over.
+        data-no-swipe=""
         // Focus stays where it was rather than going back to the comment, which would scroll a
         // long one to its top.
         onCloseAutoFocus={(event) => event.preventDefault()}
       >
-        {(canReply || canReact) && (
+        {(canReply || canReact || canCopy) && (
           <ContextMenuGroup>
             {canReply && (
               <ContextMenuItem onSelect={() => onReply(comment.id)}>
@@ -652,11 +697,17 @@ const CommentCard = memo(function CommentCard({
                 Add reaction
               </ContextMenuItem>
             )}
+            {canCopy && (
+              <ContextMenuItem onSelect={() => void copyComment(text)}>
+                <Copy />
+                Copy text
+              </ContextMenuItem>
+            )}
           </ContextMenuGroup>
         )}
         {ownActions && (
           <ContextMenuGroup>
-            {(canReply || canReact) && <ContextMenuSeparator />}
+            {(canReply || canReact || canCopy) && <ContextMenuSeparator />}
             <ContextMenuItem
               onSelect={() => {
                 setPicking(false);

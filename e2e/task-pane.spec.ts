@@ -255,10 +255,19 @@ test('task fields, actions, subtasks and task links work in the split pane and p
   ).toBeVisible();
   if (isMobile) await expect(page.getByLabel('Task beneath', { exact: true })).toHaveCount(1);
   // Left as it was made, it was never wanted: it goes, rather than stay as an untitled task.
+  // The server not having it yet looks the same, so wait until it is asked to delete it.
+  const discarded = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'DELETE' && /\/api\/tasks\/[^/]+$/.test(response.url()),
+    { timeout: APP_LOAD_TIMEOUT },
+  );
   await title.press('Escape');
   await expect(title).toHaveValue('A plan ready to share');
   await expect(pane.getByRole('article', { name: /Untitled task$/ })).toHaveCount(0);
-  await expect.poll(async () => (await subtaskRows()).length).toBe(0);
+  expect((await discarded).ok()).toBe(true);
+  await expect
+    .poll(async () => (await subtaskRows()).length, { timeout: APP_LOAD_TIMEOUT })
+    .toBe(0);
   await addSubtask.click();
   await expect(title).toBeFocused();
   await page.keyboard.type('Draft the announcement');
@@ -266,7 +275,9 @@ test('task fields, actions, subtasks and task links work in the split pane and p
   await title.press('Escape');
   await expect(title).toHaveValue('A plan ready to share');
   const added = pane.getByRole('article', { name: /^TASK-\d+ Draft the announcement$/ });
-  await expect(added).toBeVisible();
+  // Its key comes with the server's number, once the writes queued before it and its title have
+  // each made a round trip through sync, which the dev server only polls once a second.
+  await expect(added).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
   if (isMobile) await expect(addSubtask).toBeFocused();
   else await expect(added).toBeFocused();
   await pane

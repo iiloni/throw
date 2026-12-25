@@ -1,7 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { card, taskRow, workspaceFixture } from './board-helpers';
 import { expect, type Page, type Route, test } from './fixtures';
-import { APP_LOAD_TIMEOUT, shapeRows, waitForDeviceSync, waitForQueuedWrites } from './helpers';
+import {
+  APP_LOAD_TIMEOUT,
+  OWN_ANSWER,
+  shapeRows,
+  waitForDeviceSync,
+  waitForQueuedWrites,
+} from './helpers';
 
 // Tabs share one outbox per account (ADR 0002).
 
@@ -254,7 +260,7 @@ for (const theirs of [false, true])
       if (server === 'gone' || route.request().method() !== 'PATCH')
         return route.abort('connectionrefused');
       server = 'gone';
-      return route.fulfill({ status: 400, json: { error: 'Invalid change' } });
+      return route.fulfill({ status: 400, headers: OWN_ANSWER, json: { error: 'Invalid change' } });
     });
     await rename(page, id, 'Refused');
     await page.evaluate(async (id) => {

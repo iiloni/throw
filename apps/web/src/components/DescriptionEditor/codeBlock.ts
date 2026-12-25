@@ -1,6 +1,7 @@
 import { createCodeBlockSpec, SyntaxHighlightingExtension } from '@blocknote/core';
 import { type AnimationPlaybackControls, animate } from 'motion/react';
 import { toast } from 'sonner';
+import { copyText } from '@/lib/clipboard';
 import { haptics } from '@/lib/haptics';
 import { springs } from '@/lib/motion';
 import {
@@ -11,7 +12,7 @@ import {
   codeLanguageId,
   codeLanguageName,
 } from './codeLanguages';
-import { codeSnippetText, copyCodeSnippet, downloadCodeSnippet } from './codeSnippet';
+import { codeSnippetText, downloadCodeSnippet } from './codeSnippet';
 
 // An empty language is unlabelled; `text` is an explicit choice that survives reloads.
 const base = createCodeBlockSpec({ defaultLanguage: '', supportedLanguages: CODE_LANGUAGES });
@@ -86,7 +87,7 @@ export const codeBlock: typeof base = {
         if (current?.type !== 'codeBlock') return;
         void (async () => {
           try {
-            await copyCodeSnippet(codeSnippetText(current.content));
+            await copyText(codeSnippetText(current.content));
             haptics.success();
             toast('Snippet copied');
             copy.setAttribute('aria-label', 'Snippet copied');

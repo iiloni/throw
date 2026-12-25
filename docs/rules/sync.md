@@ -64,6 +64,8 @@ case in `carriedBy`.
 - Raw shape messages (what `shapeRows` in `e2e/helpers.ts` returns) hold every value as a
   string: booleans are `true` in a snapshot but `t` in later changes, and `jsonb` is a JSON
   string. The client's parser handles both.
+- `jsonb` does not keep key order, so a synced value differs from the one the device wrote as a
+  string. Compare or key by `canonicalJson` (`lib/canonicalJson.ts`), not `JSON.stringify`.
 
 ## Collections
 
