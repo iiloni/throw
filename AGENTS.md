@@ -28,7 +28,7 @@ agent you are. A path can have several. The maps in `docs/code/` say where a fea
 | --- | --- | --- | --- |
 | Requests, responses, protocol, sign-in tokens | `packages/shared/src`, `apps/server/src`, `apps/web/src/lib` | `api.md` | |
 | Collections, shapes, the outbox, adding a synced table | `apps/web/src/lib` and `routes`; `apps/server/src/db`, `lib` and `routes`; `apps/server/drizzle`; `packages/shared/src` | `sync.md` | |
-| Server queries, locks, migrations, MCP tools | `apps/server` | `server.md` | `webhooks.md`, `github.md`, `agents.md`, `reminders.md` |
+| Server queries, locks, migrations, MCP tools | `apps/server` | `server.md` | `webhooks.md`, `github.md`, `agents.md`, `reminders.md`, `attachments.md` |
 | Components, style, touch, phone sheets, motion | `apps/web/src` | `web-ui.md` | `shell.md` |
 | Boards, their drawer content, the task view, Activity | `Board`, `BoardSearch`, `BulkActions`, `DependencyGraph`, `Drawer`, `Activity` and `TaskDetails` in `apps/web/src/components` | `boards.md` | `boards.md`, `tasks.md`, `activity.md` |
 | Android project and native plugins | `apps/web/android`, `apps/web/capacitor.config.ts`; `backButton.ts`, `keyboard.ts`, `nativeReminders.ts` and `systemBars.ts` in `apps/web/src/lib` | `android.md` | `reminders.md` |

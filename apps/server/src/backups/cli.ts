@@ -26,12 +26,14 @@ import {
  */
 const USAGE = `Usage: backup <command>
 
-  create [--kind manual|update] [--keep N]
-                          Back up the database. --keep prunes older
-                          backups of the same kind; update backups keep UPDATE_BACKUPS_KEPT.
+  create [--kind manual|update] [--no-attachments] [--keep N]
+                          Back up the database and the attachments. An update backup holds
+                          the database alone. --keep prunes older backups of the same kind;
+                          update backups keep UPDATE_BACKUPS_KEPT.
   list                    List the backups on this server.
   inspect <backup>        Check every file in a backup against its checksum.
-  restore <backup> --yes  Replace this server's data with a backup. Stop the server first.
+  restore <backup> --yes [--no-attachments]
+                          Replace this server's data with a backup. Stop the server first.
   export <backup>         Write a backup to standard output.
   import [file]           Add a backup from a file, or from standard input.
   prune --kind K --keep N Remove all but the newest N backups of one kind.
@@ -42,7 +44,8 @@ const megabytes = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 
 function describe(item: BackupItem) {
   const problem = item.problem ? `  [${item.problem}]` : '';
-  return `${item.name}  ${megabytes(item.size)}  ${item.tasks} tasks, ${item.users} users${problem}`;
+  const files = item.includesAttachments ? `${item.attachments} attachments` : 'database only';
+  return `${item.name}  ${megabytes(item.size)}  ${item.tasks} tasks, ${item.users} users, ${files}${problem}`;
 }
 
 /** A backup by name in the backups directory, or an archive anywhere by path. */
@@ -60,6 +63,7 @@ async function main() {
     options: {
       kind: { type: 'string' },
       keep: { type: 'string' },
+      'no-attachments': { type: 'boolean', default: false },
       'allow-ephemeral': { type: 'boolean', default: false },
       yes: { type: 'boolean', short: 'y', default: false },
       help: { type: 'boolean', short: 'h', default: false },
@@ -86,6 +90,8 @@ async function main() {
       }
       const name = await createBackup(config, {
         kind: kind.data,
+        includeAttachments:
+          kind.data === 'manual' && env.BACKUP_ATTACHMENTS && !values['no-attachments'],
       });
       // Backups made before an update share the server's own limit unless told otherwise.
       const kept = keep ?? (kind.data === 'update' ? env.UPDATE_BACKUPS_KEPT : undefined);
@@ -112,10 +118,17 @@ async function main() {
           'Restoring replaces every task, account and session on this server. Pass --yes to go ahead.',
         );
       }
-      const outcome = await restoreBackup(config, path);
+      const outcome = await restoreBackup(config, path, {
+        withAttachments: !values['no-attachments'],
+      });
       console.log(`Restored the backup made at ${outcome.manifest.createdAt}.`);
       if (outcome.safetyBackup) {
         console.log(`The database as it was is in ${outcome.safetyBackup}.`);
+      }
+      if (outcome.missingAttachments > 0) {
+        console.log(
+          `${outcome.missingAttachments} attachments in this backup have no file on this server.`,
+        );
       }
       return;
     }

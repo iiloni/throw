@@ -7,6 +7,7 @@ import {
 } from '@throw/shared';
 import { type Context, Hono } from 'hono';
 import { cors } from 'hono/cors';
+import { storageProblem } from './attachments/storage';
 import { auth } from './auth';
 import { isRestoring } from './backups/service';
 import type { AppEnv } from './context';
@@ -23,6 +24,7 @@ import { oauthManagement } from './mcpOauth/management';
 import { publicOauth } from './mcpOauth/public';
 import { adminRoutes } from './routes/admin';
 import { agentRoutes } from './routes/agents';
+import { attachmentContentRoutes, attachmentRoutes } from './routes/attachments';
 import { backupDownloadRoutes } from './routes/backups';
 import { commentReactionRoutes } from './routes/commentReactions';
 import { commentReadRoutes } from './routes/commentReads';
@@ -47,6 +49,10 @@ import { workspaceRoutes } from './routes/workspaces';
 export const MAX_JSON_BODY_BYTES = 1024 * 1024;
 
 const jsonBodyLimit = bodyLimit(MAX_JSON_BODY_BYTES);
+
+/** Files are streamed to disk, with limits of their own. */
+const isFileUpload = (path: string) =>
+  path === '/api/admin/backups/upload' || /^\/api\/attachments\/[^/]+\/content$/.test(path);
 
 const trustedProxies = proxyList(env.TRUSTED_PROXIES);
 
@@ -109,12 +115,12 @@ export function createApp() {
   app.route('/api/admin/backups', backupDownloadRoutes);
   // Images for `<img>` tags, which send no protocol header or session (ADR 0020).
   app.route('/api/link-previews/assets', linkPreviewAssetRoutes);
+  // Attached files, likewise, with a ticket in the link (ADR 0025).
+  app.route('/api/attachments', attachmentContentRoutes);
   app.use('/api/*', requireCompatibleProtocol);
-  app.use('/api/*', (c, next) =>
-    c.req.path === '/api/admin/backups/upload' ? next() : jsonBodyLimit(c, next),
-  );
+  app.use('/api/*', (c, next) => (isFileUpload(c.req.path) ? next() : jsonBodyLimit(c, next)));
 
-  app.get('/api/compatibility', (c) => {
+  app.get('/api/compatibility', async (c) => {
     c.header('Cache-Control', 'no-store');
     return c.json({
       ...SUPPORTED_API_PROTOCOLS,
@@ -136,6 +142,7 @@ export function createApp() {
       reminders: true,
       commentReads: true,
       notifications: true,
+      attachments: (await storageProblem()) === null,
     });
   });
 
@@ -163,6 +170,7 @@ export function createApp() {
     .route('/statuses', statusRoutes)
     .route('/tasks', taskRoutes)
     .route('/comments', commentRoutes)
+    .route('/attachments', attachmentRoutes)
     .route('/comment-reactions', commentReactionRoutes)
     .route('/comment-reads', commentReadRoutes)
     .route('/notifications', notificationRoutes)

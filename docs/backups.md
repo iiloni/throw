@@ -5,15 +5,14 @@ Server backups. The first account is the server administrator. Workspace ownersh
 not confer server administration. Every backup route checks the server role; downloads use
 short-lived signed tickets checked against the current admin role.
 
-The port follows Catch's ADR 0012, with no attachment path because Throw has no attachments.
-See [ADR 0011](decisions/0011-server-backups.md). The entire database is covered, including
+The port follows Catch's ADR 0012. See [ADR 0011](decisions/0011-server-backups.md). [Attachments](#attachments) are covered too. The entire database is covered, including
 accounts, workspaces, projects, statuses, tasks, subtasks, counters, tags and activity tables
 when present. No allowlist of application tables needs updating for new features.
 
 ## Format and storage
 
-`throw-backup-<UTC date>_<time>-<kind>.zip` contains `database.dump` (Postgres custom format)
-and `manifest.json` (format/version, creating release, newest migration, display counts,
+`throw-backup-<UTC date>_<time>-<kind>.zip` contains `database.dump` (Postgres custom format),
+`attachments/<id>` for each file and `manifest.json` (format/version, creating release, newest migration, display counts,
 secret fingerprint and SHA-256/size of every file). ZIP64 and streaming avoid memory/4 GiB
 limits. Verification rejects unexpected members, damaged checksums, and Catch archives.
 Any unzip tool can read it; `pg_restore` can read the dump independently of Throw.
@@ -63,6 +62,27 @@ THROW_BACKUPS_MOUNT=/mnt/backups/throw
 
 Copy completed archives elsewhere with rsync/restic or another operator-managed tool;
 exclude `.tmp/`. Scheduled backups and download copies are the path to off-server retention.
+
+## Attachments
+
+`manual` and `scheduled` backups hold every attachment's original. Previews are left out and made
+again when someone opens one. `update` and `pre-restore` backups hold the database alone.
+
+Each scheduled backup is a full copy of the files, so the default of 7 needs about seven times
+their size, plus the same again while one is being written. Lower the number kept in Settings, put
+backups on a larger disk, or set `BACKUP_ATTACHMENTS=false` (`THROW_BACKUP_ATTACHMENTS` in the
+combined example) and copy the attachments volume yourself. `create --no-attachments` leaves the
+files out of one backup.
+
+A restore adds the files the server lacks and overwrites none. It is refused before anything
+changes when the server has nowhere lasting to keep them ([deployment](deployment.md#attachments))
+or too little space. `restore --no-attachments` restores the database alone. Files removed in the
+last seven days are still on the server and come back with the rows that name them, which is what
+lets a database-only backup undo a bad update. The CLI prints how many attachments ended up without
+a file.
+
+Backups from releases before attachments restore as they always have. Those releases refuse a backup
+made by this one, even one without files, as made by a newer version.
 
 ## Updating and recovery
 
@@ -125,7 +145,7 @@ run forward. To return to an older image, give it an empty **Throw database**, b
 older image cannot safely restore into a newer schema.
 
 In a standalone Throw stack, stop it and remove only that project's Postgres and Electric
-volumes after exporting backups elsewhere; keep its backup volume. Confirm actual names
+volumes after exporting backups elsewhere; keep its backup and attachments volumes. Confirm actual names
 with `docker compose config --volumes` and `docker volume inspect`. Pin the old image,
 start it on the empty database, and restore the pre-update archive.
 
@@ -134,8 +154,8 @@ start it on the empty database, and restore the pre-update archive.
 only the `throw` database with owner `throw`. Inspect `pg_replication_slots` and drop only
 inactive Throw slots (`database = 'throw'`) if needed. Remove only the combined project's
 `throw_electric` volume, pin the older Throw image, start those two services, then run
-`THROW_APP_SERVICE=throw ./backup.sh restore <pre-update-archive>`. Retain the backup volume
-and all Catch volumes. Database/volume deletion is destructive: verify exports and targets
+`THROW_APP_SERVICE=throw ./backup.sh restore <pre-update-archive>`. Retain the backup and
+attachments volumes and all Catch volumes. Database/volume deletion is destructive: verify exports and targets
 before performing it.
 
 Development uses `./scripts/dev.sh backup <command>` against the worktree's database and

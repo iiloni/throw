@@ -7,7 +7,6 @@ import {
   mkdir,
   readdir,
   readFile,
-  realpath,
   rename,
   rm,
   stat,
@@ -25,6 +24,7 @@ import {
   parseBackupFileName,
 } from '@throw/shared';
 import { z } from 'zod';
+import { isLastingDir } from '../lib/lastingDir';
 import { openArchive, secretFingerprint, verifyArchive } from './archive';
 import { BackupError } from './errors';
 import { latestKnownMigration } from './postgres';
@@ -32,6 +32,7 @@ import { latestKnownMigration } from './postgres';
 /** Where a server's state lives and what its backups are checked against. */
 export type BackupConfig = {
   databaseUrl: string;
+  attachmentsDir: string;
   backupsDir: string;
   migrationsFolder: string;
   secret: string;
@@ -103,6 +104,8 @@ export async function describeBackup(config: BackupConfig, name: string): Promis
       appVersion: manifest.appVersion,
       users: manifest.database.users,
       tasks: manifest.database.tasks,
+      includesAttachments: manifest.attachments.included,
+      attachments: manifest.attachments.count,
       secretMatches: manifest.secretFingerprint === secretFingerprint(config.secret),
       problem:
         (manifest.database.latestMigration ?? 0) > known
@@ -119,6 +122,8 @@ export async function describeBackup(config: BackupConfig, name: string): Promis
       appVersion: null,
       users: 0,
       tasks: 0,
+      includesAttachments: false,
+      attachments: 0,
       secretMatches: true,
       problem: error.message,
     };
@@ -180,20 +185,6 @@ export async function importBackup(config: BackupConfig, source: string) {
   return name;
 }
 
-/** Whether a directory is a mount of its own: in a container, a volume rather than its layer. */
-async function isMountPoint(dir: string) {
-  try {
-    const target = await realpath(dir);
-    const mounts = await readFile('/proc/self/mountinfo', 'utf8');
-    return mounts.split('\n').some((line) => {
-      const mounted = line.split(' ')[4];
-      return mounted && mounted !== '/' && (target === mounted || target.startsWith(`${mounted}/`));
-    });
-  } catch {
-    return true;
-  }
-}
-
 export async function destinationStatus(
   config: BackupConfig,
 ): Promise<BackupOverview['destination']> {
@@ -207,8 +198,7 @@ export async function destinationStatus(
     freeBytes: space && writable ? space.bavail * space.bsize : null,
     // Postgres may be on another host; only the operator can verify disk separation.
     sameDiskAsData: true,
-    // Outside a container the directory is as lasting as any other.
-    persistent: !existsSync('/.dockerenv') || (await isMountPoint(config.backupsDir)),
+    persistent: await isLastingDir(config.backupsDir, { unknown: true }),
   };
 }
 

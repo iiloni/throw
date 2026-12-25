@@ -44,6 +44,9 @@ export const backupItemSchema = z.object({
   appVersion: z.string().nullable(),
   users: z.number().int().nonnegative(),
   tasks: z.number().int().nonnegative(),
+  /** Whether it holds the attachments' files, and how many. Missing from an older server's. */
+  includesAttachments: z.boolean().default(false),
+  attachments: z.number().int().nonnegative().default(0),
   /** False when it was made under another BETTER_AUTH_SECRET: restoring signs everyone out. */
   secretMatches: z.boolean(),
   /** Why this server cannot restore it, or null when it can. */
@@ -141,6 +144,8 @@ export const backupOverviewSchema = z.object({
       error: z.string().nullable(),
       /** The backup of the database as it was just before, to undo the restore with. */
       safetyBackup: z.string().nullable(),
+      /** Attachments in the restored data whose files the server does not have. */
+      missingAttachments: z.number().int().nonnegative().default(0),
     })
     .nullable(),
 });

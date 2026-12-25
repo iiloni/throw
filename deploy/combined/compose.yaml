@@ -71,10 +71,17 @@ services:
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       WEBHOOK_ALLOWED_HOSTS: ${THROW_WEBHOOK_ALLOWED_HOSTS:-}
       WEBHOOK_ALLOWED_CIDRS: ${THROW_WEBHOOK_ALLOWED_CIDRS:-}
+      ATTACHMENTS_DIR: /data/attachments
+      ATTACHMENT_MAX_MB: ${THROW_ATTACHMENT_MAX_MB:-100}
+      ATTACHMENT_QUOTA_MB: ${THROW_ATTACHMENT_QUOTA_MB:-10240}
+      ATTACHMENT_TYPES: ${THROW_ATTACHMENT_TYPES:-*/*}
+      BACKUP_ATTACHMENTS: ${THROW_BACKUP_ATTACHMENTS:-true}
       BACKUPS_DIR: /data/backups
       UPDATE_BACKUPS: ${THROW_UPDATE_BACKUPS:-true}
       UPDATE_BACKUPS_KEPT: ${THROW_UPDATE_BACKUPS_KEPT:-10}
     volumes:
+      # Without this volume Throw refuses attachments (docs/deployment.md#attachments).
+      - ${THROW_ATTACHMENTS_MOUNT:-throw_attachments}:/data/attachments
       - ${THROW_BACKUPS_MOUNT:-throw_backups}:/data/backups
     healthcheck: *health
     depends_on:
@@ -98,5 +105,6 @@ volumes:
   catch_attachments:
   catch_backups:
   catch_electric:
+  throw_attachments:
   throw_backups:
   throw_electric:

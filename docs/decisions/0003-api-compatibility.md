@@ -40,6 +40,8 @@ have no `instructions`, the new client hides the field and keeps queued instruct
 an older client ignores the column and leaves it alone when it edits other fields.
 Servers that also let Full agents edit instructions over MCP advertise `mcpInstructionWrites`.
 `mcpSettingWrites` says the same of webhooks' filters and agents' names and looks (THR-332).
+`attachments` can be false on a server that has the feature: it says whether there is somewhere to
+keep files now, so it can change without an upgrade ([ADR 0025](0025-attachments.md)).
 OAuth consent and Settings describe each permission only when the server advertises it.
 
 ## Consequences
@@ -50,6 +52,8 @@ OAuth consent and Settings describe each permission only when the server adverti
 
 - Backup downloads are a data exception: plain browser links use an expiring
   signed ticket and a current server-admin check instead of protocol/auth headers (ADR 0011).
+- Attached files are read through `GET /api/attachments/:id/content` with a signed ticket in the
+  link instead of the headers, and a membership check on each request (ADR 0025).
 - `/api/mcp` is an external protocol endpoint. The MCP transport handles MCP protocol
   versions, and requests use a separate credential. Its public OAuth and discovery endpoints
   also use their external protocol. Signed-in consent and grant management use the app gate. The app's token management routes

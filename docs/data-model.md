@@ -763,6 +763,52 @@ ADR 0020): one row per workspace and normalized URL (`link_previews`, synced as
 - Rows go with their workspace. Removing a link from the text leaves its row; the app shows
   previews only for the links the text holds now.
 
+## Attachment
+
+A file on a task or a comment ([ADR 0025](decisions/0025-attachments.md)): `attachments`. The bytes are
+on the server's disk under the row's id.
+
+| Field | Who sets it | Notes |
+| --- | --- | --- |
+| `id` | Client | UUIDv7, so a file can be attached offline. |
+| `taskId` | Client | Fixed. The server copies the task's workspace and project. |
+| `commentId` | Client | Fixed. A comment of that task, or null for a file on the task itself. |
+| `name` | Client | 1–255 characters. Control characters and slashes become `_`. The only field that can change. |
+| `mimeType`, `size` | Client | Fixed. The type without its parameters, and the exact number of bytes the upload must have. |
+| `kind` | Server | `image`, `video`, `audio` or `file`, from `mimeType`. Everything that could hold a script is a `file`. |
+| `userId` | Server | Who attached it. Null once their account is gone. |
+| `status` | Server | `pending` until every byte has arrived, then `ready`. |
+| `width`, `height` | Server | As displayed, after rotation. Null when unknown. |
+| `durationMs`, `frameRate` | Server | Of a video; a recording has a duration only. Null when unknown. |
+| `hasPreview` | Server | Whether there is a WebP that fits 720 px: a small image, or a video's first frame. |
+| `createdAt` | Server | |
+| `deletedAt` | Server | Set when it is removed. Not synced: the shape should leave such rows out. |
+
+| Request | Result |
+| --- | --- |
+| `POST /api/attachments` | 201 `{ txid, state: "pending" }`. A replay answers 200 with `txid: null` and the state now: `pending`, `ready` or `removed`. |
+| `PUT /api/attachments/:id/content` | The raw bytes, from the uploader. 200 `{ txid, state }`, replays as above. |
+| `PATCH /api/attachments/:id` | `{ name }`. `{ txid }`, null when nothing changed. |
+| `DELETE /api/attachments/:id` | `{ txid }`, null when it was gone already. Also cancels an upload. |
+| `POST /api/attachments/:id/restore` | Undoes a removal within seven days. 410 when the file has been deleted. |
+| `POST /api/attachments/access` | `{ ids }`, up to 100. `{ links: [{ id, path }], expiresAt }` for the ready files the user can read, valid for an hour. |
+| `GET /api/attachments/:id/content?access=…` | The file, or its preview with `&preview=true`; `&download=true` to save it. Ranges and `HEAD` work. |
+| `GET /api/attachments/limits?workspaceId=…` | `{ available, maxBytes, types, quotaBytes, usedBytes }`. |
+
+A refused file answers with a `code`:
+
+| Status | `code` | |
+| --- | --- | --- |
+| 413 | `TOO_LARGE`, `QUOTA_FULL` | Over the limit for a file, or for the workspace. Pending files count. |
+| 415 | `TYPE_REFUSED` | |
+| 400 | `SIZE_MISMATCH` | Not the announced number of bytes. The upload can be sent again. |
+| 503 | `NO_STORAGE` | The server has nowhere to keep files. Nothing is wrong with this one. |
+| 507 | `NO_SPACE` | The disk is nearly full. |
+
+A 404 means that the task, comment or attachment is out of reach, and a 403 that only the comment's
+author, or the uploader, may do this. Purging a task, comment, project or workspace deletes the
+rows. Trashing a task changes nothing. No activity entry, change feed or webhook yet.
+
 ## GitHub repository connection
 
 A workspace's connection to one GitHub repository (THR-233, ADR 0017), and the projects that

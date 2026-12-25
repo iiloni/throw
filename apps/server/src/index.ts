@@ -4,6 +4,8 @@ import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
 import { createApp } from './app';
+import { startAttachmentCleanup } from './attachments/cleanup';
+import { UPLOAD_TIMEOUT_MS } from './attachments/storage';
 import { isBusy, startBackupSchedule } from './backups/service';
 import { env } from './env';
 import { appContentSecurityPolicy, securityHeaders } from './lib/securityHeaders';
@@ -55,6 +57,7 @@ const ticketCleanup = setInterval(async () => {
 }, 60_000).unref();
 const reminderSchedule = startReminderSchedule();
 const notificationPruner = startNotificationPruner();
+const attachmentCleanup = startAttachmentCleanup();
 // Sends the activity pushes each write queues as it commits (ADR 0023).
 const activityPush = startActivityPush();
 // Listening before the first request, so no write commits a push with nobody to send it.
@@ -63,7 +66,8 @@ const webhookWorker = startWebhookWorker({ paused: isBusy });
 // Picks up previews a previous run left pending, then each one a write adds.
 const linkPreviewWorker = startLinkPreviewWorker({ paused: isBusy });
 
-const server = serve({ fetch: app.fetch, port: env.PORT }, (info) => {
+const serverOptions = { requestTimeout: UPLOAD_TIMEOUT_MS };
+const server = serve({ fetch: app.fetch, port: env.PORT, serverOptions }, (info) => {
   console.log(`Throw server listening on http://localhost:${info.port}`);
 });
 
@@ -77,6 +81,7 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
       linkPreviewWorker.stop(),
       reminderSchedule.stop(),
       notificationPruner.stop(),
+      attachmentCleanup.stop(),
       activityPush.stop(),
     ]).finally(() => process.exit(0));
   });

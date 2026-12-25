@@ -15,6 +15,9 @@ paths:
   `{ txid: null }`. In one with a subquery it streams them all, which projects and statuses rely on
   (ADR 0002): do not make those answer null.
 - A task update that changes nothing must skip the `UPDATE` and answer `{ txid: null }`.
+- Attached files are untrusted: serve them only through `attachments/response.ts`, and open them only
+  through `attachments/media.ts`, which hold the limits of ADR 0025. Move one on disk only under its
+  lock (`lockFile` in `attachments/writes.ts`).
 - `mcp/grant.ts` maps every MCP tool to the access tier it needs (`TOOL_ACCESS`) and narrows
   reads and writes to the agent's projects. A new tool needs its entry there.
 - The production server sends a content security policy (`lib/securityHeaders.ts`) that
@@ -27,5 +30,5 @@ paths:
   numbered; see `WORKTREES.md`).
 - Before changing backups, read `docs/backups.md`.
 
-Maps of the code: `docs/code/webhooks.md`, `github.md`, `agents.md`, `reminders.md` and
-`activity.md`.
+Maps of the code: `docs/code/webhooks.md`, `github.md`, `agents.md`, `reminders.md`,
+`activity.md` and `attachments.md`.

@@ -6,15 +6,18 @@ const MAX_DISCARD_MS = 5000;
 
 type BodyReader = ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>;
 
-/** Reads and drops the rest of a body, within the limits above. */
-async function discard(reader: BodyReader) {
+/** Reads and drops the rest of a body, within the limits above unless given others. */
+async function discard(
+  reader: BodyReader,
+  { bytes = MAX_DISCARDED_BYTES, ms = MAX_DISCARD_MS } = {},
+) {
   let size = 0;
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<{ done: true; value?: undefined }>((resolve) => {
-    timer = setTimeout(() => resolve({ done: true }), MAX_DISCARD_MS);
+    timer = setTimeout(() => resolve({ done: true }), ms);
   });
   try {
-    while (size <= MAX_DISCARDED_BYTES) {
+    while (size <= bytes) {
       const { done, value } = await Promise.race([reader.read(), late]);
       if (done) return;
       size += value.length;
@@ -25,6 +28,14 @@ async function discard(reader: BodyReader) {
     clearTimeout(timer);
   }
 }
+
+/** Reads a body nobody needs, so that the client gets to read the answer (see `bodyLimit`). */
+export const discardBody = async (
+  body: ReadableStream<Uint8Array<ArrayBuffer>> | null,
+  limits?: { bytes: number; ms: number },
+) => {
+  if (body) await discard(body.getReader(), limits);
+};
 
 /**
  * Refuses a request body over `maxSize` with 413, as Hono's body limit does, but only once the
