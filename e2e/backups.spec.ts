@@ -2,9 +2,11 @@ import { readFile } from 'node:fs/promises';
 import { expect, test } from './fixtures';
 import { signUp } from './helpers';
 
-test('admins make, download, upload and delete backups and change the daily schedule', async ({
-  page,
-}) => {
+// The server runs one backup at a time, refuses to delete one meanwhile, and has a single list
+// and schedule, so the layouts take turns when they share a server.
+test('admins make, download, upload and delete backups and change the daily schedule', {
+  lock: 'server-backups',
+}, async ({ page }) => {
   // Restores replace all users and are tested in an isolated production Compose project.
   await page.goto('/login');
   await page.getByLabel('Email').fill('admin@example.com');
@@ -40,23 +42,30 @@ test('admins make, download, upload and delete backups and change the daily sche
   }
   const schedule = page.getByRole('region', { name: 'Automatic backups' });
   const enabled = schedule.getByRole('switch', { name: 'Back up every day' });
-  await enabled.click();
+  // The page shows a change before the server has it, so wait for each save: the next one, a
+  // reload or the end of the test could otherwise overtake it.
+  const saving = async (change: () => Promise<void>) => {
+    const saved = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/api/admin/backups/schedule') &&
+        response.request().method() === 'PUT',
+    );
+    await change();
+    expect((await saved).ok()).toBeTruthy();
+  };
+  await saving(() => enabled.click());
   await expect(schedule.getByLabel('Backup time', { exact: true })).toBeVisible();
   const keep =
     (await schedule.getByLabel('Backups to keep', { exact: true }).inputValue()) === '9'
       ? '8'
       : '9';
-  const saved = page.waitForResponse(
-    (response) =>
-      response.url().endsWith('/api/admin/backups/schedule') &&
-      response.request().method() === 'PUT',
-  );
-  await schedule.getByLabel('Backups to keep', { exact: true }).fill(keep);
-  await schedule.getByRole('heading', { name: 'Automatic backups' }).click();
-  expect((await saved).ok()).toBeTruthy();
+  await saving(async () => {
+    await schedule.getByLabel('Backups to keep', { exact: true }).fill(keep);
+    await schedule.getByRole('heading', { name: 'Automatic backups' }).click();
+  });
   await page.reload();
   await expect(schedule.getByLabel('Backups to keep', { exact: true })).toHaveValue(keep);
-  await enabled.click();
+  await saving(() => enabled.click());
   await expect(schedule.getByLabel('Backup time', { exact: true })).toHaveCount(0);
 });
 
