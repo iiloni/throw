@@ -55,6 +55,7 @@ import {
   type ShellState,
   viewSchema,
 } from '@/components/AppShell/shell';
+import { useShareCapture } from '@/components/AppShell/useShareCapture';
 import { AppUpdatePrompt } from '@/components/AppUpdatePrompt/AppUpdatePrompt';
 import {
   activeFilterCount,
@@ -83,12 +84,14 @@ import { ScrollBox } from '@/components/ui/scroll-area';
 import { WebUpdatePrompt } from '@/components/WebUpdatePrompt/WebUpdatePrompt';
 import { getSignedInUser, pagePath } from '@/lib/auth';
 import { useProjects, useWorkspaces } from '@/lib/collections';
+import { dismissShare } from '@/lib/incomingShares';
 import { useDesktop, useMedia } from '@/lib/media';
 import { springs } from '@/lib/motion';
 import { RAIL_OPEN, RAIL_SHUT, useNavRail } from '@/lib/navRail';
 import { moveProject, projectsIn } from '@/lib/projects';
 import { useHeldOrder } from '@/lib/reorder';
 import { pageBounceY } from '@/lib/scrollBounce';
+import type { ShareDraft } from '@/lib/shareDraft';
 import { type ShortcutId, useShortcut } from '@/lib/shortcuts';
 import { usePersistentState } from '@/lib/storage';
 import { useAwaitingSync } from '@/lib/syncStatus';
@@ -132,7 +135,16 @@ export function AppShell() {
   const reduced = useReducedMotion();
   const railRef = useRef<HTMLElement>(null);
   const rail = useNavRail(railRef, expanded, reduced ?? false);
-  const [palette, setPalette] = useState<{ mode: PaletteMode; seed: string } | null>(null);
+  const [palette, setPalette] = useState<{
+    mode: PaletteMode;
+    seed: string;
+    share?: ShareDraft;
+  } | null>(null);
+  function closePalette() {
+    // Closed without saving, which is what cancels a share. One that was saved is past that.
+    if (palette?.share) dismissShare(palette.share.id);
+    setPalette(null);
+  }
   const [pendingTask, setPendingTask] = useState<{
     projectId: string;
     taskId: string;
@@ -324,7 +336,7 @@ export function AppShell() {
   }
   useShortcut('search', () => {
     if (!workspace || form) return;
-    if (palette) return setPalette(null);
+    if (palette) return closePalette();
     if (document.querySelector('[role="dialog"]')) return;
     if (!boardSearch) return setPalette({ mode: 'search', seed: '' });
     // Search on a board: open it, or take the caret back to it; from inside its field,
@@ -341,6 +353,16 @@ export function AppShell() {
   useShortcut('newTask', () => {
     if (!workspace || projects.length === 0 || form || palette) return false;
     setPalette({ mode: 'capture', seed: '' });
+  });
+  // Over a search left open, which holds nothing, but never over something being written.
+  useShareCapture({
+    ready:
+      !navigating &&
+      !awaitingWorkspaces &&
+      (!workspace || (!awaitingProjects && routeId !== '/_app/')),
+    hasProjects: projects.length > 0,
+    isBusy: form !== null || palette?.mode === 'capture',
+    open: (share) => setPalette({ mode: 'capture', seed: '', share }),
   });
   useShortcut('toggleRail', () => setRailChoice(!expanded), desktop);
   // Search, filters and sort belong to the board on screen and clear when navigating away.
@@ -825,7 +847,8 @@ export function AppShell() {
           key={workspace?.id ?? 'none'}
           mode={palette?.mode ?? null}
           seed={palette?.seed ?? ''}
-          onClose={() => setPalette(null)}
+          share={palette?.share}
+          onClose={closePalette}
           onModeChange={(mode, seed = '') => setPalette({ mode, seed })}
           onOpenTask={context.openTask}
         />

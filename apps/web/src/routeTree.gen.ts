@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as AppRouteImport } from './routes/_app'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as SetupRouteImport } from './routes/setup'
+import { Route as ShareRouteImport } from './routes/share'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppSettingsRouteImport } from './routes/_app/settings'
 import { Route as OauthConsentRouteImport } from './routes/oauth.consent'
@@ -52,6 +53,11 @@ const LoginRoute = LoginRouteImport.update({
 const SetupRoute = SetupRouteImport.update({
   id: '/setup',
   path: '/setup',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ShareRoute = ShareRouteImport.update({
+  id: '/share',
+  path: '/share',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AppIndexRoute = AppIndexRouteImport.update({
@@ -198,6 +204,7 @@ export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
   '/login': typeof LoginRoute
   '/setup': typeof SetupRoute
+  '/share': typeof ShareRoute
   '/settings': typeof AppSettingsRouteWithChildren
   '/oauth/consent': typeof OauthConsentRoute
   '/prototype/board': typeof PrototypeBoardRoute
@@ -228,6 +235,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/setup': typeof SetupRoute
+  '/share': typeof ShareRoute
   '/oauth/consent': typeof OauthConsentRoute
   '/prototype/board': typeof PrototypeBoardRoute
   '/prototype/tags': typeof PrototypeTagsRoute
@@ -259,6 +267,7 @@ export interface FileRoutesById {
   '/_app': typeof AppRouteWithChildren
   '/login': typeof LoginRoute
   '/setup': typeof SetupRoute
+  '/share': typeof ShareRoute
   '/_app/settings': typeof AppSettingsRouteWithChildren
   '/oauth/consent': typeof OauthConsentRoute
   '/prototype/board': typeof PrototypeBoardRoute
@@ -293,6 +302,7 @@ export interface FileRouteTypes {
     | '/'
     | '/login'
     | '/setup'
+    | '/share'
     | '/settings'
     | '/oauth/consent'
     | '/prototype/board'
@@ -323,6 +333,7 @@ export interface FileRouteTypes {
   to:
     | '/login'
     | '/setup'
+    | '/share'
     | '/oauth/consent'
     | '/prototype/board'
     | '/prototype/tags'
@@ -353,6 +364,7 @@ export interface FileRouteTypes {
     | '/_app'
     | '/login'
     | '/setup'
+    | '/share'
     | '/_app/settings'
     | '/oauth/consent'
     | '/prototype/board'
@@ -386,6 +398,7 @@ export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
   LoginRoute: typeof LoginRoute
   SetupRoute: typeof SetupRoute
+  ShareRoute: typeof ShareRoute
   OauthConsentRoute: typeof OauthConsentRoute
   PrototypeBoardRoute: typeof PrototypeBoardRoute
   PrototypeTagsRoute: typeof PrototypeTagsRoute
@@ -412,6 +425,13 @@ declare module '@tanstack/react-router' {
       path: '/setup'
       fullPath: '/setup'
       preLoaderRoute: typeof SetupRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/share': {
+      id: '/share'
+      path: '/share'
+      fullPath: '/share'
+      preLoaderRoute: typeof ShareRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_app/': {
@@ -686,6 +706,7 @@ const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
   LoginRoute: LoginRoute,
   SetupRoute: SetupRoute,
+  ShareRoute: ShareRoute,
   OauthConsentRoute: OauthConsentRoute,
   PrototypeBoardRoute: PrototypeBoardRoute,
   PrototypeTagsRoute: PrototypeTagsRoute,

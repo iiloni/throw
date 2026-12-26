@@ -165,6 +165,7 @@ function LoginPage() {
             onClick={() => {
               // A full load: the collections open the data of the account in use.
               const user = getSignedInUser();
+              takeExpiredUser();
               if (!user) activateAccount(signedIn.user.id);
               window.location.assign(accountPath((user ?? signedIn.user).id));
             }}

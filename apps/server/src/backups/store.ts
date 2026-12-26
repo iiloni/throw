@@ -72,7 +72,10 @@ export async function clearStaleWork(backupsDir: string, now = Date.now()) {
 
 export const NO_ROOM = 'There is not enough free space for this backup.';
 
-/** Refuses what would fill a disk, before it starts. What goes to the same disk counts together. */
+/**
+ * Refuses what would fill a disk, before it starts. What goes to the same disk counts together.
+ * The message gets the space that has to be free, with what always stays free.
+ */
 export async function requireRoom(
   needs: readonly { dir: string; bytes: number }[],
   message: (bytes: number) => string = () => NO_ROOM,
@@ -89,7 +92,7 @@ export async function requireRoom(
     else disks.push({ dev, blocks, free, bytes });
   }
   for (const { free, bytes } of disks)
-    if (free < bytes + SPACE_MARGIN) throw new NoRoomError(message(bytes));
+    if (free < bytes + SPACE_MARGIN) throw new NoRoomError(message(bytes + SPACE_MARGIN));
 }
 
 /** The path of a backup by name. Names that are not backup file names never reach the disk. */

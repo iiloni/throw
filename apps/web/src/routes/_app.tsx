@@ -12,6 +12,7 @@ import { watchAttachments } from '@/lib/attachments';
 import { getAuthToken, getSignedInUser } from '@/lib/auth';
 import { focusComment } from '@/lib/commentFocus';
 import { useRemindersSupport } from '@/lib/compatibility';
+import { watchIncomingShares } from '@/lib/incomingShares';
 import { watchNativeReminders } from '@/lib/nativeReminders';
 import { watchNotificationSettings } from '@/lib/notificationSettings';
 import { watchReminderNotifications, watchReminderSettings } from '@/lib/reminderNotifications';
@@ -42,6 +43,8 @@ function App() {
   }, []);
   // Files on their way to the server (ADR 0025).
   useEffect(watchAttachments, []);
+  // What other apps shared, for the shell to open in the capture window (ADR 0026).
+  useEffect(watchIncomingShares, []);
   // Reminders (ADR 0021): this browser's push subscription, the device's zone and the user's
   // quick times stay current, and a tapped notification (a reminder's or, ADR 0023, activity's)
   // opens its task.

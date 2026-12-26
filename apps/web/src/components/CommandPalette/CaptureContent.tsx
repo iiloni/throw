@@ -1,9 +1,11 @@
 import { ArrowUp, ChevronsUpDown, X } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useShell } from '@/components/AppShell/shell';
 import { ScrollBox } from '@/components/ui/scroll-area';
 import { springs } from '@/lib/motion';
+import type { ShareDraft } from '@/lib/shareDraft';
+import { holdUpdateReload } from '@/lib/useUpdateReloadBlocked';
 import { cn } from '@/lib/utils';
 import {
   backlogOf,
@@ -17,12 +19,14 @@ import { ProjectBadge, ProjectOptions } from './ProjectOptions';
 /**
  * Catch's quick note for a task: the title, where it lands and create. A project board
  * captures into its own backlog; on the cross-project board a project chip opens a
- * searchable list in place. The surface around it owns its chrome, gestures, Back and focus
+ * searchable list in place. So does it for what another app shared (ADR 0026), which also shows
+ * the description it brings: nobody chose that task's board. The surface around it owns its chrome, gestures, Back and focus
  * on open.
  */
 export function CaptureContent({
   actions,
   seed,
+  share,
   dismiss,
   disabled,
   onClose,
@@ -30,6 +34,7 @@ export function CaptureContent({
   actions: PaletteActions;
   /** A title handed over from search, which opens on the project list when none is current. */
   seed: string;
+  share?: ShareDraft;
   dismiss: Dismiss;
   disabled?: boolean;
   /** Shows a header with a close button, for the drawer; the desktop window has none. */
@@ -37,10 +42,18 @@ export function CaptureContent({
 }) {
   const shell = useShell();
   const reduced = useReducedMotion();
-  const [title, setTitle] = useState(seed);
-  const board = shell.project;
-  const [projectId, setProjectId] = useState(board?.id ?? '');
+  const [title, setTitle] = useState(share?.title ?? seed);
+  const [notes, setNotes] = useState(share?.notes ?? '');
+  const board = share ? undefined : shell.project;
+  const [projectId, setProjectId] = useState(() => {
+    if (!share || shell.project) return shell.project?.id ?? '';
+    // The project last opened, until another is chosen.
+    const last = shell.workspace && shell.remembered.projects[shell.workspace.id];
+    return (shell.projects.find((project) => project.id === last) ?? shell.projects[0])?.id ?? '';
+  });
   const [choosing, setChoosing] = useState(!!seed && !shell.project);
+  // The share itself is kept, but not what was changed in it.
+  useEffect(() => (share ? holdUpdateReload() : undefined), [share]);
   const [error, setError] = useState('');
   const chosen = shell.projects.find((p) => p.id === projectId);
   const backlog = backlogOf(actions.statuses, chosen?.id);
@@ -70,7 +83,10 @@ export function CaptureContent({
       if (!chosen && trimmed) setChoosing(true);
       return;
     }
-    setError(actions.create(chosen?.id, title) ?? '');
+    const failure = share
+      ? actions.create(chosen?.id, title, {}, { share: { id: share.id, notes } })
+      : actions.create(chosen?.id, title);
+    setError(failure ?? '');
   }
 
   return (
@@ -112,6 +128,18 @@ export function CaptureContent({
           }}
           className="field-sizing-content block max-h-48 min-h-14 w-full resize-none bg-transparent px-5 pt-4 pb-3 font-display font-semibold text-lg leading-snug tracking-[-0.01em] outline-none placeholder:text-muted-foreground md:pt-5"
         />
+        {share && (
+          <textarea
+            disabled={disabled}
+            rows={1}
+            aria-label="Description"
+            placeholder="Describe the work…"
+            autoCapitalize="sentences"
+            value={notes}
+            onChange={(event) => setNotes(event.target.value)}
+            className="field-sizing-content block w-full resize-none bg-transparent px-5 pb-3 text-base leading-relaxed outline-none [overflow-wrap:anywhere] placeholder:text-muted-foreground md:text-sm"
+          />
+        )}
       </ScrollBox>
       <AnimatePresence initial={false}>
         {choosing && (

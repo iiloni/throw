@@ -723,8 +723,9 @@ test('typing a description keeps the quiet window open until the draft is saved'
   const backlog = project.statuses.find((status) => status.category === 'backlog')!;
   const { createTask, change } = taskActions(request, account, project.id, backlog.id);
   const receiver = await startReceiver();
-  // Longer than the app's 10 s heartbeat, which must land inside it.
-  const window = 12;
+  // Well over the app's 10 s heartbeat, which goes out with the first word after it is due and
+  // must land inside the window on a slow machine too. The shortest window Settings offers is 30 s.
+  const window = 18;
   try {
     const taskId = await createTask('Plan');
     await createWebhook(request, account, {
@@ -752,10 +753,10 @@ test('typing a description keeps the quiet window open until the draft is saved'
       if (response.url().endsWith(`/api/tasks/${taskId}/typing`))
         heartbeats.push(response.status());
     });
-    await typeFor(page, (window + 10) * 1000);
+    // Until just after a heartbeat, so closing has the whole window to save the draft in.
+    await typeUntil(page, () => heartbeats.length >= 3);
     expect(Date.now() - titled).toBeGreaterThan(window * 1000);
     expect(receiver.received, 'announced while the description was still typed').toEqual([]);
-    expect(heartbeats.length).toBeGreaterThanOrEqual(2);
     expect(heartbeats.every((status) => status === 204)).toBe(true);
 
     // Closing saves the draft, which folds into the waiting notice.
@@ -768,10 +769,11 @@ test('typing a description keeps the quiet window open until the draft is saved'
   }
 });
 
-/** Types a word a second for as long as asked. */
-async function typeFor(page: Page, ms: number) {
-  const until = Date.now() + ms;
-  while (Date.now() < until) {
+/** Types a word a second until `done`. */
+async function typeUntil(page: Page, done: () => boolean) {
+  const until = Date.now() + 60_000;
+  while (!done()) {
+    expect(Date.now(), 'still typing after a minute').toBeLessThan(until);
     await page.keyboard.type('word ');
     await page.waitForTimeout(1000);
   }

@@ -1,5 +1,6 @@
 package org.iloni.throwtasks;
 
+import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -30,12 +31,16 @@ public class MainActivity extends BridgeActivity {
             else launchScreen.finish();
         });
         mainThread.postDelayed(launchTimeout, LAUNCH_TIMEOUT_MS);
+        if (IncomingShares.isRepeat(getIntent(), savedInstanceState != null)) {
+            setIntent(new Intent(this, MainActivity.class).setAction(Intent.ACTION_MAIN));
+        }
         registerPlugin(LaunchScreenPlugin.class);
         registerPlugin(HapticFeedbackPlugin.class);
         registerPlugin(KeyboardInsetsPlugin.class);
         registerPlugin(AppUpdatesPlugin.class);
         registerPlugin(AppIconsPlugin.class);
         registerPlugin(RemindersPlugin.class);
+        registerPlugin(IncomingSharesPlugin.class);
         super.onCreate(savedInstanceState);
         // Nested CSS scrollers own the page's scrollbars.
         WebView webView = getBridge().getWebView();
