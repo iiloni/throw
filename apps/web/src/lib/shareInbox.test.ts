@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { IDBFactory } from 'fake-indexeddb';
+import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
 import { uuidv7 } from 'uuidv7';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -23,7 +23,11 @@ import {
   takeRefusedFiles,
 } from './shareInbox';
 
-beforeEach(() => vi.stubGlobal('indexedDB', new IDBFactory()));
+beforeEach(() => {
+  vi.stubGlobal('indexedDB', new IDBFactory());
+  // It reaches the tests in other threads.
+  vi.stubGlobal('BroadcastChannel', undefined);
+});
 
 const share = (text = 'Words', userId: string | null = null) =>
   newShare({ title: '', text, url: '' }, { userId }) as IncomingShare;

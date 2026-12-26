@@ -60,6 +60,8 @@ beforeEach(() => {
   for (const stop of stops) stop();
   vi.clearAllMocks();
   vi.stubGlobal('indexedDB', new IDBFactory());
+  // It reaches the tests in other threads.
+  vi.stubGlobal('BroadcastChannel', undefined);
   native.platform.mockReturnValue('android');
   native.listen.mockResolvedValue({ remove: native.remove });
   accounts.user = { id: 'one' };
@@ -113,6 +115,9 @@ it('leaves a share with Android when the device cannot store it', async () => {
 it('says what is wrong with a share once, and goes on with the next', async () => {
   const [file, blank, good] = [uuidv7(), uuidv7(), uuidv7()];
   pending({ id: file, error: 'files' }, { id: blank, text: '\u0000' }, { id: good, text: 'Words' });
+  // Android has let go of them by the time that it is asked again.
+  const { shares } = await native.getPending();
+  native.getPending.mockResolvedValue({ shares: [] }).mockResolvedValueOnce({ shares });
   watch();
   await acknowledged(good);
   expect(fail.mock.calls).toEqual([['files'], ['empty']]);

@@ -1,4 +1,5 @@
-import { IDBFactory } from 'fake-indexeddb';
+// @vitest-environment node
+import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
 import { uuidv7 } from 'uuidv7';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -67,6 +68,10 @@ async function arrive(userId: string | null, age = 0) {
 
 beforeEach(async () => {
   vi.stubGlobal('indexedDB', new IDBFactory());
+  // It reaches the tests in other threads.
+  vi.stubGlobal('BroadcastChannel', undefined);
+  // Node has locks too, and `load` could not end those of the page before.
+  vi.stubGlobal('navigator', {});
   mocks.native = false;
   mocks.user = { id: 'one' };
   mocks.tasks.clear();
@@ -188,7 +193,8 @@ it('shows a share in one tab at a time', async () => {
   const locks = new Set<string>();
   vi.stubGlobal('navigator', {
     locks: {
-      request: async (name: string, _: unknown, run: () => Promise<void>) => {
+      request: async (name: string, ...rest: unknown[]) => {
+        const run = rest.at(-1) as () => Promise<void>;
         if (locks.has(name)) throw new DOMException('Timed out', 'TimeoutError');
         locks.add(name);
         await run();
