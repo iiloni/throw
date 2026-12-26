@@ -42,6 +42,7 @@ const upload = (id: string, changes: Partial<Upload> = {}): Upload => ({
   uploaded: false,
   renamed: false,
   removed: false,
+  confirmed: false,
   failure: null,
   ...changes,
 });

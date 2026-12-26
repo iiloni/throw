@@ -762,12 +762,15 @@ export const api = {
     return request<TxidResponse>(`/attachments/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(body),
-      signal,
+      signal: signal && withTimeout(signal),
     });
   },
   removeAttachment: async (id: string, signal?: AbortSignal) => {
     await ensureAttachmentSyncSupport();
-    return request<TxidResponse>(`/attachments/${id}`, { method: 'DELETE', signal });
+    return request<TxidResponse>(`/attachments/${id}`, {
+      method: 'DELETE',
+      signal: signal && withTimeout(signal),
+    });
   },
   /** Links to read files with, for those that the user can read now. */
   attachmentLinks: (ids: string[]) =>

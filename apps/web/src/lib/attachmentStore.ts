@@ -35,6 +35,8 @@ const uploadSchema = z.looseObject({
   renamed: z.boolean().default(false),
   /** To be removed from the server. Its bytes are gone from here. */
   removed: z.boolean().default(false),
+  /** The server was told of the last rename or removal. The row does not say so yet. */
+  confirmed: z.boolean().default(false),
   failure: failureSchema.nullable().default(null),
 });
 export type Upload = z.infer<typeof uploadSchema>;
@@ -195,7 +197,7 @@ export class AttachmentStore {
         const parsed = uploadSchema.safeParse(read.result);
         if (!parsed.success) return;
         answer.result = true;
-        if (parsed.data.announced) uploads.put({ ...parsed.data, removed: true });
+        if (parsed.data.announced) uploads.put({ ...parsed.data, removed: true, confirmed: false });
         else uploads.delete(id);
         files.delete(originalKey(id));
         files.delete(previewKey(id));
@@ -273,8 +275,8 @@ export function deleteFiles(userId: string) {
 }
 
 /**
- * How many files of an account the server does not have yet, read without making a store for one
- * that has none. Rejects when that cannot be read, which is not the same as none.
+ * How many files of an account have something that the server does not know yet: the file, a new
+ * name or its removal. Read without making a store for an account that has none. Rejects when that cannot be read, which is not the same as none.
  */
 export function waitingFileCount(userId: string): Promise<number> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(0);
@@ -292,8 +294,9 @@ export function waitingFileCount(userId: string): Promise<number> {
         const rows = database.transaction(UPLOADS).objectStore(UPLOADS).getAll();
         rows.onsuccess = () =>
           resolve(
-            rows.result.filter((row: Partial<Upload> | null) => !row?.uploaded && !row?.removed)
-              .length,
+            rows.result.filter((row: Partial<Upload> | null) =>
+              row?.removed || (row?.uploaded && row.renamed) ? !row.confirmed : !row?.uploaded,
+            ).length,
           );
         rows.onerror = () => reject(rows.error);
       } catch (error) {

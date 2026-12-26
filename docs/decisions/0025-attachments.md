@@ -100,7 +100,8 @@ upload that moves nothing for two minutes counts as a lost connection.
 
 | The server | The file |
 | --- | --- |
-| Cannot be reached, or fails | Waits, and is tried again after longer and longer. |
+| Cannot be reached | Waits, and is tried again within a minute or when the connection returns. |
+| Fails, or the upload is cut off | Waits longer each time, up to ten minutes, as each try sends the whole file. |
 | Has no storage (503, or `attachments: false`) or a full disk (507) | Waits without holding up any other change. |
 | Refuses this file (too large, workspace full, type) | Stays with the reason until the user tries again or removes it. |
 | Says it was removed | Goes from the device. |

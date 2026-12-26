@@ -21,6 +21,7 @@ const file = (id: string, changes: Partial<Upload> = {}): Upload => ({
   uploaded: false,
   renamed: false,
   removed: false,
+  confirmed: false,
   failure: null,
   ...changes,
 });
@@ -37,7 +38,7 @@ let bytes: Map<string, Blob>;
 let statuses: Record<string, UploadStatus>;
 let takes: boolean;
 let place: 'there' | 'queued' | 'unknown';
-let shown: boolean;
+let gone: boolean;
 /** Settled by a test, or at once. */
 let arrived: Promise<void>;
 let stop: AbortController;
@@ -73,7 +74,7 @@ beforeEach(() => {
   statuses = {};
   takes = true;
   place = 'there';
-  shown = true;
+  gone = false;
   arrived = Promise.resolve();
   create.mockReset().mockResolvedValue(state('pending'));
   upload.mockReset().mockResolvedValue(state('ready'));
@@ -100,7 +101,7 @@ beforeEach(() => {
     send: { create, upload, rename, remove },
     takesFiles: async () => takes,
     parentOf: async () => place,
-    isParentShown: () => shown,
+    isParentGone: () => gone,
     whenArrived: () => arrived,
     onChange: () => {},
     onStatus: (next) => {
@@ -258,6 +259,18 @@ describe('waiting', () => {
     expect(kept.has('a')).toBe(true);
     expect(statuses.a).toEqual({ state: 'waiting', reason: 'server' });
   });
+
+  it('does not send a whole file every minute over a connection that cuts it off', async () => {
+    add(file('a'));
+    upload.mockImplementation(async (_, __, { onProgress }) => {
+      onProgress(2);
+      throw offline();
+    });
+    start();
+    await settle(60 * 60_000);
+    expect(upload.mock.calls.length).toBeLessThan(15);
+    expect(kept.has('a')).toBe(true);
+  });
 });
 
 describe('failing', () => {
@@ -318,7 +331,7 @@ describe('a file whose task', () => {
   it('may be on its way from another tab gets time to arrive', async () => {
     add(file('a'));
     place = 'unknown';
-    shown = false;
+    gone = true;
     create.mockRejectedValue(refused(404));
     start();
     await settle(PARENT_GRACE_MS - 60_000);
@@ -330,7 +343,7 @@ describe('a file whose task', () => {
 
   it('is gone goes with it', async () => {
     add(file('a', { announced: true, parentSeen: true }));
-    shown = false;
+    gone = true;
     create.mockRejectedValue(refused(404));
     start();
     await settle();
@@ -344,7 +357,7 @@ describe('a file whose task', () => {
     start();
     await settle(60 * 60_000);
     expect(bytes.has('a')).toBe(true);
-    shown = false;
+    gone = true;
     await settle(10 * 60_000);
     expect(bytes.has('a')).toBe(false);
   });
@@ -353,7 +366,7 @@ describe('a file whose task', () => {
     add(file('a'));
     create.mockResolvedValueOnce(state('pending')).mockRejectedValue(refused(404));
     upload.mockRejectedValue(refused(404));
-    shown = false;
+    gone = true;
     start();
     await settle(1000);
     expect(create).toHaveBeenCalledTimes(2);
@@ -365,7 +378,7 @@ describe('a file whose task', () => {
     start();
     await settle(60_000);
     expect(create).not.toHaveBeenCalled();
-    shown = false;
+    gone = true;
     create.mockRejectedValueOnce(offline());
     await settle(10 * 60_000);
     expect(create).toHaveBeenCalled();
@@ -373,6 +386,17 @@ describe('a file whose task', () => {
     await settle(60_000);
     expect(kept.size).toBe(0);
   });
+});
+
+it('does not send a refused file again to ask about its task', async () => {
+  const failure = { code: 'TOO_LARGE', message: 'Too large' };
+  add(file('a', { announced: true, failure }));
+  gone = true;
+  start();
+  await settle(60 * 60_000);
+  expect(create).toHaveBeenCalled();
+  expect(upload).not.toHaveBeenCalled();
+  expect(kept.get('a')?.failure).toEqual(failure);
 });
 
 describe('changes meanwhile', () => {
@@ -453,6 +477,30 @@ describe('changes meanwhile', () => {
     start();
     await settle();
     expect(rename).toHaveBeenCalledExactlyOnceWith('a', 'new.png', expect.any(AbortSignal));
+    expect(kept.size).toBe(0);
+  });
+
+  it('keeps a new name until its row has it, and sends the next one', async () => {
+    arrived = new Promise(() => {});
+    add(file('a', { announced: true, uploaded: true, renamed: true, name: 'b.png' }));
+    const queue = start();
+    await settle(60_000);
+    expect(kept.get('a')).toMatchObject({ name: 'b.png', renamed: true, confirmed: true });
+    kept.set('a', { ...kept.get('a')!, name: 'a.png', confirmed: false });
+    await queue.check();
+    await settle();
+    expect(rename.mock.calls.map(([, name]) => name)).toEqual(['b.png', 'a.png']);
+  });
+
+  it('does not tell the server twice after a restart', async () => {
+    add(
+      file('a', { announced: true, uploaded: true, renamed: true, confirmed: true }),
+      file('b', { announced: true, removed: true, confirmed: true }),
+    );
+    start();
+    await settle();
+    expect(rename).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
     expect(kept.size).toBe(0);
   });
 

@@ -77,9 +77,10 @@ type Message =
 const tell = (message: Message) => channel?.postMessage(message);
 
 /** Whether the synced rows say of a file what the server was told. */
-function hasArrived({ id, removed }: Upload) {
+function hasArrived({ id, removed, renamed, name }: Upload) {
   const row = syncedAttachment(id);
-  return removed ? !row : row?.status === 'ready';
+  if (removed) return !row;
+  return row?.status === 'ready' && (!renamed || row.name === name);
 }
 
 async function readUploads() {
@@ -120,8 +121,10 @@ const queue =
       return attachmentsSupported();
     },
     parentOf: ({ taskId, commentId }) => placeOfParent(taskId, commentId),
-    isParentShown: ({ taskId, commentId }) =>
-      tasksCollection.has(taskId) && (commentId === null || commentsCollection.has(commentId)),
+    // Rows that are not here yet, as at the start, say nothing.
+    isParentGone: ({ taskId, commentId }) =>
+      (tasksCollection.isReady() && !tasksCollection.has(taskId)) ||
+      (commentId !== null && commentsCollection.isReady() && !commentsCollection.has(commentId)),
     whenArrived: (upload) =>
       new Promise((resolve) => {
         const finish = () => {
@@ -234,7 +237,7 @@ export function watchAttachments() {
       uploads.retry(null);
     last = status;
   });
-  const onOnline = () => uploads.retry('offline', 'no-storage');
+  const onOnline = () => uploads.retry('offline', 'no-storage', 'server');
   window.addEventListener('online', onOnline);
 
   return () => {
@@ -307,6 +310,7 @@ export async function addAttachment(
         uploaded: false,
         renamed: false,
         removed: false,
+        confirmed: false,
         failure: null,
       },
       copy,
@@ -334,6 +338,16 @@ function requireChangeable(id: string) {
   if (file.commentId) requireCommentAuthor(file.commentId);
 }
 
+/**
+ * The answer of the store about a file, or undefined when the store cannot be used, as on a device
+ * whose disk is full. A file with a row can be changed without it.
+ */
+const fromStore = <T>(id: string, answer: Promise<T> | undefined): Promise<T | undefined> =>
+  Promise.resolve(answer).catch((error: unknown) => {
+    if (!attachmentsCollection.has(id)) throw error;
+    return undefined;
+  });
+
 /** Renames a file, offline too. Any member can on a task, and only the author on a comment. */
 export async function renameAttachment(id: string, name: string) {
   requireChangeable(id);
@@ -342,8 +356,9 @@ export async function renameAttachment(id: string, name: string) {
     ...upload,
     name: valid,
     renamed: upload.announced && (upload.renamed || upload.name !== valid),
+    confirmed: upload.confirmed && upload.name === valid,
   });
-  const upload = await store?.change(id, rename);
+  const upload = await fromStore(id, store?.change(id, rename));
   if (upload) return changed();
   if (attachmentsCollection.has(id)) {
     if (attachmentsCollection.get(id)?.name === valid) return;
@@ -366,7 +381,7 @@ export async function renameAttachment(id: string, name: string) {
  */
 export async function removeAttachment(id: string) {
   requireChangeable(id);
-  if (await store?.cancel(id)) {
+  if (await fromStore(id, store?.cancel(id))) {
     urls?.forget(id);
     return changed(id);
   }
@@ -376,7 +391,7 @@ export async function removeAttachment(id: string) {
   }
   const finished = finishedUpload(id);
   if (!finished || finished.removed) return;
-  await store?.resume({ ...finished, removed: true });
+  await store?.resume({ ...finished, removed: true, confirmed: false });
   await changed(id);
 }
 

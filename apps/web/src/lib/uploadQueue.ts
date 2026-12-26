@@ -55,8 +55,8 @@ export type QueueContext = {
   /** Whether the server takes files now. `again` asks it even if it answered a moment ago. */
   takesFiles: (again?: boolean) => Promise<boolean>;
   parentOf: (upload: Upload) => Promise<ParentPlace>;
-  /** Whether this page shows the task, and the comment, that the file is on. */
-  isParentShown: (upload: Upload) => boolean;
+  /** Whether the task or comment of a file is gone from this page, which has all its rows. */
+  isParentGone: (upload: Upload) => boolean;
   /** Settles once the synced rows say of a file what the server was told, or after a while. */
   whenArrived: (upload: Upload) => Promise<void>;
   /** What the store has of some upload is not what it was. */
@@ -104,7 +104,7 @@ class Delayed extends Error {
 /** Stops until the user does something. */
 class Failed extends Error {
   constructor(
-    readonly code: UploadFailure,
+    readonly code: string,
     message: string,
   ) {
     super(message);
@@ -125,7 +125,8 @@ const isRefused = (error: unknown, status: number) =>
   error instanceof ApiError && error.refused && error.status === status;
 
 /** What the server was last told of a file here, to notice when that changes. */
-const tellingOf = ({ removed, renamed, name }: Upload) => JSON.stringify([removed, renamed, name]);
+const tellingOf = ({ removed, renamed, name, confirmed }: Upload) =>
+  JSON.stringify([removed, renamed, name, confirmed]);
 
 /** Whether the browser can still read what it stored. */
 async function isReadable(file: Blob) {
@@ -213,8 +214,8 @@ export class UploadQueue {
   private isPending(upload: Upload) {
     if (this.arriving.get(upload.id) === tellingOf(upload)) return false;
     // A failed one is asked about again once its task is gone from here: only the server's answer
-    // drops it, since a page can be without rows for a moment.
-    return upload.removed || !upload.failure || !this.context.isParentShown(upload);
+    // drops it.
+    return upload.removed || !upload.failure || this.context.isParentGone(upload);
   }
 
   private isDue(upload: Upload) {
@@ -267,30 +268,35 @@ export class UploadQueue {
   private async send(upload: Upload, signal: AbortSignal) {
     const { store, send } = this.context;
     const { id } = upload;
+    /** Notes that the server knows, unless something else was asked of the file meanwhile. */
+    const confirm = (told: Upload) =>
+      store.change(id, (now) =>
+        tellingOf(now) === tellingOf(told) ? { ...now, confirmed: true } : now,
+      );
     if (upload.removed) {
+      if (upload.confirmed) return this.finish(upload);
       await send.remove(id, signal).catch((error: unknown) => {
         // Such as a comment that is no longer theirs to change. Its row shows again.
         if (!(error instanceof ApiError && error.refused && error.status < 500)) throw error;
         if (error.status === 401 || error.status === 429) throw error;
       });
-      return this.finish(upload);
+      const removed = await confirm(upload);
+      if (removed?.confirmed) this.finish(removed);
+      return;
     }
     let latest: Upload | undefined = upload;
     if (!upload.uploaded) {
       latest = await this.deliver(upload, signal);
       if (!latest) return;
     }
-    if (latest.renamed && !latest.removed) {
-      const { name } = latest;
-      await send.rename(id, name, signal).catch((error: unknown) => {
+    if (latest.renamed && !latest.confirmed && !latest.removed) {
+      await send.rename(id, latest.name, signal).catch((error: unknown) => {
         if (!isRefused(error, 404)) throw error;
       });
-      latest = await store.change(id, (now) =>
-        now.name === name ? { ...now, renamed: false } : now,
-      );
+      latest = await confirm(latest);
     }
     // Changed meanwhile, it comes up again.
-    if (latest && !latest.removed && !latest.renamed) this.finish(latest);
+    if (latest && !latest.removed && (!latest.renamed || latest.confirmed)) this.finish(latest);
   }
 
   /** Has the server take a file. Resolves with it, or with undefined if there is none any more. */
@@ -317,6 +323,8 @@ export class UploadQueue {
       return this.missingParent(announced);
     }
     if (state === 'pending') {
+      // Only its task was asked about, and that is still there. Its bytes would be refused again.
+      if (announced.failure) throw new Failed(announced.failure.code, announced.failure.message);
       const file = await store.file(id);
       if (!file || file.size !== size || !(await isReadable(file))) {
         // Or it was removed just now.
@@ -325,14 +333,20 @@ export class UploadQueue {
         return undefined;
       }
       this.setStatus(id, { state: 'uploading', progress: 0 });
-      const onProgress = (sent: number) =>
+      let hasLeft = false;
+      const onProgress = (sent: number) => {
+        hasLeft ||= sent > 0;
         this.setStatus(id, { state: 'uploading', progress: Math.min(1, sent / size) });
+      };
       try {
         ({ state } = await send.upload(id, file, { signal, onProgress }));
       } catch (error) {
         // The server forgot it: its task went, or it was announced long ago. Announced again, it
         // is either taken or refused for good.
         if (isRefused(error, 404)) throw new Delayed('parent');
+        // Cut off on its way. The connection can be fine, and something between can do that to
+        // every file of this size, so it is not sent whole each minute.
+        if (hasLeft && error instanceof TypeError) throw new Delayed('server');
         throw error;
       }
     }
@@ -355,7 +369,7 @@ export class UploadQueue {
     if (!upload.parentSeen && isNew) throw new Delayed('parent');
     // It still shows here, as after the server went back to a backup. The file may be the user's
     // only copy, so it stays until its task has gone from here too.
-    if (context.isParentShown(upload)) throw new Delayed('server');
+    if (!context.isParentGone(upload)) throw new Delayed('server');
     await this.drop(upload.id);
     context.onDropped(upload);
   }

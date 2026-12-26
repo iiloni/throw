@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from './api';
 import type { AttachmentStore } from './attachmentStore';
 import { getServerUrl } from './serverUrl';
+import { getSyncStatus, subscribeToSyncStatus } from './syncStatus';
 
 /** What an `<img>`, a `<video>` or a download can be given for a file. */
 type Shown = Pick<Attachment, 'id' | 'kind' | 'status' | 'hasPreview'>;
@@ -180,6 +181,7 @@ export function useSource(
   useEffect(() => {
     if (!urls) return;
     let isCurrent = true;
+    let isMissing = false;
     const look = () =>
       urls.find({ id, kind, status, hasPreview }, variant).then(
         (url) => {
@@ -187,15 +189,28 @@ export function useSource(
         },
         () => {
           if (!isCurrent) return;
+          isMissing = true;
           setFound({ key, url: null });
-          window.addEventListener('online', again, { once: true });
         },
       );
-    const again = () => void (isCurrent && look());
+    const again = () => {
+      if (!isMissing) return;
+      isMissing = false;
+      void look();
+    };
     void look();
+    window.addEventListener('online', again);
+    // A server that was away comes back without that event.
+    let wasOffline = getSyncStatus().offline;
+    const stop = subscribeToSyncStatus(() => {
+      const { offline } = getSyncStatus();
+      if (wasOffline && !offline) again();
+      wasOffline = offline;
+    });
     return () => {
       isCurrent = false;
       window.removeEventListener('online', again);
+      stop();
     };
   }, [urls, key, id, kind, status, hasPreview, variant, attempt]);
   const retry = useCallback(() => {

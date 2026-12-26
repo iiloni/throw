@@ -125,6 +125,16 @@ const kept = (page: Page, userId: string) =>
     }
   }, userId);
 
+/** What signing an account out would warn about. */
+const unsyncedChanges = (page: Page, userId: string): Promise<number> =>
+  page.evaluate(async (userId) => {
+    const { getAccounts } = await import(/* @vite-ignore */ '/src/lib/auth.ts');
+    const { unsyncedChanges } = await import(/* @vite-ignore */ '/src/lib/accounts.ts');
+    return unsyncedChanges(
+      getAccounts().find((each: { user: { id: string } }) => each.user.id === userId),
+    );
+  }, userId);
+
 const serverFiles = async (page: Page, headers: Record<string, string>) =>
   (await shapeRows(page.request, 'attachments', headers)).map(({ name, status }) => [name, status]);
 
@@ -487,13 +497,19 @@ test('a file removed while it uploads leaves nothing behind', async ({ page }) =
   await expect.poll(() => uploads.held.length).toBe(1);
   await expect.poll(() => serverFiles(page, fixture.headers)).toEqual([['wrong.bin', 'pending']]);
 
+  const server = await connection(page);
+  server.down();
   await act(page, 'removeAttachment', id);
   expect(await shownFiles(page, taskId)).toEqual([]);
   expect((await kept(page, fixture.user.id))?.files).toEqual([]);
+  // Signing out now would leave the file on the server.
+  expect(await unsyncedChanges(page, fixture.user.id)).toBe(1);
+  await server.up(page);
   await expect.poll(() => serverFiles(page, fixture.headers)).toEqual([]);
   await expect
     .poll(() => kept(page, fixture.user.id), { timeout: 40_000 })
     .toEqual({ uploads: [], files: [] });
+  expect(await unsyncedChanges(page, fixture.user.id)).toBe(0);
   // Its row was here while it was sent. It does not come back.
   expect(await shownFiles(page, taskId)).toEqual([]);
   // The queue goes on with the next.
@@ -608,17 +624,14 @@ test('files of an account never reach another one, and go when it signs out', as
   expect(await serverFiles(page, second.headers)).toEqual([]);
 
   // Signing out counts what it would delete, and leaves nothing.
-  const unsynced = await page.evaluate(async (userId) => {
+  expect(await unsyncedChanges(page, first.user.id)).toBe(1);
+  await page.evaluate(async (userId) => {
     const { getAccounts } = await import(/* @vite-ignore */ '/src/lib/auth.ts');
-    const { signOutAccount, unsyncedChanges } = await import(
-      /* @vite-ignore */ '/src/lib/accounts.ts'
+    const { signOutAccount } = await import(/* @vite-ignore */ '/src/lib/accounts.ts');
+    await signOutAccount(
+      getAccounts().find((each: { user: { id: string } }) => each.user.id === userId),
     );
-    const account = getAccounts().find((each: { user: { id: string } }) => each.user.id === userId);
-    const count: number = await unsyncedChanges(account);
-    await signOutAccount(account);
-    return count;
   }, first.user.id);
-  expect(unsynced).toBe(1);
   await expect.poll(() => kept(page, first.user.id)).toBeNull();
   expect([...sessions]).toEqual([first.headers.Authorization]);
 });

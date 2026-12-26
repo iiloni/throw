@@ -1981,7 +1981,10 @@ export const syncedAttachment = (id: string) => attachmentsCollection._state.syn
 
 /** Calls back when rows of files come, change or go. Returns how to stop. */
 export function watchAttachmentRows(listener: () => void) {
-  const subscription = attachmentsCollection.subscribeChanges(listener);
+  // Without the option, it leaves out the removal of rows from before it.
+  const subscription = attachmentsCollection.subscribeChanges(listener, {
+    includeInitialState: false,
+  });
   return () => subscription.unsubscribe();
 }
 
@@ -2168,14 +2171,20 @@ export function useTaskRelations() {
 
 /** A reload must wait for in-flight writes to reach durable storage or the server. */
 export async function waitForPendingWritesStored(): Promise<void> {
-  await filesStored();
   const deadline = Date.now() + 10_000;
+  const notYet = () =>
+    new Error('Changes are still being saved. Wait a moment and try reloading again.');
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(notYet()), 10_000);
+  });
+  await Promise.race([filesStored(), late]).finally(() => clearTimeout(timer));
   const unstored = () => getPendingWriteIds().filter((id) => !restoredWrites.has(id));
   while (unstored().length) {
     const queued = new Set((await executor.peekOutbox()).map((write) => write.id));
     if (unstored().every((id) => queued.has(id))) return;
     if (Date.now() >= deadline) {
-      throw new Error('Changes are still being saved. Wait a moment and try reloading again.');
+      throw notYet();
     }
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
