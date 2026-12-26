@@ -46,6 +46,27 @@ export async function withLiveDatabase<T>(action: () => Promise<T>) {
   }
 }
 
+/**
+ * Postgres can take a minute to let go of a restore that was cut off, and until then its copy of the
+ * data counts as in use. So the server looks for one in the first minutes after a start, and after
+ * each restore of its own, whose connection may have been lost before it could clear up.
+ */
+const LOOKS = 5;
+let looksLeft = 0;
+let looking: Promise<void> | null = null;
+
+function lookForLeftScratch() {
+  if (running || looking || looksLeft === 0) return;
+  looksLeft -= 1;
+  looking = dropLeftScratch(backupConfig.databaseUrl)
+    .catch((error: unknown) =>
+      console.error('Could not remove what an interrupted restore left', error),
+    )
+    .finally(() => {
+      looking = null;
+    });
+}
+
 export const BUSY = 'A backup or restore is already running.';
 
 function begin(kind: 'backup' | 'restore') {
@@ -67,6 +88,7 @@ export async function runBackup(
 ) {
   begin('backup');
   try {
+    await looking;
     await first?.();
     const name = await createBackup(backupConfig, {
       kind,
@@ -92,6 +114,7 @@ export async function runBackup(
 export async function runRestore(name: string, session: AuthSession['session'] | null) {
   begin('restore');
   try {
+    await looking;
     await Promise.allSettled(liveOperations);
     const outcome = await restoreBackup(backupConfig, backupPath(backupConfig.backupsDir, name));
     // The data is in: failing to sign the admin in again does not make that a failure.
@@ -117,6 +140,7 @@ export async function runRestore(name: string, session: AuthSession['session'] |
     };
   } finally {
     running = null;
+    looksLeft = LOOKS;
   }
 }
 
@@ -189,13 +213,12 @@ export function startBackupSchedule() {
   const tick = () => {
     // A restore killed by a restart left its copy of the data only just before this start.
     if (!isBusy()) clearStaleWork(backupConfig.backupsDir).catch(() => {});
+    lookForLeftScratch();
     return runDueBackup().catch((error: unknown) =>
       console.error('Scheduled backup failed', error),
     );
   };
-  dropLeftScratch(backupConfig.databaseUrl).catch((error: unknown) =>
-    console.error('Could not remove what an interrupted restore left', error),
-  );
+  looksLeft = LOOKS;
   setInterval(tick, 60_000).unref();
   void tick();
 }

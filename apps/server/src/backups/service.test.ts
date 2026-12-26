@@ -1,9 +1,10 @@
 import type { BackupItem } from '@throw/shared';
 import { DEFAULT_BACKUP_SCHEDULE } from '@throw/shared';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../db/client';
 import { BackupError } from './errors';
 import { createBackup, type RestoreOutcome, restoreBackup } from './operations';
+import { dropLeftScratch } from './postgres';
 import {
   backupOverview,
   isBusy,
@@ -11,10 +12,12 @@ import {
   runDueBackup,
   runRestore,
   saveSchedule,
+  startBackupSchedule,
 } from './service';
 import { destinationStatus, listBackups, readSchedule, writeSchedule } from './store';
 
 vi.mock('./operations', () => ({ createBackup: vi.fn(), restoreBackup: vi.fn() }));
+vi.mock('./postgres', () => ({ dropLeftScratch: vi.fn(async () => {}) }));
 vi.mock('./store', async (actual) => ({
   ...(await actual<typeof import('./store')>()),
   listBackups: vi.fn(),
@@ -174,5 +177,104 @@ describe('the daily schedule', () => {
     vi.mocked(listBackups).mockResolvedValueOnce([]);
     expect((await backupOverview()).lastBackup?.error).toBe('The server cannot write there.');
     await expect(runDueBackup(new Date('2026-10-05T23:30:00Z'))).rejects.toThrow(/cannot write/);
+  });
+});
+
+describe('clearing up after a restore that was cut off', () => {
+  const NAME = 'throw-backup-2026-10-01_03-04-05-manual.zip';
+  const outcome: RestoreOutcome = {
+    manifest: {} as RestoreOutcome['manifest'],
+    safetyBackup: null,
+    missingAttachments: 0,
+  };
+  const looks = () => vi.mocked(dropLeftScratch).mock.calls.length;
+  const minutes = (count: number) => vi.advanceTimersByTimeAsync(count * 60_000);
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.mocked(dropLeftScratch).mockReset().mockResolvedValue();
+    vi.mocked(createBackup).mockReset();
+    vi.mocked(restoreBackup).mockReset();
+    vi.mocked(readSchedule).mockResolvedValue({
+      schedule: DEFAULT_BACKUP_SCHEDULE,
+      lastRunDate: null,
+      ran: false,
+    });
+  });
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
+
+  it('looks again in the minutes after a start, and then no more', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(dropLeftScratch).mockRejectedValueOnce(new Error('The connection was lost'));
+    startBackupSchedule();
+    expect(looks()).toBe(1);
+    await minutes(2);
+    expect(looks()).toBe(3);
+    expect(logged).toHaveBeenCalledTimes(1);
+    logged.mockRestore();
+    await minutes(60);
+    expect(looks()).toBe(5);
+  });
+
+  it('looks again after a restore here, which may have lost its connection', async () => {
+    startBackupSchedule();
+    await minutes(60);
+    const before = looks();
+    vi.mocked(restoreBackup).mockRejectedValueOnce(new BackupError('The connection was lost.'));
+    await runRestore(NAME, null);
+    await minutes(60);
+    expect(looks()).toBe(before + 5);
+  });
+
+  it('does not look while a backup or a restore runs', async () => {
+    startBackupSchedule();
+    const backup = deferred<string>();
+    vi.mocked(createBackup).mockReturnValueOnce(backup.promise);
+    const backingUp = runBackup('manual');
+    await minutes(10);
+    expect(looks()).toBe(1);
+    backup.resolve(NAME);
+    await backingUp;
+
+    const restore = deferred<RestoreOutcome>();
+    vi.mocked(restoreBackup).mockReturnValueOnce(restore.promise);
+    const restoring = runRestore(NAME, null);
+    await minutes(10);
+    expect(looks()).toBe(1);
+    restore.resolve(outcome);
+    await restoring;
+    await minutes(1);
+    expect(looks()).toBe(2);
+  });
+
+  it('is done before the next look, a backup or a restore begins', async () => {
+    const look = deferred<void>();
+    vi.mocked(dropLeftScratch).mockReturnValueOnce(look.promise);
+    startBackupSchedule();
+    await minutes(3);
+    expect(looks()).toBe(1);
+
+    vi.mocked(restoreBackup).mockResolvedValueOnce(outcome);
+    const restoring = runRestore(NAME, null);
+    // Claimed at once all the same: requests are turned away, and nothing else can start.
+    expect(isBusy()).toBe(true);
+    await minutes(1);
+    expect(restoreBackup).not.toHaveBeenCalled();
+    look.resolve();
+    await restoring;
+    expect(restoreBackup).toHaveBeenCalledTimes(1);
+
+    const next = deferred<void>();
+    vi.mocked(dropLeftScratch).mockReturnValueOnce(next.promise);
+    await minutes(1);
+    vi.mocked(createBackup).mockResolvedValueOnce(NAME);
+    const backingUp = runBackup('manual');
+    await minutes(1);
+    expect(createBackup).not.toHaveBeenCalled();
+    next.resolve();
+    expect(await backingUp).toBe(NAME);
   });
 });

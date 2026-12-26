@@ -139,8 +139,9 @@ the CLI name it.
 
 If the server is stopped halfway, the data is as it was before, or all
 of the backup's. The next start or restore removes the scratch database, and the intermediate files in `.tmp/`
-go within hours. If its connection was cut off, Postgres takes up to a minute to let go of the tables. A start
-within that minute leaves the scratch database to the one after. The server answers API
+go within hours. If its connection was cut off, Postgres takes up to a minute to let go of the tables, and until
+then the scratch database counts as in use and stays. So the server looks five times, a minute apart, after it
+starts and after each restore of its own, and never while a backup or restore runs. The server answers API
 requests with 503/Retry-After while restoring, except health, and the outbox retries later.
 All users' state is rolled back. Queued device writes can apply after restore. The initiating
 admin's session is put back if that account exists; others sign in again.
@@ -148,8 +149,8 @@ admin's session is put back if that account exists; others sign in again.
 #### Room for a restore
 
 A restore needs free space for a while: ten times the size of the database, plus the backup's dump, the
-pre-restore backup (counted as the size of the database) and the attachments that the server lacks. It does not
-start without that, and looks again once the backup is loaded, before it changes anything. Most of the room is
+pre-restore backup (counted as the size of the database), the attachments that the server lacks and 32 MB that
+always stay free. The message that refuses a restore names the sum. It does not start without that, and looks again once the backup is loaded, before it changes anything. Most of the room is
 not for copies of the data but for Postgres's log (`pg_wal`), which it keeps until Electric has read it, and for
 what it sets aside for Electric (`pg_replslot`). Comments and activity take the most, because a restore writes
 each of those rows twice.
