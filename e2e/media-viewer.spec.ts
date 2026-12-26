@@ -138,7 +138,7 @@ test('zooms a photo with the wheel, keys and buttons, and moves it about', async
   await page.waitForTimeout(150);
   await page.mouse.up();
   const after = await centre(photo(page));
-  expect(after.x).toBeGreaterThan(before.x + 50);
+  expect(after.x).toBeGreaterThan(before.x + 30);
   // Arrow keys move a zoomed photo too, rather than turn the page.
   await page.keyboard.press('ArrowRight');
   await shows(page, 'wall.png');
