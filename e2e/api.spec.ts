@@ -14,13 +14,13 @@ test('a workspace patch that changes nothing is a no-op, for members only @api',
 
   const empty = await request.patch(path, { headers: owner.headers, data: {} });
   expect(empty.status()).toBe(200);
-  expect(await empty.json()).toEqual({ txid: null });
+  expect(await empty.json()).toEqual({ txid: null, appliedTxid: expect.any(Number) });
   // Resending the current values changes nothing either, so nothing is written or streamed.
   const same = await request.patch(path, {
     headers: owner.headers,
     data: { name: workspace?.name, position: workspace?.position },
   });
-  expect(await same.json()).toEqual({ txid: null });
+  expect(await same.json()).toEqual({ txid: null, appliedTxid: expect.any(Number) });
   const renamed = await request.patch(path, { headers: owner.headers, data: { name: 'Renamed' } });
   expect((await renamed.json()).txid).toEqual(expect.any(Number));
   const missing = await request.patch(path, { headers: stranger.headers, data: {} });
@@ -71,7 +71,7 @@ test('a project is visible and writable only to members of its workspace @api', 
     data: project,
   });
   expect(replayed.status()).toBe(200);
-  expect(await replayed.json()).toEqual({ txid: null });
+  expect(await replayed.json()).toEqual({ txid: null, appliedTxid: expect.any(Number) });
 
   expect(await shapeRows(request, 'projects', owner.headers)).toEqual([
     expect.objectContaining({ id: project.id, name: 'Private' }),

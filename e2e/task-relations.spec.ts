@@ -113,11 +113,15 @@ test('relations link tasks across projects, replay safely and refuse reverse lin
   const created = await request.post('/api/task-relations', { headers, data: blocks });
   expect(created.status()).toBe(201);
   expect((await created.json()).txid).toEqual(expect.any(Number));
-  // A resend, and the same link made under another id on another device, change nothing.
-  for (const data of [blocks, { ...blocks, id: randomUUID() }]) {
+  // A resend, and the same link made under another id on another device, change nothing. Only the
+  // resend names who wrote the row, as no row with the other id will ever arrive.
+  for (const [data, applied] of [
+    [blocks, { appliedTxid: expect.any(Number) }],
+    [{ ...blocks, id: randomUUID() }, {}],
+  ] as const) {
     const replay = await request.post('/api/task-relations', { headers, data });
     expect(replay.status()).toBe(200);
-    expect(await replay.json()).toEqual({ txid: null });
+    expect(await replay.json()).toEqual({ txid: null, ...applied });
   }
   const reverse = await request.post('/api/task-relations', {
     headers,

@@ -192,7 +192,8 @@ test('comments are created, edited and deleted once, however often a write is re
   expect((await created.json()).txid).toEqual(expect.any(Number));
   const replay = await comments.create({ id, taskId, body: text('First') });
   expect(replay.status()).toBe(200);
-  expect(await replay.json()).toEqual({ txid: null });
+  // It names who wrote the comment, for a client whose first answer was lost.
+  expect(await replay.json()).toEqual({ txid: null, appliedTxid: expect.any(Number) });
   await expect.poll(async () => (await row())?.edited_at).toBeNull();
 
   const edit = await comments.edit(id, text('Second'));
@@ -200,8 +201,11 @@ test('comments are created, edited and deleted once, however often a write is re
   await expect.poll(async () => parsed((await row())?.body)).toEqual(text('Second'));
   const editedAt = (await row())?.edited_at;
   expect(editedAt).toEqual(expect.any(String));
-  // A resent edit changes nothing, so there is nothing for the client to wait for.
-  expect(await (await comments.edit(id, text('Second'))).json()).toEqual({ txid: null });
+  // A resent edit changes nothing, and names the edit that did.
+  expect(await (await comments.edit(id, text('Second'))).json()).toEqual({
+    txid: null,
+    appliedTxid: expect.any(Number),
+  });
   // Edits apply in the order they arrive.
   await comments.edit(id, text('Third'));
   await comments.edit(id, text('Fourth'));
@@ -272,7 +276,7 @@ test('each kind of task write produces its entry, and reorders stay on the serve
     headers: { ...json, ...owner.headers },
     data: { changeId: reorderId, changes: reorder },
   });
-  expect(await resent.json()).toEqual({ txid: null, refused: [] });
+  expect(await resent.json()).toEqual({ txid: null, appliedTxid: expect.any(Number), refused: [] });
   await expect
     .poll(async () =>
       (await shapeRows(request, 'tasks', owner.headers)).find((row) => row.id === id),
