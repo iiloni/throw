@@ -2,6 +2,9 @@
 @import "tw-animate-css";
 @import "./base.css";
 
+/* The Android project holds no classes, and a save there would reload every development page. */
+@source not "../android";
+
 /*
  * Catch's editor surface inherits the task's tint, type and theme. Its menus are portalled
  * to a themed root of their own beside the page (DescriptionEditor), which takes the type too.
