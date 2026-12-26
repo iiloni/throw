@@ -77,11 +77,12 @@ const give = (target: Locator, type: 'dragover' | 'drop' | 'paste', name: string
       const data = new DataTransfer();
       data.items.add(new File(['made up'], name, { type: 'text/plain' }));
       const init = { bubbles: true, cancelable: true };
-      element.dispatchEvent(
-        type === 'paste'
-          ? new ClipboardEvent('paste', { ...init, clipboardData: data })
-          : new DragEvent(type, { ...init, dataTransfer: data }),
-      );
+      if (type !== 'paste')
+        return void element.dispatchEvent(new DragEvent(type, { ...init, dataTransfer: data }));
+      const paste = new ClipboardEvent('paste', init);
+      // Firefox leaves the clipboard of an event made by a page empty.
+      Object.defineProperty(paste, 'clipboardData', { value: data });
+      element.dispatchEvent(paste);
     },
     { type, name },
   );
