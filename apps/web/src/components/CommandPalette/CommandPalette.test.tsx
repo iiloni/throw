@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import type { Project, Status } from '@throw/shared';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { isUpdateReloadBlocked } from '@/lib/useUpdateReloadBlocked';
 import { CommandPalette } from './CommandPalette';
 
 const project: Project = {
@@ -27,6 +28,7 @@ const status: Status = {
 const doneStatus: Status = { ...status, id: 'done', name: 'Shipped', category: 'done' };
 const mocks = vi.hoisted(() => ({
   create: vi.fn(),
+  saveShare: vi.fn(),
   shell: vi.fn(),
   tasks: { tasks: [] as unknown[], isLoading: false },
 }));
@@ -39,6 +41,7 @@ vi.mock('@/lib/collections', () => ({
   useStatuses: () => ({ statuses: [status, doneStatus], isLoading: false }),
 }));
 vi.mock('@/lib/tasks', () => ({ createTask: (...args: unknown[]) => mocks.create(...args) }));
+vi.mock('@/lib/incomingShares', () => ({ saveShare: mocks.saveShare }));
 vi.mock('motion/react', async (importOriginal) => ({
   ...(await importOriginal<typeof import('motion/react')>()),
   useReducedMotion: () => true,
@@ -91,6 +94,91 @@ it('keeps the title and the palette open if capture fails locally', () => {
   expect(screen.getByRole('alert')).toHaveTextContent('The project has no backlog status');
   expect(input).toHaveValue('Keep this title');
   expect(onClose).not.toHaveBeenCalled();
+});
+it('captures a share into the project last opened, or another, with its description', () => {
+  const other: Project = { ...project, id: 'other', name: 'Throw', key: 'THR' };
+  mocks.saveShare.mockReset().mockReturnValue('share');
+  mocks.shell.mockReturnValue({
+    projects: [other, project],
+    workspace: { id: 'workspace', name: 'Personal' },
+    remembered: { workspaceId: 'workspace', projects: { workspace: 'project' } },
+  });
+  const onOpenTask = vi.fn();
+  const share = { id: 'share', title: 'Example', notes: 'https://example.com' };
+  const { unmount } = render(
+    <TooltipProvider>
+      <CommandPalette mode="capture" share={share} onClose={() => {}} onOpenTask={onOpenTask} />
+    </TooltipProvider>,
+  );
+  expect(isUpdateReloadBlocked()).toBe(true);
+  const title = screen.getByRole('textbox', { name: 'Task title' });
+  const description = screen.getByRole('textbox', { name: 'Description' });
+  expect(title).toHaveValue('Example');
+  expect(description).toHaveValue('https://example.com');
+  const chooser = screen.getByRole('button', { name: 'Choose capture project' });
+  expect(chooser).toHaveTextContent('Catch');
+  expect(mocks.saveShare).not.toHaveBeenCalled();
+  fireEvent.change(description, { target: { value: 'Read\nhttps://example.com' } });
+  // A line break in the description does not save.
+  fireEvent.keyDown(description, { key: 'Enter' });
+  expect(mocks.saveShare).not.toHaveBeenCalled();
+  fireEvent.keyDown(title, { key: 'Enter' });
+  expect(mocks.saveShare).toHaveBeenCalledExactlyOnceWith(
+    'share',
+    'project',
+    'Read\nhttps://example.com',
+    { title: 'Example' },
+  );
+  expect(mocks.create).not.toHaveBeenCalled();
+  expect(onOpenTask).toHaveBeenCalledWith('project', 'share', true);
+  unmount();
+  expect(isUpdateReloadBlocked()).toBe(false);
+});
+it('does not open a share in what is left of the window before it', () => {
+  mocks.saveShare.mockReset().mockImplementation((id) => id);
+  const window = (id?: string) => (
+    <TooltipProvider>
+      <CommandPalette
+        mode="capture"
+        share={id ? { id, title: id, notes: `About ${id}` } : undefined}
+        onClose={() => {}}
+        onOpenTask={() => {}}
+      />
+    </TooltipProvider>
+  );
+  const title = () => {
+    const fields = screen.getAllByRole('textbox', { name: 'Task title' });
+    return fields.filter((field) => !field.hasAttribute('disabled'));
+  };
+  const { rerender } = render(window());
+  fireEvent.change(title()[0] as HTMLElement, { target: { value: 'Buy milk' } });
+  for (const id of ['first', 'second']) {
+    rerender(window(id));
+    expect(title()).toHaveLength(1);
+    expect(title()[0]).toHaveValue(id);
+    // Saving the one before must not keep this one from being saved.
+    fireEvent.keyDown(title()[0] as HTMLElement, { key: 'Enter' });
+    expect(mocks.saveShare).toHaveBeenLastCalledWith(id, 'project', `About ${id}`, { title: id });
+  }
+});
+it('lets a share leave the open board’s project', () => {
+  mocks.shell.mockReturnValue({
+    project,
+    projects: [project],
+    workspace: { id: 'workspace', name: 'Personal' },
+    remembered: { workspaceId: 'workspace', projects: {} },
+  });
+  render(
+    <TooltipProvider>
+      <CommandPalette
+        mode="capture"
+        share={{ id: 'share', title: 'Example', notes: '' }}
+        onClose={() => {}}
+        onOpenTask={() => {}}
+      />
+    </TooltipProvider>,
+  );
+  expect(screen.getByRole('button', { name: 'Choose capture project' })).toHaveTextContent('Catch');
 });
 it('requires a destination from the workspace board and rejects an oversized title', () => {
   mocks.shell.mockReturnValue({

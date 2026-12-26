@@ -14,6 +14,7 @@ import {
   pageAccountGone,
   removedKey,
   SWITCHED_KEY,
+  takeExpiredUser,
   withAccountStorage,
 } from './auth';
 import { clearCommentDrafts } from './commentDrafts';
@@ -23,6 +24,7 @@ import { deleteLocalDatabase, deleteOutbox, queuedWriteIds } from './localStore'
 import { loadPage, reloadPage } from './pageLoad';
 import { resumePush, stopRinging } from './push';
 import { getServerUrl } from './serverUrl';
+import { clearIncomingShares } from './shareInbox';
 import { getOwnPendingWriteIds, isSettledWrite } from './syncStatus';
 import { isUpdateReloadBlocked, watchUpdateReloadBlocked } from './useUpdateReloadBlocked';
 
@@ -246,6 +248,7 @@ export async function finishSignOuts() {
         // First, as the database may still not let go.
         deleteOutbox(userId);
         await deleteLocalDatabase(userId);
+        await clearIncomingShares(userId);
         localStorage.removeItem(removedKey(userId));
       });
     } catch (error) {
@@ -302,9 +305,11 @@ export async function signOutAccount(account: Account) {
       // A fresh sign-in can finish while the old session is being revoked remotely.
       if (!isLeaving(id)) return;
       await deleteLocalDatabase(id).catch(leftBehind);
+      await clearIncomingShares(id).catch(leftBehind);
       deleteOutbox(id);
       forgetAccountPreferences(id);
       forgetAccount(id);
+      takeExpiredUser();
     });
   });
 }
@@ -321,7 +326,12 @@ export async function signOutCurrentAccount() {
     const clean = async () => {
       const { clearLocalData } = await import('./collections');
       await clearLocalData().catch(leftBehind);
-      if (user) forgetAccountPreferences(user.id);
+      if (user) {
+        await clearIncomingShares(user.id, { unclaimed: true }).catch(leftBehind);
+        forgetAccountPreferences(user.id);
+      }
+      // What is shared from here on is for whoever signs in next.
+      takeExpiredUser();
       clearAuthToken();
     };
     if (user) {
