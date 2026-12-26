@@ -94,6 +94,7 @@ describe('protocol gate', () => {
       notifications: true,
       // Whether this machine has somewhere lasting for them.
       attachments: expect.any(Boolean),
+      attachmentSync: true,
     });
   });
 

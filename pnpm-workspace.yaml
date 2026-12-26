@@ -12,3 +12,4 @@ allowBuilds:
 patchedDependencies:
   '@tanstack/browser-db-sqlite-persistence@0.2.23': patches/@tanstack__browser-db-sqlite-persistence@0.2.23.patch
   '@tanstack/db-sqlite-persistence-core@0.2.23': patches/@tanstack__db-sqlite-persistence-core@0.2.23.patch
+  '@tanstack/react-router@1.170.40': patches/@tanstack__react-router@1.170.40.patch

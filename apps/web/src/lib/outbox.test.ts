@@ -37,6 +37,7 @@ vi.mock('./shapeFetch', () => {
   const pending = () => new Promise<Response>(() => {});
   return {
     shapeFetch: pending,
+    attachmentsShapeFetch: pending,
     commentReactionsShapeFetch: pending,
     commentReadsShapeFetch: pending,
     githubLinksShapeFetch: pending,

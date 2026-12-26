@@ -129,7 +129,8 @@ integrations.
   them safely and keeps copies of their images; a pull request or issue the task already has
   as a GitHub link is not shown twice ([ADR 0020](decisions/0020-link-previews.md)).
 - Attachments: files on tasks and comments, kept on the server, with previews of images and videos.
-  The server takes, serves and backs them up; the app does not show them yet
+  Devices sync them, keep new ones until they are sent, and can show their own files and the previews
+  they have seen offline. The app has no controls for them yet
   ([ADR 0025](decisions/0025-attachments.md)). Agents get the original files through MCP, and see
   images and frames of videos in the answer ([ADR 0014](decisions/0014-mcp-server.md#attachments)).
 

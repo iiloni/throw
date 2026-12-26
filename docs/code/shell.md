@@ -56,6 +56,12 @@ Page changes animate through the router's view transitions (`lib/pageTransition.
 boards cross-fade, ordered pages slide, and content enters once per document with `useEntryMotion`
 (`lib/entryMotion.ts`), except that a board switched to settles its content in on every visit.
 
+Each route's code loads when it is first opened. The router reloads the page once when that code
+is missing, as it is after an update. Our patch of it (`patches/@tanstack__react-router`) holds
+that reload back for 10 seconds when the page began to leave meanwhile: Firefox cancels the
+request then, and a reload would cancel the leaving (`lib/lazyRoute.test.tsx`,
+`e2e/leave-page.spec.ts`).
+
 A fling into the top or bottom of the page or any vertical scroller bounces off it, as in Catch
 (`lib/scrollBounce.ts`, watched from `routes/_app.tsx`): the page column moves by `top`
 (`pageBounceY`), never a transform, so fixed docks and glass stay put, and a scroller's children

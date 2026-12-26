@@ -1,5 +1,6 @@
 import type {
   CreateAgent,
+  CreateAttachment,
   CreateComment,
   CreateCommentReaction,
   CreateGithubConnection,
@@ -30,6 +31,7 @@ import type {
   TagWriteResponse,
   TxidResponse,
   UpdateAgent,
+  UpdateAttachment,
   UpdateComment,
   UpdateGithubConnection,
   UpdateGithubRepositoryConnection,
@@ -48,6 +50,8 @@ import type {
 import {
   agentSchema,
   agentsResponseSchema,
+  attachmentAccessSchema,
+  attachmentWriteSchema,
   createMcpTokenResponseSchema,
   githubBackfillResultSchema,
   githubConnectionResponseSchema,
@@ -85,9 +89,11 @@ import { getAuthToken } from './auth';
 import {
   compatibleFetch,
   credentialsFor,
+  ensureAttachmentSyncSupport,
   ensureCommentReactionsSupport,
   ensureCommentReadsSupport,
   ensureCommentRepliesSupport,
+  ensureCompatible,
   ensureCustomProjectIconsSupport,
   ensureGithubReleasesSupport,
   ensureInstructionsSupport,
@@ -97,8 +103,12 @@ import {
   ensureStatusColorSupport,
   ensureTaskSizeSupport,
   mayBeOwnAnswer,
+  observeProtocolResponse,
+  protocolHeaders,
 } from './compatibility';
 import { getServerUrl } from './serverUrl';
+import { updateSyncStatus } from './syncStatus';
+import { uploadFetch } from './uploadFetch';
 
 export class ApiError extends Error {
   constructor(
@@ -142,6 +152,11 @@ async function apiResponse(path: string, init: RequestInit) {
       ...init.headers,
     },
   });
+  return requireOk(response, token);
+}
+
+/** Rejects with why the server, or something in front of it, turned down what went with `token`. */
+async function requireOk(response: Response, token: string | null) {
   if (!response.ok) {
     const stale = response.status === 401 && token !== getAuthToken();
     const retryAfter = Number.parseInt(response.headers.get('Retry-After') ?? '', 10);
@@ -155,6 +170,19 @@ async function apiResponse(path: string, init: RequestInit) {
     );
   }
   return response;
+}
+
+/** `signal`, which also ends a request that gets no answer. */
+function withTimeout(signal: AbortSignal, ms = 30_000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new TypeError('No answer')), ms);
+  const abort = () => {
+    clearTimeout(timer);
+    controller.abort(signal.reason);
+  };
+  if (signal.aborted) abort();
+  else signal.addEventListener('abort', abort, { once: true });
+  return controller.signal;
 }
 
 async function request<T>(path: string, init: RequestInit): Promise<T> {
@@ -695,6 +723,63 @@ export const api = {
       body: JSON.stringify({ endpoint }),
       signal: AbortSignal.timeout(30_000),
     }).then(testPushResponseSchema.parse),
+  createAttachment: (body: CreateAttachment, signal: AbortSignal) =>
+    request<unknown>('/attachments', {
+      method: 'POST',
+      body: JSON.stringify(body),
+      signal: withTimeout(signal),
+    }).then(attachmentWriteSchema.parse),
+  /** Sends a file's bytes. `onProgress` is told how many have left. */
+  uploadAttachment: async (
+    id: string,
+    file: Blob,
+    { signal, onProgress }: { signal: AbortSignal; onProgress: (sent: number) => void },
+  ) => {
+    await ensureCompatible();
+    // This kind of request cannot leave out the browser's cookie, which can be another account's
+    // session, so without this page's own token it is not sent (see `credentialsFor`).
+    const token = getAuthToken();
+    if (!token) throw new ApiError(401, 'Signed out');
+    const response = await uploadFetch(`${getServerUrl()}/api/attachments/${id}/content`, {
+      method: 'PUT',
+      headers: {
+        ...protocolHeaders,
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/octet-stream',
+      },
+      body: file,
+      signal,
+      onProgress,
+    });
+    if (response.status === 401 && token === getAuthToken()) updateSyncStatus({ signedOut: true });
+    await observeProtocolResponse(response);
+    return attachmentWriteSchema.parse(await (await requireOk(response, token)).json());
+  },
+  // A row came from a server that has these routes. One without them, as after a downgrade, holds
+  // the change back rather than have it dropped.
+  renameAttachment: async (id: string, body: UpdateAttachment, signal?: AbortSignal) => {
+    await ensureAttachmentSyncSupport();
+    return request<TxidResponse>(`/attachments/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+      signal: signal && withTimeout(signal),
+    });
+  },
+  removeAttachment: async (id: string, signal?: AbortSignal) => {
+    await ensureAttachmentSyncSupport();
+    return request<TxidResponse>(`/attachments/${id}`, {
+      method: 'DELETE',
+      signal: signal && withTimeout(signal),
+    });
+  },
+  /** Links to read files with, for those that the user can read now. */
+  attachmentLinks: (ids: string[]) =>
+    request<unknown>('/attachments/access', {
+      method: 'POST',
+      body: JSON.stringify({ ids }),
+      cache: 'no-store',
+      signal: AbortSignal.timeout(20_000),
+    }).then(attachmentAccessSchema.parse),
   removeCommentReaction: async (id: string) => {
     await ensureCommentReactionsSupport();
     return request<TxidResponse>(`/comment-reactions/${id}`, { method: 'DELETE' });

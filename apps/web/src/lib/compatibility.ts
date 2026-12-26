@@ -96,6 +96,8 @@ const linkPreviews = serverCapability('link-previews');
 const reminders = serverCapability('reminders');
 const commentReads = serverCapability('comment-reads');
 const notifications = serverCapability('notifications');
+const attachments = serverCapability('attachments');
+const attachmentSync = serverCapability('attachment-sync');
 
 // A capability saved by one tab also updates the other tabs' live values.
 window.addEventListener('storage', ({ key }) => {
@@ -113,6 +115,8 @@ window.addEventListener('storage', ({ key }) => {
   reminders.readStorage(key);
   commentReads.readStorage(key);
   notifications.readStorage(key);
+  attachments.readStorage(key);
+  attachmentSync.readStorage(key);
 });
 
 export const useTaskSizeSupport = taskSize.useSupport;
@@ -173,6 +177,20 @@ export const useNotificationsSupport = notifications.useSupport;
 export const ensureNotificationsSupport = notifications.ensureSupport;
 export const waitForNotifications = notifications.waitForSupport;
 export const notificationsSupported = notifications.isSupported;
+/**
+ * Whether the server takes files now (ADR 0025). One that keeps them can say no, until its operator
+ * gives it somewhere to put them; new files wait on the device meanwhile.
+ */
+export function useAttachmentsSupport() {
+  const takesFiles = attachments.useSupport();
+  const syncsThem = attachmentSync.useSupport();
+  return takesFiles && syncsThem;
+}
+export const attachmentsSupported = () => attachments.isSupported() && attachmentSync.isSupported();
+/** The rows of files, which a server has whether or not it takes new ones. */
+export const ensureAttachmentSyncSupport = attachmentSync.ensureSupport;
+export const waitForAttachmentSync = attachmentSync.waitForSupport;
+export const attachmentSyncSupported = attachmentSync.isSupported;
 
 /**
  * Whether the server marks its answers, going by whether that of the last check arrived marked. A
@@ -220,6 +238,8 @@ export function checkCompatibility(force = false): Promise<void> {
     reminders.remember(server, range.data.reminders);
     commentReads.remember(server, range.data.commentReads);
     notifications.remember(server, range.data.notifications);
+    attachments.remember(server, range.data.attachments);
+    attachmentSync.remember(server, range.data.attachmentSync);
     githubLinksServer.set(range.data.githubTaskLinks ? server : null);
     githubReleasesServer.set(range.data.githubReleases ? server : null);
     updateSyncStatus({

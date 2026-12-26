@@ -13,6 +13,7 @@ import {
   type StorageAdapter,
   WebOnlineDetector,
 } from '@tanstack/offline-transactions';
+import { deleteFiles } from './attachmentStore';
 import { checkCompatibility } from './compatibility';
 import { isPast, type LogPosition, logPosition, resumeState } from './shapeLog';
 import { getSyncStatus, subscribeToSyncStatus } from './syncStatus';
@@ -212,9 +213,11 @@ export function createOutboxStorage(
   return new IndexedDBOutbox(outboxName(userId), 'transactions', isSigningOut);
 }
 
+/** Deletes an account's outbox and the files kept beside it. */
 export function deleteOutbox(userId: string) {
   // Finishes once the outbox's connection closes, at the latest when the page reloads.
   indexedDB.deleteDatabase(outboxName(userId));
+  deleteFiles(userId);
 }
 
 /**

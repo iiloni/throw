@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core';
+import { waitingFileCount } from './attachmentStore';
 import {
   type Account,
   accountPath,
@@ -181,15 +182,19 @@ export function arrivedBySwitching() {
 }
 
 /**
- * How many of an account's changes on this device have not reached the server. Rejects when
+ * How many of an account's changes and files on this device have not reached the server. Rejects when
  * that cannot be read: signing out deletes them, so not knowing is a reason to ask.
  */
 export async function unsyncedChanges({ user }: Pick<Account, 'user'>) {
-  const queued = await queuedWriteIds(user.id);
-  if (user.id !== getSignedInUser()?.id) return queued.length;
+  const [queued, files] = await Promise.all([queuedWriteIds(user.id), waitingFileCount(user.id)]);
+  if (user.id !== getSignedInUser()?.id) return queued.length + files;
   // Another tab may keep this account's outbox and have queued more since this page loaded, or
   // have sent what this page still counts. This page's own writes may not be stored yet.
-  return new Set([...queued.filter((id) => !isSettledWrite(id)), ...getOwnPendingWriteIds()]).size;
+  const writes = new Set([
+    ...queued.filter((id) => !isSettledWrite(id)),
+    ...getOwnPendingWriteIds(),
+  ]);
+  return writes.size + files;
 }
 
 /**
