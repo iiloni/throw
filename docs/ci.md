@@ -71,6 +71,46 @@ A manual run uses the `ci.yml` of the branch or tag it runs on. A branch from be
 therefore keeps the old behavior, where a manual run can pass `validation` without approval,
 until it takes in `main`.
 
+### Chosen E2E tests
+
+[`e2e.yml`](../.github/workflows/e2e.yml) runs the browser tests you name on GitHub, as often as
+you ask. Use it for long runs, above all repeats of a flaky test, which otherwise take memory and
+test slots on the development machine. It is never required, is not part of `validation` and says
+nothing about whether a PR can merge. The branch has to be pushed and must contain `e2e.yml`.
+
+```bash
+gh workflow run e2e.yml --ref <branch> -f specs='e2e/tasks.spec.ts e2e/tags.spec.ts'
+gh workflow run e2e.yml --ref <branch> -f specs=e2e/auth.spec.ts -f name='another site' \
+  -f layout=both -f repeat=20 -f machines=3
+gh run list --workflow e2e.yml --branch <branch>
+gh run download <run id>
+```
+
+| Input | Meaning | Default |
+| --- | --- | --- |
+| `specs` | Spec files, separated by spaces. Empty means all, and then `name` is needed | none |
+| `name` | Part of a test's name with its `describe` titles, as plain text with the same capitals | none |
+| `layout` | `desktop`, `android` or `both` | `desktop` |
+| `repeat` | How often each test runs, over all machines together, up to 200 | 1 |
+| `machines` | The most machines to use, 1 to 4 | 1 |
+
+- **Tests run without retries**, so one failure fails the run. The other tests still finish, which
+  shows how often it fails.
+- Each machine runs one test at a time, as in CI (`WORKERS` in `e2e.yml`).
+- [The script](../scripts/chosen-e2e.ts) divides the repeats over the machines, or the files when
+  there are more files than repeats. It never starts a machine without work.
+- Tests tagged `@api` need no layout. They run once per repeat with any `layout`, also `both`.
+- The run fails before any stack starts on a bad input, a spec that doesn't exist or has no test
+  to run, or a name that matches nothing. It also fails when the layout skips every chosen test.
+- Each machine that fails uploads its Playwright report, screenshots and traces for 7 days. Every
+  test records a trace here, unlike in CI, which makes tests about a fifth slower.
+- Several runs on one branch don't cancel each other, or CI. The owner's repositories share 40
+  machines, so ask for more than one only when a run would take long. A machine stops after
+  60 minutes.
+- It reads CI's caches and writes none.
+
+### AI review
+
 Optional [AI code review](ai-reviews.md) is requested separately with the `ai review`
 label. It can run while a PR is a draft, is advisory, and does not authorize merging.
 Agents recommend a review for higher-risk changes and add the label only when the owner asks
