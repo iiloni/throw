@@ -155,6 +155,64 @@ test('an invite link opens sign-up and makes the account', async ({ page }) => {
   expect(again.status()).toBe(403);
 });
 
+test('an invite link opened over the sign-in page opens sign-up too', async ({ page }) => {
+  const { token } = await createInvite(page.request, 'Opened later');
+  await page.goto('/login');
+  // One that is refused only once the link is open has nothing to say about the invite's form.
+  let refuse = () => {};
+  const refused = new Promise<void>((resolve) => {
+    refuse = resolve;
+  });
+  await page.route('**/api/auth/sign-in/email', async (route) => {
+    await refused;
+    await route.fallback();
+  });
+  await page.getByLabel('Password').fill('not the password');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  // The page is open already, so following the link changes only its fragment.
+  await page.goto(`/login#invite=${token}`);
+  await expect(page.getByText('You have been invited to this Throw server.')).toBeVisible();
+  const answered = page.waitForResponse('**/api/auth/sign-in/email');
+  refuse();
+  expect((await answered).ok()).toBe(false);
+  await expect(page.getByRole('button', { name: 'Create account', exact: true })).toBeEnabled();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(page.getByLabel('Invite link', { exact: true })).toHaveCount(0);
+  // Not the seeded admin's details, which the sign-in form had.
+  await expect(page.getByLabel('Email')).toHaveValue('');
+  await page.getByLabel('Name').fill('Invited Later');
+  await page.getByLabel('Email').fill(freshEmail());
+  await page.getByLabel('Password').fill('password123');
+  await page.getByRole('button', { name: 'Create account', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Personal' })).toBeVisible({
+    timeout: APP_LOAD_TIMEOUT,
+  });
+  expect(new URL(page.url()).hash).toBe('');
+});
+
+test('an invite link opened while a sign-in is on its way stays out of the next address', async ({
+  page,
+}) => {
+  const account = await createAccount(page.request);
+  const { token } = await createInvite(page.request, 'Opened meanwhile');
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route('**/api/auth/sign-in/email', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto('/login?redirect=%2Fsettings%2Fgeneral');
+  await page.getByLabel('Email').fill(account.email);
+  await page.getByLabel('Password').fill('password123');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.goto(`/login?redirect=%2Fsettings%2Fgeneral#invite=${token}`);
+  await expect(page.getByText('You have been invited to this Throw server.')).toBeVisible();
+  answer();
+  await expect(page).toHaveURL(/\/settings\/general$/, { timeout: APP_LOAD_TIMEOUT });
+});
+
 test('a pasted invite link signs up, and a broken or revoked one is refused', async ({
   page,
   isMobile,
