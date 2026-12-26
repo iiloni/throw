@@ -129,10 +129,23 @@ It must not cover anything newer than itself. Electric's log is in the order of 
 the device had read of it before it sent the write is older. The record holds that place
 (`sentAt`), the further of what this tab had streamed and what any tab had saved, which moves along
 with the stream until the write's own transaction arrives. A page shows a write that an earlier one
-left only when its saved rows are in the same log and no further along than that. If that cannot be
-told, the server's row stands and the record is dropped. Shown are the fields the request set, not
-the whole row, and of a task not the ones the server refused. The next edit of a task therefore
-replaces what the server has, and its check (ADR 0005) stays as it was.
+left only when its saved rows are in the same log and no further along than that. Shown are the
+fields the request set, not the whole row, and of a task not the ones the server refused. The next
+edit of a task therefore replaces what the server has, and its check (ADR 0005) stays as it was.
+
+The place is not known (`sentAt` is null) for a write sent before the device has read anything, as
+right after signing in. The first snapshot settles it: Electric says which transactions a snapshot
+has, so the page forgets the write if it is in there, and otherwise gives it the snapshot's place once
+that is saved, since it is newer. A log that starts again is read the same way, and the reset that
+Electric's collection saves when a log is given up on still names the place of the rows from it
+(`savedAt`). A page that finds a record whose place among the saved rows is not known goes by the row.
+One that is not there shows, so that a new task does not vanish before the first sync. One that is
+there stands, since it may be newer than the write, and the record is dropped. That takes rows saved in
+the meantime, by another tab or by a page that closed before it could note the place, and an edit can
+then be off the screen until the device syncs. Had the row been deleted for good in those moments, it
+would show until the stream has caught up without it. Earlier builds kept the same null and dropped the
+record as they opened. Those left on a device are read by these rules, and an older build still reads
+what this one saves.
 
 Nothing can be edited before that: a page that finds such records loads only once the device has
 given their rows, however slow it is, or the server has answered instead. Only a database that has
@@ -204,11 +217,11 @@ devices drop and resync that collection.
 - Some cases of taken writes are accepted. If the page closes between the server's answer and the move
   to `taken:`, the write is sent again, and one of several requests from its start if the page
   closes while they are being sent. One that is replayed and answered `{ txid: null }` is not
-  kept, since nothing says where in the log it is, nor is one to a collection that the device has
-  never saved. An older build neither sends nor loses them, but does not show them offline, and
-  counts them as unsynced when signing out. Two open tabs that edit the same comment at once still
-  race: the later save wins. Postgres numbers transactions as they start, so of two at once the lower can
-  be committed last. Its change is then not shown until it streams too, a moment after the other.
+  kept, since nothing says where in the log it is. An older build neither sends nor loses them, but
+  does not show them offline, and counts them as unsynced when signing out. Two open tabs that edit the
+  same comment at once still race: the later save wins. Postgres numbers transactions as they start, so
+  of two at once the lower can be committed last. Its change is then not shown until it streams too, a
+  moment after the other.
 - If a database that was silent for 10 seconds offline answers after all, its rows show a moment before
   the taken writes do. An edit begun in that moment starts from the older text.
 - After a save that failed, a tab saves no more of that collection until it starts again, takes a

@@ -14,7 +14,11 @@ export const resumeSchema = z.discriminatedUnion('kind', [
     offset: z.string(),
     requiresTagState: z.boolean().optional(),
   }),
-  z.object({ kind: z.literal('reset') }),
+  z.object({
+    kind: z.literal('reset'),
+    /** Where the rows are that a page starts with, if it has any (`saveInOrder`). */
+    savedAt: z.object({ handle: z.string(), offset: z.string() }).optional(),
+  }),
 ]);
 
 export function resumeState(metadata: readonly { key: string; value?: unknown }[] = []) {
@@ -25,7 +29,8 @@ export function resumeState(metadata: readonly { key: string; value?: unknown }[
 /** The position a resume state names, or null when it names none. */
 export function logPosition(state: unknown): LogPosition | null {
   const resume = resumeSchema.safeParse(state).data;
-  return resume?.kind === 'resume' ? { handle: resume.handle, offset: resume.offset } : null;
+  if (resume?.kind === 'reset') return resume.savedAt ?? null;
+  return resume ? { handle: resume.handle, offset: resume.offset } : null;
 }
 
 /** Whether Electric's log offset `a` is past `b`. They look like `26800584_4` or `0_inf`. */
@@ -52,6 +57,8 @@ const START_MS = 5000;
 class Stream {
   /** The furthest it has read, or where the device's rows were when it began. */
   position: LogPosition | null = null;
+  /** Where the device's rows were when it last began. Null if it had none, and read a snapshot. */
+  from: LogPosition | null = null;
   /** Settles when the device's rows are in the collection, since it last started. */
   hydrated: Promise<void>;
   /** Has the collection start again, for when the device's rows cannot be read. */
@@ -101,6 +108,7 @@ class Stream {
   watch(params: SyncParams): SyncParams {
     const { metadata, commit } = params;
     this.position = logPosition(metadata?.collection.get(RESUME_KEY));
+    this.from = this.position;
     this.setStarted();
     const hydrated = Promise.resolve(metadata?.row.whenHydrated?.());
     this.setHydrated(hydrated);
