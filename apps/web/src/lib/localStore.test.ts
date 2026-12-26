@@ -362,6 +362,7 @@ describe('reading the outbox', () => {
           transaction: () => {
             if (closed) throw new DOMException('The connection is closing.', 'InvalidStateError');
             const store = {
+              transaction: {},
               getAllKeys: () => answer(['tx:1', 'taken:2']),
               get: () => answer('write'),
             };
@@ -390,6 +391,72 @@ describe('reading the outbox', () => {
     const outbox = createOutboxStorage('user-1');
     await expect(outbox.keys()).rejects.toThrow('The connection is closing.');
     await expect(outbox.get('tx:1')).rejects.toThrow('The connection is closing.');
+  });
+});
+
+describe('leaving the page right after a change', () => {
+  /**
+   * An IndexedDB whose page goes away before it hears of anything it asked. The browser then keeps
+   * what was committed by then, in turn, up to a transaction that still waits for the page.
+   */
+  function stubLeavingPage() {
+    type Asked = { mode: string; committed: boolean; entries: Map<string, string> };
+    const transactions: Asked[] = [];
+    const connection = {
+      close: () => {},
+      transaction: (_: unknown, mode = 'readonly') => {
+        const asked: Asked = { mode, committed: false, entries: new Map() };
+        transactions.push(asked);
+        const store = {
+          transaction: {
+            commit: () => {
+              asked.committed = true;
+            },
+          },
+          getAllKeys: () => ({}),
+          get: () => ({}),
+          put: (value: string, key: string) => asked.entries.set(key, value),
+          delete: () => {},
+        };
+        return { objectStore: () => store };
+      },
+    };
+    vi.stubGlobal('indexedDB', {
+      open: () => {
+        const request = { result: connection, onsuccess: () => {} };
+        queueMicrotask(() => request.onsuccess());
+        return request;
+      },
+    });
+    return () => {
+      const waiting = transactions.findIndex(({ committed }) => !committed);
+      const kept = waiting < 0 ? transactions : transactions.slice(0, waiting);
+      return kept.flatMap(({ entries }) => [...entries.keys()]);
+    };
+  }
+  afterEach(() => vi.unstubAllGlobals());
+  /** Lets the page go on, but not hear from the browser. */
+  const settle = () => new Promise((resolve) => setTimeout(resolve));
+
+  it('keeps it', async () => {
+    const kept = stubLeavingPage();
+    void createOutboxStorage('user-1').set('tx:1', 'write');
+    await settle();
+    expect(kept()).toEqual(['tx:1']);
+  });
+
+  it('keeps it behind whatever else the outbox was asked', async () => {
+    const kept = stubLeavingPage();
+    const outbox = createOutboxStorage('user-1');
+    void outbox.keys();
+    void outbox.get('tx:0');
+    void queuedWriteIds('user-1');
+    void outbox.delete('tx:0');
+    void outbox.replace(new Map([['taken:0', 'write']]), 'tx:0');
+    await settle();
+    void outbox.set('tx:1', 'write');
+    await settle();
+    expect(kept()).toEqual(['taken:0', 'tx:1']);
   });
 });
 

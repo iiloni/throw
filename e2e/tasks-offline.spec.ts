@@ -55,6 +55,40 @@ test('signing in again after a 401 replays the account’s saved write', async (
     .toBe('Bake bread after signing in');
 });
 
+test('changes made offline right before a reload are kept, however busy the page is', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'The outbox does not depend on the layout.');
+  const { projectIds } = await workspaceFixture(page);
+  const projectId = projectIds.Kitchen!;
+  await page.route('**/api/**', (route) => route.abort('connectionfailed'));
+  const titles = ['First of three', 'Second of three', 'Third of three'];
+  const ids = await page.evaluate(
+    async ({ projectId, titles }) => {
+      const { createTask } = await import(/* @vite-ignore */ '/src/lib/tasks.ts');
+      const ids = titles.map((title) => createTask(projectId, { title }) as string);
+      // From here on the page is busy, as one that draws a large board on a slow phone, and hears
+      // from the browser late that a change is stored.
+      const { port1, port2 } = new MessageChannel();
+      port1.onmessage = () => {
+        const end = performance.now() + 40;
+        while (performance.now() < end);
+        port2.postMessage(null);
+      };
+      port2.postMessage(null);
+      return ids;
+    },
+    { projectId, titles },
+  );
+  await page.reload();
+  await expect
+    .poll(async () => Promise.all(ids.map(async (id) => (await localTask(page, id))?.title)), {
+      timeout: APP_LOAD_TIMEOUT,
+    })
+    .toEqual(titles);
+});
+
 test('a task created and edited offline syncs correctly beside another device’s change', async ({
   page,
   isMobile,

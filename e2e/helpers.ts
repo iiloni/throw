@@ -190,9 +190,9 @@ export async function waitForCachedProject(page: Page, projectId: string, status
 }
 
 /**
- * A write reaches the device's outbox a moment after the screen shows it, behind any other
- * outbox transaction (such as an offline retry's bookkeeping), and a reload before then aborts
- * it. Wait for every pending write to be stored before reloading with writes queued.
+ * Waits until every pending write is in the device's outbox. A reload needs no wait: it must keep a
+ * change that is on the screen (`tasks-offline.spec.ts`). This is for tests that read the outbox, or
+ * whose tab may still be taking it over.
  */
 export async function waitForQueuedWrites(page: Page) {
   await expect
