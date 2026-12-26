@@ -821,6 +821,27 @@
   @apply bg-segment shadow-sm inset-shadow-[0_1px_0_var(--segment-highlight)];
 }
 
+/*
+ * Dark in both themes, for what lies on black: the media viewer. The tokens it uses are given again,
+ * as a production build settles `light-dark()` on the root, whatever `color-scheme` is set below it.
+ * `onBlack.test.ts` keeps them the same as the dark theme's.
+ */
+@utility on-black {
+  color-scheme: dark;
+  --foreground: oklch(0.95 0.007 85);
+  --secondary: oklch(0.3 0.012 70);
+  --secondary-foreground: var(--foreground);
+  --muted-foreground: oklch(0.72 0.01 85);
+  --accent: #173d34;
+  --accent-foreground: var(--foreground);
+  --border: oklch(0.34 0.012 70);
+  --ring: #70ddc6;
+  --glass-thick: oklch(0.27 0.012 70 / 0.92);
+  --glass-border: oklch(1 0 0 / 0.1);
+  --glass-highlight: oklch(1 0 0 / 0.08);
+  --glass-shadow: oklch(0.08 0.01 70 / 0.55);
+}
+
 /* Catch's filter chips and tag badges. A tag's color sets `--badge-glass`/`--badge-solid`. */
 @utility glass-badge {
   background-color: var(--badge-glass, var(--glass));

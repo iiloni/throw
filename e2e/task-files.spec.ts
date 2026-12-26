@@ -1,66 +1,29 @@
-import { connection, holdUploads, refuseFiles, waitForFilesSync } from './attachment-helpers';
-import { workspaceFixture } from './board-helpers';
+import {
+  attach,
+  choose,
+  connection,
+  holdUploads,
+  openTask,
+  picture,
+  refuseFiles,
+  type Sample,
+  section,
+} from './attachment-helpers';
 import { expect, type Locator, type Page, test } from './fixtures';
-import { APP_LOAD_TIMEOUT, shapeRows, waitForCommentsSync, waitForDeviceSync } from './helpers';
+import { APP_LOAD_TIMEOUT, shapeRows, waitForCommentsSync } from './helpers';
 
 // The interface of files on tasks and comments (ADR 0025), in both layouts. `attachments.spec.ts`
 // covers how they are sent and kept.
 test.beforeEach(() => test.slow());
 
-type Sample = { name: string; mimeType: string; buffer: Buffer };
-
-/** A small picture, made by the browser so that it can draw it. */
-async function picture(page: Page, name: string, color = 'teal'): Promise<Sample> {
-  const base64 = await page.evaluate((color) => {
-    const canvas = document.createElement('canvas');
-    canvas.width = 80;
-    canvas.height = 60;
-    const context = canvas.getContext('2d')!;
-    context.fillStyle = color;
-    context.fillRect(0, 0, 80, 60);
-    return canvas.toDataURL('image/png').split(',')[1]!;
-  }, color);
-  return { name, mimeType: 'image/png', buffer: Buffer.from(base64, 'base64') };
-}
 const text = (name: string, size = 20): Sample => ({
   name,
   mimeType: 'text/plain',
   buffer: Buffer.alloc(size, 'a'),
 });
 
-async function openTask(page: Page) {
-  const fixture = await workspaceFixture(page);
-  await waitForDeviceSync(page);
-  await waitForFilesSync(page);
-  await page.getByRole('article', { name: /Bake bread$/ }).click();
-  await expect(control(page)).toBeVisible();
-  return { ...fixture, taskId: fixture.ids['Bake bread']! };
-}
-
-const control = (page: Page) =>
-  page.locator('[data-task-drawer]').getByRole('button', { name: 'Attach files' });
-const section = (page: Page) => page.getByRole('region', { name: 'Files', exact: true });
 const item = (list: Locator, name: string) =>
   list.getByRole('listitem').filter({ has: list.page().getByRole('button', { name }) });
-
-/** Opens the system's picker with `open`, and picks files in it. */
-async function choose(page: Page, open: () => Promise<void>, files: Sample[]) {
-  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), open()]);
-  await chooser.setFiles(files);
-}
-
-/** Attaches files from the dock: at once with a mouse, through a panel with a finger. */
-async function attach(page: Page, isMobile: boolean, files: Sample[]) {
-  if (isMobile) await control(page).click();
-  await choose(
-    page,
-    () =>
-      isMobile
-        ? page.getByRole('button', { name: 'Files', exact: true }).click()
-        : control(page).click(),
-    files,
-  );
-}
 
 async function manage(page: Page, list: Locator, name: string, action: string) {
   await list.getByRole('button', { name: `Manage ${name}` }).click();
