@@ -108,11 +108,14 @@ test('a shared page fills in the capture window, and becomes one task once it is
   await capture(page).getByRole('button', { name: 'Create task' }).click();
   await expect(capture(page)).toHaveCount(0);
   await expect(taskTitle(page)).toHaveValue('<i>Example</i> page');
-  const link = page.getByLabel('Task', { exact: true }).getByRole('link', { name: LINK });
-  await expect(link.first()).toHaveAttribute('href', LINK);
+  await expect(page.getByRole('region', { name: 'Description' })).toContainText(LINK);
   await expect.poll(() => tasks(page, account)).toEqual(['<i>Example</i> page']);
   const [row] = await shapeRows(page.request, 'tasks', account.headers);
   expect(row?.id).toBe(id);
+  expect(JSON.parse(String(row?.description))).toMatchObject([
+    { content: [{ type: 'text', text: 'Read this' }] },
+    { content: [{ type: 'link', href: LINK }] },
+  ]);
 
   await page.goto(`/share?id=${id}`);
   await expectNothingWaits(page);
