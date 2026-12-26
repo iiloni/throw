@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { setTimeout as pause } from 'node:timers/promises';
 import { cardIds, fixture } from './board-helpers';
 import { expect, type Locator, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, shapeRows, switcherItem, waitForCachedProject } from './helpers';
@@ -21,7 +22,8 @@ async function openClosed(page: Page, isMobile: boolean) {
 /**
  * A touch goes at a finger's pace whatever the page's: its moves are sent without waiting until
  * the page has handled the last one. Waiting would hold the finger still on a slow page, long
- * enough for the card under it to take a long press.
+ * enough for the card under it to take a long press. `page.waitForTimeout` waits for the page too
+ * while a trace is recorded, so the pace comes from a plain timer.
  */
 async function pullFrom(
   page: Page,
@@ -42,7 +44,7 @@ async function pullFrom(
     ];
     await afterStart?.();
     for (let step = 1; step <= 12; step++) {
-      await page.waitForTimeout(8);
+      await pause(8);
       sent.push(
         session.send('Input.dispatchTouchEvent', {
           type: 'touchMove',
