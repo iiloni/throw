@@ -1,3 +1,4 @@
+import { createReadStream } from 'node:fs';
 import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -128,6 +129,17 @@ describe('the backups directory', () => {
     ]);
   });
 
+  it('prunes the oldest of several made in the same second', async () => {
+    const at = new Date('2026-10-01T03:00:00Z');
+    const made: string[] = [];
+    for (let i = 0; i < 12; i++) {
+      made.push(await freeBackupName(config.backupsDir, 'update', at));
+      await writeFile(join(config.backupsDir, made[i]!), 'x');
+    }
+    await pruneBackups(config.backupsDir, 'update', 2);
+    expect(await names()).toEqual(made.slice(-2).sort());
+  });
+
   it('never names a new backup after an existing one', async () => {
     const at = new Date('2026-10-01T03:00:00Z');
     const first = await freeBackupName(config.backupsDir, 'manual', at);
@@ -142,16 +154,15 @@ describe('the backups directory', () => {
   });
 
   it('takes in a verified archive as an upload, and refuses anything else', async () => {
-    const work = await workDir(config.backupsDir);
-    await archive(join(work, 'upload.zip'));
-    const name = await importBackup(config, join(work, 'upload.zip'));
+    const add = (file: string) => importBackup(config, createReadStream(join(dir, file)));
+    await archive(join(dir, 'upload.zip'));
+    const name = await add('upload.zip');
     expect(name).toBe('throw-backup-2026-09-30_10-00-00-upload.zip');
     expect(await describeBackup(config, name)).toMatchObject({ kind: 'upload', tasks: 3 });
 
-    await writeFile(join(work, 'junk.zip'), 'junk');
-    await expect(importBackup(config, join(work, 'junk.zip'))).rejects.toThrow(
-      'It is not a zip archive.',
-    );
+    await writeFile(join(dir, 'junk.zip'), 'junk');
+    await expect(add('junk.zip')).rejects.toThrow('It is not a zip archive.');
+    expect(await readdir(join(config.backupsDir, '.tmp'))).toEqual([]);
     expect(await listBackups(config)).toHaveLength(1);
   });
 
@@ -168,10 +179,12 @@ describe('the backups directory', () => {
     expect(await readSchedule(config.backupsDir)).toEqual({
       schedule: DEFAULT_BACKUP_SCHEDULE,
       lastRunDate: null,
+      ran: false,
     });
     const state = {
       schedule: { ...DEFAULT_BACKUP_SCHEDULE, enabled: true, time: '04:30', keep: 14 },
       lastRunDate: '2026-10-01',
+      ran: true,
     };
     await writeSchedule(config.backupsDir, state);
     expect(await readSchedule(config.backupsDir)).toEqual(state);

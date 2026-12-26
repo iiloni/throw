@@ -1,6 +1,17 @@
+import { mkdtemp, readdir, rm, statfs } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { API_PROTOCOL_HEADER, API_PROTOCOL_VERSION } from '@throw/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app';
+import { backupConfig } from '../backups/config';
 import { isRestoring } from '../backups/service';
+import { backupRoutes } from './backups';
+
+vi.mock('node:fs/promises', async (actual) => {
+  const fs = await actual<typeof import('node:fs/promises')>();
+  return { ...fs, statfs: vi.fn(fs.statfs) };
+});
 
 vi.mock('../backups/service', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../backups/service')>()),
@@ -50,4 +61,52 @@ describe('server backups api', () => {
   });
 });
 
-import { API_PROTOCOL_HEADER, API_PROTOCOL_VERSION } from '@throw/shared';
+describe('uploading a backup', () => {
+  const MB = 1024 * 1024;
+  /** Sends a file as `curl --upload-file -` does, which never says how large it will be. */
+  async function upload(megabytes: number, headers: Record<string, string> = {}) {
+    let sent = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent++ < megabytes) controller.enqueue(new Uint8Array(MB));
+        else controller.close();
+      },
+    });
+    const request = new Request('http://server/upload', {
+      method: 'POST',
+      headers,
+      body,
+      duplex: 'half',
+    } as RequestInit);
+    const response = await backupRoutes.request(request);
+    return { status: response.status, body: await response.json(), sent };
+  }
+
+  it('stops one that would fill the disk, whether or not it says its size', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'throw-upload-'));
+    const before = backupConfig.backupsDir;
+    backupConfig.backupsDir = dir;
+    // Room for 8 MB beside what is left free for the database.
+    vi.mocked(statfs).mockResolvedValue({ bavail: 40, bsize: MB } as never);
+    try {
+      const full = { error: 'There is not enough free space for this backup.' };
+      const unannounced = await upload(30);
+      expect(unannounced).toMatchObject({ status: 507, body: full });
+      expect(unannounced.sent).toBeLessThan(15);
+      expect(await upload(30, { 'content-length': String(30 * MB) })).toMatchObject({
+        status: 507,
+        body: full,
+      });
+      // One that fits is looked at.
+      expect(await upload(2)).toMatchObject({
+        status: 400,
+        body: { error: 'It is not a zip archive.' },
+      });
+      expect(await readdir(join(dir, '.tmp'))).toEqual([]);
+    } finally {
+      backupConfig.backupsDir = before;
+      vi.mocked(statfs).mockReset();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});

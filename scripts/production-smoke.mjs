@@ -321,6 +321,8 @@ try {
   sql("DELETE FROM invites WHERE label = 'restore fixture';");
   // Restore into the same live tables; observe their identity as Electric does.
   const oid = sql("SELECT 'public.workspaces'::regclass::oid;");
+  // What a killed restore leaves, which this one clears up without being a superuser.
+  sql('CREATE DATABASE throw_restore_0123456789ab;');
   dc(['stop', 'throw']);
   dc(['run', '--rm', '-T', 'throw', 'node', 'dist/backups/cli.mjs', 'restore', name, '--yes']);
   assert.equal(sql(`SELECT name FROM workspaces WHERE id = '${id}';`), 'before backup');
@@ -368,7 +370,7 @@ try {
     'throw',
     'sh',
     '-c',
-    'printf "0.0.0-preview\\n" > /data/backups/.last-version',
+    'sed -i "s/0.0.1-preview/0.0.0-preview/" /data/backups/update.json && grep -q 0.0.0-preview /data/backups/update.json',
   ]);
   dc(['restart', 'throw']);
   base = `http://${dc(['port', 'throw', '3000'], { capture: true })}`;

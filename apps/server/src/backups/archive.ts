@@ -32,6 +32,8 @@ export const databaseInfoSchema = z.object({
   latestMigration: z.number().int().nullable(),
   users: z.number().int().nonnegative(),
   tasks: z.number().int().nonnegative(),
+  /** Its size on disk in bytes, indexes included. Missing from earlier releases' backups. */
+  size: z.number().int().nonnegative().optional(),
 });
 export type DatabaseInfo = z.infer<typeof databaseInfoSchema>;
 

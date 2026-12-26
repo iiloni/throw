@@ -7,11 +7,23 @@ import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
 import { z } from 'zod';
 import type { DatabaseInfo } from './archive';
-import { BackupError } from './errors';
+import { BackupError, CommandError, RolledBackError } from './errors';
+import { LOCK_TIMEOUT_MS } from './lockTimeout';
 
 // Each step opens its own connection instead of the server's pool: the CLI runs these with
-// no server, and a restore points one at a scratch database.
-const connect = (url: string) => postgres(url, { max: 1, onnotice: () => {} });
+// no server, and a restore points one at a scratch database. It stays open until it is ended:
+// a restore's own says that its scratch database is in use (`dropLeftScratch`).
+function connect(url: string, name = 'throw-backup') {
+  const target = new URL(url);
+  // One in the URL would win over the name given here.
+  target.searchParams.delete('application_name');
+  return postgres(target.href, {
+    max: 1,
+    max_lifetime: null,
+    onnotice: () => {},
+    connection: { application_name: name, lock_timeout: LOCK_TIMEOUT_MS },
+  });
+}
 
 /** The connection as libpq's environment, which keeps the password out of process arguments. */
 function connectionEnv(url: string): NodeJS.ProcessEnv {
@@ -95,7 +107,9 @@ function run(command: string, args: string[], url: string) {
     child.on('close', (code) =>
       code === 0
         ? resolve()
-        : reject(new BackupError(`${command} failed: ${stderr.trim() || `exit code ${code}`}`)),
+        : reject(
+            new CommandError(`${command} failed: ${stderr.trim() || `exit code ${code}`}`, code),
+          ),
     );
   });
 }
@@ -113,7 +127,7 @@ export async function hasThrowData(url: string) {
 }
 
 /** What a backup's manifest says about the database, read when the backup starts. */
-export async function databaseInfo(url: string): Promise<DatabaseInfo> {
+export async function databaseInfo(url: string): Promise<DatabaseInfo & { size: number }> {
   if (!(await hasThrowData(url))) throw new BackupError('This server has no data to back up yet.');
   const sql = connect(url);
   try {
@@ -138,19 +152,33 @@ export async function databaseInfo(url: string): Promise<DatabaseInfo> {
       latestMigration: migrations?.latest ? Number(migrations.latest) : null,
       users: await count('user'),
       tasks: await count('tasks'),
+      size: await databaseSize(sql),
     };
   } finally {
     await sql.end();
   }
 }
 
-/** The attachments the database says are here, whose files should be on disk. */
+/** The size on disk in bytes of the database a connection is to, indexes included. */
+async function databaseSize(sql: postgres.Sql) {
+  const [row] = await sql<{ size: string }[]>`
+    SELECT pg_database_size(current_database())::text AS size`;
+  return Number(row?.size ?? 0);
+}
+
+/**
+ * The attachments the database says are here, whose files should be on disk. In a scratch database
+ * even a column's type is up to the backup's author, and these ids become paths.
+ */
 export async function listedAttachments(url: string) {
   const sql = connect(url);
   try {
     const rows = await sql<{ id: string }[]>`
       SELECT id FROM attachments WHERE status = 'ready' AND deleted_at IS NULL`;
-    return rows.map((row) => row.id);
+    const ids = rows.map((row) => row.id);
+    if (!z.array(z.guid()).safeParse(ids).success)
+      throw new BackupError('The backup’s attachments are damaged.');
+    return ids;
   } finally {
     await sql.end();
   }
@@ -177,6 +205,7 @@ export async function dumpDatabase(url: string, file: string) {
       // Electric's publication belongs to the running server, not to the data.
       '--no-publications',
       '--no-subscriptions',
+      `--lock-wait-timeout=${LOCK_TIMEOUT_MS}`,
       ...WITHOUT_CREDENTIALS,
       '--file',
       file,
@@ -193,6 +222,40 @@ async function publicTables(sql: postgres.Sql) {
     SELECT format('%I.%I', schemaname, tablename) AS name
     FROM pg_tables WHERE schemaname = 'public' ORDER BY 1`;
   return rows.map((row) => row.name);
+}
+
+const SCRATCH = /^throw_restore_[0-9a-f]{12}$/;
+
+/**
+ * Drops the scratch databases, and their roles, of restores that were killed before they could:
+ * each is a whole copy of everyone's data. A restore under way holds a connection by the name of
+ * its own, which other servers on the same Postgres are seen by too.
+ */
+export async function dropLeftScratch(url: string) {
+  const sql = connect(url);
+  try {
+    const left = await sql<{ name: string; database: boolean }[]>`
+      SELECT name, database FROM (
+        SELECT datname AS name, true AS database FROM pg_database
+        WHERE pg_has_role(current_user, datdba, 'MEMBER')
+        UNION ALL
+        SELECT rolname, false FROM pg_roles
+        WHERE (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)
+      ) AS found
+      WHERE name LIKE 'throw_restore_%'
+        AND name NOT IN (SELECT application_name FROM pg_stat_activity WHERE application_name IS NOT NULL)
+      ORDER BY database DESC`;
+    for (const { name, database } of left) {
+      if (!SCRATCH.test(name)) continue;
+      await sql.unsafe(
+        database
+          ? `DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`
+          : `DROP ROLE IF EXISTS "${name}"`,
+      );
+    }
+  } finally {
+    await sql.end();
+  }
 }
 
 /**
@@ -214,16 +277,31 @@ async function publicTables(sql: postgres.Sql) {
 export async function restoreDatabase(
   url: string,
   dumpFile: string,
-  { workDir, migrationsFolder }: { workDir: string; migrationsFolder: string },
+  {
+    workDir,
+    migrationsFolder,
+    migrated,
+    onLoaded,
+    beforeReplace,
+  }: {
+    workDir: string;
+    migrationsFolder: string;
+    /** Whether the live database has this build's schema already. */
+    migrated?: boolean;
+    /** Runs once the dump is in the scratch database, with the size that has. */
+    onLoaded?: (size: number) => Promise<unknown>;
+    /**
+     * Runs once the dump has proved good, just before the live rows are replaced, with the
+     * attachments whose files the new rows expect.
+     */
+    beforeReplace?: (attachments: string[]) => Promise<unknown>;
+  },
 ) {
-  const live = connect(url);
   const scratchName = `throw_restore_${randomBytes(6).toString('hex')}`;
+  const live = connect(url, scratchName);
   let scratchUrl = withDatabase(url, scratchName);
   let sandboxed = false;
   try {
-    // The server's database is migrated already. A new server's (the CLI on a fresh host)
-    // has no tables to restore into yet.
-    await migrate(drizzle(live), { migrationsFolder });
     try {
       const [role] = await live<{ superuser: boolean; powerful: boolean }[]>`
         SELECT rolsuper AS superuser,
@@ -253,9 +331,9 @@ export async function restoreDatabase(
         }`,
       );
     }
-    // One transaction, which also refuses statements that cannot run inside one, such as
-    // dropping a database: without a superuser to make a sandbox role, the dump is loaded as
-    // the live database's owner.
+    // Without a superuser to make a sandbox role, the dump is loaded as the live database's
+    // owner, and SQL written to do harm can reach that database: it can end this transaction
+    // itself. docs/backups.md says so.
     await run(
       'pg_restore',
       [
@@ -271,14 +349,11 @@ export async function restoreDatabase(
     );
 
     const scratch = connect(scratchUrl);
-    let tables: string[];
+    let restored: string[];
     try {
       await migrate(drizzle(scratch), { migrationsFolder });
-      tables = await publicTables(live);
-      const restored = await publicTables(scratch);
-      if (tables.join() !== restored.join()) {
-        throw new BackupError('The backup’s tables do not match this version of Throw.');
-      }
+      restored = await publicTables(scratch);
+      await onLoaded?.(await databaseSize(scratch));
     } finally {
       await scratch.end();
     }
@@ -297,10 +372,25 @@ export async function restoreDatabase(
       ],
       scratchUrl,
     );
+
+    const matchingTables = async () => {
+      const tables = await publicTables(live);
+      if (tables.join() !== restored.join())
+        throw new BackupError('The backup’s tables do not match this version of Throw.');
+      return tables;
+    };
+    if (migrated) await matchingTables();
+    await beforeReplace?.(await listedAttachments(scratchUrl));
+    // The server's database is migrated already. A new server's (the CLI on a fresh host)
+    // has no tables to restore into yet, and one that is behind is backed up as it is first.
+    await migrate(drizzle(live), { migrationsFolder });
+    const tables = await matchingTables();
     const clearFile = join(workDir, 'clear.sql');
     await writeFile(
       clearFile,
-      tables.length > 0 ? `TRUNCATE TABLE ${tables.join(', ')} CASCADE;\n` : '',
+      tables.length > 0
+        ? `SET LOCAL lock_timeout = ${LOCK_TIMEOUT_MS};\nTRUNCATE TABLE ${tables.join(', ')} CASCADE;\n`
+        : '',
     );
     const resetFeedFile = join(workDir, 'reset-feed.sql');
     // Archived transaction IDs belong to the source cluster. Make the restored history
@@ -347,7 +437,13 @@ UPDATE public.comments SET txid = pg_current_xact_id();
         resetFeedFile,
       ],
       url,
-    );
+    ).catch((error: unknown) => {
+      // psql's code for giving up on a script, whose one transaction then never commits. After a
+      // lost connection, which has another code, nobody knows.
+      throw error instanceof CommandError && error.code === 3
+        ? new RolledBackError(error.message)
+        : error;
+    });
   } finally {
     await live
       .unsafe(`DROP DATABASE IF EXISTS "${scratchName}" WITH (FORCE)`)

@@ -26,8 +26,9 @@ Decision: [ADR 0025](../decisions/0025-attachments.md). Fields and rules:
 - `lib/lastingDir.ts`: whether a directory outlives the container, for backups too.
 
 `backups/archive.ts` and `operations.ts` copy originals in and out. The dump comes first and the
-files are listed after it, so none that it names is missed. A restore puts files in place before the
-database, then takes back what is in `.removed/`.
+files are listed after it, so none that it names is missed. A restore puts files in place, and takes
+back what it needs from `.removed/`, before it replaces the rows: whenever it is stopped, the rows
+that are there have their files.
 
 Tests: `attachments/*.test.ts`, `mcp/attachments.integration.test.ts`, `backups/operations.integration.test.ts` and
 `scripts/production-smoke.mjs`, which also starts the image without the volume.

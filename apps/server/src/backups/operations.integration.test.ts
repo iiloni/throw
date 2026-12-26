@@ -1,21 +1,28 @@
+import { spawn } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, statfs, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setAside } from '../attachments/storage';
+import { removedPath, setAside } from '../attachments/storage';
 import { migrationsFolder } from '../db/migrations';
-import { DATABASE, extractFile, openArchive } from './archive';
-import { backUpBeforeUpdate } from './beforeUpdate';
+import { DATABASE, extractFile, openArchive, writeArchive } from './archive';
+import { backUpBeforeUpdate, finishUpdate } from './beforeUpdate';
 import { createBackup, restoreBackup } from './operations';
+import { dropLeftScratch } from './postgres';
 import { type BackupConfig, listBackups, pruneAfterBackup } from './store';
 import { ZipWriter } from './zip';
 
 const lasting = vi.hoisted(() => ({ value: true }));
 vi.mock('../lib/lastingDir', () => ({ isLastingDir: async () => lasting.value }));
+vi.mock('./lockTimeout', () => ({ LOCK_TIMEOUT_MS: 2000 }));
+vi.mock('node:fs/promises', async (actual) => {
+  const fs = await actual<typeof import('node:fs/promises')>();
+  return { ...fs, statfs: vi.fn(fs.statfs) };
+});
 
 /** Backs up and restores real databases with the real pg_dump, pg_restore and psql. */
 const base = process.env.THROW_TEST_POSTGRES;
@@ -79,7 +86,10 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
       VALUES (${FILE}, ${workspace!}, ${project!}, ${task!}, 'ada', 'photo.png', 'image/png', 'image', 5, 'ready')`;
   });
 
-  afterEach(() => void vi.useRealTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.mocked(statfs).mockReset();
+  });
   afterAll(async () => {
     await sql?.end();
     for (const name of databases)
@@ -89,6 +99,44 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
   });
 
   const everything = { kind: 'manual', includeAttachments: true } as const;
+  const databaseOnly = { kind: 'manual', includeAttachments: false } as const;
+  const MB = 1024 * 1024;
+  /** Says a disk has this much left, without filling one. */
+  const free = (megabytes: number) =>
+    vi.mocked(statfs).mockResolvedValue({ bavail: megabytes, bsize: MB } as never);
+  const safetyBackups = async () =>
+    (await listBackups(config))
+      .filter(({ kind }) => kind === 'pre-restore')
+      .map(({ name }) => name);
+  /** The databases and roles a restore works in, which none may leave behind. */
+  const scratch = async () =>
+    (
+      await control`
+        SELECT datname AS name FROM pg_database WHERE datname LIKE 'throw_restore_%'
+        UNION ALL SELECT rolname FROM pg_roles WHERE rolname LIKE 'throw_restore_%'`
+    ).map(({ name }) => name as string);
+  /** A session that has a table in use until it is ended. */
+  async function hold(statement: string) {
+    const holder = connect(config.databaseUrl);
+    await holder.unsafe(`BEGIN; ${statement}`);
+    return holder;
+  }
+  /** An archive around a dump that is none, with all its checksums right. */
+  async function nonsense() {
+    const dumpFile = join(dir, 'nonsense');
+    await writeFile(dumpFile, 'nonsense');
+    const path = join(dir, `nonsense-${randomUUID()}.zip`);
+    await writeArchive(path, {
+      kind: 'manual',
+      createdAt: new Date(),
+      appVersion: null,
+      secret: 'a-secret',
+      database: { postgres: '17', migrations: 1, latestMigration: 1, users: 1, tasks: 1, size: 1 },
+      dumpFile,
+      attachments: null,
+    });
+    return path;
+  }
 
   it('puts back every row and file, and can undo it', async () => {
     const name = await createBackup(config, everything);
@@ -117,6 +165,7 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
       ...config,
       databaseUrl: urlOf(databases[1]!),
       attachmentsDir: join(dir, 'new-attachments'),
+      backupsDir: join(dir, 'new-backups'),
     };
     expect(await restoreBackup(fresh, at(name))).toMatchObject({
       safetyBackup: null,
@@ -232,7 +281,7 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
   }, 120_000);
 
   it('leaves the files out of the backup before an update', async () => {
-    await backUpBeforeUpdate(config, 2);
+    await finishUpdate(config);
     const name = await backUpBeforeUpdate({ ...config, appVersion: '0.6.0' }, 2);
     expect((await openArchive(at(name!))).manifest.attachments).toEqual({
       included: false,
@@ -241,4 +290,234 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
       missing: 0,
     });
   }, 120_000);
+
+  it('gives up on a table that something else holds for good', async () => {
+    const name = await createBackup(config, databaseOnly);
+    const writer = await hold('LOCK TABLE tasks IN ACCESS EXCLUSIVE MODE');
+    await expect(createBackup(config, databaseOnly))
+      .rejects.toThrow(/lock timeout/)
+      .finally(() => writer.end());
+    // Reading a table is enough to keep a restore from emptying it.
+    const reader = await hold('SELECT 1 FROM tasks');
+    await expect(restoreBackup(config, at(name)))
+      .rejects.toThrow(/lock timeout/)
+      .finally(() => reader.end());
+    expect(await listed()).toEqual([FILE]);
+  }, 40_000);
+
+  it('keeps the copies from before earlier restores when a restore fails', async () => {
+    const name = await createBackup(config, databaseOnly);
+    await restoreBackup(config, at(name));
+    const kept = await safetyBackups();
+    expect(kept).toHaveLength(1);
+    // Damaged where only loading it shows.
+    const bad = await nonsense();
+    for (let i = 0; i < 3; i++)
+      await expect(restoreBackup(config, bad)).rejects.toThrow(/pg_restore failed/);
+    expect(await safetyBackups()).toEqual(kept);
+    // Refused halfway through replacing the rows, which are then still the same as before.
+    await sql`ALTER TABLE tasks ADD CONSTRAINT broken CHECK (false) NOT VALID`;
+    try {
+      for (let i = 0; i < 3; i++)
+        await expect(restoreBackup(config, at(name))).rejects.toThrow(/psql failed/);
+    } finally {
+      await sql`ALTER TABLE tasks DROP CONSTRAINT broken`;
+    }
+    expect(await listed()).toEqual([FILE]);
+    expect(await safetyBackups()).toEqual(kept);
+  }, 60_000);
+
+  it('makes no safety backup for a restore onto tables that do not match', async () => {
+    const name = await createBackup(config, databaseOnly);
+    await sql`CREATE TABLE operators_own (a int)`;
+    try {
+      await expect(restoreBackup(config, at(name))).rejects.toThrow(/tables do not match/);
+    } finally {
+      await sql`DROP TABLE operators_own`;
+    }
+    expect(await safetyBackups()).toEqual([]);
+  }, 30_000);
+
+  it('moves no file that a backup names by a path', async () => {
+    const outside = join(dir, 'outside');
+    const database = `throw_test_${suffix}_harm`;
+    databases.push(database);
+    await control.unsafe(`CREATE DATABASE "${database}"`);
+    const harm = connect(urlOf(database));
+    await migrate(drizzle(harm), { migrationsFolder });
+    await harm`CREATE TABLE named (id text, status text, deleted_at timestamptz)`;
+    await harm`INSERT INTO named VALUES ('../outside', 'ready', NULL)`;
+    await harm`DROP TABLE attachments CASCADE`;
+    await harm`ALTER TABLE named RENAME TO attachments`;
+    await harm.end();
+    const name = await createBackup({ ...config, databaseUrl: urlOf(database) }, databaseOnly);
+    // `.removed/../outside` would go to `../outside`.
+    await mkdir(join(config.attachmentsDir, '.removed'));
+    await writeFile(join(config.attachmentsDir, 'outside'), 'mine');
+    await expect(restoreBackup(config, at(name))).rejects.toThrow(/attachments are damaged/);
+    expect(await readFile(outside, 'utf8').catch(() => null)).toBeNull();
+    expect(await listed()).toEqual([FILE]);
+  }, 60_000);
+
+  it('does not start a restore that the disk has no room for', async () => {
+    await writeFile(file(), Buffer.alloc(64 * MB));
+    const name = await createBackup(config, everything);
+    await sql`UPDATE attachments SET name = 'later.png'`;
+    const unchanged = async () => {
+      expect(await sql`SELECT name FROM attachments`).toEqual([{ name: 'later.png' }]);
+      expect(await safetyBackups()).toEqual([]);
+      expect(await scratch()).toEqual([]);
+    };
+    // For the database, which is there several times over for a while.
+    free(50);
+    await expect(restoreBackup(config, at(name))).rejects.toThrow(/MB of free space/);
+    await unchanged();
+    // And for the files on top, when they go to the same disk.
+    await rm(file());
+    free(130);
+    await expect(restoreBackup(config, at(name))).rejects.toThrow(/MB of free space/);
+    await unchanged();
+    expect(await content()).toBeNull();
+    expect(
+      (await restoreBackup(config, at(name), { withAttachments: false })).safetyBackup,
+    ).toBeTruthy();
+    expect(await sql`SELECT name FROM attachments`).toEqual([{ name: 'photo.png' }]);
+  }, 60_000);
+
+  it('loses nothing to a restore that is killed halfway, and clears up after it', async () => {
+    const name = await createBackup(config, databaseOnly);
+    // Removed since: the file is set aside, and the restored rows will need it.
+    await sql`DELETE FROM attachments`;
+    await setAside(FILE, config.attachmentsDir);
+    // It gets as far as emptying the tables, and waits there.
+    const reader = await hold('SELECT 1 FROM tasks');
+    const restore = spawn(
+      'node_modules/.bin/tsx',
+      ['src/backups/cli.ts', 'restore', at(name), '--yes'],
+      {
+        detached: true,
+        stdio: 'ignore',
+        env: {
+          ...process.env,
+          DATABASE_URL: config.databaseUrl,
+          BACKUPS_DIR: config.backupsDir,
+          ATTACHMENTS_DIR: config.attachmentsDir,
+        },
+      },
+    );
+    const ended = new Promise((resolve) => restore.once('exit', resolve));
+    try {
+      await expect
+        .poll(
+          async () =>
+            (
+              await control`
+                SELECT 1 FROM pg_locks JOIN pg_database ON pg_database.oid = database
+                WHERE datname = ${databases[0]!} AND NOT granted`
+            ).length,
+          { timeout: 40_000, interval: 100 },
+        )
+        .toBe(1);
+      // Already back in its place: once the rows are in, nobody may be left to do it.
+      expect(await content()).toBe('photo');
+    } finally {
+      process.kill(-restore.pid!, 'SIGKILL');
+      await ended;
+      await reader.end();
+    }
+    expect(await listed()).toEqual([]);
+    expect(await sql`SELECT title FROM tasks`).toEqual([{ title: 'Ship' }]);
+    expect(await scratch()).toHaveLength(2);
+
+    expect((await restoreBackup(config, at(name))).missingAttachments).toBe(0);
+    expect(await scratch()).toEqual([]);
+    expect(await listed()).toEqual([FILE]);
+    expect(await content()).toBe('photo');
+    expect(
+      await readFile(removedPath(FILE, config.attachmentsDir), 'utf8').catch(() => null),
+    ).toBeNull();
+  }, 90_000);
+
+  it('clears up after a killed restore at the next start, but not one still under way', async () => {
+    const [left, used] = ['a', 'b'].map((id) => `throw_restore_${id}${suffix.slice(1)}`);
+    for (const name of [left, used]) {
+      await control.unsafe(`CREATE ROLE "${name}"`);
+      await control.unsafe(`CREATE DATABASE "${name}" OWNER "${name}"`);
+    }
+    // As another server's restore on the same Postgres is seen, whatever a URL calls itself.
+    const restoring = postgres(base!, { max: 1, connection: { application_name: used! } });
+    try {
+      await restoring`SELECT 1`;
+      await dropLeftScratch(config.databaseUrl);
+      expect(await scratch()).toEqual([used, used]);
+    } finally {
+      await restoring.end();
+    }
+    await expect
+      .poll(async () => {
+        await dropLeftScratch(config.databaseUrl);
+        return scratch();
+      })
+      .toEqual([]);
+  }, 30_000);
+
+  describe('before an update', () => {
+    const next = () => ({ ...config, appVersion: '0.6.0' });
+    const updates = async () =>
+      (await listBackups(config)).filter(({ kind }) => kind === 'update').map(({ name }) => name);
+    const hours = (count: number) => Date.now() + count * 60 * 60 * 1000;
+
+    it('backs up again for a second update soon after the first', async () => {
+      // The first start of this release: nothing has run here before.
+      expect(await backUpBeforeUpdate(config, 9)).toBeNull();
+      await finishUpdate(config);
+      expect(await backUpBeforeUpdate(config, 9)).toBeNull();
+      const first = await backUpBeforeUpdate(next(), 9);
+      expect(first).toMatch(/-update\.zip$/);
+      await finishUpdate(next(), new Date(Date.now() + 1000));
+      // Minutes later a fix for it comes, and the data has changed.
+      const second = await backUpBeforeUpdate({ ...config, appVersion: '0.6.1' }, 9);
+      expect(second).toMatch(/-update/);
+      expect((await updates()).sort()).toEqual([first, second].sort());
+    }, 60_000);
+
+    it('makes one for an update that cannot start, not one each time it tries', async () => {
+      await finishUpdate(config);
+      const name = await backUpBeforeUpdate(next(), 9);
+      expect(name).not.toBeNull();
+      expect(await backUpBeforeUpdate(next(), 9, hours(5))).toBeNull();
+      expect(await updates()).toEqual([name]);
+      // Tried again days later, with the old version running in between.
+      expect(await backUpBeforeUpdate(next(), 9, hours(72))).not.toBeNull();
+      // The old version starts instead, and the data changes.
+      await finishUpdate(config, new Date(Date.now() + 1000));
+      expect(await backUpBeforeUpdate(next(), 9)).not.toBeNull();
+    }, 60_000);
+
+    it('takes the one that the update script has just made, once', async () => {
+      const [latest] = await sql`
+        DELETE FROM drizzle.__drizzle_migrations
+        WHERE created_at = (SELECT max(created_at) FROM drizzle.__drizzle_migrations)
+        RETURNING hash, created_at`;
+      try {
+        // An image without a release counts by its migrations alone.
+        const unreleased = { ...config, appVersion: null };
+        await createBackup(unreleased, { kind: 'update', includeAttachments: false });
+        expect(await backUpBeforeUpdate(unreleased, 9)).toBeNull();
+        await finishUpdate(unreleased, new Date(Date.now() + 1000));
+        expect(await backUpBeforeUpdate(unreleased, 9)).toMatch(/-update/);
+      } finally {
+        await sql`INSERT INTO drizzle.__drizzle_migrations (hash, created_at)
+          VALUES (${latest!.hash}, ${latest!.created_at})`;
+      }
+    }, 60_000);
+
+    it('knows the version that an earlier release noted', async () => {
+      await writeFile(at('.last-version'), '0.5.0\n');
+      expect(await backUpBeforeUpdate(config, 9)).toBeNull();
+      expect(await backUpBeforeUpdate(next(), 9)).toMatch(/-update/);
+      // It fails, and that release, which would not note it, may have run since.
+      expect(await backUpBeforeUpdate(next(), 9, hours(5))).toMatch(/-update/);
+    }, 60_000);
+  });
 });

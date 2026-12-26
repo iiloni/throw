@@ -403,21 +403,44 @@ function Schedule({
   schedule: BackupSchedule;
   onSaved: () => Promise<void>;
 }) {
-  // Edited here and saved as a whole, so a slow save cannot undo a later change.
+  // Edited here and saved as a whole, one save after another. Until all are done the server's
+  // answers may be from before them.
   const [draft, setDraft] = useState(schedule);
-  useEffect(() => setDraft(schedule), [schedule]);
+  const newest = useRef({ draft, save: 0, saved: Promise.resolve() }).current;
+  /** The save that the server's answer is newer than. State, so that it never overtakes the answer. */
+  const [settled, setSettled] = useState(0);
+  function show(next: BackupSchedule) {
+    newest.draft = next;
+    setDraft(next);
+  }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only an answer from after the last save resets the draft.
+  useEffect(() => {
+    if (newest.save === settled) show(schedule);
+  }, [schedule, settled]);
 
   async function save(change: Partial<BackupSchedule>) {
-    // The time is entered on this device, so it means this device's time zone.
-    const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
-    const next = { ...draft, ...change, timeZone };
-    setDraft(next);
-    try {
-      await serverBackups.saveSchedule(next);
-    } catch (error) {
-      toast.error('Could not save the schedule', { description: message(error) });
-    }
-    await onSaved();
+    // A time entered or turned on here means this device's time zone. Another change keeps
+    // the zone the time was set in, which may be another admin's.
+    const from = newest.draft;
+    const timing = change.time !== undefined || (change.enabled && !from.enabled);
+    const timeZone = timing ? new Intl.DateTimeFormat().resolvedOptions().timeZone : from.timeZone;
+    const next = { ...from, ...change, timeZone };
+    show(next);
+    newest.save += 1;
+    const { save } = newest;
+    newest.saved = newest.saved
+      .then(() => serverBackups.saveSchedule(next))
+      .then(
+        () => {},
+        (error: unknown) => {
+          toast.error('Could not save the schedule', { description: message(error) });
+        },
+      );
+    await newest.saved;
+    if (save === newest.save) await onSaved();
+    // Another may have been made meanwhile. It does not wait for this one's answer: whoever left
+    // the page now would lose it.
+    if (save === newest.save) setSettled(save);
   }
 
   return (
@@ -463,7 +486,8 @@ function TimeField({ value, onCommit }: { value: string; onCommit: (value: strin
       defaultValue={value}
       key={value}
       onBlur={(event) => {
-        if (/^([01]\d|2[0-3]):[0-5]\d$/.test(event.target.value)) onCommit(event.target.value);
+        const time = event.target.value;
+        if (time !== value && /^([01]\d|2[0-3]):[0-5]\d$/.test(time)) onCommit(time);
       }}
     />
   );

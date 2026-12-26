@@ -1,5 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import {
+  API_PROTOCOL_HEADER,
   type BackupItem,
   type BackupOverview,
   type BackupSchedule,
@@ -138,6 +139,19 @@ export type ServerBackupsState =
 const POLL_MS = 1500;
 
 /**
+ * Whether the server itself says that it is restoring, for a page opened meanwhile: the
+ * compatibility check ahead of every request is refused then too, and does not say why.
+ */
+async function isRestoring() {
+  const answer = await fetch(`${getServerUrl()}/api/compatibility`, {
+    cache: 'no-store',
+    credentials: 'omit',
+    signal: AbortSignal.timeout(10_000),
+  }).catch(() => null);
+  return answer?.status === 503 && answer.headers.has(API_PROTOCOL_HEADER);
+}
+
+/**
  * The backups page's view of the server. It polls while a backup or restore runs, and while
  * the server is refusing requests during a restore. `onAccessDenied` runs when the server
  * no longer takes this session for an admin's.
@@ -146,6 +160,7 @@ export function useServerBackups(onAccessDenied: () => void) {
   const [state, setState] = useState<ServerBackupsState>({ status: 'loading' });
   const timer = useRef<number | undefined>(undefined);
   const mounted = useRef(true);
+  const restoring = useRef(false);
 
   const refresh = useCallback(async () => {
     window.clearTimeout(timer.current);
@@ -155,15 +170,20 @@ export function useServerBackups(onAccessDenied: () => void) {
       const overview = await serverBackups.overview();
       next = { status: 'ready', overview };
       again = overview.running !== null;
+      restoring.current = false;
     } catch (error) {
       const status = error instanceof BackupRequestError ? error.status : 0;
       if (status === 401 || status === 403) {
         if (mounted.current) onAccessDenied();
         return;
       }
-      // The server turns everyone away during a restore.
-      next = status === 503 ? { status: 'restoring' } : { status: 'unavailable' };
-      again = status === 503;
+      // The server turns everyone away during a restore, also from the compatibility check that
+      // is repeated now and then, whose failure has no status. Neither that nor a connection
+      // that drops on the way means that the restore has ended.
+      if (status === 503 || (!restoring.current && status === 0 && (await isRestoring())))
+        restoring.current = true;
+      again = restoring.current;
+      next = { status: restoring.current ? 'restoring' : 'unavailable' };
     }
     if (!mounted.current) return;
     setState(next);
@@ -181,6 +201,7 @@ export function useServerBackups(onAccessDenied: () => void) {
 
   /** Shows a restore as under way at once, before the next poll finds the server busy. */
   const expectRestore = useCallback(() => {
+    restoring.current = true;
     setState({ status: 'restoring' });
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => void refresh(), POLL_MS);
