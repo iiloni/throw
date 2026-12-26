@@ -354,3 +354,25 @@ test('opens a comment’s photo with the others of that comment, and saves it', 
   await page.goBack();
   await expect(viewer(page)).toHaveCount(0);
 });
+
+test('makes room for something that another app shares', async ({ page, isMobile }) => {
+  await threeFiles(page, isMobile);
+  await thumbnail(page, 'wall.png').click();
+  await shows(page, 'wall.png');
+
+  // As the Android app takes a share while it is open.
+  await page.evaluate(async () => {
+    const { getSignedInUser } = await import(/* @vite-ignore */ '/src/lib/auth.ts');
+    const { receiveShare } = await import(/* @vite-ignore */ '/src/lib/shareClaims.ts');
+    const { newShare } = await import(/* @vite-ignore */ '/src/lib/shareInbox.ts');
+    const sent = { title: '', text: 'Paint the fence', url: '' };
+    await receiveShare(newShare(sent, { userId: getSignedInUser().id }));
+  });
+  await expect(viewer(page)).toHaveCount(0);
+  const capture = page.getByRole('dialog', { name: 'New task', exact: true });
+  const title = capture.getByRole('textbox', { name: 'Task title' });
+  await expect(title).toHaveValue('Paint the fence');
+  await expect(title).toBeFocused();
+  await page.keyboard.type('!');
+  await expect(title).toHaveValue('Paint the fence!');
+});
