@@ -40,10 +40,12 @@ const SAFETY_BACKUPS_KEPT = 3;
  * The free space that a restore takes, as multiples of the size of its data: for all of it, and for
  * what is left once the scratch database is loaded. The dump and the safety backup come on top.
  * `files` is the part beside the backups, the rows as text, and `database` the part of Postgres, for
- * when that is on a disk of its own. The data is there in the scratch database, as text, and in the tables, whose old rows stay until the
- * end. Postgres logs all of it, keeps the log until Electric has read it, and sets the rows aside
- * for Electric too. Comments and activity are written twice (`resetFeedFile`), so a database of
- * little else takes the most: 9.2 and 7.4 times, as measured (docs/backups.md).
+ * when that is on a disk of its own.
+ *
+ * The data is there in the scratch database, as text, and in the tables, whose old rows stay until
+ * the end. Postgres logs all of it, keeps the log until Electric has read it, and sets the rows
+ * aside for Electric too. Comments and activity are written twice (`resetFeedFile`), so a database
+ * of little else takes the most: 9.2 and 7.4 times, as measured (docs/backups.md).
  *
  * An earlier release's backup does not say how large its data is. On a guess, `unsized` asks for
  * enough to load it, which takes 2 times. Then its size is known.
