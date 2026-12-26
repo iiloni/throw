@@ -32,7 +32,7 @@ const RATE = 20;
 const SETTLED_AFTER = 9 / RATE;
 const KEYFRAMES = 24;
 
-type Sample = { y: number; time: number; end: number };
+type Sample = { y: number; time: number; end: number; height: number };
 
 /**
  * Bounces whatever scrolls up and down when it reaches its top or bottom at speed: the page,
@@ -60,16 +60,19 @@ export function watchScrollBounce({
     if (!box) return;
     const y = scroller ? scroller.scrollTop : window.scrollY;
     const time = event.timeStamp;
+    const height = box.clientHeight;
     let samples = scrolls.get(box) ?? [];
     const last = samples.at(-1);
     // A jump (restored scroll, shrinking content) arrives with no motion before it.
-    if (!last || time - last.time >= MOVING_WITHIN) samples = [];
+    // A scroller changing height is no fling either: as the keyboard shrinks one, it can be
+    // kept at its bottom step by step.
+    if (!last || time - last.time >= MOVING_WITHIN || height !== last.height) samples = [];
     const first = samples.find((sample) => time - sample.time <= SPEED_OVER);
     const span = first && last ? last.time - first.time : 0;
     const velocity = first && last && span >= SPEED_OVER_AT_LEAST ? (last.y - first.y) / span : 0;
     const end = box.scrollHeight;
     const atTop = y <= 0;
-    const atBottom = y >= end - box.clientHeight - 1;
+    const atBottom = y >= end - height - 1;
     // An end that moved was not arrived at: the scroll is keeping pace with content opening
     // below it (a task's panel turned to), not flung into it.
     const arrived =
@@ -85,7 +88,7 @@ export function watchScrollBounce({
       !held() &&
       !window.matchMedia('(prefers-reduced-motion: reduce)').matches
     ) {
-      const reach = Math.min(MAX_REACH, box.clientHeight * MAX_REACH_OF_HEIGHT);
+      const reach = Math.min(MAX_REACH, height * MAX_REACH_OF_HEIGHT);
       const push =
         (atTop ? 1 : -1) * Math.min(Math.abs(velocity) * 1000 * CARRY, reach * Math.E * RATE);
       if (scroller) {
@@ -106,7 +109,7 @@ export function watchScrollBounce({
       }
     }
     samples = samples.filter((sample) => time - sample.time <= SPEED_OVER);
-    samples.push({ y, time, end });
+    samples.push({ y, time, end, height });
     scrolls.set(box, samples);
   }
 

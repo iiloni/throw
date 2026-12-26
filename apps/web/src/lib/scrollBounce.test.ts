@@ -195,6 +195,20 @@ describe('watchScrollBounce', () => {
       expect(reach()).toBeLessThan(-10);
     });
 
+    it('stays still while the keyboard shrinks it at its bottom', () => {
+      const { list, animate, scrollTo } = scroller();
+      let height = 550;
+      vi.spyOn(list, 'clientHeight', 'get').mockImplementation(() => height);
+      for (let step = 0; step < 10; step++) {
+        scrollTo([step * 16, 2000 - height]);
+        height -= 30;
+      }
+      expect(animate).not.toHaveBeenCalled();
+      // A fling once it has its new size still bounces.
+      scrollTo([1000, 1600], [1016, 1640], [1032, 1680], [1048, 2000 - height]);
+      expect(animate).toHaveBeenCalledOnce();
+    });
+
     it('moves a small scroller less', () => {
       const { scrollTo, reach } = scroller(100);
       scrollTo([0, 900], [16, 600], [32, 300], [48, 0]);
