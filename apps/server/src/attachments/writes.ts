@@ -9,6 +9,7 @@ import { and, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
 import { db, type Transaction } from '../db/client';
 import { attachments, comments, tasks } from '../db/schema';
 import { env } from '../env';
+import { appliedIn } from '../lib/lastWriter';
 import { currentTxid } from '../lib/txid';
 import { memberWorkspaces } from '../lib/workspaces';
 import { inspectMedia } from './media';
@@ -220,9 +221,9 @@ export function renameAttachment(userId: string, id: string, name: string) {
     const row = await lockForChange(tx, userId, id);
     if (typeof row === 'string') return row;
     if (row.deletedAt) return 'not-found';
-    if (row.name === name) return null;
+    if (row.name === name) return appliedIn(tx, attachments, eq(attachments.id, id));
     await tx.update(attachments).set({ name }).where(eq(attachments.id, id));
-    return currentTxid(tx);
+    return { txid: await currentTxid(tx) };
   });
 }
 

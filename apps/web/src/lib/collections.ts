@@ -113,7 +113,7 @@ import {
   remindersShapeFetch,
   shapeFetch,
 } from './shapeFetch';
-import { ShapeLogs } from './shapeLog';
+import { type LogPosition, logPositionSchema, ShapeLogs } from './shapeLog';
 import { MAX_WAIT_MS, retryingShape, tryAgainSoon } from './shapeRetry';
 import { CRITICAL_COLLECTIONS, startupPhases } from './startupPhases';
 import {
@@ -681,6 +681,22 @@ const takenWrites = new TakenWrites(
     },
 );
 
+/**
+ * How far each collection's log had been read before a write was first sent, which it keeps with it
+ * in the outbox. First that is where it was as the write was made, so that a page that closes before
+ * its first try has ended leaves one too. A write queued by an app up to v0.5.4 has none, and those
+ * apps read the rest of its metadata all the same.
+ */
+const placesSchema = z.object({ places: z.record(z.string(), logPositionSchema) });
+/** The writes this page made and has not tried to send. */
+const untried = new Set<string>();
+
+/** The transactions that made a change which the server had already, as far as it says. */
+const appliedSchema = z.object({
+  appliedTxid: z.int().nullable().catch(null),
+  appliedSecondaryTagsTxid: z.int().optional().catch(undefined),
+});
+
 /** How long to wait for Electric to stream a write back before letting it settle anyway. */
 const SYNC_WAIT_MS = 30_000;
 
@@ -714,6 +730,13 @@ async function pushWrites({
   if (!executor.isOfflineEnabled) sentDirectly.add(transaction.id);
   try {
     if (discarded.has(transaction.id)) throw new NonRetriableError('Discarded');
+    const firstPlaces = placesSchema.safeParse(transaction.metadata).data?.places ?? {};
+    if (untried.delete(transaction.id)) {
+      // The writes before it may have streamed while it waited for them.
+      for (const [id, place] of await placesOf(mutations)) if (place) firstPlaces[id] = place;
+      // The outbox stores it again if this try fails.
+      Object.assign(transaction.metadata, { places: firstPlaces });
+    }
     // A workspace must exist before its projects. Preserve mutation order, also during a
     // retry after only the first requests reached the server.
     for (const [index, [mutation, ...carried]] of requests.entries()) {
@@ -722,17 +745,28 @@ async function pushWrites({
       const sent = send(mutation, mutations, idempotencyKey, transaction.metadata);
       if (!sent) continue;
       const response = ownAnswer(await sent.request);
+      const applied = appliedSchema.parse(response);
       const columns = refusedColumns((response.refused ?? []).map(({ field }) => field));
       for (const each of [mutation, ...carried]) {
         accepted.add(each);
-        const txid = txidOf(each, mutation, response);
+        const made = txidOf(each, mutation, response);
+        const txid =
+          made ??
+          txidOf(each, mutation, {
+            txid: applied.appliedTxid,
+            secondaryTagsTxid: applied.appliedSecondaryTagsTxid,
+          });
         const changes = sentFields(each, each === mutation ? columns : []);
         const isEmpty = each.type === 'update' && Object.keys(changes).length === 0;
         // What goes with a request stays with it, or it would be sent by itself.
         if (each === mutation ? txid === null && !isEmpty : unnamed.has(mutation))
           unnamed.add(each);
         if (txid === null || isEmpty) continue;
-        const sentAt = places.get(each.collection.id) ?? null;
+        // The answer to an earlier try was lost. What that made may have streamed since, also to an
+        // earlier page, and something newer after it, so it only shows over rows from before the
+        // first try. For the same reason nothing waits for it to stream.
+        const { id } = each.collection;
+        const sentAt = (made === null ? firstPlaces[id] : places.get(id)) ?? null;
         const implied = each !== mutation && isImplied(each, mutation);
         taken.push({ mutation: { ...each, changes }, txid, sentAt, implied });
       }
@@ -796,7 +830,8 @@ async function splitTaken(
   const corrected = refused.flatMap((refusal) => dropFromLater(id, refusal));
   const others = () =>
     stored(queuedWrites().filter((write) => write.id === id || hasAny(write, corrected)));
-  const part = `${id}:${taken[0]?.txid}`;
+  // By a row, which is in one part only. One transaction may be named for several parts.
+  const part = `${id}:${taken[0]?.mutation.globalKey}`;
   alongside.set(part, others);
   const kept = takenWrites.take(part, taken, false);
   // Shown under the write before it is taken out of it, so that it never leaves the screen.
@@ -1793,10 +1828,11 @@ export function write(
     if (!quiet) reportUnsaved(reason);
     throw new Error(reason);
   }
+  const places: Record<string, LogPosition> = {};
   const options = {
     mutationFnName: 'push',
     autoCommit: false,
-    metadata: notificationCatchUp ? { quiet, notificationCatchUp } : { quiet },
+    metadata: { quiet, places, ...(notificationCatchUp && { notificationCatchUp }) },
     // Ordered within a millisecond, unlike the outbox's own times (see `orderQueuedWrites`).
     idempotencyKey: uuidv7(),
   };
@@ -1807,6 +1843,11 @@ export function write(
   noteLocalWrite();
   const transaction = offline.mutate(mutate);
   addPendingWrite(transaction.id);
+  untried.add(transaction.id);
+  for (const { collection } of transaction.mutations) {
+    const { position } = shapeLogs.of(collection.id);
+    if (position) places[collection.id] = position;
+  }
   offline.commit().then(
     () => settlePendingWrite(transaction.id),
     (error: unknown) => {

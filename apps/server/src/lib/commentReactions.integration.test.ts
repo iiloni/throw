@@ -142,9 +142,10 @@ describe.skipIf(!testPostgres)('comment reactions against Postgres', { timeout: 
 
   it('adds a reaction once per reactor and emoji, and replays safely', async () => {
     const id = uuidv7();
-    expect((await ok(await react('👍', id), 201)).txid).toEqual(expect.any(Number));
+    const { txid } = await ok(await react('👍', id), 201);
+    expect(txid).toEqual(expect.any(Number));
     // The outbox resending it, and another device adding the same emoji offline.
-    expect(await ok(await react('👍', id))).toEqual({ txid: null });
+    expect(await ok(await react('👍', id))).toEqual({ txid: null, appliedTxid: txid });
     expect(await ok(await react('👍'))).toEqual({ txid: null });
     // The same id cannot be reused for another emoji.
     await ok(await react('🎉', id), 409);

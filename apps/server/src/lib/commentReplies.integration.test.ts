@@ -188,10 +188,12 @@ describe.skipIf(!testPostgres)(
 
     it('writes a reply to a comment on the same task, and replays it safely', async () => {
       const id = uuidv7();
-      expect((await ok(await comment('On it', commentId, taskId, id), 201)).txid).toEqual(
-        expect.any(Number),
-      );
-      expect(await ok(await comment('On it', commentId, taskId, id))).toEqual({ txid: null });
+      const { txid } = await ok(await comment('On it', commentId, taskId, id), 201);
+      expect(txid).toEqual(expect.any(Number));
+      expect(await ok(await comment('On it', commentId, taskId, id))).toEqual({
+        txid: null,
+        appliedTxid: txid,
+      });
       expect(await replyOf(id)).toBe(commentId);
       // A plain comment, and one that says so outright.
       const plain = uuidv7();

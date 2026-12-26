@@ -1,5 +1,5 @@
 import { zValidator } from '@hono/zod-validator';
-import { createCommentReactionSchema } from '@throw/shared';
+import { createCommentReactionSchema, type TxidResponse } from '@throw/shared';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../context';
@@ -20,7 +20,8 @@ export const commentReactionRoutes = new Hono<AppEnv>()
     // Also a comment deleted while the reaction waited in an outbox: it is dropped.
     if (result === 'not-found') return c.json({ error: 'Comment not found' }, 404);
     if (result === 'taken') return c.json({ error: 'Reaction id is in use' }, 409);
-    return result.txid === null ? c.json({ txid: null }) : c.json({ txid: result.txid }, 201);
+    const { reaction: _, ...answer } = result;
+    return c.json(answer satisfies TxidResponse, answer.txid === null ? 200 : 201);
   })
   .delete('/:id', idParam, async (c) => {
     const userId = c.get('user')!.id;

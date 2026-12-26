@@ -8,7 +8,8 @@ import {
 } from '@throw/shared';
 import { and, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import type { Transaction } from '../db/client';
-import { projectIcons, projects, statuses, workspaces } from '../db/schema';
+import { projectIcons, projects, statuses, structureActivity, workspaces } from '../db/schema';
+import { appliedIn } from './lastWriter';
 import { recordStructure } from './structureActivity';
 import { lockTagTree } from './tagTree';
 import { currentTxid } from './txid';
@@ -76,7 +77,20 @@ export async function createProject(tx: Transaction, actor: WriteActor, body: Cr
   // A new project has no uploaded image to name.
   if (isCustomProjectIcon(project.icon)) return 'invalid-icon';
   if (!(await lockProjectWorkspace(tx, actor, project.workspaceId))) return 'no-workspace';
-  if (await findProject(tx, actor, project.id)) return null;
+  // Its starter statuses came with it, so the transaction to name is the one that made them all: the
+  // project's row has a later one, as each new task moves its counter.
+  const replayed = () =>
+    appliedIn(
+      tx,
+      structureActivity,
+      and(
+        eq(structureActivity.workspaceId, project.workspaceId),
+        eq(structureActivity.entityType, 'project'),
+        eq(structureActivity.entityId, project.id),
+        eq(structureActivity.kind, 'created'),
+      ),
+    );
+  if (await findProject(tx, actor, project.id)) return replayed();
 
   // Projects in the trash also reserve their keys (ADR 0007).
   const taken = await tx
@@ -92,7 +106,7 @@ export async function createProject(tx: Transaction, actor: WriteActor, body: Cr
     })
     .onConflictDoNothing()
     .returning();
-  if (!inserted) return (await findProject(tx, actor, project.id)) ? null : 'taken';
+  if (!inserted) return (await findProject(tx, actor, project.id)) ? replayed() : 'taken';
 
   const initial = await tx
     .insert(statuses)
@@ -125,7 +139,7 @@ export async function createProject(tx: Transaction, actor: WriteActor, body: Cr
       fields,
     );
   }
-  return currentTxid(tx);
+  return { txid: await currentTxid(tx) };
 }
 
 export async function updateProject(

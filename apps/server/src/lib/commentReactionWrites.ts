@@ -1,7 +1,8 @@
 import type { CreateCommentReaction } from '@throw/shared';
-import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { and, eq, getTableColumns, inArray, isNull } from 'drizzle-orm';
 import { db, type Transaction } from '../db/client';
 import { commentReactions, comments, tasks } from '../db/schema';
+import { lastWriter } from './lastWriter';
 import { currentTxid } from './txid';
 import { memberWorkspaces } from './workspaces';
 import type { WriteActor } from './writeActor';
@@ -75,8 +76,11 @@ async function holdComment(tx: Transaction, actor: WriteActor, commentId: string
 
 export type AddReactionResult =
   | { txid: number; reaction: ReactionRow }
-  /** A replay of this reaction, or the same emoji the actor already holds under another id. */
-  | { txid: null; reaction: ReactionRow }
+  /**
+   * A replay of this reaction, or the same emoji the actor already holds under another id. Only the
+   * first has its transaction named, since no row with the other's id will ever stream.
+   */
+  | { txid: null; appliedTxid?: number; reaction: ReactionRow }
   | 'not-found'
   | 'taken';
 
@@ -111,14 +115,15 @@ export function addCommentReaction(
       .returning();
     if (inserted) return { txid: await currentTxid(tx), reaction: inserted };
 
-    const [byId] = await tx
-      .select()
+    const [found] = await tx
+      .select({ ...getTableColumns(commentReactions), appliedTxid: lastWriter(commentReactions) })
       .from(commentReactions)
       .where(eq(commentReactions.id, input.id));
-    if (byId) {
+    if (found) {
+      const { appliedTxid, ...byId } = found;
       const same =
         byId.commentId === input.commentId && byId.emoji === input.emoji && isReactor(byId, actor);
-      return same ? { txid: null, reaction: byId } : 'taken';
+      return same ? { txid: null, appliedTxid, reaction: byId } : 'taken';
     }
     const [held] = await tx
       .select()

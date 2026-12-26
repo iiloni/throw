@@ -457,8 +457,9 @@ describe.skipIf(!base)('attachments against Postgres', () => {
     const shared = await attach(taskId);
     const renamed = () =>
       answer(request(`attachments/${shared}`, 'PATCH', { name: 'b.txt' }, member));
-    expect((await renamed()).body.txid).toEqual(expect.any(Number));
-    expect((await renamed()).body.txid).toBeNull();
+    const { txid } = (await renamed()).body;
+    expect(txid).toEqual(expect.any(Number));
+    expect((await renamed()).body).toEqual({ txid: null, appliedTxid: txid });
     expect((await request(`attachments/${shared}`, 'DELETE', undefined, member)).status).toBe(200);
   });
 

@@ -1,11 +1,12 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { persistedCollectionOptions } from '@tanstack/db-sqlite-persistence-core';
 import { electricCollectionOptions } from '@tanstack/electric-db-collection';
-import { createCollection } from '@tanstack/react-db';
+import { createCollection, type PendingMutation } from '@tanstack/react-db';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openLocalDatabase } from './localStore';
 import { ShapeLogs } from './shapeLog';
 import { retryingShape, tryAgainSoon } from './shapeRetry';
+import { type TakenStore, TakenWrites } from './takenWrites';
 
 const mocks = vi.hoisted(() => ({ open: vi.fn() }));
 vi.mock('./compatibility', () => ({
@@ -204,6 +205,90 @@ it('saves all that streamed while the device was read again, in a page that stay
   read();
   await vi.waitFor(() => expect(page.collection.get('a')?.text).toBe('new'));
   await vi.waitFor(() => expect(saved()).toEqual({ text: 'new', offset: '20_0' }));
+});
+
+/** The taken writes of this device, which outlive its pages. */
+function keptWrites() {
+  const kept = new Map<string, string>();
+  const store: TakenStore = {
+    take: async (id, value) => void kept.set(id, value),
+    all: async () => [...kept].map(([id, value]) => ({ id, value })),
+    get: async (id) => kept.get(id) ?? null,
+    forget: async (id, value) => {
+      if (value === undefined || kept.get(id) === value) kept.delete(id);
+    },
+  };
+  const on = ({ logs, collection, local }: Awaited<ReturnType<typeof openPage>>) => {
+    const writes = new TakenWrites(
+      logs,
+      { notes: collection as never },
+      { store, rows: local.rows },
+    );
+    /** The server takes a change to the note as this transaction. */
+    const take = async (text: string, txid: number, type = 'update') => {
+      const mutation = {
+        type,
+        key: 'a',
+        globalKey: 'KEY::notes/a',
+        modified: { id: 'a', text },
+        original: { id: 'a', text: 'old' },
+        changes: { text },
+        collection,
+        optimistic: true,
+        mutationId: '',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      } as unknown as PendingMutation;
+      const sentAt = await writes.placeOf('notes');
+      await writes.take('w', [{ mutation, txid, sentAt }]);
+      writes.show('w');
+    };
+    return { writes, take };
+  };
+  return { kept, on };
+}
+/** An answer that arrives when it is let. */
+function later(response: Response) {
+  let arrive = () => {};
+  const waiting = new Promise<Response>((resolve) => {
+    arrive = () => resolve(response);
+  });
+  return { waiting: waiting as unknown as Response, arrive };
+}
+
+describe('a note the server took before the first snapshot came', () => {
+  /** Electric's first answer. It has the transactions before this one. */
+  const snapshot = (next: string, rows: Row[]) => {
+    const end = { control: 'snapshot-end', xmin: next, xmax: next, xip_list: [] };
+    const messages = [
+      ...rows.map((value) => ({ key: value.id, value, headers: { operation: 'insert' } })),
+      { headers: end },
+      { headers: { control: 'up-to-date' } },
+    ];
+    const { headers } = answer('0_0', [], 'insert');
+    // The client takes an answer with the cursor of an earlier one for the browser's cached copy.
+    headers.set('electric-cursor', next);
+    return new Response(JSON.stringify(messages), { headers });
+  };
+
+  it.each([
+    ['stays until it streams when that is from before it', '7', [], 1],
+    ['is left to the rows when that has it', '8', [{ id: 'a', text: 'newer' }], 0],
+  ])('%s', async (_, next, rows, left) => {
+    const { kept, on } = keptWrites();
+    const first = later(snapshot(next, rows));
+    const page = await openPage([first.waiting]);
+    await on(page).take('mine', 7, 'insert');
+    expect(JSON.parse(kept.get('w') ?? '').sent[0].sentAt).toBeNull();
+    expect(page.collection.get('a')?.text).toBe('mine');
+    first.arrive();
+    await vi.waitFor(() => expect(page.collection.status).toBe('ready'));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(page.collection.get('a')?.text).toBe(rows[0]?.text ?? 'mine');
+    expect(kept.size).toBe(left);
+    if (left)
+      expect(JSON.parse(kept.get('w') ?? '').sent[0].sentAt).toMatchObject({ handle: 'log' });
+  });
 });
 
 it('waits its turn for the device’s rows while the database reads other collections', async () => {

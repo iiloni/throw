@@ -10,6 +10,7 @@ import { z } from 'zod';
 import type { AppEnv } from '../context';
 import { db } from '../db/client';
 import { workspaceMembers, workspaces } from '../db/schema';
+import { appliedIn } from '../lib/lastWriter';
 import { workspaceMentionables } from '../lib/mentionables';
 import { requireUser } from '../lib/requireUser';
 import { currentTxid } from '../lib/txid';
@@ -40,20 +41,21 @@ export const workspaceRoutes = new Hono<AppEnv>()
         .onConflictDoNothing()
         .returning({ id: workspaces.id });
       if (inserted.length === 0) {
-        return (await isMember(tx, userId, body.id)) ? 'replayed' : 'taken';
+        return (await isMember(tx, userId, body.id))
+          ? appliedIn(tx, workspaces, eq(workspaces.id, body.id))
+          : 'taken';
       }
       await tx.insert(workspaceMembers).values({ workspaceId: body.id, userId, role: 'owner' });
-      return currentTxid(tx);
+      return { txid: await currentTxid(tx) };
     });
     if (result === 'taken') return c.json({ error: 'Workspace id is in use' }, 409);
-    if (result === 'replayed') return c.json({ txid: null });
-    return c.json({ txid: result }, 201);
+    return c.json(result, result.txid === null ? 200 : 201);
   })
   .patch('/:id', idParam, zValidator('json', updateWorkspaceSchema), async (c) => {
     const userId = c.get('user')!.id;
     const { id } = c.req.valid('param');
     const body = c.req.valid('json');
-    const txid = await db.transaction(async (tx) => {
+    const result = await db.transaction(async (tx) => {
       const [current] = await tx
         .select({
           name: workspaces.name,
@@ -70,12 +72,13 @@ export const workspaceRoutes = new Hono<AppEnv>()
           ([key, value]) => current[key as keyof typeof current] !== value,
         ),
       );
-      if (Object.keys(changes).length === 0) return null;
+      if (Object.keys(changes).length === 0)
+        return appliedIn(tx, workspaces, eq(workspaces.id, id));
       await tx.update(workspaces).set(changes).where(eq(workspaces.id, id));
-      return currentTxid(tx);
+      return { txid: await currentTxid(tx) };
     });
-    if (txid === 'missing') return c.json({ error: 'Workspace not found' }, 404);
-    return c.json({ txid });
+    if (result === 'missing') return c.json({ error: 'Workspace not found' }, 404);
+    return c.json(result);
   })
   .delete('/:id', idParam, async (c) => {
     const userId = c.get('user')!.id;

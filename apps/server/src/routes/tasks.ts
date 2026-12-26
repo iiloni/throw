@@ -1,5 +1,10 @@
 import { zValidator } from '@hono/zod-validator';
-import { createTaskSchema, updateTaskSchema } from '@throw/shared';
+import {
+  createTaskSchema,
+  type TagWriteResponse,
+  type UpdateTaskResponse,
+  updateTaskSchema,
+} from '@throw/shared';
 import { and, eq, inArray } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
@@ -46,9 +51,8 @@ export const taskRoutes = new Hono<AppEnv>()
     if (result === 'bad-parent')
       return c.json({ error: 'A subtask needs a top-level parent in its project' }, 409);
     if (result === 'taken') return c.json({ error: 'Task id is in use' }, 409);
-    if (result.txid === null) return c.json({ txid: null });
-    const { txid, secondaryTagsTxid } = result;
-    return c.json({ txid, ...(secondaryTagsTxid === undefined ? {} : { secondaryTagsTxid }) }, 201);
+    const { changes: _, ...answer } = result;
+    return c.json(answer satisfies TagWriteResponse, answer.txid === null ? 200 : 201);
   })
   /**
    * Applies the fields of an update that still hold, per field, and records the write in the
@@ -60,12 +64,8 @@ export const taskRoutes = new Hono<AppEnv>()
     const result = await updateTask({ userId }, id, c.req.valid('json'));
     if (result === 'not-found') return c.json({ error: 'Task not found' }, 404);
     if (typeof result === 'string') return c.json({ error: 'Change id is in use' }, 409);
-    const { txid, refused, secondaryTagsTxid } = result;
-    return c.json({
-      txid,
-      refused,
-      ...(secondaryTagsTxid === undefined ? {} : { secondaryTagsTxid }),
-    });
+    const { changes: _, ...answer } = result;
+    return c.json(answer satisfies UpdateTaskResponse);
   })
   /**
    * Purges a task in the trash, with its subtasks and log. A task that no longer counts as

@@ -10,6 +10,7 @@ import { and, eq, inArray, or, sql } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import type { Transaction } from '../db/client';
 import { projects, tags, taskActivity, tasks, taskTags } from '../db/schema';
+import { appliedIn } from './lastWriter';
 import { findProject } from './projectWrites';
 import { recordStructure } from './structureActivity';
 import { lockTagTree, projectTags } from './tagTree';
@@ -56,7 +57,7 @@ export async function createTag(tx: Transaction, actor: WriteActor, body: Create
     .for('key share');
   if (!project) throw new TagError('Project not found', 404);
   const rows = await projectTags(tx, actor.userId, project.id, actor.workspaceId);
-  if (rows.some((tag) => tag.id === body.id)) return null;
+  if (rows.some((tag) => tag.id === body.id)) return appliedIn(tx, tags, eq(tags.id, body.id));
   const tag = { ...body, projectId: project.id, workspaceId: project.workspaceId };
   validate(tag, rows);
   const [inserted] = await tx.insert(tags).values(tag).onConflictDoNothing().returning();
@@ -70,7 +71,7 @@ export async function createTag(tx: Transaction, actor: WriteActor, body: Create
     {},
     tagFields(inserted),
   );
-  return currentTxid(tx);
+  return { txid: await currentTxid(tx) };
 }
 
 export async function updateTag(tx: Transaction, actor: WriteActor, id: string, body: UpdateTag) {
@@ -89,13 +90,13 @@ export async function updateTag(tx: Transaction, actor: WriteActor, id: string, 
     await projectTags(tx, actor.userId, current.projectId, actor.workspaceId),
   );
   if (!Object.entries(changes).some(([key, value]) => current[key as keyof Tag] !== value))
-    return null;
+    return appliedIn(tx, tags, eq(tags.id, current.id));
   const [updated] = await tx
     .update(tags)
     .set(changes)
     .where(and(eq(tags.id, id), member(tx, actor)))
     .returning();
-  if (!updated) return null;
+  if (!updated) return { txid: null };
   const project = await findProject(tx, actor, updated.projectId);
   await recordStructure(
     tx,
@@ -106,7 +107,7 @@ export async function updateTag(tx: Transaction, actor: WriteActor, id: string, 
     tagFields(current),
     tagFields(updated),
   );
-  return currentTxid(tx);
+  return { txid: await currentTxid(tx) };
 }
 
 /** The caller holds the project tag tree lock and has planned positions for one sibling group. */

@@ -120,6 +120,8 @@ export type SecondaryTagChange = z.infer<typeof secondaryTagChangesSchema>[numbe
 export const tagWriteResponseSchema = txidResponseSchema.extend({
   tasksTxid: z.number().optional(),
   secondaryTagsTxid: z.number().optional(),
+  /** `appliedTxid`, for the secondary tags a create or update of a task had set already. */
+  appliedSecondaryTagsTxid: z.number().int().optional(),
 });
 export type TagWriteResponse = z.infer<typeof tagWriteResponseSchema>;
 

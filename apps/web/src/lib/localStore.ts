@@ -404,6 +404,18 @@ function readOrGiveUp<T>(reading: Promise<T>, unsaved: Unsaved) {
   });
 }
 
+/** The save's metadata, with a log that was given up on still saying where the rows from it are. */
+function keepPlace(
+  { collectionMetadataMutations }: PersistedTx,
+  savedAt: LogPosition | null,
+): PersistedTx['collectionMetadataMutations'] {
+  return collectionMetadataMutations?.map((mutation) =>
+    mutation.type === 'set' && savedAt && resumeState([mutation])?.kind === 'reset'
+      ? { ...mutation, value: { ...(mutation.value as object), savedAt } }
+      : mutation,
+  );
+}
+
 /**
  * Makes an adapter keep a collection's saved rows those of the offset saved with them, whichever
  * tabs save.
@@ -461,6 +473,10 @@ function saveInOrder(
         seq: position.latestSeq + 1,
         rowVersion: position.latestRowVersion + 1,
       }),
+      ...(next?.kind === 'reset' &&
+        !transaction.truncate && {
+          collectionMetadataMutations: keepPlace(transaction, logPosition(saved)),
+        }),
     });
     if (transaction.truncate) behind.delete(id);
   }

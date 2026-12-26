@@ -67,7 +67,7 @@ beforeEach(() => {
 test('project creation uses the scoped shared write with stable seed IDs and four defaults', async () => {
   const operationId = uuidv7();
   vi.mocked(railProjects).mockResolvedValue([project]);
-  vi.mocked(createProject).mockResolvedValue(1);
+  vi.mocked(createProject).mockResolvedValue({ txid: 1 });
   vi.mocked(findProject).mockResolvedValue(project);
   const input = mcpTools.create_project.input.parse({ operationId, name: 'Road map' });
   await createProjectTool(actor, input);

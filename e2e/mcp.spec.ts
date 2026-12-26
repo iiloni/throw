@@ -243,7 +243,7 @@ test('MCP clients read and edit layered instructions alongside Settings @api', a
   // A write that changes nothing, as a replay is, streams nothing.
   expect(
     await (await patch(workspacePath, { instructions: 'Never close a task.' })).json(),
-  ).toEqual({ txid: null });
+  ).toEqual({ txid: null, appliedTxid: expect.any(Number) });
   // An update from a client without instructions leaves them alone.
   expect((await patch(projectPath, { name: 'Renamed' })).status()).toBe(200);
 
@@ -1553,7 +1553,10 @@ test('status colours round trip through REST, MCP and the change feed @api', asy
     });
 
     expect((await rest({ color: 'dark-blue' })).status()).toBe(200);
-    expect(await (await rest({ color: 'dark-blue' })).json()).toEqual({ txid: null });
+    expect(await (await rest({ color: 'dark-blue' })).json()).toEqual({
+      txid: null,
+      appliedTxid: expect.any(Number),
+    });
     await expect
       .poll(
         async () =>
