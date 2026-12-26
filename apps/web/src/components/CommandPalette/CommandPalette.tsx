@@ -7,6 +7,7 @@ import { useBackHandler } from '@/lib/backButton';
 import { useDesktop } from '@/lib/media';
 import { springs } from '@/lib/motion';
 import type { ShareDraft } from '@/lib/shareDraft';
+import { cn } from '@/lib/utils';
 import { type Dismiss, focusPaletteInput, type PaletteActions, usePaletteActions } from './actions';
 import { CaptureContent } from './CaptureContent';
 import {
@@ -275,7 +276,8 @@ function DesktopCapture({ seed, share, dismiss, onClose, actions }: InnerProps) 
 /**
  * Interim phone surface where no drawer is mounted (the cross-project board, settings). On a
  * project board, search and capture live in its drawer (`PhonePalette`); this goes once the
- * drawer moves to the shell. Kept deliberately plain.
+ * drawer moves to the shell. Kept deliberately plain. Search fills the screen above the keyboard;
+ * capture is only as tall as what it holds, at the bottom like the drawer's own card.
  */
 function PhoneSurface({
   mode,
@@ -292,7 +294,12 @@ function PhoneSurface({
       <div aria-hidden onClick={onClose} className="absolute inset-0 bg-black/25" />
       <section
         aria-label={mode === 'search' ? 'Search' : 'New task'}
-        className="glass-thick absolute inset-x-0 top-[calc(var(--safe-top)+0.5rem)] bottom-[var(--keyboard)] mx-auto flex w-full max-w-md flex-col overflow-hidden rounded-t-[1.75rem] pr-[var(--safe-right)] pl-[var(--safe-left)]"
+        className={cn(
+          'glass-thick absolute inset-x-0 bottom-[var(--keyboard)] mx-auto flex w-full max-w-md flex-col overflow-hidden rounded-t-[1.75rem] pr-[var(--safe-right)] pl-[var(--safe-left)]',
+          mode === 'search'
+            ? 'top-[calc(var(--safe-top)+0.5rem)]'
+            : 'max-h-[calc(100%-var(--keyboard)-var(--safe-top)-0.5rem)] pb-[max(0rem,calc(var(--safe-bottom)+0.25rem-var(--keyboard)))]',
+        )}
       >
         {mode === 'search' ? (
           <PhoneSearch

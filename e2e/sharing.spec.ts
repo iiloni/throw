@@ -122,6 +122,59 @@ test('a shared page fills in the capture window, and becomes one task once it is
   expect(await tasks(page, account)).toHaveLength(1);
 });
 
+test('on a phone the window fits what was shared, just above the keyboard', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile, 'The desktop window is a centred card');
+  const account = await signUp(page);
+  for (let n = 0; n < 9; n++) await addProject(page, account, `Project ${n}`, `PR${n}`);
+  const screen = page.viewportSize()?.height ?? 0;
+  const sheet = capture(page).getByRole('region', { name: 'New task' });
+  const create = capture(page).getByRole('button', { name: 'Create task' });
+  const box = async () => {
+    const at = await sheet.boundingBox();
+    return { top: at?.y ?? 0, bottom: (at?.y ?? 0) + (at?.height ?? 0) };
+  };
+  // The Android app overlays the keyboard and reports its height this way.
+  const setKeyboard = (height: number) =>
+    page.evaluate(
+      (value) => document.documentElement.style.setProperty('--keyboard', `${value}px`),
+      height,
+    );
+
+  await share(page, { title: 'Example', text: LINK });
+  await expect(title(page)).toHaveValue('Example', { timeout: APP_LOAD_TIMEOUT });
+  // The buttons clear the gesture bar, which the window reaches behind.
+  const gestureBar = 24;
+  await page.evaluate(
+    (value) => document.documentElement.style.setProperty('--safe-area-inset-bottom', `${value}px`),
+    gestureBar,
+  );
+  await expect
+    .poll(async () => {
+      const at = await create.boundingBox();
+      return (at?.y ?? screen) + (at?.height ?? 0);
+    })
+    .toBeLessThanOrEqual(screen - gestureBar);
+  for (const keyboard of [0, 320]) {
+    await setKeyboard(keyboard);
+    await expect.poll(async () => (await box()).bottom).toBeCloseTo(screen - keyboard, 0);
+    const { top, bottom } = await box();
+    expect(bottom - top).toBeLessThan(260);
+  }
+
+  // It grows with its content up to the top of the screen, and what no longer fits scrolls.
+  await description(page).fill('A line\n'.repeat(80));
+  await expect.poll(async () => (await box()).top).toBeLessThan(20);
+  expect((await box()).top).toBeGreaterThanOrEqual(0);
+  expect((await box()).bottom).toBeCloseTo(screen - 320, 0);
+  await expect(create).toBeInViewport({ ratio: 1 });
+  await project(page).click();
+  await expect(capture(page).getByRole('option', { name: 'Project 0' })).toBeInViewport();
+  await expect(create).toBeInViewport({ ratio: 1 });
+});
+
 test('a canceled share stays canceled, and the next one opens after it', async ({ page }) => {
   const account = await signUp(page);
   await addProject(page, account, 'Catch', 'CAT');
