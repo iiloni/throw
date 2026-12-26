@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { finger } from './board-helpers';
-import { type APIRequestContext, expect, test } from './fixtures';
+import { type APIRequestContext, expect, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, shapeRows, signUp } from './helpers';
 
 type Headers = Record<string, string>;
@@ -81,6 +81,16 @@ async function addBlocksRelation(
     },
   });
   expect(response.status()).toBe(201);
+}
+
+/**
+ * Stops the page's timers, so that a short hover or tap lasts only as long as `page.clock.runFor`
+ * says, however slowly the test's own steps run. `page.clock.resume()` starts them again.
+ */
+async function pauseTimers(page: Page) {
+  await page.clock.install();
+  // The clock only pauses at a time still to come: far enough ahead for a slow machine.
+  await page.clock.pauseAt(Date.now() + 60_000);
 }
 
 test('lingering on a blocked card badge spotlights blockers, highlights collapsed strips, and clears immediately', async ({
@@ -175,13 +185,15 @@ test('lingering on a blocked card badge spotlights blockers, highlights collapse
   await expect(badge).toBeVisible();
 
   // Brief hover shows no spotlight flash across the board.
+  await pauseTimers(page);
   await badge.hover();
-  await page.waitForTimeout(150);
+  await page.clock.runFor(150);
   await expect(blockedCard).not.toHaveAttribute('data-spotlight');
   await expect(unrelatedCard).not.toHaveAttribute('data-spotlight');
   await page.mouse.move(10, 10);
-  await page.waitForTimeout(600);
+  await page.clock.runFor(600);
   await expect(blockedCard).not.toHaveAttribute('data-spotlight');
+  await page.clock.resume();
 
   // Lingering on the badge activates the spotlight smoothly.
   await badge.hover();
@@ -413,7 +425,11 @@ test.describe('on a touch tablet', () => {
 
     // A tap on the badge is still a tap on the card.
     await page.waitForTimeout(300);
-    await touch.tap(badge);
+    await pauseTimers(page);
+    await touch.press(badge, 0);
+    await page.clock.runFor(60);
+    await touch.lift();
+    await page.clock.resume();
     await expect(pane).toBeVisible();
     await expect(blockedCard).not.toHaveAttribute('data-spotlight');
   });
