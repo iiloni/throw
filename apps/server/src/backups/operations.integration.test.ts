@@ -22,13 +22,22 @@ vi.mock('../lib/lastingDir', () => ({ isLastingDir: async () => lasting.value })
 vi.mock('./lockTimeout', () => ({ LOCK_TIMEOUT_MS: 2000 }));
 vi.mock('node:fs/promises', async (actual) => {
   const fs = await actual<typeof import('node:fs/promises')>();
-  return { ...fs, statfs: vi.fn(fs.statfs), stat: vi.fn(fs.stat) };
+  return {
+    ...fs,
+    statfs: vi.fn(fs.statfs),
+    stat: vi.fn(fs.stat),
+    writeFile: vi.fn(fs.writeFile),
+  };
 });
 vi.mock('./databaseDisk', async (actual) => {
   const module = await actual<typeof import('./databaseDisk')>();
   return { ...module, directoryBesideDatabase: vi.fn(module.directoryBesideDatabase) };
 });
-const { stat: realStat } =
+vi.mock('./postgres', async (actual) => {
+  const module = await actual<typeof import('./postgres')>();
+  return { ...module, restoreDatabase: vi.fn(module.restoreDatabase) };
+});
+const { stat: realStat, writeFile: realWriteFile } =
   await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
 
 /** Backs up and restores real databases with the real pg_dump, pg_restore and psql. */
@@ -497,29 +506,123 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
     await refused();
   }, 60_000);
 
-  it('asks for less at first when a backup does not say how large its data is', async () => {
-    // As earlier releases' do not. Only this server's own data is a guide, and can be far larger.
-    const made = await openArchive(at(await createBackup(config, databaseOnly)));
+  /** The same backup as a release up to 0.5.4 made it, which did not note the size of its data. */
+  async function unsized(name: string) {
+    const made = await openArchive(at(name));
     const { size, ...database } = made.manifest.database;
+    expect(size).toBeGreaterThan(MB);
     const dumpFile = join(dir, 'unsized.dump');
     await extractFile(made, DATABASE, dumpFile);
-    const path = join(dir, 'unsized.zip');
-    const about = { kind: 'manual', appVersion: '0.5.4', secret: 'a-secret' } as const;
+    const path = join(dir, `unsized-${randomUUID()}.zip`);
     await writeArchive(path, {
-      ...about,
+      kind: 'manual',
       createdAt: new Date(),
+      appVersion: '0.5.4',
+      secret: 'a-secret',
       database,
       dumpFile,
       attachments: null,
     });
+    return path;
+  }
+  const liveSize = async () =>
+    Number((await sql`SELECT pg_database_size(current_database()) AS size`)[0]!.size);
+  /** Runs `make` with that much history in the database: small rows with many indexes. */
+  async function withHistory<T>(rows: number, make: () => Promise<T>) {
+    await sql`
+      INSERT INTO task_activity (id, workspace_id, project_id, task_id, user_id, kind, changes)
+      SELECT gen_random_uuid(), ${workspace!}, ${project!}, ${task!}, 'ada', 'updated', '[]'::jsonb
+      FROM generate_series(1, ${rows}::int)`;
+    try {
+      return await make();
+    } finally {
+      await sql`TRUNCATE task_activity`;
+    }
+  }
+  /**
+   * A disk with this much free before a restore, which its dump and what it loads then take: that
+   * twice, as Postgres logs it too. Says how large the scratch database was at most.
+   */
+  function disk(bytes: number) {
+    const seen = { loaded: 0 };
+    vi.mocked(statfs).mockImplementation(async () => {
+      const [scratchDatabase] = await control`
+        SELECT pg_database_size(found.oid) AS size FROM pg_database AS found
+        JOIN pg_stat_activity AS live ON live.application_name = found.datname
+        WHERE live.datname = ${databases[0]!}`.catch(() => []);
+      const loaded = Number(scratchDatabase?.size ?? 0);
+      seen.loaded = Math.max(seen.loaded, loaded);
+      let dumps = 0;
+      for (const work of await readdir(at('.tmp')).catch(() => []))
+        dumps += (await realStat(join(at('.tmp'), work, DATABASE)).catch(() => null))?.size ?? 0;
+      return { bavail: Math.floor(bytes - dumps - 2 * loaded), bsize: 1 } as never;
+    });
+    return seen;
+  }
+  const refusal = (path: string) =>
+    restoreBackup(config, path).then(
+      () => 'restored',
+      (error: Error) => error.message,
+    );
+
+  it('restores a small backup that does not say its size on a server that has grown', async () => {
+    const path = await unsized(await createBackup(config, databaseOnly));
+    await withHistory(120_000, async () => {
+      const live = await liveSize();
+      expect(live).toBeGreaterThan(40 * MB);
+      // The safety backup may take as much as the live data does. The rest is for the small backup.
+      disk(live + 150 * MB);
+      await restoreBackup(config, path);
+    });
+    expect(await listed()).toEqual([FILE]);
+  }, 60_000);
+
+  it('does not load a backup that does not say its size and is too large', async () => {
+    // Its dump says little: it is a hundredth of what it holds.
+    await sql`UPDATE tasks SET description = to_jsonb(repeat('lorem ipsum ', 8000000))`;
+    const path = await unsized(await createBackup(config, databaseOnly));
+    await sql`UPDATE tasks SET description = NULL`;
+    await sql`VACUUM FULL tasks`;
+    expect((await realStat(path)).size).toBeLessThan(3 * MB);
     await sql`UPDATE attachments SET name = 'later.png'`;
-    vi.mocked(statfs).mockResolvedValueOnce({ bavail: 6 * size! + 32 * MB, bsize: 1 } as never);
-    vi.mocked(statfs).mockResolvedValueOnce({ bavail: 6 * size! + 32 * MB, bsize: 1 } as never);
-    // Once it is loaded that is known, and is too little.
-    await expect(restoreBackup(config, path)).rejects.toThrow(/MB of free space/);
-    vi.mocked(statfs).mockResolvedValueOnce({ bavail: 6 * size! + 32 * MB, bsize: 1 } as never);
-    await restoreBackup(config, path);
-    expect(await sql`SELECT name FROM attachments`).toEqual([{ name: 'photo.png' }]);
+    disk(150 * MB);
+    vi.mocked(restoreDatabase).mockClear();
+    expect(await refusal(path)).toMatch(/MB of free space/);
+    expect(restoreDatabase).not.toHaveBeenCalled();
+    expect(await safetyBackups()).toEqual([]);
+    expect(await sql`SELECT name FROM attachments`).toEqual([{ name: 'later.png' }]);
+  }, 60_000);
+
+  it('stops loading a backup once the rest of the restore would not fit', async () => {
+    const { path, size } = await withHistory(100_000, async () => ({
+      size: await liveSize(),
+      path: await unsized(await createBackup(config, databaseOnly)),
+    }));
+    await sql`UPDATE attachments SET name = 'later.png'`;
+    const seen = disk(200 * MB);
+    expect(await refusal(path)).toMatch(/MB of free space/);
+    expect(seen.loaded).toBeGreaterThan(0);
+    expect(seen.loaded).toBeLessThan(0.8 * size);
+    expect(await scratch()).toEqual([]);
+    expect(await safetyBackups()).toEqual([]);
+    expect(await sql`SELECT name FROM attachments`).toEqual([{ name: 'later.png' }]);
+  }, 60_000);
+
+  it('names room that is enough also for a backup that does not say its size', async () => {
+    const path = await withHistory(30_000, async () =>
+      unsized(await createBackup(config, databaseOnly)),
+    );
+    // Refused before it loads, and while or after it does.
+    for (const megabytes of [55, 150]) {
+      await sql`UPDATE attachments SET name = 'later.png'`;
+      disk(megabytes * MB);
+      const needed = Number(/(\d+) MB of free space/.exec(await refusal(path))?.[1]);
+      expect(needed).toBeGreaterThan(megabytes);
+      // One more, as the live database may have grown a little since.
+      disk((needed + 1) * MB);
+      expect(await refusal(path)).toBe('restored');
+      expect(await sql`SELECT name FROM attachments`).toEqual([{ name: 'photo.png' }]);
+    }
   }, 60_000);
 
   it('looks for the room of Postgres on the disk that Postgres is on', async () => {
@@ -674,6 +777,68 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
     expect(await scratch()).toEqual([]);
   }, 60_000);
 
+  it('never takes a scratch database that is loading after the connection naming it was cut', async () => {
+    const name = await withHistory(100_000, () => createBackup(config, databaseOnly));
+    await sql`UPDATE attachments SET name = 'later.png'`;
+    let restoring = true;
+    let looks = 0;
+    const loading = async () =>
+      (
+        await control`
+          SELECT datname AS name FROM pg_stat_activity
+          WHERE application_name = 'pg_restore' AND usename = datname
+            AND datname IN (SELECT application_name FROM pg_stat_activity
+              WHERE datname = ${databases[0]!})`
+      )[0]?.name as string | undefined;
+    const cutAndLook = async () => {
+      let name: string | undefined;
+      while (restoring && !name) name = await loading();
+      // Only that one, which is idle. The dump goes on loading.
+      const cut = await control`
+        SELECT pg_terminate_backend(pid, 1000) AS done FROM pg_stat_activity
+        WHERE datname = ${databases[0]!} AND application_name = ${name ?? ''}`;
+      expect(cut).toEqual([{ done: true }]);
+      do {
+        await dropLeftScratch(config.databaseUrl);
+        looks += 1;
+      } while (restoring);
+    };
+    const restored = refusal(at(name)).finally(() => {
+      restoring = false;
+    });
+    const [outcome] = await Promise.all([restored, cutAndLook()]);
+    expect(looks).toBeGreaterThan(0);
+    expect(outcome).toBe('restored');
+    expect(await sql`SELECT name FROM attachments`).toEqual([{ name: 'photo.png' }]);
+    expect(await scratch()).toEqual([]);
+  }, 60_000);
+
+  it('has Postgres let go of a scratch database soon after what loads it is gone', async () => {
+    const archive = await openArchive(at(await createBackup(config, databaseOnly)));
+    const workDir = await mkdtemp(join(dir, 'work-'));
+    const dumpFile = join(workDir, DATABASE);
+    await extractFile(archive, DATABASE, dumpFile);
+    // Only a lost network shows it, so this reads what any session in that database starts with.
+    const found: unknown[] = [];
+    await restoreDatabase(config.databaseUrl, dumpFile, {
+      workDir,
+      migrationsFolder,
+      onLoaded: async () => {
+        found.push(
+          ...(await control`
+            SELECT setconfig FROM pg_db_role_setting JOIN pg_database ON pg_database.oid = setdatabase
+            JOIN pg_stat_activity AS live ON live.application_name = pg_database.datname
+            WHERE live.datname = ${databases[0]!}`),
+        );
+      },
+    });
+    expect(found).toEqual([
+      {
+        setconfig: expect.arrayContaining(['tcp_keepalives_idle=20', 'tcp_user_timeout=50000']),
+      },
+    ]);
+  }, 30_000);
+
   describe('before an update', () => {
     const next = () => ({ ...config, appVersion: '0.6.0' });
     const updates = async () =>
@@ -741,6 +906,54 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
       // It ran, and its data changed. The next release minutes later needs a backup of its own.
       expect(await backUpBeforeUpdate({ ...config, appVersion: '0.6.1' }, 9)).toMatch(/-update/);
       expect(await updates()).toHaveLength(2);
+    }, 60_000);
+
+    it('counts a version that an older release could not write down as another one', async () => {
+      // What `writeFile` leaves on a full disk.
+      await writeFile(at('.last-version'), '');
+      expect(await backUpBeforeUpdate(config, 9)).toMatch(/-update/);
+      await finishUpdate(config, new Date(Date.now() + 1000));
+      expect(await backUpBeforeUpdate(config, 9)).toBeNull();
+    }, 60_000);
+
+    it('backs up for the update after one whose version did not fit on the disk', async () => {
+      await finishUpdate(config);
+      const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.mocked(writeFile).mockImplementation(async (path) => {
+        await realWriteFile(path, '');
+        throw Object.assign(new Error('no space left on device'), { code: 'ENOSPC' });
+      });
+      try {
+        await finishUpdate(next());
+      } finally {
+        vi.mocked(writeFile).mockReset();
+      }
+      expect(warned).toHaveBeenCalled();
+      expect(await readFile(at('.last-version'), 'utf8')).toBe('0.5.0\n');
+      expect(await backUpBeforeUpdate({ ...config, appVersion: '0.7.0' }, 9)).toMatch(/-update/);
+    }, 60_000);
+
+    it('makes one a day also for an image without a release, unless one that has it ran', async () => {
+      await writeFile(at('.last-version'), '0.5.4\n');
+      const unreleased = { ...config, appVersion: null };
+      await finishUpdate(unreleased);
+      const [latest] = await sql`
+        DELETE FROM drizzle.__drizzle_migrations
+        WHERE created_at = (SELECT max(created_at) FROM drizzle.__drizzle_migrations)
+        RETURNING hash, created_at`;
+      try {
+        expect(await backUpBeforeUpdate(unreleased, 9, Date.now() + 1000)).toMatch(/-update/);
+        expect(await backUpBeforeUpdate(unreleased, 9, hours(5))).toBeNull();
+        // That release ran again in between, and says no more than this.
+        await writeFile(at('.last-version'), '0.5.4\n');
+        expect(await backUpBeforeUpdate(unreleased, 9, hours(5))).toMatch(/-update/);
+      } finally {
+        await sql`INSERT INTO drizzle.__drizzle_migrations (hash, created_at)
+          VALUES (${latest!.hash}, ${latest!.created_at})`;
+      }
+      // A release that comes after it is another version.
+      await finishUpdate(unreleased, new Date(Date.now() + 1000));
+      expect(await backUpBeforeUpdate(config, 9)).toMatch(/-update/);
     }, 60_000);
 
     it('notes a start that nothing says was an update', async () => {
