@@ -406,6 +406,36 @@ export function heedingRetryAfter(fetchShape: typeof fetch): typeof fetch {
   };
 }
 
+/** An answer to a shape that Electric's client would end the stream for good over. */
+export class ShapeRefusedError extends Error {
+  constructor(readonly status: number) {
+    super(`A shape was answered with ${status}`);
+  }
+}
+
+/** What Electric's client handles without giving up: a new log (409), and what it tries again. */
+const recoverable = (status: number) => status === 409 || status === 429 || status >= 500;
+
+/**
+ * The whole answer, once it is clear that Electric gave it and that all of it arrived. Electric's
+ * client ends the stream for good over another 4xx, an answer without its headers or one cut off
+ * halfway, and a proxy, a captive portal or a lost connection gives those. After an error the
+ * stream tries again (`retryingShape`).
+ */
+async function shapeAnswer(response: Response) {
+  if (!response.ok) {
+    if (recoverable(response.status)) return response;
+    // Left unread, it could keep one of the browser's few connections to the server busy.
+    await response.body?.cancel();
+    throw new ShapeRefusedError(response.status);
+  }
+  if (!response.headers.has('electric-handle')) {
+    await response.body?.cancel();
+    throw new Error('Not an answer from Electric');
+  }
+  return new Response((await response.text()) || null, response);
+}
+
 /** Keep Electric's stream alive but idle; its default handling terminates on a 426. */
 export const compatibleShapeFetch: typeof fetch = async (input, init) => {
   const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
@@ -429,13 +459,10 @@ export const compatibleShapeFetch: typeof fetch = async (input, init) => {
         await pause(1000, signal);
         continue;
       }
-      if (response.status >= 500) await reachServer(signal).catch(() => {});
-      // Electric's client ends the stream for good over a captive portal's page, but tries
-      // again after an error.
-      else if (response.ok && !response.headers.has('electric-handle'))
-        throw new Error('Not an answer from Electric');
+      const answer = await shapeAnswer(response);
+      if (answer.status >= 500) await reachServer(signal).catch(() => {});
       else noteReached();
-      return response;
+      return answer;
     } catch (error) {
       if (!(error instanceof CompatibilityError)) {
         if (signal?.aborted) throw error;

@@ -1,3 +1,4 @@
+import { ReadableStream } from 'node:stream/web';
 import { act, renderHook } from '@testing-library/react';
 import { API_PROTOCOL_HEADER, API_PROTOCOL_VERSION } from '@throw/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -483,6 +484,56 @@ describe('client compatibility transport', () => {
       // Which it takes for final.
       expect(error).not.toBeInstanceOf(FetchError);
       expect(getSyncStatus().offline).toBe(true);
+    });
+
+    it.each([
+      ['a proxy’s 403', () => new Response('Forbidden', { status: 403 })],
+      ['a proxy’s 404', () => new Response('Not found', { status: 404 })],
+      ['a 400', () => json({}, 400)],
+      [
+        'an answer cut off halfway',
+        () =>
+          new Response(
+            new ReadableStream({
+              start(body) {
+                body.enqueue(new TextEncoder().encode('[{"key":'));
+                body.error(new TypeError('network error'));
+              },
+            }),
+            { headers: { 'electric-handle': '1' } },
+          ),
+      ],
+    ])('tries again after %s, rather than end the stream', async (_, answer) => {
+      vi.useFakeTimers();
+      fetcher
+        .mockResolvedValueOnce(json(compatible))
+        .mockResolvedValueOnce(answer())
+        .mockImplementation(async (url: string) =>
+          url.endsWith('/compatibility') ? json(compatible) : rows(),
+        );
+      const { compatibleShapeFetch } = await import('./compatibility');
+      const { retryingShape } = await import('./shapeRetry');
+      const asked = retryingShape(compatibleShapeFetch)(SHAPE);
+      asked.catch(() => {});
+      await vi.advanceTimersByTimeAsync(1100);
+      const response = await asked;
+      // Nothing is left unread, which could keep a connection busy.
+      const refused: Response | undefined = await fetcher.mock.results[1]?.value;
+      expect(refused?.bodyUsed).toBe(true);
+      expect(response.status).toBe(200);
+      expect(response.headers.get('electric-handle')).toBe('1');
+      expect(await response.json()).toEqual([]);
+    });
+
+    it.each([409, 429, 500, 503])('leaves a %s to Electric', async (status) => {
+      fetcher
+        .mockResolvedValueOnce(json(compatible))
+        .mockResolvedValueOnce(new Response('[]', { status, headers: { 'electric-handle': '2' } }))
+        .mockResolvedValue(json(compatible));
+      const { compatibleShapeFetch } = await import('./compatibility');
+      const response = await compatibleShapeFetch(SHAPE);
+      expect(response.status).toBe(status);
+      expect(response.headers.get('electric-handle')).toBe('2');
     });
   });
 
