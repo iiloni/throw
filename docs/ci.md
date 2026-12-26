@@ -89,7 +89,7 @@ gh run download <run id>
 | Input | Meaning | Default |
 | --- | --- | --- |
 | `specs` | Spec files, separated by spaces. Empty means all, and then `name` is needed | none |
-| `name` | Part of a test's name with its `describe` titles, as plain text with the same capitals | none |
+| `name` | Part of a test's name with its `describe` titles, as plain text. Capitals don't matter | none |
 | `layout` | `desktop`, `android` or `both` | `desktop` |
 | `repeat` | How often each test runs, over all machines together, up to 200 | 1 |
 | `machines` | The most machines to use, 1 to 4 | 1 |
@@ -97,16 +97,20 @@ gh run download <run id>
 - **Tests run without retries**, so one failure fails the run. The other tests still finish, which
   shows how often it fails.
 - Each machine runs one test at a time, as in CI (`WORKERS` in `e2e.yml`).
-- [The script](../scripts/chosen-e2e.ts) divides the repeats over the machines, or the files when
-  there are more files than repeats. It never starts a machine without work.
+- [The script](../scripts/chosen-e2e.ts) divides either the repeats or the files over the
+  machines, whichever is done sooner. It never starts a machine without work.
 - Tests tagged `@api` need no layout. They run once per repeat with any `layout`, also `both`.
 - The run fails before any stack starts on a bad input, a spec that doesn't exist or has no test
-  to run, or a name that matches nothing. It also fails when the layout skips every chosen test.
+  to run, or a name that matches nothing. It fails afterwards when the layout skipped all
+  chosen tests, or all those in a spec you named.
 - Each machine that fails uploads its Playwright report, screenshots and traces for 7 days. Every
   test records a trace here, unlike in CI, which makes tests about a fifth slower.
 - Several runs on one branch don't cancel each other, or CI. The owner's repositories share 40
   machines, so ask for more than one only when a run would take long. A machine stops after
   60 minutes.
+- A run on the newest commit of a PR adds its jobs to that PR's checks. A failure there doesn't
+  block the merge, but `gh pr checks --watch` reports it, so add `--required` or repeat a flaky test
+  on a branch of its own.
 - It reads CI's caches and writes none.
 
 ### AI review
