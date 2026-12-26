@@ -443,8 +443,10 @@ looks at the result every 15 minutes:
   not help.
 
 **No release while a full run on `main` is red.** That includes promoting an older preview. It
-ends when that commit, or a later one, passes a full run. To release the fix itself, tag it:
-Release starts the full run it needs. Tags from before this rule still release without it.
+starts as soon as one of the run's jobs has failed or was cancelled, also while other jobs or the
+repeats still run. It ends when that commit, or a later one, passes a full run. To release the fix
+itself, tag it: Release starts the full run it needs. Rerunning a full run that had already passed
+blocks older releases until the rerun ends. Tags from before this rule still release without it.
 
 The workflow also handles `merge_group: checks_requested`: every merge group runs full
 validation without needing a PR label. If the repository later adopts a merge queue,
