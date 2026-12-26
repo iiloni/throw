@@ -278,11 +278,14 @@ it('offers a long desktop task the jump to its end, in its card, until it is the
   // The caret stays clear of it.
   expect(viewport).toHaveClass('scroll-pb-20');
   fireEvent.click(jump);
-  await waitFor(() => expect(viewport.scrollTop).toBe(1500));
+  // Both springs take most of the second that `waitFor` gives by itself, also on an idle machine.
+  const springs = { timeout: 3000 };
+  await waitFor(() => expect(viewport.scrollTop).toBe(1500), springs);
 
   scrollAt(1500);
-  await waitFor(() =>
-    expect(screen.queryByRole('button', { name: 'Scroll to bottom' })).toBeNull(),
+  await waitFor(
+    () => expect(screen.queryByRole('button', { name: 'Scroll to bottom' })).toBeNull(),
+    springs,
   );
   expect(viewport).not.toHaveClass('scroll-pb-20');
 });

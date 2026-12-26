@@ -89,6 +89,17 @@ describe.skipIf(!base || !electric)('the first shape on a table against Electric
   let sql: postgres.Sql;
 
   beforeAll(async () => {
+    // Electric may have only just started. The test asks it once: a second try within its
+    // transaction could hide that the first one had to wait.
+    await vi.waitFor(
+      async () => {
+        const health = await fetch(new URL('/v1/health', electric), {
+          signal: AbortSignal.timeout(2000),
+        });
+        expect(health.status, await health.text()).toBe(200);
+      },
+      { timeout: 30_000, interval: 250 },
+    );
     sql = postgres(base!, { max: 3, onnotice: () => {} });
     await sql`CREATE SCHEMA ${sql(schema)}`;
     await sql`CREATE TABLE ${sql(table)} (id int PRIMARY KEY, value int)`;
