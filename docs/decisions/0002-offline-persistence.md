@@ -64,9 +64,10 @@ once the page has heard that this worked, after every earlier transaction on the
 if the page goes away first. A page that is busy drawing hears late, so a reload, a closed tab or the
 end of the app just after a change could lose it. Every transaction on the outbox is therefore
 committed as it is made (`commitNow` in `lib/localStore.ts`). So are the reads, since changes wait
-behind them. Only `forget` is not, which reads before it deletes. "1 unsaved" means that the server
-does not have the change yet, not that the device doesn't. The exception is a tab that is just taking
-the outbox over: it stores a change only once it has read what was left there.
+behind them. One that writes after it has read (`forget`) is committed in the read's answer. "1
+unsaved" means that the server does not have the change yet, not that the device doesn't. There are two
+exceptions (below): a tab without the outbox stores nothing, and one that is just taking it over stores
+a change only once it has read what was left there.
 
 **The outbox tries again once the server is back.** After each failed try it waits twice as long, up to
 78 seconds, and keeps that count over a reload. The connection returning or the app coming back ends

@@ -168,6 +168,7 @@ class IndexedDBOutbox extends IndexedDBAdapter implements OutboxStorage {
         const kept = store.get(takenKey(id));
         kept.onsuccess = () => {
           if (kept.result === value) store.delete(takenKey(id));
+          commitNow(store);
         };
       });
     },
