@@ -3,11 +3,9 @@ name: Chosen E2E tests
 # Chosen browser tests, as often as asked, on any pushed branch that has this file. It is
 # never required for merging and is no part of CI. How to start it is in docs/ci.md, and
 # scripts/chosen-e2e.ts checks the inputs and divides the work.
-run-name: 'Trial: one machine skips all'
+run-name: E2E ${{ inputs.specs }} ${{ inputs.name && format('"{0}"', inputs.name) }} (${{ inputs.layout }}, ${{ inputs.repeat }}×)
 
 on:
-  push:
-    branches: [ci/manual-e2e]
   workflow_dispatch:
     inputs:
       specs:
@@ -39,11 +37,11 @@ env:
   # Tests at once on each machine, the same as `--workers` in ci.yml.
   WORKERS: 1
   # Inputs reach a command only from here.
-  SPECS: 'e2e/auth.spec.ts e2e/comment-long-press.spec.ts'
-  NAME: ''
-  LAYOUT: 'desktop'
-  REPEAT: '1'
-  MACHINES: '2'
+  SPECS: ${{ inputs.specs }}
+  NAME: ${{ inputs.name }}
+  LAYOUT: ${{ inputs.layout }}
+  REPEAT: ${{ inputs.repeat }}
+  MACHINES: ${{ inputs.machines }}
 
 jobs:
   # Bad inputs, and names that match no test, end here, before any stack starts.
