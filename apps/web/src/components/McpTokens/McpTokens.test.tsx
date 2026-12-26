@@ -13,6 +13,7 @@ vi.mock('@/lib/compatibility', () => ({
   useMultiAgentTokensSupport: () => support.multi,
   ensureMultiAgentTokensSupport: support.ensure,
   heedingRetryAfter: (fetchShape: typeof fetch) => fetchShape,
+  onServerBack: () => () => {},
   CompatibilityError: class extends Error {
     constructor(readonly issue: string) {
       super();
