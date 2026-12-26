@@ -44,15 +44,17 @@ blank screen would look broken. A share is stored first with its files' names. T
 by one, each in a record of its own beside the shares, so that claiming or changing a share copies
 none of them. The window lists what still comes and saves once all of it is there. On Android the
 plugin copies them off the UI thread, and the WebView streams each into the inbox, so no file crosses
-the bridge as text. In the web app the service worker stores them after its redirect, under a Web
+the bridge as text. The page reads each stream in pieces instead of calling
+`response.blob()`: the WebView's blobs share a store of about 6% of the phone's disk, which is
+emptied only by garbage collections, and a whole file read that way causes none. In the web app the service worker stores them after its redirect, under a Web
 Lock. A page that gets that lock knows that nothing more comes.
 
 **A file is attached once.** Its id is made when it arrives and is the attachment's id too. Saving
 first stores the task, then attaches the files one after the other and takes each out of the share.
 An app that is closed anywhere in between goes on at its next start: the task's id says that it was
 saved, and an id that is an attachment already adds nothing. A file that the device had no room to
-attach stays in the share and is tried again at the next two starts, as it can be the only copy. The upload queue has the files from
-there ([0025](0025-attachments.md)), so this works offline.
+attach stays in the share and is tried again at the next two starts, as it can be the only copy. The
+upload queue has the files from there ([0025](0025-attachments.md)), so this works offline.
 
 **Shared files are not trusted.** Only `content:` addresses are read, and none of Throw's own
 providers, which could reach its private files. A name loses its path, control characters and those

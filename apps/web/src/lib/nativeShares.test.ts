@@ -58,6 +58,7 @@ const acknowledged = (id: string) =>
 
 beforeEach(() => {
   for (const stop of stops) stop();
+  vi.useRealTimers();
   vi.clearAllMocks();
   vi.stubGlobal('indexedDB', new IDBFactory());
   // It reaches the tests in other threads.
@@ -174,7 +175,7 @@ describe('files', () => {
     files.clear();
     vi.stubGlobal('fetch', async (path: string) => {
       const blob = files.get(path.replace('app:', ''));
-      return { ok: !!blob, blob: async () => blob };
+      return new Response(blob, { status: blob ? 200 : 404 });
     });
   });
   const file = (changes: object = {}) => ({
@@ -190,6 +191,11 @@ describe('files', () => {
     files.set(made.id, new Blob([content]));
     return { ...made, path: made.id };
   };
+  const afterPauses = (check: () => void) =>
+    vi.waitFor(() => {
+      vi.advanceTimersByTime(2000);
+      check();
+    });
   const changedNatively = () => native.listen.mock.calls.at(-1)?.[1]({});
 
   it('opens a share before its files are copied, and moves each as it is', async () => {
@@ -242,12 +248,32 @@ describe('files', () => {
       return read(path);
     });
     pending({ id, files: [bad, copied('good')] });
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
     watch();
-    await acknowledged(id);
+    await afterPauses(() => expect(native.acknowledge).toHaveBeenCalledWith({ id }));
     expect(await getIncomingShare(id)).toMatchObject({
       files: [{ name: 'a.txt', ready: true }],
       refused: [{ name: 'bad.txt', reason: 'storage' }],
     });
+  });
+
+  it('tries again while the WebView has no room for another file', async () => {
+    const id = uuidv7();
+    const video = copied('video');
+    const read = fetch;
+    const full = vi
+      .fn(read)
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    vi.stubGlobal('fetch', full);
+    pending({ id, files: [video] });
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    watch();
+    await vi.waitFor(() => expect(full).toHaveBeenCalledOnce());
+    // Android's copy is the only one so far.
+    expect(native.release).not.toHaveBeenCalled();
+    await afterPauses(() => expect(native.acknowledge).toHaveBeenCalledWith({ id }));
+    expect(await getIncomingShare(id)).toMatchObject({ files: [{ ready: true }], refused: [] });
   });
 
   it('says why when nothing of a share is left', async () => {

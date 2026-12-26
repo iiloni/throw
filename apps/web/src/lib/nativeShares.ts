@@ -46,13 +46,56 @@ const NativeShares = registerPlugin<{
   ): Promise<PluginListenerHandle>;
 }>('IncomingShares');
 
-/** Moves a file into the inbox, or notes why it cannot be. False once nobody waits for the share. */
+/**
+ * The WebView keeps blobs in a store that holds about 6% of the phone's disk, and makes room only
+ * when a garbage collection finds that one is no longer used. `response.blob()` never causes one, so
+ * a few long videos would fill it. Reading in pieces does, and there is a pause for it to finish.
+ */
+const PIECE_BYTES = 8 * 1024 ** 2;
+const PAUSES_MS = [500, 1000, 2000];
+
+async function readInPieces(body: ReadableStream<Uint8Array<ArrayBuffer>>) {
+  const pieces: Blob[] = [];
+  let chunks: Uint8Array<ArrayBuffer>[] = [];
+  let length = 0;
+  const reader = body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (value) {
+      chunks.push(value);
+      length += value.length;
+    }
+    if (done || length >= PIECE_BYTES) {
+      pieces.push(new Blob(chunks));
+      chunks = [];
+      length = 0;
+    }
+    if (done) return pieces;
+  }
+}
+
+/** Moves a file into the inbox, or notes why it cannot be. */
 async function moveFile(id: string, file: NativeFile & { path: string }) {
   // Streamed by the WebView, never as text over the bridge.
   const response = await fetch(Capacitor.convertFileSrc(file.path));
-  const blob = response.ok ? await response.blob() : null;
-  if (!blob || blob.size !== file.size) return refuseSharedFiles(id, [file.id], 'unreadable');
-  return storeSharedFile(id, file.id, blob.slice(0, blob.size, file.type));
+  const pieces = response.ok && response.body ? await readInPieces(response.body) : [];
+  const blob = new Blob(pieces, { type: file.type });
+  if (blob.size !== file.size) return refuseSharedFiles(id, [file.id], 'unreadable');
+  return storeSharedFile(id, file.id, blob);
+}
+
+/** `moveFile`, again when it failed, for as long as somebody waits for the file. */
+async function moveFilePatiently(id: string, file: NativeFile & { path: string }) {
+  for (const pause of [...PAUSES_MS, null]) {
+    try {
+      return await moveFile(id, file);
+    } catch (error) {
+      if (pause === null) throw error;
+      await new Promise((resolve) => setTimeout(resolve, pause));
+      const share = await getIncomingShare(id);
+      if (!share?.files.some((awaited) => awaited.id === file.id)) return;
+    }
+  }
 }
 
 /** Takes over what the plugin has of a share. The rest follows as it is copied. */
@@ -100,7 +143,7 @@ async function moveShare(share: NativeShare, fail: (error: ShareError) => void) 
     }
     if (awaited && problem) await refuseSharedFiles(id, [file.id], problem);
     else if (awaited && path)
-      await moveFile(id, { ...file, path }).catch((error: unknown) => {
+      await moveFilePatiently(id, { ...file, path }).catch((error: unknown) => {
         // The others can still be kept, and the window waits for this one.
         console.error('Could not move a shared file', error);
         return refuseSharedFiles(id, [file.id], 'storage');
