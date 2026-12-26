@@ -146,29 +146,37 @@ test('stays still with reduced motion', async ({ page }) => {
 });
 
 /**
- * Moves the soft keyboard over its frames, as the Android app reports it, and counts the
- * bounces of `viewport` that start meanwhile and just after.
+ * Moves the soft keyboard over its frames, as the Android app reports it. Counts the bounces of
+ * `viewport` that start meanwhile and just after, and tells how far each painted frame left the
+ * comment's line under the dock that rides the keyboard (negative while it is clear of it).
  */
 function moveKeyboard(viewport: Locator, from: number, to: number) {
   return viewport.evaluate(
     async (element, { from, to }) => {
       const frame = () => new Promise<number>((resolve) => requestAnimationFrame(resolve));
+      const line = element.querySelector('.comment-composer [data-content-type]');
+      const dock = document.querySelector('[data-task-drawer]');
+      if (!line || !dock) throw new Error('No comment is being written above the dock');
       const bounces = new Set<Animation>();
-      const path: { top: number; height: number; end: number }[] = [];
+      const path: { top: number; height: number; end: number; covered: number }[] = [];
       const began = await frame();
       for (let now = began; now - began < 900; now = await frame()) {
-        const progress = Math.min((now - began) / 285, 1);
-        const height = from + (to - from) * progress;
-        document.documentElement.style.setProperty('--keyboard', `${height}px`);
+        // Read before the keyboard's next step: what the last frame painted.
         path.push({
           top: element.scrollTop,
           height: element.clientHeight,
           end: element.scrollHeight,
+          covered: Math.round(
+            line.getBoundingClientRect().bottom - dock.getBoundingClientRect().top,
+          ),
         });
         for (const child of element.children)
           for (const animation of child.getAnimations())
             if ((animation.effect as KeyframeEffect | null)?.composite === 'add')
               bounces.add(animation);
+        const progress = Math.min((now - began) / 285, 1);
+        const height = from + (to - from) * progress;
+        document.documentElement.style.setProperty('--keyboard', `${height}px`);
       }
       return { bounces: bounces.size, path };
     },
@@ -176,7 +184,7 @@ function moveKeyboard(viewport: Locator, from: number, to: number) {
   );
 }
 
-test('a task resting at its end stays still as the phone keyboard comes back', async ({
+test('a comment rides up with the phone keyboard as it comes back, without a bounce', async ({
   page,
   isMobile,
 }) => {
@@ -190,13 +198,17 @@ test('a task resting at its end stays still as the phone keyboard comes back', a
   const viewport = pane
     .locator('[data-slot="scroll-area-viewport"]')
     .filter({ has: page.locator('.comment-composer') });
-  // Up with the composer, away, and up again with the task at its end.
   await moveKeyboard(viewport, 0, 320);
+  // Android's Back puts the keyboard away and the focus with it; a tap brings both back.
+  await editor.evaluate((element: HTMLElement) => element.blur());
   await moveKeyboard(viewport, 320, 0);
+  await editor.click();
+  await expect(editor).toBeFocused();
   const { bounces, path } = await moveKeyboard(viewport, 0, 320);
   const how = `Scroll path: ${JSON.stringify(path)}`;
-  // The task followed its end as it shrank, which is what looked like a fling.
-  const atEnd = path.filter(({ top, height, end }) => top > 0 && top >= end - height - 1);
-  expect(new Set(atEnd.map(({ height }) => height)).size, how).toBeGreaterThan(1);
+  expect((path[0]?.height ?? 0) - (path.at(-1)?.height ?? 0), how).toBeGreaterThan(250);
+  expect(Math.max(...path.map(({ covered }) => covered)), how).toBeLessThanOrEqual(0);
+  // Every painted frame has the task at its end, so nothing is left to catch up in a jump.
+  expect(Math.max(...path.map(({ top, height, end }) => end - height - top)), how).toBeLessThan(2);
   expect(bounces, how).toBe(0);
 });
