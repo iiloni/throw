@@ -22,6 +22,7 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Before;
@@ -300,6 +301,34 @@ public class IncomingSharesTest {
         assertTrue(read[0] < 100);
         assertFalse(new File(directory, share.id).exists());
         assertEquals(0, IncomingShares.pending(directory).length());
+    }
+
+    @Test(timeout = 30_000)
+    public void aFileThatNeverComesHoldsUpNoOtherOnceItIsLeftOut() throws Exception {
+        CountDownLatch asked = new CountDownLatch(1);
+        CountDownLatch never = new CountDownLatch(1);
+        Uri stuck = file("name=stuck.jpg", null);
+        Shadows.shadowOf(context.getContentResolver()).registerInputStreamSupplier(stuck, () -> new InputStream() {
+            @Override
+            public int read() {
+                asked.countDown();
+                try {
+                    never.await();
+                } catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                }
+                return -1;
+            }
+        });
+        IncomingShares.Share share = IncomingShares.read(context, sendAll(stuck, file("name=good.txt", "good")), IncomingShares.newId());
+        IncomingShares.save(directory, share);
+        Thread copy = new Thread(() -> IncomingShares.copy(context, directory, share, () -> {}));
+        copy.start();
+        asked.await();
+        IncomingShares.release(directory, share.id, share.sources.keySet().iterator().next());
+        copy.join();
+        never.countDown();
+        assertTrue(onlyFile(IncomingShares.pending(directory).getJSONObject(0)).getBoolean("ready"));
     }
 
     @Test

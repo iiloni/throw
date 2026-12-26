@@ -2,17 +2,19 @@ import { Capacitor } from '@capacitor/core';
 import { addFiles, tellRefused } from './attachFiles';
 import { sortFiles } from './attachmentLimits';
 import { getSignedInUser } from './auth';
-import { waitForPendingWritesStored } from './collections';
+import { tasksCollection, waitForPendingWritesStored } from './collections';
 import { attachmentsRefused } from './compatibility';
 import { onShareArrived } from './shareClaims';
 import { plainDescription, type ShareDraft, shareDraft } from './shareDraft';
 import {
   awaitSharedFiles,
   claimIncomingShare,
+  countShareFailure,
   dropSharedFiles,
   fileProblemMessage,
   finishIncomingShare,
   getIncomingShare,
+  markShareSaved,
   onInboxChange,
   pendingIncomingShares,
   readSharedFiles,
@@ -89,25 +91,35 @@ function listFiles(id: string, files: readonly ListedFile[] | null) {
 
 const toFile = ({ name, type }: SharedFile, blob: Blob) => new File([blob], name, { type });
 
-/** Brings the list of a share's files up to date with the inbox. */
-async function readFiles(id: string) {
+const tellLost = (files: readonly { name: string }[]) =>
+  tellRefused(files.map(({ name }) => ({ name, reason: fileProblemMessage.storage })));
+
+/** Brings the list of a share's files up to date with the inbox, while `isOpen`. */
+async function readFiles(id: string, isOpen = () => isWaiting(id)) {
   const files = (await getIncomingShare(id))?.files ?? [];
   const before = new Map(
     (waitingFiles.get()[id] ?? []).filter(hasArrived).map((file) => [file.id, file]),
   );
   const isNew = ({ id, ready }: SharedFile) => ready && !before.has(id);
   const blobs = await readSharedFiles(files.filter(isNew).map((file) => file.id));
-  const lost = files.filter((file) => isNew(file) && !blobs.has(file.id)).map((file) => file.id);
+  // Saved or canceled meanwhile, which takes the bytes away too.
+  if (!isOpen()) return;
+  const lost = files.filter((file) => isNew(file) && !blobs.has(file.id) && !leftOut.has(file.id));
   const listed = files.flatMap((file): ListedFile[] => {
-    if (leftOut.has(file.id) || lost.includes(file.id)) return [];
+    if (leftOut.has(file.id) || lost.includes(file)) return [];
     const known = before.get(file.id);
     if (known) return [known];
     const blob = blobs.get(file.id);
     return [{ id: file.id, file: blob ? toFile(file, blob) : file }];
   });
-  if (held.has(id)) listFiles(id, listed);
+  listFiles(id, listed);
+  if (!lost.length) return;
   // The browser can drop what it stored.
-  if (lost.length) await dropSharedFiles(id, lost);
+  tellLost(lost);
+  await dropSharedFiles(
+    id,
+    lost.map((file) => file.id),
+  );
 }
 
 /** One read at a time, and one more for all that changes meanwhile. */
@@ -169,21 +181,46 @@ function leaveOut(id: string, fileIds: readonly string[]) {
 /** Leaves a file out of a share that waits. It is gone from the device at once. */
 export const leaveOutSharedFile = (id: string, fileId: string) => leaveOut(id, [fileId]);
 
+/** How often attaching a file is tried, once per start of the app: the phone can be full. */
+const MAX_FAILURES = 3;
+const TASK_POLL_MS = 1000;
+
+/** Resolves with whether a saved share's task is still there, once the device can tell. */
+async function hasTask(id: string) {
+  while (!getTask(id) && !tasksCollection.isReady())
+    await new Promise((resolve) => setTimeout(resolve, TASK_POLL_MS));
+  return !!getTask(id);
+}
+
 /**
  * Attaches the files of a share that has become a task, and lets go of it. Each leaves the share
- * once it is attached, under the same id, so this can be cut off anywhere and done again.
+ * once it is attached, under the same id, so this can be cut off anywhere and done again. One that
+ * the device could not keep stays for the next start: this can be its only copy.
  */
 async function finishSaved(id: string, userId: string) {
-  const share = await getIncomingShare(id);
+  const share = await markShareSaved(id);
   if (!share || share.complete || share.userId !== userId) return;
-  for (const file of share.files) {
-    const blob = file.ready && !leftOut.has(file.id) && (await readSharedFiles([file.id]));
-    const bytes = blob && blob.get(file.id);
-    // The person is told of one that could not be attached.
-    if (bytes) await addFiles(id, [toFile(file, bytes)], null, [file.id]);
+  const isLast = share.failures + 1 >= MAX_FAILURES;
+  const note = isLast ? '' : ' Throw will try again when it next starts.';
+  let hasFailed = false;
+  // Without its task there is nothing to attach them to.
+  for (const file of share.files.length && (await hasTask(id)) ? share.files : []) {
+    if (!leftOut.has(file.id)) {
+      const bytes = (await readSharedFiles([file.id])).get(file.id);
+      if (!bytes) tellLost([file]);
+      else {
+        // The person is told of one that could not be attached.
+        const { failed } = await addFiles(id, [toFile(file, bytes)], null, [file.id], note);
+        if (failed.length && !isLast) {
+          hasFailed = true;
+          continue;
+        }
+      }
+    }
     await dropSharedFiles(id, [file.id]);
   }
-  await finishIncomingShare(id, userId, false);
+  if (hasFailed) await countShareFailure(id);
+  else await finishIncomingShare(id, userId, false);
 }
 
 async function show(id: string, userId: string) {
@@ -199,12 +236,15 @@ async function show(id: string, userId: string) {
     const share = await getIncomingShare(id);
     if (!share || share.complete || share.userId !== userId) return letGo(id);
     // Saved before, by an app that was closed before it had attached the files or could note that.
-    await tasksRead();
-    if (getTask(id)) {
-      await finishSaved(id, userId);
-      return letGo(id);
+    if (!share.saved) await tasksRead();
+    if (share.saved || getTask(id)) {
+      // It can take long, and the next share need not wait for it.
+      void finishSaved(id, userId)
+        .catch((error: unknown) => console.warn('A saved share is still on this device', error))
+        .finally(() => letGo(id));
+      return;
     }
-    await readFiles(id);
+    await readFiles(id, () => true);
     waitingShares.set([...waitingShares.get(), shareDraft(share)]);
     // The files can have changed before this was listed.
     readWaitingFiles();
@@ -303,7 +343,8 @@ export function dismissShare(id: string) {
   done(id);
   const userId = getSignedInUser()?.id;
   if (!userId) return letGo(id);
-  void finishIncomingShare(id, userId, true)
+  // Saved after all: its task came too late for `show` to know.
+  void (getTask(id) ? finishSaved(id, userId) : finishIncomingShare(id, userId, true))
     .catch((error: unknown) => console.warn('A canceled share is still on this device', error))
     .finally(() => letGo(id));
 }

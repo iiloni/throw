@@ -50,7 +50,8 @@ Lock. A page that gets that lock knows that nothing more comes.
 **A file is attached once.** Its id is made when it arrives and is the attachment's id too. Saving
 first stores the task, then attaches the files one after the other and takes each out of the share.
 An app that is closed anywhere in between goes on at its next start: the task's id says that it was
-saved, and an id that is an attachment already adds nothing. The upload queue has the files from
+saved, and an id that is an attachment already adds nothing. A file that the device had no room to
+attach stays in the share and is tried again at the next two starts, as it can be the only copy. The upload queue has the files from
 there ([0025](0025-attachments.md)), so this works offline.
 
 **Shared files are not trusted.** Only `content:` addresses are read, and none of Throw's own
@@ -62,8 +63,9 @@ refused or cut off is left out with its reason, and the rest is kept.
 
 **Nothing stays behind.** Canceling, leaving a file out and signing out delete the bytes with their
 record. The plugin asks the inbox before it goes on copying, and remembers that the inbox had a
-share, so one that was cleared by a sign-out does not come back for the next account. After a kill,
-half a file is deleted at the next start and reported as not sent.
+share, so one that was cleared by a sign-out does not come back for the next account. A file of
+which nothing came for two minutes counts as cut off, and holds up no other once it is left out. After
+a kill, half a file is deleted at the next start and reported as not sent.
 
 **What was shared is plain text.** Control characters go, the text is cut at 20,000 characters, and
 only `http` and `https` addresses become links. Throw opens or fetches nothing until the task is saved.

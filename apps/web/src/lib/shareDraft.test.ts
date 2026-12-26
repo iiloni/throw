@@ -8,8 +8,6 @@ const draft = (sent: { title?: string; text?: string; url?: string }) => {
     title: '',
     text: '',
     url: '',
-    userId: null,
-    complete: false,
     ...sent,
   });
   return { title, notes };

@@ -14,7 +14,14 @@ export const MAX_SHARED_FILES = 20;
 export const MAX_SHARED_FILE_SIZE = 1024 ** 3;
 
 /** Why a file of a share was left out. Also what Android reports. */
-export const fileProblemSchema = z.enum(['large', 'blank', 'unreadable', 'full', 'many']);
+export const fileProblemSchema = z.enum([
+  'large',
+  'blank',
+  'unreadable',
+  'full',
+  'many',
+  'storage',
+]);
 export type FileProblem = z.infer<typeof fileProblemSchema>;
 export const fileProblemMessage: Record<FileProblem, string> = {
   large: `Throw takes files up to ${formatSize(MAX_SHARED_FILE_SIZE)} from other apps.`,
@@ -22,6 +29,7 @@ export const fileProblemMessage: Record<FileProblem, string> = {
   unreadable: 'The other app did not send all of it.',
   full: 'This device has no room for it.',
   many: `Throw takes up to ${MAX_SHARED_FILES} files at a time from other apps.`,
+  storage: 'This device could not keep it.',
 };
 
 const sharedFileSchema = z.object({
@@ -47,6 +55,10 @@ export const incomingShareSchema = z.object({
   refused: z.array(z.object({ name: z.string(), reason: fileProblemSchema })).default([]),
   /** Null until an account takes it, as when nobody was signed in when it arrived. */
   userId: z.string().nullable(),
+  /** Its task is made, and only its files are left to attach. */
+  saved: z.boolean().default(false),
+  /** How often attaching them has failed. */
+  failures: z.number().default(0),
   /** Saved or canceled. Its content is gone, and the rest stays as a receipt. */
   complete: z.boolean(),
   dismissed: z.boolean().optional(),
@@ -68,7 +80,7 @@ export const shareErrorSchema = z.enum([
   'empty',
   'files',
   'storage',
-  ...fileProblemSchema.exclude(['many']).options,
+  ...fileProblemSchema.exclude(['many', 'storage']).options,
 ]);
 export type ShareError = z.infer<typeof shareErrorSchema>;
 export const shareErrorMessage: Record<ShareError, string> = {
@@ -129,7 +141,18 @@ export function newShare(
   const files = (sent.files ?? []).map((file) => ({ ...file, name: plainName(file.name) }));
   const refused = (sent.refused ?? []).map((file) => ({ ...file, name: plainName(file.name) }));
   if (!files.length && ![title, text, url].some((value) => value.trim())) return null;
-  return { id, title, text, url, files, refused, userId, complete: false };
+  return {
+    id,
+    title,
+    text,
+    url,
+    files,
+    refused,
+    userId,
+    saved: false,
+    failures: 0,
+    complete: false,
+  };
 }
 
 const listeners = new Set<() => void>();
@@ -299,6 +322,21 @@ export async function refuseSharedFiles(
   return !!share && !share.complete;
 }
 
+/** Notes that a share's task is stored, so that it is never offered as a new one again. */
+export const markShareSaved = (id: string) =>
+  changeShare(id, (share) =>
+    share && !share.complete && !share.saved ? { ...share, saved: true } : share,
+  );
+
+/** Notes that files could not be attached. Returns how often that has happened. */
+export async function countShareFailure(id: string): Promise<number> {
+  const share = await changeShare(
+    id,
+    (share) => share && { ...share, failures: share.failures + 1 },
+  );
+  return share?.failures ?? 0;
+}
+
 /** Takes files out of a share: left out by the person, or attached to its task. */
 export const dropSharedFiles = (id: string, fileIds: readonly string[]) =>
   changeShare(id, (share) =>
@@ -429,7 +467,7 @@ export async function captureWebShare(
     for (const [fileId, blob] of blobs) {
       const isAwaited = await storeSharedFile(share.id, fileId, blob).catch((error: unknown) => {
         console.error('Could not keep a shared file', error);
-        return refuseSharedFiles(share.id, [fileId], 'unreadable');
+        return refuseSharedFiles(share.id, [fileId], 'storage');
       });
       if (!isAwaited) return;
     }

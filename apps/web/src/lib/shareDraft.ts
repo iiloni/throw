@@ -35,7 +35,7 @@ export function shareDraft({
   title,
   text,
   url,
-}: Omit<IncomingShare, 'files' | 'refused'>): ShareDraft {
+}: Pick<IncomingShare, 'id' | 'title' | 'text' | 'url'>): ShareDraft {
   const link = url.trim();
   const sent = `${title}\n${text}`;
   const isWeb = findBareUrls(link).some((found) => found.url === link);

@@ -99,7 +99,12 @@ async function moveShare(share: NativeShare, fail: (error: ShareError) => void) 
       continue;
     }
     if (awaited && problem) await refuseSharedFiles(id, [file.id], problem);
-    else if (awaited && path) await moveFile(id, { ...file, path });
+    else if (awaited && path)
+      await moveFile(id, { ...file, path }).catch((error: unknown) => {
+        // The others can still be kept, and the window waits for this one.
+        console.error('Could not move a shared file', error);
+        return refuseSharedFiles(id, [file.id], 'storage');
+      });
     // One the person left out is here too.
     await NativeShares.release({ id, fileId: file.id });
   }

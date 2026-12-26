@@ -227,6 +227,24 @@ describe('files', () => {
     ]);
   });
 
+  it('goes on after a file that could not be moved', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const id = uuidv7();
+    const bad = copied('bad', { name: 'bad.txt' });
+    const read = fetch;
+    vi.stubGlobal('fetch', async (path: string) => {
+      if (path.includes(bad.id)) throw new Error('Failed to fetch');
+      return read(path);
+    });
+    pending({ id, files: [bad, copied('good')] });
+    watch();
+    await acknowledged(id);
+    expect(await getIncomingShare(id)).toMatchObject({
+      files: [{ name: 'a.txt', ready: true }],
+      refused: [{ name: 'bad.txt', reason: 'storage' }],
+    });
+  });
+
   it('says why when nothing of a share is left', async () => {
     const id = uuidv7();
     pending({ id, files: [file({ problem: 'large' })] });

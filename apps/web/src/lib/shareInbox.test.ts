@@ -281,7 +281,7 @@ describe('shared files', () => {
       tx.oncomplete = () => resolve();
     });
     db.close();
-    expect(await getIncomingShare(id)).toEqual({ ...old, refused: [] });
+    expect(await getIncomingShare(id)).toEqual({ ...old, refused: [], saved: false, failures: 0 });
   });
 });
 

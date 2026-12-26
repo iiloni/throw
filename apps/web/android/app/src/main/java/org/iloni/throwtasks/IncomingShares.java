@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -46,6 +47,9 @@ final class IncomingShares {
     /** What copying leaves free on the phone. */
     private static final long RESERVE = 200L * 1024 * 1024;
     private static final int CHECK_EVERY = 1024 * 1024;
+    /** How long another app may send nothing of a file. It can be fetching it from the internet. */
+    private static final long STALL_MS = 120_000;
+    private static final long POLL_MS = 200;
 
     /** The shares whose files this process is copying. Those of an earlier one were cut off. */
     private static final Set<String> copying = ConcurrentHashMap.newKeySet();
@@ -237,16 +241,28 @@ final class IncomingShares {
 
     /**
      * Copies a saved share's files, one after the other, and calls `changed` after each. Takes as
-     * long as the other app does to hand them over, so it needs a thread of its own.
+     * long as the other app does to hand them over, so it needs a thread of its own. So does each
+     * file: a read that the other app never answers cannot be ended, only left behind.
      */
     static void copy(Context context, File directory, Share share, Runnable changed) {
         try {
             for (Map.Entry<String, Uri> source : share.sources.entrySet()) {
                 File target = new File(new File(directory, share.id), source.getKey());
-                String problem = copy(context, source.getValue(), directory, share.id, target);
-                settle(directory, share.id, target, problem);
+                AtomicLong heard = new AtomicLong(System.nanoTime());
+                Thread reader = new Thread(() -> settle(directory, share.id, target,
+                        copy(context, source.getValue(), directory, share.id, target, heard)), "shared-file");
+                reader.setDaemon(true);
+                reader.start();
+                while (reader.isAlive() && isAwaited(directory, share.id, source.getKey())) {
+                    reader.join(POLL_MS);
+                    if (System.nanoTime() - heard.get() > STALL_MS * 1_000_000) {
+                        settle(directory, share.id, target, "unreadable");
+                    }
+                }
                 changed.run();
             }
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
         } finally {
             copying.remove(share.id);
             // What is left was cut off.
@@ -255,16 +271,18 @@ final class IncomingShares {
     }
 
     /** Copies one file, and returns why it could not, or null. */
-    private static String copy(Context context, Uri uri, File directory, String id, File target) {
+    private static String copy(Context context, Uri uri, File directory, String id, File target, AtomicLong heard) {
         long size = 0;
         try (InputStream input = context.getContentResolver().openInputStream(uri)) {
             if (input == null) return "unreadable";
             if (!hasRoom(directory, 0)) return "full";
+            if (!isAwaited(directory, id, target.getName())) return "unreadable";
             try (FileOutputStream output = new FileOutputStream(target)) {
                 byte[] buffer = new byte[64 * 1024];
                 long check = CHECK_EVERY;
                 int read;
                 while ((read = input.read(buffer)) != -1) {
+                    heard.set(System.nanoTime());
                     size += read;
                     if (size > MAX_BYTES) return "large";
                     if (size >= check) {
@@ -293,7 +311,8 @@ final class IncomingShares {
     private static synchronized boolean isAwaited(File directory, String id, String fileId) {
         try {
             JSONObject json = find(directory, id);
-            return json != null && find(json, fileId) != null;
+            JSONObject file = json == null ? null : find(json, fileId);
+            return file != null && !file.getBoolean("ready") && !file.has("problem");
         } catch (IOException | JSONException error) {
             return false;
         }
@@ -305,7 +324,7 @@ final class IncomingShares {
         try {
             JSONObject json = find(directory, id);
             JSONObject file = json == null ? null : find(json, target.getName());
-            if (file == null) return;
+            if (file == null || file.has("problem")) return;
             if (problem == null) file.put("ready", true).put("size", target.length());
             else file.put("problem", problem);
             write(new File(directory, id), json);

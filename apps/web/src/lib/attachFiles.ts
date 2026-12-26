@@ -43,13 +43,14 @@ function reveal(id: string) {
 
 /**
  * Adds files that were accepted, in order. Resolves with the ids of those the device kept, and with
- * the files that it could not, of which the user is told. `fileIds` are the ids they get, if it matters.
+ * the files that it could not, of which the user is told. `fileIds` are the ids they get, if it matters, and `note` ends what the user is told.
  */
 export async function addFiles(
   taskId: string,
   files: readonly File[],
   commentId: string | null = null,
   fileIds: readonly string[] = [],
+  note = '',
 ) {
   const ids: string[] = [];
   const failed: File[] = [];
@@ -61,7 +62,7 @@ export async function addFiles(
       failed.push(file);
       refused.push({
         name: file.name,
-        reason: error instanceof Error ? error.message : 'This device could not keep it.',
+        reason: `${error instanceof Error ? error.message : 'This device could not keep it.'}${note}`,
       });
     }
   }
