@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({ toast: vi.fn() }));
 vi.mock('sonner', () => ({ toast: mocks.toast }));
 vi.mock('@/lib/incomingShares', () => ({ waitingShares: createStore<readonly object[]>([]) }));
 
+import { type OpenedFile, openedFile } from '@/components/MediaViewer/viewer';
 import { waitingShares } from '@/lib/incomingShares';
 import { useShareCapture } from './useShareCapture';
 
@@ -18,6 +19,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   mocks.toast.mockReset();
   waitingShares.set([]);
+  openedFile.set(null);
 });
 afterEach(() => vi.useRealTimers());
 
@@ -68,4 +70,15 @@ it('says once that a share needs a project, and opens it when there is one', () 
   rerender(idle);
   pass(1000);
   expect(open).toHaveBeenCalledWith(first);
+});
+
+it('closes a photo on the whole screen, and opens once that has gone', () => {
+  const { open, pass } = setup();
+  openedFile.set({} as OpenedFile);
+  act(() => waitingShares.set([first]));
+  expect(openedFile.get()).toBeNull();
+  pass(100);
+  expect(open).not.toHaveBeenCalled();
+  pass(1000);
+  expect(open).toHaveBeenCalledExactlyOnceWith(first);
 });
