@@ -218,7 +218,7 @@ case "$command" in
             pnpm --dir "$repo_root/apps/web" build
             echo "Installing bundled Throw Dev without live reload, using $THROW_DEV_SERVER_URL for the API."
             pnpm --dir "$repo_root/apps/web" exec cap sync android
-            (cd "$repo_root/apps/web/android" && ./gradlew assembleDevDebug "${extra_args[@]}")
+            (cd "$repo_root/apps/web/android" && ./gradlew "${extra_args[@]}" assembleDevDebug)
             ! $usb || android_forward_port "$port"
             android_install "$repo_root/apps/web/android/app/build/outputs/apk/dev/debug/app-dev-debug.apk"
             android_launch
