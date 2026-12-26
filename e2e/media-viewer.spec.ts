@@ -152,6 +152,11 @@ test('zooms a photo with the wheel, keys and buttons, and moves it about', async
   await expect(viewer(page).getByText('100%')).toBeVisible();
   await page.mouse.dblclick(middle.x, middle.y);
   await expect.poll(() => widthOf(page)).toBeGreaterThan(whole * 2.4);
+  // One Escape closes it, also with a tooltip open.
+  await button(page, 'Zoom in').hover();
+  await expect(page.getByRole('tooltip', { name: 'Zoom in' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(viewer(page)).toHaveCount(0);
 });
 
 test('swipes, pinches and pulls down with fingers, without moving the task behind it', async ({

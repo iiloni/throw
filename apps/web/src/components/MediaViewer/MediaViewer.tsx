@@ -22,6 +22,7 @@ import {
   useState,
 } from 'react';
 import { toast } from 'sonner';
+import { Hint } from '@/components/Hint/Hint';
 import { IconButton } from '@/components/IconButton/IconButton';
 import { type TaskAttachment, useTaskAttachments } from '@/lib/attachments';
 import { useBackHandler } from '@/lib/backButton';
@@ -215,6 +216,8 @@ export function MediaViewer({
   }, [zoom, isPresent]);
 
   const onKeyDown = (event: KeyboardEvent) => {
+    // Also when a button's tooltip has taken the key for itself.
+    if (event.key === 'Escape') return onClose();
     if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
     setBare(false);
     const target = event.target instanceof Element ? event.target : null;
@@ -389,10 +392,12 @@ function Name({ file }: { file: TaskAttachment }) {
   ];
   return (
     <div className="glass-thick top-[calc(var(--safe-top)+0.75rem)] left-[calc(var(--safe-left)+0.75rem)] max-w-[calc(100%-1.5rem)] select-text rounded-2xl px-3.5 py-2 md:max-w-[calc(100%-9rem)]">
-      <p className="flex min-w-0 whitespace-pre font-medium text-sm" title={file.name}>
-        <span className="truncate">{head}</span>
-        {tail && <span className="shrink-0">{tail}</span>}
-      </p>
+      <Hint label={file.name} whenTruncated>
+        <p className="flex min-w-0 whitespace-pre font-medium text-sm">
+          <span className="truncate">{head}</span>
+          {tail && <span className="shrink-0">{tail}</span>}
+        </p>
+      </Hint>
       <p className="truncate text-muted-foreground text-xs tabular-nums">
         {about.filter(Boolean).join(' · ')}
       </p>
@@ -495,18 +500,12 @@ function ZoomControls({ zoom }: { zoom: PhotoZoom }) {
   useEffect(() => setPercent(percentOf(zoom.scale.get())), [zoom]);
   return (
     <fieldset aria-label="Zoom" className="flex items-center">
-      <Control
-        label="Zoom out"
-        title="Zoom out (−)"
-        disabled={percent <= 100}
-        onClick={() => zoom.stepBy(1 / STEP)}
-      >
+      <Control label="Zoom out" disabled={percent <= 100} onClick={() => zoom.stepBy(1 / STEP)}>
         <ZoomOut />
       </Control>
       <button
         type="button"
         aria-label={`Reset zoom, ${percent}%`}
-        title="Whole photo (0)"
         className="h-11 min-w-14 rounded-[calc(var(--dock-radius)-0.25rem)] px-1 text-center font-medium text-sm tabular-nums outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/60"
         onClick={() => zoom.reset()}
       >
@@ -514,7 +513,6 @@ function ZoomControls({ zoom }: { zoom: PhotoZoom }) {
       </button>
       <Control
         label="Zoom in"
-        title="Zoom in (+)"
         disabled={percent >= percentOf(zoom.max)}
         onClick={() => zoom.stepBy(STEP)}
       >
@@ -524,16 +522,13 @@ function ZoomControls({ zoom }: { zoom: PhotoZoom }) {
   );
 }
 
-/** A tooltip would take the first Escape for itself, so these have the browser's own. */
 function Control({
   label,
-  title = label,
   disabled,
   onClick,
   children,
 }: {
   label: string;
-  title?: string;
   disabled?: boolean;
   onClick: () => void;
   children: ReactNode;
@@ -541,8 +536,6 @@ function Control({
   return (
     <IconButton
       label={label}
-      title={title}
-      tooltip={false}
       // Focus stays on it at the last file, where a disabled button would drop it.
       aria-disabled={disabled || undefined}
       onClick={() => !disabled && onClick()}

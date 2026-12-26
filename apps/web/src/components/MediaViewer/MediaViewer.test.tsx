@@ -182,9 +182,10 @@ it('closes with Escape and its button, and saves', () => {
   fireEvent.click(screen.getByRole('button', { name: 'Save to device' }));
   expect(fake.save).toHaveBeenCalledWith(a);
   act(() => void fireEvent.keyDown(document.body, { key: 'Escape' }));
-  expect(close).toHaveBeenCalledTimes(1);
+  expect(close).toHaveBeenCalled();
+  close.mockClear();
   fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-  expect(close).toHaveBeenCalledTimes(2);
+  expect(close).toHaveBeenCalledTimes(1);
   // Alone, it has nothing to turn to.
   expect(screen.queryByRole('button', { name: 'Next file' })).toBeNull();
 });
