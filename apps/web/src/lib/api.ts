@@ -51,6 +51,7 @@ import {
   agentSchema,
   agentsResponseSchema,
   attachmentAccessSchema,
+  attachmentLimitsSchema,
   attachmentWriteSchema,
   createMcpTokenResponseSchema,
   githubBackfillResultSchema,
@@ -772,6 +773,12 @@ export const api = {
       signal: signal && withTimeout(signal),
     });
   },
+  /** What the workspace can attach now. */
+  attachmentLimits: (workspaceId: string) =>
+    request<unknown>(`/attachments/limits?workspaceId=${workspaceId}`, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(20_000),
+    }).then(attachmentLimitsSchema.parse),
   /** Links to read files with, for those that the user can read now. */
   attachmentLinks: (ids: string[]) =>
     request<unknown>('/attachments/access', {

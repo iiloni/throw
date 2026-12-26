@@ -1,17 +1,17 @@
 import { randomUUID } from 'node:crypto';
+import { connection, holdUploads, refuseFiles, waitForFilesSync } from './attachment-helpers';
 import { taskRow, workspaceFixture } from './board-helpers';
-import { type BrowserContext, expect, type Page, type Route, test } from './fixtures';
+import { expect, type Page, test } from './fixtures';
 import {
   APP_LOAD_TIMEOUT,
   createAccount,
-  OWN_ANSWER,
   shapeRows,
   waitForCommentsSync,
   waitForDeviceSync,
 } from './helpers';
 
-// Files on tasks and comments (ADR 0025), through the app's own actions: they have no interface
-// yet. None of it depends on the layout.
+// Files on tasks and comments (ADR 0025), through the app's own actions. None of it depends on the
+// layout; `task-files.spec.ts` drives the interface.
 test.beforeEach(({ isMobile }) => {
   test.skip(isMobile, 'Uploads and copies do not depend on the layout.');
   test.slow();
@@ -148,20 +148,6 @@ async function download(page: Page, headers: Record<string, string>, id: string)
   return (await page.request.get(links[0]!.path)).body();
 }
 
-const waitForFilesSync = (page: Page) =>
-  expect
-    .poll(
-      () =>
-        page.evaluate(async () => {
-          const { attachmentsCollection } = await import(
-            /* @vite-ignore */ '/src/lib/collections.ts'
-          );
-          return attachmentsCollection.isReady() as boolean;
-        }),
-      { timeout: 2 * APP_LOAD_TIMEOUT },
-    )
-    .toBe(true);
-
 /**
  * Waits until the device has saved what a board needs, and `fileIds`. They show before that, and a
  * reload offline finds only what was saved.
@@ -199,52 +185,6 @@ const rename = (page: Page, id: string, title: string) =>
     },
     { id, title },
   );
-
-/** Cuts the page off from the server, as a lost connection does. */
-async function connection(target: Page | BrowserContext) {
-  let isDown = false;
-  await target.route('**/api/**', (route) =>
-    isDown ? route.abort('connectionrefused') : route.fallback(),
-  );
-  return {
-    down: () => {
-      isDown = true;
-    },
-    up: async (page: Page) => {
-      isDown = false;
-      await page.evaluate(() => window.dispatchEvent(new Event('online')));
-    },
-  };
-}
-
-/** Holds back the bytes of files on their way to the server. */
-async function holdUploads(target: Page | BrowserContext) {
-  const held: Route[] = [];
-  let isHolding = true;
-  await target.route('**/api/attachments/*/content', (route) => {
-    if (!isHolding || route.request().method() !== 'PUT') return route.fallback();
-    held.push(route);
-  });
-  return {
-    held,
-    release: () => {
-      isHolding = false;
-    },
-  };
-}
-
-/** Refuses to take files, as a server without room for them does. */
-async function refuseFiles(page: Page, status: number, code: string) {
-  let isRefusing = true;
-  await page.route('**/api/attachments', (route) =>
-    isRefusing
-      ? route.fulfill({ status, headers: OWN_ANSWER, json: { error: `No: ${code}`, code } })
-      : route.fallback(),
-  );
-  return () => {
-    isRefusing = false;
-  };
-}
 
 const openBoard = async (page: Page, title = 'Water tomatoes') =>
   expect(page.getByRole('article', { name: new RegExp(`${title}$`) })).toBeVisible({

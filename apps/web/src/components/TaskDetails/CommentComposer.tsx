@@ -1,11 +1,18 @@
 import type { Comment, CommentBody, Description } from '@throw/shared';
 import { PanelRightClose, PanelRightOpen, SendHorizontal } from 'lucide-react';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { LazyDescriptionEditor } from '@/components/DescriptionEditor/LazyDescriptionEditor';
 import { IconButton } from '@/components/IconButton/IconButton';
+import { AttachButton } from '@/components/TaskFiles/AttachButton';
+import { DropVeil } from '@/components/TaskFiles/DropVeil';
+import { StagedFiles } from '@/components/TaskFiles/StagedFiles';
+import { useFileTarget } from '@/components/TaskFiles/useFileTarget';
 import { Button } from '@/components/ui/button';
 import { ScrollArea, ScrollAreaViewport, ScrollBar } from '@/components/ui/scroll-area';
+import { acceptFiles } from '@/lib/attachFiles';
+import { attachmentLimits } from '@/lib/attachmentLimits';
 import { readCommentDraft, storeCommentDraft } from '@/lib/commentDrafts';
+import { clearStagedFiles, stageChecked, useIsStaging, useStagedFiles } from '@/lib/stagedFiles';
 import { holdUpdateReload } from '@/lib/useUpdateReloadBlocked';
 import { cn } from '@/lib/utils';
 import { ReplyBanner } from './CommentReply';
@@ -13,6 +20,8 @@ import { hasCommentText } from './history';
 import { commentSurface } from './timelineParts';
 
 const same = (a: Description, b: Description) => JSON.stringify(a) === JSON.stringify(b);
+/** The body of a comment that is files alone. The server takes no body without a block. */
+const noText: CommentBody = [{ type: 'paragraph' }];
 const apple = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.userAgent);
 
 /**
@@ -33,6 +42,8 @@ export function CommentComposer({
   onShowReply,
   beside,
   fill = false,
+  attachTo,
+  hasFiles = false,
   className,
 }: {
   className?: string;
@@ -52,7 +63,11 @@ export function CommentComposer({
   onClearReply?: () => void;
   initialContent?: Description;
   draftFor?: string;
-  onSave: (body: CommentBody) => void;
+  /** Takes files, which wait under `draft` until the comment is posted or its edit saved. */
+  attachTo?: { draft: string; workspaceId: string };
+  /** The comment being edited has files already, so it can go without text. */
+  hasFiles?: boolean;
+  onSave: (body: CommentBody, files: File[]) => void;
   onCancel: () => void;
   bare?: boolean;
   /** The task commented on, where `draftFor` does not name it: for its task references. */
@@ -62,19 +77,43 @@ export function CommentComposer({
   const [body, setBody] = useState(start);
   const [error, setError] = useState<string | null>(null);
   const writing = hasCommentText(body);
+  const draft = attachTo?.draft ?? '';
+  const staged = useStagedFiles(draft);
+  const isStaging = useIsStaging(draft);
+  const canSave = !isStaging && (writing || staged.length > 0 || hasFiles);
+  // An edit's files go with it. A new comment's stay with its text, also while its task is closed.
+  const isEdit = draftFor === undefined;
+  useEffect(() => (isEdit ? () => clearStagedFiles(draft) : undefined), [isEdit, draft]);
+  const target = useRef<HTMLElement>(null);
+  const near = () => {
+    if (attachTo) void attachmentLimits(attachTo.workspaceId);
+  };
+  const stage = (files: File[]) => {
+    if (attachTo) void stageChecked(draft, acceptFiles(attachTo.workspaceId, files));
+  };
+  const isFilesOver = useFileTarget(target, {
+    enabled: attachTo !== undefined,
+    onFiles: stage,
+    onNear: near,
+  });
   // Text that exists nowhere else holds an update's reload: an edit only once it differs.
   const unsaved = initialContent === null ? writing : !same(body, initialContent);
   useEffect(() => (unsaved ? holdUpdateReload() : undefined), [unsaved]);
   function save() {
-    if (!body?.length || !hasCommentText(body)) return;
+    if (!canSave) return;
     try {
-      onSave(body);
+      onSave(
+        body?.length && writing ? body : noText,
+        staged.map(({ file }) => file),
+      );
+      clearStagedFiles(draft);
       if (draftFor) storeCommentDraft(draftFor, null);
     } catch {
       setError('Could not save this comment. Your text is kept here.');
     }
   }
   function cancel() {
+    clearStagedFiles(draft);
     if (draftFor) storeCommentDraft(draftFor, null);
     onCancel();
   }
@@ -112,10 +151,12 @@ export function CommentComposer({
   );
   return (
     <section
+      ref={target}
+      {...(attachTo ? { 'data-file-target': '' } : {})}
       aria-label="Comment editor"
       data-comment-composer={fill ? 'beside' : undefined}
       className={cn(
-        'comment-composer',
+        'comment-composer relative',
         fill && 'flex min-h-0 flex-1 flex-col',
         !bare &&
           cn(
@@ -150,6 +191,7 @@ export function CommentComposer({
           {editor}
         </>
       )}
+      <StagedFiles draft={draft} files={staged} className={cn(fill && 'shrink-0 px-4')} />
       {error && (
         <p role="alert" className={cn('mt-2 text-destructive text-sm', fill && 'px-4')}>
           {error}
@@ -161,12 +203,21 @@ export function CommentComposer({
           fill ? 'shrink-0 border-foreground/[0.08] border-t px-3 py-2.5' : 'mt-2',
         )}
       >
+        {attachTo && (
+          <AttachButton
+            label="Attach files"
+            icon="paperclip"
+            onNear={near}
+            onPick={stage}
+            className="-ml-1.5"
+          />
+        )}
         {/* A keyboard's shortcut, where there is a keyboard to press it on. */}
         <span
           aria-hidden
           className={cn(
             'mr-auto hidden items-center gap-1 text-muted-foreground text-xs transition-opacity duration-150 pointer-fine:inline-flex',
-            !writing && 'opacity-0',
+            !canSave && 'opacity-0',
           )}
         >
           <kbd className="rounded-md bg-foreground/[0.07] px-1.5 py-px font-sans text-[0.6875rem]">
@@ -199,7 +250,7 @@ export function CommentComposer({
         <Button
           type="button"
           size="sm"
-          disabled={!writing}
+          disabled={!canSave}
           aria-keyshortcuts="Control+Enter Meta+Enter"
           className="rounded-full transition-[opacity,background-color]"
           onClick={save}
@@ -208,6 +259,12 @@ export function CommentComposer({
           {initialContent ? 'Save' : 'Send'}
         </Button>
       </div>
+      <DropVeil
+        shown={isFilesOver}
+        label="Drop to add to the comment"
+        // Over the whole card, whose padding is outside this section.
+        className={fill ? undefined : '-inset-x-3.5 -top-3 -bottom-2 rounded-2xl sm:-inset-x-4'}
+      />
     </section>
   );
 }

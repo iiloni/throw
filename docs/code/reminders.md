@@ -17,7 +17,7 @@ server.
 ## On the web
 
 On the web (THR-222) `remindersCollection` syncs reminders behind the capability and
-`lib/reminders.ts` sets, snoozes and clears them through the outbox. The task dock's bell opens
+`lib/reminders.ts` sets, snoozes and clears them through the outbox. The task dock's More opens
 `ReminderPanel` (Catch's, with `DatePicker`, `TimePicker` and `TimeZonePicker`) as a `TaskPanel`,
 `ReminderChip` sits under the title, and cards show a bell from `TaskRemindersContext`
 (`Board/reminders.ts`). Settings → Notifications (`components/NotificationSettings`) turns Web

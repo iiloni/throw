@@ -83,7 +83,10 @@ async function reminderFixture(page: Page) {
 }
 
 /** The pane's dock on desktop; on a phone, the board drawer's dock (ADR 0009). */
-const controls = (page: Page) => page.getByRole('toolbar', { name: 'Task controls', exact: true });
+const more = (page: Page) =>
+  page
+    .getByRole('toolbar', { name: 'Task controls', exact: true })
+    .getByRole('button', { name: 'More task actions', exact: true });
 
 /** Tomorrow on the browser's calendar, as reminders write dates. */
 const tomorrow = (page: Page) =>
@@ -97,8 +100,9 @@ const tomorrow = (page: Page) =>
 test.describe('reminders in the app', () => {
   test.use({ timezoneId: 'Europe/Berlin' });
 
-  test('sets a reminder from the task’s dock, shows it on the task and its card, and clears it', async ({
+  test('sets a reminder from the dock’s More, shows it on the task and its card, and clears it', async ({
     page,
+    isMobile,
   }) => {
     const { account, card, taskId } = await reminderFixture(page);
     // The device reports its zone once it knows the server keeps reminders (ADR 0021).
@@ -118,7 +122,8 @@ test.describe('reminders in the app', () => {
     const pane = page.getByLabel('Task', { exact: true });
     await expect(pane).toBeVisible();
 
-    await controls(page).getByRole('button', { name: 'Set a reminder', exact: true }).click();
+    await more(page).click();
+    await page.getByRole('button', { name: 'Set a reminder', exact: true }).click();
     const form = page.getByRole('form', { name: 'Reminder' });
     await expect(form).toBeVisible();
     await form
@@ -148,9 +153,16 @@ test.describe('reminders in the app', () => {
       ]);
     const chip = pane.locator('[data-reminder-chip]');
     await expect(chip.getByRole('button', { name: /^Reminder: Tomorrow, 8:00/ })).toBeVisible();
-    await expect(
-      controls(page).getByRole('button', { name: /^Reminder: Tomorrow, 8:00.*\. Change$/ }),
-    ).toBeVisible();
+    // More says when it rings too, and opens it to change.
+    await more(page).click();
+    await page
+      .getByRole(isMobile ? 'dialog' : 'region', { name: 'More', exact: true })
+      .getByRole('button', { name: /^Reminder: Tomorrow, 8:00/ })
+      .click();
+    await expect(form).toBeVisible();
+    if (!isMobile) await expect(form).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(form).toHaveCount(0);
 
     // The time format is the person's choice on this device.
     await page.evaluate(() => localStorage.setItem('throw-clock', JSON.stringify('24h')));
@@ -190,7 +202,8 @@ test.describe('reminders in the app', () => {
     const { account, card, taskId } = await reminderFixture(page);
     await card.click();
     await page.route('**/api/reminders/**', (route) => route.abort('connectionfailed'));
-    await controls(page).getByRole('button', { name: 'Set a reminder', exact: true }).click();
+    await more(page).click();
+    await page.getByRole('button', { name: 'Set a reminder', exact: true }).click();
     const form = page.getByRole('form', { name: 'Reminder' });
     await form
       .getByRole('group', { name: 'Day' })

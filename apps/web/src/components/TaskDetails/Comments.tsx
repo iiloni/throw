@@ -39,6 +39,7 @@ import { LazyDescriptionEditor } from '@/components/DescriptionEditor/LazyDescri
 import { Hint } from '@/components/Hint/Hint';
 import { IconButton } from '@/components/IconButton/IconButton';
 import { ariaShortcut, ShortcutKeys } from '@/components/KeyboardShortcuts/Keys';
+import { FileList } from '@/components/TaskFiles/TaskFiles';
 import { Button } from '@/components/ui/button';
 import {
   ContextMenu,
@@ -48,6 +49,8 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
+import { addFiles } from '@/lib/attachFiles';
+import type { TaskAttachment } from '@/lib/attachments';
 import { blockText } from '@/lib/blockText';
 import { canonicalJson } from '@/lib/canonicalJson';
 import { copyText } from '@/lib/clipboard';
@@ -62,7 +65,7 @@ import { cn } from '@/lib/utils';
 import { CommentComposer } from './CommentComposer';
 import { CommentReactions, ReactionTray } from './CommentReactions';
 import { ReplyQuote } from './CommentReply';
-import { relativeTime, relativeTimeChange } from './history';
+import { hasCommentText, relativeTime, relativeTimeChange } from './history';
 import { author, commentSurface, fullTime, speaker } from './timelineParts';
 
 /** How far an arriving comment settles, as `Collapse`'s content does. */
@@ -426,6 +429,8 @@ const CommentCard = memo(function CommentCard({
   pending,
   reactions,
   replyTarget,
+  files,
+  canAttach,
   onReply,
 }: {
   comment: Comment;
@@ -434,6 +439,9 @@ const CommentCard = memo(function CommentCard({
   reactions: readonly CommentReaction[] | null;
   /** The comment it replies to, null if that is gone, or undefined for a plain comment. */
   replyTarget: Comment | null | undefined;
+  files: readonly TaskAttachment[];
+  /** Whether its author can add files as they edit it. */
+  canAttach: boolean;
   /** Starts a reply to it; absent where the server takes no replies. */
   onReply?: (commentId: string) => void;
 }) {
@@ -576,13 +584,22 @@ const CommentCard = memo(function CommentCard({
               initialContent={body}
               taskId={comment.taskId}
               mentionsIn={comment.workspaceId}
-              onSave={(body) => {
+              attachTo={
+                canAttach
+                  ? { draft: `edit:${comment.id}`, workspaceId: comment.workspaceId }
+                  : undefined
+              }
+              hasFiles={files.length > 0}
+              onSave={(body, added) => {
                 editComment(comment.id, body);
                 haptics.success();
+                void addFiles(comment.taskId, added, comment.id);
                 setEditing(false);
               }}
               onCancel={() => setEditing(false)}
             />
+          ) : !hasCommentText(comment.body) ? (
+            files.length === 0 && <p className="text-muted-foreground text-sm">No text</p>
           ) : (
             <div className="comment-body">
               <LazyDescriptionEditor
@@ -596,6 +613,11 @@ const CommentCard = memo(function CommentCard({
           )}
         </div>
       </Swap>
+      {files.length > 0 && (
+        <div className="pt-2.5">
+          <FileList files={files} canChange={own} label="Attached files" />
+        </div>
+      )}
       {reactions !== null && !pending && (
         <CommentReactions
           commentId={comment.id}
@@ -794,6 +816,7 @@ function CommentItem({
 
 type CommentEntry = Extract<TimelineItem, { type: 'comment' }>;
 const noReactions: CommentReaction[] = [];
+const noFiles: readonly TaskAttachment[] = [];
 
 /**
  * The task's comments in server order. `reactions` are the task's comment reactions, or null
@@ -802,12 +825,17 @@ const noReactions: CommentReaction[] = [];
 export function CommentList({
   comments,
   loading,
+  files = noFiles,
+  canAttach = false,
   reactions = null,
   onReply,
   replyingTo = null,
 }: {
   comments: CommentEntry[];
   loading: boolean;
+  /** The files of all of these comments. */
+  files?: readonly TaskAttachment[];
+  canAttach?: boolean;
   reactions?: readonly CommentReaction[] | null;
   /** Starts a reply to a comment; absent where the server takes no replies. */
   onReply?: (commentId: string) => void;
@@ -827,6 +855,16 @@ export function CommentList({
     }
     return map;
   }, [reactions]);
+  const filesOf = useMemo(() => {
+    const map = new Map<string, TaskAttachment[]>();
+    for (const file of files) {
+      if (!file.commentId) continue;
+      const list = map.get(file.commentId);
+      if (list) list.push(file);
+      else map.set(file.commentId, [file]);
+    }
+    return map;
+  }, [files]);
   // Comments already on the device appear with the list; only later ones arrive.
   const [settled, setSettled] = useState(false);
   useEffect(() => {
@@ -849,6 +887,8 @@ export function CommentList({
               replyTarget={
                 item.comment.replyToId ? (byId.get(item.comment.replyToId) ?? null) : undefined
               }
+              files={filesOf.get(item.id) ?? noFiles}
+              canAttach={canAttach}
               onReply={onReply}
             />
           </CommentItem>

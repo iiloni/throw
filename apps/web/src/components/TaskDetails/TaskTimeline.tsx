@@ -29,6 +29,8 @@ import { SegmentedTabs } from '@/components/SegmentedTabs/SegmentedTabs';
 import { useTabSwipe } from '@/components/SegmentedTabs/useTabSwipe';
 import { Button } from '@/components/ui/button';
 import { ScrollArea, ScrollAreaViewport, ScrollBar } from '@/components/ui/scroll-area';
+import { addFiles } from '@/lib/attachFiles';
+import type { TaskAttachment } from '@/lib/attachments';
 import { signedInUserId, useTaskCommentReactions, useTaskTimeline } from '@/lib/collections';
 import {
   readCommentDraft,
@@ -38,18 +40,19 @@ import {
 } from '@/lib/commentDrafts';
 import { FOCUS_COMMENT_EVENT, hasPendingComment, takePendingComment } from '@/lib/commentFocus';
 import { useMarkCommentsRead } from '@/lib/commentReads';
-import { addComment } from '@/lib/comments';
+import { addComment, deleteComment } from '@/lib/comments';
 import { useCommentReactionsSupport, useCommentRepliesSupport } from '@/lib/compatibility';
 import { haptics } from '@/lib/haptics';
 import { springs } from '@/lib/motion';
 import { getServerUrl } from '@/lib/serverUrl';
 import { useShortcut } from '@/lib/shortcuts';
+import { readStagedFiles, stageFiles, useStagedFiles } from '@/lib/stagedFiles';
 import { usePersistentState } from '@/lib/storage';
 import { cn } from '@/lib/utils';
 import { CommentComposer } from './CommentComposer';
 import { lightComment } from './CommentReply';
 import { CommentList, CommentPrompt } from './Comments';
-import type { HistoryContext } from './history';
+import { type HistoryContext, hasCommentText } from './history';
 import { TaskHistory } from './TaskHistory';
 import { activitySurface } from './timelineParts';
 
@@ -355,7 +358,10 @@ function revealPosted(
         instant,
         // Its text takes its editor in its turn (THR-284), which can change its height after
         // the scroll has otherwise come to rest.
-        until: () => item.querySelector('.bn-editor') !== null,
+        until: () =>
+          item.querySelector('.bn-editor') !== null ||
+          (item.querySelector('.comment-body') === null &&
+            item.querySelector('[data-files]') !== null),
         onSettle: end,
       },
     );
@@ -529,6 +535,8 @@ export function TaskTimeline({
   context,
   onRecoverDescription,
   links,
+  files,
+  canAttach = false,
   variant = 'inline',
   active = true,
   composer,
@@ -537,6 +545,10 @@ export function TaskTimeline({
   task: Task;
   context: HistoryContext;
   onRecoverDescription: (entry: ActivityEntry) => void;
+  /** The files of the task's comments. */
+  files?: readonly TaskAttachment[];
+  /** Whether a comment can take files. */
+  canAttach?: boolean;
   /**
    * Below the description in the card, or as the workspace's activity pane (ADR 0012): there
    * its tabs stand above its own scroller, and one of its panels is always open.
@@ -586,14 +598,15 @@ export function TaskTimeline({
   const composingFor = composer ? composer.taskId : ownComposingFor;
   const setComposingFor = composer ? composer.set : setOwnComposingFor;
   const composing = composingFor === task.id;
-  const hasDraft = useHasCommentDraft(task.id);
+  const hasStagedFiles = useStagedFiles(task.id).length > 0;
+  const hasDraft = useHasCommentDraft(task.id) || hasStagedFiles;
   // A reply is kept only beside a draft or an open composer: one closed empty, however it
   // closed (a task switch, the pane, a reload), lets its target go, so a later comment does
   // not quietly start as that reply.
   useEffect(() => {
     const id = task.id;
     const letGo = () => {
-      if (!readCommentDraft(id)) storeCommentReply(id, null);
+      if (!readCommentDraft(id) && !readStagedFiles(id).length) storeCommentReply(id, null);
     };
     if (!composing) return letGo();
     return letGo;
@@ -899,6 +912,7 @@ export function TaskTimeline({
       fill={filling}
       draftFor={task.id}
       mentionsIn={task.workspaceId}
+      attachTo={canAttach ? { draft: task.id, workspaceId: task.workspaceId } : undefined}
       replyTo={repliesSupported ? replyTarget : null}
       onClearReply={() => storeCommentReply(task.id, null)}
       onShowReply={
@@ -911,10 +925,16 @@ export function TaskTimeline({
           : undefined
       }
       beside={beside && { on: filling, toggle: () => toggleBeside(!filling) }}
-      onSave={(body) => {
+      onSave={(body, files) => {
         const id = addComment(task.id, body, repliesSupported ? (replyTarget?.id ?? null) : null);
         storeCommentReply(task.id, null);
         haptics.success();
+        void addFiles(task.id, files, id).then(({ ids: kept, failed }) => {
+          if (!failed.length) return;
+          // They are picked still, for another try, and a comment that was only them goes again.
+          stageFiles(task.id, failed);
+          if (!kept.length && !hasCommentText(body)) deleteComment(id);
+        });
         setComposingFor(null);
         // Before the thread changes: React commits it once this has returned.
         showPosted(id);
@@ -938,6 +958,8 @@ export function TaskTimeline({
         {!comments.length && !composing && empty('No comments yet.')}
         <CommentList
           comments={comments}
+          files={files}
+          canAttach={canAttach}
           loading={isLoading}
           reactions={reactionsSupported ? reactions : null}
           onReply={repliesSupported ? reply : undefined}

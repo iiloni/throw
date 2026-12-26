@@ -6,7 +6,7 @@ import {
   type Task,
   taskTagColor,
 } from '@throw/shared';
-import { Bell, BellRing, Flag, MoreHorizontal, Scaling, Tag } from 'lucide-react';
+import { Flag, MoreHorizontal, Paperclip, Scaling, Tag } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { type KeyboardEventHandler, type ReactNode, useEffect, useMemo } from 'react';
 import { PriorityGlyph, StatusGlyph } from '@/components/Board/glyphs';
@@ -17,12 +17,21 @@ import { touchEditor } from '@/components/DescriptionEditor/editorControls';
 import { type ControlProps, DockControl } from '@/components/DockControl/DockControl';
 import { FormattingBar } from '@/components/FormattingBar/FormattingBar';
 import { ReminderPanel } from '@/components/ReminderPanel/ReminderPanel';
+import { AttachPanel, useSeparatePickers } from '@/components/TaskFiles/AttachButton';
+import { RenameFilePanel } from '@/components/TaskFiles/RenameFile';
 import { GithubLinkPicker } from '@/components/TaskGithubLinks/GithubLinkPicker';
 import { useCanLinkGithub } from '@/components/TaskGithubLinks/useCanLinkGithub';
 import { RelationPicker } from '@/components/TaskRelations/TaskRelations';
+import { attachToTask } from '@/lib/attachFiles';
+import { attachmentLimits } from '@/lib/attachmentLimits';
 import { useTags, useTaskReminder, useTasks, useTaskTags } from '@/lib/collections';
-import { useRemindersSupport, useTaskSizeSupport } from '@/lib/compatibility';
+import {
+  useAttachmentsSupport,
+  useRemindersSupport,
+  useTaskSizeSupport,
+} from '@/lib/compatibility';
 import { springs } from '@/lib/motion';
+import { pickFiles } from '@/lib/pickFiles';
 import { isReminderPast, reminderLabel, useReminderClock } from '@/lib/reminderFormat';
 import { type ShortcutId, useShortcut } from '@/lib/shortcuts';
 import { parentCandidates } from '@/lib/tasks';
@@ -39,19 +48,25 @@ export type TaskPanel =
   | 'relations'
   | 'github'
   | 'parent'
+  | 'files'
+  | 'rename-file'
   | 'more';
 /**
- * The panels that link the task to something (another task, GitHub, a parent), which have no
- * dock control of their own and are opened from More or the task itself.
+ * The panels that link the task to something (another task, GitHub, a parent), the reminder's, and
+ * the one that renames a file. They have no dock control of their own and are opened from More or
+ * the task itself.
  */
-export type LinkPanel = 'relations' | 'github' | 'parent';
+export type LinkPanel = 'relations' | 'github' | 'parent' | 'reminder' | 'rename-file';
 export type DockPanel = Exclude<TaskPanel, LinkPanel>;
 
 export const isLinkPanel = (panel: TaskPanel): panel is LinkPanel =>
-  panel === 'relations' || panel === 'github' || panel === 'parent';
+  panel === 'relations' ||
+  panel === 'github' ||
+  panel === 'parent' ||
+  panel === 'reminder' ||
+  panel === 'rename-file';
 /** Panels that scroll their own lists beneath fixed controls. */
-export const scrollsItself = (panel: TaskPanel) =>
-  isLinkPanel(panel) || panel === 'tags' || panel === 'reminder';
+export const scrollsItself = (panel: TaskPanel) => isLinkPanel(panel) || panel === 'tags';
 
 export const panelTitle: Record<TaskPanel, string> = {
   status: 'Status',
@@ -62,6 +77,8 @@ export const panelTitle: Record<TaskPanel, string> = {
   relations: 'Link a task',
   github: 'Link to GitHub',
   parent: 'Move under a task',
+  files: 'Attach files',
+  'rename-file': 'Rename file',
   more: 'More',
 };
 
@@ -125,10 +142,8 @@ export function TaskControls({
   tooltips?: boolean;
 }) {
   const sizeSupported = useTaskSizeSupport();
-  const remindersSupported = useRemindersSupport();
-  const reminder = useTaskReminder(task.id);
-  // A reminder's time passing changes how its control reads.
-  useReminderClock();
+  const attachmentsSupported = useAttachmentsSupport();
+  const separatePickers = useSeparatePickers();
   // The open task's keys press its own controls, so a panel opens as a tap would open it.
   useShortcut('taskStatus', () => pressControl(task.id, 'status'));
   useShortcut('taskPriority', () => pressControl(task.id, 'priority'));
@@ -156,14 +171,13 @@ export function TaskControls({
             }
           : null
       }
-      reminder={
-        remindersSupported
-          ? reminder && !isReminderPast(reminder)
-            ? { label: reminderLabel(reminder) }
-            : null
-          : undefined
-      }
-      onOpen={onOpen}
+      attach={attachmentsSupported ? { panel: separatePickers } : undefined}
+      onOpen={(panel, element) => {
+        if (panel !== 'files' || separatePickers) return onOpen(panel, element);
+        // A computer's own window picks photos and files alike.
+        void attachmentLimits(task.workspaceId);
+        void pickFiles('files').then((files) => attachToTask(task, files));
+      }}
       controlProps={controlProps}
       tooltips={tooltips}
       shortcutsFor={task.id}
@@ -207,9 +221,9 @@ function pressControl(taskId: string, panel: DockPanel) {
 }
 
 /**
- * The control buttons themselves, for a task or one still being written: up to five spacious
- * targets — status, priority, optional size, unified tags (tinted with the primary tag's color
- * when the project has tags), and optional task actions.
+ * The control buttons themselves, for a task or one still being written: status, priority,
+ * optional size, unified tags (tinted with the primary tag's color when the project has tags),
+ * and an open task's files and actions.
  */
 export function ControlButtons({
   status,
@@ -217,7 +231,7 @@ export function ControlButtons({
   size,
   project,
   tags,
-  reminder,
+  attach,
   onOpen,
   controlProps,
   tooltips = true,
@@ -230,11 +244,8 @@ export function ControlButtons({
   project: Project;
   /** With no tags in the project there is nothing to pick; the tag manager makes the first. */
   tags: { primary: string | null; secondary: string[]; color: string | null } | null;
-  /**
-   * The signed-in user's reminder (ADR 0021): one still to ring, none (null), or no control
-   * at all where the server keeps no reminders (undefined).
-   */
-  reminder?: { label: string } | null;
+  /** Attaches files, absent where it cannot. With a `panel` it asks which picker to open. */
+  attach?: { panel: boolean };
   onOpen(panel: DockPanel, element: HTMLButtonElement): void;
   controlProps(panel: DockPanel): ControlProps;
   tooltips?: boolean;
@@ -303,17 +314,15 @@ export function ControlButtons({
           />
         </DockControl>
       )}
-      {reminder !== undefined && (
+      {attach && (
         <DockControl
-          label={reminder ? `${reminder.label}. Change` : 'Set a reminder'}
+          label="Attach files"
           tooltip={tooltips}
-          {...controlProps('reminder')}
-          {...(shortcutsFor
-            ? { 'data-task-control': 'reminder', 'data-task-for': shortcutsFor }
-            : {})}
-          onOpen={(element) => onOpen('reminder', element)}
+          {...(attach.panel ? controlProps('files') : {})}
+          {...(shortcutsFor ? { 'data-task-control': 'files', 'data-task-for': shortcutsFor } : {})}
+          onOpen={(element) => onOpen('files', element)}
         >
-          {reminder ? <BellRing className="text-primary" /> : <Bell />}
+          <Paperclip />
         </DockControl>
       )}
       {more && (
@@ -359,10 +368,26 @@ export function TaskPanelContent({
   if (panel === 'github')
     return <GithubLinkPicker task={task} onPicked={onDone} onClose={onClose} />;
   if (panel === 'parent') return <ParentPicker task={task} onPicked={onDone} onClose={onClose} />;
+  if (panel === 'files') return <AttachFilesPanel task={task} onDone={onDone} />;
+  if (panel === 'rename-file') return <RenameFilePanel onDone={onDone} onClose={onClose} />;
   return <MorePanel task={task} statuses={statuses} onDone={onDone} onLink={onLink} />;
 }
 
-/** The signed-in user's reminder on the task, set or changed in the dock. */
+/** Picks photos or files for the task, on a touch screen. */
+function AttachFilesPanel({ task, onDone }: { task: Task; onDone(): void }) {
+  // Asked for while the user picks, so that a file too large is refused at once.
+  useEffect(() => void attachmentLimits(task.workspaceId), [task.workspaceId]);
+  return (
+    <AttachPanel
+      onPick={(files) => {
+        onDone();
+        void attachToTask(task, files);
+      }}
+    />
+  );
+}
+
+/** The signed-in user's reminder on the task, set or changed from More or its chip. */
 function TaskReminderPanel({ task, onDone }: { task: Task; onDone(): void }) {
   const reminder = useTaskReminder(task.id);
   const { tags } = useTags(task.projectId);
@@ -388,6 +413,10 @@ function MorePanel({
   onLink(panel: LinkPanel): void;
 }) {
   const canLinkGithub = useCanLinkGithub(task.projectId);
+  const remindersSupported = useRemindersSupport();
+  const reminder = useTaskReminder(task.id);
+  // A reminder's time passing changes how its row reads.
+  useReminderClock();
   const { tasks } = useTasks();
   const canMoveUnder = useMemo(() => parentCandidates(task, tasks).length > 0, [task, tasks]);
   return (
@@ -395,6 +424,8 @@ function MorePanel({
       task={task}
       statuses={statuses}
       onDone={onDone}
+      reminder={reminder && !isReminderPast(reminder) ? reminderLabel(reminder) : null}
+      onReminder={remindersSupported ? () => onLink('reminder') : undefined}
       onLink={() => onLink('relations')}
       onLinkGithub={canLinkGithub ? () => onLink('github') : undefined}
       onMoveUnder={canMoveUnder ? () => onLink('parent') : undefined}
@@ -417,7 +448,7 @@ function TaskPanelBridge({
 /**
  * An open task on a phone, as the shell's drawer shows it (ADR 0009): its controls are the
  * dock, and act as tabs over a page holding the picker or actions, with the dock above it.
- * Non-tab pages (Link a task, Link to GitHub) open with the drawer's own titled header and
+ * Non-tab pages (Reminder, Link a task, Link to GitHub) open with the drawer's own titled header and
  * close button.
  */
 export function taskDrawerContent({
