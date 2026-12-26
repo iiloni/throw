@@ -373,6 +373,8 @@ test('makes room for something that another app shares', async ({ page, isMobile
   const title = capture.getByRole('textbox', { name: 'Task title' });
   await expect(title).toHaveValue('Paint the fence');
   await expect(title).toBeFocused();
+  // Keys go to the window, wherever its caret starts.
+  await page.keyboard.press('End');
   await page.keyboard.type('!');
   await expect(title).toHaveValue('Paint the fence!');
 });
