@@ -654,6 +654,40 @@ describe('a database that stops answering while the server cannot be reached', (
   });
 });
 
+it('does not hold up a sign-out when the database never closes', async () => {
+  vi.useFakeTimers();
+  shareSqlite();
+  const inUse = new DOMException('In use', 'NoModificationAllowedError');
+  Object.defineProperty(navigator, 'storage', {
+    configurable: true,
+    value: {
+      getDirectory: async () => ({
+        async *keys() {
+          yield 'throw-stuck-test.sqlite';
+        },
+        removeEntry: async () => {
+          throw inUse;
+        },
+      }),
+    },
+  });
+  mocks.open.mockResolvedValue({ execute: async () => [], close: () => new Promise(() => {}) });
+  try {
+    const local = await openLocalDatabase('stuck-test');
+    const gone = vi.fn();
+    const failed = vi.fn();
+    void local?.destroy().then(gone, failed);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(failed).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1000);
+    // The next start of the app deletes it then.
+    expect(failed).toHaveBeenCalledExactlyOnceWith(inUse);
+    expect(gone).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 describe('opening browser SQLite', () => {
   // What the worker answers when another one removed the directory it was about to.
   const failure = Object.assign(new Error('Directory not found'), { code: 'INTERNAL' });

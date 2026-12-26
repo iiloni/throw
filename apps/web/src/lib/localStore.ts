@@ -281,6 +281,9 @@ class MemoryStorage implements OutboxStorage {
   };
 }
 
+/** How long a sign-out waits for the database to close, or on Android to be deleted. */
+const CLOSE_MS = 5000;
+
 /** How long a tab that starts waits for others. */
 const TURN_MS = 3000;
 
@@ -601,7 +604,12 @@ async function openBrowserDatabase(
     ...device,
     destroy: async () => {
       coordinator.dispose();
-      await database.close?.();
+      // One that does not answer would keep the account from ever leaving. Its files cannot be
+      // deleted then, which the next start does (`finishSignOuts`).
+      await Promise.race([
+        database.close?.(),
+        new Promise((resolve) => setTimeout(resolve, CLOSE_MS)),
+      ]);
       await removeBrowserDatabase(name);
     },
   };
