@@ -716,7 +716,17 @@ test('undo and redo float beside Back or above the dock, and a long task offers 
     await page.keyboard.press('Enter');
     await page.keyboard.type(`Step ${line + 1}`);
   }
-  await viewport.evaluate((element) => element.scrollTo({ top: 0, behavior: 'instant' }));
+  // The editor brings its caret clear of the dock in the frame after a key, which on a busy
+  // machine can come after a scroll made here and undo it: scroll once that frame's work is done.
+  await viewport.evaluate(
+    (element) =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => {
+          element.scrollTo({ top: 0, behavior: 'instant' });
+          resolve();
+        }),
+      ),
+  );
   const below = () =>
     viewport.evaluate((element) => element.scrollHeight - element.scrollTop - element.clientHeight);
   await expect(jump).toBeVisible();
