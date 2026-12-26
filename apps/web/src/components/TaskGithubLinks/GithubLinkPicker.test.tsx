@@ -23,6 +23,7 @@ const fake = vi.hoisted(() => ({
 vi.mock('@/lib/haptics', () => ({ haptics: { selection: vi.fn(), success: vi.fn() } }));
 vi.mock('@/components/TaskDetails/TaskTimeline', () => ({ focusLinks: fake.focusLinks }));
 vi.mock('@/lib/collections', () => ({
+  signedInUserId: null,
   useTaskGithubLinks: () => ({ links: fake.links, isLoading: false }),
   useTaskGithubLinksOf: (taskId: string) => ({
     links: fake.links.filter((link) => link.taskId === taskId),

@@ -50,6 +50,9 @@ function serverCapability(preference: string) {
   return {
     isSupported: supported,
     useSupport: () => useSyncExternalStore(store.subscribe, supported),
+    /** Whether the server has said so either way. Until then it counts as not supported. */
+    isKnown: () => supported() || store.get()?.server === getServerUrl(),
+    subscribe: store.subscribe,
     readStorage(key: string | null) {
       if (!key?.startsWith(prefix)) return;
       const server = getServerUrl();
@@ -187,6 +190,16 @@ export function useAttachmentsSupport() {
   return takesFiles && syncsThem;
 }
 export const attachmentsSupported = () => attachments.isSupported() && attachmentSync.isSupported();
+/**
+ * Whether the server has said that it takes no files. Not the opposite of `attachmentsSupported`: a
+ * device that has just signed in has not asked yet, and must not drop files for that.
+ */
+export const attachmentsRefused = () => attachmentSync.isKnown() && !attachmentsSupported();
+export function useAttachmentsRefused() {
+  attachments.useSupport();
+  // Of the same answer, this one is remembered last.
+  return useSyncExternalStore(attachmentSync.subscribe, attachmentsRefused);
+}
 /** The rows of files, which a server has whether or not it takes new ones. */
 export const ensureAttachmentSyncSupport = attachmentSync.ensureSupport;
 export const waitForAttachmentSync = attachmentSync.waitForSupport;
