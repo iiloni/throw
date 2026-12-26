@@ -1,4 +1,4 @@
-import { fixture } from './board-helpers';
+import { card, fixture } from './board-helpers';
 import { expect, type Locator, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, signUp } from './helpers';
 
@@ -143,4 +143,60 @@ test('stays still with reduced motion', async ({ page }) => {
   await expect(page.locator('[data-page-header]')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
   const { furthest } = await flingToTop(page.locator('html'));
   expect(furthest).toBe(0);
+});
+
+/**
+ * Moves the soft keyboard over its frames, as the Android app reports it, and counts the
+ * bounces of `viewport` that start meanwhile and just after.
+ */
+function moveKeyboard(viewport: Locator, from: number, to: number) {
+  return viewport.evaluate(
+    async (element, { from, to }) => {
+      const frame = () => new Promise<number>((resolve) => requestAnimationFrame(resolve));
+      const bounces = new Set<Animation>();
+      const path: { top: number; height: number; end: number }[] = [];
+      const began = await frame();
+      for (let now = began; now - began < 900; now = await frame()) {
+        const progress = Math.min((now - began) / 285, 1);
+        const height = from + (to - from) * progress;
+        document.documentElement.style.setProperty('--keyboard', `${height}px`);
+        path.push({
+          top: element.scrollTop,
+          height: element.clientHeight,
+          end: element.scrollHeight,
+        });
+        for (const child of element.children)
+          for (const animation of child.getAnimations())
+            if ((animation.effect as KeyframeEffect | null)?.composite === 'add')
+              bounces.add(animation);
+      }
+      return { bounces: bounces.size, path };
+    },
+    { from, to },
+  );
+}
+
+test('a task resting at its end stays still as the phone keyboard comes back', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile, 'Only a phone has a keyboard that shrinks the task.');
+  await fixture(page);
+  await card(page, 'Board parent').click();
+  const pane = page.getByLabel('Task', { exact: true });
+  await pane.getByRole('button', { name: 'Write a comment…' }).click();
+  const editor = pane.locator('.comment-composer [contenteditable="true"]');
+  await expect(editor).toBeFocused({ timeout: APP_LOAD_TIMEOUT });
+  const viewport = pane
+    .locator('[data-slot="scroll-area-viewport"]')
+    .filter({ has: page.locator('.comment-composer') });
+  // Up with the composer, away, and up again with the task at its end.
+  await moveKeyboard(viewport, 0, 320);
+  await moveKeyboard(viewport, 320, 0);
+  const { bounces, path } = await moveKeyboard(viewport, 0, 320);
+  const how = `Scroll path: ${JSON.stringify(path)}`;
+  // The task followed its end as it shrank, which is what looked like a fling.
+  const atEnd = path.filter(({ top, height, end }) => top > 0 && top >= end - height - 1);
+  expect(new Set(atEnd.map(({ height }) => height)).size, how).toBeGreaterThan(1);
+  expect(bounces, how).toBe(0);
 });
