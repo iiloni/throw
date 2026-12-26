@@ -271,15 +271,17 @@ test('goes on to the next file when someone removes the one shown, and closes af
   await arrived(page, headers, 3);
   await thumbnail(page, 'wall.png').click();
   await shows(page, 'wall.png');
-  const remove = async () => {
+  const remove = async (size: string) => {
+    // The size comes with the synced row. Until that is here, the device shows its own upload.
+    await expect(viewer(page).getByText(size)).toBeVisible({ timeout: 60_000 });
     const id = await viewer(page).locator('[data-slide]:not([inert])').getAttribute('data-slide');
     expect((await page.request.delete(`/api/attachments/${id}`, { headers })).ok()).toBe(true);
   };
-  await remove();
+  await remove('1600 × 1200');
   await shows(page, 'plan.png');
   await expect(page.getByText('“wall.png” was removed')).toBeVisible();
   await expect(button(page, 'Next file')).toHaveCount(0);
-  await remove();
+  await remove('900 × 2000');
   await expect(viewer(page)).toHaveCount(0);
   await expect(task(page)).toBeVisible();
 });
