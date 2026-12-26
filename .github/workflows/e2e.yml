@@ -35,7 +35,7 @@ permissions:
 
 env:
   # Tests at once on each machine, the same as `--workers` in ci.yml.
-  WORKERS: 1
+  WORKERS: 2
   # Inputs reach a command only from here.
   SPECS: ${{ inputs.specs }}
   NAME: ${{ inputs.name }}
