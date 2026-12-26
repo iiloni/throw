@@ -594,18 +594,61 @@ describe('client compatibility transport', () => {
     expect(headers.get('Authorization')).toBe('Bearer token');
   });
 
-  it.each([
-    ['client-too-old', newer, 200],
-    ['server-too-old', null, 404],
-  ] as const)('blocks %s before sending data', async (issue, range, status) => {
-    fetcher.mockResolvedValueOnce(json(range, status));
+  it('blocks a server that needs a newer app before sending data', async () => {
+    fetcher.mockResolvedValueOnce(json(newer));
     const { compatibleFetch, CompatibilityError } = await import('./compatibility');
     await expect(
       compatibleFetch('https://throw.example/api/projects', { method: 'POST' }),
     ).rejects.toBeInstanceOf(CompatibilityError);
     expect(fetcher).toHaveBeenCalledTimes(1);
     const { getSyncStatus } = await import('./syncStatus');
-    expect(getSyncStatus().incompatibility).toBe(issue);
+    expect(getSyncStatus().incompatibility).toBe('client-too-old');
+  });
+
+  it('takes a 404 for a proxy whose server is away: sends nothing, and asks again', async () => {
+    const PROJECTS = 'https://throw.example/api/projects';
+    const able = { ...compatible, reminders: true };
+    fetcher.mockResolvedValueOnce(json(able));
+    const { checkCompatibility, compatibleFetch, CompatibilityError, remindersSupported } =
+      await import('./compatibility');
+    const { getSyncStatus } = await import('./syncStatus');
+    await checkCompatibility(true);
+    fetcher.mockResolvedValueOnce(new Response('Not found', { status: 404 }));
+    await expect(checkCompatibility(true)).rejects.not.toBeInstanceOf(CompatibilityError);
+    expect(getSyncStatus().incompatibility).toBeNull();
+    // What the server can do has not changed.
+    expect(remindersSupported()).toBe(true);
+    fetcher.mockImplementation(async (url: string) =>
+      json(url.endsWith('/compatibility') ? able : {}),
+    );
+    expect((await compatibleFetch(PROJECTS, { method: 'POST' })).ok).toBe(true);
+  });
+
+  it('asks after a proxy’s 404 to a request whether the server is there, before the next', async () => {
+    const PROJECTS = 'https://throw.example/api/projects';
+    fetcher.mockResolvedValueOnce(
+      new Response(JSON.stringify(compatible), { headers: { [API_PROTOCOL_HEADER]: '1' } }),
+    );
+    const { checkCompatibility, compatibleFetch } = await import('./compatibility');
+    await checkCompatibility(true);
+    fetcher.mockImplementation(async () => new Response('Not found', { status: 404 }));
+    // The check from before still counts, so this one is sent.
+    expect((await compatibleFetch(PROJECTS, { method: 'POST' })).status).toBe(404);
+    fetcher.mockClear();
+    // An error like that of a lost connection, over which no change is called blocked.
+    await expect(compatibleFetch(PROJECTS, { method: 'POST' })).rejects.toThrow(
+      'Could not check API compatibility',
+    );
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends nothing to a server that has yet to answer the check', async () => {
+    fetcher.mockResolvedValueOnce(new Response('Not found', { status: 404 }));
+    const { compatibleFetch } = await import('./compatibility');
+    await expect(
+      compatibleFetch('https://throw.example/api/projects', { method: 'POST' }),
+    ).rejects.toThrow('Could not check API compatibility');
+    expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
   it('detects an upgrade that races a successful bootstrap check', async () => {

@@ -14,7 +14,9 @@ loses or corrupts data. Throw takes Catch's protocol gate.
 **Clients state a protocol version and the server states a range.** Every data request
 carries `X-Throw-Protocol`. The server answers 426 with its supported range when the
 version is outside it. `GET /api/compatibility` returns the range without a header, so a
-client can check before sending anything.
+client can check before sending anything. Every Throw server has that route, so a 404 there comes from
+a proxy whose server is away, or from something else. The device sends nothing, keeps what it knows of the
+server and asks again; it does not ask for a server update.
 
 **Bootstrap requests are never gated.** Health, compatibility, authenticated version/release discovery and auth routes work for any
 client, so an incompatible one can still tell the user what to update.

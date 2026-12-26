@@ -199,51 +199,32 @@ export function checkCompatibility(force = false): Promise<void> {
       cache: 'no-store',
       signal: AbortSignal.timeout(10_000),
     });
-    // Not a Throw server, or one behind a proxy that hides the route. Never send it writes.
-    if (response.status === 404) {
-      taskSize.remember(server, false);
-      statusColor.remember(server, false);
-      workflowInstructions.remember(server, false);
-      mcpInstructionWrites.remember(server, false);
-      mcpSettingWrites.remember(server, false);
-      commentReactions.remember(server, false);
-      customProjectIcons.remember(server, false);
-      commentReplies.remember(server, false);
-      agentAccess.remember(server, false);
-      multiAgentTokens.remember(server, false);
-      linkPreviews.remember(server, false);
-      reminders.remember(server, false);
-      commentReads.remember(server, false);
-      notifications.remember(server, false);
-      githubLinksServer.set(null);
-      githubReleasesServer.set(null);
-      updateSyncStatus({ incompatibility: 'server-too-old' });
-    } else {
-      if (!response.ok) throw new CheckError(response);
-      const range = compatibilitySchema.safeParse(await response.json());
-      // A malformed bootstrap response is retryable, never a Zod write-validation failure.
-      if (!range.success) throw new Error('Could not verify API compatibility');
-      marksAnswers = response.headers.has(API_PROTOCOL_HEADER);
-      taskSize.remember(server, range.data.taskSize);
-      statusColor.remember(server, range.data.statusColor);
-      workflowInstructions.remember(server, range.data.workflowInstructions);
-      mcpInstructionWrites.remember(server, range.data.mcpInstructionWrites);
-      mcpSettingWrites.remember(server, range.data.mcpSettingWrites);
-      commentReactions.remember(server, range.data.commentReactions);
-      customProjectIcons.remember(server, range.data.customProjectIcons);
-      commentReplies.remember(server, range.data.commentReplies);
-      agentAccess.remember(server, range.data.agentAccess);
-      multiAgentTokens.remember(server, range.data.multiAgentTokens);
-      linkPreviews.remember(server, range.data.linkPreviews);
-      reminders.remember(server, range.data.reminders);
-      commentReads.remember(server, range.data.commentReads);
-      notifications.remember(server, range.data.notifications);
-      githubLinksServer.set(range.data.githubTaskLinks ? server : null);
-      githubReleasesServer.set(range.data.githubReleases ? server : null);
-      updateSyncStatus({
-        incompatibility: protocolCompatibility(API_PROTOCOL_VERSION, range.data),
-      });
-    }
+    // Every Throw server has this route. Without it, this is a proxy whose server is restarting, or
+    // something else. Nothing is sent, and it is asked again.
+    if (!response.ok) throw new CheckError(response);
+    const range = compatibilitySchema.safeParse(await response.json());
+    // A malformed bootstrap response is retryable, never a Zod write-validation failure.
+    if (!range.success) throw new Error('Could not verify API compatibility');
+    marksAnswers = response.headers.has(API_PROTOCOL_HEADER);
+    taskSize.remember(server, range.data.taskSize);
+    statusColor.remember(server, range.data.statusColor);
+    workflowInstructions.remember(server, range.data.workflowInstructions);
+    mcpInstructionWrites.remember(server, range.data.mcpInstructionWrites);
+    mcpSettingWrites.remember(server, range.data.mcpSettingWrites);
+    commentReactions.remember(server, range.data.commentReactions);
+    customProjectIcons.remember(server, range.data.customProjectIcons);
+    commentReplies.remember(server, range.data.commentReplies);
+    agentAccess.remember(server, range.data.agentAccess);
+    multiAgentTokens.remember(server, range.data.multiAgentTokens);
+    linkPreviews.remember(server, range.data.linkPreviews);
+    reminders.remember(server, range.data.reminders);
+    commentReads.remember(server, range.data.commentReads);
+    notifications.remember(server, range.data.notifications);
+    githubLinksServer.set(range.data.githubTaskLinks ? server : null);
+    githubReleasesServer.set(range.data.githubReleases ? server : null);
+    updateSyncStatus({
+      incompatibility: protocolCompatibility(API_PROTOCOL_VERSION, range.data),
+    });
     checkedUntil = Date.now() + 60_000;
     if (unreachable) tryAgainSoon();
     unreachable = false;
@@ -312,6 +293,9 @@ export const compatibleFetch: typeof fetch = async (input, init) => {
   headers.set(API_PROTOCOL_HEADER, String(API_PROTOCOL_VERSION));
   const response = await fetch(input, { ...init, credentials: credentialsFor(headers), headers });
   if (response.status === 401 && !sentStaleToken(headers)) updateSyncStatus({ signedOut: true });
+  // Something else answered, as a proxy does while the server restarts. The next request asks first
+  // whether the server is there: if not, it is offline, and nothing blocks its changes.
+  if (!response.ok && !mayBeOwnAnswer(response)) checkedUntil = 0;
   await observeProtocolResponse(response);
   return response;
 };
