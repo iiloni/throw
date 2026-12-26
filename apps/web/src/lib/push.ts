@@ -218,6 +218,8 @@ const forgetEnabled = () => {
 /** Turns notifications off for the browser: every account signed in on it stops ringing here. */
 export function disablePush() {
   if (android()) {
+    // Also for an account whose sign-out was cut short (`resumePush`).
+    forgetEnabled();
     return native()
       .then((bridge) => bridge.disable())
       .then(refreshPushState);
@@ -315,7 +317,12 @@ export async function dropPushSubscription() {
  */
 export async function stopRinging(account: Account | null) {
   if (android()) {
-    return (await native()).clear(account?.user.id);
+    const bridge = await native();
+    // Clearing turns them off for the phone. A mark left by an earlier sign-out that was cut short
+    // stays.
+    if (account && (await bridge.state().catch(() => null)) === 'on')
+      writeItem(enabledKey(account.user.id), LEAVING);
+    return bridge.clear(account?.user.id);
   }
   if (!supported()) return;
   if (!account) {
@@ -364,6 +371,16 @@ export function syncPush() {
  */
 export async function resumePush(userId: string) {
   if (readItem(enabledKey(userId)) !== LEAVING) return;
+  if (android()) {
+    try {
+      await (await native()).resume();
+      writeItem(enabledKey(userId), null);
+      await refreshPushState();
+    } catch (error) {
+      console.error('Could not turn Android reminders back on', error);
+    }
+    return;
+  }
   writeItem(enabledKey(userId), 'true');
   await syncPush();
 }

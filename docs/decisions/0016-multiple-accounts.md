@@ -77,7 +77,8 @@ midway, the account is still signed in, and its marker would refuse every change
 holds a Web Lock while it runs. A page of that account waits for the lock, whether it is open or
 loads later, and removes the marker if the account is still listed. If notifications were on, it
 also subscribes the browser to push again, as the sign-out may have got as far as dropping that
-(`resumePush`). Without Web Locks (plain HTTP) it allows 30 seconds for the sign-out instead.
+(`resumePush`), or turns the Android app's reminders on again. Without Web Locks (plain HTTP) it
+allows 30 seconds for the sign-out instead.
 Finishing the sign-out would delete the account's queued changes with nobody there to ask. The
 cost is that the account stays on the device until it is signed out again; if the server had
 already ended the session, the app asks to sign in again.
