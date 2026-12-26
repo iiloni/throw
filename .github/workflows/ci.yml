@@ -11,6 +11,11 @@ on:
     types: [checks_requested]
   workflow_dispatch:
   workflow_call:
+  # The full suite on `main`. This is also the switch that makes a merge run only `check`, and
+  # releases stop while a full run is red (scripts/change-scope.ts, docs/ci.md). Bounce, Dial and
+  # Catch start in the hours between, because all four share GitHub's limit on machines.
+  schedule:
+    - cron: '23 0,4,8,12,16,20 * * *'
 
 permissions:
   contents: read
@@ -79,7 +84,7 @@ jobs:
         run: node scripts/change-scope.ts
       # Preserve the release queue and its explicit retry policy before consulting PRs.
       - id: exact
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/wait-for-ci.ts check
@@ -94,13 +99,14 @@ jobs:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           NEEDS_CHECKS: ${{ steps.exact.outputs.run_checks }}
           SINGLE_PUSH: ${{ steps.scope.outputs.single_push }}
+          SCOPE: ${{ steps.scope.outputs.scope }}
           APPROVING: ${{ github.event.action == 'labeled' && github.event.label.name == 'merge on pass' }}
-          E2E_REQUESTED: ${{ steps.scope.outputs.scope != 'docs' && steps.scope.outputs.scope != 'native' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'merge on pass') || contains(github.event.pull_request.labels.*.name, 'run e2e')) }}
+          E2E_REQUESTED: ${{ steps.scope.outputs.scope != 'docs' && steps.scope.outputs.scope != 'merged' && steps.scope.outputs.scope != 'native' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'merge on pass') || contains(github.event.pull_request.labels.*.name, 'run e2e')) }}
         run: |
           echo "run_e2e=$E2E_REQUESTED" >> "$GITHUB_OUTPUT"
           if [[ "$NEEDS_CHECKS" == false ]]; then
             echo 'run_checks=false' >> "$GITHUB_OUTPUT"
-          elif [[ "$GITHUB_RUN_ATTEMPT" == 1 && "$E2E_REQUESTED" == true &&
+          elif [[ "$GITHUB_RUN_ATTEMPT" == 1 && ( "$E2E_REQUESTED" == true || "$SCOPE" == merged ) &&
                   ( "$SINGLE_PUSH" == true || "$APPROVING" == true ) ]]; then
             node scripts/pr-ci-reuse.ts
           else
@@ -213,10 +219,21 @@ jobs:
       # The bare check runner already ran unit tests. Only these need Postgres.
       - if: env.PROJECT == 'android' && matrix.shard == 1 && (needs.reuse.outputs.scope == 'full' || needs.reuse.outputs.scope == 'server')
         run: ./scripts/dev.sh exec pnpm --filter @throw/server test .integration.test.ts
+        id: postgres
+      # For the job that repeats failures, which reads the other tests from Playwright's reports.
+      - if: failure() && steps.postgres.outcome == 'failure'
+        run: |
+          mkdir -p "$RUNNER_TEMP/e2e-report"
+          echo './scripts/dev.sh exec pnpm --filter @throw/server test .integration.test.ts' \
+            > "$RUNNER_TEMP/e2e-report/postgres.failed"
       - if: env.PROJECT == 'android' && matrix.shard == 1 && (needs.reuse.outputs.scope != 'web' || needs.reuse.outputs.specs != '')
-        run: ./scripts/dev.sh e2e --project=api --workers=1
-      - if: env.PROJECT != 'selected'
-        run: ./scripts/dev.sh e2e --project=$PROJECT --shard=${{ matrix.shard }}/${{ strategy.job-total }} --workers=1
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/e2e-report/api.json
+        run: ./scripts/dev.sh e2e --project=api --workers=1 --reporter=list,json
+      - if: env.PROJECT == 'desktop' || env.PROJECT == 'android'
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/e2e-report/shard.json
+        run: ./scripts/dev.sh e2e --project=$PROJECT --shard=${{ matrix.shard }}/${{ strategy.job-total }} --workers=1 --reporter=list,json
       # One stack, all applicable projects (including API), no empty shards.
       - if: env.PROJECT == 'selected'
         env:
@@ -227,6 +244,15 @@ jobs:
           # Playwright matches each argument as a regular expression.
           for i in "${!files[@]}"; do files[i]="/${files[i]//./\\.}$"; done
           ./scripts/dev.sh e2e --workers=1 "${files[@]}"
+      - if: env.PROJECT == 'repeat'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: e2e-report-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/failures
+      - if: env.PROJECT == 'repeat'
+        run: |
+          mkdir -p "$RUNNER_TEMP/failures"
+          node scripts/repeat-failures.ts "$RUNNER_TEMP/failures"
       - if: failure()
         run: ./scripts/dev.sh logs-once
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -234,6 +260,13 @@ jobs:
         with:
           name: playwright-${{ env.PROJECT }}-${{ matrix.shard }}
           path: test-results
+          retention-days: 7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: failure() && env.PROJECT != 'repeat'
+        with:
+          name: e2e-report-${{ github.run_attempt }}-${{ env.PROJECT }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/e2e-report
+          if-no-files-found: ignore
           retention-days: 7
 
   e2e-android:
@@ -258,6 +291,22 @@ jobs:
         shard: [1]
     env:
       PROJECT: selected
+    steps: *e2e-steps
+
+  # After a full run on `main` failed, repeats each failed test 10 times by itself on the same
+  # commit. Red means that something failed again. Green means it did not, and that the failed
+  # jobs should be rerun. The tool that watches these runs goes by this job's name and result, and
+  # reruns them once (docs/ci.md, "Full runs on main").
+  repeat-failures:
+    name: repeat failures
+    needs: [reuse, check, android-build, e2e-desktop, e2e-android]
+    if: ${{ !cancelled() && contains(needs.*.result, 'failure') && github.run_attempt == 1 && needs.reuse.outputs.run_checks == 'true' && needs.reuse.outputs.scope == 'full' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && needs.reuse.outputs.on_main == 'true') }}
+    runs-on: ubuntu-latest
+    # Running into this counts as failing again.
+    timeout-minutes: 60
+    env:
+      PROJECT: repeat
+      CHECK_RESULT: ${{ needs.check.result }}
     steps: *e2e-steps
 
   # One result per project under the names the release workflow waits for

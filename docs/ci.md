@@ -79,12 +79,16 @@ test slots on the development machine. It is never required, is not part of `val
 nothing about whether a PR can merge. The branch has to be pushed and must contain `e2e.yml`.
 
 ```bash
-gh workflow run e2e.yml --ref <branch> -f specs='e2e/tasks.spec.ts e2e/tags.spec.ts'
-gh workflow run e2e.yml --ref <branch> -f specs=e2e/auth.spec.ts -f name='another site' \
+node scripts/start-e2e.ts --ref <branch> -f specs='e2e/tasks.spec.ts e2e/tags.spec.ts'
+node scripts/start-e2e.ts --ref <branch> -f specs=e2e/auth.spec.ts -f name='another site' \
   -f layout=both -f repeat=20 -f machines=3
 gh run list --workflow e2e.yml --branch <branch>
 gh run download <run id>
 ```
+
+[The first command](../scripts/start-e2e.ts) prints the link of the run. With a `repeat` above 1 it
+first waits until GitHub has room, for an hour at most, so agents run it in the background. Without
+repeats it starts at once.
 
 | Input | Meaning | Default |
 | --- | --- | --- |
@@ -377,10 +381,10 @@ For such a change:
   `checks before approval` and stays blocked like any other.
 - `run e2e` still starts the full suite, and `validation` then waits for it. Agents do not add it
   to such a PR.
-- The push to `main` skips E2E as well. That run is green without being a full pass.
+- The push to `main` runs `check` alone as well. That run is green without being a full pass.
   Manual CI requests and merge groups always run everything.
 
-A batch push or missing base on `main` always takes the full plan.
+A batch push or missing base on `main` counts as code.
 
 ## What gets merged
 
@@ -401,22 +405,46 @@ requires. [The reuse helper](../scripts/pr-ci-reuse.ts) verifies the merged PR a
 latest successful gate against that parent and tree. It checks the jobs for exactly
 that scope or a full suite, following an approval back to the draft's full test run
 when needed. For example, a spec-only pass can cover the same spec-only squash.
-A changed base, tree mismatch, failed latest run or missing evidence triggers full CI.
-An explicit rerun bypasses PR tree reuse.
+A changed base, tree mismatch, failed latest run or missing evidence means that `main` runs
+`check` itself. An explicit rerun bypasses PR tree reuse.
 
 For both release channels, [Release](../scripts/wait-for-ci.ts) first looks for a full
 pass on the exact tagged commit. Otherwise it waits for pending CI and independently
-checks the approved PR using the same verifier. The tag must point to the squash, with
-the tested tree and single parent. Release recomputes the PR scope from that diff,
-including documentation-only changes, and checks the actual jobs. Skipped jobs on
-`main` alone never qualify. Missing or mismatched evidence triggers full CI on the tag.
+checks the approved PR using the same verifier, and accepts it only if the PR ran the full suite.
+A partial pass is not enough, since the commit before it may only have been checked. The tag must
+point to the squash, with the tested tree and single parent. Skipped jobs on `main` alone never
+qualify. Missing or mismatched evidence triggers full CI on the tag.
 Failed CI on the commit still requires an explicit retry. Manual CI (including that
 fallback) and merge groups never use PR tree evidence.
 
-A red `main` only blocks releasing that commit. Agents finish with their own PR merged
-and do not watch `main` afterwards; when `main` needs to be green again, the maintainer
-starts an agent for that. An agent whose PR fails on something that also fails on `main`
-reports it rather than fixing it in that PR.
+Agents finish with their own PR merged and do not watch `main` afterwards. A tool watches the
+[full runs](#full-runs-on-main) and has an agent started when one fails. An agent whose PR fails on
+something that also fails on `main` reports it rather than fixing it in that PR.
+
+### Full runs on `main`
+
+After a merge, `main` runs `check` at most. It does not run the browser tests, the Android build
+or the tests that need Postgres. Its `validation` then says that it is not a full pass.
+
+Every 4 hours, CI runs the full suite on the newest commit instead, unless that commit already
+passed or failed one. GitHub can start it late. The `schedule` in `ci.yml` is the only switch:
+without it, every merge runs the full suite again and the rules below stop applying.
+
+**When a full run fails**, whether the schedule, a tag or a person started it, the job
+`repeat failures` repeats each failed test 10 times by itself on the same commit, and stops at
+the first failure. A tool on the development server (foundation's `tools/watch-full-runs.ts`)
+looks at the result every 15 minutes:
+
+- **Something failed again:** it files one task here, with what merged since the last green full
+  run, and tells the orchestrator, who starts a worker.
+- **Nothing did:** it reruns the failed jobs once. If they pass, it reports a flake. If not, the
+  failure counts as above.
+- **No full run started or finished:** it starts one after 5 hours, and reports it if that does
+  not help.
+
+**No release while a full run on `main` is red.** That includes promoting an older preview. It
+ends when that commit, or a later one, passes a full run. To release the fix itself, tag it:
+Release starts the full run it needs. Tags from before this rule still release without it.
 
 The workflow also handles `merge_group: checks_requested`: every merge group runs full
 validation without needing a PR label. If the repository later adopts a merge queue,
