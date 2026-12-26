@@ -10,6 +10,8 @@ export THROW_GID=${THROW_GID:-$(id -g)}
 source "$repo_root/scripts/turn-queue.sh"
 # shellcheck source=scripts/worktree-processes.sh
 source "$repo_root/scripts/worktree-processes.sh"
+# shellcheck source=scripts/android-device.sh
+source "$repo_root/scripts/android-device.sh"
 
 if [[ ! -f "$env_file" ]]; then
     "$repo_root/scripts/worktree.sh" init
@@ -173,19 +175,26 @@ case "$command" in
         # Runs on the host (adb, JDK, SDK). Both modes install the separate Throw Dev app.
         static=false
         usb=false
-        cap_args=()
-        for argument in "$@"; do
-            case "$argument" in
+        target=''
+        extra_args=()
+        while (($#)); do
+            case "$1" in
                 --static) static=true ;;
                 --usb) usb=true ;;
-                *) cap_args+=("$argument") ;;
+                --target | --target=*)
+                    if [[ $1 == --target ]]; then
+                        target=${2:-}
+                        [[ $# -eq 1 ]] || shift
+                    else
+                        target=${1#*=}
+                    fi
+                    [[ -n $target ]] || { echo "--target needs a serial, model or device name." >&2; exit 2; }
+                    ;;
+                *) extra_args+=("$1") ;;
             esac
+            shift
         done
-        command -v adb >/dev/null || { echo "adb not found; install Android platform-tools." >&2; exit 1; }
-        if ! adb devices | awk 'NR > 1 && $2 == "device" { found = 1 } END { exit !found }'; then
-            echo "No Android device connected. Plug in over USB or run 'adb connect <ip>:<port>'." >&2
-            exit 1
-        fi
+        android_select_device "$target"
         # So `down` and worktree removal can stop a live-reload session left running.
         record_android_session "$repo_root"
         "$repo_root/scripts/dev.sh" up
@@ -208,14 +217,20 @@ case "$command" in
             export THROW_DEV_SERVER_URL="http://$host:$port"
             pnpm --dir "$repo_root/apps/web" build
             echo "Installing bundled Throw Dev without live reload, using $THROW_DEV_SERVER_URL for the API."
-            pnpm --dir "$repo_root/apps/web" exec cap run android "${forward[@]}" "${cap_args[@]}" --flavor dev
+            pnpm --dir "$repo_root/apps/web" exec cap sync android
+            (cd "$repo_root/apps/web/android" && ./gradlew assembleDevDebug "${extra_args[@]}")
+            ! $usb || android_forward_port "$port"
+            android_install "$repo_root/apps/web/android/app/build/outputs/apk/dev/debug/app-dev-debug.apk"
+            android_launch
         else
             unset THROW_DEV_SERVER_URL
             # Live reload ignores the copied assets, so any web build will do.
             [[ -f "$repo_root/apps/web/dist/index.html" ]] || pnpm --dir "$repo_root/apps/web" build
             echo "Live reload from http://$host:$port. Keep this running; Ctrl+C restores the Capacitor config."
+            cap_target=$(android_cap_target)
             pnpm --dir "$repo_root/apps/web" exec cap run android \
-                --live-reload --host "$host" --port "$port" "${forward[@]}" "${cap_args[@]}" --flavor dev
+                --live-reload --host "$host" --port "$port" "${forward[@]}" "${extra_args[@]}" \
+                --target "$cap_target" --flavor dev
         fi
         ;;
     shell)
@@ -291,11 +306,16 @@ Usage: ./scripts/dev.sh <command>
   test [args]         Unit tests (in the container)
   build [channel]     Build all packages (in the container; dev by default, or stable, preview)
   e2e [args]          Playwright from the host (2 or 4 workers; override with E2E_WORKERS)
-  android [--static] [--usb] [--target <id>]
+  android [--static] [--usb] [--target <device>]
                       Install Throw Dev on a connected device (host adb, JDK 21, SDK 36)
-                      Default: live reload; --static: bundled code for offline testing
+                      --target: a serial, the start of one, or part of the model or device
+                      name (or set ANDROID_SERIAL). Without it, a terminal gets the only
+                      physical device or is asked; agents and scripts must name one
+                      Default: live reload; --static: bundled code for offline testing,
+                      sending only what changed since the last install
                       --usb: forward this worktree's port through adb (USB or wireless adb)
-                      Other options pass to cap run; the channel is always dev
+                      Other options pass to cap run, or to Gradle with --static;
+                      the channel is always dev
   shell               Open a shell in the app container
   exec <command>      Run a command in the app container without a TTY
   backup [args]       Server backup CLI for this worktree
