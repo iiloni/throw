@@ -24,6 +24,11 @@ export async function attachmentLimits(workspaceId: string): Promise<AttachmentL
   const last = known.get(workspaceId);
   if (last && Date.now() - last.at < FRESH_MS) return last.limits;
   if (getSyncStatus().offline) return last?.limits ?? null;
+  return (await ask(workspaceId)) ?? last?.limits ?? null;
+}
+
+/** Asks the server, or resolves with null when it does not answer in time. */
+async function ask(workspaceId: string): Promise<AttachmentLimits | null> {
   let answer = asking.get(workspaceId);
   if (!answer) {
     answer = api
@@ -32,12 +37,12 @@ export async function attachmentLimits(workspaceId: string): Promise<AttachmentL
         known.set(workspaceId, { limits, at: Date.now() });
         return limits;
       })
-      .catch(() => last?.limits ?? null)
+      .catch(() => null)
       .finally(() => asking.delete(workspaceId));
     asking.set(workspaceId, answer);
   }
   const late = new Promise<AttachmentLimits | null>((resolve) =>
-    setTimeout(() => resolve(last?.limits ?? null), PATIENCE_MS),
+    setTimeout(() => resolve(null), PATIENCE_MS),
   );
   return Promise.race([answer, late]);
 }
@@ -48,6 +53,7 @@ export type RefusedFile = { name: string; reason: string };
 export function checkFiles(files: readonly File[], limits: AttachmentLimits | null) {
   const accepted: File[] = [];
   const refused: RefusedFile[] = [];
+  let isFull = false;
   let left = limits?.quotaBytes == null ? null : Math.max(0, limits.quotaBytes - limits.usedBytes);
   for (const file of files) {
     const type = attachmentMimeTypeSchema.safeParse(file.type).data ?? 'application/octet-stream';
@@ -59,16 +65,27 @@ export function checkFiles(files: readonly File[], limits: AttachmentLimits | nu
       );
     else if (limits && !attachmentTypeAllowed(type, limits.types))
       refuse('This server does not take files of this type.');
-    else if (left !== null && file.size > left)
+    else if (left !== null && file.size > left) {
+      isFull = true;
       refuse(
         left === 0
           ? 'The workspace has no room left for files.'
           : `It is ${formatSize(file.size)}, and the workspace has ${formatSize(left)} left for files.`,
       );
-    else {
+    } else {
       accepted.push(file);
       if (left !== null) left -= file.size;
     }
   }
-  return { accepted, refused };
+  return { accepted, refused, isFull };
+}
+
+/** `checkFiles` by what the server says. The room left in the workspace is never an old answer. */
+export async function sortFiles(workspaceId: string, files: readonly File[]) {
+  const limits = await attachmentLimits(workspaceId);
+  const sorted = checkFiles(files, limits);
+  if (!limits || !sorted.isFull) return sorted;
+  // Files may have been removed since.
+  const now = getSyncStatus().offline ? null : await ask(workspaceId);
+  return checkFiles(files, now ?? { ...limits, quotaBytes: null });
 }

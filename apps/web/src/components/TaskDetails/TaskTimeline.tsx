@@ -40,19 +40,19 @@ import {
 } from '@/lib/commentDrafts';
 import { FOCUS_COMMENT_EVENT, hasPendingComment, takePendingComment } from '@/lib/commentFocus';
 import { useMarkCommentsRead } from '@/lib/commentReads';
-import { addComment } from '@/lib/comments';
+import { addComment, deleteComment } from '@/lib/comments';
 import { useCommentReactionsSupport, useCommentRepliesSupport } from '@/lib/compatibility';
 import { haptics } from '@/lib/haptics';
 import { springs } from '@/lib/motion';
 import { getServerUrl } from '@/lib/serverUrl';
 import { useShortcut } from '@/lib/shortcuts';
-import { readStagedFiles, useStagedFiles } from '@/lib/stagedFiles';
+import { readStagedFiles, stageFiles, useStagedFiles } from '@/lib/stagedFiles';
 import { usePersistentState } from '@/lib/storage';
 import { cn } from '@/lib/utils';
 import { CommentComposer } from './CommentComposer';
 import { lightComment } from './CommentReply';
 import { CommentList, CommentPrompt } from './Comments';
-import type { HistoryContext } from './history';
+import { type HistoryContext, hasCommentText } from './history';
 import { TaskHistory } from './TaskHistory';
 import { activitySurface } from './timelineParts';
 
@@ -358,7 +358,10 @@ function revealPosted(
         instant,
         // Its text takes its editor in its turn (THR-284), which can change its height after
         // the scroll has otherwise come to rest.
-        until: () => item.querySelector('.bn-editor, [data-files]') !== null,
+        until: () =>
+          item.querySelector('.bn-editor') !== null ||
+          (item.querySelector('.comment-body') === null &&
+            item.querySelector('[data-files]') !== null),
         onSettle: end,
       },
     );
@@ -926,7 +929,12 @@ export function TaskTimeline({
         const id = addComment(task.id, body, repliesSupported ? (replyTarget?.id ?? null) : null);
         storeCommentReply(task.id, null);
         haptics.success();
-        void addFiles(task.id, files, id);
+        void addFiles(task.id, files, id).then(({ ids: kept, failed }) => {
+          if (!failed.length) return;
+          // They are picked still, for another try, and a comment that was only them goes again.
+          stageFiles(task.id, failed);
+          if (!kept.length && !hasCommentText(body)) deleteComment(id);
+        });
         setComposingFor(null);
         // Before the thread changes: React commits it once this has returned.
         showPosted(id);

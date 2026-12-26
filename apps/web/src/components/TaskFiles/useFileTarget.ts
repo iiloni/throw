@@ -55,6 +55,8 @@ export function useFileTarget(
     const onDragStart = () => {
       isOwnDrag = true;
     };
+    // Its element can be gone by the end, as text moved in the editor is, and then sends no
+    // `dragend`. A pointer that moves, or a drop, says the same.
     const onDragEnd = () => {
       isOwnDrag = false;
     };
@@ -82,7 +84,9 @@ export function useFileTarget(
       if (event.relatedTarget === null) clear();
     };
     const onDrop = (event: DragEvent) => {
-      if (!holdsFiles(event) || !reachable()) return;
+      const isFiles = holdsFiles(event);
+      onDragEnd();
+      if (!isFiles || !reachable()) return;
       clear();
       const zone = elementOf(event.target)?.closest(ZONE) ?? null;
       if (zone !== ref.current) {
@@ -111,6 +115,7 @@ export function useFileTarget(
     };
     window.addEventListener('dragstart', onDragStart, true);
     window.addEventListener('dragend', onDragEnd, true);
+    window.addEventListener('pointermove', onDragEnd, true);
     window.addEventListener('dragenter', onDrag, true);
     window.addEventListener('dragover', onDrag, true);
     window.addEventListener('dragleave', onDragLeave, true);
@@ -120,6 +125,7 @@ export function useFileTarget(
       clear();
       window.removeEventListener('dragstart', onDragStart, true);
       window.removeEventListener('dragend', onDragEnd, true);
+      window.removeEventListener('pointermove', onDragEnd, true);
       window.removeEventListener('dragenter', onDrag, true);
       window.removeEventListener('dragover', onDrag, true);
       window.removeEventListener('dragleave', onDragLeave, true);

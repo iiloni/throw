@@ -8,33 +8,60 @@ import { holdUpdateReload } from './useUpdateReloadBlocked';
  * task keeps them, but a reload does not.
  */
 export type StagedFile = { id: string; file: File };
+type Draft = {
+  files: readonly StagedFile[];
+  /** How many times files are being checked before they join it. */
+  checking: number;
+};
 
-const none: readonly StagedFile[] = [];
-const drafts = createStore<Readonly<Record<string, readonly StagedFile[]>>>({});
+const empty: Draft = { files: [], checking: 0 };
+const drafts = createStore<Readonly<Record<string, Draft>>>({});
+/** Raised each time a draft is cleared, for files that were still being checked for it. */
+const cleared = new Map<string, number>();
 let release: (() => void) | null = null;
 
-function set(draft: string, files: readonly StagedFile[]) {
-  const { [draft]: _, ...others } = drafts.get();
-  const next = files.length ? { ...others, [draft]: files } : others;
-  drafts.set(next);
+const read = (draft: string) => drafts.get()[draft] ?? empty;
+
+function change(draft: string, changes: Partial<Draft>) {
+  const { [draft]: current = empty, ...others } = drafts.get();
+  const next = { ...current, ...changes };
+  const all = next.files.length || next.checking ? { ...others, [draft]: next } : others;
+  drafts.set(all);
   // They are nowhere else, so an update waits for them as it does for text.
-  if (Object.keys(next).length) release ??= holdUpdateReload();
+  if (Object.keys(all).length) release ??= holdUpdateReload();
   else {
     release?.();
     release = null;
   }
 }
 
-export const useStagedFiles = (draft: string) => drafts.use()[draft] ?? none;
-export const readStagedFiles = (draft: string) => drafts.get()[draft] ?? none;
+export const useStagedFiles = (draft: string) => (drafts.use()[draft] ?? empty).files;
+/** Whether files are still being checked for the draft, which must not be sent without them. */
+export const useIsStaging = (draft: string) => (drafts.use()[draft] ?? empty).checking > 0;
+export const readStagedFiles = (draft: string) => read(draft).files;
 
 export const stageFiles = (draft: string, files: readonly File[]) =>
-  set(draft, [...readStagedFiles(draft), ...files.map((file) => ({ id: uuidv7(), file }))]);
+  change(draft, {
+    files: [...read(draft).files, ...files.map((file) => ({ id: uuidv7(), file }))],
+  });
+
+/** Stages what `check` accepts, unless the draft was sent or cancelled meanwhile. */
+export async function stageChecked(draft: string, check: Promise<readonly File[]>) {
+  const before = cleared.get(draft);
+  const isOpen = () => cleared.get(draft) === before;
+  change(draft, { checking: read(draft).checking + 1 });
+  try {
+    const files = await check;
+    if (isOpen()) stageFiles(draft, files);
+  } finally {
+    if (isOpen()) change(draft, { checking: read(draft).checking - 1 });
+  }
+}
 
 export const unstageFile = (draft: string, id: string) =>
-  set(
-    draft,
-    readStagedFiles(draft).filter((staged) => staged.id !== id),
-  );
+  change(draft, { files: read(draft).files.filter((staged) => staged.id !== id) });
 
-export const clearStagedFiles = (draft: string) => set(draft, none);
+export function clearStagedFiles(draft: string) {
+  cleared.set(draft, (cleared.get(draft) ?? 0) + 1);
+  change(draft, empty);
+}

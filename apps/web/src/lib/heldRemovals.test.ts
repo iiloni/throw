@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 vi.mock('./serverUrl', () => ({ getServerUrl: () => 'https://throw.test' }));
-const { forgetHeldRemovals, HeldRemovals, heldRemovalCount } = await import('./heldRemovals');
+const { forgetHeldRemovals, HeldRemovals, heldRemovalIds } = await import('./heldRemovals');
 
 function tab(here: boolean | null = true) {
   const state = { here };
@@ -28,7 +28,7 @@ it('removes nothing until Undo is over, and then once', async () => {
   const one = tab();
   one.held.hold('a');
   expect(one.held.has('a')).toBe(true);
-  expect(heldRemovalCount('me')).toBe(1);
+  expect(heldRemovalIds('me')).toEqual(['a']);
   expect(one.remove).not.toHaveBeenCalled();
   await Promise.all([one.held.settle('a'), one.held.settle('a')]);
   expect(one.remove).toHaveBeenCalledTimes(1);
@@ -55,7 +55,7 @@ it('is made by the next page when the one that offered Undo has gone', async () 
   expect(next.remove).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(5000);
   expect(next.remove).toHaveBeenCalledWith('a');
-  expect(heldRemovalCount('me')).toBe(0);
+  expect(heldRemovalIds('me')).toEqual([]);
 });
 
 it('waits for a row that may still be on its way, and drops one for a file that is gone', async () => {
@@ -93,5 +93,5 @@ it('keeps a clock that was set back from holding it for longer', async () => {
 it('is forgotten with the account', () => {
   tab().held.hold('a');
   forgetHeldRemovals('me');
-  expect(heldRemovalCount('me')).toBe(0);
+  expect(heldRemovalIds('me')).toEqual([]);
 });

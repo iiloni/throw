@@ -8,7 +8,7 @@ vi.mock('./syncStatus', () => ({ getSyncStatus: () => ({ offline: fake.offline }
 const limits = (changes: Partial<AttachmentLimits> = {}) =>
   ({
     maxBytes: 1024 * 1024,
-    types: null,
+    types: ['*/*'],
     quotaBytes: null,
     usedBytes: 0,
     ...changes,
@@ -46,6 +46,25 @@ it('counts files against the room that is left, one after the other', async () =
   );
   expect(accepted.map(({ name }) => name)).toEqual(['a.png', 'c.png']);
   expect(refused[0]?.name).toBe('b.png');
+});
+
+it('asks again before it says that the workspace is full', async () => {
+  const { attachmentLimits, sortFiles } = await import('./attachmentLimits');
+  const full = limits({ quotaBytes: 100, usedBytes: 100 });
+  fake.ask.mockResolvedValue(full);
+  await attachmentLimits('w');
+  expect((await sortFiles('w', [file('a.png', 10)])).refused).toHaveLength(1);
+  // A file was removed since.
+  fake.ask.mockResolvedValue(limits({ quotaBytes: 100, usedBytes: 0 }));
+  expect((await sortFiles('w', [file('a.png', 10)])).accepted).toHaveLength(1);
+});
+
+it('leaves the room in the workspace to the server while offline', async () => {
+  const { attachmentLimits, sortFiles } = await import('./attachmentLimits');
+  fake.ask.mockResolvedValue(limits({ quotaBytes: 100, usedBytes: 100 }));
+  await attachmentLimits('w');
+  fake.offline = true;
+  expect((await sortFiles('w', [file('a.png', 10)])).accepted).toHaveLength(1);
 });
 
 it('lets the server decide when it says nothing', async () => {

@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { toast } from 'sonner';
 import { findAttachmentLink, findAttachmentSource, type TaskAttachment } from '@/lib/attachments';
+import { isViewable } from './fileText';
 
 const isNative = Capacitor.isNativePlatform();
 
@@ -21,8 +22,7 @@ const unavailable = () =>
  * through this, with the files of the same list to page between. Until then the browser shows it.
  */
 export async function openAttachment(file: TaskAttachment, _files: readonly TaskAttachment[]) {
-  // A browser only draws or plays these. Anything else would be downloaded under another name.
-  if (file.kind === 'file') return saveAttachment(file);
+  if (!isViewable(file)) return saveAttachment(file);
   if (isNative) {
     const link = await findAttachmentLink(file).catch(() => null);
     if (link) window.open(link, '_blank');
@@ -33,11 +33,12 @@ export async function openAttachment(file: TaskAttachment, _files: readonly Task
   const tab = window.open('', '_blank');
   if (tab) tab.opener = null;
   const url = await findAttachmentSource(file, 'original').catch(() => null);
-  if (url && tab) tab.location.replace(url);
-  else {
-    tab?.close();
-    unavailable();
-  }
+  if (url && tab) return tab.location.replace(url);
+  tab?.close();
+  if (!url) return void unavailable();
+  toast.error('The browser blocked the new tab', {
+    description: 'Allow pop-ups for Throw, or save the file from its menu.',
+  });
 }
 
 /** Saves a file to the device, under its name. */

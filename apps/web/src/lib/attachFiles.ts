@@ -1,5 +1,5 @@
 import { toast } from 'sonner';
-import { attachmentLimits, checkFiles, type RefusedFile } from './attachmentLimits';
+import { type RefusedFile, sortFiles } from './attachmentLimits';
 import { addAttachment } from './attachments';
 import { haptics } from './haptics';
 import { createStore } from './store';
@@ -24,26 +24,40 @@ function tellRefused(refused: readonly RefusedFile[]) {
 /** The files that the server would take. The user is told of the others. */
 export async function acceptFiles(workspaceId: string, files: readonly File[]) {
   if (!files.length) return [];
-  const { accepted, refused } = checkFiles(files, await attachmentLimits(workspaceId));
+  const { accepted, refused } = await sortFiles(workspaceId, files);
   tellRefused(refused);
   return accepted;
 }
 
 /** A file just added here, for the list that has it to bring into view. */
 export const addedFile = createStore<string | null>(null);
+/** How long a list has to do so. The task can have been closed, and must not scroll once reopened. */
+const REVEAL_MS = 3000;
 
-/** Adds files that were accepted, in order. Resolves with the ids of those the device kept. */
+function reveal(id: string) {
+  addedFile.set(id);
+  setTimeout(() => {
+    if (addedFile.get() === id) addedFile.set(null);
+  }, REVEAL_MS);
+}
+
+/**
+ * Adds files that were accepted, in order. Resolves with the ids of those the device kept, and with
+ * the files that it could not, of which the user is told.
+ */
 export async function addFiles(
   taskId: string,
   files: readonly File[],
   commentId: string | null = null,
 ) {
   const ids: string[] = [];
+  const failed: File[] = [];
   const refused: RefusedFile[] = [];
   for (const file of files) {
     try {
       ids.push(await addAttachment(taskId, file, commentId));
     } catch (error) {
+      failed.push(file);
       refused.push({
         name: file.name,
         reason: error instanceof Error ? error.message : 'This device could not keep it.',
@@ -51,7 +65,7 @@ export async function addFiles(
     }
   }
   tellRefused(refused);
-  return ids;
+  return { ids, failed };
 }
 
 /** Whether something is being written, which a list of files must not scroll away. */
@@ -65,10 +79,10 @@ export async function attachToTask(
   task: { id: string; workspaceId: string },
   files: readonly File[],
 ) {
-  const ids = await addFiles(task.id, await acceptFiles(task.workspaceId, files));
+  const { ids } = await addFiles(task.id, await acceptFiles(task.workspaceId, files));
   const last = ids.at(-1);
   if (!last) return;
   haptics.success();
   if (isWriting()) toast(ids.length === 1 ? 'File attached' : `${ids.length} files attached`);
-  else addedFile.set(last);
+  else reveal(last);
 }

@@ -1047,7 +1047,7 @@ takes no files, nothing offers to add any.
   and Try again.
 - **Changing.** Each file's menu opens, saves, renames and removes it. Removing offers Undo for eight
   seconds, and the removal is only made after that. Until there is a viewer, opening shows an image,
-  video or audio in the browser and saves any other file.
+  video or audio that the browser can show in a new tab, and saves any other file.
 - **Comments.** The composer's paperclip, a drop or a paste adds files to the comment being written, and
   they are sent with it. A comment can be files alone. Only its author can change them. Files of a
   comment that is not posted yet are lost on a reload, unlike its text.

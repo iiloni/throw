@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { renameAttachment } from '@/lib/attachments';
 import { haptics } from '@/lib/haptics';
 import { createStore } from '@/lib/store';
+import { holdUpdateReload } from '@/lib/useUpdateReloadBlocked';
 
 const renaming = createStore<Pick<Attachment, 'id' | 'name'> | null>(null);
 
@@ -38,6 +39,8 @@ function RenameForm({
   const [error, setError] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const id = useId();
+  const isChanged = name !== file.name;
+  useEffect(() => (isChanged ? holdUpdateReload() : undefined), [isChanged]);
   useEffect(() => {
     // After the menu it came from has let go of focus. The extension is seldom what changes.
     const frame = requestAnimationFrame(() => {

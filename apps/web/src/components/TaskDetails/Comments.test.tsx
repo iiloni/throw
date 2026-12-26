@@ -3,7 +3,7 @@ import { type Comment, type CommentReaction, mentionLink, type mentionNames } fr
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LONG_PRESS_MS } from '@/components/ui/context-menu';
 import { haptics } from '@/lib/haptics';
-import { clearStagedFiles, readStagedFiles, stageFiles } from '@/lib/stagedFiles';
+import { clearStagedFiles, readStagedFiles, stageChecked, stageFiles } from '@/lib/stagedFiles';
 import { CommentComposer } from './CommentComposer';
 import { CommentList, CommentPrompt } from './Comments';
 
@@ -724,6 +724,41 @@ describe('files on a comment', () => {
     act(() => stageFiles(attachTo.draft, [file]));
     fireEvent.click(send);
     expect(onSave).toHaveBeenCalledWith([{ type: 'paragraph' }], [file]);
+    expect(readStagedFiles(attachTo.draft)).toEqual([]);
+  });
+
+  it('waits for files that are still being checked, and drops them once it is closed', async () => {
+    let answer = (_: File[]) => {};
+    const check = () =>
+      new Promise<File[]>((resolve) => {
+        answer = resolve;
+      });
+    render(
+      <CommentComposer
+        initialContent={body('Text')}
+        attachTo={attachTo}
+        onSave={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    const save = screen.getByRole('button', { name: 'Save' });
+    let staging = Promise.resolve();
+    act(() => {
+      staging = stageChecked(attachTo.draft, check());
+    });
+    expect(save).toBeDisabled();
+    await act(async () => {
+      answer([file]);
+      await staging;
+    });
+    expect(save).toBeEnabled();
+    expect(readStagedFiles(attachTo.draft)).toHaveLength(1);
+    act(() => {
+      staging = stageChecked(attachTo.draft, check());
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    answer([file]);
+    await staging;
     expect(readStagedFiles(attachTo.draft)).toEqual([]);
   });
 

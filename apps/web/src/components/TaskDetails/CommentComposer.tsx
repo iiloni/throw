@@ -12,7 +12,7 @@ import { ScrollArea, ScrollAreaViewport, ScrollBar } from '@/components/ui/scrol
 import { acceptFiles } from '@/lib/attachFiles';
 import { attachmentLimits } from '@/lib/attachmentLimits';
 import { readCommentDraft, storeCommentDraft } from '@/lib/commentDrafts';
-import { clearStagedFiles, stageFiles, useStagedFiles } from '@/lib/stagedFiles';
+import { clearStagedFiles, stageChecked, useIsStaging, useStagedFiles } from '@/lib/stagedFiles';
 import { holdUpdateReload } from '@/lib/useUpdateReloadBlocked';
 import { cn } from '@/lib/utils';
 import { ReplyBanner } from './CommentReply';
@@ -79,7 +79,8 @@ export function CommentComposer({
   const writing = hasCommentText(body);
   const draft = attachTo?.draft ?? '';
   const staged = useStagedFiles(draft);
-  const canSave = writing || staged.length > 0 || hasFiles;
+  const isStaging = useIsStaging(draft);
+  const canSave = !isStaging && (writing || staged.length > 0 || hasFiles);
   // An edit's files go with it. A new comment's stay with its text, also while its task is closed.
   const isEdit = draftFor === undefined;
   useEffect(() => (isEdit ? () => clearStagedFiles(draft) : undefined), [isEdit, draft]);
@@ -87,13 +88,12 @@ export function CommentComposer({
   const near = () => {
     if (attachTo) void attachmentLimits(attachTo.workspaceId);
   };
-  const stage = async (files: File[]) => {
-    if (!attachTo) return;
-    stageFiles(attachTo.draft, await acceptFiles(attachTo.workspaceId, files));
+  const stage = (files: File[]) => {
+    if (attachTo) void stageChecked(draft, acceptFiles(attachTo.workspaceId, files));
   };
   const isFilesOver = useFileTarget(target, {
     enabled: attachTo !== undefined,
-    onFiles: (files) => void stage(files),
+    onFiles: stage,
     onNear: near,
   });
   // Text that exists nowhere else holds an update's reload: an edit only once it differs.
@@ -208,7 +208,7 @@ export function CommentComposer({
             label="Attach files"
             icon="paperclip"
             onNear={near}
-            onPick={(files) => void stage(files)}
+            onPick={stage}
             className="-ml-1.5"
           />
         )}

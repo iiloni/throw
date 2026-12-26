@@ -23,7 +23,7 @@ export const HOLD_MS = 30_000;
 /** How long another tab leaves the removal to the one that offers Undo. */
 const OTHER_TAB_MS = 5000;
 
-export const heldRemovalCount = (userId: string) => Object.keys(read(userId)).length;
+export const heldRemovalIds = (userId: string) => Object.keys(read(userId));
 
 export function forgetHeldRemovals(userId: string) {
   writePreference(keyOf(userId), none);

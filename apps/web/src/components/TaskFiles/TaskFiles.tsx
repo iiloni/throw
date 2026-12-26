@@ -36,7 +36,7 @@ import { haptics } from '@/lib/haptics';
 import { curves, springs } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { AttachButton } from './AttachButton';
-import { formatDuration, isTile, splitName, uploadText, waitingText } from './fileText';
+import { formatDuration, isTile, isViewable, splitName, uploadText, waitingText } from './fileText';
 import { canRead, openAttachment, saveAttachment } from './openAttachment';
 import { openRenameFile } from './RenameFile';
 
@@ -177,7 +177,7 @@ function FileMenu({ file, files, canChange, className }: Listed & { className?: 
   const keepsFocus = useRef(false);
   const readable = canRead(file);
   if (!readable && !canChange) return null;
-  const opens = readable && file.kind !== 'file';
+  const opens = readable && isViewable(file);
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
@@ -302,7 +302,7 @@ function Tile(props: Listed) {
           // It keeps its place and its name for a reader when there is nothing to open yet.
           aria-disabled={!readable || undefined}
           aria-label={[
-            readable ? `Open ${file.name}` : file.name,
+            readable ? `${isViewable(file) ? 'Open' : 'Save'} ${file.name}` : file.name,
             kindName[file.kind],
             file.kind === 'video' ? duration : null,
             file.upload?.state === 'uploading' ? 'uploading' : state,
@@ -372,7 +372,7 @@ function FileCard(props: Listed) {
         {readable ? (
           <button
             type="button"
-            aria-label={`${file.kind === 'file' ? 'Save' : 'Open'} ${file.name}`}
+            aria-label={`${isViewable(file) ? 'Open' : 'Save'} ${file.name}`}
             onClick={() => open(file, files)}
             // The whole card acts, except for its own buttons, which lie above.
             className="flex max-w-full text-left font-medium text-sm outline-none after:absolute after:inset-0 after:rounded-2xl after:transition-colors hover:after:bg-foreground/[0.03] focus-visible:after:ring-[3px] focus-visible:after:ring-ring/60"

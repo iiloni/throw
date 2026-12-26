@@ -80,6 +80,10 @@ it('ignores drags that began in the page, and text', () => {
   fireEvent.dragEnd(title);
   expect(taken(fireEvent.dragOver(title, { dataTransfer: data([]) }))).toBe(false);
   expect(over('task')).toBe('false');
+  // Text moved within the page, whose element is gone before it could say that it ended.
+  fireEvent.dragStart(title);
+  fireEvent.drop(title, { dataTransfer: data([]) });
+  expect(taken(fireEvent.dragOver(title, { dataTransfer: data() }))).toBe(true);
 });
 
 it('takes nothing while it cannot be reached or cannot attach', () => {

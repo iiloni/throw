@@ -1,6 +1,6 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import type { UploadStatus } from '@/lib/attachments';
-import { formatDuration, isTile, splitName, uploadText, waitingText } from './fileText';
+import { formatDuration, isTile, isViewable, splitName, uploadText, waitingText } from './fileText';
 
 const waiting = (reason: 'offline' | 'no-storage' | 'no-space' | 'server' | null) =>
   ({ upload: { state: 'waiting', reason } as UploadStatus }) as const;
@@ -27,6 +27,18 @@ it('shows a picture in the grid, except one that few browsers draw or that faile
   expect(isTile({ ...file, kind: 'file' })).toBe(false);
   const upload = { state: 'failed', code: 'TOO_LARGE', message: 'No.' } as UploadStatus;
   expect(isTile({ ...file, upload })).toBe(false);
+});
+
+it('opens only what the browser shows', () => {
+  const play = vi
+    .spyOn(HTMLMediaElement.prototype, 'canPlayType')
+    .mockImplementation((type) => (type === 'video/mp4' ? 'maybe' : ''));
+  expect(isViewable({ kind: 'image', mimeType: 'image/png' })).toBe(true);
+  expect(isViewable({ kind: 'image', mimeType: 'image/heic' })).toBe(false);
+  expect(isViewable({ kind: 'video', mimeType: 'video/mp4' })).toBe(true);
+  expect(isViewable({ kind: 'video', mimeType: 'video/x-flv' })).toBe(false);
+  expect(isViewable({ kind: 'file', mimeType: 'application/pdf' })).toBe(false);
+  play.mockRestore();
 });
 
 it('says how an upload stands', () => {

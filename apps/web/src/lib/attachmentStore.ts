@@ -275,11 +275,11 @@ export function deleteFiles(userId: string) {
 }
 
 /**
- * How many files of an account have something that the server does not know yet: the file, a new
+ * The files of an account that have something the server does not know yet: the file, a new
  * name or its removal. Read without making a store for an account that has none. Rejects when that cannot be read, which is not the same as none.
  */
-export function waitingFileCount(userId: string): Promise<number> {
-  if (typeof indexedDB === 'undefined') return Promise.resolve(0);
+export function waitingFileIds(userId: string): Promise<string[]> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve([]);
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(databaseName(userId));
     let missing = false;
@@ -287,16 +287,18 @@ export function waitingFileCount(userId: string): Promise<number> {
       missing = event.oldVersion === 0;
       request.transaction?.abort();
     };
-    request.onerror = () => (missing ? resolve(0) : reject(request.error));
+    request.onerror = () => (missing ? resolve([]) : reject(request.error));
     request.onsuccess = () => {
       const database = request.result;
       try {
         const rows = database.transaction(UPLOADS).objectStore(UPLOADS).getAll();
         rows.onsuccess = () =>
           resolve(
-            rows.result.filter((row: Partial<Upload> | null) =>
-              row?.removed || (row?.uploaded && row.renamed) ? !row.confirmed : !row?.uploaded,
-            ).length,
+            rows.result.flatMap((row: Partial<Upload> | null, index) => {
+              const waits =
+                row?.removed || (row?.uploaded && row.renamed) ? !row.confirmed : !row?.uploaded;
+              return waits ? [row?.id ?? String(index)] : [];
+            }),
           );
         rows.onerror = () => reject(rows.error);
       } catch (error) {

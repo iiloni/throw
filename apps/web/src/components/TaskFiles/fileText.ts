@@ -12,6 +12,16 @@ export const isTile = (file: Pick<TaskAttachment, 'kind' | 'mimeType' | 'upload'
   file.upload?.state !== 'failed' &&
   (file.kind === 'video' || (file.kind === 'image' && !isHeic(file)));
 
+/**
+ * Whether the browser can show a file when it is opened. One that it cannot would be downloaded,
+ * under another name when it is this device's copy, so that is saved instead.
+ */
+export function isViewable({ kind, mimeType }: Pick<TaskAttachment, 'kind' | 'mimeType'>) {
+  if (kind === 'file') return false;
+  if (kind === 'image') return !isHeic({ mimeType });
+  return document.createElement(kind).canPlayType(mimeType) !== '';
+}
+
 /** Characters at a name's end that always show: its extension and what tells copies apart. */
 const TAIL = 9;
 
