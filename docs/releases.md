@@ -177,6 +177,9 @@ releases, and manual checks. Launch, focus, resume, reconnect and five-minute ch
 the update state. Android targets the server's **exact**, newer published version within
 the installed channel. The plugin verifies SHA-256, package identity, version name,
 increasing version code and signing certificate before opening Android's installer.
+Android 9 and 10 read an APK's certificate only when also asked in the old way, which releases up to
+v0.5.4 do not do, so there the updater refused every update. Such a phone needs one newer APK installed
+by hand, over the old app and without uninstalling it, and updates itself from then on.
 Installation and unknown-source permission still need the device owner's confirmation.
 Dev apps are excluded; changing channel installs the separate package without replacing data.
 In-place updates keep SQLite, the outbox, account/session storage and server settings. Android
