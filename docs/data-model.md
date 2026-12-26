@@ -782,7 +782,7 @@ on the server's disk under the row's id.
 | `durationMs`, `frameRate` | Server | Of a video; a recording has a duration only. Null when unknown. |
 | `hasPreview` | Server | Whether there is a WebP that fits 720 px: a small image, or a video's first frame. |
 | `createdAt` | Server | |
-| `deletedAt` | Server | Set when it is removed. Not synced: the shape should leave such rows out. |
+| `deletedAt` | Server | Set when it is removed. Not synced: the shape leaves such rows out. |
 
 | Request | Result |
 | --- | --- |
@@ -808,6 +808,9 @@ A refused file answers with a `code` beside the `error`:
 A 404 means that the task, comment or attachment is out of reach, and a 403 that only the comment's
 author, or the uploader, may do this. Purging a task, comment, project or workspace deletes the
 rows. Trashing a task changes nothing. No activity entry, change feed or webhook yet.
+
+A file that a device has not finished sending is in that device's `throw-files-<user id>` database,
+not in the outbox ([ADR 0025](decisions/0025-attachments.md#on-the-device)).
 
 ## GitHub repository connection
 

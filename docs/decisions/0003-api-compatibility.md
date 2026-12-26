@@ -53,6 +53,8 @@ Servers that also let Full agents edit instructions over MCP advertise `mcpInstr
 `mcpSettingWrites` says the same of webhooks' filters and agents' names and looks (THR-332).
 `attachments` can be false on a server that has the feature: it says whether there is somewhere to
 keep files now, so it can change without an upgrade ([ADR 0025](0025-attachments.md)).
+`attachmentSync: true` says that it has the `attachments` shape. The first servers with the routes do
+not, and the new client neither opens the shape nor sends files there: they wait on the device.
 OAuth consent and Settings describe each permission only when the server advertises it.
 
 ## Consequences

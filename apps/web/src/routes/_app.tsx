@@ -8,6 +8,7 @@ import { GpuWarmup } from '@/components/GpuWarmup/GpuWarmup';
 import { ProjectIconsProvider } from '@/components/ProjectIcon/ProjectIconsProvider';
 import { TaskReferencesProvider } from '@/components/TaskReferences/TaskReferences';
 import { arrivedBySwitching, followAccountChanges } from '@/lib/accounts';
+import { watchAttachments } from '@/lib/attachments';
 import { getAuthToken, getSignedInUser } from '@/lib/auth';
 import { focusComment } from '@/lib/commentFocus';
 import { useRemindersSupport } from '@/lib/compatibility';
@@ -39,6 +40,8 @@ function App() {
     const user = getSignedInUser();
     if (user && arrivedBySwitching()) toast(`Switched to ${user.name || user.email}`);
   }, []);
+  // Files on their way to the server (ADR 0025).
+  useEffect(watchAttachments, []);
   // Reminders (ADR 0021): this browser's push subscription, the device's zone and the user's
   // quick times stay current, and a tapped notification (a reminder's or, ADR 0023, activity's)
   // opens its task.
