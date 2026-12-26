@@ -23,6 +23,7 @@ import {
 } from './viewport';
 
 vi.mock('@/lib/collections', () => ({
+  signedInUserId: null,
   useTaskRelations: () => ({ relations: [] }),
   useTasks: () => ({ tasks: [] }),
   useStatuses: () => ({ statuses: [] }),
