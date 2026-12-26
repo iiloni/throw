@@ -8,7 +8,7 @@ test('creating an account opens its first workspace', async ({ page }) => {
   await page.getByLabel('Email').fill(`e2e-${crypto.randomUUID()}@example.com`);
   await page.getByLabel('Password').fill('password123');
   await page.getByRole('button', { name: 'Create account', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Broken on purpose' })).toBeVisible({
+  await expect(page.getByRole('heading', { name: 'Personal' })).toBeVisible({
     timeout: APP_LOAD_TIMEOUT,
   });
 });
