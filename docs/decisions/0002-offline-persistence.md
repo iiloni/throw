@@ -58,6 +58,22 @@ that is not the server's own, such as a proxy's (ADR 0003, and below). A task ch
 the server does not apply because of a conflict is not a dropped write: the write succeeds
 and the refusal is recorded in the task's log (ADR 0005).
 
+**The outbox tries again once the server is back.** After each failed try it waits twice as long, up to
+78 seconds, and keeps that count over a reload. The connection returning or the app coming back ends
+the wait. So does the server, which can be away while the device keeps its connection (`onServerBack`
+in `lib/compatibility.ts`). It is back when it answers the compatibility check after it had not, or when
+a table that had failed gets through, as after its database was away and the check still worked. The
+tables wait up to 10 seconds between tries, at random, so devices do not all return at once. A server
+that is still away gets no extra request from the outbox.
+
+- The outbox is not woken by each table. One that synced all along does not wake it, or a blocked change
+  (below) would be sent over and over while another table keeps failing. While a change is blocked only
+  the check wakes it, since tables can also fail now and then.
+- That does not make the other tables try again, for the same reason. The check does so itself, once.
+- It does not say that the device is online: a change or a table that gets through does.
+- Only the tab with the outbox sends, in order. A try under way as the server comes back may have begun
+  before that, so if it fails there is one more at once.
+
 **A change that something in front of the server refuses is kept.** A proxy, firewall or tunnel can
 answer 403, 404 or 413 to a request the server never saw: while the server restarts, or for good, when
 a rule dislikes the text. The change stays first in the outbox and is tried again, up to a minute
@@ -170,6 +186,8 @@ devices drop and resync that collection.
 - The outbox's format is device data. Changing what a queued write looks like needs a
   migration that keeps queued writes.
 - The dev server has no service worker, so offline tests block `/api` instead.
+- A page in the background streams nothing, so it does not notice that the server is back. If it has the
+  outbox, what waits there goes out at the outbox's own next try, or when the page is shown.
 - Some cases of taken writes are accepted. If the page closes between the server's answer and the move
   to `taken:`, the write is sent again, and one of several requests from its start if the page
   closes while they are being sent. One that is replayed and answered `{ txid: null }` is not

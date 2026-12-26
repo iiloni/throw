@@ -1,0 +1,153 @@
+import { card, taskRow, workspaceFixture } from './board-helpers';
+import { expect, type Page, type Request, test } from './fixtures';
+import { APP_LOAD_TIMEOUT, waitForDeviceSync, waitForQueuedWrites } from './helpers';
+
+// The server goes away and comes back while the device keeps its connection, as when the server or
+// its proxy restarts: no `online` event ends the outbox's wait (ADR 0002).
+
+const rename = (page: Page, id: string, title: string) =>
+  page.evaluate(
+    async ({ id, title }) => {
+      const { updateTask } = await import(/* @vite-ignore */ '/src/lib/tasks.ts');
+      updateTask(id, { title });
+    },
+    { id, title },
+  );
+
+/** How often the outbox has tried the first change in it. */
+const tries = (page: Page, userId: string) =>
+  page.evaluate(async (name) => {
+    const database = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open(name);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      const values = await new Promise<string[]>((resolve, reject) => {
+        const request = database.transaction('transactions').objectStore('transactions').getAll();
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      return Math.max(0, ...values.map((value) => Number(JSON.parse(value).retryCount) || 0));
+    } finally {
+      database.close();
+    }
+  }, `throw-outbox-${userId}`);
+
+/** The titles that a request gives a task, if that is what it does. */
+const titleSent = (request: Request) =>
+  request.method() === 'PATCH' && request.url().includes('/api/tasks/')
+    ? [String(request.postDataJSON().changes.title.after)]
+    : [];
+
+const unsaved = (page: Page, text: string | RegExp) =>
+  page.getByRole('status').filter({ hasText: text });
+
+for (const server of ['this server', 'an older server'])
+  test(`changes are sent once, in order and soon after ${server} is back`, async ({
+    page,
+    context,
+    isMobile,
+  }) => {
+    test.skip(isMobile && server !== 'this server', 'The outbox does not depend on the layout.');
+    test.slow();
+    let away = false;
+    const sent: string[] = [];
+    await context.route('**/api/**', async (route) => {
+      if (away) return route.abort('connectionrefused');
+      sent.push(...titleSent(route.request()));
+      if (server === 'this server' || !route.request().url().endsWith('/api/compatibility'))
+        return route.fallback();
+      // One from before optional features and the mark on its answers.
+      const response = await route.fetch();
+      const { 'x-throw-protocol': _, ...headers } = response.headers();
+      const { min, max } = await response.json();
+      return route.fulfill({ status: 200, headers, json: { min, max } });
+    });
+    const fixture = await workspaceFixture(page);
+    // A tab without the outbox, which must not send what waits in it.
+    const second = await context.newPage();
+    await second.goto(page.url());
+    await expect(card(second, 'Bake bread')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+    await page.bringToFront();
+    await waitForDeviceSync(page);
+    away = true;
+    await rename(page, fixture.ids['Bake bread']!, 'Bake rye');
+    await rename(page, fixture.ids['Simmer stock']!, 'Simmer broth');
+    await expect(unsaved(page, 'Offline · 2 unsaved')).toBeVisible();
+    // By itself the outbox now waits another 16 seconds or more.
+    await expect.poll(() => tries(page, fixture.user.id), { timeout: 60_000 }).toBe(5);
+
+    away = false;
+    // The tables wait at most ten seconds between tries, and here each is refused at once.
+    await expect.poll(() => sent.length, { timeout: 13_000, intervals: [50] }).toBeGreaterThan(0);
+    for (const [task, title] of [
+      ['Bake bread', 'Bake rye'],
+      ['Simmer stock', 'Simmer broth'],
+    ] as const)
+      await expect
+        .poll(async () => (await taskRow(page, fixture.headers, fixture.ids[task]!))?.title)
+        .toBe(title);
+    await expect(unsaved(page, /Offline|unsaved/)).toBeHidden();
+    await expect(card(second, 'Simmer broth')).toBeVisible();
+    expect(sent).toEqual(['Bake rye', 'Simmer broth']);
+  });
+
+test('a change that a proxy refuses is not sent over and over while a table fails', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'The outbox does not depend on the layout.');
+  test.slow();
+  const fixture = await workspaceFixture(page);
+  const id = fixture.ids['Bake bread']!;
+  await waitForDeviceSync(page);
+  let asked = 0;
+  // Every other time, so that it also gets through now and then.
+  await page.route(/\/api\/shapes\/projects\b/, (route) => {
+    asked += 1;
+    return asked % 2 === 1 ? route.abort('connectionrefused') : route.fallback();
+  });
+  let sent = 0;
+  await page.route(`**/api/tasks/${id}`, (route) => {
+    sent += 1;
+    return route.fulfill({ status: 403, contentType: 'text/html', body: '<h1>Forbidden</h1>' });
+  });
+  await rename(page, id, 'Bake rye');
+  await expect(unsaved(page, 'Blocked · 1 unsaved')).toBeVisible();
+  await expect.poll(() => asked, { timeout: 40_000 }).toBeGreaterThanOrEqual(12);
+  const counted = await tries(page, fixture.user.id);
+  // By itself the outbox tries after 0, 1, 3, 7, 15 and 31 seconds, or a little later.
+  expect(sent).toBeLessThanOrEqual(6);
+  expect(counted).toBeLessThanOrEqual(6);
+});
+
+test('nothing is sent for an account that signed out while the server was away', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'Signing out does not depend on the layout.');
+  test.slow();
+  const fixture = await workspaceFixture(page);
+  const id = fixture.ids['Bake bread']!;
+  await waitForDeviceSync(page);
+  let away = true;
+  const sent: string[] = [];
+  await page.route('**/api/**', (route) => {
+    if (away) return route.abort('connectionrefused');
+    sent.push(...titleSent(route.request()));
+    return route.fallback();
+  });
+  await rename(page, id, 'Bake rye');
+  await waitForQueuedWrites(page);
+  await expect(unsaved(page, 'Offline · 1 unsaved')).toBeVisible();
+  await page.evaluate(async () => {
+    const { signOutCurrentAccount } = await import(/* @vite-ignore */ '/src/lib/accounts.ts');
+    void signOutCurrentAccount();
+  });
+  await expect(page.getByLabel('Email')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  away = false;
+  await page.waitForTimeout(5000);
+  expect(sent).toEqual([]);
+  expect((await taskRow(page, fixture.headers, id))?.title).toBe('Bake bread');
+});
