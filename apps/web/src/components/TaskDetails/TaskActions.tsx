@@ -1,5 +1,7 @@
 import { isClosedCategory, type Status, type Task } from '@throw/shared';
 import {
+  Bell,
+  BellRing,
   Check,
   Copy,
   CornerDownRight,
@@ -23,7 +25,7 @@ const action =
   'h-12 justify-start gap-2.5 rounded-[calc(var(--dock-radius)-0.25rem)] bg-foreground/[0.04] px-4 text-foreground/80 hover:bg-foreground/[0.07] hover:text-foreground [&_svg]:size-4';
 
 /**
- * Link another task or GitHub, move it under another task or out of its parent, close or
+ * Set a reminder, link another task or GitHub, move it under another task or out of its parent, close or
  * reopen it, and copy its link. Content only: whatever hosts it closes it from `onDone` and
  * returns focus to what opened it.
  */
@@ -31,6 +33,8 @@ export function TaskActions({
   task,
   statuses,
   onDone,
+  reminder = null,
+  onReminder,
   onLink,
   onLinkGithub,
   onMoveUnder,
@@ -38,6 +42,10 @@ export function TaskActions({
   task: Task;
   statuses: Status[];
   onDone(): void;
+  /** The signed-in user's reminder still to ring (ADR 0021), as it reads. */
+  reminder?: string | null;
+  /** Given where the server keeps reminders. */
+  onReminder?: () => void;
   onLink?: () => void;
   /** Given while the project has anything on GitHub to link to. */
   onLinkGithub?: () => void;
@@ -55,6 +63,12 @@ export function TaskActions({
   return (
     <>
       <div className="flex flex-col gap-1.5 px-2 pt-2 pb-1">
+        {onReminder && (
+          <Button variant="ghost" className={action} onClick={onReminder}>
+            {reminder ? <BellRing className="text-primary" /> : <Bell />}
+            <span className="min-w-0 truncate">{reminder ?? 'Set a reminder'}</span>
+          </Button>
+        )}
         {onLink && (
           <Button
             variant="ghost"

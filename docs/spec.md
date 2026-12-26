@@ -948,10 +948,10 @@ view), comments and activity.
   drawer. It opens out of its card and closes back into it, on the card's color. Pulling it
   down from the top closes it too.
 - While a task is open on a phone, the dock (the collapsed [drawer](#the-drawer)) holds
-  that task's primary actions, capped at seven controls so that each stays at least 44 px wide and
-  56 px tall on a 360 px phone: Status, Priority, Size (when supported), Tags (once the
-  project has any, tinted with the primary tag's color), Reminder, [Attach files](#files) and More
-  (link a task, close or reopen, copy link). The controls act as
+  that task's primary actions, capped at six controls so touch targets stay
+  comfortable on narrow screens: Status, Priority, Size (when supported), Tags (once the
+  project has any, tinted with the primary tag's color), [Attach files](#files) and More
+  (set or change a reminder, link a task, close or reopen, copy link). The controls act as
   tabs: each opens its panel in the drawer beneath the dock, which stays as the panel's
   header, and the drawer holds still until a panel is open. The status panel is the
   board's grid of statuses by category. The unified Tags panel switches between **Primary**

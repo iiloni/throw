@@ -462,9 +462,10 @@ export function ReminderPanel({ task, reminder, color, onDone, className }: Prop
   return (
     <form
       aria-label="Reminder"
+      tabIndex={-1}
       data-color={color ?? undefined}
       data-chosen-tint={color ? '' : undefined}
-      className="px-2 pt-2 pb-1"
+      className="px-2 pt-2 pb-1 outline-none"
       onSubmit={(event) => {
         event.preventDefault();
         if (!input || passed || !rings) return;

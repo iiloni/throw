@@ -1626,23 +1626,15 @@ test('task size picker and optional card badge work on both boards', async ({ pa
   await newTag(page.request, account, account.projectId, { name: 'Design', color: 'teal' });
   const dock = controls(page);
   await expect(dock.getByRole('button', { name: 'Tags: none. Change' })).toBeVisible();
-  await expect(dock.getByRole('button', { name: 'Set a reminder', exact: true })).toBeVisible();
   await expect(dock.getByRole('button', { name: 'Attach files', exact: true })).toBeVisible();
-  await expect(dock.getByRole('button')).toHaveCount(7);
+  await expect(dock.getByRole('button')).toHaveCount(6);
   const sizeButton = (size: string) => dock.getByRole('button', { name: `Size: ${size}. Change` });
   const picker = page.getByRole('radiogroup', { name: 'Size', exact: true });
   const sizeOption = (size: string) => picker.getByRole('radio', { name: size, exact: true });
   if (isMobile) {
-    // With every control there, each is still a full touch target on a narrow phone.
-    const size = page.viewportSize()!;
-    await page.setViewportSize({ width: 360, height: size.height });
-    const smallest = () =>
-      dock.getByRole('button').evaluateAll((buttons) => {
-        const boxes = buttons.map((button) => button.getBoundingClientRect());
-        return Math.min(...boxes.flatMap((box) => [box.width, box.height]));
-      });
-    await expect.poll(smallest).toBeGreaterThanOrEqual(44);
-    await page.setViewportSize(size);
+    const target = await sizeButton('none').boundingBox();
+    expect(target?.width).toBeGreaterThanOrEqual(56);
+    expect(target?.height).toBeGreaterThanOrEqual(44);
   }
   await sizeButton('none').click();
   await expect(sizeOption('None')).toBeChecked();

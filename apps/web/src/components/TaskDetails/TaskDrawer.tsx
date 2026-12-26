@@ -78,6 +78,14 @@ export function TaskDrawer({ task, statuses }: { task: Task; statuses: Status[] 
     trigger.current = element;
     setPanel(panel === next ? null : next);
   }
+  function openFromMore(next: TaskPanel) {
+    setPanel(next);
+    // The row that had focus leaves with its panel. The pickers focus their search themselves.
+    if (next === 'reminder')
+      requestAnimationFrame(() =>
+        root.current?.querySelector<HTMLElement>('form')?.focus({ preventScroll: true }),
+      );
+  }
   const content = panel && (
     <TaskPanelContent
       panel={panel}
@@ -85,7 +93,7 @@ export function TaskDrawer({ task, statuses }: { task: Task; statuses: Status[] 
       statuses={statuses}
       project={project}
       onDone={collapse}
-      onLink={setPanel}
+      onLink={openFromMore}
       onClose={collapse}
     />
   );

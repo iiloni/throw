@@ -236,6 +236,18 @@ it('offers Link a task inside More task actions', () => {
   expect(onLink).toHaveBeenCalledOnce();
 });
 
+it('offers the reminder there only where the server keeps reminders, and says when it rings', () => {
+  const onReminder = vi.fn();
+  const props = { task, statuses, onDone: vi.fn() };
+  const { rerender } = render(<TaskActions {...props} />);
+  expect(screen.queryByRole('button', { name: 'Set a reminder' })).toBeNull();
+  rerender(<TaskActions {...props} onReminder={onReminder} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Set a reminder' }));
+  expect(onReminder).toHaveBeenCalledOnce();
+  rerender(<TaskActions {...props} onReminder={onReminder} reminder="Reminder: Tomorrow, 08:00" />);
+  expect(screen.getByRole('button', { name: 'Reminder: Tomorrow, 08:00' })).toBeVisible();
+});
+
 it('offers Link to GitHub there only while the project has something on GitHub', () => {
   const onLinkGithub = vi.fn();
   const props = { task, statuses, onDone: vi.fn(), onLink: vi.fn() };
