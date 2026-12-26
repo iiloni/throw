@@ -160,7 +160,7 @@ export const attachmentRoutes = new Hono<AppEnv>()
     if (result === 'not-found') return c.json({ error: 'Not found' }, 404);
     if (result === 'not-author')
       return c.json({ error: 'Only the author can change a comment’s files' }, 403);
-    return c.json({ txid: result });
+    return c.json(result);
   })
   .delete('/:id', idParam, async (c) => {
     const { id } = c.req.valid('param');

@@ -1,5 +1,9 @@
 import { zValidator } from '@hono/zod-validator';
-import { createTaskRelationSchema, relationConflictMessage } from '@throw/shared';
+import {
+  createTaskRelationSchema,
+  relationConflictMessage,
+  type TxidResponse,
+} from '@throw/shared';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../context';
@@ -23,7 +27,9 @@ export const taskRelationRoutes = new Hono<AppEnv>()
       return c.json({ error: 'Related tasks must share a workspace' }, 409);
     if (result === 'taken') return c.json({ error: 'Relation id is in use' }, 409);
     if (result === 'reverse') return c.json({ error: relationConflictMessage.reverse }, 409);
-    return result.txid === null ? c.json({ txid: null }) : c.json({ txid: result.txid }, 201);
+    if (result.txid !== null) return c.json({ txid: result.txid }, 201);
+    const { txid, appliedTxid } = result;
+    return c.json({ txid, appliedTxid } satisfies TxidResponse);
   })
   .delete('/:id', idParam, async (c) => {
     const userId = c.get('user')!.id;

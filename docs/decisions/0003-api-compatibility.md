@@ -36,6 +36,14 @@ that the server does not have, which an update can add, and a body that was cut 
 A 2xx to a write counts only when it names a `txid` or null, as every server's do: a sign-in page or
 gateway that answers with JSON of its own has not saved the change.
 
+**A server names the transaction of a change it had already.** A replayed write is answered as before,
+with an `appliedTxid` beside its `txid`, and an `appliedSecondaryTagsTxid` where a task's tags changed
+(ADR 0002). Older apps ignore those fields, and `txid` is null, or a number, wherever it was, so nothing
+changes for them. An app that gets neither, as from a server up to v0.5.4, keeps nothing of the change
+until it syncs, as before. The `places` in a queued write's metadata are new too: older apps pass over
+them and send the same request, and a write without them, which an older app queued, is sent as it is.
+No protocol bump is needed.
+
 **The version changes only for incompatible contracts.** UI changes, compatible fixes and
 additions with a fallback leave it alone.
 

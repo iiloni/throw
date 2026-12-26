@@ -25,8 +25,9 @@ paths:
    stores them in an outbox, which sends them to the REST API in order, retrying until the
    server has them. The API returns the Postgres `txid` so the optimistic state is dropped
    once Electric streams that transaction back, or `{ txid: null }` for a replayed write it
-   already applied. A write the server has leaves the outbox at once, and is kept beside it and
-   shown, but never sent again, until its rows are saved on the device (`lib/takenWrites.ts`).
+   already applied, with an `appliedTxid` that names the transaction which made the change. A write
+   the server has leaves the outbox at once, and is kept beside it and shown, but never sent again,
+   until its rows are saved on the device (`lib/takenWrites.ts`).
    Every transaction on the outbox's IndexedDB, a read too, is committed as it is made (`commitNow` in
    `lib/localStore.ts`), or a reload just after a change could lose it (ADR 0002). One that writes
    after a read is committed in that read's `onsuccess`, since nothing can be added after a commit.
@@ -40,10 +41,10 @@ paths:
 Add it to the Drizzle schema with a `workspaceId` (or a parent that has one), generate a
 migration, add a Zod schema to `packages/shared`, add a shape in `routes/shapes.ts` with a
 membership filter and a column allowlist, add write routes that check membership, return
-`{ txid }` and are safe to replay, then add a persisted collection. If clients write to it, add
-it to `writableCollections` and `send()` in `collections.ts`. A request that sets other fields than
-the mutation's `changes` needs a case in `sentFields`, and a change made by another one's request a
-case in `carriedBy`.
+`{ txid }` and are safe to replay (naming an `appliedTxid`, see `server.md`), then add a persisted
+collection. If clients write to it, add it to `writableCollections` and `send()` in `collections.ts`.
+A request that sets other fields than the mutation's `changes` needs a case in `sentFields`, and a
+change made by another one's request a case in `carriedBy`.
 
 ## Shapes
 

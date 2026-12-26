@@ -150,11 +150,13 @@ export type RefusedField = z.infer<typeof refusedFieldSchema>;
 
 /**
  * An update always succeeds; the fields it could not apply are listed. `txid` is null when the
- * task row did not change, so the client has nothing to wait for.
+ * task row did not change, so the client has nothing to wait for. An update sent again names what
+ * the first try changed: the task row in `appliedTxid`, secondary tags in `appliedSecondaryTagsTxid`.
  */
 export const updateTaskResponseSchema = txidResponseSchema.extend({
   refused: z.array(refusedFieldSchema),
   secondaryTagsTxid: z.number().optional(),
+  appliedSecondaryTagsTxid: z.number().int().optional(),
 });
 export type UpdateTaskResponse = z.infer<typeof updateTaskResponseSchema>;
 

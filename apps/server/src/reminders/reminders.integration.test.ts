@@ -81,6 +81,11 @@ describe.skipIf(!base)('personal task reminders against Postgres', () => {
     return id;
   }
   const path = () => `reminders/${taskId}`;
+  /** The transaction that last wrote the reminder. */
+  const writer = async () => {
+    const [stored] = await sql`SELECT xmin::text FROM reminders WHERE task_id=${taskId}`;
+    return Number(stored!.xmin);
+  };
   const row = async (id = taskId) => {
     const [stored] = await sql`SELECT * FROM reminders WHERE user_id=${owner.id} AND task_id=${id}`;
     if (!stored) return;
@@ -152,7 +157,13 @@ describe.skipIf(!base)('personal task reminders against Postgres', () => {
     expect((await request(path(), 'DELETE', undefined, member)).status).toBe(404);
     await join();
     const saved = await Promise.all([json(path(), 'PUT', schedule), json(path(), 'PUT', schedule)]);
-    expect(saved).toEqual(expect.arrayContaining([{ txid: expect.any(Number) }, { txid: null }]));
+    const made = saved.map(
+      (answer) => z.object({ txid: z.number().nullable() }).parse(answer).txid,
+    );
+    const appliedTxid = made.find((txid) => txid !== null);
+    expect(saved).toEqual(
+      expect.arrayContaining([{ txid: appliedTxid }, { txid: null, appliedTxid }]),
+    );
     await json(path(), 'PUT', { ...schedule, startsAt: '2091-01-02T12:00' }, member);
     expect(await json('reminders/alarms')).toMatchObject({ alarms: [{ times: [startsAt] }] });
     expect(await json('reminders/alarms', 'GET', undefined, member)).toMatchObject({
@@ -233,7 +244,10 @@ describe.skipIf(!base)('personal task reminders against Postgres', () => {
       expect(alarms[0]!.times).toHaveLength(16);
       await Promise.all([fireDueReminders(now), fireDueReminders(now)]);
       expect(await row()).toMatchObject({ next_at: '2090-05-02T09:00', last_fired_at: now });
-      expect(await json(path(), 'PUT', recurring)).toEqual({ txid: null });
+      expect(await json(path(), 'PUT', recurring)).toEqual({
+        txid: null,
+        appliedTxid: await writer(),
+      });
       expect((await row())!.next_at).toBe('2090-05-02T09:00');
     },
   );
