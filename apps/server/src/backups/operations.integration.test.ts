@@ -585,12 +585,26 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
     await sql`VACUUM FULL tasks`;
     expect((await realStat(path)).size).toBeLessThan(3 * MB);
     await sql`UPDATE attachments SET name = 'later.png'`;
-    disk(150 * MB);
+    disk(120 * MB);
     vi.mocked(restoreDatabase).mockClear();
     expect(await refusal(path)).toMatch(/MB of free space/);
     expect(restoreDatabase).not.toHaveBeenCalled();
     expect(await safetyBackups()).toEqual([]);
     expect(await sql`SELECT name FROM attachments`).toEqual([{ name: 'later.png' }]);
+  }, 60_000);
+
+  it('asks for the room that text which repeats itself takes once it is written out', async () => {
+    await sql`UPDATE tasks SET description = to_jsonb(repeat('lorem ipsum ', 16000000))`;
+    const name = await createBackup(config, databaseOnly);
+    const { size } = (await openArchive(at(name))).manifest.database;
+    await sql`UPDATE tasks SET description = NULL`;
+    await sql`VACUUM FULL tasks`;
+    // Ten times what it takes in the database, and less than its 183 MB of text.
+    const room = 10 * size! + 60 * MB;
+    expect(room).toBeLessThan(220 * MB);
+    disk(room);
+    expect(await refusal(at(name))).toMatch(/about \d+ MB of free space/);
+    expect(await scratch()).toEqual([]);
   }, 60_000);
 
   it('stops loading a backup once the rest of the restore would not fit', async () => {
@@ -613,7 +627,7 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
       unsized(await createBackup(config, databaseOnly)),
     );
     // Refused before it loads, and while or after it does.
-    for (const megabytes of [55, 150]) {
+    for (const megabytes of [47, 150]) {
       await sql`UPDATE attachments SET name = 'later.png'`;
       disk(megabytes * MB);
       const needed = Number(/(\d+) MB of free space/.exec(await refusal(path))?.[1]);
@@ -723,6 +737,7 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
 
   it('clears up after a killed restore at the next start, but not one still under way', async () => {
     const [left, used] = ['a', 'b'].map((id) => `throw_restore_${id}${suffix.slice(1)}`);
+    let monitor: postgres.Sql | undefined;
     for (const name of [left, used]) {
       await control.unsafe(`CREATE ROLE "${name}"`);
       await control.unsafe(`CREATE DATABASE "${name}" OWNER "${name}"`);
@@ -734,9 +749,13 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
     });
     try {
       await restoring`SELECT 1`;
+      // Someone else's connection to one, such as a monitor's, does not make it one in use.
+      monitor = postgres(urlOf(left!), { max: 1, onnotice: () => {} });
+      await monitor`SELECT 1`;
       await dropLeftScratch(config.databaseUrl);
       expect(await scratch()).toEqual([used, used]);
     } finally {
+      await monitor?.end();
       await restoring.end();
     }
     await expect
@@ -786,8 +805,7 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
       (
         await control`
           SELECT datname AS name FROM pg_stat_activity
-          WHERE application_name = 'pg_restore' AND usename = datname
-            AND datname IN (SELECT application_name FROM pg_stat_activity
+          WHERE state = 'active' AND datname LIKE 'throw_restore_%' AND datname IN (SELECT application_name FROM pg_stat_activity
               WHERE datname = ${databases[0]!})`
       )[0]?.name as string | undefined;
     const cutAndLook = async () => {

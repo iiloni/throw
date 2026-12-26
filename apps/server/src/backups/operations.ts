@@ -51,20 +51,18 @@ const SAFETY_BACKUPS_KEPT = 3;
  * `loaded` is asked for all along while the backup loads, for what is there by then. That stops one
  * that turns out larger than was known while there is still room to spare.
  *
- * An earlier release's backup does not say how large its data is. Its rows are counted as text, and
- * `text` is in multiples of that: about the least that a restore takes, so that none is refused that
- * would fit. The rows are written out as text once, and Postgres takes 1.3 times that or more.
+ * Text that repeats itself, as logs do, takes far less in the database than written out, which
+ * happens once. So that is counted, and `besideText` is what Postgres takes for such data on top.
  */
 const ROOM = {
-  start: { all: 10, files: 4, database: 9 },
-  loaded: { all: 8, files: 4, database: 7.5 },
-  text: { all: 2, files: 1, database: 1 },
+  start: { all: 10, files: 4, database: 9, besideText: 5 },
+  loaded: { all: 8, files: 4, database: 7.5, besideText: 3 },
 };
-type Room = (typeof ROOM)[keyof typeof ROOM];
 
 /**
  * The most that rows of this much text take in the database: 10 MB when it is empty, and small rows
- * with many indexes 1.8 times their text, as measured. Text that repeats itself takes far less.
+ * with many indexes 1.8 times their text, as measured. An earlier release's backup does not say how
+ * large its data is, and this is all that is known of it before it is loaded.
  */
 const mostLoaded = (text: number) => 12 * 1024 * 1024 + 2 * text;
 
@@ -74,14 +72,16 @@ type Need = { dir: string; bytes: number };
 
 /**
  * Refuses a restore that would fill a disk. A Postgres without room stops for everyone. `whole` is
- * what a restore needs from its start, or the least and the most when only that is known.
+ * what a restore needs from its start: the least and the most of it when only those are known, and
+ * the least alone when it is `atLeast`.
  */
-const requireRestoreRoom = (rest: Need[], whole: [Need[]] | [least: Need[], most: Need[]]) =>
+const requireRestoreRoom = (rest: Need[], whole: Need[][], atLeast = false) =>
   requireRoom(
     rest.map((need, index) => ({ ...need, named: whole.map((needs) => needs[index]!.bytes) })),
     (...named) => {
       const [least, most] = named.map((bytes) => Math.ceil(bytes / 1024 / 1024));
-      const amount = most === undefined ? `about ${least}` : `between ${least} and ${most}`;
+      const about = atLeast ? 'more than' : 'about';
+      const amount = most === undefined ? `${about} ${least}` : `between ${least} and ${most}`;
       return `Restoring needs ${amount} MB of free space for a while, and the server has less.`;
     },
   );
@@ -218,47 +218,45 @@ export async function restoreBackup(
       backupsDir,
       ...(existsSync(attachmentsDir) ? [attachmentsDir] : []),
     ]);
-    const needs = (times: Room, data: number, dump = 0): Need[] => {
-      const together = beside === backupsDir;
+    const { size } = manifest.database;
+    let text = 0;
+    const needs = (stage: keyof typeof ROOM, data: number, dump = 0): Need[] => {
+      const times = ROOM[stage];
+      const written =
+        beside === backupsDir
+          ? Math.max(times.all * data, text + times.besideText * data)
+          : Math.max(times.files * data, text);
       return [
         // The safety backup is counted as large as the data it is of.
-        { dir: backupsDir, bytes: dump + (together ? times.all : times.files) * data + liveSize },
-        ...(beside && !together ? [{ dir: beside, bytes: times.database * data }] : []),
+        { dir: backupsDir, bytes: dump + written + liveSize },
+        ...(beside && beside !== backupsDir ? [{ dir: beside, bytes: times.database * data }] : []),
         ...(files.length > 0 ? [{ dir: attachmentsDir, bytes: totalSize(files) }] : []),
       ];
     };
-    const wholeFor = (size: number) => needs(ROOM.start, size, dumpSize);
-    const { size } = manifest.database;
+    /** All that the restore needs, for the message, once this much is known to be data. */
+    const whole = (data: number) =>
+      size === undefined
+        ? [
+            needs('start', data, dumpSize),
+            needs('start', Math.max(data, mostLoaded(text)), dumpSize),
+          ]
+        : [needs('start', Math.max(data, size), dumpSize)];
     const dumpFile = join(work, DATABASE);
-    let text = 0;
-    if (size !== undefined) {
-      await requireRestoreRoom(wholeFor(size), [wholeFor(size)]);
-      await extractFile(archive, DATABASE, dumpFile);
-    } else {
-      // This server's own data says nothing about the backup's. The dump, which is compressed, can
-      // hold a hundred times its own size, so its rows are counted before any is loaded.
-      await requireRoom([{ dir: backupsDir, bytes: dumpSize }]);
-      await extractFile(archive, DATABASE, dumpFile);
-      text = await rowsAsText(config.databaseUrl, dumpFile);
-      await requireRestoreRoom(needs(ROOM.text, text), [
-        needs(ROOM.text, text, dumpSize),
-        wholeFor(mostLoaded(text)),
-      ]);
-    }
+    const first = needs('start', size ?? 0, dumpSize);
+    await requireRestoreRoom(first, [first], size === undefined);
+    await extractFile(archive, DATABASE, dumpFile);
+    // The dump is compressed, and can hold a hundred times its own size.
+    text = await rowsAsText(config.databaseUrl, dumpFile);
+    await requireRestoreRoom(needs('start', size ?? 0), whole(0));
     await restoreDatabase(config.databaseUrl, dumpFile, {
       workDir: work,
       migrationsFolder: config.migrationsFolder,
       migrated,
       // The scratch database is there already, and is not part of the rest.
-      whileLoading: (loaded) =>
-        requireRestoreRoom(
-          needs(ROOM.loaded, loaded),
-          size === undefined
-            ? [wholeFor(loaded), wholeFor(Math.max(loaded, mostLoaded(text)))]
-            : [wholeFor(Math.max(loaded, size))],
-        ),
+      whileLoading: (loaded) => requireRestoreRoom(needs('loaded', loaded), whole(loaded)),
       // Now that its size is known for certain.
-      onLoaded: (loaded) => requireRestoreRoom(needs(ROOM.loaded, loaded), [wholeFor(loaded)]),
+      onLoaded: (loaded) =>
+        requireRestoreRoom(needs('loaded', loaded), [needs('start', loaded, dumpSize)]),
       // Only once the backup has proved good: one that fails must not push out the copies from
       // before the restores that worked.
       beforeReplace: async (attachments) => {

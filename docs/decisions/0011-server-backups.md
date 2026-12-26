@@ -32,8 +32,9 @@ checking while the backup loads, as the size a backup claims can be wrong, and b
 to 0.5.4 claim none. Those are judged by their rows, counted as text, and not by this server's own
 database, which says nothing about them.
 
-A scratch database is in use while anything is connected to it or its restore's own connection is there,
-and one left behind is dropped without force, so that Postgres itself refuses when that is wrong.
+A scratch database is in use while a session of its restore is there: the one that has its name, or any
+to it. An idle one of a pooler, or someone else's, does not count, or a leftover copy of everyone's data
+would stay.
 
 Startup backs up before pending migrations or release changes and fails closed when that
 backup fails, unless explicitly opted out. What it has to remember between starts is beside the backups:

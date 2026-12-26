@@ -32,11 +32,14 @@ const settings = (values: Record<string, number>, set = 'SET') =>
 const applySettings = (sql: postgres.Sql) =>
   sql.unsafe(settings({ lock_timeout: LOCK_TIMEOUT_MS, ...LOST_CLIENT }));
 
+/** What this server's connections are called, and those of the Postgres tools that it runs. */
+const NAME = 'throw-backup';
+
 // Each step opens its own connection instead of the server's pool: the CLI runs these with
 // no server, and a restore points one at a scratch database. It stays open until it is ended:
 // a restore's own says that its scratch database is in use (`dropLeftScratch`). The settings
 // follow in a statement: a pooler such as PgBouncer refuses a connection that starts with them.
-async function connect(url: string, name = 'throw-backup') {
+async function connect(url: string, name = NAME) {
   const target = new URL(url);
   // One in the URL would win over the name given here.
   target.searchParams.delete('application_name');
@@ -69,6 +72,7 @@ function connectionEnv(url: string): NodeJS.ProcessEnv {
     PGUSER: decodeURIComponent(parsed.username),
     PGPASSWORD: decodeURIComponent(parsed.password),
     PGDATABASE: decodeURIComponent(parsed.pathname.slice(1)),
+    PGAPPNAME: NAME,
     ...(sslmode ? { PGSSLMODE: sslmode } : {}),
   };
 }
@@ -315,19 +319,18 @@ async function publicTables(sql: postgres.Sql) {
   return rows.map((row) => row.name);
 }
 
-const OBJECT_IN_USE = '55006';
 const SCRATCH = /^throw_restore_[0-9a-f]{12}$/;
 
 /**
  * Drops the scratch databases, and their roles, of restores that were killed before they could:
  * each is a whole copy of everyone's data. A restore under way holds a connection by the name of
- * its own, which other servers on the same Postgres are seen by too, and another to the scratch
- * database, so that losing one of them does not make it look left behind.
+ * its own, which other servers on the same Postgres are seen by too, and others to the scratch
+ * database, so that losing one of them does not make it look left behind. Anyone else's connection
+ * there, or one that a pooler keeps for later, does not make it one in use.
  */
 export async function dropLeftScratch(url: string) {
   const sql = await connect(url);
   try {
-    // Postgres clears tables up in any database, which does not mean that someone uses it.
     const left = await sql<{ name: string; database: boolean }[]>`
       SELECT name, database FROM (
         SELECT datname AS name, true AS database FROM pg_database
@@ -340,19 +343,16 @@ export async function dropLeftScratch(url: string) {
         AND NOT EXISTS (
           SELECT FROM pg_stat_activity
           WHERE name = application_name
-            OR name = datname AND backend_type IS DISTINCT FROM 'autovacuum worker')
+            OR name = datname AND application_name = ${NAME}
+              AND (state IS DISTINCT FROM 'idle' OR state_change > now() - interval '1 minute'))
       ORDER BY database DESC`;
-    const inUse = new Set<string>();
     for (const { name, database } of left) {
-      if (!SCRATCH.test(name) || inUse.has(name)) continue;
-      if (!database) await sql.unsafe(`DROP ROLE IF EXISTS "${name}"`);
-      // Not by force: Postgres then refuses if someone has connected to it since.
-      else
-        await sql.unsafe(`DROP DATABASE IF EXISTS "${name}"`).catch((error: unknown) => {
-          if (!(error instanceof postgres.PostgresError && error.code === OBJECT_IN_USE))
-            throw error;
-          inUse.add(name);
-        });
+      if (!SCRATCH.test(name)) continue;
+      await sql.unsafe(
+        database
+          ? `DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`
+          : `DROP ROLE IF EXISTS "${name}"`,
+      );
     }
   } finally {
     await sql.end();
@@ -428,8 +428,8 @@ export async function restoreDatabase(
       await live.unsafe(
         `CREATE DATABASE "${scratchName}"${sandboxed ? ` OWNER "${scratchName}"` : ''}`,
       );
-      // Whatever connects to it counts as using it. The Postgres tools set none of these, and one
-      // that was cut off would keep it for two hours.
+      // For the Postgres tools, which set none of these. One that is cut off would count as using it
+      // for two hours.
       await live.unsafe(settings(LOST_CLIENT, `ALTER DATABASE "${scratchName}" SET`));
     } catch (error) {
       if (error instanceof BackupError) throw error;
@@ -440,7 +440,13 @@ export async function restoreDatabase(
       );
     }
     // Held from here on, beside the one that has its name (`dropLeftScratch`).
-    scratch = await connect(scratchUrl);
+    scratch = await connect(scratchUrl).catch((error: unknown) => {
+      throw new BackupError(
+        `Restoring needs a scratch database, which turned the server away: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    });
     let loaded = 0;
     let measuring = false;
     const roomToLoad = () => {

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { createWriteStream, existsSync } from 'node:fs';
+import { createWriteStream, existsSync, type Stats, type StatsFs } from 'node:fs';
 import {
   access,
   constants,
@@ -82,16 +82,20 @@ export async function requireRoom(
   message: (...named: number[]) => string = () => NO_ROOM,
 ) {
   const disks: { dev: number; blocks: number; free: number; bytes: number; named: number[] }[] = [];
-  for (const { dir, bytes, named = [] } of needs) {
-    const [{ dev }, { blocks, bavail, bsize }] = await Promise.all([stat(dir), statfs(dir)]);
+  const infos = await Promise.all(needs.flatMap(({ dir }) => [stat(dir), statfs(dir)] as const));
+  for (const [index, { bytes, named = [] }] of needs.entries()) {
+    const { dev } = infos[2 * index] as Stats;
+    const { blocks, bavail, bsize } = infos[2 * index + 1] as StatsFs;
     const free = bavail * bsize;
-    // Subvolumes of one disk are different devices with the same space.
+    // Subvolumes of one disk are different devices with the same space. It may have been written to
+    // between the two answers.
     const same = disks.find(
-      (disk) => disk.dev === dev || (disk.blocks === blocks && disk.free === free),
+      (disk) =>
+        disk.dev === dev || (disk.blocks === blocks && Math.abs(disk.free - free) < SPACE_MARGIN),
     );
     if (same) {
       same.bytes += bytes;
-      same.named = same.named.map((amount, index) => amount + named[index]!);
+      same.named = same.named.map((amount, at) => amount + named[at]!);
     } else disks.push({ dev, blocks, free, bytes, named: [...named] });
   }
   for (const { free, bytes, named } of disks)
