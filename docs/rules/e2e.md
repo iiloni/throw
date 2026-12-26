@@ -13,7 +13,8 @@ paths:
   fixture restarts app loads that Chromium drops with `net::ERR_NETWORK_CHANGED` when
   another stack changes the host's networks. The app retries its own data requests.
 - E2E setup goes through `e2e/helpers.ts`: `signUp` makes the account through the API and
-  stores its session as the app does.
+  stores its session as the app does, then opens the app. A setup that opens its own page
+  afterwards calls `signUpUnopened`, as the board fixtures do, so that the app loads once.
 - An E2E test that only uses `request` is tagged `@api` and runs once in the `api` project
   instead of once per layout. A test of behavior no layout changes (sync, the outbox) skips
   one layout with `test.skip(isMobile, reason)`, provided another test in the file still
