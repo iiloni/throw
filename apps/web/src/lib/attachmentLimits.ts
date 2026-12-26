@@ -49,9 +49,15 @@ async function ask(workspaceId: string): Promise<AttachmentLimits | null> {
 
 export type RefusedFile = { name: string; reason: string };
 
+/** What is checked of a file, which need not be here yet. */
+type FileFacts = Pick<File, 'name' | 'type' | 'size'>;
+
 /** Splits files into those the server would take and those it would not, with the reason. */
-export function checkFiles(files: readonly File[], limits: AttachmentLimits | null) {
-  const accepted: File[] = [];
+export function checkFiles<T extends FileFacts>(
+  files: readonly T[],
+  limits: AttachmentLimits | null,
+) {
+  const accepted: T[] = [];
   const refused: RefusedFile[] = [];
   let isFull = false;
   let left = limits?.quotaBytes == null ? null : Math.max(0, limits.quotaBytes - limits.usedBytes);
@@ -81,7 +87,7 @@ export function checkFiles(files: readonly File[], limits: AttachmentLimits | nu
 }
 
 /** `checkFiles` by what the server says. The room left in the workspace is never an old answer. */
-export async function sortFiles(workspaceId: string, files: readonly File[]) {
+export async function sortFiles<T extends FileFacts>(workspaceId: string, files: readonly T[]) {
   const limits = await attachmentLimits(workspaceId);
   const sorted = checkFiles(files, limits);
   if (!limits || !sorted.isFull) return sorted;
