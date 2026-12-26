@@ -48,6 +48,8 @@ checkout's stack. Never hard-code container or project names.
 - `./scripts/dev.sh up`: start this worktree's stack and print its URL. Hot reload is on.
 - `./scripts/dev.sh check`: lint, typecheck, unit tests, build. **Must pass before you finish.**
 - `./scripts/dev.sh e2e <file> [--grep <pattern>]`: targeted Playwright tests.
+- `gh workflow run e2e.yml --ref <pushed branch> -f specs=<file> -f repeat=20`: long or repeated
+  Playwright runs, on GitHub instead of this machine (`docs/ci.md`, "Chosen E2E tests").
 - `./scripts/dev.sh generate`: create a migration after editing `apps/server/src/db/schema.ts`.
 - `./scripts/dev.sh android --target <device>`: install Throw Dev (`DEVELOPMENT.md`). Agents always
   name a device: an emulator they started, never a phone unless the owner asks.

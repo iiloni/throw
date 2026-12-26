@@ -1,0 +1,158 @@
+name: Chosen E2E tests
+
+# Chosen browser tests, as often as asked, on any pushed branch that has this file. It is
+# never required for merging and is no part of CI. How to start it is in docs/ci.md, and
+# scripts/chosen-e2e.ts checks the inputs and divides the work.
+run-name: E2E ${{ inputs.specs }} ${{ inputs.name && format('"{0}"', inputs.name) }} (${{ inputs.layout }}, ${{ inputs.repeat }}×)
+
+on:
+  workflow_dispatch:
+    inputs:
+      specs:
+        description: Specs, separated by spaces, such as e2e/tasks.spec.ts. Empty for all, with a name
+        default: ''
+      name:
+        description: Only tests with this in their name, as plain text
+        default: ''
+      layout:
+        description: Layout (tests tagged @api need none and run with any)
+        type: choice
+        options: [desktop, android, both]
+        default: desktop
+      repeat:
+        description: How many times to run each test, in all
+        default: '1'
+      machines:
+        description: How many machines to divide them over, at most
+        type: choice
+        options: ['1', '2', '3', '4']
+        default: '1'
+
+permissions:
+  contents: read
+
+# No concurrency group: runs on one branch are separate questions, and none replaces another.
+
+env:
+  # Tests at once on each machine, the same as `--workers` in ci.yml.
+  WORKERS: 1
+  # Inputs reach a command only from here.
+  SPECS: ${{ inputs.specs }}
+  NAME: ${{ inputs.name }}
+  LAYOUT: ${{ inputs.layout }}
+  REPEAT: ${{ inputs.repeat }}
+  MACHINES: ${{ inputs.machines }}
+
+jobs:
+  # Bad inputs, and names that match no test, end here, before any stack starts.
+  plan:
+    name: plan chosen tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      shares: ${{ steps.plan.outputs.shares }}
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - &node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      # The `cache: pnpm` of setup-node in ci.yml also writes. This reads what it wrote, so the
+      # key and the path have to be the ones it uses.
+      - &store
+        id: store
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - &packages
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.store.outputs.path }}
+          key: node-cache-${{ runner.os }}-x64-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
+      - &install
+        run: pnpm install --frozen-lockfile
+      - id: plan
+        run: node scripts/chosen-e2e.ts plan
+
+  # Each machine has its own stack, set up as in ci.yml's browser jobs.
+  run:
+    name: chosen tests (${{ matrix.share.number }}/${{ strategy.job-total }})
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        share: ${{ fromJSON(needs.plan.outputs.shares) }}
+    outputs:
+      # Set by any machine that ran a test. One that skipped all of its own leaves it alone.
+      ran: ${{ steps.tests.outputs.ran }}
+    steps:
+      - *checkout
+      - *pnpm
+      - *node
+      - *store
+      - *packages
+      - *install
+      - id: playwright
+        run: echo "version=$(pnpm exec playwright --version | awk '{ print $2 }')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+      - name: Install Chromium
+        run: |
+          pnpm exec playwright install chromium
+          launch="import { chromium } from '@playwright/test'; await (await chromium.launch()).close();"
+          node --input-type=module -e "$launch" || pnpm exec playwright install-deps chromium
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cache-binary: false
+      # Only `cache-to` writes layers. Writing the image out is what downloads the kept ones.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          # Its build record would sit among the reports, and `gh run download` can't unpack it.
+          DOCKER_BUILD_RECORD_UPLOAD: false
+        with:
+          context: .
+          target: development
+          outputs: type=oci,dest=${{ runner.temp }}/dev-image.tar
+          cache-from: type=gha,scope=dev-image
+      - run: ./scripts/dev.sh up
+      - id: tests
+        env:
+          SHARE: ${{ toJSON(matrix.share) }}
+        run: node scripts/chosen-e2e.ts run
+      # Also when the job's time was up, which counts as cancelled.
+      - if: failure() || cancelled()
+        run: ./scripts/dev.sh logs-once
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: failure() || cancelled()
+        with:
+          name: chosen-e2e-${{ matrix.share.number }}
+          path: |
+            playwright-report
+            test-results
+          retention-days: 7
+
+  # The one result to look at. Tests that every machine skipped are not a pass.
+  result:
+    name: chosen tests passed
+    needs: [plan, run]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULT: ${{ needs.run.result }}
+          RAN: ${{ needs.run.outputs.ran }}
+        run: |
+          if [[ "$RESULT" == success && "$RAN" != true ]]; then
+            echo '::error::Every chosen test is skipped on this layout, so nothing ran.'
+            exit 1
+          fi
+          test "$RESULT" = success
