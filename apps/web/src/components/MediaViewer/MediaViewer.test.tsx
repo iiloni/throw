@@ -96,9 +96,11 @@ it('shows the preview until the original is drawn', async () => {
   expect(screen.getByRole('dialog', { name: 'a.png' })).toBeInTheDocument();
   const [small, large] = [...current().querySelectorAll('img')];
   expect(small).toHaveAttribute('src', 'blob:small');
+  expect(current()).toHaveTextContent('Loading full size');
   fireEvent.load(large!);
   await waitFor(() => expect(current().querySelectorAll('img')).toHaveLength(1));
   expect(screen.getByRole('img', { name: 'a.png' })).toHaveAttribute('src', 'https://t/a');
+  expect(current()).not.toHaveTextContent('Loading');
 });
 
 it('asks once for a new link, and then says that a photo cannot be shown', () => {

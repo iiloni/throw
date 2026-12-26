@@ -3,6 +3,8 @@ import { motion } from 'motion/react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { type TaskAttachment, useAttachmentSource } from '@/lib/attachments';
+import { curves } from '@/lib/motion';
+import { cn } from '@/lib/utils';
 import { canSave, saveAttachment } from '../TaskFiles/openAttachment';
 import { fittedSize, type Size } from './transform';
 import { type PhotoZoom, usePhotoZoom } from './usePhotoZoom';
@@ -14,12 +16,34 @@ type SlideProps = {
   isCurrent: boolean;
 };
 
+/** Says so only once it takes a while, so that a file that is quickly here does not flash it. */
+const late = {
+  initial: { opacity: 0 },
+  animate: { opacity: 1 },
+  transition: { ...curves.fade, delay: 0.6 },
+};
+
 const Loading = () => (
-  <p role="status" className="absolute text-foreground/70">
+  <motion.p {...late} role="status" className="absolute text-foreground/70">
     <span className="sr-only">Loading</span>
     <LoaderCircle aria-hidden className="size-7 animate-spin motion-reduce:animate-none" />
-  </p>
+  </motion.p>
 );
+
+/** What there is to know of a file whose preview shows, just above the bar. */
+const Note = ({ className, children }: { className?: string; children: ReactNode }) => (
+  <motion.p
+    {...late}
+    role="status"
+    className={cn(
+      'glass-thick pointer-events-none absolute bottom-[calc(var(--dock-rest-bottom)+var(--dock-height)+0.75rem)] flex items-center gap-1.5 rounded-full px-3 py-1.5 text-foreground text-xs [&_svg]:size-3.5',
+      className,
+    )}
+  >
+    {children}
+  </motion.p>
+);
+const spinner = <LoaderCircle aria-hidden className="animate-spin motion-reduce:animate-none" />;
 
 /** Why there is nothing to see, and what can be done about it. */
 function Problem({
@@ -156,13 +180,16 @@ export function PhotoSlide({
         ) : (
           <Loading />
         ))}
-      {!isDrawn && underlay && (hasFailed || isMissing) && (
-        <p
-          role="status"
-          className="glass-thick pointer-events-none absolute bottom-[calc(var(--dock-rest-bottom)+var(--dock-height)+0.75rem)] rounded-full px-3 py-1.5 text-foreground text-xs"
-        >
-          {hasFailed ? 'Only a preview can be shown' : 'Only a preview is here while offline'}
-        </p>
+      {isCurrent && !isDrawn && underlay && underlay !== original.url && (
+        <Note>
+          {hasFailed ? (
+            'Only a preview can be shown'
+          ) : isMissing ? (
+            'Only a preview is here while offline'
+          ) : (
+            <>{spinner} Loading full size</>
+          )}
+        </Note>
       )}
     </>
   );
@@ -242,10 +269,14 @@ export function PlayerSlide({
             playsInline
             className="size-full rounded-lg object-contain outline-none"
           />
-        ) : poster ? (
-          <img src={poster} alt="" draggable={false} className="size-full object-contain" />
         ) : (
-          isCurrent && <Loading />
+          <>
+            {poster && (
+              <img src={poster} alt="" draggable={false} className="size-full object-contain" />
+            )}
+            {isCurrent &&
+              (poster ? <Note className="bottom-0">{spinner} Loading</Note> : <Loading />)}
+          </>
         )
       ) : (
         <>
