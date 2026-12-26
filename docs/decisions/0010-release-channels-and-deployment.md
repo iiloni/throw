@@ -9,9 +9,14 @@ is no marketing site or deployment workflow. API compatibility stays separate (A
 
 Stable and preview accept a full CI pass on the tagged commit or verified PR validation
 for its exact tree and parent. Squashing changes the commit ID even when the tested files
-are identical. Both channels therefore accept the [PR test plan](../ci.md) for that diff,
-including scoped runs. Release verifies the merged PR, approval and required jobs.
-Missing evidence requires full CI on the tag. Failed CI still requires an explicit retry.
+are identical. Both channels therefore accept a PR that ran the full suite. Release verifies the
+merged PR, approval and required jobs. Missing evidence requires full CI on the tag. Failed CI
+still requires an explicit retry.
+
+Changed on 2026-12-26: `main` runs the [full suite every 4 hours](../ci.md#full-runs-on-main), not
+after each merge. A scoped PR run no longer qualifies, because the commit before it may only have
+been checked. While the last full run on `main` is red, only that commit or a later one can be
+released.
 
 The owner chose public distribution from `iiloni/throw` and an operator-owned deployment
 directory. Throw maintains a combined example, not a canonical owner deployment or a third

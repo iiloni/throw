@@ -17,8 +17,8 @@ Without `flock`, these commands run immediately in every checkout.
 Set `DEV_TEST_SLOTS` to a positive integer to change the shared limit, using the same value
 in every repo; `THROW_TEST_SLOTS` still works and takes precedence in Throw.
 
-Before it queues for a slot, a run also waits until enough memory is free: 4 GB for `test` and
-`e2e`, 6 GB for the others, and more while swap is almost full or other runs have just started.
+Before it queues for a slot, a run also waits until enough memory is free: 4 GB for `test`,
+5 GB for `e2e`, 6 GB for the others, and more while swap is almost full or other runs have just started.
 It says what it waits for and gives up after 30 minutes. `DEV_RUN_MEMORY_MB` overrides the
 amount, and 0 turns the wait off. A run never asks for more than a quarter of the machine's
 memory for itself.

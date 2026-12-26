@@ -100,13 +100,15 @@ the corresponding stable tag at that commit, and dispatches Release. Both share 
 branch refs before checkout and validates version and signing inputs. Stable and preview
 use the same CI gate. A full pass on the exact tagged commit qualifies immediately.
 Otherwise Release waits for active CI and checks the [approved PR](ci.md#what-gets-merged)
-that introduced the commit on `main`. It compares the tagged tree and parent, computes the
-required scope from their diff and verifies every job for that scope or a full suite.
-For example, a spec-only squash can ship after `check` and `changed E2E specs` pass on
-the approved PR. A green push with skipped jobs alone proves nothing.
+that introduced the commit on `main`. It compares the tagged tree and parent, and accepts the
+PR only if it passed the full suite. A green push with skipped jobs alone proves nothing.
+
+While the last [full run on `main`](ci.md#full-runs-on-main) is red, nothing older than its commit
+can be released, and that includes promoting a preview. The commit itself or a later one can, once
+it passes a full run of its own.
 
 If Release cannot verify either pass, it requests full CI on the tag once. The gate waits
-up to 30 minutes. Without a full pass on the commit, failed or cancelled CI on that commit
+up to 2 hours. Without a full pass on the commit, failed or cancelled CI on that commit
 blocks release until explicitly rerun. Rerun the failed CI before retrying Release.
 
 The signed APK and multi-platform image build in parallel. Only after both succeed does

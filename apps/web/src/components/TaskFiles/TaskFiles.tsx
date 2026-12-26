@@ -3,9 +3,9 @@ import {
   CloudUpload,
   Download,
   Ellipsis,
-  ExternalLink,
   File as FileIcon,
   Image as ImageIcon,
+  Maximize2,
   Pencil,
   Play,
   RotateCcw,
@@ -35,9 +35,10 @@ import { formatSize } from '@/lib/fileSize';
 import { haptics } from '@/lib/haptics';
 import { curves, springs } from '@/lib/motion';
 import { cn } from '@/lib/utils';
+import { canOpen } from '../MediaViewer/viewer';
 import { AttachButton } from './AttachButton';
 import { formatDuration, isTile, isViewable, splitName, uploadText, waitingText } from './fileText';
-import { canRead, openAttachment, saveAttachment } from './openAttachment';
+import { canSave, openAttachment, saveAttachment } from './openAttachment';
 import { openRenameFile } from './RenameFile';
 
 /** How many show before “Show all”: two or three rows of pictures, and a few cards. */
@@ -156,8 +157,11 @@ type Listed = {
 
 const open = (file: TaskAttachment, files: readonly TaskAttachment[]) => {
   haptics.selection();
-  void openAttachment(file, files);
+  openAttachment(file, files);
 };
+
+/** Whether a tap on a file does something yet: it opens, or it is saved. */
+const isReadable = (file: TaskAttachment) => (isViewable(file) ? canOpen(file) : canSave(file));
 
 /** Focus goes to the next file, as the one that had it is leaving. */
 function focusNeighbour(from: HTMLElement | null) {
@@ -175,9 +179,9 @@ function FileMenu({ file, files, canChange, className }: Listed & { className?: 
   const trigger = useRef<HTMLButtonElement>(null);
   // Rename and Remove send focus elsewhere than back to the button.
   const keepsFocus = useRef(false);
-  const readable = canRead(file);
-  if (!readable && !canChange) return null;
-  const opens = readable && isViewable(file);
+  const opens = isViewable(file) && canOpen(file);
+  const saves = canSave(file);
+  if (!opens && !saves && !canChange) return null;
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
@@ -203,10 +207,10 @@ function FileMenu({ file, files, canChange, className }: Listed & { className?: 
       >
         {opens && (
           <DropdownMenuItem onSelect={() => open(file, files)}>
-            <ExternalLink /> Open
+            <Maximize2 /> Open
           </DropdownMenuItem>
         )}
-        {readable && (
+        {saves && (
           <DropdownMenuItem onSelect={() => void saveAttachment(file)}>
             <Download /> Save to device
           </DropdownMenuItem>
@@ -291,7 +295,7 @@ const mark =
 function Tile(props: Listed) {
   const { file, files } = props;
   const Icon = kindIcon[file.kind];
-  const readable = canRead(file);
+  const readable = isReadable(file);
   const state = uploadText(file);
   const duration = file.durationMs === null ? null : formatDuration(file.durationMs);
   return (
@@ -345,7 +349,7 @@ function Tile(props: Listed) {
 function FileCard(props: Listed) {
   const { file, files, canChange } = props;
   const Icon = kindIcon[file.kind];
-  const readable = canRead(file);
+  const readable = isReadable(file);
   const failed = file.upload?.state === 'failed';
   const state = uploadText(file);
   return (
