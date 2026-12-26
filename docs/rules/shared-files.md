@@ -13,6 +13,8 @@ paths:
   - "apps/web/src/lib/shapeRetry.test.ts"
   - "apps/web/src/lib/shapeRetry.ts"
   - "e2e/fixtures.ts"
+  - "scripts/android-device.sh"
+  - "scripts/android-device.test.ts"
   - "scripts/change-scope.ts"
   - "scripts/changelog.ts"
   - "scripts/ci-check.sh"
