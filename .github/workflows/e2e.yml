@@ -3,7 +3,7 @@ name: Chosen E2E tests
 # Chosen browser tests, as often as asked, on any pushed branch that has this file. It is
 # never required for merging and is no part of CI. How to start it is in docs/ci.md, and
 # scripts/chosen-e2e.ts checks the inputs and divides the work.
-run-name: 'Final trial: 20 repeats'
+run-name: 'Final trial: no match'
 
 on:
   push:
@@ -39,11 +39,11 @@ env:
   # Tests at once on each machine, the same as `--workers` in ci.yml.
   WORKERS: 1
   # Inputs reach a command only from here.
-  SPECS: ''
-  NAME: 'signing in never leads to another site'
-  LAYOUT: 'desktop'
-  REPEAT: '20'
-  MACHINES: '3'
+  SPECS: 'e2e/auth.spec.ts'
+  NAME: 'no such test'
+  LAYOUT: 'both'
+  REPEAT: '1'
+  MACHINES: '1'
 
 jobs:
   # Bad inputs, and names that match no test, end here, before any stack starts.
