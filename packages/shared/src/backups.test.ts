@@ -65,6 +65,22 @@ describe('backupDueDate', () => {
     );
   });
 
+  it('catches up after midnight on a night the server was off', () => {
+    const late = { ...schedule, time: '23:30' };
+    expect(backupDueDate(late, '2026-09-29', new Date('2026-10-01T07:00:00Z'))).toBe('2026-09-30');
+    expect(backupDueDate(late, '2026-09-30', new Date('2026-10-01T07:01:00Z'))).toBeNull();
+    expect(backupDueDate(late, '2026-09-30', new Date('2026-10-01T23:30:00Z'))).toBe('2026-10-01');
+    // Over the end of a month and a year.
+    expect(backupDueDate(late, '2026-12-30', new Date('2027-01-01T07:00:00Z'))).toBe('2026-12-31');
+  });
+
+  it('goes on after a clock that was ahead', () => {
+    expect(backupDueDate(schedule, '2030-01-01', new Date('2026-10-01T02:59:00Z'))).toBeNull();
+    expect(backupDueDate(schedule, '2030-01-01', new Date('2026-10-01T03:00:00Z'))).toBe(
+      '2026-10-01',
+    );
+  });
+
   it('follows the schedule’s time zone', () => {
     const jerusalem = { ...schedule, timeZone: 'Asia/Jerusalem' };
     // 03:00 in Jerusalem (UTC+3 in summer) is midnight UTC.
@@ -72,6 +88,21 @@ describe('backupDueDate', () => {
     expect(backupDueDate(jerusalem, null, new Date('2026-06-30T23:59:00Z'))).toBeNull();
     // Late evening UTC is already the next day there, before that day's backup time.
     expect(backupDueDate(jerusalem, '2026-07-01', new Date('2026-07-01T22:30:00Z'))).toBeNull();
+  });
+
+  it('runs once on the days the clocks skip or repeat its time', () => {
+    const berlin = { ...schedule, time: '02:30', timeZone: 'Europe/Berlin' };
+    // On 2026-03-29 Berlin's clocks go from 02:00 to 03:00; that is at 01:00 UTC.
+    expect(backupDueDate(berlin, '2026-03-28', new Date('2026-03-29T00:59:00Z'))).toBeNull();
+    expect(backupDueDate(berlin, '2026-03-28', new Date('2026-03-29T01:00:00Z'))).toBe(
+      '2026-03-29',
+    );
+    // On 2026-10-25 they go from 03:00 back to 02:00, also at 01:00 UTC.
+    expect(backupDueDate(berlin, '2026-10-24', new Date('2026-10-25T00:30:00Z'))).toBe(
+      '2026-10-25',
+    );
+    for (const later of ['2026-10-25T01:00:00Z', '2026-10-25T01:30:00Z'])
+      expect(backupDueDate(berlin, '2026-10-25', new Date(later))).toBeNull();
   });
 
   it('is never due while off', () => {

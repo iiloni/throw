@@ -18,7 +18,8 @@ pre-restore cursors. See [ADR 0014](0014-mcp-server.md).
 
 API requests pause with 503/Retry-After except health; queued writes retry. Uploaded SQL is
 loaded without superuser host access. A live schema or archive from unknown newer migrations
-is refused. A pre-restore backup protects the current data.
+is refused. A pre-restore backup protects the current data. It is made once the archive has loaded, so that
+restores that fail do not push out those from before restores that worked.
 
 Startup backs up before pending migrations or release changes and fails closed when that
 backup fails, unless explicitly opted out. PostgreSQL 17 client tools ship in both dev and

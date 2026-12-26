@@ -1,16 +1,30 @@
 import type { BackupItem } from '@throw/shared';
 import { DEFAULT_BACKUP_SCHEDULE } from '@throw/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { db } from '../db/client';
+import { BackupError } from './errors';
 import { createBackup, type RestoreOutcome, restoreBackup } from './operations';
-import { backupOverview, isBusy, runBackup, runRestore } from './service';
-import { destinationStatus, listBackups } from './store';
+import {
+  backupOverview,
+  isBusy,
+  runBackup,
+  runDueBackup,
+  runRestore,
+  saveSchedule,
+} from './service';
+import { destinationStatus, listBackups, readSchedule, writeSchedule } from './store';
 
 vi.mock('./operations', () => ({ createBackup: vi.fn(), restoreBackup: vi.fn() }));
 vi.mock('./store', async (actual) => ({
   ...(await actual<typeof import('./store')>()),
   listBackups: vi.fn(),
   destinationStatus: vi.fn(),
-  readSchedule: vi.fn(async () => ({ schedule: DEFAULT_BACKUP_SCHEDULE, lastRunDate: null })),
+  readSchedule: vi.fn(async () => ({
+    schedule: DEFAULT_BACKUP_SCHEDULE,
+    lastRunDate: null,
+    ran: false,
+  })),
+  writeSchedule: vi.fn(async () => {}),
 }));
 
 function deferred<T>() {
@@ -96,5 +110,69 @@ describe('backupOverview', () => {
     const torn = await polled;
     expect(torn.running).toMatchObject({ kind: 'restore' });
     expect(torn.lastRestore).toBeNull();
+  });
+});
+
+it('does not call a restore that is done a failure when the admin cannot stay signed in', async () => {
+  vi.mocked(restoreBackup).mockResolvedValueOnce({
+    manifest: {} as RestoreOutcome['manifest'],
+    safetyBackup: null,
+    missingAttachments: 0,
+  });
+  vi.spyOn(db, 'select').mockImplementationOnce(() => {
+    throw new Error('The connection was lost');
+  });
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+  await runRestore('throw-backup-2026-10-01_03-04-05-manual.zip', { userId: 'ada' } as never);
+  expect(logged).toHaveBeenCalled();
+  logged.mockRestore();
+  vi.mocked(listBackups).mockResolvedValueOnce([]);
+  expect((await backupOverview()).lastRestore).toMatchObject({ error: null });
+});
+
+describe('the daily schedule', () => {
+  const schedule = { enabled: true, time: '23:30', timeZone: 'UTC', keep: 7 };
+
+  it('starts the next time its time comes, and never twice in a day', async () => {
+    const saved = async (
+      before: Partial<typeof schedule>,
+      lastRunDate: string | null,
+      at: string,
+      ran = true,
+    ) => {
+      vi.mocked(readSchedule).mockResolvedValueOnce({
+        schedule: { ...schedule, ...before },
+        lastRunDate,
+        ran,
+      });
+      await saveSchedule(schedule, new Date(at));
+      return vi.mocked(writeSchedule).mock.lastCall![1].lastRunDate;
+    };
+    // Turned on in the morning: due tonight, and not for the night before.
+    expect(await saved({ enabled: false }, null, '2026-10-05T08:00:00Z')).toBe('2026-10-04');
+    expect(await saved({ enabled: false }, '2026-01-01', '2026-10-05T23:45:00Z')).toBe(
+      '2026-10-05',
+    );
+    // Moved to tonight after today's has run.
+    expect(await saved({ time: '03:00' }, '2026-10-05', '2026-10-05T08:00:00Z')).toBe('2026-10-05');
+    // Turned on at 08:00 with a time that had passed, then moved to tonight: none has run today.
+    expect(await saved({ time: '03:00' }, '2026-10-05', '2026-10-05T08:01:00Z', false)).toBe(
+      '2026-10-04',
+    );
+    // Another change leaves last night's, which was missed, due.
+    expect(await saved({ keep: 3 }, '2026-10-03', '2026-10-05T08:00:00Z')).toBe('2026-10-03');
+  });
+
+  it('tries a day once, also when it cannot note that', async () => {
+    vi.mocked(readSchedule).mockResolvedValue({ schedule, lastRunDate: '2026-10-03', ran: true });
+    vi.mocked(writeSchedule).mockRejectedValue(new Error('EROFS: read-only file system'));
+    vi.mocked(createBackup).mockReset();
+    vi.mocked(createBackup).mockRejectedValue(new BackupError('The server cannot write there.'));
+    await expect(runDueBackup(new Date('2026-10-05T07:00:00Z'))).rejects.toThrow(/cannot write/);
+    await runDueBackup(new Date('2026-10-05T07:01:00Z'));
+    expect(createBackup).toHaveBeenCalledTimes(1);
+    vi.mocked(listBackups).mockResolvedValueOnce([]);
+    expect((await backupOverview()).lastBackup?.error).toBe('The server cannot write there.');
+    await expect(runDueBackup(new Date('2026-10-05T23:30:00Z'))).rejects.toThrow(/cannot write/);
   });
 });

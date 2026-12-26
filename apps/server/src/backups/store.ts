@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { createWriteStream, existsSync } from 'node:fs';
 import {
   access,
-  chmod,
   constants,
   mkdir,
   readdir,
@@ -14,6 +13,8 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { join } from 'node:path';
+import { type Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import {
   type BackupItem,
   type BackupKind,
@@ -26,7 +27,7 @@ import {
 import { z } from 'zod';
 import { isLastingDir } from '../lib/lastingDir';
 import { openArchive, secretFingerprint, verifyArchive } from './archive';
-import { BackupError } from './errors';
+import { BackupError, NoRoomError } from './errors';
 import { latestKnownMigration } from './postgres';
 
 /** Where a server's state lives and what its backups are checked against. */
@@ -42,6 +43,8 @@ export type BackupConfig = {
 const WORK = '.tmp';
 const SCHEDULE = 'schedule.json';
 const STALE_WORK_MS = 6 * 60 * 60 * 1000;
+/** What backups leave free: the disk is often the database's too, and Postgres stops without. */
+const SPACE_MARGIN = 32 * 1024 * 1024;
 
 /**
  * A private directory for one operation's intermediate files, inside the backups directory
@@ -62,6 +65,28 @@ export async function clearStaleWork(backupsDir: string, now = Date.now()) {
       await rm(join(root, name), { recursive: true, force: true });
     }
   }
+}
+
+export const NO_ROOM = 'There is not enough free space for this backup.';
+
+/** Refuses what would fill a disk, before it starts. What goes to the same disk counts together. */
+export async function requireRoom(
+  needs: readonly { dir: string; bytes: number }[],
+  message: (bytes: number) => string = () => NO_ROOM,
+) {
+  const disks: { dev: number; blocks: number; free: number; bytes: number }[] = [];
+  for (const { dir, bytes } of needs) {
+    const [{ dev }, { blocks, bavail, bsize }] = await Promise.all([stat(dir), statfs(dir)]);
+    const free = bavail * bsize;
+    // Subvolumes of one disk are different devices with the same space.
+    const same = disks.find(
+      (disk) => disk.dev === dev || (disk.blocks === blocks && disk.free === free),
+    );
+    if (same) same.bytes += bytes;
+    else disks.push({ dev, blocks, free, bytes });
+  }
+  for (const { free, bytes } of disks)
+    if (free < bytes + SPACE_MARGIN) throw new NoRoomError(message(bytes));
 }
 
 /** The path of a backup by name. Names that are not backup file names never reach the disk. */
@@ -161,6 +186,9 @@ export async function deleteBackup(backupsDir: string, name: string) {
   await rm(path);
 }
 
+/** Without its ending, a second backup made in one second (`…-1`) sorts after the first. */
+const sortName = (name: string) => name.replace(/\.zip$/, '');
+
 /**
  * Keeps the newest `keep` backups of one kind and removes the older ones. Other kinds are
  * never touched, so a scheduled backup's retention cannot delete one made by hand.
@@ -173,8 +201,7 @@ export async function pruneBackups(
 ) {
   const names = (await backupNames(backupsDir))
     .filter((name) => parseBackupFileName(name)?.kind === kind)
-    .sort()
-    .reverse();
+    .sort((a, b) => sortName(b).localeCompare(sortName(a), 'en', { numeric: true }));
   const removed = names.slice(Math.max(0, keep)).filter((name) => name !== spare);
   for (const name of removed) await rm(join(backupsDir, name), { force: true });
   return removed;
@@ -196,16 +223,40 @@ export async function pruneAfterBackup(config: BackupConfig, name: string, keep:
   return pruneBackups(config.backupsDir, kind, keep, whole?.name);
 }
 
+/** Stops a file that says nothing of its size, before it fills the disk. */
+function atMost(bytes: number) {
+  let seen = 0;
+  return new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      seen += chunk.byteLength;
+      if (seen > bytes) callback(new NoRoomError(NO_ROOM));
+      else callback(null, chunk);
+    },
+  });
+}
+
 /**
  * Takes in an archive from elsewhere (an upload, or a file given to the CLI) once every file
- * in it matches its checksum. `source` must be on the backups directory's file system.
+ * in it matches its checksum. `length` is its size, as far as it is known.
  */
-export async function importBackup(config: BackupConfig, source: string) {
-  const { manifest } = await verifyArchive(source);
-  const name = await freeBackupName(config.backupsDir, 'upload', new Date(manifest.createdAt));
-  await chmod(source, 0o600);
-  await rename(source, join(config.backupsDir, name));
-  return name;
+export async function importBackup(config: BackupConfig, source: Readable, length = 0) {
+  const work = await workDir(config.backupsDir);
+  try {
+    await requireRoom([{ dir: config.backupsDir, bytes: length }]);
+    const { bavail, bsize } = await statfs(config.backupsDir);
+    const file = join(work, 'import.zip');
+    await pipeline(
+      source,
+      atMost(bavail * bsize - SPACE_MARGIN),
+      createWriteStream(file, { mode: 0o600 }),
+    );
+    const { manifest } = await verifyArchive(file);
+    const name = await freeBackupName(config.backupsDir, 'upload', new Date(manifest.createdAt));
+    await rename(file, join(config.backupsDir, name));
+    return name;
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
 }
 
 export async function destinationStatus(
@@ -229,6 +280,8 @@ const scheduleStateSchema = z.object({
   schedule: backupScheduleSchema,
   /** The local date of the last scheduled run, so each day's backup runs once. */
   lastRunDate: z.string().nullable(),
+  /** False when none ran on that date, which only says not to start before the next. */
+  ran: z.boolean().default(true),
 });
 export type ScheduleState = z.infer<typeof scheduleStateSchema>;
 
@@ -242,13 +295,17 @@ export async function readSchedule(backupsDir: string): Promise<ScheduleState> {
       JSON.parse(await readFile(join(backupsDir, SCHEDULE), 'utf8')),
     );
   } catch {
-    return { schedule: DEFAULT_BACKUP_SCHEDULE, lastRunDate: null };
+    return { schedule: DEFAULT_BACKUP_SCHEDULE, lastRunDate: null, ran: false };
   }
 }
 
-export async function writeSchedule(backupsDir: string, state: ScheduleState) {
+export const writeSchedule = (backupsDir: string, state: ScheduleState) =>
+  writeState(backupsDir, SCHEDULE, state);
+
+/** Writes what the server remembers beside its backups, whole or not at all. */
+export async function writeState(backupsDir: string, file: string, state: unknown) {
   await mkdir(backupsDir, { recursive: true, mode: 0o700 });
-  const temporary = join(backupsDir, `.${SCHEDULE}.${randomUUID()}.tmp`);
+  const temporary = join(backupsDir, `.${file}.${randomUUID()}.tmp`);
   await writeFile(temporary, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
-  await rename(temporary, join(backupsDir, SCHEDULE));
+  await rename(temporary, join(backupsDir, file));
 }
