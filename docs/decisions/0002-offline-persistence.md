@@ -81,11 +81,17 @@ that is still away gets no extra request from the outbox.
   (below) would be sent over and over while another table keeps failing. While a change is blocked only
   the check wakes it, since tables can also fail now and then. For a change that the server itself fails
   on, tables wake it every 30 seconds at most.
+- Nor does the check wake it more often than that, for a server that comes and goes. A return too soon
+  after the last counts once the 30 seconds are over, if the server is still there. Only a return while
+  changes waited starts either limit, and a change that gets through ends both, or an earlier return
+  could delay what is sent after the next outage.
 - That does not make the other tables try again, for the same reason. The check does so itself, once.
 - It does not say that the device is online: a change or a table that gets through does.
-- Only the tab with the outbox sends, in order. A try under way as the server comes back may have begun
-  before that, so if its request had left by then and fails, there is one more at once. Nothing is woken
-  while the account is signing out, which deletes what waits.
+- Only the tab with the outbox sends, in order. What a try has sent as the server comes back may have
+  left before that, so if the try fails there is one more of the same change at once. That includes an
+  answer that breaks off after its headers, and a failure that the device could not store. A change
+  whose own check found the server back has not left yet, and gets no second try.
+- Nothing is woken while the account is signing out, which deletes what waits.
 
 **A change that something in front of the server refuses is kept.** A proxy, firewall or tunnel can
 answer 403, 404 or 413 to a request the server never saw: while the server restarts, or for good, when

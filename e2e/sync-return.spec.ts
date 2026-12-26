@@ -53,9 +53,11 @@ for (const server of ['this server', 'an older server'])
     test.slow();
     let away = false;
     const sent: string[] = [];
+    let firstSentAt = 0;
     await context.route('**/api/**', async (route) => {
       if (away) return route.abort('connectionrefused');
       sent.push(...titleSent(route.request()));
+      if (sent.length > 0) firstSentAt ||= Date.now();
       if (server === 'this server' || !route.request().url().endsWith('/api/compatibility'))
         return route.fallback();
       // One from before optional features and the mark on its answers.
@@ -79,8 +81,12 @@ for (const server of ['this server', 'an older server'])
     await expect.poll(() => tries(page, fixture.user.id), { timeout: 60_000 }).toBe(5);
 
     away = false;
+    const backAt = Date.now();
     // The tables wait at most ten seconds between tries, and here each is refused at once.
     await expect.poll(() => sent.length, { timeout: 13_000, intervals: [50] }).toBeGreaterThan(0);
+    // For a run with `--reporter=json`.
+    const seconds = ((firstSentAt - backAt) / 1000).toFixed(2);
+    test.info().annotations.push({ type: 'seconds to the first change', description: seconds });
     for (const [task, title] of [
       ['Bake bread', 'Bake rye'],
       ['Simmer stock', 'Simmer broth'],
@@ -120,6 +126,45 @@ test('a change that a proxy refuses is not sent over and over while a table fail
   // By itself the outbox tries after 0, 1, 3, 7, 15 and 31 seconds, or a little later.
   expect(sent).toBeLessThanOrEqual(6);
   expect(counted).toBeLessThanOrEqual(6);
+});
+
+test('a change that a proxy refuses is not sent over and over while the server comes and goes', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'The outbox does not depend on the layout.');
+  test.slow();
+  const fixture = await workspaceFixture(page);
+  const id = fixture.ids['Bake bread']!;
+  await waitForDeviceSync(page);
+  const isAway = () => Math.floor(Date.now() / 1000) % 2 === 1;
+  let returns = 0;
+  let wasAway = false;
+  await page.route('**/api/**', (route) => {
+    if (isAway()) {
+      wasAway = true;
+      return route.abort('connectionrefused');
+    }
+    if (wasAway && route.request().url().endsWith('/api/compatibility')) {
+      wasAway = false;
+      returns += 1;
+    }
+    return route.fallback();
+  });
+  let sent = 0;
+  await page.route(`**/api/tasks/${id}`, (route) => {
+    sent += 1;
+    return isAway()
+      ? route.abort('connectionrefused')
+      : route.fulfill({ status: 403, contentType: 'text/html', body: '<h1>Forbidden</h1>' });
+  });
+  await rename(page, id, 'Bake rye');
+  await expect(unsaved(page, /(Blocked|Offline) · 1 unsaved/)).toBeVisible();
+  await page.waitForTimeout(40_000);
+  expect(returns).toBeGreaterThanOrEqual(10);
+  // About six tries of the outbox's own, and those of two returns.
+  expect(sent).toBeLessThanOrEqual(10);
+  test.info().annotations.push({ type: 'sends', description: `${sent} over ${returns} returns` });
 });
 
 test('nothing is sent for an account that signed out while the server was away', async ({

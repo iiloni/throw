@@ -723,6 +723,7 @@ describe('client compatibility transport', () => {
     it('at most every 30 seconds over tables that fail now and then, but in the end', async () => {
       vi.useFakeTimers();
       const { answers, back, ask } = await listen();
+      (await import('./syncStatus')).addPendingWrite('queued');
       for (let second = 0; second < 60; second += 1) {
         answers.tasks = second % 2 === 0 ? serverError : works;
         answers.projects = second % 2 === 0 ? works : serverError;
@@ -736,6 +737,62 @@ describe('client compatibility transport', () => {
       await vi.advanceTimersByTimeAsync(30_000);
       for (let tries = 0; tries < 3; tries += 1) await Promise.all([ask(TASKS), ask(PROJECTS)]);
       expect(back).toHaveBeenCalledTimes(3);
+    });
+
+    it('at most every 30 seconds over a check that fails now and then, but in the end', async () => {
+      vi.useFakeTimers();
+      const { answers, back } = await listen();
+      (await import('./syncStatus')).addPendingWrite('queued');
+      const { checkCompatibility } = await import('./compatibility');
+      const comeAndGo = async (seconds: number) => {
+        for (let second = 0; second < seconds; second += 1) {
+          answers.check = second % 2 === 0 ? noAnswer : async () => json(compatible);
+          await checkCompatibility(true).catch(() => {});
+          await vi.advanceTimersByTimeAsync(1000);
+        }
+      };
+      await comeAndGo(2);
+      expect(back).toHaveBeenCalledOnce();
+      await comeAndGo(20);
+      expect(back).toHaveBeenCalledOnce();
+      // The last return, which nothing else would tell of.
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(back).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(back).toHaveBeenCalledTimes(2);
+
+      // One held back is not told of while the server is away again.
+      await comeAndGo(4);
+      expect(back).toHaveBeenCalledTimes(3);
+      await comeAndGo(1);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(back).toHaveBeenCalledTimes(3);
+      answers.check = async () => json(compatible);
+      await checkCompatibility(true);
+      expect(back).toHaveBeenCalledTimes(4);
+    });
+
+    it('once, not again later, when a change got through while a return was held back', async () => {
+      vi.useFakeTimers();
+      const { answers, back } = await listen();
+      const { addPendingWrite, settlePendingWrite } = await import('./syncStatus');
+      const { checkCompatibility } = await import('./compatibility');
+      const comeBack = async () => {
+        answers.check = noAnswer;
+        await checkCompatibility(true).catch(() => {});
+        answers.check = async () => json(compatible);
+        await checkCompatibility(true);
+      };
+      addPendingWrite('first');
+      addPendingWrite('second');
+      await comeBack();
+      await comeBack();
+      expect(back).toHaveBeenCalledOnce();
+      settlePendingWrite('first');
+      await comeBack();
+      expect(back).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(back).toHaveBeenCalledTimes(2);
     });
 
     it('never over a table that syncs while another keeps failing', async () => {

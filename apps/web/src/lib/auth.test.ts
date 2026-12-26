@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 type SuccessContext = { response: Response; request: { url: string }; data: unknown };
 type RequestContext = { url: URL; headers: Headers; credentials?: RequestCredentials };
@@ -59,7 +59,6 @@ beforeEach(async () => {
   vi.stubEnv('THROW_DEV_SERVER_URL', 'http://llm:24085');
   await load();
 });
-afterEach(() => vi.unstubAllEnvs());
 
 describe('bundled development sessions', () => {
   it('does not reuse an unscoped session from another server or remove its data', async () => {
