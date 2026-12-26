@@ -80,6 +80,9 @@ case in `carriedBy`.
   those of the offset saved with them, which the taken writes rely on (ADR 0002). It needs every
   collection to sync eagerly and to fetch through `shapeLogs.fetchFor`, which `shapeOptions` in
   `collections.ts` does.
+- Tabs take turns with the database's files, a burst of statements at a time (ADR 0002). An upgrade of
+  `@tanstack/browser-db-sqlite-persistence` must keep what `patches/` changes in its worker:
+  `e2e/shared-database.spec.ts` checks it. Run that in Firefox too.
 - Bump a collection's `schemaVersion` in `collections.ts` whenever the columns its shape syncs
   change, or devices keep reading rows of the old shape from their local database.
 - A collection syncs only while something reads it, unless it sets `startSync: true` and
