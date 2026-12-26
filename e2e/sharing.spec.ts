@@ -495,7 +495,7 @@ test.describe('the service worker of a production build', () => {
   );
 
   test('takes a share offline, as the installed app’s share target', async ({ page, context }) => {
-    test.slow();
+    test.setTimeout(8 * APP_LOAD_TIMEOUT);
     // Installed before signing in, as people do. Over HTTP/1.1 the signed-in app's live shapes hold
     // all six connections, and the service worker's downloads would wait for them.
     await page.goto('/login');
@@ -571,7 +571,8 @@ test.describe('the service worker of a production build', () => {
       .toEqual(['From another app']);
     await expect
       .poll(async () => (await onServer(page, account)).map((file) => file.split(' ', 2)), {
-        timeout: APP_LOAD_TIMEOUT,
+        // Each request waits for a live shape to give up its connection, up to 20 seconds.
+        timeout: 4 * APP_LOAD_TIMEOUT,
       })
       .toEqual([
         ['Clip.bin', 'ready'],

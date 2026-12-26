@@ -37,4 +37,4 @@ The limits are in `shareInbox.ts` and again in `IncomingShares.java`. Why a file
 
 `e2e/sharing.spec.ts` puts shares in the inbox itself, as the development server has no service worker.
 Its last test runs only against a production build: build the web app, serve `apps/web/dist` with `/api`
-proxied to a dev stack, and run Playwright with `E2E_PWA=1` and `E2E_BASE_URL` set to that server.
+proxied to a dev stack (with that stack's own `Origin`, or it refuses to sign up), and run Playwright with `E2E_PWA=1` and `E2E_BASE_URL` set to that server.
