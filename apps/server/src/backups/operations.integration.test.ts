@@ -465,6 +465,18 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
     expect(await sql`SELECT name FROM attachments`).toEqual([{ name: 'photo.png' }]);
   }, 60_000);
 
+  it('starts once as much is free as it said it needs', async () => {
+    const name = await createBackup(config, databaseOnly);
+    await sql`UPDATE attachments SET name = 'later.png'`;
+    free(1);
+    const refusal = await restoreBackup(config, at(name)).catch((error: Error) => error.message);
+    const needed = Number(/needs about (\d+) MB of free space/.exec(String(refusal))?.[1]);
+    // One more, as the database may have grown a little since: autovacuum adds to it.
+    free(needed + 1);
+    await restoreBackup(config, at(name));
+    expect(await sql`SELECT name FROM attachments`).toEqual([{ name: 'photo.png' }]);
+  }, 60_000);
+
   it('asks for the room that Postgres needs for its log as well', async () => {
     const name = await createBackup(config, databaseOnly);
     const { size } = (await openArchive(at(name))).manifest.database;
@@ -631,6 +643,36 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
       })
       .toEqual([]);
   }, 30_000);
+
+  it('never takes the scratch database of a restore that starts or runs meanwhile', async () => {
+    const name = await createBackup(config, databaseOnly);
+    await sql`UPDATE attachments SET name = 'later.png'`;
+    let restoring = true;
+    let besideScratch = 0;
+    // As the server's look each minute, only all the time.
+    const look = async () => {
+      while (restoring) {
+        const [before] = await scratchInUse();
+        await dropLeftScratch(config.databaseUrl);
+        if (before && (await scratchInUse()).includes(before)) besideScratch += 1;
+      }
+    };
+    /** Of this file's restore: it holds a connection to this file's database by that name. */
+    const scratchInUse = async () =>
+      (
+        await control`
+          SELECT found.datname AS name FROM pg_database AS found
+          JOIN pg_stat_activity AS live ON live.application_name = found.datname
+          WHERE live.datname = ${databases[0]!}`
+      ).map(({ name }) => name as string);
+    const restored = restoreBackup(config, at(name)).finally(() => {
+      restoring = false;
+    });
+    await Promise.all([restored, look()]);
+    expect(besideScratch).toBeGreaterThan(0);
+    expect(await sql`SELECT name FROM attachments`).toEqual([{ name: 'photo.png' }]);
+    expect(await scratch()).toEqual([]);
+  }, 60_000);
 
   describe('before an update', () => {
     const next = () => ({ ...config, appVersion: '0.6.0' });

@@ -36,22 +36,28 @@ test.describe('desktop', () => {
     );
     await page.waitForTimeout(200);
     // Every frame of the landing: the card must never show in the column it left, as it
-    // would if the board waited for sync to bring the row back.
-    const watch = page.evaluate((id) => {
-      const lists = new Set<string>();
-      const started = performance.now();
-      return new Promise<string[]>((resolve) => {
-        requestAnimationFrame(function sample(now) {
-          const real = document.querySelector(`[data-card-id="${id}"]:not([data-overlay])`);
-          const list = real?.closest('[data-drop-list]')?.getAttribute('data-drop-list');
-          if (list) lists.add(list);
-          if (now - started < 1200) requestAnimationFrame(sample);
-          else resolve([...lists]);
-        });
+    // would if the board waited for sync to bring the row back. The watch starts with the
+    // release itself: until then the held card stays mounted, unseen, in the column it left.
+    await page.evaluate((id) => {
+      (window as unknown as { landing: Promise<string[]> }).landing = new Promise((resolve) => {
+        const lists = new Set<string>();
+        const watch = () => {
+          const started = performance.now();
+          requestAnimationFrame(function sample(now) {
+            const real = document.querySelector(`[data-card-id="${id}"]:not([data-overlay])`);
+            const list = real?.closest('[data-drop-list]')?.getAttribute('data-drop-list');
+            if (list) lists.add(list);
+            if (now - started < 1200) requestAnimationFrame(sample);
+            else resolve([...lists]);
+          });
+        };
+        window.addEventListener('pointerup', watch, { capture: true, once: true });
       });
     }, board.ids['Later position']!);
     await page.mouse.up();
-    expect(await watch).toEqual([`status:${board.status('Review')}`]);
+    expect(
+      await page.evaluate(() => (window as unknown as { landing: Promise<string[]> }).landing),
+    ).toEqual([`status:${board.status('Review')}`]);
     await expect
       .poll(() => cardIds(page, 'Review'))
       .toEqual([
