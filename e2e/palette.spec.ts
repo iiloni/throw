@@ -98,11 +98,15 @@ async function openWorkspace(page: Page, workspaceId: string) {
 async function closeSearch(page: Page, mobile: boolean) {
   await page.getByRole('button', { name: mobile ? 'Close' : 'Close search', exact: true }).click();
 }
-async function closeTask(page: Page) {
-  await page.getByRole('button', { name: 'Back to the board', exact: true }).click();
-}
 function taskPane(page: Page, mobile: boolean) {
   return page.getByRole(mobile ? 'dialog' : 'region', { name: 'Task', exact: true });
+}
+// Looks inside the open task: on a phone, one closed just before can still be animating away as
+// "Closing task", with a button of the same name.
+async function closeTask(page: Page, mobile: boolean) {
+  await taskPane(page, mobile)
+    .getByRole('button', { name: 'Back to the board', exact: true })
+    .click();
 }
 const captureControls = (page: Page) =>
   page.getByRole('toolbar', { name: 'New task controls', exact: true });
@@ -127,7 +131,7 @@ test('a project board searches titles, identifiers, descriptions, closed tasks a
     await expect(
       page.getByRole('button', { name: 'Back to the board', exact: true }),
     ).toBeFocused();
-  await closeTask(page);
+  await closeTask(page, isMobile);
   for (const query of ['CAT-1', '1']) {
     await open(page);
     await input(page).fill(query);
@@ -136,7 +140,7 @@ test('a project board searches titles, identifiers, descriptions, closed tasks a
     );
     await input(page).press('Enter');
     await expect(taskPane(page, isMobile)).toContainText('CAT-1');
-    await closeTask(page);
+    await closeTask(page, isMobile);
   }
   // A closed task waits behind a toggle, unless its identifier names it.
   await open(page);
@@ -367,14 +371,14 @@ test('mobile quick capture submits in place, expands via button or swipe up, and
       return row && [String(row.priority), row.primary_tag_id];
     })
     .toEqual(['2', home.id]);
-  await closeTask(page);
+  await closeTask(page, true);
   await expect(taskPane(page, true)).toHaveCount(0);
 
   // Expanding an empty draft opens an untitled task in the full task view.
   await create.click();
   await capture(page).getByRole('button', { name: 'Expand', exact: true }).click();
   await expect(taskPane(page, true).getByRole('textbox', { name: 'Task title' })).toHaveValue('');
-  await closeTask(page);
+  await closeTask(page, true);
   await expect(taskPane(page, true)).toHaveCount(0);
 
   // Swiping up on the capture card expands into the full task view.
@@ -385,7 +389,7 @@ test('mobile quick capture submits in place, expands via button or swipe up, and
   await expect(taskPane(page, true).getByRole('textbox', { name: 'Task title' })).toHaveValue(
     'Expanded by swipe',
   );
-  await closeTask(page);
+  await closeTask(page, true);
   await expect(taskPane(page, true)).toHaveCount(0);
 
   const rows = await shapeRows(page.request, 'tasks', account.headers);
@@ -410,7 +414,7 @@ test('offline capture is immediate, searchable, persists and receives a number o
   await input(page).fill('Captured with no connection');
   await input(page).press('ControlOrMeta+Enter');
   await expect(taskPane(page, isMobile)).toContainText('Pending');
-  await closeTask(page);
+  await closeTask(page, isMobile);
   if (isMobile) await open(page);
   else {
     // On desktop the board search bar stays open beside the task pane; Ctrl/⌘K returns focus to it.
