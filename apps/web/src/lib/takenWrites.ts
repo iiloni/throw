@@ -41,6 +41,8 @@ export interface TakenStore {
   /** Keeps the write and takes it out of the outbox, both or neither. */
   take: (id: string, value: string) => Promise<void>;
   all: () => Promise<{ id: string; value: string }[]>;
+  /** What is kept of one write, or null once it is forgotten. */
+  get: (id: string) => Promise<string | null>;
   /** Forgets the write, or if `value` is given, only while that is still what is kept of it. */
   forget: (id: string, value?: string) => Promise<void>;
 }
@@ -200,10 +202,11 @@ export class TakenWrites {
       // One that nothing uses yet has not read the device's rows.
       for (const { mutation } of read) mutation.collection.startSyncImmediate();
       const saved = await Promise.all(read.map((each) => savedPosition(collectionId(each))));
-      // Another tab that follows it may have moved it along with the rows since it was read.
-      const value = (await device.store.all()).find((each) => each.id === id)?.value;
-      // Its rows are saved, or this page took it or read it meanwhile.
-      if (value === undefined || this.entries.has(id)) return;
+      // Another tab that follows it may have moved it along with the rows since it was read. One it
+      // has forgotten since is shown as it was found: this page's rows may be from before that.
+      const value = (await device.store.get(id)) ?? found;
+      // This page took it or read it meanwhile.
+      if (this.entries.has(id)) return;
       const mutations = value === found ? read : this.parse(value);
       if (!mutations) return;
       this.hold(id, mutations, Promise.resolve(), value, (index) => {

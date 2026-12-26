@@ -132,6 +132,7 @@ class IndexedDBOutbox extends IndexedDBAdapter implements OutboxStorage {
   }
 
   readonly taken = {
+    get: (id: string) => this.get(takenKey(id)),
     all: async () => {
       const keys = (await this.keys()).filter((key) => key.startsWith(TAKEN));
       const kept = await Promise.all(
