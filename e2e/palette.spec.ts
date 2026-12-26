@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { centre, finger } from './board-helpers';
 import { expect, type Page, test } from './fixtures';
 import {
   APP_LOAD_TIMEOUT,
@@ -312,23 +313,13 @@ test('mobile quick capture submits in place, expands via button or swipe up, and
   const title = page
     .locator('[data-drawer-card]')
     .getByRole('textbox', { name: 'Task title', exact: true });
+  // `finger` stamps its touches: one that waited on a slow page would pass for a long press.
   const swipeCard = async (dy: number) => {
-    const box = (await page.locator('[data-drawer-card]').boundingBox())!;
-    const x = box.x + box.width / 2;
-    const y = box.y + box.height / 2;
-    const session = await page.context().newCDPSession(page);
-    await session.send('Input.dispatchTouchEvent', {
-      type: 'touchStart',
-      touchPoints: [{ x, y }],
-    });
-    for (let step = 1; step <= 10; step++) {
-      await session.send('Input.dispatchTouchEvent', {
-        type: 'touchMove',
-        touchPoints: [{ x, y: y + (dy * step) / 10 }],
-      });
-    }
-    await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    await session.detach();
+    const at = await centre(page.locator('[data-drawer-card]'));
+    const touch = await finger(page);
+    await touch.press(at, 0);
+    await touch.move({ x: at.x, y: at.y + dy }, 160);
+    await touch.lift();
   };
 
   // Swipe down dismisses capture without creating a task.
