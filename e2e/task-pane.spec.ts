@@ -3,7 +3,14 @@ import { type Browser, expect, type Locator, type Page, test } from './fixtures'
 import { APP_LOAD_TIMEOUT, shapeRows, signUp, switcherItem, waitForCachedProject } from './helpers';
 import { newTag, taggedTask, tagTaskUpdate } from './tag-helpers';
 
-async function fixture(page: Page, { followWorkspaceHome = false } = {}) {
+/**
+ * Opens a task, TASK-1, in a project of its own: from its card, or by its link when it is in the
+ * backlog, which a phone keeps in the drawer.
+ */
+async function fixture(
+  page: Page,
+  { followWorkspaceHome = false, title = 'Write the launch plan', backlog = false } = {},
+) {
   const account = await signUp(page);
   const [workspace] = await shapeRows(page.request, 'workspaces', account.headers);
   const workspaceId = String(workspace?.id);
@@ -49,8 +56,8 @@ async function fixture(page: Page, { followWorkspaceHome = false } = {}) {
         data: {
           id: taskId,
           projectId,
-          title: 'Write the launch plan',
-          statusId: status('active'),
+          title,
+          statusId: status(backlog ? 'backlog' : 'active'),
           priority: 3,
           position: 'a0',
           parentId: null,
@@ -62,12 +69,14 @@ async function fixture(page: Page, { followWorkspaceHome = false } = {}) {
   ).toBe(201);
   const path = `/w/${workspaceId}/p/${projectId}?view=board`;
   if (followWorkspaceHome) await expect(page).toHaveURL(path, { timeout: APP_LOAD_TIMEOUT });
-  else await page.goto(path);
-  const card = page.getByRole('article', { name: 'TASK-1 Write the launch plan', exact: true });
-  await expect(card).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
-  await card.click();
+  else await page.goto(backlog ? `${path}&task=${taskId}` : path);
+  if (!backlog) {
+    const card = page.getByRole('article', { name: `TASK-1 ${title}`, exact: true });
+    await expect(card).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+    await card.click();
+  }
   const pane = page.getByLabel('Task', { exact: true });
-  await expect(pane).toBeVisible();
+  await expect(pane).toBeVisible(backlog ? { timeout: APP_LOAD_TIMEOUT } : undefined);
   await expect(pane.locator('.bn-editor[contenteditable="true"]')).toBeVisible({
     timeout: APP_LOAD_TIMEOUT,
   });
@@ -183,7 +192,7 @@ test('inline subtasks have a visible edge and keep their own tint in both themes
   }
 });
 
-test('task fields, actions, subtasks and task links work in the split pane and phone screen', async ({
+test('task fields are edited and saved in the split pane and phone screen', async ({
   page,
   isMobile,
 }) => {
@@ -235,8 +244,14 @@ test('task fields, actions, subtasks and task links work in the split pane and p
     await expect(backlog).toBeVisible();
     await expect(controls(page)).toHaveCount(0);
   }
+});
 
-  await page.goto(`${account.path}&task=${account.taskId}`);
+test('a new subtask opens over its parent, stays once named and goes if left untitled', async ({
+  page,
+  isMobile,
+}) => {
+  const account = await fixture(page, { title: 'A plan ready to share', backlog: true });
+  const { pane } = account;
   // Adding a subtask makes it at once and opens it as a task of its own, over its parent,
   // with its title ready to be written and its full controls.
   const addSubtask = pane.getByRole('button', { name: 'Add subtask', exact: true });
@@ -280,6 +295,29 @@ test('task fields, actions, subtasks and task links work in the split pane and p
   await expect(added).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
   if (isMobile) await expect(addSubtask).toBeFocused();
   else await expect(added).toBeFocused();
+});
+
+test('a subtask changes status in its parent’s list, opens from it and goes back to it', async ({
+  page,
+  isMobile,
+}) => {
+  const account = await fixture(page, { title: 'A plan ready to share', backlog: true });
+  const { pane } = account;
+  const created = await page.request.post('/api/tasks', {
+    headers: account.headers,
+    data: {
+      id: randomUUID(),
+      projectId: account.projectId,
+      title: 'Draft the announcement',
+      statusId: account.status('backlog'),
+      priority: 3,
+      position: 'a0',
+      parentId: account.taskId,
+      description: null,
+      descriptionVersion: null,
+    },
+  });
+  expect(created.status()).toBe(201);
   await pane
     .getByRole('button', { name: 'Status of Draft the announcement: backlog. Change' })
     .click();
@@ -308,7 +346,14 @@ test('task fields, actions, subtasks and task links work in the split pane and p
     'A plan ready to share',
   );
   await expect(pane.getByRole('button', { name: 'Back to the board', exact: true })).toBeVisible();
+});
 
+test('a task closes, reopens and comes back from the trash with Undo', async ({
+  page,
+  isMobile,
+}) => {
+  const { pane } = await fixture(page, { title: 'A plan ready to share', backlog: true });
+  const backlog = page.getByRole('button', { name: /^Backlog \d+$/ });
   await openMore(page);
   await page.getByRole('button', { name: 'Close task', exact: true }).click();
   await expect(
@@ -333,7 +378,12 @@ test('task fields, actions, subtasks and task links work in the split pane and p
   await expect(restoredCard).toBeVisible();
   await restoredCard.click();
   await expect(pane).toBeVisible();
+});
 
+test('a copied task link opens the task, whose title is saved on Escape', async ({ page }) => {
+  const account = await fixture(page, { title: 'A plan ready to share' });
+  const { pane } = account;
+  const title = pane.getByRole('textbox', { name: 'Task title' });
   // HTTP on a LAN and denied clipboard permission both need a selectable fallback.
   await page.evaluate(() =>
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined }),
@@ -447,7 +497,9 @@ test('a remote description preserves an active draft and requires review before 
       })
       .toContain('My unsaved launch details.');
     await other.goto(`${account.path}&task=${account.taskId}`);
-    await expect(otherPane).toContainText('My unsaved launch details.');
+    await expect(otherPane).toContainText('My unsaved launch details.', {
+      timeout: APP_LOAD_TIMEOUT,
+    });
   } finally {
     await context.close();
   }
