@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { expect, type Locator, type Page } from '@playwright/test';
-import { APP_LOAD_TIMEOUT, shapeRows, signUp } from './helpers';
+import { APP_LOAD_TIMEOUT, shapeRows, signUpUnopened } from './helpers';
 
 /**
  * A fresh account with a project whose board has a known set of tasks: two backlog statuses,
  * two active columns, done and cancelled.
  */
 export async function fixture(page: Page, empty = false) {
-  const account = await signUp(page);
+  const account = await signUpUnopened(page);
   const [workspace] = await shapeRows(page.request, 'workspaces', account.headers);
   const projectId = randomUUID();
   const workspaceId = String(workspace?.id);
@@ -103,7 +103,7 @@ export const cardIds = (page: Page, region: string) =>
  * show one Active column. `statusIds` names each status by its project: `Kitchen/Done`.
  */
 export async function workspaceFixture(page: Page) {
-  const account = await signUp(page);
+  const account = await signUpUnopened(page);
   const [workspace] = await shapeRows(page.request, 'workspaces', account.headers);
   const workspaceId = String(workspace?.id);
   const ids: Record<string, string> = {};
