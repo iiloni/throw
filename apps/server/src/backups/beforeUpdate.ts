@@ -19,6 +19,8 @@ import {
  * so that going back to one of those and forward again counts as the updates they are.
  */
 const LAST_VERSION = '.last-version';
+/** What an image without a release notes there, so that a release after it is seen to have run. */
+const UNRELEASED = 'unreleased';
 const STATE = 'update.json';
 // `scripts/update.sh` backs up just before it replaces the server, which should not add a second
 // backup of the same data.
@@ -27,7 +29,7 @@ const FRESH_MS = 15 * 60 * 1000;
 const RETRY_MS = 24 * 60 * 60 * 1000;
 
 const stateSchema = z.object({
-  /** What `.last-version` said when the last update was done. */
+  /** What the last start noted in `.last-version`, or tried to. */
   version: z.string().nullable(),
   /** The backup made before the update under way, and what that update is. */
   made: z.object({ name: z.string(), update: z.string() }).nullable(),
@@ -44,8 +46,12 @@ async function readState({ backupsDir }: BackupConfig): Promise<UpdateState> {
   }
 }
 
-const lastVersion = async ({ backupsDir }: BackupConfig) =>
-  (await readFile(join(backupsDir, LAST_VERSION), 'utf8').catch(() => '')).trim() || null;
+/** Null when none was noted. Empty is one that an earlier release had no room to write down. */
+const lastVersion = ({ backupsDir }: BackupConfig) =>
+  readFile(join(backupsDir, LAST_VERSION), 'utf8').then(
+    (version) => version.trim(),
+    () => null,
+  );
 
 // Without it the next start makes a backup too many, which is no reason not to start.
 const writeUpdateState = (config: BackupConfig, state: UpdateState) =>
@@ -95,7 +101,9 @@ export async function backUpBeforeUpdate(config: BackupConfig, keep: number, now
   const { latestMigration } = await databaseInfo(config.databaseUrl);
   const known = await latestKnownMigration(config.migrationsFolder);
   const pending = (latestMigration ?? 0) < known;
-  const newVersion = Boolean(config.appVersion && previous && previous !== config.appVersion);
+  const newVersion = Boolean(
+    config.appVersion && previous !== null && previous !== config.appVersion,
+  );
   if (!pending && !newVersion) return null;
 
   const update = `${latestMigration ?? 0} to ${known}, ${previous} to ${config.appVersion}`;
@@ -123,10 +131,10 @@ export async function backUpBeforeUpdate(config: BackupConfig, keep: number, now
  * without a release's version nothing else tells one that migrated from one that did not.
  */
 export async function finishUpdate(config: BackupConfig, now = new Date()) {
-  if (config.appVersion !== null && config.appVersion !== (await lastVersion(config)))
-    await writeNote(config.backupsDir, LAST_VERSION, `${config.appVersion}\n`).catch(
-      (error: unknown) => console.warn('Could not note the version beside the backups', error),
+  const version = config.appVersion ?? UNRELEASED;
+  if (version !== (await lastVersion(config)))
+    await writeNote(config.backupsDir, LAST_VERSION, `${version}\n`).catch((error: unknown) =>
+      console.warn('Could not note the version beside the backups', error),
     );
-  const version = await lastVersion(config);
   await writeUpdateState(config, { version, made: null, finishedAt: now.toISOString() });
 }

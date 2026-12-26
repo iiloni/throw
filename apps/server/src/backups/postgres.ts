@@ -32,28 +32,41 @@ const settings = (values: Record<string, number>, set = 'SET') =>
 const applySettings = (sql: postgres.Sql) =>
   sql.unsafe(settings({ lock_timeout: LOCK_TIMEOUT_MS, ...LOST_CLIENT }));
 
+/** What this server's connections are called, and those of the Postgres tools that it runs. */
+const NAME = 'throw-backup';
+
 // Each step opens its own connection instead of the server's pool: the CLI runs these with
 // no server, and a restore points one at a scratch database. It stays open until it is ended:
 // a restore's own says that its scratch database is in use (`dropLeftScratch`). The settings
 // follow in a statement: a pooler such as PgBouncer refuses a connection that starts with them.
-async function connect(url: string, name = 'throw-backup') {
+async function connect(url: string, name = NAME) {
   const target = new URL(url);
   // One in the URL would win over the name given here.
   target.searchParams.delete('application_name');
   const sql = postgres(target.href, {
     max: 1,
     max_lifetime: null,
+    // Nothing here reads arrays, and one cut off while it asks for their types throws where nobody
+    // catches it, which would stop the server.
+    fetch_types: false,
     onnotice: () => {},
     connection: { application_name: name },
   });
   try {
     await applySettings(sql);
   } catch (error) {
-    await sql.end();
+    await close(sql);
     throw error;
   }
   return sql;
 }
+
+/**
+ * Ends a connection within seconds. One that was cut off while it waited for an answer, and cannot
+ * connect again, would otherwise never say that it ended. The restore would never be over, and the
+ * server would turn everyone away until it was started again.
+ */
+const close = (sql: postgres.Sql) => sql.end({ timeout: 5 });
 
 /** The connection as libpq's environment, which keeps the password out of process arguments. */
 function connectionEnv(url: string): NodeJS.ProcessEnv {
@@ -66,6 +79,7 @@ function connectionEnv(url: string): NodeJS.ProcessEnv {
     PGUSER: decodeURIComponent(parsed.username),
     PGPASSWORD: decodeURIComponent(parsed.password),
     PGDATABASE: decodeURIComponent(parsed.pathname.slice(1)),
+    PGAPPNAME: NAME,
     ...(sslmode ? { PGSSLMODE: sslmode } : {}),
   };
 }
@@ -115,32 +129,56 @@ const WITHOUT_CREDENTIALS = CREDENTIAL_TABLES.map(
 const UNSAFE_ROLE =
   'The database user can make roles or reach the database host’s files or programs, which a backup could misuse. Restore with a superuser, or with a user that has none of those powers.';
 
-function run(command: string, args: string[], url: string) {
+const WATCH_MS = 200;
+
+/** Runs a command, and stops it once `allowed` rejects, with what that says. */
+function run(
+  command: string,
+  args: string[],
+  url: string,
+  {
+    allowed,
+    onOutput,
+  }: { allowed?: () => Promise<unknown>; onOutput?: (chunk: Buffer) => void } = {},
+) {
   return new Promise<void>((resolve, reject) => {
     const child = spawn(command, args, {
       env: connectionEnv(url),
-      stdio: ['ignore', 'ignore', 'pipe'],
+      stdio: ['ignore', onOutput ? 'pipe' : 'ignore', 'pipe'],
     });
+    if (onOutput) child.stdout?.on('data', onOutput);
     let stderr = '';
-    child.stderr.on('data', (chunk: Buffer) => {
+    child.stderr?.on('data', (chunk: Buffer) => {
       stderr = (stderr + chunk.toString()).slice(-2000);
     });
-    child.on('error', (error: NodeJS.ErrnoException) =>
+    let stopped: { reason: unknown } | null = null;
+    const watch =
+      allowed &&
+      setInterval(() => {
+        allowed().catch((reason: unknown) => {
+          stopped ??= { reason };
+          child.kill();
+        });
+      }, WATCH_MS);
+    child.on('error', (error: NodeJS.ErrnoException) => {
+      clearInterval(watch);
       reject(
         new BackupError(
           error.code === 'ENOENT'
             ? `${command} is not installed. Backups need the PostgreSQL client tools.`
             : `${command} could not run: ${error.message}`,
         ),
-      ),
-    );
-    child.on('close', (code) =>
-      code === 0
-        ? resolve()
-        : reject(
-            new CommandError(`${command} failed: ${stderr.trim() || `exit code ${code}`}`, code),
-          ),
-    );
+      );
+    });
+    child.on('close', (code) => {
+      clearInterval(watch);
+      if (stopped) reject(stopped.reason);
+      else if (code === 0) resolve();
+      else
+        reject(
+          new CommandError(`${command} failed: ${stderr.trim() || `exit code ${code}`}`, code),
+        );
+    });
   });
 }
 
@@ -152,7 +190,7 @@ export async function hasThrowData(url: string) {
       SELECT to_regclass('drizzle.__drizzle_migrations') IS NOT NULL AS found`;
     return row?.found === true;
   } finally {
-    await sql.end();
+    await close(sql);
   }
 }
 
@@ -185,14 +223,14 @@ export async function databaseInfo(url: string): Promise<DatabaseInfo & { size: 
       size: await databaseSize(sql),
     };
   } finally {
-    await sql.end();
+    await close(sql);
   }
 }
 
-/** The size on disk in bytes of the database a connection is to, indexes included. */
-async function databaseSize(sql: postgres.Sql) {
+/** The size on disk in bytes of a database, indexes included: the connection's own, or by name. */
+async function databaseSize(sql: postgres.Sql, name?: string) {
   const [row] = await sql<{ size: string }[]>`
-    SELECT pg_database_size(current_database())::text AS size`;
+    SELECT pg_database_size(${name ?? sql`current_database()`})::text AS size`;
   return Number(row?.size ?? 0);
 }
 
@@ -212,7 +250,7 @@ export async function serverPlace(url: string) {
         current_setting('data_directory') AS "dataDirectory"`;
     return place ?? null;
   } finally {
-    await sql.end();
+    await close(sql);
   }
 }
 
@@ -230,7 +268,7 @@ export async function listedAttachments(url: string) {
       throw new BackupError('The backup’s attachments are damaged.');
     return ids;
   } finally {
-    await sql.end();
+    await close(sql);
   }
 }
 
@@ -267,6 +305,20 @@ export async function dumpDatabase(url: string, file: string) {
   if ((await stat(file)).size === 0) throw new BackupError('pg_dump wrote an empty dump.');
 }
 
+/**
+ * The size of a dump's rows as text, which is read and not written anywhere. A dump is compressed,
+ * and may hold a hundred times its own size.
+ */
+export async function rowsAsText(url: string, file: string) {
+  let bytes = 0;
+  await run('pg_restore', ['--data-only', '--file', '-', file], url, {
+    onOutput: (chunk) => {
+      bytes += chunk.byteLength;
+    },
+  });
+  return bytes;
+}
+
 async function publicTables(sql: postgres.Sql) {
   const rows = await sql<{ name: string }[]>`
     SELECT format('%I.%I', schemaname, tablename) AS name
@@ -279,7 +331,9 @@ const SCRATCH = /^throw_restore_[0-9a-f]{12}$/;
 /**
  * Drops the scratch databases, and their roles, of restores that were killed before they could:
  * each is a whole copy of everyone's data. A restore under way holds a connection by the name of
- * its own, which other servers on the same Postgres are seen by too.
+ * its own, which other servers on the same Postgres are seen by too, and others to the scratch
+ * database, so that losing one of them does not make it look left behind. Anyone else's connection
+ * there, or one that a pooler keeps for later, does not make it one in use.
  */
 export async function dropLeftScratch(url: string) {
   const sql = await connect(url);
@@ -293,7 +347,11 @@ export async function dropLeftScratch(url: string) {
         WHERE (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)
       ) AS found
       WHERE name LIKE 'throw_restore_%'
-        AND name NOT IN (SELECT application_name FROM pg_stat_activity WHERE application_name IS NOT NULL)
+        AND NOT EXISTS (
+          SELECT FROM pg_stat_activity
+          WHERE name = application_name
+            OR name = datname AND application_name = ${NAME}
+              AND (state IS DISTINCT FROM 'idle' OR state_change > now() - interval '1 minute'))
       ORDER BY database DESC`;
     for (const { name, database } of left) {
       if (!SCRATCH.test(name)) continue;
@@ -304,7 +362,7 @@ export async function dropLeftScratch(url: string) {
       );
     }
   } finally {
-    await sql.end();
+    await close(sql);
   }
 }
 
@@ -331,6 +389,7 @@ export async function restoreDatabase(
     workDir,
     migrationsFolder,
     migrated,
+    whileLoading,
     onLoaded,
     beforeReplace,
   }: {
@@ -338,6 +397,8 @@ export async function restoreDatabase(
     migrationsFolder: string;
     /** Whether the live database has this build's schema already. */
     migrated?: boolean;
+    /** Asked all along while the dump loads, with the size so far. It stops that by rejecting. */
+    whileLoading?: (size: number) => Promise<unknown>;
     /** Runs once the dump is in the scratch database, with the size that has. */
     onLoaded?: (size: number) => Promise<unknown>;
     /**
@@ -351,6 +412,7 @@ export async function restoreDatabase(
   const live = await connect(url, scratchName);
   let scratchUrl = withDatabase(url, scratchName);
   let sandboxed = false;
+  let scratch: postgres.Sql | undefined;
   try {
     try {
       const [role] = await live<{ superuser: boolean; powerful: boolean }[]>`
@@ -373,6 +435,9 @@ export async function restoreDatabase(
       await live.unsafe(
         `CREATE DATABASE "${scratchName}"${sandboxed ? ` OWNER "${scratchName}"` : ''}`,
       );
+      // For the Postgres tools, which set none of these. One that is cut off would count as using it
+      // for two hours.
+      await live.unsafe(settings(LOST_CLIENT, `ALTER DATABASE "${scratchName}" SET`));
     } catch (error) {
       if (error instanceof BackupError) throw error;
       throw new BackupError(
@@ -381,6 +446,31 @@ export async function restoreDatabase(
         }`,
       );
     }
+    // Held from here on, beside the one that has its name (`dropLeftScratch`).
+    scratch = await connect(scratchUrl).catch((error: unknown) => {
+      throw new BackupError(
+        `Restoring needs a scratch database, which turned the server away: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    });
+    let loaded = 0;
+    let measuring = false;
+    const roomToLoad = () => {
+      // Not waited for: the disk is looked at also when Postgres is slow to say, or cannot.
+      if (!measuring) {
+        measuring = true;
+        databaseSize(live, scratchName)
+          .then((bytes) => {
+            loaded = bytes;
+          })
+          .catch(() => {})
+          .finally(() => {
+            measuring = false;
+          });
+      }
+      return whileLoading!(loaded);
+    };
     // Without a superuser to make a sandbox role, the dump is loaded as the live database's
     // owner, and SQL written to do harm can reach that database: it can end this transaction
     // itself. docs/backups.md says so.
@@ -396,17 +486,15 @@ export async function restoreDatabase(
         dumpFile,
       ],
       scratchUrl,
+      whileLoading && { allowed: roomToLoad },
     );
 
-    const scratch = await connect(scratchUrl);
-    let restored: string[];
-    try {
-      await migrate(drizzle(scratch), { migrationsFolder });
-      restored = await publicTables(scratch);
-      await onLoaded?.(await databaseSize(scratch));
-    } finally {
-      await scratch.end();
-    }
+    // Either had nothing to do for a while. One that was cut off meanwhile starts anew, without the
+    // settings.
+    await applySettings(scratch);
+    await migrate(drizzle(scratch), { migrationsFolder });
+    const restored = await publicTables(scratch);
+    await onLoaded?.(await databaseSize(scratch));
 
     const dataFile = join(workDir, 'data.sql');
     await run(
@@ -423,8 +511,6 @@ export async function restoreDatabase(
       scratchUrl,
     );
 
-    // It had nothing to do while the dump loaded. One that was cut off meanwhile starts anew, without
-    // the settings.
     await applySettings(live);
     const matchingTables = async () => {
       const tables = await publicTables(live);
@@ -499,6 +585,9 @@ UPDATE public.comments SET txid = pg_current_xact_id();
         : error;
     });
   } finally {
+    if (scratch) await close(scratch);
+    // What is wrong with the connection shows in the next statement, which says what is left behind.
+    await applySettings(live).catch(() => {});
     await live
       .unsafe(`DROP DATABASE IF EXISTS "${scratchName}" WITH (FORCE)`)
       .catch((error: unknown) => console.error(`Could not drop ${scratchName}`, error));
@@ -507,6 +596,6 @@ UPDATE public.comments SET txid = pg_current_xact_id();
         .unsafe(`DROP ROLE IF EXISTS "${scratchName}"`)
         .catch((error: unknown) => console.error(`Could not drop role ${scratchName}`, error));
     }
-    await live.end();
+    await close(live);
   }
 }

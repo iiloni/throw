@@ -27,11 +27,18 @@ Postgres for everyone. About half of that is what Postgres logs and sets aside f
 comments and activity are written twice to re-stamp them. The figure is measured, not derived:
 `docs/backups.md` has the table, to be measured again when the way rows are restored changes. The
 server asks Postgres which disk it is on, as Catch's does, and where nothing tells, it asks for all of
-the room on the disk with the backups: refusing a restore is better than stopping Postgres.
+the room on the disk with the backups: refusing a restore is better than stopping Postgres. It keeps
+checking while the backup loads, as the size a backup claims can be wrong, and backups from releases up
+to 0.5.4 claim none. Those are judged by their rows, counted as text, and not by this server's own
+database, which says nothing about them.
+
+A scratch database is in use while a session of its restore is there: the one that has its name, or any
+to it. An idle one of a pooler, or someone else's, does not count, or a leftover copy of everyone's data
+would stay.
 
 Startup backs up before pending migrations or release changes and fails closed when that
 backup fails, unless explicitly opted out. What it has to remember between starts is beside the backups:
-the release in `.last-version`, where the first releases with backups keep it too, so that going back to one
+the release in `.last-version` (`unreleased` for an image without one), where the first releases with backups keep it too, so that going back to one
 of them and forward again counts as updates, and the rest in `update.json`. PostgreSQL 17 client tools ship in both dev and
 production images. Host helpers use the same CLI and target a single application service.
 
