@@ -487,8 +487,8 @@ export function FileList({
           {isUnfolded ? 'Show fewer' : `Show all ${files.length} files`}
         </Button>
       )}
-      {/* Stays mounted, so that a reader hears it change. */}
-      <p role="status" className="px-1 text-muted-foreground text-xs empty:hidden">
+      {/* Always there, out of the way while empty, so that a screen reader hears it change. */}
+      <p role="status" className="px-1 text-muted-foreground text-xs empty:absolute">
         {waiting}
       </p>
     </div>
