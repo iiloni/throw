@@ -630,6 +630,31 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
     });
     return seen;
   }
+  /**
+   * Runs `make` with a table whose row takes too long to load into a scratch database. pg_restore
+   * loads the tables by name, so a backup made meanwhile waits there with its history loaded and
+   * no index built, however fast the machine is. It waits as long as a test may take, so a test
+   * whose restore is not stopped there fails.
+   */
+  async function withEndlessLoad<T>(make: () => Promise<T>) {
+    await sql`
+      CREATE FUNCTION wait_in_scratch() RETURNS boolean LANGUAGE plpgsql AS $$
+      BEGIN
+        IF current_database() LIKE 'throw_restore_%' THEN
+          PERFORM pg_sleep(60);
+          RAISE EXCEPTION 'Nothing stopped the load';
+        END IF;
+        RETURN true;
+      END $$`;
+    try {
+      await sql`CREATE TABLE task_activity_wait (waited boolean CHECK (wait_in_scratch()))`;
+      await sql`INSERT INTO task_activity_wait VALUES (true)`;
+      return await make();
+    } finally {
+      await sql`DROP TABLE IF EXISTS task_activity_wait`;
+      await sql`DROP FUNCTION wait_in_scratch`;
+    }
+  }
   const refusal = (path: string) =>
     restoreBackup(config, path).then(
       () => 'restored',
@@ -679,10 +704,12 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
   }, 60_000);
 
   it('stops loading a backup once the rest of the restore would not fit', async () => {
-    const { path, size } = await withHistory(100_000, async () => ({
-      size: await liveSize(),
-      path: await unsized(await createBackup(config, databaseOnly)),
-    }));
+    const { path, size } = await withHistory(100_000, () =>
+      withEndlessLoad(async () => ({
+        size: await liveSize(),
+        path: await unsized(await createBackup(config, databaseOnly)),
+      })),
+    );
     await sql`UPDATE attachments SET name = 'later.png'`;
     const seen = disk(200 * MB);
     expect(await refusal(path)).toMatch(/MB of free space/);
