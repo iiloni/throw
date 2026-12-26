@@ -94,9 +94,11 @@ made by this one, even one without files, as made by a newer version.
 
 Before startup migrations, the server creates an update backup when migrations are pending
 or the release is not the one that last started. An update that
-cannot start gets one backup a day, however often the server restarts. Failure prevents migration/startup.
-Every start notes the release (`.last-version`) and the time (`update.json`) beside the backups, also with
-these backups turned off, so that a later update does not take an older backup for its own.
+cannot start gets one backup a day, however often the server restarts, or one every 15 minutes if a release up to
+0.5.4 ran last: those do not note when they change the data. Failure prevents migration/startup.
+Every start notes the release (`.last-version`, `unreleased` for an image without one) and the time (`update.json`)
+beside the backups, also with these backups turned off, so that a later update does not take an older backup for its
+own. An empty `.last-version`, as releases up to 0.5.4 can leave on a full disk, counts as another release.
 A table that something else keeps locked for a minute fails any backup or restore. `UPDATE_BACKUPS=false`
 is an explicit opt-out. `POSTGRES_MAJOR=17` in the Dockerfile tracks Compose's Postgres major:
 changing Postgres requires matching client tools. Image rollback alone cannot undo migrations.
@@ -140,9 +142,10 @@ the CLI name it.
 If the server is stopped halfway, the data is as it was before, or all
 of the backup's. The next start or restore removes the scratch database, and the intermediate files in `.tmp/`
 go within hours. If its connection was cut off, Postgres takes up to a minute to let go of the tables, and until
-then the scratch database counts as in use and stays. So the server looks five times, a minute apart, after it
+then the scratch database counts as in use and stays. A restore holds a connection by its name and others to it, so
+that losing one of them does not give it away to another server that looks for leftovers. So the server looks five times, a minute apart, after it
 starts and after each restore of its own, and never while a backup or restore runs. A time that it cannot
-reach Postgres does not count. The server answers API requests with 503/Retry-After while restoring, except
+reach Postgres does not count. A restore whose connection is closed on the way ends within seconds, and says that it failed. The server answers API requests with 503/Retry-After while restoring, except
 health, and the outbox retries later.
 All users' state is rolled back. Queued device writes can apply after restore. The initiating
 admin's session is put back if that account exists; others sign in again.
@@ -151,8 +154,11 @@ admin's session is put back if that account exists; others sign in again.
 
 A restore needs free space for a while: ten times the size of the database, plus the backup's dump, the
 pre-restore backup (counted as the size of the database), the attachments that the server lacks and 32 MB that
-always stay free. It does not start without that, and looks again once the backup is loaded, before it changes
-anything. The message that refuses it names all that has to be free on the disk that is short. Most of the room
+always stay free. It does not start without that. While the backup loads, and once it has, it checks that there is
+room for the rest, and stops otherwise, before it changes anything. The message names all that has to be free on the
+disk that is short to start again, with what the restore had used by then. Logs and other text that repeats itself
+can take more room written out than ten times the database, so the restore counts the dump's rows as text first and
+asks for that where it is more. Most of the room
 is not for copies of the data but for Postgres's log (`pg_wal`), which it keeps until Electric has read it, and
 for what it sets aside for Electric (`pg_replslot`). Comments and activity take the most, because a restore
 writes each of those rows twice.
@@ -179,8 +185,18 @@ check. The server can only find out as a superuser, like the database user of th
 the data and the backups on ordinary disks rather than network shares. Otherwise, as in the combined example, it
 takes Postgres to be on the disk with the backups, and asks for all of the room there.
 
-Backups from releases up to 0.5.4 do not say how large their database is. A restore of one starts with room for about
-four times this server's own, and looks for the full amount once the backup is loaded.
+Backups from releases up to 0.5.4 do not say how large their database is, and neither the dump nor this server's own
+database tells. A restore of one asks for the size of its rows as text, which it writes out once, and then measures
+the database as it loads. If it stops, the message says "between" two amounts: the first is certainly needed, and the
+second is enough for any data. Measured, on disk once loaded, beside the 10 MB of an empty database:
+
+| Rows | Text, compared to the dump | On disk, compared to the text |
+| --- | --- | --- |
+| Small, with many indexes (activity, read marks, tags, relations) | 1.7 to 3.1 times | 1.2 to 1.8 times |
+| Images | 1.3 to 1.7 | 0.6 to 1.1 |
+| Long comments and descriptions | 5 | 0.4 |
+| Pasted logs | 10 | 0.2 |
+| One phrase over and over | 106 | 0.04 |
 
 The database role needs `CREATEDB` and table ownership. A superuser connection creates a
 restricted temporary role to load untrusted uploaded SQL. A role with dangerous host-file,
