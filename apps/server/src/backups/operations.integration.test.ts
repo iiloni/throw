@@ -115,13 +115,23 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
     (await listBackups(config))
       .filter(({ kind }) => kind === 'pre-restore')
       .map(({ name }) => name);
-  /** The databases and roles a restore works in, which none may leave behind. */
-  const scratch = async () =>
+  /** The restores under way in other test files, which run beside this one on the same Postgres. */
+  const othersRestoring = async () =>
     (
       await control`
-        SELECT datname AS name FROM pg_database WHERE datname LIKE 'throw_restore_%'
-        UNION ALL SELECT rolname FROM pg_roles WHERE rolname LIKE 'throw_restore_%'`
+        SELECT application_name AS name FROM pg_stat_activity
+        WHERE application_name LIKE 'throw_restore_%' AND datname NOT LIKE ${`throw_test_${suffix}%`}`
     ).map(({ name }) => name as string);
+  /** The databases and roles a restore works in, which none may leave behind. */
+  const scratch = async () => {
+    // Before and after, as one may start or end meanwhile.
+    const others = await othersRestoring();
+    const found = await control`
+      SELECT datname AS name FROM pg_database WHERE datname LIKE 'throw_restore_%'
+      UNION ALL SELECT rolname FROM pg_roles WHERE rolname LIKE 'throw_restore_%'`;
+    others.push(...(await othersRestoring()));
+    return found.map(({ name }) => name as string).filter((name) => !others.includes(name));
+  };
   /** A session that has a table in use until it is ended. */
   async function hold(statement: string) {
     const holder = connect(config.databaseUrl);
@@ -603,7 +613,10 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
       await control.unsafe(`CREATE DATABASE "${name}" OWNER "${name}"`);
     }
     // As another server's restore on the same Postgres is seen, whatever a URL calls itself.
-    const restoring = postgres(base!, { max: 1, connection: { application_name: used! } });
+    const restoring = postgres(urlOf(databases[1]!), {
+      max: 1,
+      connection: { application_name: used! },
+    });
     try {
       await restoring`SELECT 1`;
       await dropLeftScratch(config.databaseUrl);
