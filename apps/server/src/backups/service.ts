@@ -59,9 +59,11 @@ function lookForLeftScratch() {
   if (running || looking || looksLeft === 0) return;
   looksLeft -= 1;
   looking = dropLeftScratch(backupConfig.databaseUrl)
-    .catch((error: unknown) =>
-      console.error('Could not remove what an interrupted restore left', error),
-    )
+    .catch((error: unknown) => {
+      // Postgres may be away for longer, as after a full disk.
+      looksLeft += 1;
+      console.error('Could not remove what an interrupted restore left', error);
+    })
     .finally(() => {
       looking = null;
     });

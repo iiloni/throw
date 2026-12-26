@@ -207,16 +207,25 @@ describe('clearing up after a restore that was cut off', () => {
   });
 
   it('looks again in the minutes after a start, and then no more', async () => {
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-    vi.mocked(dropLeftScratch).mockRejectedValueOnce(new Error('The connection was lost'));
     startBackupSchedule();
     expect(looks()).toBe(1);
     await minutes(2);
     expect(looks()).toBe(3);
-    expect(logged).toHaveBeenCalledTimes(1);
-    logged.mockRestore();
     await minutes(60);
     expect(looks()).toBe(5);
+  });
+
+  it('does not count the times that Postgres could not be asked', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(dropLeftScratch).mockRejectedValue(new Error('connect ECONNREFUSED'));
+    startBackupSchedule();
+    await minutes(10);
+    expect(looks()).toBe(11);
+    expect(logged).toHaveBeenCalledTimes(11);
+    logged.mockRestore();
+    vi.mocked(dropLeftScratch).mockResolvedValue();
+    await minutes(60);
+    expect(looks()).toBe(16);
   });
 
   it('looks again after a restore here, which may have lost its connection', async () => {
