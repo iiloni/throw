@@ -21,7 +21,8 @@
             android:exported="true" />
 
         <!-- The launcher entry is whichever alias the app icon switcher enabled; MainActivity
-             stays enabled for existing shortcuts and other intents. -->
+             stays enabled for existing shortcuts and other intents. The aliases also take shares
+             (ADR 0026), so the share menu shows the same icon. -->
         <activity-alias
             android:name=".StableIcon"
             android:targetActivity=".MainActivity"
@@ -32,6 +33,11 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
             </intent-filter>
         </activity-alias>
         <activity-alias
@@ -45,6 +51,11 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
         </activity-alias>
         <activity-alias
             android:name=".DevIcon"
@@ -56,6 +67,11 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
             </intent-filter>
         </activity-alias>
 

@@ -61,9 +61,9 @@ export function notificationPath(taskId: unknown, userId: unknown, commentId?: u
   return `/?${params}`;
 }
 
-/** Windows at sign-in, setup or an app's consent do not run the app that opens tasks. */
+/** Windows at sign-in, setup, a share or an app's consent do not run the app that opens tasks. */
 export const isOutsideApp = (pathname: string) =>
-  /^(\/u\/\d+)?\/(login|setup|oauth)\b/.test(pathname);
+  /^(\/u\/\d+)?\/(login|setup|share|oauth)\b/.test(pathname);
 
 // The page's app icon choice lives in local storage, which a service worker cannot read, so
 // the page keeps a copy where the worker can find it (THR-256).

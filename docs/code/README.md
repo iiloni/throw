@@ -11,6 +11,7 @@ the product should do is in [the spec](../spec.md), fields and write rules are i
 | [tasks.md](tasks.md) | The task pane and screen, parents, comments, mentions, references, relations and link previews |
 | [activity.md](activity.md) | Activity notifications, Web Push, the Activity page and sidebar |
 | [attachments.md](attachments.md) | Files on tasks and comments: storage, uploads, links, previews and cleanup |
+| [sharing.md](sharing.md) | What other apps share into Throw: the Android plugin, the share target, the inbox and the capture window |
 | [reminders.md](reminders.md) | Personal reminders on the server, the web and Android |
 | [webhooks.md](webhooks.md) | Outbound webhooks and quiet mode |
 | [github.md](github.md) | Repository connections, deliveries, status rules, links, releases and the backfill |

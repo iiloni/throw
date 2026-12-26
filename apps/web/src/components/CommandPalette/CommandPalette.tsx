@@ -6,6 +6,7 @@ import { ScrollArea, ScrollAreaViewport, ScrollBar } from '@/components/ui/scrol
 import { useBackHandler } from '@/lib/backButton';
 import { useDesktop } from '@/lib/media';
 import { springs } from '@/lib/motion';
+import type { ShareDraft } from '@/lib/shareDraft';
 import { type Dismiss, focusPaletteInput, type PaletteActions, usePaletteActions } from './actions';
 import { CaptureContent } from './CaptureContent';
 import {
@@ -24,6 +25,8 @@ type Props = {
   mode: PaletteMode | null;
   /** Capture's title, as search or the board's search bar handed it over. */
   seed?: string;
+  /** What another app shared, for capture to open with instead (ADR 0026). */
+  share?: ShareDraft;
   onClose: () => void;
   onOpenTask: (projectId: string, taskId: string, created?: boolean) => void;
   /** Search hands a title it cannot place to capture, which can choose a project. */
@@ -38,7 +41,14 @@ type Destination = 'opener' | 'task' | 'project';
  * or a card-colored capture window; on a phone, the drawer (ADR 0009). One dialog holds
  * whichever is open, takes Escape and Back, and returns focus to what opened it.
  */
-export function CommandPalette({ mode, seed = '', onClose, onOpenTask, onModeChange }: Props) {
+export function CommandPalette({
+  mode,
+  seed = '',
+  share,
+  onClose,
+  onOpenTask,
+  onModeChange,
+}: Props) {
   const opener = useRef<HTMLElement | null>(null);
   const returnFocus = useRef<Destination>('opener');
   const dismiss: Dismiss = useRef(null);
@@ -89,6 +99,7 @@ export function CommandPalette({ mode, seed = '', onClose, onOpenTask, onModeCha
               <Surfaces
                 mode={mode}
                 seed={seed}
+                share={share}
                 dismiss={dismiss}
                 onClose={onClose}
                 onOpenTask={onOpenTask}
@@ -108,6 +119,7 @@ export function CommandPalette({ mode, seed = '', onClose, onOpenTask, onModeCha
 type SurfaceProps = {
   mode: PaletteMode;
   seed: string;
+  share?: ShareDraft;
   dismiss: Dismiss;
   onClose: () => void;
   onOpenTask: Props['onOpenTask'];
@@ -220,7 +232,7 @@ function ScopePanel({ search }: { search: SearchState }) {
   );
 }
 
-function DesktopCapture({ seed, dismiss, onClose, actions }: InnerProps) {
+function DesktopCapture({ seed, share, dismiss, onClose, actions }: InnerProps) {
   const present = useIsPresent();
   const reduced = useReducedMotion();
   const hidden = reduced ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: -8 };
@@ -245,7 +257,13 @@ function DesktopCapture({ seed, dismiss, onClose, actions }: InnerProps) {
         style={{ transformOrigin: 'center top' }}
         className="absolute inset-x-3 top-[18vh] mx-auto flex max-h-[70dvh] max-w-lg flex-col overflow-hidden rounded-[28px] bg-card text-card-foreground shadow-[0_24px_60px_-12px_oklch(0_0_0/0.45)]"
       >
-        <CaptureContent actions={actions} seed={seed} dismiss={dismiss} disabled={!present} />
+        <CaptureContent
+          actions={actions}
+          seed={seed}
+          share={share}
+          dismiss={dismiss}
+          disabled={!present}
+        />
       </motion.section>
     </motion.div>
   );
@@ -256,7 +274,15 @@ function DesktopCapture({ seed, dismiss, onClose, actions }: InnerProps) {
  * project board, search and capture live in its drawer (`PhonePalette`); this goes once the
  * drawer moves to the shell. Kept deliberately plain.
  */
-function PhoneSurface({ mode, seed, dismiss, onClose, onCaptureTitle, actions }: InnerProps) {
+function PhoneSurface({
+  mode,
+  seed,
+  share,
+  dismiss,
+  onClose,
+  onCaptureTitle,
+  actions,
+}: InnerProps) {
   return (
     <div className="absolute inset-0">
       <Dialog.Title className="sr-only">{mode === 'search' ? 'Search' : 'New task'}</Dialog.Title>
@@ -273,7 +299,13 @@ function PhoneSurface({ mode, seed, dismiss, onClose, onCaptureTitle, actions }:
             onCaptureTitle={onCaptureTitle}
           />
         ) : (
-          <CaptureContent actions={actions} seed={seed} dismiss={dismiss} onClose={onClose} />
+          <CaptureContent
+            actions={actions}
+            seed={seed}
+            share={share}
+            dismiss={dismiss}
+            onClose={onClose}
+          />
         )}
       </section>
     </div>

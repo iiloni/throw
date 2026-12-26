@@ -133,6 +133,8 @@ integrations.
   they have seen offline. The app has no controls for them yet
   ([ADR 0025](decisions/0025-attachments.md)). Agents get the original files through MCP, and see
   images and frames of videos in the answer ([ADR 0014](decisions/0014-mcp-server.md#attachments)).
+- Sharing: text and links shared from other apps open the capture window filled in, in the
+  Android app and the installed web app ([ADR 0026](decisions/0026-incoming-shares.md)).
 
 ### Out of scope
 
@@ -1124,6 +1126,11 @@ status it lands in, and a create button. A new task appears optimistically with 
 until numbered, and opens in the existing task pane. Escape, Android Back or a tap outside
 first closes an open list, then dismisses the palette without creating anything, and
 restores focus.
+
+Text or a link shared from another app opens the same capture window on any page, on a phone's
+boards too, with the title filled in and the rest in a description below it. It offers the
+workspace's projects, with the one last opened chosen. Closing it discards the share
+([ADR 0026](decisions/0026-incoming-shares.md)).
 
 ### Phone
 

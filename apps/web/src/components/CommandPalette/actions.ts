@@ -4,6 +4,7 @@ import { useShell } from '@/components/AppShell/shell';
 import { presetTaskOrigin } from '@/components/Board/taskTransition';
 import { useStatuses } from '@/lib/collections';
 import { haptics } from '@/lib/haptics';
+import { saveShare } from '@/lib/incomingShares';
 import { useAwaitingSync } from '@/lib/syncStatus';
 import { createTask, type NewTask } from '@/lib/tasks';
 
@@ -22,6 +23,8 @@ export type CreateOptions = {
   allowEmptyTitle?: boolean;
   /** Haptic feedback on creation; defaults to `success`. */
   haptic?: 'success' | 'toggle';
+  /** The share this saves, and its description (ADR 0026). */
+  share?: { id: string; notes: string };
   /** What the opened task's screen grows out of, such as quick capture's card. */
   origin?: HTMLElement | null;
 };
@@ -101,7 +104,7 @@ export function usePaletteActions({
     },
     create(projectId, title, fields = {}, options = {}) {
       if (taken.current) return null;
-      const { open = true, allowEmptyTitle = false, haptic = 'success', origin } = options;
+      const { open = true, allowEmptyTitle = false, haptic = 'success', share, origin } = options;
       const trimmed = title.trim();
       if (!trimmed && !allowEmptyTitle) return null;
       if (trimmed.length > MAX_TITLE) return 'Use 500 characters or fewer.';
@@ -111,7 +114,10 @@ export function usePaletteActions({
           ? 'Loading statuses…'
           : 'Connect to load this project’s backlog before capturing.';
       try {
-        const taskId = createTask(projectId, { ...fields, title: trimmed });
+        const task = { ...fields, title: trimmed };
+        const taskId = share
+          ? saveShare(share.id, projectId, share.notes, task)
+          : createTask(projectId, task);
         taken.current = true;
         if (haptic === 'toggle') haptics.toggle();
         else haptics.success();

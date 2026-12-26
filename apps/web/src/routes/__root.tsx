@@ -5,6 +5,8 @@ import {
   useRouterState,
 } from '@tanstack/react-router';
 import { MotionConfig } from 'motion/react';
+import { useEffect } from 'react';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Toaster } from '@/components/ui/sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -12,6 +14,8 @@ import { useApplyAppIcon } from '@/lib/appIcon';
 import { useBackButton } from '@/lib/backButton';
 import { useKeyboardTracking } from '@/lib/keyboard';
 import { useLaunchScreenReady } from '@/lib/launchScreen';
+import { watchNativeShares } from '@/lib/nativeShares';
+import { shareErrorMessage } from '@/lib/shareInbox';
 import { useSystemBarsStyle } from '@/lib/systemBars';
 import { useApplyTheme } from '@/lib/theme';
 
@@ -42,6 +46,8 @@ function Root() {
   useBackButton();
   useSystemBarsStyle();
   useKeyboardTracking();
+  // Here rather than in the app: a share can arrive at the sign-in page (ADR 0026).
+  useEffect(() => watchNativeShares((error) => toast.error(shareErrorMessage[error])), []);
   const launchReady = useRouterState({
     select: (state) =>
       state.status === 'idle' &&

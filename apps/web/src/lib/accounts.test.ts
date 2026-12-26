@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   clearLocalData: vi.fn(async () => {}),
   deleteLocalDatabase: vi.fn(async (_userId: string) => {}),
   deleteOutbox: vi.fn((_userId: string) => {}),
+  clearIncomingShares: vi.fn(async (_userId: string, _options?: object) => {}),
   queuedWriteIds: vi.fn(async (_userId: string): Promise<string[]> => []),
   assign: vi.fn((_url: string | URL) => {}),
   reload: vi.fn(() => {}),
@@ -29,6 +30,7 @@ vi.mock('./localStore', () => ({
   deleteOutbox: mocks.deleteOutbox,
   queuedWriteIds: mocks.queuedWriteIds,
 }));
+vi.mock('./shareInbox', () => ({ clearIncomingShares: mocks.clearIncomingShares }));
 vi.mock('./pageLoad', () => ({ loadPage: mocks.assign, reloadPage: mocks.reload }));
 
 const first = { id: 'first-user', name: 'First', email: 'first@example.com' };
@@ -107,6 +109,7 @@ describe('signing out', () => {
     );
     expect(mocks.deleteLocalDatabase).toHaveBeenCalledWith(first.id);
     expect(mocks.deleteOutbox).toHaveBeenCalledWith(first.id);
+    expect(mocks.clearIncomingShares).toHaveBeenCalledExactlyOnceWith(first.id);
     expect(mocks.clearLocalData).not.toHaveBeenCalled();
     for (const key of keysOf(first.id)) expect(localStorage.getItem(key)).toBeNull();
     for (const key of keysOf(second.id)) expect(localStorage.getItem(key)).toBe('1');
@@ -145,6 +148,10 @@ describe('signing out', () => {
     await accounts.signOutCurrentAccount();
     expect(mocks.serverSignOut).toHaveBeenCalledOnce();
     expect(mocks.clearLocalData).toHaveBeenCalledOnce();
+    // The next account must not get a share that came while this one was in use.
+    expect(mocks.clearIncomingShares).toHaveBeenCalledExactlyOnceWith(second.id, {
+      unclaimed: true,
+    });
     for (const key of keysOf(second.id)) expect(localStorage.getItem(key)).toBeNull();
     for (const key of keysOf(first.id)) expect(localStorage.getItem(key)).toBe('1');
     expect(auth.getAccounts()).toEqual([{ user: first, token: 'first-token' }]);

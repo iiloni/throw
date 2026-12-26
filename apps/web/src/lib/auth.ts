@@ -396,6 +396,9 @@ export async function endExpiredSession() {
   window.location.assign(`/login?${params}${hash}`);
 }
 
+/** The account whose session expired, while nobody has signed in since. */
+export const expiredUserId = () => localStorage.getItem(sessionKey(EXPIRED_KEY));
+
 /** The account whose session expired before this sign-in, read once. */
 export function takeExpiredUser(): string | null {
   const key = sessionKey(EXPIRED_KEY);
