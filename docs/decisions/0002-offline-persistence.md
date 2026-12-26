@@ -27,6 +27,15 @@ stays right, and the next start streams the rest from the older offset. This rel
 syncing eagerly, since every full snapshot then truncates. Tabs do not relay rows to each other,
 because a relayed row could be older than the one shown.
 
+**A tab keeps the database for a burst of statements.** One tab at a time has its files open, and the
+package's file layer gave them up after the running statement when another tab asked. Tabs that opened
+together then swapped after nearly every statement. That is slow in every browser, and in Firefox
+155 and 159 (no longer in 162) each swap costs about 80 ms, since they record a call stack through
+SQLite's WebAssembly code: three tabs often needed 11 to 20 seconds for what one does in 3, and gave up on the
+device's rows. Our patch to `@tanstack/browser-db-sqlite-persistence` keeps them until the tab has asked nothing
+for 20 ms, or has had them for 100 ms and no transaction is running. A longer limit does little more
+for the total, and makes a change in another tab wait longer.
+
 Electric's collection holds back what streams until the device's rows are loaded, and then stamps
 all of it with the last offset it read. `ShapeLogs.fetchFor` (`lib/shapeLog.ts`) therefore asks for
 nothing more, once a stream has caught up, until those rows are there.
