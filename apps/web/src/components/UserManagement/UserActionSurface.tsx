@@ -37,7 +37,7 @@ function copyFor(action: UserAction) {
         }
       : {
           title: `Remove ${nameOf(user)}’s admin access?`,
-          body: 'They keep their account and workspaces, but can no longer open the admin pages.',
+          body: 'They keep their account and workspaces, but can no longer open the admin pages. Invite links they made that nobody has used stop working.',
           confirm: 'Remove admin access',
           busy: 'Saving…',
           destructive: true,

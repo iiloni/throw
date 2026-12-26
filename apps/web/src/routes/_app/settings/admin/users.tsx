@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import { UserInvites } from '@/components/UserInvites/UserInvites';
 import { UserManagement } from '@/components/UserManagement/UserManagement';
 import { authClient } from '@/lib/auth';
@@ -15,10 +15,16 @@ function Users() {
     void refetch();
     void navigate({ to: '/settings/general', replace: true });
   }, [navigate, refetch]);
+  const [invitesEnded, setInvitesEnded] = useState(0);
   return (
     <div className="flex flex-col gap-8">
-      <UserManagement currentUserId={data?.user.id ?? ''} onAccessDenied={accessDenied} />
-      <UserInvites onAccessDenied={accessDenied} />
+      <UserManagement
+        currentUserId={data?.user.id ?? ''}
+        onAccessDenied={accessDenied}
+        onInvitesEnded={() => setInvitesEnded((count) => count + 1)}
+      />
+      {/* Read again from the server once some of them ended. */}
+      <UserInvites key={invitesEnded} onAccessDenied={accessDenied} />
     </div>
   );
 }
