@@ -272,6 +272,21 @@ describe('two tabs saving to one database', () => {
     expect(shown).toEqual(newest);
   });
 
+  it('still says where the saved rows are once the log they are from was given up on', async () => {
+    const tab = await openTab();
+    await tab.snapshot();
+    await tab.receive('10_0', edit('10_0'));
+    await tab.fail();
+    await tab.fail();
+    await tab.close();
+    const next = await openTab();
+    expect(next.position()?.kind).toBe('reset');
+    expect(await next.local.rows.savedPosition('notes')).toEqual({
+      handle: 'shape',
+      offset: '10_0',
+    });
+  });
+
   it('keeps saving after its collection restarts from an earlier position', async () => {
     const a = await openTab();
     const b = await openTab();

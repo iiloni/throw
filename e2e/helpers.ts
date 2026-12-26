@@ -42,11 +42,10 @@ export async function createAccount(request: APIRequestContext) {
 }
 
 /**
- * Signs up a fresh user, so each test starts with only the workspace every account gets.
- * The account is made through the API and its session stored as the app stores one, which
- * takes one page load where the form takes two. `auth.spec.ts` covers the form.
+ * Signs up a fresh user without opening the app, for a setup that adds data through the API and
+ * then opens the page its test needs. The session is stored as the app stores one.
  */
-export async function signUp(page: Page) {
+export async function signUpUnopened(page: Page) {
   const account = await createAccount(page.request);
   const context = page.context();
   await context.setStorageState({
@@ -62,6 +61,16 @@ export async function signUp(page: Page) {
       },
     ],
   });
+  return account;
+}
+
+/**
+ * Signs up a fresh user, so each test starts with only the workspace every account gets.
+ * The account is made through the API, which takes one page load where the form takes two.
+ * `auth.spec.ts` covers the form.
+ */
+export async function signUp(page: Page) {
+  const account = await signUpUnopened(page);
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Personal' })).toBeVisible({
     timeout: APP_LOAD_TIMEOUT,

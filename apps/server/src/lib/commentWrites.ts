@@ -7,6 +7,7 @@ import { commentActivity, comments, tasks } from '../db/schema';
 import { trackLinks } from '../linkPreviews';
 import { notifyTask } from '../notifications/write';
 import { enqueueWebhooks } from '../webhooks/enqueue';
+import { appliedIn } from './lastWriter';
 import { mentionsIn } from './mentionables';
 import { currentTxid } from './txid';
 import { memberWorkspaces } from './workspaces';
@@ -24,6 +25,7 @@ export function createComment(
 ) {
   const { userId, workspaceId, viaTokenName, tokenId, viaAgentId } = actor;
   return db.transaction(async (tx) => {
+    const replayed = () => appliedIn(tx, comments, eq(comments.id, body.id));
     // A purge cannot remove the task between this read and the insert.
     const [task] = await tx
       .select({ workspaceId: tasks.workspaceId, projectId: tasks.projectId, number: tasks.number })
@@ -62,7 +64,7 @@ export function createComment(
           .select({ taskId: comments.taskId })
           .from(comments)
           .where(eq(comments.id, body.id));
-        return written?.taskId === body.taskId ? 'replayed' : 'reply-not-found';
+        return written?.taskId === body.taskId ? replayed() : 'reply-not-found';
       }
       reply = target
         ? {
@@ -118,13 +120,13 @@ export function createComment(
         inserted.body,
       );
       await trackLinks(tx, inserted.workspaceId, [inserted.body]);
-      return currentTxid(tx);
+      return { txid: await currentTxid(tx) };
     }
     const [existing] = await tx
       .select({ taskId: comments.taskId })
       .from(comments)
       .where(eq(comments.id, body.id));
-    return existing?.taskId === body.taskId ? 'replayed' : 'taken';
+    return existing?.taskId === body.taskId ? replayed() : 'taken';
   });
 }
 
@@ -280,11 +282,12 @@ export function updateComment(actor: WriteActor, id: string, body: CommentBody) 
     const comment = await lockComment(tx, actor, id);
     if (!comment) return 'not-found';
     if (comment.userId !== actor.userId) return 'not-author';
-    if (isDeepStrictEqual(comment.body, body)) return null;
+    if (isDeepStrictEqual(comment.body, body))
+      return appliedIn(tx, comments, eq(comments.id, comment.id));
     await tx.update(comments).set({ body, editedAt: appliedAt }).where(eq(comments.id, id));
     await recordCommentEdit(tx, actor, comment, body);
     await trackLinks(tx, comment.workspaceId, [body]);
-    return currentTxid(tx);
+    return { txid: await currentTxid(tx) };
   });
 }
 

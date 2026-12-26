@@ -66,7 +66,7 @@ A fling into the top or bottom of the page or any vertical scroller bounces off 
 (`lib/scrollBounce.ts`, watched from `routes/_app.tsx`): the page column moves by `top`
 (`pageBounceY`), never a transform, so fixed docks and glass stay put, and a scroller's children
 move by composited WAAPI. It waits for the finger to lift and for a held, dragged or carried card,
-and stays still with reduced motion.
+and stays still with reduced motion and while the scroller changes height (the keyboard opening).
 
 ## Keyboard shortcuts
 

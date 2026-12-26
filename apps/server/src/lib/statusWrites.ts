@@ -2,6 +2,7 @@ import type { CreateStatus, StatusCategory, UpdateStatus } from '@throw/shared';
 import { and, eq, inArray, ne } from 'drizzle-orm';
 import type { Transaction } from '../db/client';
 import { statuses, tasks } from '../db/schema';
+import { appliedIn } from './lastWriter';
 import { lockBoardProject } from './projectWrites';
 import { recordStructure } from './structureActivity';
 import { currentTxid } from './txid';
@@ -72,7 +73,8 @@ export async function createStatus(tx: Transaction, actor: WriteActor, body: Cre
   if (!project) return 'no-project';
   const existing = await findStatus(tx, actor, body.id);
   if (existing) {
-    if (existing.projectId === project.id) return null;
+    if (existing.projectId === project.id)
+      return appliedIn(tx, statuses, eq(statuses.id, existing.id));
     throw new StatusIdTaken();
   }
   if (body.isDefault) await clearDefault(tx, actor, body, project.key);
@@ -91,7 +93,7 @@ export async function createStatus(tx: Transaction, actor: WriteActor, body: Cre
     {},
     statusFields(inserted),
   );
-  return currentTxid(tx);
+  return { txid: await currentTxid(tx) };
 }
 
 export async function updateStatus(
@@ -111,7 +113,7 @@ export async function updateStatus(
     const { color: _color, ...remaining } = changes;
     changes = remaining;
   }
-  if (Object.keys(changes).length === 0) return null;
+  if (Object.keys(changes).length === 0) return appliedIn(tx, statuses, eq(statuses.id, status.id));
   if (changes.isDefault) await clearDefault(tx, actor, status, project.key);
   const [updated] = await tx
     .update(statuses)
@@ -130,7 +132,7 @@ export async function updateStatus(
     statusFields(status),
     statusFields(updated),
   );
-  return currentTxid(tx);
+  return { txid: await currentTxid(tx) };
 }
 
 function statusFields({

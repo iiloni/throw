@@ -112,7 +112,7 @@ test('tag writes preserve Catch tree rules, ordering inputs and replay semantics
   const leaf = await newTag(request, owner, project.id, { parentId: child.id });
   expect(
     await (await request.post('/api/tags', { headers: owner.headers, data: root })).json(),
-  ).toEqual({ txid: null });
+  ).toEqual({ txid: null, appliedTxid: expect.any(Number) });
   const patch = (id: string, data: Record<string, unknown>) =>
     request.patch(`/api/tags/${id}`, { headers: owner.headers, data });
   expect((await patch(root.id, { parentId: leaf.id, color: null, icon: null })).status()).toBe(409);
@@ -133,7 +133,10 @@ test('tag writes preserve Catch tree rules, ordering inputs and replay semantics
   await newTag(request, owner, project.id, { name: root.name });
   expect((await patch(root.id, { name: 'Renamed' })).status()).toBe(200);
   expect((await patch(root.id, { color: 'amber' })).status()).toBe(200);
-  expect(await (await patch(root.id, { color: 'amber' })).json()).toEqual({ txid: null });
+  expect(await (await patch(root.id, { color: 'amber' })).json()).toEqual({
+    txid: null,
+    appliedTxid: expect.any(Number),
+  });
   expect((await patch(leaf.id, { parentId: null, icon: 'heart', color: 'red' })).status()).toBe(
     200,
   );
@@ -219,6 +222,7 @@ test('task creates omit deleted/foreign tags and primary updates follow the per-
   await tagTaskUpdate(request, owner, created.id, { primaryTagId: { before: b.id, after: a.id } });
   expect(await tagTaskUpdate(request, owner, created.id, update, changeId)).toEqual({
     txid: null,
+    appliedTxid: expect.any(Number),
     refused: [],
   });
   await expect
@@ -264,6 +268,7 @@ test('two devices add different secondary tags; per-tag removals, primary indepe
   });
   expect(await tagTaskUpdate(request, owner, task.id, aChange, addId)).toEqual({
     txid: null,
+    appliedSecondaryTagsTxid: expect.any(Number),
     refused: [],
   });
   await expect.poll(assigned).toEqual([b.id]);

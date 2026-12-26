@@ -22,9 +22,9 @@ export const statusRoutes = new Hono<AppEnv>()
     const actor = { userId: c.get('user')!.id };
     const body = c.req.valid('json');
     try {
-      const txid = await db.transaction((tx) => createStatus(tx, actor, body));
-      if (txid === 'no-project') return c.json({ error: 'Project not found' }, 404);
-      return c.json({ txid }, txid === null ? 200 : 201);
+      const result = await db.transaction((tx) => createStatus(tx, actor, body));
+      if (result === 'no-project') return c.json({ error: 'Project not found' }, 404);
+      return c.json(result, result.txid === null ? 200 : 201);
     } catch (error) {
       if (error instanceof StatusIdTaken) return c.json({ error: 'Status id is in use' }, 409);
       throw error;
@@ -34,9 +34,9 @@ export const statusRoutes = new Hono<AppEnv>()
     const actor = { userId: c.get('user')!.id };
     const { id } = c.req.valid('param');
     const body = c.req.valid('json');
-    const txid = await db.transaction((tx) => updateStatus(tx, actor, id, body));
-    if (txid === undefined) return c.json({ error: 'Status not found' }, 404);
-    return c.json({ txid });
+    const result = await db.transaction((tx) => updateStatus(tx, actor, id, body));
+    if (result === undefined) return c.json({ error: 'Status not found' }, 404);
+    return c.json(result);
   })
   /**
    * Deletes a status. Refused while it is its category's default, which also keeps a status in

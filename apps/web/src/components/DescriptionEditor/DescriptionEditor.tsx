@@ -207,32 +207,50 @@ export function DescriptionEditor({
   useEffect(() => {
     if (!editable) return;
     let frame = 0;
+    const inset = () =>
+      Number.parseFloat(
+        getComputedStyle(document.documentElement).getPropertyValue('--keyboard'),
+      ) || 0;
+    /** `risen`: how far the keyboard has just come up, shortening the area under the caret. */
+    function keepCaret(keyboard: number, risen = 0) {
+      if (!editor.isFocused()) return;
+      const view = editor.prosemirrorView;
+      const area = view.dom.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
+      // Something on the page is already scrolling itself into view around the editor.
+      if (!area || area.dataset.revealing !== undefined) return;
+      const style = getComputedStyle(area);
+      const covered = Number.parseFloat(style.scrollPaddingBottom) || 0;
+      const coveredTop = Number.parseFloat(style.scrollPaddingTop) || 0;
+      if (keyboard <= 0 && covered <= 0 && coveredTop <= 0) return;
+      const caret = view.coordsAtPos(view.state.selection.head);
+      const rect = area.getBoundingClientRect();
+      const top = rect.top + coveredTop;
+      const bottom = rect.bottom - covered - 16 - scrollClearance;
+      if (risen > 0) {
+        const left = area.scrollHeight - area.clientHeight - area.scrollTop;
+        // An area resting at its end stays there, riding the keyboard from its first step;
+        // another only makes room for the caret. Neither takes the caret above the top.
+        const by = left <= risen + 1 ? left : caret.bottom - bottom + 12;
+        area.scrollTop += Math.max(Math.min(by, caret.top - top), 0);
+        return;
+      }
+      // Only a caret hidden under the toolbars: one scrolled further up was scrolled away.
+      if (caret.top < top && caret.bottom > rect.top) area.scrollTop -= top - caret.top + 12;
+      else if (caret.bottom > bottom) area.scrollTop += caret.bottom - bottom + 12;
+    }
     function schedule() {
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        if (!editor.isFocused()) return;
-        const keyboard =
-          Number.parseFloat(
-            getComputedStyle(document.documentElement).getPropertyValue('--keyboard'),
-          ) || 0;
-        const view = editor.prosemirrorView;
-        const area = view.dom.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
-        // Something on the page is already scrolling itself into view around the editor.
-        if (!area || area.dataset.revealing !== undefined) return;
-        const style = getComputedStyle(area);
-        const covered = Number.parseFloat(style.scrollPaddingBottom) || 0;
-        const coveredTop = Number.parseFloat(style.scrollPaddingTop) || 0;
-        if (keyboard <= 0 && covered <= 0 && coveredTop <= 0) return;
-        const caret = view.coordsAtPos(view.state.selection.head);
-        const rect = area.getBoundingClientRect();
-        const top = rect.top + coveredTop;
-        const bottom = rect.bottom - covered - 16 - scrollClearance;
-        // Only a caret hidden under the toolbars: one scrolled further up was scrolled away.
-        if (caret.top < top && caret.bottom > rect.top) area.scrollTop -= top - caret.top + 12;
-        else if (caret.bottom > bottom) area.scrollTop += caret.bottom - bottom + 12;
-      });
+      frame = requestAnimationFrame(() => keepCaret(inset()));
     }
-    const observer = new MutationObserver(schedule);
+    let keyboard = inset();
+    const observer = new MutationObserver(() => {
+      const risen = inset() - keyboard;
+      keyboard += risen;
+      // Moved in the keyboard's own frame. The scheduled look is put off by each of its steps, so
+      // on its own it would leave the caret covered until the keyboard had stopped, then jump.
+      if (risen > 0) keepCaret(keyboard, risen);
+      schedule();
+    });
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
     const offSelection = editor.onSelectionChange(schedule);
     const offChange = editor.onChange(schedule);

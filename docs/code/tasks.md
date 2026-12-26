@@ -39,6 +39,10 @@ A phone task scrolls the full screen height under its floating Back and trash to
 Catch's `page-top-blur` / `page-bottom-blur` scrims blur its edges while there is more that way
 (`useScrollEdges`).
 
+As the phone's keyboard comes up, a focused editor moves its scroll area in the keyboard's own
+frames (`DescriptionEditor`): a task resting at its end rides the keyboard, another only makes room
+for the caret.
+
 The task's real content is supplied by `TaskContentContext` at the project-board boundary; the
 prototype keeps its mock content. On a phone the same boundary hands the shell's drawer the open
 task's dock and pickers (`TaskDetails/TaskControls.tsx`); the desktop pane docks them below the

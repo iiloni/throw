@@ -29,6 +29,8 @@ starting point and can change without a new decision.
 - The server dates changes to all tables using its own clock. A personal reminder is the
   exception for scheduling inputs: the user chooses its wall time or snooze instant.
 - A create is safe to replay: one whose id the user already has answers `{ txid: null }`.
+- An answer of `{ txid: null }` to a create or an update also has an `appliedTxid` where a row can tell
+  which transaction made the change (ADR 0002), so a device whose first answer was lost can keep it.
 
 ## Personal task reminder
 
@@ -271,7 +273,8 @@ renames and deletion never rewrite history. This is an additive extension of the
 
 Task write responses keep `txid` for the tasks shape only, and add `secondaryTagsTxid` only
 when secondary rows changed. Tag-delete responses similarly add `tasksTxid` and
-`secondaryTagsTxid` only for affected shapes. This avoids waiting for a transaction on a
+`secondaryTagsTxid` only for affected shapes. A replay names what its first try changed the same way, in
+`appliedTxid` and `appliedSecondaryTagsTxid`. This avoids waiting for a transaction on a
 shape that will never stream it. Tags and secondary rows always sync and persist, even
 without a tag screen open. Adding tags raised the tasks shape schemaVersion to 2; both tag collections started at 1.
 

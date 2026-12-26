@@ -28,7 +28,12 @@ const manifest = {
     action: '/share',
     method: 'POST',
     enctype: 'multipart/form-data',
-    params: { title: 'title', text: 'text', url: 'url' },
+    params: {
+      title: 'title',
+      text: 'text',
+      url: 'url',
+      files: [{ name: 'files', accept: ['*/*'] }],
+    },
   },
   icons: [
     { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' },

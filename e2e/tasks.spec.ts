@@ -76,6 +76,7 @@ async function newTask(
 
 const updateResponse = z.object({
   txid: z.number().nullable(),
+  appliedTxid: z.number().optional(),
   refused: z.array(z.object({ field: z.string(), reason: z.string() })),
 });
 
@@ -209,7 +210,8 @@ test('concurrent creates take consecutive numbers; replays and purges take none 
   const replays = await Promise.all(
     ids.map((id) => createTask(request, owner, { id, projectId: project.id })),
   );
-  for (const replay of replays) expect(await replay.json()).toEqual({ txid: null });
+  for (const replay of replays)
+    expect(await replay.json()).toEqual({ txid: null, appliedTxid: expect.any(Number) });
 
   const numbers = async () =>
     (await shapeRows(request, 'tasks', owner.headers)).map((row) => Number(row.number));
@@ -309,14 +311,22 @@ test('an update applies fresh fields, refuses stale ones and is recognised when 
 
   // The response was lost and the outbox sends the change again: nothing happens twice.
   const resent = await updateTask(request, owner, id, changes, changeId);
-  expect(resent).toEqual({ txid: null, refused: [{ field: 'title', reason: 'stale' }] });
+  expect(resent).toEqual({
+    txid: null,
+    appliedTxid: expect.any(Number),
+    refused: [{ field: 'title', reason: 'stale' }],
+  });
 
   // A resend must not undo a change made after it was first applied.
   const applied = randomUUID();
   const lower = { priority: { before: 1, after: 2 } };
   await updateTask(request, owner, id, lower, applied);
   await updateTask(request, owner, id, { priority: { before: 2, after: 1 } });
-  expect(await updateTask(request, owner, id, lower, applied)).toEqual({ txid: null, refused: [] });
+  expect(await updateTask(request, owner, id, lower, applied)).toEqual({
+    txid: null,
+    appliedTxid: expect.any(Number),
+    refused: [],
+  });
   await expect.poll(async () => (await taskRow(request, owner, id))?.priority).toBe('1');
 
   // A write whose fields were all refused changes no row, so it has no transaction to wait for.
@@ -571,7 +581,10 @@ test('a project keeps a default status in every category @api', async ({ request
   const create = () =>
     request.post('/api/statuses', { headers: { ...json, ...owner.headers }, data: status });
   expect((await create()).status()).toBe(201);
-  expect(await (await create()).json(), 'a replay').toEqual({ txid: null });
+  expect(await (await create()).json(), 'a replay').toEqual({
+    txid: null,
+    appliedTxid: expect.any(Number),
+  });
   const defaults = async () =>
     (await shapeRows(request, 'statuses', owner.headers))
       .filter((row) => row.category === 'done' && isTrue(row.is_default))
@@ -639,6 +652,7 @@ test('REST task size defaults, clears, and records replays and stale changes @ap
   expect((await updateTask(request, account, id, changes, updateId)).refused).toEqual([]);
   expect(await updateTask(request, account, id, changes, updateId)).toEqual({
     txid: null,
+    appliedTxid: expect.any(Number),
     refused: [],
   });
   expect(await updateTask(request, account, id, changes)).toEqual({ txid: null, refused: [] });
