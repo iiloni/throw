@@ -26,7 +26,8 @@ A restore refuses to start without free space for ten times the database, becaus
 Postgres for everyone. About half of that is what Postgres logs and sets aside for Electric, and
 comments and activity are written twice to re-stamp them. The figure is measured, not derived:
 `docs/backups.md` has the table, to be measured again when the way rows are restored changes. The
-app asks for it on the backups' disk, as it cannot see the database's.
+server asks Postgres which disk it is on, as Catch's does, and where nothing tells, it asks for all of
+the room on the disk with the backups: refusing a restore is better than stopping Postgres.
 
 Startup backs up before pending migrations or release changes and fails closed when that
 backup fails, unless explicitly opted out. What it has to remember between starts is beside the backups:
@@ -35,8 +36,8 @@ of them and forward again counts as updates, and the rest in `update.json`. Post
 production images. Host helpers use the same CLI and target a single application service.
 
 Throw differs only where its model requires it: archive format `throw-backup`, and users/tasks display counts. It
-cannot restore Catch archives. The app cannot determine the storage device of remote
-Postgres, so it conservatively asks operators to verify disk separation rather than claim
+cannot restore Catch archives. The app cannot always determine the storage device of
+Postgres, so the page conservatively asks operators to verify disk separation rather than claim
 that a mount survives disk failure. Backups are unencrypted and require off-server copies.
 Only one app process manages a directory; host operations must not overlap its jobs.
 

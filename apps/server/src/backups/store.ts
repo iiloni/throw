@@ -305,12 +305,15 @@ export async function readSchedule(backupsDir: string): Promise<ScheduleState> {
 export const writeSchedule = (backupsDir: string, state: ScheduleState) =>
   writeState(backupsDir, SCHEDULE, state);
 
+export const writeState = (backupsDir: string, file: string, state: unknown) =>
+  writeNote(backupsDir, file, `${JSON.stringify(state, null, 2)}\n`);
+
 /** Writes what the server remembers beside its backups, whole or not at all. */
-export async function writeState(backupsDir: string, file: string, state: unknown) {
+export async function writeNote(backupsDir: string, file: string, text: string) {
   await mkdir(backupsDir, { recursive: true, mode: 0o700 });
   const temporary = join(backupsDir, `.${file}.${randomUUID()}.tmp`);
   try {
-    await writeFile(temporary, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
+    await writeFile(temporary, text, { mode: 0o600 });
     await rename(temporary, join(backupsDir, file));
   } finally {
     // A full disk would leave another at every try.

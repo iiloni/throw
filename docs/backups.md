@@ -134,11 +134,13 @@ devices refetch. A failure before commit leaves live data unchanged, and older s
 
 If replacing the rows fails, they are all back as they were and the pre-restore backup is deleted
 again, so that it does not push out an older one. It stays if the connection to Postgres was lost, or
-if the restore had to migrate the live tables first: it is then the only copy from before that.
+if the restore had to migrate the live tables first: it is then the only copy from before that. The log and
+the CLI name it.
 
 If the server is stopped halfway, the data is as it was before, or all
-of the backup's. The next start removes the scratch database, and the intermediate files in `.tmp/`
-go within hours. If its connection was cut off, Postgres can take a minute to let go of the tables. The server answers API
+of the backup's. The next start or restore removes the scratch database, and the intermediate files in `.tmp/`
+go within hours. If its connection was cut off, Postgres takes up to a minute to let go of the tables. A start
+within that minute leaves the scratch database to the one after. The server answers API
 requests with 503/Retry-After while restoring, except health, and the outbox retries later.
 All users' state is rolled back. Queued device writes can apply after restore. The initiating
 admin's session is put back if that account exists; others sign in again.
@@ -166,8 +168,16 @@ Measured with Postgres 17 and Electric 1.8.1 running, at the fullest, besides th
 It asks for 10 times, and then 8. These figures count all that Postgres logged, though it reuses some log files, and
 its memory for Electric's changes was set low, so that small databases spill to disk as large ones do.
 
-The app sees the backups' disk, and the attachments' if that is another, but not the database's own. It looks for
-all of the room on the backups' disk, also when Postgres is on another. Then check yourself that Postgres has it.
+Postgres takes most of that room, on its own disk. The server asks Postgres which machine and disk it is on, and
+counts its share there if the backups or the attachments are on that disk too. If neither is, for example with
+Postgres on another machine, only the files written on this side count: four times the size of the database, the
+dump and the pre-restore backup. Whether Postgres has room for the rest, about nine times, is then for you to
+check. The server can only find out as a superuser, like the database user of the standalone Compose file, and with
+the data and the backups on ordinary disks rather than network shares. Otherwise, as in the combined example, it
+takes Postgres to be on the disk with the backups, and asks for all of the room there.
+
+Backups from releases up to 0.5.4 do not say how large their database is. A restore of one starts with room for about
+four times this server's own, and looks for the full amount once the backup is loaded.
 
 The database role needs `CREATEDB` and table ownership. A superuser connection creates a
 restricted temporary role to load untrusted uploaded SQL. A role with dangerous host-file,
@@ -178,7 +188,8 @@ rights, and one written to do harm could change or destroy Throw's live database
 is checked. **Restore only files you trust.**
 Replicating apps still share a trusted cluster; use separate stacks for stronger isolation.
 
-Backups and restores also work when `DATABASE_URL` goes through a pooler such as PgBouncer, in session mode.
+Backups and restores also work when `DATABASE_URL` goes through a pooler such as PgBouncer, in session mode. In
+transaction mode their settings, such as giving up on a lock after a minute, would end up on the app's connections.
 As a superuser, a restore makes a role of its own. A pooler with a fixed list of users turns that away, and the
 restore stops before it changes anything: use a `DATABASE_URL` that goes to Postgres itself.
 

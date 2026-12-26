@@ -29,6 +29,9 @@ const settings = (values: Record<string, number>, set = 'SET') =>
     .map(([name, value]) => `${set} ${name} = ${value};\n`)
     .join('');
 
+const applySettings = (sql: postgres.Sql) =>
+  sql.unsafe(settings({ lock_timeout: LOCK_TIMEOUT_MS, ...LOST_CLIENT }));
+
 // Each step opens its own connection instead of the server's pool: the CLI runs these with
 // no server, and a restore points one at a scratch database. It stays open until it is ended:
 // a restore's own says that its scratch database is in use (`dropLeftScratch`). The settings
@@ -44,7 +47,7 @@ async function connect(url: string, name = 'throw-backup') {
     connection: { application_name: name },
   });
   try {
-    await sql.unsafe(settings({ lock_timeout: LOCK_TIMEOUT_MS, ...LOST_CLIENT }));
+    await applySettings(sql);
   } catch (error) {
     await sql.end();
     throw error;
@@ -191,6 +194,26 @@ async function databaseSize(sql: postgres.Sql) {
   const [row] = await sql<{ size: string }[]>`
     SELECT pg_database_size(current_database())::text AS size`;
   return Number(row?.size ?? 0);
+}
+
+/**
+ * What tells where Postgres runs and keeps its data, or null when the database user may not read
+ * the files that do. Only a superuser may, like that of the supplied Compose file.
+ */
+export async function serverPlace(url: string) {
+  const sql = await connect(url);
+  try {
+    const [role] = await sql<{ superuser: boolean }[]>`
+      SELECT rolsuper AS superuser FROM pg_roles WHERE rolname = current_user`;
+    if (!role?.superuser) return null;
+    const [place] = await sql<{ bootId: string; mountinfo: string; dataDirectory: string }[]>`
+      SELECT pg_read_file('/proc/sys/kernel/random/boot_id', 0, 100) AS "bootId",
+        pg_read_file('/proc/self/mountinfo', 0, 1000000) AS mountinfo,
+        current_setting('data_directory') AS "dataDirectory"`;
+    return place ?? null;
+  } finally {
+    await sql.end();
+  }
 }
 
 /**
@@ -400,6 +423,9 @@ export async function restoreDatabase(
       scratchUrl,
     );
 
+    // It had nothing to do while the dump loaded. One that was cut off meanwhile starts anew, without
+    // the settings.
+    await applySettings(live);
     const matchingTables = async () => {
       const tables = await publicTables(live);
       if (tables.join() !== restored.join())
@@ -408,6 +434,7 @@ export async function restoreDatabase(
     };
     if (migrated) await matchingTables();
     await beforeReplace?.(await listedAttachments(scratchUrl));
+    await applySettings(live);
     // The server's database is migrated already. A new server's (the CLI on a fresh host)
     // has no tables to restore into yet, and one that is behind is backed up as it is first.
     await migrate(drizzle(live), { migrationsFolder });
