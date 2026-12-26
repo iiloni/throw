@@ -58,6 +58,17 @@ that is not the server's own, such as a proxy's (ADR 0003, and below). A task ch
 the server does not apply because of a conflict is not a dropped write: the write succeeds
 and the refusal is recorded in the task's log (ADR 0005).
 
+**A change is on the device as soon as it is on the screen.** `write()` asks IndexedDB to store the
+change in the same browser task in which the page shows it. Left to itself, the browser commits it only
+once the page has heard that this worked, after every earlier transaction on the outbox, and undoes it
+if the page goes away first. A page that is busy drawing hears late, so a reload, a closed tab or the
+end of the app just after a change could lose it. Every transaction on the outbox is therefore
+committed as it is made (`commitNow` in `lib/localStore.ts`). So are the reads, since changes wait
+behind them. One that writes after it has read (`forget`) is committed in the read's answer. "1
+unsaved" means that the server does not have the change yet, not that the device doesn't. There are two
+exceptions (below): a tab without the outbox stores nothing, and one that is just taking it over stores
+a change only once it has read what was left there.
+
 **The outbox tries again once the server is back.** After each failed try it waits twice as long, up to
 78 seconds, and keeps that count over a reload. The connection returning or the app coming back ends
 the wait. So does the server, which can be away while the device keeps its connection (`onServerBack`

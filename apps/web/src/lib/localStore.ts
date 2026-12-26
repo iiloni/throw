@@ -74,6 +74,13 @@ const QUEUED = queuedKey('');
 const TAKEN = takenKey('');
 
 /**
+ * Has the browser finish a transaction by itself. It otherwise ends one only after the page has heard
+ * the last answer, and undoes it, with all that wait behind it, if the page goes away before that.
+ * A page that is busy drawing a change hears late. Webviews from before 2019 cannot do this.
+ */
+const commitNow = ({ transaction }: IDBObjectStore) => transaction.commit?.();
+
+/**
  * The package's adapter reports an outbox it cannot open as an empty one, and keeps a connection
  * the browser has closed. What waits in the outbox must not pass for sent, so this one opens it
  * again and then says that it failed.
@@ -83,6 +90,8 @@ class IndexedDBOutbox extends IndexedDBAdapter implements OutboxStorage {
   private readonly gone = new Set<string>();
   /** Those this page has stored or read. */
   private readonly known = new Set<string>();
+  /** Settles as the transaction does, which `work` may still add to once it has an answer. */
+  private readonly waitForAll: (store: IDBObjectStore, work: () => void) => Promise<void>;
 
   constructor(
     name: string,
@@ -90,6 +99,15 @@ class IndexedDBOutbox extends IndexedDBAdapter implements OutboxStorage {
     private readonly isSigningOut: () => boolean,
   ) {
     super(name, store);
+    // biome-ignore lint/complexity/useLiteralKeys: private.
+    this.waitForAll = this['waitForWrite'].bind(this);
+    // A change is on the screen by now, so a reload must not lose it.
+    // biome-ignore lint/complexity/useLiteralKeys: private.
+    this['waitForWrite'] = (asked: IDBObjectStore, write: () => void) =>
+      this.waitForAll(asked, () => {
+        write();
+        commitNow(asked);
+      });
     // biome-ignore lint/complexity/useLiteralKeys: private.
     const open = this['openDB'].bind(this);
     // Another tab signing the account out deletes the outbox. A connection kept open would hold
@@ -146,11 +164,11 @@ class IndexedDBOutbox extends IndexedDBAdapter implements OutboxStorage {
       if (value === undefined) return this.delete(takenKey(id));
       // biome-ignore lint/complexity/useLiteralKeys: private.
       const store = await this['getStore']('readwrite');
-      // biome-ignore lint/complexity/useLiteralKeys: private.
-      await this['waitForWrite'](store, () => {
+      await this.waitForAll(store, () => {
         const kept = store.get(takenKey(id));
         kept.onsuccess = () => {
           if (kept.result === value) store.delete(takenKey(id));
+          commitNow(store);
         };
       });
     },
@@ -179,7 +197,10 @@ class IndexedDBOutbox extends IndexedDBAdapter implements OutboxStorage {
   private read<T>(ask: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
     return this.again(async () => {
       // biome-ignore lint/complexity/useLiteralKeys: private.
-      const request = ask(await this['getStore']('readonly'));
+      const store = await this['getStore']('readonly');
+      const request = ask(store);
+      // Changes wait for the reads before them.
+      commitNow(store);
       return new Promise<T>((resolve, reject) => {
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
@@ -237,7 +258,10 @@ export function queuedWriteIds(userId: string): Promise<string[]> {
     request.onsuccess = () => {
       const outbox = request.result;
       try {
-        const keys = outbox.transaction('transactions').objectStore('transactions').getAllKeys();
+        const store = outbox.transaction('transactions').objectStore('transactions');
+        const keys = store.getAllKeys();
+        // The tab that keeps the outbox may be waiting to store a change.
+        commitNow(store);
         keys.onsuccess = () =>
           resolve(
             keys.result
