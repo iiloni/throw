@@ -9,7 +9,8 @@ server (Catch ADR 0010). Throw takes that design with three differences: files b
 workspace rather than to a user, agents' output will need links that return a video's exact bytes,
 and Throw already runs on servers whose Compose files know nothing of files.
 
-This covers the server. How devices sync, cache and show attachments comes after it.
+The first decisions below are the server's. [On the device](#on-the-device) has how devices sync, keep
+and send files. How the app shows them comes after that.
 
 ## Decisions
 
@@ -72,6 +73,55 @@ as Postgres is often on it.
 Version 1 still restores. The backups made before an update or a restore hold the database alone:
 they are taken often, and neither operation touches files.
 
+### On the device
+
+**Rows sync like any other.** `attachments` is a shape with a membership filter and a column list. It
+leaves out rows with `deleted_at`, so a removed file goes from every device. Renaming or removing a
+file the server has is an ordinary change in the outbox.
+
+**Bytes have a queue of their own.** The outbox sends in order and tries each change until it is
+taken, so a file that a full server refuses would hold up everything after it. A new file goes into an
+IndexedDB database per account (`throw-files-<user id>`) instead, with an entry that says what is left
+to do. Adding one resolves once both are stored, and the file shows from there: at once, offline and
+after a reload. The entry owns the file until the server has it and its row has arrived. Until then a
+rename or removal changes the entry, not the outbox.
+
+**Every attempt starts over.** The queue sends both requests each time, which the server allows, so it
+need not know how far the last attempt came. It notes that the server may know of a file before the
+first request, as the answer can be lost. A file removed after that is also removed there, in the
+queue, and its bytes leave the device at once.
+
+**One tab sends.** A Web Lock picks it, and the next tab takes over when it closes, from the start of
+the file. Tabs tell each other about changes and progress over a `BroadcastChannel`. One file is sent
+at a time, in the order they were added, with `XMLHttpRequest`, as `fetch` reports no progress. An
+upload that moves nothing for two minutes counts as a lost connection.
+
+**What went wrong decides what happens next.**
+
+| The server | The file |
+| --- | --- |
+| Cannot be reached, or fails | Waits, and is tried again after longer and longer. |
+| Has no storage (503, or `attachments: false`) or a full disk (507) | Waits without holding up any other change. |
+| Refuses this file (too large, workspace full, type) | Stays with the reason until the user tries again or removes it. |
+| Says it was removed | Goes from the device. |
+| Does not know its task or comment | Waits while the device still has that, as it may be in the outbox. Goes from the device once the server had it before, or after ten minutes without it. |
+
+Only an answer from the server drops a file the user did not remove. A row or a task that is missing
+here proves nothing, as the device may not have caught up.
+
+**Copies.** The device keeps the files it attached, and each preview it has shown. Originals of others
+are read through links and not kept. A copy goes when its file does: at the start and after changes, a
+sweep deletes those that no entry and no row refers to, once the server's rows have arrived.
+
+**Nothing crosses accounts.** The database, the lock and the channel carry the user's id, and only the
+account a page is open in sends. Signing out deletes the database with the account's others
+([0016](0016-multiple-accounts.md)), after counting waiting files among the changes that would be lost.
+
+**Old and new servers.** `attachmentSync` in `/api/compatibility` says that the server has the shape,
+and `attachments` that it can store files now ([0003](0003-api-compatibility.md)). A device asks for
+the shape only with the first and sends files only with both. Until then they wait on it. Entries can
+outlive an update of the app, so later builds may only add fields to them, with defaults.
+
 ## Consequences
 
 - An operator has to add a volume before anyone can attach files.
@@ -80,5 +130,9 @@ they are taken often, and neither operation touches files.
 - An older Throw refuses a version 2 archive as made by a newer version.
 - A proxy with its own body limit can refuse a file Throw would take. Cloudflare's is 100 MB on its
   smaller plans.
-- HEIC photos get no preview, as sharp's builds leave its decoder out. Devices should convert them.
+- HEIC photos get no preview, as sharp's builds leave its decoder out. Devices should convert them. They do not
+  yet: browsers other than Safari need a large decoder for it.
+- A device's storage can be cleared by the browser, and with it files that were not sent yet, as with
+  queued changes.
+- An upload that is cut off starts again from its first byte.
 - Attaching or removing a file is not in the activity log, webhooks or the MCP change feed yet.

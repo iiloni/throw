@@ -22,7 +22,9 @@ import {
 } from '@tanstack/react-db';
 import {
   type ActivityEntry,
+  type Attachment,
   activityEntrySchema,
+  attachmentSchema,
   type Comment,
   type CommentReaction,
   type CommentRead,
@@ -65,6 +67,7 @@ import {
   taskSchema,
   taskTagKey,
   taskTagSchema,
+  updateAttachmentSchema,
   updateTagSchema,
   updateWorkspaceSchema,
   workspaceSchema,
@@ -74,6 +77,7 @@ import { toast } from 'sonner';
 import { uuidv7 } from 'uuidv7';
 import { z } from 'zod';
 import { ApiError, api } from './api';
+import { filesStored } from './attachmentStore';
 import { getAuthToken, removedKey, resolveSignedInUser } from './auth';
 import { clearCommentDrafts } from './commentDrafts';
 import { CompatibilityError, heedingRetryAfter } from './compatibility';
@@ -93,6 +97,7 @@ import { dropRefused, hideDeleted, keepUnder, rebaseWrite, refusedColumns } from
 import { reportRefusedChanges } from './refusedChanges';
 import { getServerUrl } from './serverUrl';
 import {
+  attachmentsShapeFetch,
   commentReactionsShapeFetch,
   commentReadsShapeFetch,
   githubLinksShapeFetch,
@@ -510,6 +515,24 @@ export const commentReactionsCollection = createCollection(
 );
 
 /**
+ * The files on those tasks and comments (ADR 0025). The server adds the rows as devices announce
+ * files (`lib/attachments.ts`); through `write` they are only renamed and removed. Only from a
+ * server that syncs them (ADR 0003).
+ */
+export const attachmentsCollection = createCollection(
+  persisted(
+    electricCollectionOptions({
+      ...syncedLater,
+      id: 'attachments',
+      schema: attachmentSchema,
+      getKey: (attachment) => attachment.id,
+      shapeOptions: shapeOptions('attachments', attachmentsShapeFetch),
+    }),
+    1,
+  ),
+);
+
+/**
  * What the server found at the web links in the workspaces' tasks (ADR 0020). The server
  * writes them; devices only read. Started with the other background collections, so a cold
  * start never waits on them.
@@ -592,6 +615,7 @@ const backgroundCollections = [
   activityCollection,
   commentsCollection,
   commentReactionsCollection,
+  attachmentsCollection,
   linkPreviewsCollection,
   remindersCollection,
   commentReadsCollection,
@@ -614,6 +638,7 @@ const writableCollections = {
   tasks: tasksCollection,
   comments: commentsCollection,
   commentReactions: commentReactionsCollection,
+  attachments: attachmentsCollection,
   tags: tagsCollection,
   taskTags: taskTagsCollection,
   taskRelations: taskRelationsCollection,
@@ -625,7 +650,8 @@ const writableCollections = {
 type WritableCollection = (typeof writableCollections)[keyof typeof writableCollections];
 
 /** Nothing of an account may be written down once it is being signed out. */
-const isSigningOut = () => user !== null && localStorage.getItem(removedKey(user.id)) === 'true';
+export const isSigningOut = () =>
+  user !== null && localStorage.getItem(removedKey(user.id)) === 'true';
 
 const outboxStorage = createOutboxStorage(user?.id ?? null, isSigningOut);
 
@@ -1288,6 +1314,20 @@ function send(
         return sending(api.removeCommentReaction(key), commentReactionsCollection);
     }
   }
+  if (mutation.collection.id === attachmentsCollection.id) {
+    switch (mutation.type) {
+      case 'insert':
+        // Files are announced beside the outbox, which their bytes could hold up (ADR 0025).
+        break;
+      case 'update':
+        return sending(
+          api.renameAttachment(key, updateAttachmentSchema.parse(mutation.changes)),
+          attachmentsCollection,
+        );
+      case 'delete':
+        return sending(api.removeAttachment(key), attachmentsCollection);
+    }
+  }
   if (mutation.collection.id === remindersCollection.id) {
     // A reminder is saved whole, so replaying an insert or an update is the same request. A
     // server without reminders holds the write back as a compatibility wait (ADR 0021).
@@ -1400,6 +1440,7 @@ const changeNames: Record<keyof typeof writableCollections, string> = {
   tasks: 'Task',
   comments: 'Comment on',
   commentReactions: 'Reaction on',
+  attachments: 'File',
   tags: 'Tag',
   taskTags: 'Tags of',
   taskRelations: 'Relation of',
@@ -1921,6 +1962,46 @@ export function useTaskComments(taskId: string) {
   return { comments: useSteadyRows(data, taskId), isLoading };
 }
 
+const emptyAttachments: Attachment[] = [];
+
+/** The rows of one task's files, those of its comments included. */
+export function useAttachmentRows(taskId: string) {
+  const { data = emptyAttachments, isLoading } = useLiveQuery(
+    (q) =>
+      q
+        .from({ attachment: attachmentsCollection })
+        .where(({ attachment }) => eq(attachment.taskId, taskId)),
+    [taskId],
+  );
+  return { rows: useSteadyRows(data, taskId), isLoading };
+}
+
+/** A file's row as the server last streamed it, without what this device has changed since. */
+export const syncedAttachment = (id: string) => attachmentsCollection._state.syncedData.get(id);
+
+/** Calls back when rows of files come, change or go. Returns how to stop. */
+export function watchAttachmentRows(listener: () => void) {
+  const subscription = attachmentsCollection.subscribeChanges(listener);
+  return () => subscription.unsubscribe();
+}
+
+/**
+ * Whether the server has a file's task and comment yet. `queued` while the outbox still has to
+ * create one, and `unknown` when only the server can tell: it may have it though it has not
+ * streamed, or have lost it, and another tab may be sending it.
+ */
+export async function placeOfParent(taskId: string, commentId: string | null) {
+  const missing = [
+    { collection: tasksCollection, id: taskId },
+    ...(commentId ? [{ collection: commentsCollection, id: commentId }] : []),
+  ].flatMap(({ collection, id }) => (collection._state.syncedData.has(id) ? [] : [id]));
+  if (missing.length === 0) return 'there';
+  const isCreate = ({ type, key }: PendingMutation) =>
+    type === 'insert' && missing.includes(String(key));
+  const queued = await executor.peekOutbox();
+  return queued.some(({ mutations }) => mutations.some(isCreate)) ? 'queued' : 'unknown';
+}
+
 const emptyLinkPreviews: LinkPreview[] = [];
 
 /** One workspace's link previews, by normalized URL. */
@@ -2087,6 +2168,7 @@ export function useTaskRelations() {
 
 /** A reload must wait for in-flight writes to reach durable storage or the server. */
 export async function waitForPendingWritesStored(): Promise<void> {
+  await filesStored();
   const deadline = Date.now() + 10_000;
   const unstored = () => getPendingWriteIds().filter((id) => !restoredWrites.has(id));
   while (unstored().length) {

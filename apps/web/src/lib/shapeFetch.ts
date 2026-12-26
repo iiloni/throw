@@ -1,9 +1,11 @@
 import { uuidv7 } from 'uuidv7';
 import {
+  attachmentSyncSupported,
   checkCompatibility,
   commentReadsSupported,
   compatibleShapeFetch,
   notificationsSupported,
+  waitForAttachmentSync,
   waitForCommentReactions,
   waitForCommentReads,
   waitForCustomProjectIcons,
@@ -104,6 +106,10 @@ export const commentReadsShapeFetch: typeof fetch = (input, init) =>
 /** The user's activity notifications (ADR 0023), held back until the server keeps them. */
 export const notificationsShapeFetch: typeof fetch = (input, init) =>
   heldUntilSupported(input, init, waitForNotifications, notificationsSupported);
+
+/** The files on tasks and comments (ADR 0025), held back until the server syncs them. */
+export const attachmentsShapeFetch: typeof fetch = (input, init) =>
+  heldUntilSupported(input, init, waitForAttachmentSync, attachmentSyncSupported);
 
 /**
  * A shape behind a capability. A cached capability can outlive a downgrade, so a 404 checks

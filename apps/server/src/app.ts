@@ -153,6 +153,7 @@ export function createApp() {
       commentReads: true,
       notifications: true,
       attachments: (await storageProblem()) === null,
+      attachmentSync: true,
     });
   });
 

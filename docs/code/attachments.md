@@ -1,10 +1,12 @@
 # Attachments: where the code is
 
 A map of files on tasks and comments. [The index](README.md) says how paths are shortened;
-`attachments/…` is in `apps/server/src`. Only the server has them so far.
+`attachments/…` is in `apps/server/src`. No component shows them yet.
 
 Decision: [ADR 0025](../decisions/0025-attachments.md). Fields and rules:
 [data model](../data-model.md#attachment). Settings: [deployment](../deployment.md#attachments).
+
+## The server
 
 - `packages/shared/src/attachments.ts`: the synced row, requests, answers and refusal codes, and
   which media types are an image, a video or audio.
@@ -29,3 +31,41 @@ database, then takes back what is in `.removed/`.
 
 Tests: `attachments/*.test.ts`, `mcp/attachments.integration.test.ts`, `backups/operations.integration.test.ts` and
 `scripts/production-smoke.mjs`, which also starts the image without the volume.
+
+## The device
+
+All in `apps/web/src/lib`:
+
+- `attachments.ts`: what components use, and only this. It joins the synced rows with this device's
+  uploads, and `watchAttachments` (called in `routes/_app.tsx`) runs the queue and the sweep.
+- `uploadQueue.ts`: what to send, what each answer means, and when to try again. Start here for a file
+  that does not arrive.
+- `attachmentStore.ts`: the `throw-files-<user id>` database: entries, copies and the sweep.
+- `attachmentUrls.ts`: finds something to show, from a local copy or a signed link, and keeps previews.
+- `uploadFetch.ts`: a `fetch` that reports how much was sent.
+- `collections.ts` has the rows and the outbox's part (rename and remove of a sent file), `api.ts` the
+  requests, `compatibility.ts` the two capabilities. `deleteOutbox` in `localStore.ts` deletes the files
+  on every way of signing out, and `unsyncedChanges` in `accounts.ts` counts those that wait.
+
+### Building on it
+
+- `useAttachmentsSupport()` (`compatibility.ts`): whether the server takes files now. Offer adding only
+  then.
+- `useTaskAttachments(taskId)`: `{ attachments, isLoading }`, with the files of the task's comments.
+  `commentId` says which. After a comment is deleted its files stay in it until their rows go, so show
+  them under comments that exist. `upload` is null for a file with nothing left to send here.
+  Otherwise its `state` is `waiting` (with a `reason`), `uploading` (with `progress`) or `failed` (with
+  a `code` and the server's `message`).
+- `addAttachment(taskId, file, commentId?)`, `renameAttachment(id, name)`, `removeAttachment(id)` and
+  `retryAttachment(id)`. Adding rejects when the device cannot store the file, so show that.
+- `useAttachmentSource(file, 'preview' | 'original')`: `{ url, state, retry }`. Call `retry` from the
+  element's `onError`, as a link lasts an hour. To save a file, add `&download=true` to a link, not to a
+  `blob:` address.
+- The hooks do not check who may change a file. Only a comment's author can, for a file on a comment.
+- Check `GET /api/attachments/limits` before adding, so that a file that is too large is refused at once.
+  Nothing calls it yet.
+- HEIC photos have no preview, and most browsers cannot draw them. Nothing converts them yet.
+- Never insert into `attachmentsCollection`, put bytes in the outbox or open the database elsewhere.
+
+Tests: `uploadQueue.test.ts`, `attachments.test.ts` and `e2e/attachments.spec.ts`, which drives the
+actions in a page.

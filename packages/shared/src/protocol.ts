@@ -43,6 +43,8 @@ export const compatibilitySchema = protocolRangeSchema.safeExtend({
    * server that takes them says false until its operator mounts a volume for them.
    */
   attachments: z.boolean().default(false),
+  /** The `attachments` shape, which a server has whether or not it can keep files now. */
+  attachmentSync: z.boolean().default(false),
 });
 
 export const SUPPORTED_API_PROTOCOLS: ProtocolRange = { min: 1, max: API_PROTOCOL_VERSION };

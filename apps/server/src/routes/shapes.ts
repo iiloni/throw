@@ -226,6 +226,31 @@ export const SHAPES: Record<string, { table: string; columns: string[]; where: s
     ],
     where: `workspace_id IN (${MEMBER_WORKSPACES})`,
   },
+  // The files on those tasks and comments (ADR 0025); their bytes are read separately. A removed
+  // one leaves the shape, and its tombstone stays on the server.
+  attachments: {
+    table: 'attachments',
+    columns: [
+      'id',
+      'workspace_id',
+      'project_id',
+      'task_id',
+      'comment_id',
+      'user_id',
+      'name',
+      'mime_type',
+      'kind',
+      'size',
+      'status',
+      'width',
+      'height',
+      'duration_ms',
+      'frame_rate',
+      'has_preview',
+      'created_at',
+    ],
+    where: `deleted_at IS NULL AND workspace_id IN (${MEMBER_WORKSPACES})`,
+  },
   // Who reacted to those comments with what. The token id stays on the server.
   'comment-reactions': {
     table: 'comment_reactions',
