@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { openedFile } from '@/components/MediaViewer/viewer';
 import { waitingShares } from '@/lib/incomingShares';
 import type { ShareDraft } from '@/lib/shareDraft';
 
@@ -30,6 +31,11 @@ export function useShareCapture({
   useEffect(() => {
     if (isBusy) wasBusy.current = true;
     if (!share || !ready || !hasProjects || isBusy) return;
+    // A photo or video on the whole screen would cover the window, and leaves first too.
+    if (openedFile.get()) {
+      openedFile.set(null);
+      wasBusy.current = true;
+    }
     const timer = setTimeout(
       () => {
         wasBusy.current = false;

@@ -110,8 +110,8 @@ In `components/MediaViewer/`, after Catch's viewer:
   between and in which order.
 - `MediaViewer.tsx`: `MediaViewerHost` is in `routes/_app.tsx`, outside the task's React tree, so no
   gesture or key reaches the drawer or the board. It follows the list by the task and comment of the
-  opened file, and closes when the address turns to another task. `MediaViewer` has the bars, the keys
-  and the paging: each file has a slot on a track that moves, so a list that changes moves nothing.
+  opened file, and closes when the address turns to another task. `AppShell/useShareCapture.ts` closes
+  it for a share, whose window would be under it. `MediaViewer` has the bars, the keys and the paging: each file has a slot on a track that moves, so a list that changes moves nothing.
 - `Slides.tsx`: a photo, and a player. Only the current one asks for the original. Its neighbours show
   their previews. `useReload.ts` asks for a new link once before it says that a file has failed.
 - `useStageGestures.ts`: what fingers and the mouse do. `usePhotoZoom.ts` moves a photo, and

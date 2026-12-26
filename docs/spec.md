@@ -1055,8 +1055,9 @@ takes no files, nothing offers to add any.
   or its buttons, and passes over those it cannot show. A photo zooms with two fingers, a double tap,
   the wheel, + and −, and then a drag moves it. One tap hides the bars. A video plays when it is
   opened, and waits for Play when it is turned to. It closes with its cross, Escape, Android's Back or
-  a pull down on what is not zoomed, and the task is still open under it. Offline, a photo that is not
-  on the device shows as its preview.
+  a pull down on what is not zoomed, and the task is still open under it. Something shared from another
+  app closes it too, so that the capture window shows. Offline, a photo that is not on the device shows
+  as its preview.
 - **Comments.** The composer's paperclip, a drop or a paste adds files to the comment being written, and
   they are sent with it. A comment can be files alone. Only its author can change them. Files of a
   comment that is not posted yet are lost on a reload, unlike its text.
