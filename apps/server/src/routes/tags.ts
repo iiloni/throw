@@ -18,15 +18,14 @@ export const tagRoutes = new Hono<AppEnv>()
   .post('/', zValidator('json', createTagSchema), async (c) => {
     const actor = { userId: c.get('user')!.id };
     const body = c.req.valid('json');
-    const txid = await db.transaction((tx) => createTag(tx, actor, body));
-    return c.json({ txid }, txid === null ? 200 : 201);
+    const result = await db.transaction((tx) => createTag(tx, actor, body));
+    return c.json(result, result.txid === null ? 200 : 201);
   })
   .patch('/:id', idParam, zValidator('json', updateTagSchema), async (c) => {
     const actor = { userId: c.get('user')!.id };
     const { id } = c.req.valid('param');
     const body = c.req.valid('json');
-    const txid = await db.transaction((tx) => updateTag(tx, actor, id, body));
-    return c.json({ txid });
+    return c.json(await db.transaction((tx) => updateTag(tx, actor, id, body)));
   })
   .delete('/:id', idParam, async (c) => {
     const actor = { userId: c.get('user')!.id };

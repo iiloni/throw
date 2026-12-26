@@ -200,9 +200,9 @@ export function createProjectTool(actor: McpActor, input: McpInput<'create_proje
         })),
       });
       if (result === 'no-workspace') throw new ToolError('Workspace not found.');
-      if (result === 'taken' || result === null)
-        throw new ToolError('Project ID is already in use.');
       if (result === 'invalid-icon') throw new ToolError(CUSTOM_ICON_REFUSED);
+      if (result === 'taken' || result.txid === null)
+        throw new ToolError('Project ID is already in use.');
       return outcome(operationId, await projectView(tx, actor, id));
     },
   );
@@ -301,7 +301,7 @@ export function createStatusTool(actor: McpActor, input: McpInput<'create_status
         isDefault: false,
       });
       if (result === 'no-project') throw new ToolError('Project not found.');
-      if (result === null) throw new ToolError('Status ID is already in use.');
+      if (result.txid === null) throw new ToolError('Status ID is already in use.');
       return outcome(operationId, await statusView(tx, actor, id));
     },
   );
@@ -380,7 +380,7 @@ export function createTagTool(actor: McpActor, input: McpInput<'create_tag'>) {
   return structureOperation(actor, 'create_tag', input, mcpTools.create_tag.output, async (tx) => {
     await lockTags(tx, actor, fields.projectId);
     const id = writeId(actor, operationId, 'tag');
-    if ((await createTag(tx, actor, { id, ...fields })) === null)
+    if ((await createTag(tx, actor, { id, ...fields })).txid === null)
       throw new ToolError('Tag ID is already in use.');
     return outcome(operationId, await tagView(tx, actor, id));
   });

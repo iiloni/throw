@@ -15,6 +15,7 @@ import { projects, statuses, taskActivity, tasks, taskTags } from '../db/schema'
 import { trackLinks } from '../linkPreviews';
 import { notifyTask } from '../notifications/write';
 import { enqueueWebhooks } from '../webhooks/enqueue';
+import { lastWriter } from './lastWriter';
 import {
   completeParent,
   parentLosingOpenSubtask,
@@ -83,6 +84,24 @@ function refusedIn(changes: ActivityChange[]): RefusedField[] {
   });
 }
 
+/**
+ * What a recorded write changed, for answering it again: it is the transaction that made the entry,
+ * which nothing writes later. A shape streams it only if a row in it changed.
+ */
+function appliedBy(
+  writer: number,
+  { changes, feedPosition }: { changes: ActivityChange[]; feedPosition: ActivityChange | null },
+) {
+  const changed = changes.filter(
+    (change) => change.applied && change.previous !== change.requested,
+  );
+  const tagged = changed.filter((change) => change.field === 'secondaryTags').length;
+  return {
+    ...(changed.length > tagged || feedPosition ? { appliedTxid: writer } : {}),
+    ...(tagged ? { appliedSecondaryTagsTxid: writer } : {}),
+  };
+}
+
 /** The fields a write changed, once each, for a webhook's summary. */
 function changedFields(changes: ActivityChange[]) {
   return [...new Set(changes.filter((change) => change.applied).map((change) => change.field))];
@@ -114,13 +133,18 @@ export function createTask(actor: WriteActor, input: z.output<typeof createTaskS
     // Clients replay queued writes, so the task may already be here from an earlier try. A
     // replay takes no number.
     const [existing] = await tx
-      .select({ projectId: tasks.projectId, changes: taskActivity.changes })
+      .select({
+        projectId: tasks.projectId,
+        entry: { changes: taskActivity.changes, feedPosition: taskActivity.feedPosition },
+        writer: lastWriter(taskActivity),
+      })
       .from(tasks)
       .leftJoin(taskActivity, eq(tasks.id, taskActivity.id))
       .where(eq(tasks.id, body.id));
     if (existing) {
       if (existing.projectId !== project.id) return 'taken';
-      return { txid: null, changes: existing.changes ?? [] };
+      const { entry, writer } = existing;
+      return { txid: null, changes: entry?.changes ?? [], ...(entry && appliedBy(writer, entry)) };
     }
 
     if (body.parentId !== null) {
@@ -304,12 +328,22 @@ export function updateTask(actor: WriteActor, id: string, input: UpdateTask, mov
     // A resent update is recognised by its change id and does nothing. Holding the task
     // first means two copies of one update cannot both get past this.
     const [recorded] = await tx
-      .select({ taskId: taskActivity.taskId, changes: taskActivity.changes })
+      .select({
+        taskId: taskActivity.taskId,
+        changes: taskActivity.changes,
+        feedPosition: taskActivity.feedPosition,
+        writer: lastWriter(taskActivity),
+      })
       .from(taskActivity)
       .where(eq(taskActivity.id, changeId));
     if (recorded) {
       return recorded.taskId === id
-        ? { txid: null, refused: refusedIn(recorded.changes), changes: recorded.changes }
+        ? {
+            txid: null,
+            refused: refusedIn(recorded.changes),
+            changes: recorded.changes,
+            ...appliedBy(recorded.writer, recorded),
+          }
         : 'taken';
     }
 

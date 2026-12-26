@@ -1360,6 +1360,52 @@ describe('changes to one row', () => {
       expect(shown('tasks')).toMatchObject({ title: 'Bake', size: 2 });
     });
 
+    describe('and which it had from a try whose answer was lost', () => {
+      /** The first try is lost. The server then answers that it has it. */
+      async function lose(make: () => void, response: object) {
+        mocks.request
+          .mockReset()
+          .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+          .mockResolvedValue({ txid: null, refused: [], ...response });
+        make();
+        await vi.waitFor(() => expect(mocks.request).toHaveBeenCalledTimes(2), { timeout: 5000 });
+        await vi.waitFor(() => expect(queued()).toEqual([]));
+        mocks.request.mockReset();
+        offline();
+      }
+      const sent = () => kept().map((key) => JSON.parse(mocks.stored.get(key) ?? '').sent);
+      const sentAt = { handle: 'log', offset: '5_0' };
+
+      it('do not include what was refused', async () => {
+        await lose(() => change('tasks', { title: 'Refused', size: 2 }), {
+          appliedTxid: 9,
+          refused: [{ field: 'title', reason: 'stale' }],
+        });
+        expect(sent()).toMatchObject([[{ txid: 9, sentAt }]]);
+        await load();
+        expect(shown('tasks')).toMatchObject({ title: 'Bake', size: 2 });
+      });
+
+      it('go by the transaction of their own rows, where a task’s tags changed', async () => {
+        const assignment = { id: other, workspaceId: other, projectId: other };
+        const add = () =>
+          void collections
+            .write(() =>
+              collections.taskTagsCollection.insert({ ...assignment, taskId: id, tagId: tag }),
+            )
+            .isPersisted.promise.catch(() => {});
+        await lose(add, { appliedSecondaryTagsTxid: 9 });
+        expect(sent()).toMatchObject([[{ txid: 9 }]]);
+        await load();
+        expect([...collections.taskTagsCollection.values()]).toMatchObject([{ tagId: tag }]);
+      });
+
+      it('are left to the rows when the task’s own row did not change', async () => {
+        await lose(() => change('tasks', { title: 'Bake bread' }), { appliedSecondaryTagsTxid: 9 });
+        expect(sent()).toEqual([]);
+      });
+    });
+
     it('are replaced by the next edit, which the server compares with them', async () => {
       await take(() => change('tasks', { title: 'Bake bread' }));
       await load();

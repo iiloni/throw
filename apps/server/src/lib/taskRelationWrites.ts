@@ -5,12 +5,13 @@ import {
   relationRole,
   type TaskRelation,
 } from '@throw/shared';
-import { and, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, eq, getTableColumns, inArray, or, sql } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import type { z } from 'zod';
 import { db, type Transaction } from '../db/client';
 import { projects, taskActivity, taskRelations, tasks } from '../db/schema';
 import { enqueueWebhooks } from '../webhooks/enqueue';
+import { lastWriter } from './lastWriter';
 import { currentTxid } from './txid';
 import { memberWorkspaces } from './workspaces';
 import type { WriteActor } from './writeActor';
@@ -112,8 +113,11 @@ async function recordRelation(
 
 export type CreateRelationResult =
   | { txid: number; relation: RelationRow }
-  /** A replay (including after removal), or the same link made by another relation. */
-  | { txid: null; relation: RelationRow; removed?: boolean }
+  /**
+   * A replay (including after removal), or the same link made by another relation. Its transaction
+   * is named only while the relation is there under its own id, as no other row of it will stream.
+   */
+  | { txid: null; appliedTxid?: number; relation: RelationRow; removed?: boolean }
   | 'not-found'
   | 'other-workspace'
   | 'taken'
@@ -151,16 +155,17 @@ export function createTaskRelation(
           ),
         ),
       );
-    const [byId] = await tx
-      .select()
+    const [found] = await tx
+      .select({ ...getTableColumns(taskRelations), appliedTxid: lastWriter(taskRelations) })
       .from(taskRelations)
       .where(and(eq(taskRelations.id, input.id), inArray(taskRelations.workspaceId, workspaces)));
-    if (byId) {
+    if (found) {
+      const { appliedTxid, ...byId } = found;
       const same =
         byId.sourceTaskId === input.sourceTaskId &&
         byId.targetTaskId === input.targetTaskId &&
         byId.kind === input.kind;
-      return same ? { txid: null, relation: byId } : 'taken';
+      return same ? { txid: null, appliedTxid, relation: byId } : 'taken';
     }
     // A replayed create for a relation already removed must not resurrect it or duplicate history.
     const [prior] = await tx

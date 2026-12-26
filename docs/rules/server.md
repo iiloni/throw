@@ -14,6 +14,11 @@ paths:
   notifications) Electric leaves out a write that changes no synced column, so answer
   `{ txid: null }`. In one with a subquery it streams them all, which projects and statuses rely on
   (ADR 0002): do not make those answer null.
+- A write that is sent again is answered with the `appliedTxid` that made the change, read from a row's
+  `xmin` (`lib/lastWriter.ts`). So never write a synced row, `task_activity` or `structure_activity`
+  inside a savepoint (a nested `tx.transaction`), and in a shape filtered by `user_id` alone skip a
+  write that changes no synced column: neither streams (ADR 0002). Add a new write route to
+  `routes/replays.integration.test.ts`.
 - Give every 4xx to a client's write an `error` in its JSON body. Devices keep retrying a change that
   was refused without one, and it holds up the changes after it (ADR 0003). Add a new write route to
   `routes/writeRefusals.integration.test.ts`.

@@ -2,7 +2,8 @@ import type { SyncConfig, SyncConfigRes } from '@tanstack/react-db';
 import { z } from 'zod';
 
 /** How far along Electric's log of a shape some rows are. The log is in the order of commits. */
-export type LogPosition = { handle: string; offset: string };
+export const logPositionSchema = z.object({ handle: z.string(), offset: z.string() });
+export type LogPosition = z.infer<typeof logPositionSchema>;
 
 export const RESUME_KEY = 'electric:resume';
 
@@ -17,7 +18,7 @@ export const resumeSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('reset'),
     /** Where the rows are that a page starts with, if it has any (`saveInOrder`). */
-    savedAt: z.object({ handle: z.string(), offset: z.string() }).optional(),
+    savedAt: logPositionSchema.optional(),
   }),
 ]);
 

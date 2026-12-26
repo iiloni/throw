@@ -15,12 +15,13 @@ import {
   saveReminderSettingsSchema,
   snoozeMinutesSchema,
 } from '@throw/shared';
-import { and, eq, isNotNull, isNull } from 'drizzle-orm';
+import { and, eq, getTableColumns, isNotNull, isNull } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../context';
 import { db, type Transaction } from '../db/client';
 import { reminderSettings, reminders, tasks, workspaceMembers } from '../db/schema';
+import { lastWriter } from '../lib/lastWriter';
 import { requireUser } from '../lib/requireUser';
 import { currentTxid } from '../lib/txid';
 import { activeReminders, personalReminder } from '../reminders/data';
@@ -44,7 +45,7 @@ async function memberTask(tx: Transaction, userId: string, taskId: string) {
 async function lockSettings(tx: Transaction, userId: string) {
   await tx.insert(reminderSettings).values({ userId }).onConflictDoNothing();
   const [settings] = await tx
-    .select()
+    .select({ ...getTableColumns(reminderSettings), writer: lastWriter(reminderSettings) })
     .from(reminderSettings)
     .where(eq(reminderSettings.userId, userId))
     .for('update');
@@ -147,7 +148,7 @@ export const reminderRoutes = new Hono<AppEnv>()
       if (!task) return 'not-found';
       const settings = await lockSettings(tx, userId);
       const [existing] = await tx
-        .select()
+        .select({ ...getTableColumns(reminders), writer: lastWriter(reminders) })
         .from(reminders)
         .where(personalReminder(userId, taskId))
         .for('update');
@@ -163,8 +164,13 @@ export const reminderRoutes = new Hono<AppEnv>()
         sameSchedule &&
         (existing.snoozedUntil?.getTime() === body.snoozedUntil?.getTime() ||
           (!existing.snoozedUntil && !snoozedUntil))
-      )
-        return { txid: null };
+      ) {
+        // `changeZone` may have written a floating reminder last. It changes only `fireAt`, which
+        // does not sync, so it never streams. It writes the settings along with it.
+        const { timeZone, writer } = existing;
+        const rezoned = !timeZone && settings.timeZone !== null && settings.writer >= writer;
+        return { txid: null, ...(rezoned ? {} : { appliedTxid: writer }) };
+      }
       const zone = reminderZone(body, settings.timeZone);
       const timing = {
         nextAt: sameSchedule ? existing.nextAt : firstPending(body, zone, now),

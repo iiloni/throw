@@ -19,12 +19,12 @@ export const commentRoutes = new Hono<AppEnv>()
     const body = c.req.valid('json');
     const result = await createComment({ userId }, body);
     // Also a task purged while the comment waited in an outbox: it is dropped with a notice.
-    if (result === 'not-found') return c.json({ error: 'Task not found' }, 404);
+    if (result === 'not-found' || result === 'reply-not-found')
+      return c.json({ error: 'Task not found' }, 404);
     if (result === 'taken') return c.json({ error: 'Comment id is in use' }, 409);
     if (result === 'reply-elsewhere')
       return c.json({ error: 'A reply must be on the same task as its comment' }, 422);
-    if (result === 'replayed') return c.json({ txid: null });
-    return c.json({ txid: result }, 201);
+    return c.json(result, result.txid === null ? 200 : 201);
   })
   .patch('/:id', idParam, zValidator('json', updateCommentSchema), async (c) => {
     const userId = c.get('user')!.id;
@@ -33,7 +33,7 @@ export const commentRoutes = new Hono<AppEnv>()
     const result = await updateComment({ userId }, id, body);
     if (result === 'not-found') return c.json({ error: 'Comment not found' }, 404);
     if (result === 'not-author') return c.json({ error: 'Only the author can edit it' }, 403);
-    return c.json({ txid: result });
+    return c.json(result);
   })
   .delete('/:id', idParam, async (c) => {
     const userId = c.get('user')!.id;

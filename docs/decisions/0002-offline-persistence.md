@@ -105,7 +105,7 @@ not apply.
 
 **Writes are safe to replay.** A write can reach the server and lose its response, so the
 outbox may send it again. Creates and deletes that were already applied answer
-`{ txid: null }`.
+`{ txid: null }`, with the `appliedTxid` below where a row can tell it.
 
 **The optimistic copy hands over on the transaction id.** A write route returns the id of
 its Postgres transaction, and the client keeps the optimistic row until Electric streams
@@ -122,8 +122,8 @@ synced rows and under every write that is still queued, and never send it.
 
 A write can take several requests, such as emptying the trash. One that fails after the server has
 taken some of its changes is split: those are kept as taken, and only the rest is tried again, or
-undone if the server refuses it. One answered `{ txid: null }`, since the server had it from a try whose
-answer was lost, stays in the write until the rest is through. Nothing else would show it.
+undone if the server refuses it. One for which the server names no transaction, neither a new one nor
+the one of an earlier try, stays in the write until the rest is through. Nothing else would show it.
 
 It must not cover anything newer than itself. Electric's log is in the order of commits, so all that
 the device had read of it before it sent the write is older. The record holds that place
@@ -166,6 +166,42 @@ filter has a subquery, as the `workspace_members` one, even one that changes not
 filtered by `user_id` alone it leaves out one that changes no synced column, so reminders, comment
 reads and notifications answer null for those. An Electric upgrade, or a change to a shape's filter,
 must pass the tests in `e2e/taken-changes.spec.ts` for changes that the server had already.
+
+**A change whose answer was lost is kept too.** It is sent again, and the server finds that it has it.
+It names the transaction that made the change (`appliedTxid`), and the device keeps the change as
+taken by that one. It has to know more than for a change that was just made: this page or an earlier
+one may have streamed that transaction already, and newer ones after it. So each queued write holds how
+far the logs had been read before its first try (`places` in its metadata), and shows only over rows
+saved no further along than that. The place is taken as the write is made, and once more as this page
+first sends it, since the writes before it can stream in between. That way the outbox has one also when
+the page closes in the middle of the first try. Nothing waits for such a transaction to stream, which
+would hold up the writes after it. What the server refused of a task's change is named again as well,
+and stays out.
+
+The transaction is the `xmin` of a row (`lib/lastWriter.ts`). For a new or edited task it is the entry in
+`task_activity` that marks the change as made, and for a new project, which comes with its statuses, the
+one in `structure_activity`. Nothing writes those later. A task's own row and its secondary tags stream
+apart, so each has its own field, and the entry says which of them changed. For a comment, reaction,
+relation, tag, status, workspace, reminder or renamed file it is the row itself, whose last writer may be
+someone else by then. That one streams too, and the row has the change, or something newer, from then on.
+
+- A row written inside a savepoint would have a number that never streams. No route uses one, and
+  `replays.integration.test.ts` compares each answer with that of the first try.
+- Where the shape leaves out a write that changes no synced column, so would a row last written by one.
+  Only a new time zone does that, as a reminder's `fire_at` is not synced. It writes the reminder
+  settings in the same transaction, so a reminder that follows the user's zone names none when the
+  settings were written no earlier than it.
+- Freezing a row keeps its `xmin`.
+- A restored row has that of the restore, which empties the tables and so makes Electric start a new log.
+  The first snapshot of that has the transaction, and settles the change.
+- Should a transaction never stream all the same, the change ends 30 seconds after the stream has
+  caught up.
+
+No transaction is named for a deletion, as the row that could tell is gone, for a reaction or relation
+that the server has under another id, as no row with this one's will stream, and for read marks, one of
+which can cover rows of several writers and which only move forward. Nor is one for files as they are
+announced, uploaded and restored, or for a snooze from a notification, which do not go through the
+outbox.
 
 It may stream late, though. Postgres 17.12 can miss the wakeup for a commit and hold back all that
 follows for every shape, until the next write or Electric's next status update, every 20 seconds by
@@ -216,8 +252,11 @@ devices drop and resync that collection.
   outbox, what waits there goes out at the outbox's own next try, or when the page is shown.
 - Some cases of taken writes are accepted. If the page closes between the server's answer and the move
   to `taken:`, the write is sent again, and one of several requests from its start if the page
-  closes while they are being sent. One that is replayed and answered `{ txid: null }` is not
-  kept, since nothing says where in the log it is. An older build neither sends nor loses them, but
+  closes while they are being sent. One that is replayed and answered without an `appliedTxid` is not
+  kept, since nothing says where in the log it is: those listed above, and every change on a server up to
+  v0.5.4. Nor is an edit that was queued by an app up to v0.5.4, or one whose log another tab has saved
+  more of since: the saved rows may have it, and something newer. All of them are right again once the
+  device syncs. An older build neither sends nor loses them, but
   does not show them offline, and counts them as unsynced when signing out. Two open tabs that edit the
   same comment at once still race: the later save wins. Postgres numbers transactions as they start, so
   of two at once the lower can be committed last. Its change is then not shown until it streams too, a

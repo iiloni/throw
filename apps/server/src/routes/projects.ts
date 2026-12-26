@@ -35,11 +35,11 @@ export const projectRoutes = new Hono<AppEnv>()
     const actor = { userId: c.get('user')!.id };
     const body = c.req.valid('json');
     try {
-      const txid = await db.transaction((tx) => createProject(tx, actor, body));
-      if (txid === 'no-workspace') return c.json({ error: 'Workspace not found' }, 404);
-      if (txid === 'taken') return c.json({ error: 'Project id is in use' }, 409);
-      if (txid === 'invalid-icon') return c.json(INVALID_ICON, 400);
-      return c.json({ txid }, txid === null ? 200 : 201);
+      const result = await db.transaction((tx) => createProject(tx, actor, body));
+      if (result === 'no-workspace') return c.json({ error: 'Workspace not found' }, 404);
+      if (result === 'taken') return c.json({ error: 'Project id is in use' }, 409);
+      if (result === 'invalid-icon') return c.json(INVALID_ICON, 400);
+      return c.json(result, result.txid === null ? 200 : 201);
     } catch (error) {
       if (error instanceof StarterStatusIdTaken)
         return c.json({ error: 'Status id is in use' }, 409);
