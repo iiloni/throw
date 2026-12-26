@@ -27,6 +27,12 @@
         }
       } catch {}
     </script>
+    <script>
+      // Android can send the answer to a page's first native call to the page before it: Capacitor
+      // looks where to answer only after it has made the call (MessageHandler.java). A database
+      // that is first and gets no answer never opens. Nothing waits for this one.
+      window.Capacitor?.nativePromise?.('App', 'getInfo', {})?.catch(() => {});
+    </script>
   </head>
   <body>
     <div id="root"></div>
