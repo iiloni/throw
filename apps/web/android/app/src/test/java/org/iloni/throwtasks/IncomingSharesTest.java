@@ -244,7 +244,8 @@ public class IncomingSharesTest {
 
             @Override
             public int read() throws IOException {
-                if (left-- == 0) throw new IOException("The other app is gone");
+                if (left == 0) throw new IOException("The other app is gone");
+                left--;
                 return 1;
             }
         });
