@@ -52,7 +52,7 @@ vi.mock('./shapeFetch', () => {
 });
 vi.mock('./localStore', async (original) => ({
   ...(await original<typeof import('./localStore')>()),
-  createOnlineDetector: () => mocks.createOnlineDetector?.(),
+  createOnlineDetector: (isSigningOut: () => boolean) => mocks.createOnlineDetector?.(isSigningOut),
   deleteOutbox: () => mocks.stored.clear(),
   openLocalDatabase: async () => {
     const { device } = mocks;
@@ -594,6 +594,9 @@ describe('taking the outbox over from a tab that closed', () => {
 describe('a server that comes back while the device keeps its connection', () => {
   const lost = () => Promise.reject(new TypeError('Failed to fetch'));
   const check = () => compatibility.checkCompatibility(true).catch(() => {});
+  /** Sends a change as the app does, after the check. */
+  const request = () =>
+    compatibility.compatibleFetch('https://throw.example/api/workspaces', { method: 'POST' });
   /** Has a table ask once, without the tries that follow. */
   const ask = (table: string) =>
     compatibility.compatibleShapeFetch(`https://throw.example/api/shapes/${table}`).catch(() => {});
@@ -685,13 +688,22 @@ describe('a server that comes back while the device keeps its connection', () =>
     await check();
     let hang = () => {};
     mocks.send.mockReset().mockResolvedValue({ txid: null });
-    mocks.send.mockReturnValueOnce(
-      new Promise((_, reject) => {
-        hang = () => reject(new DOMException('Timed out', 'TimeoutError'));
-      }),
+    const answering = fetch;
+    vi.stubGlobal('fetch', (url: string) =>
+      url.endsWith('/workspaces')
+        ? new Promise((_, reject) => {
+            hang = () => reject(new DOMException('Timed out', 'TimeoutError'));
+          })
+        : answering(url),
     );
-    await vi.advanceTimersByTimeAsync(80_000);
+    mocks.send.mockImplementationOnce(request);
+    // Sent on one return, and lost as the server goes away once more.
+    failing.clear();
+    await check();
+    await vi.advanceTimersByTimeAsync(100);
     expect(sent()).toEqual(['Kitchen']);
+    failing.add('compatibility');
+    await check();
     failing.clear();
     await check();
     hang();
@@ -707,6 +719,44 @@ describe('a server that comes back while the device keeps its connection', () =>
     await check();
     await vi.advanceTimersByTimeAsync(5000);
     expect(sent()).toEqual(['Kitchen']);
+  });
+
+  it('gets one try of a change whose own check finds it back, also if that fails', async () => {
+    failing.add('compatibility');
+    await waitLong();
+    await check();
+    failing.clear();
+    failing.add('workspaces');
+    mocks.send.mockReset().mockImplementation(request);
+    // The outbox's next try is the first to ask.
+    while (sent().length === 0) await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(sent()).toEqual(['Kitchen']);
+  });
+
+  it('gets a change that it fails on a few times a minute at most while tables fail', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    await waitLong();
+    for (let second = 0; second < 120; second += 1) {
+      for (const [index, table] of ['tags', 'projects', 'tasks'].entries())
+        if ((second + index) % 2 === 0) failing.add(table);
+        else failing.delete(table);
+      await Promise.all(['tags', 'projects', 'tasks'].map(ask));
+      await vi.advanceTimersByTimeAsync(1000);
+    }
+    expect(sent().length).toBeLessThanOrEqual(6);
+  });
+
+  it('gets nothing of an account that is signing out', async () => {
+    failing.add('compatibility');
+    await waitLong();
+    await check();
+    localStorage.setItem('throw-account-removed:user-1', 'true');
+    mocks.send.mockReset().mockResolvedValue({ txid: null });
+    failing.clear();
+    await check();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(sent()).toEqual([]);
   });
 
   it.each([

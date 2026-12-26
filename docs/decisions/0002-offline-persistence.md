@@ -68,11 +68,13 @@ that is still away gets no extra request from the outbox.
 
 - The outbox is not woken by each table. One that synced all along does not wake it, or a blocked change
   (below) would be sent over and over while another table keeps failing. While a change is blocked only
-  the check wakes it, since tables can also fail now and then.
+  the check wakes it, since tables can also fail now and then. For a change that the server itself fails
+  on, tables wake it every 30 seconds at most.
 - That does not make the other tables try again, for the same reason. The check does so itself, once.
 - It does not say that the device is online: a change or a table that gets through does.
 - Only the tab with the outbox sends, in order. A try under way as the server comes back may have begun
-  before that, so if it fails there is one more at once.
+  before that, so if its request had left by then and fails, there is one more at once. Nothing is woken
+  while the account is signing out, which deletes what waits.
 
 **A change that something in front of the server refuses is kept.** A proxy, firewall or tunnel can
 answer 403, 404 or 413 to a request the server never saw: while the server restarts, or for good, when

@@ -80,7 +80,12 @@ import { ApiError, api } from './api';
 import { filesStored } from './attachmentStore';
 import { getAuthToken, removedKey, resolveSignedInUser } from './auth';
 import { clearCommentDrafts } from './commentDrafts';
-import { CompatibilityError, heedingRetryAfter, onServerBack } from './compatibility';
+import {
+  CompatibilityError,
+  heedingRetryAfter,
+  isWriteUnderWay,
+  onServerBack,
+} from './compatibility';
 import { clearDescriptionDrafts, settleDescriptionDraft } from './descriptionDrafts';
 import {
   createOnlineDetector,
@@ -1497,13 +1502,15 @@ function reportUnsaved(reason: string) {
   toast.error('A change could not be saved', { description: reason });
 }
 
-// A try under way as the server comes back may have begun before that, and fail. Before the detector,
-// which starts one: that try needs no second.
+// A try under way as the server comes back may have begun before that, and fail. One whose own check
+// found the server back has yet to send anything, and needs no second. Nor does the one that the
+// detector starts, so this comes before it.
 onServerBack(() => {
   // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to learn of it.
-  if (executor['executor']?.getRunningCount()) sendAgain().catch(() => {});
+  const isTrying = Boolean(executor['executor']?.getRunningCount());
+  if (isTrying && isWriteUnderWay() && !isSigningOut()) sendAgain().catch(() => {});
 });
-const onlineDetector = createOnlineDetector();
+const onlineDetector = createOnlineDetector(isSigningOut);
 
 /**
  * Writes found in the outbox rather than made here. They are already durable, so leaving the

@@ -851,6 +851,19 @@ describe('once the server is back', () => {
     expect(changed).toHaveBeenCalledTimes(3);
   });
 
+  it('leaves alone what a sign-out is about to delete', () => {
+    let isSigningOut = true;
+    const detector = createOnlineDetector(() => isSigningOut);
+    const changed = vi.fn();
+    detector.subscribe(changed);
+    mocks.back();
+    expect(changed).not.toHaveBeenCalled();
+    isSigningOut = false;
+    mocks.back();
+    expect(changed).toHaveBeenCalledOnce();
+    detector.dispose();
+  });
+
   it('goes on after a listener that fails, in the middle of an answer', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const detector = createOnlineDetector();

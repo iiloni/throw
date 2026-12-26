@@ -720,6 +720,24 @@ describe('client compatibility transport', () => {
       expect(back).toHaveBeenCalledTimes(2);
     });
 
+    it('at most every 30 seconds over tables that fail now and then, but in the end', async () => {
+      vi.useFakeTimers();
+      const { answers, back, ask } = await listen();
+      for (let second = 0; second < 60; second += 1) {
+        answers.tasks = second % 2 === 0 ? serverError : works;
+        answers.projects = second % 2 === 0 ? works : serverError;
+        await Promise.all([ask(TASKS), ask(PROJECTS)]);
+        await vi.advanceTimersByTimeAsync(1000);
+      }
+      expect(back).toHaveBeenCalledTimes(2);
+      Object.assign(answers, { tasks: works, projects: works });
+      await Promise.all([ask(TASKS), ask(PROJECTS)]);
+      expect(back).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(30_000);
+      for (let tries = 0; tries < 3; tries += 1) await Promise.all([ask(TASKS), ask(PROJECTS)]);
+      expect(back).toHaveBeenCalledTimes(3);
+    });
+
     it('never over a table that syncs while another keeps failing', async () => {
       const { answers, back, ask } = await listen();
       answers.projects = noAnswer;

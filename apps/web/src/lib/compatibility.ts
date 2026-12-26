@@ -209,6 +209,14 @@ let checking: Promise<void> | null = null;
 let unreachable = false;
 /** The tables whose last request failed, by path, unless the server has come back since. */
 const awayTables = new Set<string>();
+/**
+ * The least between two returns that a table tells of. A change that the server fails on would
+ * otherwise be sent again each time that one of the many tables loses a request.
+ */
+const TABLE_RETURNS_APART_MS = 30_000;
+let tableReturnedAt = Number.NEGATIVE_INFINITY;
+/** The requests that change something and are on their way, past the check before them. */
+let writesUnderWay = 0;
 const backListeners = new Set<() => void>();
 
 /**
@@ -219,6 +227,23 @@ const backListeners = new Set<() => void>();
 export function onServerBack(listener: () => void) {
   backListeners.add(listener);
   return () => void backListeners.delete(listener);
+}
+
+/** Whether a change may have been sent before the server was back, and so fail. */
+export const isWriteUnderWay = () => writesUnderWay > 0;
+
+/**
+ * A table that had failed gets through. The check can work while the database is away, so it does not
+ * always tell. A blocked change was refused by something that answers, and tables that fail now and
+ * then must not hurry it.
+ */
+function tableIsBack(table: string) {
+  if (getSyncStatus().blocked) awayTables.delete(table);
+  // Still counted as away, so that its next answer tells once the time is over.
+  if (!awayTables.has(table) || performance.now() < tableReturnedAt + TABLE_RETURNS_APART_MS)
+    return;
+  tableReturnedAt = performance.now();
+  serverIsBack();
 }
 
 function serverIsBack() {
@@ -332,7 +357,16 @@ export const compatibleFetch: typeof fetch = async (input, init) => {
   await ensureCompatible();
   const headers = headersOf(input, init);
   headers.set(API_PROTOCOL_HEADER, String(API_PROTOCOL_VERSION));
-  const response = await fetch(input, { ...init, credentials: credentialsFor(headers), headers });
+  const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
+  const underWay = method === 'GET' ? 0 : 1;
+  writesUnderWay += underWay;
+  const response = await fetch(input, {
+    ...init,
+    credentials: credentialsFor(headers),
+    headers,
+  }).finally(() => {
+    writesUnderWay -= underWay;
+  });
   if (response.status === 401 && !sentStaleToken(headers)) updateSyncStatus({ signedOut: true });
   // Something else answered, as a proxy does while the server restarts. The next request asks first
   // whether the server is there: if not, it is offline, and nothing blocks its changes.
@@ -508,9 +542,7 @@ export const compatibleShapeFetch: typeof fetch = async (input, init) => {
         awayTables.add(table);
       } else {
         noteReached();
-        // The check can work while the database is away, so it does not always tell. A blocked change
-        // was refused by something that answers, and tables that fail now and then must not hurry it.
-        if (answer.ok && awayTables.delete(table) && !getSyncStatus().blocked) serverIsBack();
+        if (answer.ok) tableIsBack(table);
       }
       return answer;
     } catch (error) {
