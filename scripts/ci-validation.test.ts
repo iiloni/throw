@@ -710,7 +710,7 @@ test('the full suite runs on main on a schedule, which is what lets a merge run 
 
 test('failures are repeated only once, on the first attempt of a full run on main', () => {
   const guard = expression(/ {2}repeat-failures:\n(?: {4}.*\n)*? {4}if: \$\{\{ (.+) \}\}\n/);
-  // The tool that watches the runs looks for this name.
+  // docs/ci.md and foundation's tools/watch-full-runs.ts go by this name.
   assert.match(workflow, / {2}repeat-failures:\n {4}name: repeat failures\n/);
   const repeats = (overrides: {
     event_name?: string;

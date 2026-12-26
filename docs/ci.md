@@ -417,9 +417,9 @@ qualify. Missing or mismatched evidence triggers full CI on the tag.
 Failed CI on the commit still requires an explicit retry. Manual CI (including that
 fallback) and merge groups never use PR tree evidence.
 
-Agents finish with their own PR merged and do not watch `main` afterwards. A tool watches the
-[full runs](#full-runs-on-main) and has an agent started when one fails. An agent whose PR fails on
-something that also fails on `main` reports it rather than fixing it in that PR.
+Agents finish with their own PR merged and do not watch `main` afterwards. When a
+[full run](#full-runs-on-main) fails, the maintainer starts an agent for that. An agent whose PR
+fails on something that also fails on `main` reports it rather than fixing it in that PR.
 
 ### Full runs on `main`
 
@@ -432,15 +432,15 @@ without it, every merge runs the full suite again and the rules below stop apply
 
 **When a full run fails**, whether the schedule, a tag or a person started it, the job
 `repeat failures` repeats each failed test 10 times by itself on the same commit, and stops at
-the first failure. A tool on the development server (foundation's `tools/watch-full-runs.ts`)
-looks at the result every 15 minutes:
+the first failure. Its result says what to do. Nothing watches these runs or reruns them, so the
+maintainer looks at them, or has an agent do it:
 
-- **Something failed again:** it files one task here, with what merged since the last green full
-  run, and tells the orchestrator, who starts a worker.
-- **Nothing did:** it reruns the failed jobs once. If they pass, it reports a flake. If not, the
-  failure counts as above.
-- **No full run started or finished:** it starts one after 5 hours, and reports it if that does
-  not help.
+- **It is red, so something failed again:** treat it as a real fault. The run's summary names it. If
+  the summary names nothing, the job's own setup broke: rerun the failed jobs as below.
+- **It is green, so nothing did:** rerun the failed jobs once they have all ended, with
+  `gh run rerun <run id> --failed`. If they fail again, treat it as a real fault.
+- **It was skipped**, for example because a job was cancelled: rerun the failed jobs as well.
+- **No full run started:** start one with `gh workflow run ci.yml --ref main`.
 
 **No release while a full run on `main` is red.** That includes promoting an older preview. It
 starts as soon as one of the run's jobs has failed or was cancelled, also while other jobs or the

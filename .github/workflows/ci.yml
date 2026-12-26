@@ -295,8 +295,7 @@ jobs:
 
   # After a full run on `main` failed, repeats each failed test 10 times by itself on the same
   # commit. Red means that something failed again. Green means it did not, and that the failed
-  # jobs should be rerun. The tool that watches these runs goes by this job's name and result, and
-  # reruns them once (docs/ci.md, "Full runs on main").
+  # jobs should be rerun once, by hand (docs/ci.md, "Full runs on main").
   repeat-failures:
     name: repeat failures
     needs: [reuse, check, android-build, e2e-desktop, e2e-android]
