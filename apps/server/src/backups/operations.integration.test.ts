@@ -96,7 +96,8 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
     await mkdir(config.attachmentsDir);
     await mkdir(config.backupsDir);
     await writeFile(file(), 'photo');
-    await sql`TRUNCATE attachments`;
+    // A restored backup may have brought history.
+    await sql`TRUNCATE attachments, task_activity`;
     await sql`INSERT INTO attachments
         (id, workspace_id, project_id, task_id, user_id, name, mime_type, kind, size, status)
       VALUES (${FILE}, ${workspace!}, ${project!}, ${task!}, 'ada', 'photo.png', 'image/png', 'image', 5, 'ready')`;
