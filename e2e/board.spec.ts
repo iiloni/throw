@@ -18,6 +18,11 @@ async function openClosed(page: Page, isMobile: boolean) {
     .click();
 }
 
+/**
+ * A touch goes at a finger's pace whatever the page's: its moves are sent without waiting until
+ * the page has handled the last one. Waiting would hold the finger still on a slow page, long
+ * enough for the card under it to take a long press.
+ */
 async function pullFrom(
   page: Page,
   touch: boolean,
@@ -32,18 +37,21 @@ async function pullFrom(
   const y = box.y + Math.min(box.height / 2, 60);
   if (touch) {
     const session = await page.context().newCDPSession(page);
-    await session.send('Input.dispatchTouchEvent', {
-      type: 'touchStart',
-      touchPoints: [{ x, y }],
-    });
+    const sent = [
+      session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] }),
+    ];
     await afterStart?.();
     for (let step = 1; step <= 12; step++) {
-      await session.send('Input.dispatchTouchEvent', {
-        type: 'touchMove',
-        touchPoints: [{ x, y: y + (dy * step) / 12 }],
-      });
+      await page.waitForTimeout(8);
+      sent.push(
+        session.send('Input.dispatchTouchEvent', {
+          type: 'touchMove',
+          touchPoints: [{ x, y: y + (dy * step) / 12 }],
+        }),
+      );
     }
-    await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    sent.push(session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }));
+    await Promise.all(sent);
     await session.detach();
   } else if (afterStart) {
     // Firefox cannot synthesize native touch scrolling. Deliver just the pointer events
