@@ -199,6 +199,19 @@ function create(last: string, name: string) {
   transaction.isPersisted.promise.catch(() => {});
   return transaction;
 }
+/** Has the device fail to store the next write, and only that. */
+function failToStoreOnce() {
+  const failed = vi.fn();
+  mocks.setting = {
+    // biome-ignore lint/suspicious/noThenProperty: fails as it is waited for, not before.
+    then: (_: unknown, reject: (error: Error) => void) => {
+      mocks.setting = Promise.resolve();
+      failed();
+      reject(new DOMException('Full', 'QuotaExceededError'));
+    },
+  } as unknown as Promise<void>;
+  return failed;
+}
 const sent = () => mocks.send.mock.calls.map(([name]) => name);
 const names = () => [...collections.workspacesCollection.values()].map(({ name }) => name);
 
@@ -366,6 +379,30 @@ describe('a change that something in front of the server refuses', () => {
       expect(mocks.toast).not.toHaveBeenCalled();
     },
   );
+
+  it('is discarded also when the device cannot store that the try under way failed', async () => {
+    let refuse = () => {};
+    const refusal = await answer(403, { refused: false });
+    mocks.send.mockRejectedValueOnce(refusal);
+    const { id } = create('1', 'Kitchen');
+    create('2', 'Garden');
+    await vi.waitFor(() => expect(status.getSyncStatus().blocked).toEqual({ id, label }));
+    mocks.send.mockReset().mockResolvedValue({ txid: null });
+    mocks.send.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        refuse = () => reject(refusal);
+      }),
+    );
+    window.dispatchEvent(new Event('online'));
+    await vi.waitFor(() => expect(sent()).toEqual(['Kitchen']));
+    const discarding = collections.discardBlockedWrite(id);
+    const failed = failToStoreOnce();
+    refuse();
+    await discarding;
+    expect(failed).toHaveBeenCalledOnce();
+    expect(sent()).toEqual(['Kitchen', 'Garden']);
+    expect(mocks.stored.size).toBe(0);
+  });
 
   it('is not discarded once it got through', async () => {
     mocks.send.mockRejectedValueOnce(await answer(403, { refused: false }));
@@ -734,16 +771,7 @@ describe('a server that comes back while the device keeps its connection', () =>
 
   it('tries once more also when the device cannot store that the try failed', async () => {
     const { lose } = await returnsDuringTry();
-    const failed = vi.fn();
-    // Only that once.
-    mocks.setting = {
-      // biome-ignore lint/suspicious/noThenProperty: fails as it is waited for, not before.
-      then: (_: unknown, reject: (error: Error) => void) => {
-        mocks.setting = Promise.resolve();
-        failed();
-        reject(new DOMException('Full', 'QuotaExceededError'));
-      },
-    } as unknown as Promise<void>;
+    const failed = failToStoreOnce();
     lose();
     await vi.advanceTimersByTimeAsync(100);
     expect(failed).toHaveBeenCalledOnce();
@@ -754,6 +782,63 @@ describe('a server that comes back while the device keeps its connection', () =>
     const { answer } = await returnsDuringTry();
     mocks.send.mockImplementation(lost);
     answer();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(sent()).toEqual(['Kitchen', 'Garden']);
+  });
+
+  it('gets no second try of a change that left after a return which is told of later', async () => {
+    failing.add('compatibility');
+    await waitLong();
+    await check();
+    failing.clear();
+    await check();
+    await vi.advanceTimersByTimeAsync(100);
+    failing.add('compatibility');
+    await check();
+    failing.clear();
+    await check();
+    // The outbox's own try, still on its way when the held back return is told of.
+    let lose = () => {};
+    mocks.send.mockReset().mockImplementation(lost);
+    mocks.send.mockImplementationOnce(async () => {
+      await request();
+      return new Promise((_, reject) => {
+        lose = () => reject(new TypeError('Failed to fetch'));
+      });
+    });
+    window.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(sent()).toEqual(['Kitchen']);
+    lose();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(sent()).toEqual(['Kitchen']);
+  });
+
+  it('gets no second try of a change that has not left yet, after one that got through', async () => {
+    failing.add('compatibility');
+    await waitLong();
+    await check();
+    failing.clear();
+    mocks.send.mockReset().mockImplementation(lost);
+    mocks.send.mockImplementationOnce(async () => {
+      await request();
+      return { txid: null };
+    });
+    let fail = () => {};
+    mocks.send.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          fail = () => reject(new TypeError('Failed to fetch'));
+        }),
+    );
+    await check();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(sent()).toEqual(['Kitchen', 'Garden']);
+    failing.add('compatibility');
+    await check();
+    failing.clear();
+    await check();
+    fail();
     await vi.advanceTimersByTimeAsync(500);
     expect(sent()).toEqual(['Kitchen', 'Garden']);
   });

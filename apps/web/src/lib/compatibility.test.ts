@@ -775,8 +775,8 @@ describe('client compatibility transport', () => {
     it('once, not again later, when a change got through while a return was held back', async () => {
       vi.useFakeTimers();
       const { answers, back } = await listen();
-      const { addPendingWrite, settlePendingWrite } = await import('./syncStatus');
-      const { checkCompatibility } = await import('./compatibility');
+      const { addPendingWrite } = await import('./syncStatus');
+      const { checkCompatibility, noteWriteDone } = await import('./compatibility');
       const comeBack = async () => {
         answers.check = noAnswer;
         await checkCompatibility(true).catch(() => {});
@@ -788,11 +788,25 @@ describe('client compatibility transport', () => {
       await comeBack();
       await comeBack();
       expect(back).toHaveBeenCalledOnce();
-      settlePendingWrite('first');
+      noteWriteDone();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(back).toHaveBeenCalledOnce();
+      // Nor does it delay the next.
       await comeBack();
       expect(back).toHaveBeenCalledTimes(2);
-      await vi.advanceTimersByTimeAsync(60_000);
-      expect(back).toHaveBeenCalledTimes(2);
+    });
+
+    it('by a table that had failed, though the check’s own return is held back', async () => {
+      vi.useFakeTimers();
+      const { answers, back, ask } = await listen();
+      (await import('./syncStatus')).addPendingWrite('queued');
+      for (const times of [1, 2]) {
+        Object.assign(answers, { check: noAnswer, tasks: noAnswer });
+        await ask(TASKS);
+        Object.assign(answers, { check: async () => json(compatible), tasks: works });
+        await ask(TASKS);
+        expect(back).toHaveBeenCalledTimes(times);
+      }
     });
 
     it('never over a table that syncs while another keeps failing', async () => {

@@ -220,15 +220,10 @@ let tableReturnedAt = Number.NEGATIVE_INFINITY;
 let checkReturnedAt = Number.NEGATIVE_INFINITY;
 /** Tells of a return by the check that came too soon after the last. */
 let heldBack: ReturnType<typeof setTimeout> | undefined;
-let pending = 0;
-// Once a change is through, those after it have not been sent again yet, and wait for no time.
-subscribeToSyncStatus(() => {
-  const before = pending;
-  pending = getSyncStatus().pending;
-  if (pending < before) tableReturnedAt = checkReturnedAt = Number.NEGATIVE_INFINITY;
-});
 /** The requests that may change something and have left, past the check before them. */
 let writesSent = 0;
+/** How many of them had left when the server was last back. */
+let sentBeforeBack = 0;
 const backListeners = new Set<() => void>();
 
 /**
@@ -241,10 +236,22 @@ export function onServerBack(listener: () => void) {
   return () => void backListeners.delete(listener);
 }
 
-/** Tells whether a change has left since, also one whose answer has begun to arrive or is there. */
+/**
+ * Tells whether a change has left since, before the server was last back. Also one whose answer has
+ * begun to arrive or is there.
+ */
 export function watchWritesSent() {
   const before = writesSent;
-  return () => writesSent > before;
+  return () => sentBeforeBack > before;
+}
+
+/**
+ * The outbox is done with a change and sends the next at once, so no return is left to tell of. The
+ * next change has not been sent again yet, and waits for no time.
+ */
+export function noteWriteDone() {
+  clearTimeout(heldBack);
+  tableReturnedAt = checkReturnedAt = Number.NEGATIVE_INFINITY;
 }
 
 /**
@@ -258,22 +265,28 @@ function tableIsBack(table: string) {
   if (!awayTables.has(table) || performance.now() < tableReturnedAt + RETURNS_APART_MS) return;
   if (hasWriteToSend()) tableReturnedAt = performance.now();
   awayTables.clear();
+  sentBeforeBack = writesSent;
   serverIsBack();
 }
 
 /** The check works after it had not. It may never fail again, so one too soon is told of later. */
 function checkIsBack() {
   clearTimeout(heldBack);
+  sentBeforeBack = writesSent;
+  const tell = () => {
+    if (hasWriteToSend()) checkReturnedAt = performance.now();
+    serverIsBack();
+  };
   const wait = checkReturnedAt + RETURNS_APART_MS - performance.now();
   if (wait > 0) {
+    // Until then a table that had failed can still tell. Away again, the next return does.
     heldBack = setTimeout(() => {
-      // Away again, the next return tells.
-      if (!unreachable) checkIsBack();
+      if (!unreachable) tell();
     }, wait);
     return;
   }
-  if (hasWriteToSend()) checkReturnedAt = performance.now();
-  serverIsBack();
+  awayTables.clear();
+  tell();
 }
 
 function serverIsBack() {
@@ -320,7 +333,6 @@ export function checkCompatibility(force = false): Promise<void> {
     checkedUntil = Date.now() + 60_000;
     if (unreachable) {
       unreachable = false;
-      awayTables.clear();
       tryAgainSoon();
       checkIsBack();
     }

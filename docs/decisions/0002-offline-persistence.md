@@ -82,7 +82,8 @@ that is still away gets no extra request from the outbox.
   the check wakes it, since tables can also fail now and then. For a change that the server itself fails
   on, tables wake it every 30 seconds at most.
 - Nor does the check wake it more often than that, for a server that comes and goes. A return too soon
-  after the last counts once the 30 seconds are over, if the server is still there. Only a return while
+  after the last counts once the 30 seconds are over, if the server is still there, or sooner once a
+  table that had failed gets through. Only a return while
   changes waited starts either limit, and a change that gets through ends both, or an earlier return
   could delay what is sent after the next outage.
 - That does not make the other tables try again, for the same reason. The check does so itself, once.
