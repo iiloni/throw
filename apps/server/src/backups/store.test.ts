@@ -19,6 +19,7 @@ import {
   readSchedule,
   workDir,
   writeSchedule,
+  writeState,
 } from './store';
 
 let dir: string;
@@ -170,9 +171,23 @@ describe('the backups directory', () => {
     const fresh = await workDir(config.backupsDir);
     const stale = await workDir(config.backupsDir);
     const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000);
-    await utimes(stale, yesterday, yesterday);
+    // A directory keeps the time its last file was added, however long that takes to write.
+    const slow = await workDir(config.backupsDir);
+    await writeFile(join(slow, 'archive.zip'), 'still growing');
+    await writeFile(join(stale, 'data.sql'), 'left');
+    await utimes(join(stale, 'data.sql'), yesterday, yesterday);
+    for (const path of [slow, stale]) await utimes(path, yesterday, yesterday);
     await clearStaleWork(config.backupsDir);
-    expect(await readdir(join(config.backupsDir, '.tmp'))).toEqual([fresh.split('/').at(-1)]);
+    expect((await readdir(join(config.backupsDir, '.tmp'))).sort()).toEqual(
+      [fresh, slow].map((path) => path.split('/').at(-1)).sort(),
+    );
+  });
+
+  it('leaves no temporary file when it cannot write what it remembers', async () => {
+    // Nothing can be renamed to a directory.
+    await mkdir(join(config.backupsDir, 'update.json'));
+    await expect(writeState(config.backupsDir, 'update.json', {})).rejects.toThrow();
+    expect(await names()).toEqual(['update.json']);
   });
 
   it('keeps the schedule in the directory, off until set', async () => {

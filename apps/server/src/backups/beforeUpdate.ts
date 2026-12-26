@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseBackupFileName } from '@throw/shared';
 import { z } from 'zod';
@@ -13,9 +13,12 @@ import {
   writeState,
 } from './store';
 
-const STATE = 'update.json';
-/** Where earlier releases kept the version alone. */
+/**
+ * The release that last started. In a file of its own, as releases before `update.json` keep it,
+ * so that going back to one of those and forward again counts as the updates they are.
+ */
 const LAST_VERSION = '.last-version';
+const STATE = 'update.json';
 // `scripts/update.sh` backs up just before it replaces the server, which should not add a second
 // backup of the same data.
 const FRESH_MS = 15 * 60 * 1000;
@@ -23,8 +26,6 @@ const FRESH_MS = 15 * 60 * 1000;
 const RETRY_MS = 24 * 60 * 60 * 1000;
 
 const stateSchema = z.object({
-  /** The release that last started, or null when that was not a released image. */
-  version: z.string().nullable(),
   /** The backup made before the update under way, and what that update is. */
   made: z.object({ name: z.string(), update: z.string() }).nullable(),
   /** When the last update was done. A backup from before then was of the data before it. */
@@ -36,10 +37,12 @@ async function readState({ backupsDir }: BackupConfig): Promise<UpdateState> {
   try {
     return stateSchema.parse(JSON.parse(await readFile(join(backupsDir, STATE), 'utf8')));
   } catch {
-    const version = await readFile(join(backupsDir, LAST_VERSION), 'utf8').catch(() => '');
-    return { version: version.trim() || null, made: null, finishedAt: null };
+    return { made: null, finishedAt: null };
   }
 }
+
+const lastVersion = async ({ backupsDir }: BackupConfig) =>
+  (await readFile(join(backupsDir, LAST_VERSION), 'utf8').catch(() => '')).trim() || null;
 
 // Without it the next start makes a backup too many, which is no reason not to start.
 const writeUpdateState = (config: BackupConfig, state: UpdateState) =>
@@ -79,15 +82,14 @@ export async function backUpBeforeUpdate(config: BackupConfig, keep: number, now
   // A new server has nothing to lose yet.
   if (!(await hasThrowData(config.databaseUrl))) return null;
   const state = await readState(config);
+  const previous = await lastVersion(config);
   const { latestMigration } = await databaseInfo(config.databaseUrl);
   const known = await latestKnownMigration(config.migrationsFolder);
   const pending = (latestMigration ?? 0) < known;
-  const newVersion = Boolean(
-    config.appVersion && state.version && state.version !== config.appVersion,
-  );
+  const newVersion = Boolean(config.appVersion && previous && previous !== config.appVersion);
   if (!pending && !newVersion) return null;
 
-  const update = `${latestMigration ?? 0} to ${known}, ${state.version} to ${config.appVersion}`;
+  const update = `${latestMigration ?? 0} to ${known}, ${previous} to ${config.appVersion}`;
   const existing = await backupOf(config, update, state, now);
   if (existing) {
     if (state.made?.name !== existing)
@@ -107,10 +109,15 @@ export async function backUpBeforeUpdate(config: BackupConfig, keep: number, now
   return name;
 }
 
-/** Notes that this version has the database: from here on its data changes. */
+/**
+ * Notes that this version has the database: from here on its data changes. At every start, since
+ * without a release's version nothing else tells one that migrated from one that did not.
+ */
 export async function finishUpdate(config: BackupConfig, now = new Date()) {
-  const state = await readState(config);
-  const version = config.appVersion ?? state.version;
-  if (version === state.version && state.made === null) return;
-  await writeUpdateState(config, { version, made: null, finishedAt: now.toISOString() });
+  // First, as it makes the directory where nothing has yet.
+  await writeUpdateState(config, { made: null, finishedAt: now.toISOString() });
+  if (config.appVersion !== null && config.appVersion !== (await lastVersion(config)))
+    await writeFile(join(config.backupsDir, LAST_VERSION), `${config.appVersion}\n`).catch(
+      (error: unknown) => console.warn('Could not note the version beside the backups', error),
+    );
 }

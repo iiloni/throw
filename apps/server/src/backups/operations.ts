@@ -34,6 +34,16 @@ import {
 // The database of a moment ago is kept before each restore; these are for undoing one.
 const SAFETY_BACKUPS_KEPT = 3;
 
+/**
+ * The free space that a restore takes, as multiples of the size of its data: for all of it, and for
+ * what is left once the scratch database is loaded. The dump and the safety backup come on top. The
+ * data is there in the scratch database, as text, and in the tables, whose old rows stay until the
+ * end. Postgres logs all of it, keeps the log until Electric has read it, and sets the rows aside
+ * for Electric too. Comments and activity are written twice (`resetFeedFile`), so a database of
+ * little else takes the most: 9.2 and 7.4 times, as measured (docs/backups.md).
+ */
+const ROOM = { start: 10, loaded: 8 };
+
 const totalSize = (files: readonly StoredFile[]) => files.reduce((sum, file) => sum + file.size, 0);
 
 /**
@@ -169,8 +179,6 @@ export async function restoreBackup(
     console.error('Could not remove what an interrupted restore left', error),
   );
 
-  // The backup's data is there in the scratch database, as text, and in the tables, whose old rows
-  // stay until the end. As text, images take up to twice the room. The safety backup is on top.
   const dumpSize = manifest.files[DATABASE]!.size;
   // An earlier release's backup does not say how large it gets. This server's own data is a guide.
   const size = manifest.database.size ?? Math.max(liveSize, 3 * dumpSize);
@@ -179,7 +187,7 @@ export async function restoreBackup(
   let missingAttachments = 0;
   const work = await workDir(config.backupsDir);
   try {
-    await requireRestoreRoom(config, dumpSize + 4 * size + liveSize, files);
+    await requireRestoreRoom(config, dumpSize + ROOM.start * size + liveSize, files);
     const dumpFile = join(work, DATABASE);
     await extractFile(archive, DATABASE, dumpFile);
     await restoreDatabase(config.databaseUrl, dumpFile, {
@@ -187,7 +195,7 @@ export async function restoreBackup(
       migrationsFolder: config.migrationsFolder,
       migrated,
       // Now that its size is known for certain. The scratch database is there already.
-      onLoaded: (loaded) => requireRestoreRoom(config, 3 * loaded + liveSize, files),
+      onLoaded: (loaded) => requireRestoreRoom(config, ROOM.loaded * loaded + liveSize, files),
       // Only once the backup has proved good: one that fails must not push out the copies from
       // before the restores that worked.
       beforeReplace: async (attachments) => {
@@ -206,7 +214,8 @@ export async function restoreBackup(
     });
   } catch (error) {
     // That copy is of what is still there, and would count against those from earlier restores.
-    if (safetyBackup && error instanceof RolledBackError)
+    // Where the tables were migrated on the way, it is the only one from before that.
+    if (safetyBackup && migrated && error instanceof RolledBackError)
       await deleteBackup(config.backupsDir, safetyBackup).catch(() => {});
     throw error;
   } finally {
