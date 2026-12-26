@@ -99,7 +99,8 @@ through the same collection/outbox path used on the web with OPFS.
   over the app that is there and never uninstalls it, so when Android refuses the new one, the old
   one and its unsynced changes stay. Live reload goes through `cap run`, which does uninstall an app
   it cannot replace, such as one signed on another computer.
-- **Other options** go to `cap run android`, or to Gradle with `--static`.
+- **Other options** go to `cap run android`, or to Gradle with `--static`. Gradle gets them before
+  the build task, so `clean` works, but an option of that task itself, such as `--rerun`, doesn't.
 
 | Channel | Display name | Application ID | Artwork |
 | --- | --- | --- | --- |

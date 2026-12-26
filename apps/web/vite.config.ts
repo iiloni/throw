@@ -23,6 +23,13 @@ const manifest = {
   // One identity for every icon's manifest, so switching icons keeps the installed app.
   id: '/',
   start_url: '/',
+  // Android lists the installed web app in its share menu. The service worker answers (sw.ts).
+  share_target: {
+    action: '/share',
+    method: 'POST',
+    enctype: 'multipart/form-data',
+    params: { title: 'title', text: 'text', url: 'url' },
+  },
   icons: [
     { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' },
     { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png' },

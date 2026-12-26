@@ -38,6 +38,9 @@ if (webDist && indexHtml !== null) {
     }
     await next();
   });
+  // The installed app's service worker answers this. An app that lost its worker gets here instead,
+  // with nothing to keep the share in (ADR 0026).
+  app.post('/share', (c) => c.redirect('/share?error=storage', 303));
   app.use('/*', serveStatic({ root: webDist }));
   // Client-side routes fall back to the SPA shell.
   app.get('*', (c) => (c.req.path.startsWith('/api/') ? c.notFound() : c.html(indexHtml)));

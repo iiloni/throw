@@ -63,6 +63,12 @@ function unexpectedIgnored(files: string[]): string[] {
   }
 }
 
+test('what the server notes beside its backups does not block it, and a backup does', () => {
+  const backup = '.backups/throw-backup-2026-12-25_10-00-00-manual.zip';
+  const notes = ['.backups/schedule.json', '.backups/update.json', '.backups/.last-version'];
+  assert.deepEqual(unexpectedIgnored([...notes, backup]), [backup]);
+});
+
 test('Gradle and cap sync output does not block removing a worktree', () => {
   assert.deepEqual(
     unexpectedIgnored([

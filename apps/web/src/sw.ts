@@ -16,6 +16,7 @@ import {
   type ShownNotification,
   WHICH_ACCOUNT_MESSAGE,
 } from './lib/notifications';
+import { captureWebShare } from './lib/shareInbox';
 
 declare const self: ServiceWorkerGlobalScope & {
   __WB_MANIFEST: { url: string; revision: string | null }[];
@@ -50,6 +51,22 @@ const precached = self.__WB_MANIFEST;
 precacheAndRoute(precached);
 registerRoute(
   new NavigationRoute(createHandlerBoundToURL('/index.html'), { denylist: [/^\/api\//] }),
+);
+
+// The installed app's share target (ADR 0026, `share_target` in vite.config.ts). The page it
+// opens says no more than which share it was: the text stays out of addresses and history.
+registerRoute(
+  ({ url }) => url.origin === self.location.origin && url.pathname === '/share',
+  async ({ request }) => {
+    const id = await request
+      .formData()
+      .then(captureWebShare)
+      .catch(() => undefined);
+    const search = id ? `id=${id}` : `error=${id === null ? 'empty' : 'storage'}`;
+    // 303, so that reloading the page does not share again.
+    return Response.redirect(new URL(`/share?${search}`, self.location.origin).href, 303);
+  },
+  'POST',
 );
 
 // Reminders (ADR 0021) and activity (ADR 0023) arrive as Web Push messages from the server.

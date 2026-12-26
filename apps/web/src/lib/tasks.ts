@@ -151,6 +151,8 @@ export function nestTask(id: string, parentId: string) {
 }
 
 export interface NewTask {
+  /** Made here when left out. A task made again with the same id stays one task. */
+  id?: string;
   title?: string;
   /** The backlog's default status when left out. */
   statusId?: string;
@@ -169,13 +171,18 @@ export interface NewTask {
  * (ADR 0007). Returns its id.
  */
 export function createTask(projectId: string, fields: NewTask = {}) {
+  return insertTask(projectId, fields).id;
+}
+
+/** `createTask`, for a caller that waits until the task is stored. */
+export function insertTask(projectId: string, fields: NewTask = {}) {
   const project = projectsCollection.get(projectId);
   if (!project) throw new Error('Project not found');
   const status = fields.statusId
     ? requireStatus(fields.statusId, projectId)
     : defaultStatus([...statusesCollection.values()], projectId);
   if (!status) throw new Error('The project has no backlog status');
-  const id = uuidv7();
+  const id = fields.id ?? uuidv7();
   const parentId = fields.parentId ?? null;
   if (parentId !== null) requireParent(parentId, { id, projectId });
   const priority = prioritySchema.parse(fields.priority ?? DEFAULT_PRIORITY);
@@ -207,12 +214,12 @@ export function createTask(projectId: string, fields: NewTask = {}) {
     deletedAt: null,
     createdAt: created,
   } satisfies Task);
-  write(() => {
+  const transaction = write(() => {
     tasksCollection.insert(task);
     for (const tagId of secondaryTagIds)
       taskTagsCollection.insert({ taskId: id, tagId, projectId, workspaceId: project.workspaceId });
   });
-  return id;
+  return { id, transaction };
 }
 
 export interface TaskEdit {

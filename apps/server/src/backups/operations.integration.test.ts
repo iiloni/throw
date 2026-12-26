@@ -1,6 +1,6 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, statfs, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, statfs, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { drizzle } from 'drizzle-orm/postgres-js';
@@ -11,8 +11,9 @@ import { removedPath, setAside } from '../attachments/storage';
 import { migrationsFolder } from '../db/migrations';
 import { DATABASE, extractFile, openArchive, writeArchive } from './archive';
 import { backUpBeforeUpdate, finishUpdate } from './beforeUpdate';
+import { directoryBesideDatabase } from './databaseDisk';
 import { createBackup, restoreBackup } from './operations';
-import { dropLeftScratch } from './postgres';
+import { dropLeftScratch, restoreDatabase } from './postgres';
 import { type BackupConfig, listBackups, pruneAfterBackup } from './store';
 import { ZipWriter } from './zip';
 
@@ -21,8 +22,14 @@ vi.mock('../lib/lastingDir', () => ({ isLastingDir: async () => lasting.value })
 vi.mock('./lockTimeout', () => ({ LOCK_TIMEOUT_MS: 2000 }));
 vi.mock('node:fs/promises', async (actual) => {
   const fs = await actual<typeof import('node:fs/promises')>();
-  return { ...fs, statfs: vi.fn(fs.statfs) };
+  return { ...fs, statfs: vi.fn(fs.statfs), stat: vi.fn(fs.stat) };
 });
+vi.mock('./databaseDisk', async (actual) => {
+  const module = await actual<typeof import('./databaseDisk')>();
+  return { ...module, directoryBesideDatabase: vi.fn(module.directoryBesideDatabase) };
+});
+const { stat: realStat } =
+  await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
 
 /** Backs up and restores real databases with the real pg_dump, pg_restore and psql. */
 const base = process.env.THROW_TEST_POSTGRES;
@@ -108,13 +115,23 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
     (await listBackups(config))
       .filter(({ kind }) => kind === 'pre-restore')
       .map(({ name }) => name);
-  /** The databases and roles a restore works in, which none may leave behind. */
-  const scratch = async () =>
+  /** The restores under way in other test files, which run beside this one on the same Postgres. */
+  const othersRestoring = async () =>
     (
       await control`
-        SELECT datname AS name FROM pg_database WHERE datname LIKE 'throw_restore_%'
-        UNION ALL SELECT rolname FROM pg_roles WHERE rolname LIKE 'throw_restore_%'`
+        SELECT application_name AS name FROM pg_stat_activity
+        WHERE application_name LIKE 'throw_restore_%' AND datname NOT LIKE ${`throw_test_${suffix}%`}`
     ).map(({ name }) => name as string);
+  /** The databases and roles a restore works in, which none may leave behind. */
+  const scratch = async () => {
+    // Before and after, as one may start or end meanwhile.
+    const others = await othersRestoring();
+    const found = await control`
+      SELECT datname AS name FROM pg_database WHERE datname LIKE 'throw_restore_%'
+      UNION ALL SELECT rolname FROM pg_roles WHERE rolname LIKE 'throw_restore_%'`;
+    others.push(...(await othersRestoring()));
+    return found.map(({ name }) => name as string).filter((name) => !others.includes(name));
+  };
   /** A session that has a table in use until it is ended. */
   async function hold(statement: string) {
     const holder = connect(config.databaseUrl);
@@ -184,13 +201,14 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
     expect((await restoreBackup(config, at(name))).missingAttachments).toBe(1);
   }, 120_000);
 
-  it('restores a backup from before attachments', async () => {
-    // What an earlier release wrote: a version 1 manifest and a dump of an older schema.
-    const older = join(dir, 'older-migrations');
+  /** A new database as a release before some migration left it. */
+  async function olderDatabase(id: string, isOlder: (tag: string, last: string) => boolean) {
+    const older = join(dir, `${id}-migrations`);
     const journal = JSON.parse(
       await readFile(join(migrationsFolder, 'meta/_journal.json'), 'utf8'),
     );
-    const entries = journal.entries.filter((entry: { tag: string }) => entry.tag < '0041');
+    const last = journal.entries.at(-1).tag as string;
+    const entries = journal.entries.filter(({ tag }: { tag: string }) => isOlder(tag, last));
     await mkdir(join(older, 'meta'), { recursive: true });
     await writeFile(join(older, 'meta/_journal.json'), JSON.stringify({ ...journal, entries }));
     for (const { tag } of entries)
@@ -198,11 +216,17 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
         join(older, `${tag}.sql`),
         await readFile(join(migrationsFolder, `${tag}.sql`)),
       );
-    const database = `throw_test_${suffix}_old`;
+    const database = `throw_test_${suffix}_${id}`;
     databases.push(database);
     await control.unsafe(`CREATE DATABASE "${database}"`);
     const old = connect(urlOf(database));
     await migrate(drizzle(old), { migrationsFolder: older });
+    return { older, database, old };
+  }
+
+  it('restores a backup from before attachments', async () => {
+    // What an earlier release wrote: a version 1 manifest and a dump of an older schema.
+    const { older, database, old } = await olderDatabase('old', (tag) => tag < '0041');
     await old`INSERT INTO workspaces (id, name, position) VALUES (${workspace!}, 'Old work', 'a0')`;
     await old.end();
     const from = { ...config, databaseUrl: urlOf(database), migrationsFolder: older };
@@ -327,6 +351,63 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
     expect(await safetyBackups()).toEqual(kept);
   }, 60_000);
 
+  it('keeps the copy from before the tables were migrated when the restore is undone', async () => {
+    const name = await createBackup(config, databaseOnly);
+    const { database, old } = await olderDatabase('behind', (tag, last) => tag !== last);
+    const behind = { ...config, databaseUrl: urlOf(database) };
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await old`ALTER TABLE tasks ADD CONSTRAINT broken CHECK (false) NOT VALID`;
+      await expect(restoreBackup(behind, at(name))).rejects.toThrow(/psql failed/);
+    } finally {
+      await old.end();
+    }
+    // The rows are back, in tables that are no longer what they were.
+    const [kept, ...others] = await safetyBackups();
+    expect(others).toEqual([]);
+    expect(warned).toHaveBeenCalledWith(expect.stringContaining(kept!));
+  }, 60_000);
+
+  it('has Postgres let go of the tables soon after a restore whose container is gone', async () => {
+    const name = await createBackup(config, databaseOnly);
+    // Only a lost network shows it, so this reads what the session that holds the locks has set.
+    await sql.unsafe(`
+      CREATE FUNCTION say_timeouts() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'quiet for %, unanswered for %',
+        current_setting('tcp_keepalives_idle'), current_setting('tcp_user_timeout'); END $$;
+      CREATE TRIGGER say BEFORE INSERT ON tasks FOR EACH ROW EXECUTE FUNCTION say_timeouts()`);
+    try {
+      await expect(restoreBackup(config, at(name))).rejects.toThrow(
+        /quiet for 20s?, unanswered for 50(s|000)/,
+      );
+    } finally {
+      await sql`DROP FUNCTION say_timeouts() CASCADE`;
+    }
+  }, 30_000);
+
+  it('gives up on a held table also when its connection was cut off on the way', async () => {
+    const archive = await openArchive(at(await createBackup(config, databaseOnly)));
+    const workDir = await mkdtemp(join(dir, 'work-'));
+    const dumpFile = join(workDir, DATABASE);
+    await extractFile(archive, DATABASE, dumpFile);
+    let holder: postgres.Sql | undefined;
+    const restoring = restoreDatabase(config.databaseUrl, dumpFile, {
+      workDir,
+      migrationsFolder,
+      beforeReplace: async () => {
+        await control`
+          SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+          WHERE datname = ${databases[0]!} AND application_name LIKE 'throw_restore_%'`;
+        holder = await hold('LOCK TABLE drizzle.__drizzle_migrations IN ACCESS EXCLUSIVE MODE');
+      },
+    });
+    await expect(restoring)
+      .rejects.toThrow()
+      .finally(() => holder?.end());
+    expect(await listed()).toEqual([FILE]);
+    expect(await scratch()).toEqual([]);
+  }, 30_000);
+
   it('makes no safety backup for a restore onto tables that do not match', async () => {
     const name = await createBackup(config, databaseOnly);
     await sql`CREATE TABLE operators_own (a int)`;
@@ -374,7 +455,7 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
     await unchanged();
     // And for the files on top, when they go to the same disk.
     await rm(file());
-    free(130);
+    free(180);
     await expect(restoreBackup(config, at(name))).rejects.toThrow(/MB of free space/);
     await unchanged();
     expect(await content()).toBeNull();
@@ -382,6 +463,93 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
       (await restoreBackup(config, at(name), { withAttachments: false })).safetyBackup,
     ).toBeTruthy();
     expect(await sql`SELECT name FROM attachments`).toEqual([{ name: 'photo.png' }]);
+  }, 60_000);
+
+  it('asks for the room that Postgres needs for its log as well', async () => {
+    const name = await createBackup(config, databaseOnly);
+    const { size } = (await openArchive(at(name))).manifest.database;
+    await sql`UPDATE attachments SET name = 'later.png'`;
+    const refused = async () => {
+      await expect(restoreBackup(config, at(name))).rejects.toThrow(/MB of free space/);
+      expect(await sql`SELECT name FROM attachments`).toEqual([{ name: 'later.png' }]);
+      expect(await safetyBackups()).toEqual([]);
+      expect(await scratch()).toEqual([]);
+    };
+    // Ten times the size and the safety backup, but not the dump, beside what always stays free.
+    vi.mocked(statfs).mockResolvedValue({ bavail: 11 * size! + 32 * MB, bsize: 1 } as never);
+    await refused();
+    // Checked again once the scratch database is there, of more than 8 MB. The rest takes eight
+    // times that.
+    vi.mocked(statfs).mockResolvedValueOnce({ bavail: 1000, bsize: MB } as never);
+    vi.mocked(statfs).mockResolvedValue({ bavail: size! + (62 + 32) * MB, bsize: 1 } as never);
+    await refused();
+  }, 60_000);
+
+  it('asks for less at first when a backup does not say how large its data is', async () => {
+    // As earlier releases' do not. Only this server's own data is a guide, and can be far larger.
+    const made = await openArchive(at(await createBackup(config, databaseOnly)));
+    const { size, ...database } = made.manifest.database;
+    const dumpFile = join(dir, 'unsized.dump');
+    await extractFile(made, DATABASE, dumpFile);
+    const path = join(dir, 'unsized.zip');
+    const about = { kind: 'manual', appVersion: '0.5.4', secret: 'a-secret' } as const;
+    await writeArchive(path, {
+      ...about,
+      createdAt: new Date(),
+      database,
+      dumpFile,
+      attachments: null,
+    });
+    await sql`UPDATE attachments SET name = 'later.png'`;
+    vi.mocked(statfs).mockResolvedValueOnce({ bavail: 6 * size! + 32 * MB, bsize: 1 } as never);
+    vi.mocked(statfs).mockResolvedValueOnce({ bavail: 6 * size! + 32 * MB, bsize: 1 } as never);
+    // Once it is loaded that is known, and is too little.
+    await expect(restoreBackup(config, path)).rejects.toThrow(/MB of free space/);
+    vi.mocked(statfs).mockResolvedValueOnce({ bavail: 6 * size! + 32 * MB, bsize: 1 } as never);
+    await restoreBackup(config, path);
+    expect(await sql`SELECT name FROM attachments`).toEqual([{ name: 'photo.png' }]);
+  }, 60_000);
+
+  it('looks for the room of Postgres on the disk that Postgres is on', async () => {
+    const name = await createBackup(config, databaseOnly);
+    const later = () => sql`UPDATE attachments SET name = 'later.png'`;
+    const restored = async () => (await sql`SELECT name FROM attachments`)[0]!.name === 'photo.png';
+    await later();
+    // Room for what is written beside the backups, and not for all that Postgres takes.
+    let besideFiles = 1000;
+    vi.mocked(statfs).mockImplementation(
+      async (path) =>
+        ({
+          bavail: path === config.attachmentsDir ? besideFiles : 100,
+          bsize: MB,
+          blocks: path === config.attachmentsDir ? 2000 : 1000,
+        }) as never,
+    );
+    // It is one disk here, which `requireRoom` would see.
+    vi.mocked(stat).mockImplementation(async (path, ...options) => {
+      const info = await realStat(path, ...options);
+      return path === config.attachmentsDir ? Object.assign(info, { dev: -1 }) : info;
+    });
+    try {
+      // Nothing says that Postgres is elsewhere.
+      await expect(restoreBackup(config, at(name))).rejects.toThrow(/MB of free space/);
+      vi.mocked(directoryBesideDatabase).mockResolvedValueOnce(config.attachmentsDir);
+      besideFiles = 80;
+      await expect(restoreBackup(config, at(name))).rejects.toThrow(/MB of free space/);
+      expect(await restored()).toBe(false);
+      vi.mocked(directoryBesideDatabase).mockResolvedValueOnce(config.attachmentsDir);
+      besideFiles = 1000;
+      await restoreBackup(config, at(name));
+      expect(await restored()).toBe(true);
+
+      await later();
+      vi.mocked(directoryBesideDatabase).mockResolvedValueOnce(null);
+      besideFiles = 0;
+      await restoreBackup(config, at(name));
+      expect(await restored()).toBe(true);
+    } finally {
+      vi.mocked(stat).mockImplementation(realStat);
+    }
   }, 60_000);
 
   it('loses nothing to a restore that is killed halfway, and clears up after it', async () => {
@@ -445,7 +613,10 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
       await control.unsafe(`CREATE DATABASE "${name}" OWNER "${name}"`);
     }
     // As another server's restore on the same Postgres is seen, whatever a URL calls itself.
-    const restoring = postgres(base!, { max: 1, connection: { application_name: used! } });
+    const restoring = postgres(urlOf(databases[1]!), {
+      max: 1,
+      connection: { application_name: used! },
+    });
     try {
       await restoring`SELECT 1`;
       await dropLeftScratch(config.databaseUrl);
@@ -512,12 +683,58 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
       }
     }, 60_000);
 
-    it('knows the version that an earlier release noted', async () => {
+    it('counts an update that ran with these backups turned off', async () => {
+      await writeFile(at('.last-version'), '0.5.0\n');
+      expect(await backUpBeforeUpdate(next(), 9)).toMatch(/-update/);
+      const start = spawnSync('node_modules/.bin/tsx', ['src/db/migrate.ts'], {
+        env: {
+          ...process.env,
+          DATABASE_URL: config.databaseUrl,
+          BACKUPS_DIR: config.backupsDir,
+          THROW_VERSION: '0.6.0',
+          UPDATE_BACKUPS: 'false',
+        },
+      });
+      expect(start.status).toBe(0);
+      // It ran, and its data changed. The next release minutes later needs a backup of its own.
+      expect(await backUpBeforeUpdate({ ...config, appVersion: '0.6.1' }, 9)).toMatch(/-update/);
+      expect(await updates()).toHaveLength(2);
+    }, 60_000);
+
+    it('notes a start that nothing says was an update', async () => {
+      // An image without a release, whose migrations ran with these backups turned off.
+      const now = new Date('2026-10-05T08:00:00Z');
+      for (const minutes of [0, 5]) {
+        const at = new Date(now.getTime() + minutes * 60_000);
+        await finishUpdate({ ...config, appVersion: null }, at);
+        const state = JSON.parse(await readFile(join(config.backupsDir, 'update.json'), 'utf8'));
+        expect(state).toMatchObject({ made: null, finishedAt: at.toISOString() });
+      }
+    });
+
+    it('shares the note of the last version with releases from before', async () => {
       await writeFile(at('.last-version'), '0.5.0\n');
       expect(await backUpBeforeUpdate(config, 9)).toBeNull();
       expect(await backUpBeforeUpdate(next(), 9)).toMatch(/-update/);
       // It fails, and that release, which would not note it, may have run since.
       expect(await backUpBeforeUpdate(next(), 9, hours(5))).toMatch(/-update/);
+      await finishUpdate(next(), new Date(Date.now() + 1000));
+      expect((await readdir(config.backupsDir)).filter((file) => file.endsWith('.tmp'))).toEqual([
+        '.tmp',
+      ]);
+      // Gone back to that release for a while, which notes itself there.
+      expect(await readFile(at('.last-version'), 'utf8')).toBe('0.6.0\n');
+      await writeFile(at('.last-version'), '0.5.0\n');
+      const started = new Date(Date.now() + 1000).getTime();
+      expect(await backUpBeforeUpdate(next(), 9, started)).toMatch(/-update/);
+      // It fails too, and that release runs on for hours, which nothing says.
+      expect(await backUpBeforeUpdate(next(), 9, hours(5))).toMatch(/-update/);
     }, 60_000);
+
+    it('notes the version also when nothing has made the directory yet', async () => {
+      const fresh = { ...config, backupsDir: at('not/yet/there') };
+      await finishUpdate(fresh);
+      expect(await readFile(join(fresh.backupsDir, '.last-version'), 'utf8')).toBe('0.5.0\n');
+    });
   });
 });
