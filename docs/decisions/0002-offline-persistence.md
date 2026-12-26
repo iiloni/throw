@@ -42,8 +42,12 @@ nothing more, once a stream has caught up, until those rows are there.
 
 If the device's rows cannot be read, or the database has answered nothing for ten seconds while the
 server answers, the collection starts over without the device: that page takes all rows from the
-server and saves none, and the next page tries the device again. Offline it waits on, since the
-device's rows are all there is.
+server and saves none, and the next page tries the device again. Offline, or while sync waits for an
+update or a sign-in, it waits on, since the device's rows are all there is.
+
+On Android the database's native connections outlive the page, and so does a transaction that a page
+left half done as it closed. The next page rolls those back before it opens anything
+(`nativeConnections`), or the database would stay locked until the app's process ends.
 
 **Writes go through an outbox.** `write()` applies a change to the collections at once and
 stores it in IndexedDB before sending it. The outbox sends writes in order and retries
@@ -57,7 +61,8 @@ and the refusal is recorded in the task's log (ADR 0005).
 **A change that something in front of the server refuses is kept.** A proxy, firewall or tunnel can
 answer 403, 404 or 413 to a request the server never saw: while the server restarts, or for good, when
 a rule dislikes the text. The change stays first in the outbox and is tried again, up to a minute
-apart. It is not skipped, since the ones after it may build on it. So the sync indicator says
+apart. Before the next try the device asks whether the server is there, and is offline if not. The
+change is not skipped, since the ones after it may build on it. So the sync indicator says
 “Blocked”, and its details name the change and let the user discard it (`discardBlockedWrite`), which
 undoes it as a refusal does and sends the rest. Without that, one change that can never get through
 would hold up the outbox until the user signs out, which deletes all of it. A tab without the outbox

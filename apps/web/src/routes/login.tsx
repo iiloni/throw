@@ -1,6 +1,6 @@
 import { createFileRoute, redirect } from '@tanstack/react-router';
 import { INVITE_HEADER, inviteFromFragment, inviteFromText } from '@throw/shared';
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useEffect, useState } from 'react';
 import { BrandLockup } from '@/components/BrandLockup/BrandLockup';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -32,7 +32,7 @@ const devCredentials =
 function LoginPage() {
   const { redirect: returnTo } = Route.useSearch();
   // An invite link opens the form to make the account it is for (ADR 0018).
-  const [invite] = useState(() => inviteFromFragment(window.location.hash));
+  const [invite, setInvite] = useState(() => inviteFromFragment(window.location.hash));
   const [mode, setMode] = useState<'sign-in' | 'sign-up'>(invite ? 'sign-up' : 'sign-in');
   // The invited person makes their own account: the seeded admin's details would be in the way.
   const prefill = invite ? undefined : devCredentials;
@@ -40,6 +40,19 @@ function LoginPage() {
   const [pending, setPending] = useState(false);
   // Reached to add another account, or after the session in use ended (ADR 0016).
   const [signedIn] = useState(() => getAccounts()[0]);
+
+  // A link opened over this page changes only the fragment, which loads nothing.
+  useEffect(() => {
+    const follow = () => {
+      const opened = inviteFromFragment(window.location.hash);
+      if (!opened) return;
+      setInvite(opened);
+      setMode('sign-up');
+      setError(null);
+    };
+    window.addEventListener('hashchange', follow);
+    return () => window.removeEventListener('hashchange', follow);
+  }, []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -55,6 +68,11 @@ function LoginPage() {
     }
     setPending(true);
     setError(null);
+    // An invite link that is opened meanwhile has a form of its own, which this is not about.
+    const { hash: sentFrom } = window.location;
+    const report = (message: string) => {
+      if (window.location.hash === sentFrom) setError(message);
+    };
     try {
       const result =
         mode === 'sign-in'
@@ -64,21 +82,23 @@ function LoginPage() {
               token ? { headers: { [INVITE_HEADER]: token } } : undefined,
             );
       if (result.error) {
-        setError(result.error.message ?? 'Something went wrong');
+        report(result.error.message ?? 'Something went wrong');
         return;
       }
       // Another account than the one whose session expired cannot use its page.
       const expired = takeExpiredUser();
       const { user } = result.data;
       const sameAccount = !expired || expired === user.id || opensForAnyAccount(returnTo);
-      // An invite's fragment is spent: it must not ride along to the destination.
-      const fragment = invite ? '' : window.location.hash;
+      // An invite's fragment must not ride along to the destination, nor one that was opened
+      // while this was being sent.
+      const { hash } = window.location;
+      const fragment = invite || inviteFromFragment(hash) ? '' : hash;
       const destination = sameAccount ? authReturnTo(returnTo, fragment) : '/';
       // A full load, so the collections open this user's copy of their data on the device,
       // at this account's addresses once several are signed in.
       window.location.assign(accountPath(user.id, destination));
     } catch {
-      setError('Could not reach the Throw server. Check your connection and try again.');
+      report('Could not reach the Throw server. Check your connection and try again.');
     } finally {
       setPending(false);
     }
@@ -89,7 +109,8 @@ function LoginPage() {
       <h1>
         <BrandLockup orientation="horizontal" iconSize={48} />
       </h1>
-      <form onSubmit={submit} className="flex w-full max-w-sm flex-col gap-3">
+      {/* A new form for an invite: the fields keep what the sign-in form was filled in with. */}
+      <form key={invite} onSubmit={submit} className="flex w-full max-w-sm flex-col gap-3">
         {invite && mode === 'sign-up' && (
           <p role="status" className="text-center text-muted-foreground text-sm">
             You have been invited to this Throw server. Make your account to join.

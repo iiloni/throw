@@ -239,8 +239,9 @@ export async function finishSignOuts() {
       await withAccountStorage(userId, async () => {
         // One still listed was cut short (`resolveInterruptedSignOut`), or signed in again.
         if (!isLeaving(userId) || isListed(userId)) return;
-        await deleteLocalDatabase(userId);
+        // First, as the database may still not let go.
         deleteOutbox(userId);
+        await deleteLocalDatabase(userId);
         localStorage.removeItem(removedKey(userId));
       });
     } catch (error) {

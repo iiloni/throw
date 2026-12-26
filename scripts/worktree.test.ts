@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -82,4 +90,45 @@ test('local Android config and signing keys still block removing a worktree', ()
     'apps/web/android/.idea/workspace.xml',
   ];
   assert.deepEqual(unexpectedIgnored(protectedFiles).sort(), protectedFiles.sort());
+});
+
+test('remove-all goes on past the worktrees and branches it refuses to remove', () => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'throw-worktrees-')));
+  try {
+    const primary = join(base, 'throw');
+    mkdirSync(join(primary, 'scripts'), { recursive: true });
+    for (const script of ['worktree.sh', 'worktree-processes.sh'])
+      copyFileSync(join(root, 'scripts', script), join(primary, 'scripts', script));
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+        cwd,
+        encoding: 'utf8',
+      });
+    git(primary, 'init', '-q', '-b', 'main');
+    git(primary, 'add', '.');
+    git(primary, 'commit', '-q', '-m', 'init');
+    const [dirty, unmerged, clean] = ['a-dirty', 'b-unmerged', 'c-clean'].map((name) => {
+      const path = join(base, name);
+      git(primary, 'worktree', 'add', '-q', path);
+      return path;
+    }) as [string, string, string];
+    writeFileSync(join(dirty, 'unsaved'), 'work');
+    git(unmerged, 'commit', '-q', '--allow-empty', '-m', 'not in main');
+
+    const { status, stderr } = spawnSync(
+      'bash',
+      [join(primary, 'scripts/worktree.sh'), 'remove-all', '-y', '--delete-branch'],
+      { cwd: primary, encoding: 'utf8' },
+    );
+    assert.equal(status, 1);
+    assert.ok(stderr.endsWith(`Not removed:\n  ${dirty}\n`), stderr);
+    assert.ok(existsSync(join(dirty, 'unsaved')));
+    assert.ok(!existsSync(unmerged));
+    assert.ok(!existsSync(clean));
+    // An unmerged branch holds commits that are nowhere else, so it stays.
+    const branches = git(primary, 'branch', '--format=%(refname:short)').trim().split('\n');
+    assert.deepEqual(branches.sort(), ['a-dirty', 'b-unmerged', 'main']);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
 });

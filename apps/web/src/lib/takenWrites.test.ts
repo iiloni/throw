@@ -20,6 +20,7 @@ function device() {
   const store: TakenStore = {
     take: async (id, value) => void taken.set(id, value),
     all: async () => [...taken].map(([id, value]) => ({ id, value })),
+    get: async (id) => taken.get(id) ?? null,
     forget: async (id, value) => {
       if (value === undefined || taken.get(id) === value) taken.delete(id);
     },
@@ -379,6 +380,35 @@ describe('a page that opens after a write was taken', () => {
     page.stream(at('12_0'), { id: 'a', text: 'theirs' }, 8);
     await settle();
     expect(page.text()).toBe('theirs');
+  });
+
+  it('shows one that another page saved the rows of just after this one read them', async () => {
+    const kept = device();
+    kept.saved.position = at('10_0');
+    const first = kept.open();
+    await first.take('write', 'mine', 7);
+    let answer = () => {};
+    kept.lookAfter(
+      new Promise<void>((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const second = kept.open();
+    const restored = second.writes.restore();
+    await settle();
+    const { position } = kept.saved;
+    first.stream(at('12_0'), { id: 'a', text: 'mine' }, 7);
+    await settle();
+    expect(kept.taken.size).toBe(0);
+    // This page's rows, and what the device said of them, are from before that.
+    kept.saved.position = position;
+    answer();
+    await restored;
+    expect(second.text()).toBe('mine');
+    second.stream(at('13_0'), { id: 'a', text: 'theirs' }, 7, 8);
+    await settle();
+    expect(second.text()).toBe('theirs');
+    expect(kept.taken.size).toBe(0);
   });
 
   it('shows a row it made, and hides one it deleted', async () => {

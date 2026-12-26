@@ -217,55 +217,34 @@ export function checkCompatibility(force = false): Promise<void> {
       cache: 'no-store',
       signal: AbortSignal.timeout(10_000),
     });
-    // Not a Throw server, or one behind a proxy that hides the route. Never send it writes.
-    if (response.status === 404) {
-      taskSize.remember(server, false);
-      statusColor.remember(server, false);
-      workflowInstructions.remember(server, false);
-      mcpInstructionWrites.remember(server, false);
-      mcpSettingWrites.remember(server, false);
-      commentReactions.remember(server, false);
-      customProjectIcons.remember(server, false);
-      commentReplies.remember(server, false);
-      agentAccess.remember(server, false);
-      multiAgentTokens.remember(server, false);
-      linkPreviews.remember(server, false);
-      reminders.remember(server, false);
-      commentReads.remember(server, false);
-      notifications.remember(server, false);
-      attachments.remember(server, false);
-      attachmentSync.remember(server, false);
-      githubLinksServer.set(null);
-      githubReleasesServer.set(null);
-      updateSyncStatus({ incompatibility: 'server-too-old' });
-    } else {
-      if (!response.ok) throw new CheckError(response);
-      const range = compatibilitySchema.safeParse(await response.json());
-      // A malformed bootstrap response is retryable, never a Zod write-validation failure.
-      if (!range.success) throw new Error('Could not verify API compatibility');
-      marksAnswers = response.headers.has(API_PROTOCOL_HEADER);
-      taskSize.remember(server, range.data.taskSize);
-      statusColor.remember(server, range.data.statusColor);
-      workflowInstructions.remember(server, range.data.workflowInstructions);
-      mcpInstructionWrites.remember(server, range.data.mcpInstructionWrites);
-      mcpSettingWrites.remember(server, range.data.mcpSettingWrites);
-      commentReactions.remember(server, range.data.commentReactions);
-      customProjectIcons.remember(server, range.data.customProjectIcons);
-      commentReplies.remember(server, range.data.commentReplies);
-      agentAccess.remember(server, range.data.agentAccess);
-      multiAgentTokens.remember(server, range.data.multiAgentTokens);
-      linkPreviews.remember(server, range.data.linkPreviews);
-      reminders.remember(server, range.data.reminders);
-      commentReads.remember(server, range.data.commentReads);
-      notifications.remember(server, range.data.notifications);
-      attachments.remember(server, range.data.attachments);
-      attachmentSync.remember(server, range.data.attachmentSync);
-      githubLinksServer.set(range.data.githubTaskLinks ? server : null);
-      githubReleasesServer.set(range.data.githubReleases ? server : null);
-      updateSyncStatus({
-        incompatibility: protocolCompatibility(API_PROTOCOL_VERSION, range.data),
-      });
-    }
+    // Every Throw server has this route. Without it, this is a proxy whose server is restarting, or
+    // something else. Nothing is sent, and it is asked again.
+    if (!response.ok) throw new CheckError(response);
+    const range = compatibilitySchema.safeParse(await response.json());
+    // A malformed bootstrap response is retryable, never a Zod write-validation failure.
+    if (!range.success) throw new Error('Could not verify API compatibility');
+    marksAnswers = response.headers.has(API_PROTOCOL_HEADER);
+    taskSize.remember(server, range.data.taskSize);
+    statusColor.remember(server, range.data.statusColor);
+    workflowInstructions.remember(server, range.data.workflowInstructions);
+    mcpInstructionWrites.remember(server, range.data.mcpInstructionWrites);
+    mcpSettingWrites.remember(server, range.data.mcpSettingWrites);
+    commentReactions.remember(server, range.data.commentReactions);
+    customProjectIcons.remember(server, range.data.customProjectIcons);
+    commentReplies.remember(server, range.data.commentReplies);
+    agentAccess.remember(server, range.data.agentAccess);
+    multiAgentTokens.remember(server, range.data.multiAgentTokens);
+    linkPreviews.remember(server, range.data.linkPreviews);
+    reminders.remember(server, range.data.reminders);
+    commentReads.remember(server, range.data.commentReads);
+    notifications.remember(server, range.data.notifications);
+    attachments.remember(server, range.data.attachments);
+    attachmentSync.remember(server, range.data.attachmentSync);
+    githubLinksServer.set(range.data.githubTaskLinks ? server : null);
+    githubReleasesServer.set(range.data.githubReleases ? server : null);
+    updateSyncStatus({
+      incompatibility: protocolCompatibility(API_PROTOCOL_VERSION, range.data),
+    });
     checkedUntil = Date.now() + 60_000;
     if (unreachable) tryAgainSoon();
     unreachable = false;
@@ -334,6 +313,9 @@ export const compatibleFetch: typeof fetch = async (input, init) => {
   headers.set(API_PROTOCOL_HEADER, String(API_PROTOCOL_VERSION));
   const response = await fetch(input, { ...init, credentials: credentialsFor(headers), headers });
   if (response.status === 401 && !sentStaleToken(headers)) updateSyncStatus({ signedOut: true });
+  // Something else answered, as a proxy does while the server restarts. The next request asks first
+  // whether the server is there: if not, it is offline, and nothing blocks its changes.
+  if (!response.ok && !mayBeOwnAnswer(response)) checkedUntil = 0;
   await observeProtocolResponse(response);
   return response;
 };
@@ -444,6 +426,36 @@ export function heedingRetryAfter(fetchShape: typeof fetch): typeof fetch {
   };
 }
 
+/** An answer to a shape that Electric's client would end the stream for good over. */
+export class ShapeRefusedError extends Error {
+  constructor(readonly status: number) {
+    super(`A shape was answered with ${status}`);
+  }
+}
+
+/** What Electric's client handles without giving up: a new log (409), and what it tries again. */
+const recoverable = (status: number) => status === 409 || status === 429 || status >= 500;
+
+/**
+ * The whole answer, once it is clear that Electric gave it and that all of it arrived. Electric's
+ * client ends the stream for good over another 4xx, an answer without its headers or one cut off
+ * halfway, and a proxy, a captive portal or a lost connection gives those. After an error the
+ * stream tries again (`retryingShape`).
+ */
+async function shapeAnswer(response: Response) {
+  if (!response.ok) {
+    if (recoverable(response.status)) return response;
+    // Left unread, it could keep one of the browser's few connections to the server busy.
+    await response.body?.cancel();
+    throw new ShapeRefusedError(response.status);
+  }
+  if (!response.headers.has('electric-handle')) {
+    await response.body?.cancel();
+    throw new Error('Not an answer from Electric');
+  }
+  return new Response((await response.text()) || null, response);
+}
+
 /** Keep Electric's stream alive but idle; its default handling terminates on a 426. */
 export const compatibleShapeFetch: typeof fetch = async (input, init) => {
   const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
@@ -467,13 +479,10 @@ export const compatibleShapeFetch: typeof fetch = async (input, init) => {
         await pause(1000, signal);
         continue;
       }
-      if (response.status >= 500) await reachServer(signal).catch(() => {});
-      // Electric's client ends the stream for good over a captive portal's page, but tries
-      // again after an error.
-      else if (response.ok && !response.headers.has('electric-handle'))
-        throw new Error('Not an answer from Electric');
+      const answer = await shapeAnswer(response);
+      if (answer.status >= 500) await reachServer(signal).catch(() => {});
       else noteReached();
-      return response;
+      return answer;
     } catch (error) {
       if (!(error instanceof CompatibilityError)) {
         if (signal?.aborted) throw error;

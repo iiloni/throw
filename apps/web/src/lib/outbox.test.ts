@@ -101,6 +101,7 @@ vi.mock('./localStore', async (original) => ({
       mocks.stored.delete(key);
     },
     taken: {
+      get: async (id: string) => mocks.stored.get(`taken:${id}`) ?? null,
       all: async () =>
         [...mocks.stored]
           .filter(([key]) => key.startsWith('taken:'))
