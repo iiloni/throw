@@ -117,6 +117,7 @@ In `components/MediaViewer/`, after Catch's viewer:
 - `useStageGestures.ts`: what fingers and the mouse do. `usePhotoZoom.ts` moves a photo, and
   `transform.ts` has the geometry.
 - It lies above every page layer (`z-[72]`) and below hints and menus. `useDarkSystemBars`
-  (`lib/systemBars.ts`) keeps Android's status icons light over it.
+  (`lib/systemBars.ts`) keeps Android's status icons light over it, and `on-black` in `styles.css` its
+  own colors dark. A token that it starts to use has to be added there.
 
 Tests: `*.test.ts(x)` beside them, and `e2e/media-viewer.spec.ts` in both layouts.

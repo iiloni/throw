@@ -307,7 +307,7 @@ export function MediaViewer({
             data-media-viewer=""
             data-no-swipe=""
             inert={!isPresent}
-            className="scheme-dark fixed inset-0 z-[72] select-none overflow-hidden text-foreground outline-none"
+            className="on-black fixed inset-0 z-[72] select-none overflow-hidden text-foreground outline-none"
           >
             <Dialog.Title className="sr-only">{file.name}</Dialog.Title>
             <div
