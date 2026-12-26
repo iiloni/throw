@@ -123,6 +123,19 @@ async function openBar(page: Page) {
   await expect(field(page)).toBeFocused();
 }
 
+/**
+ * Waits until the docked sidebar has opened to its full width and rests there. Until then it cuts
+ * off its controls, so Playwright scrolls it sideways to reach one. The rest of the opening undoes
+ * that scroll, which can move the control away between the press and the release.
+ */
+async function dockedOpen(page: Page) {
+  await expect
+    .poll(() =>
+      bar(page).evaluate((el) => el.parentElement?.parentElement?.getBoundingClientRect().width),
+    )
+    .toBe(376);
+}
+
 async function openFilters(page: Page) {
   await bar(page).getByRole('button', { name: 'Filter and sort', exact: true }).click();
   await expect(filters(page)).toBeVisible();
@@ -371,20 +384,14 @@ test.describe('desktop', () => {
     await expect(sortSection).toBeVisible();
     await expect(sizeSection).toBeVisible();
     await expect(tagsSection).toBeVisible();
-    // Measured once the sidebar has opened to its width.
-    await expect
-      .poll(async () => {
-        const [search, backlog] = await Promise.all([
-          docked.boundingBox(),
-          page.getByRole('complementary', { name: 'Backlog' }).boundingBox(),
-        ]);
-        return search!.x + search!.width <= backlog!.x;
-      })
-      .toBe(true);
-    const [tagsBox, input] = await Promise.all([
+    await dockedOpen(page);
+    const [search, backlog, tagsBox, input] = await Promise.all([
+      docked.boundingBox(),
+      page.getByRole('complementary', { name: 'Backlog' }).boundingBox(),
       tagsSection.boundingBox(),
       field(page).boundingBox(),
     ]);
+    expect(search!.x + search!.width).toBeLessThanOrEqual(backlog!.x);
     expect(input!.y).toBeGreaterThan(tagsBox!.y + tagsBox!.height);
     // Board parent and Review this have no tag.
     await expect(tagsSection.getByRole('button', { name: /^Untagged,/ })).toContainText('2');
@@ -397,6 +404,7 @@ test.describe('desktop', () => {
       timeout: 30_000,
     });
     await openBar(page);
+    await dockedOpen(page);
     await expect(garden).toHaveCount(0);
     await tagsSection.getByRole('button', { name: 'Expand Home' }).click();
     await garden.click();
@@ -468,6 +476,7 @@ test.describe('desktop', () => {
     await page.keyboard.press('ControlOrMeta+k');
     await expect(docked).toBeVisible();
     await expect(field(page)).toBeFocused();
+    await dockedOpen(page);
     // Closing via the search field's close button clears filters and sort and drops the rail badge.
     await docked.getByRole('button', { name: 'Close search', exact: true }).click();
     await expect(bar(page)).toHaveCount(0);
@@ -478,6 +487,7 @@ test.describe('desktop', () => {
     ).toHaveCount(4);
     // Reopen and verify Escape clears active filters first, then closes the sidebar.
     await openBar(page);
+    await dockedOpen(page);
     await docked
       .getByRole('region', { name: 'Size', exact: true })
       .getByRole('button', { name: /^Size L,/ })
@@ -577,6 +587,7 @@ test.describe('desktop', () => {
     await expect(docked.getByRole('region', { name: 'Tags', exact: true })).toHaveCount(0);
     const projectsSection = docked.getByRole('region', { name: 'Projects', exact: true });
     await expect(projectsSection).toBeVisible();
+    await dockedOpen(page);
     await projectsSection.getByRole('button', { name: /^Garden,/ }).click();
     await expect
       .poll(() => cardIds(page, 'Doing'))
@@ -773,6 +784,7 @@ test.describe('desktop', () => {
     await expect(docked).toHaveAttribute('data-docked', '');
     const links = docked.getByRole('region', { name: 'Links', exact: true });
     await expect(links).toBeVisible();
+    await dockedOpen(page);
     await links.getByRole('button', { name: /^Blocking,/ }).click();
     await expect.poll(() => cardIds(page, 'Build')).toEqual([board.ids['Later position']]);
     await expect(
