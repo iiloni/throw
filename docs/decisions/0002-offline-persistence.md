@@ -45,6 +45,10 @@ server answers, the collection starts over without the device: that page takes a
 server and saves none, and the next page tries the device again. Offline it waits on, since the
 device's rows are all there is.
 
+On Android the database's native connections outlive the page, and so does a transaction that a page
+left half done as it closed. The next page rolls those back before it opens anything
+(`nativeConnections`), or the database would stay locked until the app's process ends.
+
 **Writes go through an outbox.** `write()` applies a change to the collections at once and
 stores it in IndexedDB before sending it. The outbox sends writes in order and retries
 until the server has them. A write is dropped only when it can never succeed (the server
