@@ -130,7 +130,8 @@ integrations.
   as a GitHub link is not shown twice ([ADR 0020](decisions/0020-link-previews.md)).
 - Attachments: files on tasks and comments, kept on the server, with previews of images and videos.
   The server takes, serves and backs them up; the app does not show them yet
-  ([ADR 0025](decisions/0025-attachments.md)).
+  ([ADR 0025](decisions/0025-attachments.md)). Agents get the original files through MCP, and see
+  images and frames of videos in the answer ([ADR 0014](decisions/0014-mcp-server.md#attachments)).
 
 ### Out of scope
 

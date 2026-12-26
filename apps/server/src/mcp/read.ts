@@ -28,6 +28,7 @@ import { alias } from 'drizzle-orm/pg-core';
 import { db } from '../db/client';
 import {
   agents,
+  attachments,
   commentReactions,
   comments,
   githubReleases,
@@ -696,6 +697,44 @@ export async function taskRelationsOf(actor: McpActor, taskId: string) {
   return { relations, blocked };
 }
 
+/** What tools say about a file. Never where it is: its link is made for each call. */
+const attachmentColumns = {
+  id: attachments.id,
+  commentId: attachments.commentId,
+  userId: attachments.userId,
+  name: attachments.name,
+  mimeType: attachments.mimeType,
+  kind: attachments.kind,
+  size: attachments.size,
+  status: attachments.status,
+  width: attachments.width,
+  height: attachments.height,
+  durationMs: attachments.durationMs,
+  frameRate: attachments.frameRate,
+  createdAt: attachments.createdAt,
+};
+const attachmentsInReach = (actor: McpActor) =>
+  and(
+    isNull(attachments.deletedAt),
+    inArray(attachments.workspaceId, workspacesFor(actor)),
+    inScope(actor, attachments.projectId),
+  );
+const describeAttachment = <T extends { createdAt: Date }>(row: T) => ({
+  ...row,
+  createdAt: row.createdAt.toISOString(),
+});
+
+/** A file that was not removed, on a task in the agent's projects. */
+export async function requireAttachment(actor: McpActor, id: string) {
+  const [row] = await db
+    .select({ ...attachmentColumns, taskId: attachments.taskId })
+    .from(attachments)
+    .where(and(eq(attachments.id, id), attachmentsInReach(actor)));
+  if (!row) throw new ToolError(notFoundMessage(actor, 'Attachment'));
+  const { taskId, ...attachment } = row;
+  return { taskId, attachment: describeAttachment(attachment) };
+}
+
 export async function getTask(
   actor: McpActor,
   input: McpInput<'get_task'>,
@@ -720,82 +759,100 @@ export async function getTask(
     .limit(1);
   if (!task) throw new ToolError(notFoundMessage(actor, 'Task'));
 
-  const [subtaskRows, commentRows, historyRows, assignments, linked, githubRows, releases] =
-    await Promise.all([
-      taskPage(actor, input.subtasks, eq(tasks.parentId, task.id)),
-      db
-        .select({
-          id: comments.id,
-          userId: comments.userId,
-          viaTokenName: comments.viaTokenName,
-          viaAgentId: comments.viaAgentId,
-          createdAt: timeForCursor(comments.createdAt),
-          editedAt: comments.editedAt,
-          body: comments.body,
-          replyToId: comments.replyToId,
-        })
-        .from(comments)
-        .where(
-          and(
-            eq(comments.taskId, task.id),
-            inArray(comments.workspaceId, workspacesFor(actor)),
-            beforeCursor(comments, input.comments.cursor),
-          ),
-        )
-        .orderBy(desc(comments.createdAt), desc(comments.id))
-        .limit(input.comments.limit + 1),
-      db
-        .select({
-          id: taskActivity.id,
-          kind: sql<'created' | 'updated'>`${taskActivity.kind}`,
-          userId: taskActivity.userId,
-          viaTokenName: taskActivity.viaTokenName,
-          viaAgentId: taskActivity.viaAgentId,
-          createdAt: timeForCursor(taskActivity.createdAt),
-          changes: taskActivity.changes,
-        })
-        .from(taskActivity)
-        .where(
-          and(
-            eq(taskActivity.taskId, task.id),
-            inArray(taskActivity.workspaceId, workspacesFor(actor)),
-            inArray(taskActivity.kind, SYNCED_ACTIVITY_KINDS),
-            beforeCursor(taskActivity, input.history.cursor),
-          ),
-        )
-        .orderBy(desc(taskActivity.createdAt), desc(taskActivity.id))
-        .limit(input.history.limit + 1),
-      db
-        .select({ tagId: taskTags.tagId })
-        .from(taskTags)
-        .where(
-          and(eq(taskTags.taskId, task.id), inArray(taskTags.workspaceId, workspacesFor(actor))),
-        )
-        .orderBy(taskTags.tagId),
-      taskRelationsOf(actor, task.id),
-      db
-        .select()
-        .from(taskGithubLinks)
-        .where(
-          and(
-            eq(taskGithubLinks.taskId, task.id),
-            inArray(taskGithubLinks.workspaceId, workspacesFor(actor)),
-          ),
-        )
-        .orderBy(taskGithubLinks.id),
-      db
-        .select({ release: githubReleases })
-        .from(taskGithubReleases)
-        .innerJoin(githubReleases, eq(githubReleases.id, taskGithubReleases.releaseId))
-        .where(
-          and(
-            eq(taskGithubReleases.taskId, task.id),
-            inArray(taskGithubReleases.workspaceId, workspacesFor(actor)),
-            inArray(githubReleases.workspaceId, workspacesFor(actor)),
-          ),
-        )
-        .orderBy(githubReleases.tagName),
-    ]);
+  const [
+    subtaskRows,
+    attachmentRows,
+    commentRows,
+    historyRows,
+    assignments,
+    linked,
+    githubRows,
+    releases,
+  ] = await Promise.all([
+    taskPage(actor, input.subtasks, eq(tasks.parentId, task.id)),
+    db
+      .select(attachmentColumns)
+      .from(attachments)
+      .where(
+        and(
+          eq(attachments.taskId, task.id),
+          attachmentsInReach(actor),
+          input.attachments.cursor ? gt(attachments.id, input.attachments.cursor) : undefined,
+        ),
+      )
+      .orderBy(asc(attachments.id))
+      .limit(input.attachments.limit + 1),
+    db
+      .select({
+        id: comments.id,
+        userId: comments.userId,
+        viaTokenName: comments.viaTokenName,
+        viaAgentId: comments.viaAgentId,
+        createdAt: timeForCursor(comments.createdAt),
+        editedAt: comments.editedAt,
+        body: comments.body,
+        replyToId: comments.replyToId,
+      })
+      .from(comments)
+      .where(
+        and(
+          eq(comments.taskId, task.id),
+          inArray(comments.workspaceId, workspacesFor(actor)),
+          beforeCursor(comments, input.comments.cursor),
+        ),
+      )
+      .orderBy(desc(comments.createdAt), desc(comments.id))
+      .limit(input.comments.limit + 1),
+    db
+      .select({
+        id: taskActivity.id,
+        kind: sql<'created' | 'updated'>`${taskActivity.kind}`,
+        userId: taskActivity.userId,
+        viaTokenName: taskActivity.viaTokenName,
+        viaAgentId: taskActivity.viaAgentId,
+        createdAt: timeForCursor(taskActivity.createdAt),
+        changes: taskActivity.changes,
+      })
+      .from(taskActivity)
+      .where(
+        and(
+          eq(taskActivity.taskId, task.id),
+          inArray(taskActivity.workspaceId, workspacesFor(actor)),
+          inArray(taskActivity.kind, SYNCED_ACTIVITY_KINDS),
+          beforeCursor(taskActivity, input.history.cursor),
+        ),
+      )
+      .orderBy(desc(taskActivity.createdAt), desc(taskActivity.id))
+      .limit(input.history.limit + 1),
+    db
+      .select({ tagId: taskTags.tagId })
+      .from(taskTags)
+      .where(and(eq(taskTags.taskId, task.id), inArray(taskTags.workspaceId, workspacesFor(actor))))
+      .orderBy(taskTags.tagId),
+    taskRelationsOf(actor, task.id),
+    db
+      .select()
+      .from(taskGithubLinks)
+      .where(
+        and(
+          eq(taskGithubLinks.taskId, task.id),
+          inArray(taskGithubLinks.workspaceId, workspacesFor(actor)),
+        ),
+      )
+      .orderBy(taskGithubLinks.id),
+    db
+      .select({ release: githubReleases })
+      .from(taskGithubReleases)
+      .innerJoin(githubReleases, eq(githubReleases.id, taskGithubReleases.releaseId))
+      .where(
+        and(
+          eq(taskGithubReleases.taskId, task.id),
+          inArray(taskGithubReleases.workspaceId, workspacesFor(actor)),
+          inArray(githubReleases.workspaceId, workspacesFor(actor)),
+        ),
+      )
+      .orderBy(githubReleases.tagName),
+  ]);
 
   const commentPage = timelinePage(commentRows, input.comments.limit);
   const [reactions, replied] = await Promise.all([
@@ -838,6 +895,7 @@ export async function getTask(
     githubReleases: releases.map(({ release }) => publicRelease(release)),
     githubLinks: githubRows.map(publicLink),
     subtasks: uuidPage(subtaskRows.map(summarize), input.subtasks),
+    attachments: uuidPage(attachmentRows.map(describeAttachment), input.attachments),
     comments: {
       ...commentPage,
       items: commentPage.items.map(({ body, editedAt, viaAgentId, ...item }, index) => ({

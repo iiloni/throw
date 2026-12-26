@@ -52,6 +52,10 @@ case in `carriedBy`.
   writes rely on Electric streaming every `UPDATE` in a shape with a subquery (ADR 0002).
 - The shape proxy answers `no-store`. Electric's responses are cacheable, and a browser that
   kept them would restart a reload from an old snapshot that counts as caught up.
+- After a failure a stream waits 10 seconds at most, and tries again once another gets through, the
+  server answers the compatibility check again or the device has a connection (`lib/shapeRetry.ts`).
+  An answer with a `Retry-After` is left to Electric's client, which nothing hurries. A stream that
+  keeps syncing must not call `tryAgainSoon`, or it would hurry one that keeps failing.
 - Postgres 16 and later can leave Electric waiting up to 20 seconds for a commit on a quiet
   server, until the release after 17.12 and 18.7. `db/walNudge.ts` checks 250 ms after a
   transaction whether Postgres is behind, and wakes it with an empty commit if so. A role that may
@@ -76,6 +80,9 @@ case in `carriedBy`.
   those of the offset saved with them, which the taken writes rely on (ADR 0002). It needs every
   collection to sync eagerly and to fetch through `shapeLogs.fetchFor`, which `shapeOptions` in
   `collections.ts` does.
+- Tabs take turns with the database's files, a burst of statements at a time (ADR 0002). An upgrade of
+  `@tanstack/browser-db-sqlite-persistence` must keep what `patches/` changes in its worker:
+  `e2e/shared-database.spec.ts` checks it. Run that in Firefox too.
 - Bump a collection's `schemaVersion` in `collections.ts` whenever the columns its shape syncs
   change, or devices keep reading rows of the old shape from their local database.
 - A collection syncs only while something reads it, unless it sets `startSync: true` and

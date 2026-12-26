@@ -10,6 +10,7 @@ import { useSyncExternalStore } from 'react';
 import { z } from 'zod';
 import { getAuthToken } from './auth';
 import { getServerUrl } from './serverUrl';
+import { tryAgainSoon } from './shapeRetry';
 import { readPreference, writePreference } from './storage';
 import { createStore } from './store';
 import {
@@ -22,6 +23,13 @@ import {
 export class CompatibilityError extends Error {
   constructor(readonly issue: CompatibilityIssue) {
     super(issue === 'client-too-old' ? 'Waiting for an app update' : 'Waiting for a server update');
+  }
+}
+
+/** The server, or something in front of it, answered the check with an error. */
+class CheckError extends Error {
+  constructor(readonly response: Response) {
+    super('Could not check API compatibility');
   }
 }
 
@@ -179,6 +187,8 @@ export function mayBeOwnAnswer(response: Response) {
 
 let checkedUntil = 0;
 let checking: Promise<void> | null = null;
+/** The last check got no answer it could use. */
+let unreachable = false;
 
 /** The bootstrap endpoint is stable and public, including when data requests are blocked. */
 export function checkCompatibility(force = false): Promise<void> {
@@ -209,7 +219,7 @@ export function checkCompatibility(force = false): Promise<void> {
       githubReleasesServer.set(null);
       updateSyncStatus({ incompatibility: 'server-too-old' });
     } else {
-      if (!response.ok) throw new Error('Could not check API compatibility');
+      if (!response.ok) throw new CheckError(response);
       const range = compatibilitySchema.safeParse(await response.json());
       // A malformed bootstrap response is retryable, never a Zod write-validation failure.
       if (!range.success) throw new Error('Could not verify API compatibility');
@@ -235,9 +245,16 @@ export function checkCompatibility(force = false): Promise<void> {
       });
     }
     checkedUntil = Date.now() + 60_000;
-  })().finally(() => {
-    checking = null;
-  });
+    if (unreachable) tryAgainSoon();
+    unreachable = false;
+  })()
+    .catch((error: unknown) => {
+      unreachable = true;
+      throw error;
+    })
+    .finally(() => {
+      checking = null;
+    });
   return checking;
 }
 
@@ -373,19 +390,36 @@ function noteReached() {
 }
 
 /**
- * Whether the server answers at all, which a shape request that failed does not say: it may be
- * Electric that is down, or one held connection that was dropped. Writes cannot say so either
+ * Rejects unless the server answers at all, which a shape request that failed does not say: it may
+ * be Electric that is down, or one held connection that was dropped. Writes cannot say so either
  * while the one ahead of them waits for this stream to bring it back (`pushWrites`).
  */
-async function reachesServer(signal?: AbortSignal | null) {
+async function reachServer(signal?: AbortSignal | null) {
   try {
     await checkCompatibility(true);
-    noteReached();
-    return true;
-  } catch {
+  } catch (error) {
     if (!signal?.aborted) updateSyncStatus({ offline: true });
-    return false;
+    throw error;
   }
+  noteReached();
+}
+
+/**
+ * Answers a stream with the failed check when that says when to come back, as the server's own does
+ * while it restores a backup. Electric's client then waits that long.
+ */
+export function heedingRetryAfter(fetchShape: typeof fetch): typeof fetch {
+  return async (input, init) => {
+    try {
+      return await fetchShape(input, init);
+    } catch (error) {
+      if (!(error instanceof CheckError) || !error.response.headers.has('retry-after')) throw error;
+      const { status } = error.response;
+      if (status !== 429 && status < 500) throw error;
+      // Its body is not needed, and other streams share it.
+      return new Response(null, error.response);
+    }
+  };
 }
 
 /** Keep Electric's stream alive but idle; its default handling terminates on a 426. */
@@ -394,9 +428,9 @@ export const compatibleShapeFetch: typeof fetch = async (input, init) => {
   for (;;) {
     signal?.throwIfAborted();
     await waitForSync(() => !getSyncStatus().signedOut, signal);
-    // The server holds a live request until there are rows, so ask what it answers at once.
-    if (getSyncStatus().offline && !hasWriteToSend() && !(await reachesServer(signal)))
-      throw new Error('Server unreachable');
+    // The server holds a live request until there are rows, so ask what it answers at once. That
+    // also tells the other streams that it is back.
+    if (unreachable || (getSyncStatus().offline && !hasWriteToSend())) await reachServer(signal);
     try {
       // Never from the HTTP cache, whatever headers a server or proxy sent: a cached snapshot
       // counts as caught up and shows old rows as current (see `routes/shapes.ts`).
@@ -411,7 +445,7 @@ export const compatibleShapeFetch: typeof fetch = async (input, init) => {
         await pause(1000, signal);
         continue;
       }
-      if (response.status >= 500) await reachesServer(signal);
+      if (response.status >= 500) await reachServer(signal).catch(() => {});
       // Electric's client ends the stream for good over a captive portal's page, but tries
       // again after an error.
       else if (response.ok && !response.headers.has('electric-handle'))
@@ -420,7 +454,10 @@ export const compatibleShapeFetch: typeof fetch = async (input, init) => {
       return response;
     } catch (error) {
       if (!(error instanceof CompatibilityError)) {
-        if (!signal?.aborted) await reachesServer(signal);
+        if (signal?.aborted) throw error;
+        // A check that was answered with an error need not be made again.
+        if (error instanceof CheckError) updateSyncStatus({ offline: true });
+        else await reachServer(signal).catch(() => {});
         throw error;
       }
       await waitForSync(() => !getSyncStatus().incompatibility, signal);

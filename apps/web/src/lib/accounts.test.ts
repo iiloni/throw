@@ -22,7 +22,7 @@ vi.mock('better-auth/react', () => ({
     return { signOut: mocks.serverSignOut };
   },
 }));
-vi.mock('./push', () => ({ stopRinging: mocks.stopRinging }));
+vi.mock('./push', () => ({ resumePush: async () => {}, stopRinging: mocks.stopRinging }));
 vi.mock('./collections', () => ({ clearLocalData: mocks.clearLocalData }));
 vi.mock('./localStore', () => ({
   deleteLocalDatabase: mocks.deleteLocalDatabase,
@@ -70,6 +70,7 @@ const keysOf = (userId: string) => [
   `throw-description:http://server:${userId}:task-1`,
   `throw-refusals:http://server:${userId}:task-1`,
   `throw-navigation-${userId}`,
+  `throw-push:${userId}`,
   `throw-notification-settings:http://server:${userId}`,
 ];
 

@@ -19,7 +19,7 @@ import { clearCommentDrafts } from './commentDrafts';
 import { clearDescriptionDrafts } from './descriptionDrafts';
 import { deleteLocalDatabase, deleteOutbox, queuedWriteIds } from './localStore';
 import { loadPage, reloadPage } from './pageLoad';
-import { stopRinging } from './push';
+import { resumePush, stopRinging } from './push';
 import { getServerUrl } from './serverUrl';
 import { getOwnPendingWriteIds, isSettledWrite } from './syncStatus';
 import { isUpdateReloadBlocked, watchUpdateReloadBlocked } from './useUpdateReloadBlocked';
@@ -71,14 +71,21 @@ const isListed = (userId: string) => getAccounts().some(({ user }) => user.id ==
 /** Held by the tab that is signing the account out, so the browser lets go of it with the tab. */
 const signOutLock = (userId: string) => `${removedKey(userId)}:running`;
 
-/** Marks the account while `leave` signs it out. One that is still here afterwards can write. */
+/** For an account still here after its sign-out ended: it can write, and ring, again. */
+function stay(userId: string) {
+  localStorage.removeItem(removedKey(userId));
+  // Not awaited: neither a page load nor a new sign-out has to wait for the push service.
+  void resumePush(userId);
+}
+
+/** Marks the account while `leave` signs it out. One that is still here afterwards stays. */
 function whileSigningOut(userId: string, leave: () => Promise<void>) {
   const run = async () => {
     localStorage.setItem(removedKey(userId), 'true');
     try {
       await leave();
     } finally {
-      if (isListed(userId)) localStorage.removeItem(removedKey(userId));
+      if (isListed(userId)) stay(userId);
     }
   };
   return navigator.locks ? navigator.locks.request(signOutLock(userId), run) : run();
@@ -106,7 +113,7 @@ async function resolveInterruptedSignOut() {
   resolving = true;
   const clear = async () => {
     await new Promise((resolve) => setTimeout(resolve, SIGN_OUT_SETTLE_MS));
-    if (isListed(userId)) localStorage.removeItem(removedKey(userId));
+    if (isListed(userId)) stay(userId);
   };
   try {
     // Waits for the tab that is signing it out to finish or close.
@@ -194,6 +201,7 @@ function forgetAccountPreferences(userId: string) {
   clearDescriptionDrafts(userId);
   localStorage.removeItem(`throw-navigation-${userId}`);
   for (const key of [
+    `throw-push:${userId}`,
     `throw-reminder-times:${userId}`,
     `throw-reminder-times:${userId}:unsent`,
     `throw-snooze:${userId}`,

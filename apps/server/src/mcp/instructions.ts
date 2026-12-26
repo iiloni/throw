@@ -8,7 +8,7 @@ import {
 } from '../lib/mcpCredential';
 import { connectionAgent, listWorkspaces, scopeProjects, workspaceProjects } from './read';
 
-const ORIENTATION = `Throw is a task board. This connection reaches one workspace of it, which holds projects. Each project has its own statuses (in the categories backlog, active, done and cancelled), tags and tasks, with keys such as THR-12. Start with list_projects, then list_statuses and list_tags for the project you work in, and find work with list_tasks. Read a task with get_task before changing it, since writes take the before values you read. Full access lets an agent edit its own role instructions and the instructions of projects it reaches. Editing workspace instructions requires Full access to every project. Full access also lets an agent tune the webhooks that wake it (list_webhooks, update_webhook) and edit its own name and look (update_agent). A project’s instructions come with list_projects. Read them before working in that project. They add to the workspace’s.`;
+const ORIENTATION = `Throw is a task board. This connection reaches one workspace of it, which holds projects. Each project has its own statuses (in the categories backlog, active, done and cancelled), tags and tasks, with keys such as THR-12. Start with list_projects, then list_statuses and list_tags for the project you work in, and find work with list_tasks. Read a task with get_task before changing it, since writes take the before values you read. Its attachments come with get_attachment, as a link to the original file and pictures to look at. If you have a shell, download a recording and pull frames yourself (with ffmpeg) as densely as the bug needs, or give it to a model that watches video. Full access lets an agent edit its own role instructions and the instructions of projects it reaches. Editing workspace instructions requires Full access to every project. Full access also lets an agent tune the webhooks that wake it (list_webhooks, update_webhook) and edit its own name and look (update_agent). A project’s instructions come with list_projects. Read them before working in that project. They add to the workspace’s.`;
 
 type Workspace = { name: string; instructions: string | null };
 type Agent = { name: string; subtitle: string | null; instructions: string | null };
@@ -20,7 +20,7 @@ type Reach = {
 
 const TIER_RULES: Record<AgentAccess, string> = {
   read_comment:
-    'It can read tasks, statuses, tags, releases and changes, post comments and react to them. It cannot create, edit, move, tag, relate, link or release tasks, or change projects, statuses or tags.',
+    'It can read tasks, their attachments, statuses, tags, releases and changes, post comments and react to them. It cannot create, edit, move, tag, relate, link or release tasks, or change projects, statuses or tags.',
   contributor:
     'It can read, comment and react, and create, edit, move, tag, relate, link and release tasks. It cannot create or change projects, statuses or tag definitions.',
   full: 'It can read, comment, write tasks, and manage projects, statuses and tag definitions.',

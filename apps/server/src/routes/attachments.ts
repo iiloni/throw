@@ -30,8 +30,10 @@ import {
 import type { AppEnv } from '../context';
 import { db } from '../db/client';
 import { env } from '../env';
+import { currentActor } from '../lib/mcpCredential';
 import { requireUser } from '../lib/requireUser';
 import { isMember } from '../lib/workspaces';
+import { reaches } from '../mcp/grant';
 
 // Postgres prints ids in lower case, which files are named by.
 const idParam = zValidator(
@@ -62,17 +64,23 @@ function onError(error: Error, c: Context<AppEnv>) {
 /**
  * Files themselves, for `<img>` and `<video>` tags and agents' downloads, which send no session
  * or protocol header. A ticket stands in for both (ADR 0025), so this is mounted ahead of those
- * checks and looks up the ticket's user in the workspace on every request.
+ * checks and looks up the ticket's user in the workspace, and its agent if it was given to one,
+ * on every request.
  */
 export const attachmentContentRoutes = new Hono<AppEnv>()
   .onError(onError)
   .get('/:id/content', idParam, async (c) => {
     const { id } = c.req.valid('param');
-    const userId = readAttachmentAccess(c.req.query('access') ?? '', id);
+    const ticket = readAttachmentAccess(c.req.query('access') ?? '', id);
     c.header('Cache-Control', 'no-store');
-    if (!userId) return c.json({ error: 'This link has expired' }, 401);
-    const [row] = await readableAttachments(userId, [id]);
+    if (!ticket) return c.json({ error: 'This link has expired' }, 401);
+    const [row] = await readableAttachments(ticket.userId, [id]);
     if (!row) return c.json({ error: 'Not found' }, 404);
+    if (ticket.agent) {
+      const actor = await currentActor(ticket.agent.tokenId, ticket.agent.agentId);
+      if (actor?.workspaceId !== row.workspaceId || !reaches(actor, row.projectId))
+        return c.json({ error: 'Not found' }, 404);
+    }
     const preview = c.req.query('preview') === 'true';
     if (preview && !row.hasPreview) return c.json({ error: 'Not found' }, 404);
     const answer = () =>

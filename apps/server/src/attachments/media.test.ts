@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { inspectMedia, readProbe } from './media';
+import { inspectMedia, lane, readProbe, spacedTimes, viewMedia } from './media';
 
 let dir: string;
 let source: string;
@@ -97,5 +97,71 @@ describe('readProbe', () => {
       format: { duration: '3.5' },
     });
     expect(readProbe(json, 'audio')).toEqual({ ...nothing, durationMs: 3500 });
+  });
+});
+
+describe('what an agent is shown', () => {
+  const image = { kind: 'image', durationMs: null } as const;
+
+  it('is an image turned upright, scaled down and on white', async () => {
+    await sharp({
+      create: {
+        width: 4000,
+        height: 2000,
+        channels: 4,
+        background: { r: 0, g: 0, b: 0, alpha: 0 },
+      },
+    })
+      .withMetadata({ orientation: 6 })
+      .webp({ lossless: true })
+      .toFile(source);
+    const pictures = await viewMedia(source, image, preview);
+    if (pictures === 'busy') throw new Error('busy');
+    expect(pictures).toMatchObject([{ width: 784, height: 1568, atMs: null }]);
+    const { data, info } = await sharp(pictures[0]!.data)
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    expect(info.channels).toBe(3);
+    expect(data.subarray(0, 3)).toEqual(Buffer.from([255, 255, 255]));
+  });
+
+  it('keeps a small image’s size', async () => {
+    await sharp({ create: { width: 40, height: 30, channels: 3, background: 'teal' } })
+      .png()
+      .toFile(source);
+    expect(await viewMedia(source, image, preview)).toMatchObject([{ width: 40, height: 30 }]);
+  });
+
+  it('is nothing for what sharp may not decode or is too large to', async () => {
+    await writeFile(source, '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>');
+    expect(await viewMedia(source, image, preview)).toEqual([]);
+    await sharp({ create: { width: 9000, height: 9000, channels: 3, background: 'teal' } })
+      .png()
+      .toFile(source);
+    expect(await viewMedia(source, image, preview)).toEqual([]);
+  });
+
+  it('spaces frames evenly, away from the ends', () => {
+    expect(spacedTimes(60_000)).toEqual([5000, 15_000, 25_000, 35_000, 45_000, 55_000]);
+  });
+});
+
+describe('lane', () => {
+  it('runs a few at a time, in order, and lets a waiting one give up', async () => {
+    const inTurn = lane(1);
+    const order: string[] = [];
+    let finish = () => {};
+    const first = inTurn(() => new Promise<void>((resolve) => (finish = resolve)));
+    const abort = new AbortController();
+    const second = inTurn(async () => order.push('second'), abort.signal);
+    const third = inTurn(async () => order.push('third'));
+    abort.abort(new Error('gave up'));
+    await expect(second).rejects.toThrow('gave up');
+    expect(order).toEqual([]);
+    finish();
+    await Promise.all([first, third]);
+    expect(order).toEqual(['third']);
+    await inTurn(async () => order.push('fourth'));
+    expect(order).toEqual(['third', 'fourth']);
   });
 });
