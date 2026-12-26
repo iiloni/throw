@@ -314,7 +314,7 @@ describe.skipIf(!base)('personal task reminders against Postgres', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(snooze);
     await fireDueReminders(snooze);
-    expect(await json(path(), 'PUT', body)).toEqual({ txid: null, appliedTxid: await writer() });
+    expect(await json(path(), 'PUT', body)).toEqual({ txid: null });
     expect(await row()).toMatchObject({
       next_at: startsAt,
       last_fired_at: snooze,

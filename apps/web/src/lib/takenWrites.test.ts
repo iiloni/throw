@@ -121,6 +121,7 @@ function device() {
     };
     return {
       stream,
+      log: logs.of('notes'),
       writes,
       take: async (id: string, text: string, txid: number, type?: string, implied?: boolean) => {
         const sentAt = await writes.placeOf('notes');
@@ -779,6 +780,29 @@ it('keeps one that another log took over from until that log is saved', async ()
   await settle();
   expect(page.text()).toBe('theirs');
   expect(kept.taken.size).toBe(1);
+});
+
+it('keeps its place in a new log when the save of an earlier one ends late', async () => {
+  const kept = await closedInBetween();
+  const page = kept.open();
+  await page.writes.restore();
+  const saves: (() => void)[] = [];
+  vi.spyOn(page.log, 'saved').mockImplementation(
+    () => new Promise((resolve) => void saves.push(resolve)),
+  );
+  const theirs = { id: 'a', text: 'theirs, before' };
+  page.stream(at('1_0', 'other'), theirs, 4);
+  await settle();
+  const first = saves.splice(0);
+  page.stream(at('2_0', 'other'), theirs, 5);
+  await settle();
+  for (const end of first) end();
+  await settle();
+  page.stream(at('3_0', 'other'), theirs, 6);
+  await settle();
+  for (const end of saves) end();
+  await settle();
+  expect(await textOffline(kept)).toBe('mine');
 });
 
 it('keeps one whose rows streamed but could not be saved, for the next page', async () => {

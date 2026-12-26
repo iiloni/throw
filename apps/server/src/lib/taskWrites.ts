@@ -85,8 +85,9 @@ function refusedIn(changes: ActivityChange[]): RefusedField[] {
 }
 
 /**
- * What a recorded write changed, for answering it again: it is the transaction that made the entry,
- * which nothing writes later. A shape streams it only if a row in it changed.
+ * What a recorded write changed, for answering it again, by the transaction that made the entry. That
+ * is who wrote it last: only merging two agents writes an entry later, and of an agent's own, whose
+ * tools do not look at this. A shape streams it only if a row in it changed.
  */
 function appliedBy(
   writer: number,

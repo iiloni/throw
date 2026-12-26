@@ -105,7 +105,9 @@ test('a description whose answer was lost is there after an offline restart, and
 
 test('a comment whose answer was lost is there after an offline restart, and in the next edit', async ({
   page,
+  isMobile,
 }) => {
+  test.skip(isMobile, NOT_LAYOUT);
   const { headers, ids } = await workspaceFixture(page);
   const server = await serverSwitch(page);
   await waitForCommentsSync(page);
@@ -144,7 +146,11 @@ test('a comment whose answer was lost is there after an offline restart, and in 
   expect(await shown()).toBe('AAA BBB CCC');
 });
 
-test('a new task whose answer was lost is there after an offline restart', async ({ page }) => {
+test('a new task whose answer was lost is there after an offline restart', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, NOT_LAYOUT);
   const { headers, projectIds } = await workspaceFixture(page);
   const server = await serverSwitch(page);
   await waitForDeviceSync(page);

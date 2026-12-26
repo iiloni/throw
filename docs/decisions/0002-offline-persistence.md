@@ -180,10 +180,11 @@ and stays out.
 
 The transaction is the `xmin` of a row (`lib/lastWriter.ts`). For a new or edited task it is the entry in
 `task_activity` that marks the change as made, and for a new project, which comes with its statuses, the
-one in `structure_activity`. Nothing writes those later. A task's own row and its secondary tags stream
-apart, so each has its own field, and the entry says which of them changed. For a comment, reaction,
-relation, tag, status, workspace, reminder or renamed file it is the row itself, whose last writer may be
-someone else by then. That one streams too, and the row has the change, or something newer, from then on.
+one in `structure_activity`. Nothing writes those of a device later (merging two agents does so to theirs,
+whose tools do not use it). A task's own row and its secondary tags stream apart, so each has its own
+field, and the entry says which of them changed. For a comment, reaction, relation, tag, status,
+workspace, reminder or renamed file it is the row itself, whose last writer may be someone else by then.
+That one streams too, and the row has the change, or something newer, from then on.
 
 - A row written inside a savepoint would have a number that never streams. No route uses one, and
   `replays.integration.test.ts` compares each answer with that of the first try.
@@ -197,11 +198,14 @@ someone else by then. That one streams too, and the row has the change, or somet
 - Should a transaction never stream all the same, the change ends 30 seconds after the stream has
   caught up.
 
-No transaction is named for a deletion, as the row that could tell is gone, for a reaction or relation
-that the server has under another id, as no row with this one's will stream, and for read marks, one of
-which can cover rows of several writers and which only move forward. Nor is one for files as they are
-announced, uploaded and restored, or for a snooze from a notification, which do not go through the
-outbox.
+No transaction is named for:
+
+- a deletion, as the row that could tell is gone;
+- a reaction or relation that the server has under another id, as no row with this one's will stream;
+- a snooze that was over when it arrived, which may never have been set;
+- read marks, one of which can cover rows of several writers, and which only move forward;
+- files as they are announced, uploaded and restored, and a snooze from a notification, none of which go
+  through the outbox.
 
 It may stream late, though. Postgres 17.12 can miss the wakeup for a commit and hold back all that
 follows for every shape, until the next write or Electric's next status update, every 20 seconds by

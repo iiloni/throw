@@ -344,6 +344,10 @@ describe.skipIf(!testPostgres)('a change that is sent again', { timeout: 30_000 
     expect(await send('PUT', floating, reminder)).toEqual({ txid: null });
     expect(await send('PUT', fixed, inZone)).toEqual({ txid: null, appliedTxid: madeFixed });
 
+    // A snooze that was over by the time it was sent was never set, so nothing has it.
+    const spent = { ...inZone, snoozedUntil: new Date(Date.now() - 1000).toISOString() };
+    expect(await send('PUT', fixed, spent)).toEqual({ txid: null });
+
     const later = { ...reminder, startsAt: '2090-05-02T09:00' };
     const moved = await change('PUT', floating, later);
     expect(await send('PUT', floating, later)).toEqual({ txid: null, appliedTxid: moved });

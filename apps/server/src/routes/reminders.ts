@@ -165,11 +165,13 @@ export const reminderRoutes = new Hono<AppEnv>()
         (existing.snoozedUntil?.getTime() === body.snoozedUntil?.getTime() ||
           (!existing.snoozedUntil && !snoozedUntil))
       ) {
+        // A snooze that is over may never have been set here, and then no transaction has it.
+        const isSet = existing.snoozedUntil?.getTime() === body.snoozedUntil?.getTime();
         // `changeZone` may have written a floating reminder last. It changes only `fireAt`, which
         // does not sync, so it never streams. It writes the settings along with it.
         const { timeZone, writer } = existing;
         const rezoned = !timeZone && settings.timeZone !== null && settings.writer >= writer;
-        return { txid: null, ...(rezoned ? {} : { appliedTxid: writer }) };
+        return { txid: null, ...(isSet && !rezoned && { appliedTxid: writer }) };
       }
       const zone = reminderZone(body, settings.timeZone);
       const timing = {
