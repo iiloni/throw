@@ -14,10 +14,8 @@ async function phoneBoardSettings(page: Page) {
   return page.getByRole('dialog', { name: 'Board settings', exact: true });
 }
 
-test('a project board sets subtasks as cards for itself while other boards follow the default', async ({
-  page,
-  isMobile,
-}, info) => {
+/** The workspace's two boards, Kitchen and Garden, each with a subtask under one of its cards. */
+async function subtaskFixture(page: Page) {
   const { headers, workspaceId, ids, statusIds, projectIds } = await workspaceFixture(page);
   for (const [projectId, title, statusId, parentId] of [
     [projectIds.Kitchen, 'Knead the dough', statusIds['Kitchen/Doing'], ids['Bake bread']],
@@ -39,11 +37,21 @@ test('a project board sets subtasks as cards for itself while other boards follo
     });
     expect(created.status()).toBe(201);
   }
-  const kitchen = `/w/${workspaceId}/p/${projectIds.Kitchen}?view=board`;
-  const garden = `/w/${workspaceId}/p/${projectIds.Garden}?view=board`;
-  const kneading = card(page, 'Knead the dough');
-  const staking = card(page, 'Stake the vines');
+  return {
+    workspaceId,
+    projectIds,
+    kitchen: `/w/${workspaceId}/p/${projectIds.Kitchen}?view=board`,
+    garden: `/w/${workspaceId}/p/${projectIds.Garden}?view=board`,
+    kneading: card(page, 'Knead the dough'),
+    staking: card(page, 'Stake the vines'),
+  };
+}
 
+test('a project board sets subtasks as cards for itself, and resets to the default', async ({
+  page,
+  isMobile,
+}, info) => {
+  const { workspaceId, projectIds, kitchen, kneading } = await subtaskFixture(page);
   await page.goto(kitchen);
   await expect(card(page, 'Bake bread')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
   await expect(kneading).toHaveCount(0);
@@ -86,28 +94,7 @@ test('a project board sets subtasks as cards for itself while other boards follo
   }
   await expect(kneading).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
 
-  // Another project's board and the workspace board follow the default, after a reload too.
-  await page.goto(garden);
-  await expect(card(page, 'Water tomatoes')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
-  await expect(staking).toHaveCount(0);
-  await page.goto(`/w/${workspaceId}/board`);
-  await expect(card(page, 'Water tomatoes')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
-  await expect(card(page, 'Bake bread')).toBeVisible();
-  await expect(kneading).toHaveCount(0);
-  await expect(staking).toHaveCount(0);
-  if (isMobile) {
-    // The workspace board's settings are the default's alone.
-    const shared = await phoneBoardSettings(page);
-    await expect(shared.getByRole('switch', { name: 'Subtasks as cards' })).toHaveAttribute(
-      'aria-checked',
-      'false',
-    );
-    await expect(shared.getByRole('button', { name: 'This board', exact: true })).toHaveCount(0);
-    await page.keyboard.press('Escape');
-    await page.keyboard.press('Escape');
-  }
-
-  // Reset, Kitchen follows the default again.
+  // Reset, after a reload, Kitchen follows the default again.
   await page.goto(kitchen);
   await expect(kneading).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
   if (isMobile) {
@@ -129,4 +116,39 @@ test('a project board sets subtasks as cards for itself while other boards follo
   }
   await expect(card(page, 'Bake bread')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
   await expect(kneading).toHaveCount(0);
+});
+
+test('other boards follow the default while a project board shows subtasks as cards', async ({
+  page,
+  isMobile,
+}) => {
+  const { workspaceId, projectIds, kitchen, garden, kneading, staking } =
+    await subtaskFixture(page);
+  // What switching it on for this board stores on the device.
+  await page.evaluate(async (projectId) => {
+    const settings = await import(/* @vite-ignore */ '/src/components/Board/boardSettings.ts');
+    settings.setBoardSetting(projectId, 'subtasksAsCards', true);
+  }, projectIds.Kitchen);
+  await page.goto(kitchen);
+  await expect(kneading).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+
+  await page.goto(garden);
+  await expect(card(page, 'Water tomatoes')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  await expect(staking).toHaveCount(0);
+  await page.goto(`/w/${workspaceId}/board`);
+  await expect(card(page, 'Water tomatoes')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  await expect(card(page, 'Bake bread')).toBeVisible();
+  await expect(kneading).toHaveCount(0);
+  await expect(staking).toHaveCount(0);
+  if (isMobile) {
+    // The workspace board's settings are the default's alone.
+    const shared = await phoneBoardSettings(page);
+    await expect(shared.getByRole('switch', { name: 'Subtasks as cards' })).toHaveAttribute(
+      'aria-checked',
+      'false',
+    );
+    await expect(shared.getByRole('button', { name: 'This board', exact: true })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+  }
 });
