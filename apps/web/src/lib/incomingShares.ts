@@ -129,7 +129,9 @@ export function saveShare(id: string, projectId: string, notes: string, fields: 
       .catch((error: unknown) => console.warn('A shared task is not stored yet', error))
       .finally(() => letGo(id));
   } else if (userId) {
-    void finishIncomingShare(id, userId, false).finally(() => letGo(id));
+    void finishIncomingShare(id, userId, false)
+      .catch((error: unknown) => console.warn('A saved share is still on this device', error))
+      .finally(() => letGo(id));
   }
   done(id);
   return id;

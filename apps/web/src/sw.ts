@@ -58,7 +58,10 @@ registerRoute(
 registerRoute(
   ({ url }) => url.origin === self.location.origin && url.pathname === '/share',
   async ({ request }) => {
-    const id = await captureWebShare(await request.formData()).catch(() => undefined);
+    const id = await request
+      .formData()
+      .then(captureWebShare)
+      .catch(() => undefined);
     const search = id ? `id=${id}` : `error=${id === null ? 'empty' : 'storage'}`;
     // 303, so that reloading the page does not share again.
     return Response.redirect(new URL(`/share?${search}`, self.location.origin).href, 303);

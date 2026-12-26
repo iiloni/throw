@@ -35,6 +35,17 @@ final class IncomingShares {
                 && (restored || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0);
     }
 
+    /**
+     * Takes the share out of an intent, or returns null if it has none. A start of the app hands
+     * plugins its intent twice, and the activity keeps it. Neither may make a second share.
+     */
+    static Intent take(Intent intent) {
+        if (!isShare(intent)) return null;
+        Intent share = new Intent(intent);
+        intent.setAction(Intent.ACTION_MAIN);
+        return share;
+    }
+
     static String newId() {
         SecureRandom random = new SecureRandom();
         long most = (System.currentTimeMillis() << 16) | 0x7000L | random.nextInt(4096);

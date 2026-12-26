@@ -141,13 +141,16 @@ function Surfaces(props: SurfaceProps) {
   }, [props.mode]);
 
   const inner = { ...props, actions };
-  if (!desktop) return <PhoneSurface key={props.mode} {...inner} />;
+  // A share that opens while another surface is still leaving must not get what that one held.
+  const captureKey = `capture ${props.share?.id ?? ''}`;
+  if (!desktop)
+    return <PhoneSurface key={props.mode === 'search' ? 'search' : captureKey} {...inner} />;
   return (
     <AnimatePresence mode="popLayout">
       {props.mode === 'search' ? (
         <DesktopSearch key="search" {...inner} />
       ) : (
-        <DesktopCapture key="capture" {...inner} />
+        <DesktopCapture key={captureKey} {...inner} />
       )}
     </AnimatePresence>
   );

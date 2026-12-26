@@ -3,7 +3,7 @@ import { toast } from 'sonner';
 import { waitingShares } from '@/lib/incomingShares';
 import type { ShareDraft } from '@/lib/shareDraft';
 
-/** Lets the capture window finish leaving, or the next share would open in what is left of it. */
+/** Lets a window that closes leave first. A second tap meant for that one would cancel the share. */
 const NEXT_SHARE_MS = 500;
 
 /**
@@ -22,19 +22,20 @@ export function useShareCapture({
   open: (share: ShareDraft) => void;
 }) {
   const share = waitingShares.use()[0];
-  const opened = useRef('');
+  const wasBusy = useRef(false);
   const [told, setTold] = useState(false);
   const openShare = useRef(open);
   openShare.current = open;
 
   useEffect(() => {
+    if (isBusy) wasBusy.current = true;
     if (!share || !ready || !hasProjects || isBusy) return;
     const timer = setTimeout(
       () => {
-        opened.current = share.id;
+        wasBusy.current = false;
         openShare.current(share);
       },
-      opened.current ? NEXT_SHARE_MS : 0,
+      wasBusy.current ? NEXT_SHARE_MS : 0,
     );
     return () => clearTimeout(timer);
   }, [share, ready, hasProjects, isBusy]);

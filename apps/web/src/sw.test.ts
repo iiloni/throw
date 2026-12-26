@@ -44,7 +44,7 @@ it('installs in a browser that has no such routes, or refuses them', async () =>
 });
 
 /** What the worker answers to a form sent to the share target. */
-async function share(fields: Record<string, string>) {
+async function share(fields: Record<string, string> | Error) {
   registerRoute.mockClear();
   await install();
   const route = registerRoute.mock.calls.find(([, , method]) => method === 'POST');
@@ -56,9 +56,13 @@ async function share(fields: Record<string, string>) {
   expect(matches(url('/share'))).toBe(true);
   expect(matches(url('/share/more'))).toBe(false);
   expect(matches({ url: new URL('https://elsewhere.example/share') })).toBe(false);
-  const form = new FormData();
-  for (const [name, value] of Object.entries(fields)) form.set(name, value);
-  const response = await handle({ request: { formData: async () => form } });
+  const formData = async () => {
+    if (fields instanceof Error) throw fields;
+    const form = new FormData();
+    for (const [name, value] of Object.entries(fields)) form.set(name, value);
+    return form;
+  };
+  const response = await handle({ request: { formData } });
   expect(response.status).toBe(303);
   const { pathname, searchParams } = new URL(response.headers.get('location') ?? '');
   expect(pathname).toBe('/share');
@@ -77,4 +81,5 @@ it('says why it kept nothing', async () => {
   // jsdom has no IndexedDB.
   expect(await share({ text: 'Words' })).toEqual({ error: 'storage' });
   expect(await share({ text: ' ' })).toEqual({ error: 'empty' });
+  expect(await share(new Error('Unreadable form'))).toEqual({ error: 'storage' });
 });

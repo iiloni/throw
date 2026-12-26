@@ -66,6 +66,16 @@ public class IncomingSharesTest {
     }
 
     @Test
+    public void takesAShareOutOfAnIntentOnce() throws Exception {
+        Intent intent = send("Words");
+        Intent share = IncomingShares.take(intent);
+        assertEquals("Words", IncomingShares.read(share, IncomingShares.newId()).getString("text"));
+        assertNull(IncomingShares.take(intent));
+        assertNull(IncomingShares.take(null));
+        assertNull(IncomingShares.take(new Intent(Intent.ACTION_MAIN)));
+    }
+
+    @Test
     public void readsWhatWasSent() throws Exception {
         String id = IncomingShares.newId();
         JSONObject share = IncomingShares.read(send("https://example.com").putExtra(Intent.EXTRA_SUBJECT, "Example"), id);

@@ -28,12 +28,13 @@ public class IncomingSharesPlugin extends Plugin {
     private File directory() { return new File(getContext().getFilesDir(), "incoming-shares"); }
 
     private void receive(Intent intent) {
-        if (!IncomingShares.isShare(intent)) return;
+        Intent sent = IncomingShares.take(intent);
+        if (sent == null) return;
         String id = IncomingShares.newId();
         worker.execute(() -> {
             JSObject event = new JSObject();
             try {
-                JSONObject share = IncomingShares.read(intent, id);
+                JSONObject share = IncomingShares.read(sent, id);
                 IncomingShares.save(directory(), share);
             } catch (Exception error) {
                 android.util.Log.e("ThrowShares", "Could not keep a share", error);

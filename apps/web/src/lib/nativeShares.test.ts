@@ -13,6 +13,7 @@ const native = vi.hoisted(() => ({
 const accounts = vi.hoisted(() => ({
   user: null as { id: string } | null,
   expired: null as string | null,
+  path: '/',
 }));
 vi.mock('@capacitor/core', () => ({
   Capacitor: { getPlatform: native.platform },
@@ -25,6 +26,7 @@ vi.mock('@capacitor/core', () => ({
 vi.mock('./auth', () => ({
   getSignedInUser: () => accounts.user,
   expiredUserId: () => accounts.expired,
+  currentPath: () => accounts.path,
 }));
 
 import { watchNativeShares } from './nativeShares';
@@ -53,6 +55,7 @@ beforeEach(() => {
   native.listen.mockResolvedValue({ remove: native.remove });
   accounts.user = { id: 'one' };
   accounts.expired = null;
+  accounts.path = '/';
   arrived = [];
   fail = vi.fn();
   stops = [onShareArrived((id) => arrived.push(id))];
@@ -128,6 +131,21 @@ it('waits for whoever signs in, or for the account whose session ended', async (
   expect(await claimWebShare(late)).toBe('other');
   expect(await claimWebShare(early)).toBe('mine');
   expect(await claimWebShare(uuidv7())).toBe('gone');
+});
+
+it('is for the account that the sign-in page asks for, or else the one in use', async () => {
+  accounts.expired = 'expired';
+  accounts.path = '/login';
+  const [there, inApp] = [uuidv7(), uuidv7()];
+  pending({ id: there, text: 'Words' });
+  watch();
+  await acknowledged(there);
+  accounts.path = '/w/workspace/board';
+  pending({ id: inApp, text: 'Words' });
+  watch();
+  await acknowledged(inApp);
+  expect(await getIncomingShare(there)).toMatchObject({ userId: 'expired' });
+  expect(await getIncomingShare(inApp)).toMatchObject({ userId: 'one' });
 });
 
 it('leaves the plugin alone in a browser', () => {

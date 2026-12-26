@@ -1,4 +1,4 @@
-import { expiredUserId, getSignedInUser } from './auth';
+import { currentPath, expiredUserId, getSignedInUser } from './auth';
 import { addIncomingShare, claimIncomingShare, type IncomingShare } from './shareInbox';
 
 /**
@@ -10,7 +10,12 @@ import { addIncomingShare, claimIncomingShare, type IncomingShare } from './shar
  * Who a share that arrives now is for: the page's account, or the one whose session has just
  * ended, for whom it waits. Null while nobody uses the app, and then it is for whoever signs in.
  */
-export const shareOwner = () => getSignedInUser()?.id ?? expiredUserId();
+export function shareOwner() {
+  const expired = expiredUserId();
+  // The sign-in page asks for that account, though another one may still be signed in.
+  if (expired && currentPath() === '/login') return expired;
+  return getSignedInUser()?.id ?? expired;
+}
 
 const listeners = new Set<(id: string) => void>();
 

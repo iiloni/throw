@@ -133,6 +133,33 @@ it('captures a share into the project last opened, or another, with its descript
   unmount();
   expect(isUpdateReloadBlocked()).toBe(false);
 });
+it('does not open a share in what is left of the window before it', () => {
+  mocks.saveShare.mockReset().mockImplementation((id) => id);
+  const window = (id?: string) => (
+    <TooltipProvider>
+      <CommandPalette
+        mode="capture"
+        share={id ? { id, title: id, notes: `About ${id}` } : undefined}
+        onClose={() => {}}
+        onOpenTask={() => {}}
+      />
+    </TooltipProvider>
+  );
+  const title = () => {
+    const fields = screen.getAllByRole('textbox', { name: 'Task title' });
+    return fields.filter((field) => !field.hasAttribute('disabled'));
+  };
+  const { rerender } = render(window());
+  fireEvent.change(title()[0] as HTMLElement, { target: { value: 'Buy milk' } });
+  for (const id of ['first', 'second']) {
+    rerender(window(id));
+    expect(title()).toHaveLength(1);
+    expect(title()[0]).toHaveValue(id);
+    // Saving the one before must not keep this one from being saved.
+    fireEvent.keyDown(title()[0] as HTMLElement, { key: 'Enter' });
+    expect(mocks.saveShare).toHaveBeenLastCalledWith(id, 'project', `About ${id}`, { title: id });
+  }
+});
 it('lets a share leave the open board’s project', () => {
   mocks.shell.mockReturnValue({
     project,

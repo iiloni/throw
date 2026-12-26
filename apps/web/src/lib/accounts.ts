@@ -14,6 +14,7 @@ import {
   pageAccountGone,
   removedKey,
   SWITCHED_KEY,
+  takeExpiredUser,
   withAccountStorage,
 } from './auth';
 import { clearCommentDrafts } from './commentDrafts';
@@ -304,6 +305,7 @@ export async function signOutAccount(account: Account) {
       deleteOutbox(id);
       forgetAccountPreferences(id);
       forgetAccount(id);
+      takeExpiredUser();
     });
   });
 }
@@ -324,6 +326,8 @@ export async function signOutCurrentAccount() {
         await clearIncomingShares(user.id, { unclaimed: true }).catch(leftBehind);
         forgetAccountPreferences(user.id);
       }
+      // What is shared from here on is for whoever signs in next.
+      takeExpiredUser();
       clearAuthToken();
     };
     if (user) {

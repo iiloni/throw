@@ -96,6 +96,7 @@ describe('signing out', () => {
 
     const account = auth.getAccounts().find(({ user }) => user.id === first.id);
     if (!account) throw new Error('First account is not listed');
+    localStorage.setItem('throw-expired-user', 'long-gone');
     // Another tab most recently selected the account being removed.
     auth.activateAccount(first.id);
     await accounts.signOutAccount(account);
@@ -110,6 +111,7 @@ describe('signing out', () => {
     expect(mocks.deleteLocalDatabase).toHaveBeenCalledWith(first.id);
     expect(mocks.deleteOutbox).toHaveBeenCalledWith(first.id);
     expect(mocks.clearIncomingShares).toHaveBeenCalledExactlyOnceWith(first.id);
+    expect(auth.expiredUserId()).toBeNull();
     expect(mocks.clearLocalData).not.toHaveBeenCalled();
     for (const key of keysOf(first.id)) expect(localStorage.getItem(key)).toBeNull();
     for (const key of keysOf(second.id)) expect(localStorage.getItem(key)).toBe('1');

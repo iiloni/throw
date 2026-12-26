@@ -10,7 +10,11 @@ const mocks = vi.hoisted(() => ({
   stored: vi.fn(async () => {}),
 }));
 vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: () => mocks.native } }));
-vi.mock('./auth', () => ({ getSignedInUser: () => mocks.user, expiredUserId: () => null }));
+vi.mock('./auth', () => ({
+  getSignedInUser: () => mocks.user,
+  expiredUserId: () => null,
+  currentPath: () => '/',
+}));
 vi.mock('./collections', () => ({ waitForPendingWritesStored: mocks.stored }));
 vi.mock('./startupPhases', () => ({ startupPhases: { whenReady: async () => {} } }));
 vi.mock('./tasks', () => ({

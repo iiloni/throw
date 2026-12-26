@@ -35,9 +35,10 @@ it('waits for the app, and for what is being written', () => {
   pass(5000);
   rerender({ ...idle, isBusy: true });
   pass(5000);
-  expect(open).not.toHaveBeenCalled();
   rerender(idle);
-  pass(0);
+  pass(100);
+  expect(open).not.toHaveBeenCalled();
+  pass(1000);
   expect(open).toHaveBeenCalledExactlyOnceWith(first);
 });
 
@@ -65,6 +66,6 @@ it('says once that a share needs a project, and opens it when there is one', () 
   expect(mocks.toast).toHaveBeenCalledOnce();
   expect(open).not.toHaveBeenCalled();
   rerender(idle);
-  pass(0);
+  pass(1000);
   expect(open).toHaveBeenCalledWith(first);
 });

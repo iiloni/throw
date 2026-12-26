@@ -19,12 +19,13 @@ window on every page and layout, since a phone board's own capture card has no p
 launcher aliases, so it shows the icon the person chose. `IncomingSharesPlugin` keeps a share in the
 app's private files until the page has it. The installed web app has a `share_target` in the manifest
 of every icon. Its service worker stores the form and answers with a redirect to `/share?id=…`, so
-this works offline and the text stays out of addresses. Both end in `throw-incoming-shares`, an
+this works offline and the text stays out of addresses. Should the app have lost its worker, the
+server answers with a page that asks to share again. Both end in `throw-incoming-shares`, an
 IndexedDB database that needs no account. Its records are Catch's, `files` included, which is always
 empty until Throw takes files.
 
 **A share belongs to one account.** It goes to the account in use when it arrives. If a session has
-just ended, it goes to that account, and waits for it to sign in again. If nobody uses the app, it
+just ended and the sign-in page asks for that account, it goes to that one, and waits for it. If nobody uses the app, it
 goes to whoever signs in next. It never changes hands after that. Signing out deletes the account's
 shares, and any that no page had taken yet.
 
@@ -36,7 +37,8 @@ Lock lets one tab at a time show a share.
 
 **Android's own repeats are dropped.** Android keeps the intent that started a task, and hands it to
 the app again when it restores the activity or opens it from Recents. `MainActivity` replaces such a
-share with an ordinary start.
+share with an ordinary start. `IncomingSharesPlugin` takes a share out of its intent, as Capacitor hands
+plugins the intent of a start twice.
 
 **What was shared is plain text.** Control characters go, the text is cut at 20,000 characters, and
 only `http` and `https` addresses become links. Throw opens or fetches nothing until the task is saved.
