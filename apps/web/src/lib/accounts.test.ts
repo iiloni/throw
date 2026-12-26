@@ -313,10 +313,11 @@ describe('signing out', () => {
       mocks.deleteLocalDatabase.mockRejectedValueOnce(new Error('Open in another tab'));
       await accounts.finishSignOuts();
       expect(marked('gone')).toBe(true);
+      // Its queued changes and files do not wait for the database.
+      expect(mocks.deleteOutbox).toHaveBeenCalledExactlyOnceWith('gone');
       await accounts.finishSignOuts();
       expect(mocks.deleteLocalDatabase).toHaveBeenCalledTimes(2);
       expect(mocks.deleteLocalDatabase).toHaveBeenLastCalledWith('gone');
-      expect(mocks.deleteOutbox).toHaveBeenCalledExactlyOnceWith('gone');
       expect(marked('gone')).toBe(false);
     });
 

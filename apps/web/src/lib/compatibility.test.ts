@@ -115,25 +115,31 @@ describe('client compatibility transport', () => {
     ).rejects.toBeInstanceOf(ApiError);
   });
 
-  it('keeps the notifications shape alive when a downgraded server loses it', async () => {
-    const url = 'https://throw.example/api/shapes/notifications';
-    fetcher
-      .mockResolvedValueOnce(json({ ...compatible, notifications: true }))
-      .mockResolvedValueOnce(json({ error: 'Shape not found' }, 404))
-      .mockResolvedValueOnce(json(compatible));
-    const { notificationsShapeFetch } = await import('./shapeFetch');
-    (await import('./startupPhases')).startupPhases.releaseRemoteSync();
-    const { checkCompatibility, notificationsSupported } = await import('./compatibility');
-    const pending = notificationsShapeFetch(url);
-    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(3));
-    expect(notificationsSupported()).toBe(false);
-    fetcher
-      .mockResolvedValueOnce(json({ ...compatible, notifications: true }))
-      .mockResolvedValueOnce(rows());
-    await checkCompatibility(true);
-    await expect(pending.then((response) => response.status)).resolves.toBe(200);
-    expect(fetcher.mock.lastCall?.[0]).toBe(url);
-  });
+  it.each([
+    ['notifications', 'notifications', 'notificationsShapeFetch', 'notificationsSupported'],
+    ['attachments', 'attachmentSync', 'attachmentsShapeFetch', 'attachmentSyncSupported'],
+  ] as const)(
+    'keeps the %s shape alive when a downgraded server loses it',
+    async (shape, capability, shapeFetch, supported) => {
+      const url = `https://throw.example/api/shapes/${shape}`;
+      fetcher
+        .mockResolvedValueOnce(json({ ...compatible, [capability]: true }))
+        .mockResolvedValueOnce(json({ error: 'Shape not found' }, 404))
+        .mockResolvedValueOnce(json(compatible));
+      const heldFetch = (await import('./shapeFetch'))[shapeFetch];
+      (await import('./startupPhases')).startupPhases.releaseRemoteSync();
+      const compatibility = await import('./compatibility');
+      const pending = heldFetch(url);
+      await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(3));
+      expect(compatibility[supported]()).toBe(false);
+      fetcher
+        .mockResolvedValueOnce(json({ ...compatible, [capability]: true }))
+        .mockResolvedValueOnce(rows());
+      await compatibility.checkCompatibility(true);
+      await expect(pending.then((response) => response.status)).resolves.toBe(200);
+      expect(fetcher.mock.lastCall?.[0]).toBe(url);
+    },
+  );
 
   it('keeps release management requests off older servers', async () => {
     fetcher.mockResolvedValueOnce(json(compatible));
