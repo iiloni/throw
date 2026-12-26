@@ -130,7 +130,10 @@ case "$command" in
         "${compose[@]}" exec -T app pnpm db:migrate
         ;;
     generate)
-        "${compose[@]}" exec -T app pnpm db:generate "$@"
+        # drizzle-kit asks whether a change is a rename, which needs a terminal.
+        tty=(-T)
+        [[ -t 0 && -t 1 ]] && tty=()
+        "${compose[@]}" exec "${tty[@]}" app pnpm db:generate "$@"
         ;;
     github-sim)
         "${compose[@]}" exec -T app pnpm --filter @throw/server exec tsx src/dev/githubSim.ts "$@"
