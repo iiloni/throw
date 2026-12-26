@@ -89,8 +89,8 @@ All in `components/TaskFiles/`, for the task view and its comments:
 - `TaskFiles.tsx`: `TaskFiles`, a task's section, and `FileList`, the thumbnails and cards of a task or a
   comment. `TaskDetails.tsx` places the section in the side column and inline
   ([ADR 0012](../decisions/0012-task-side-column.md)).
-- `openAttachment.ts`: what opening and saving do. **A viewer plugs in here:** every thumbnail and card
-  goes through `openAttachment(file, files)`, with the files of the same list to page between.
+- `openAttachment.ts`: what opening and saving do. Every thumbnail and card goes through
+  `openAttachment(file, files)`, with the files of the same list to page between.
 - `AttachButton.tsx`: the "+" and the composer's paperclip, and `AttachPanel`, the dock's choice of
   picker on a touch screen. `lib/pickFiles.ts` opens the pickers.
 - `useFileTarget.ts`: files dropped or pasted. The innermost element marked `data-file-target` gets
@@ -101,3 +101,22 @@ All in `components/TaskFiles/`, for the task view and its comments:
 - `RenameFile.tsx`: a panel of the task's dock, so it is the drawer on a phone.
 
 Tests: `*.test.ts(x)` beside them, and `e2e/task-files.spec.ts` in both layouts.
+
+## The viewer
+
+In `components/MediaViewer/`, after Catch's viewer:
+
+- `viewer.ts`: the store that says which file is open, and `viewableFiles`, which decides what is paged
+  between and in which order.
+- `MediaViewer.tsx`: `MediaViewerHost` is in `routes/_app.tsx`, outside the task's React tree, so no
+  gesture or key reaches the drawer or the board. It follows the list by the task and comment of the
+  opened file, and closes when the address turns to another task. `MediaViewer` has the bars, the keys
+  and the paging: each file has a slot on a track that moves, so a list that changes moves nothing.
+- `Slides.tsx`: a photo, and a player. Only the current one asks for the original. Its neighbours show
+  their previews. `useReload.ts` asks for a new link once before it says that a file has failed.
+- `useStageGestures.ts`: what fingers and the mouse do. `usePhotoZoom.ts` moves a photo, and
+  `transform.ts` has the geometry.
+- It lies above every page layer (`z-[72]`) and below hints and menus. `useDarkSystemBars`
+  (`lib/systemBars.ts`) keeps Android's status icons light over it.
+
+Tests: `*.test.ts(x)` beside them, and `e2e/media-viewer.spec.ts` in both layouts.

@@ -20,7 +20,7 @@ vi.mock('@/lib/attachments', () => ({
 }));
 vi.mock('@/lib/attachmentLimits', () => ({ attachmentLimits: vi.fn(), sortFiles: vi.fn() }));
 vi.mock('./openAttachment', () => ({
-  canRead: (file: TaskAttachment) => file.status === 'ready' || file.upload !== null,
+  canSave: (file: TaskAttachment) => file.status === 'ready' || file.upload !== null,
   openAttachment: fake.open,
   saveAttachment: fake.save,
 }));

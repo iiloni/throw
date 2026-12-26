@@ -1046,8 +1046,15 @@ takes no files, nothing offers to add any.
   waits, and one line says why files wait. One that the server refused comes first, with the reason
   and Try again.
 - **Changing.** Each file's menu opens, saves, renames and removes it. Removing offers Undo for eight
-  seconds, and the removal is only made after that. Until there is a viewer, opening shows an image,
-  video or audio that the browser can show in a new tab, and saves any other file.
+  seconds, and the removal is only made after that.
+- **Opening.** A photo, video or audio opens full screen above the task, on black in both themes, also
+  while it is still being sent from this device. Other files, and those that the browser cannot show,
+  are saved instead. The viewer turns to the other files of the same list with a swipe, the arrow keys
+  or its buttons, and passes over those it cannot show. A photo zooms with two fingers, a double tap,
+  the wheel, + and −, and then a drag moves it. One tap hides the bars. A video plays when it is
+  opened, and waits for Play when it is turned to. It closes with its cross, Escape, Android's Back or
+  a pull down on what is not zoomed, and the task is still open under it. Offline, a photo that is not
+  on the device shows as its preview.
 - **Comments.** The composer's paperclip, a drop or a paste adds files to the comment being written, and
   they are sent with it. A comment can be files alone. Only its author can change them. Files of a
   comment that is not posted yet are lost on a reload, unlike its text.

@@ -5,6 +5,7 @@ import { AppShell } from '@/components/AppShell/AppShell';
 import { drag, isPrimed } from '@/components/Board/drag';
 import { board, useScrollbarSetting } from '@/components/Board/state';
 import { GpuWarmup } from '@/components/GpuWarmup/GpuWarmup';
+import { MediaViewerHost } from '@/components/MediaViewer/MediaViewer';
 import { ProjectIconsProvider } from '@/components/ProjectIcon/ProjectIconsProvider';
 import { TaskReferencesProvider } from '@/components/TaskReferences/TaskReferences';
 import { arrivedBySwitching, followAccountChanges } from '@/lib/accounts';
@@ -77,6 +78,7 @@ function App() {
           <AppShell />
         </ProjectIconsProvider>
       </TaskReferencesProvider>
+      <MediaViewerHost />
       <GpuWarmup skip={taskOpen} />
     </>
   );
