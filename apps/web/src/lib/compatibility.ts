@@ -207,6 +207,49 @@ let checkedUntil = 0;
 let checking: Promise<void> | null = null;
 /** The last check got no answer it could use. */
 let unreachable = false;
+/** The tables whose last request failed, by path, unless the server has come back since. */
+const awayTables = new Set<string>();
+/**
+ * The least between two returns that a table tells of. A change that the server fails on would
+ * otherwise be sent again each time that one of the many tables loses a request.
+ */
+const TABLE_RETURNS_APART_MS = 30_000;
+let tableReturnedAt = Number.NEGATIVE_INFINITY;
+/** The requests that change something and are on their way, past the check before them. */
+let writesUnderWay = 0;
+const backListeners = new Set<() => void>();
+
+/**
+ * Calls `listener` once the server is back: it answers the check after it had not, or else a table
+ * gets through that had failed, unless a change is blocked. One that synced all along says nothing
+ * new, or it would keep saying so for as long as another fails.
+ */
+export function onServerBack(listener: () => void) {
+  backListeners.add(listener);
+  return () => void backListeners.delete(listener);
+}
+
+/** Whether a change may have been sent before the server was back, and so fail. */
+export const isWriteUnderWay = () => writesUnderWay > 0;
+
+/**
+ * A table that had failed gets through. The check can work while the database is away, so it does not
+ * always tell. A blocked change was refused by something that answers, and tables that fail now and
+ * then must not hurry it.
+ */
+function tableIsBack(table: string) {
+  if (getSyncStatus().blocked) awayTables.delete(table);
+  // Still counted as away, so that its next answer tells once the time is over.
+  if (!awayTables.has(table) || performance.now() < tableReturnedAt + TABLE_RETURNS_APART_MS)
+    return;
+  tableReturnedAt = performance.now();
+  serverIsBack();
+}
+
+function serverIsBack() {
+  awayTables.clear();
+  for (const listener of backListeners) listener();
+}
 
 /** The bootstrap endpoint is stable and public, including when data requests are blocked. */
 export function checkCompatibility(force = false): Promise<void> {
@@ -246,8 +289,11 @@ export function checkCompatibility(force = false): Promise<void> {
       incompatibility: protocolCompatibility(API_PROTOCOL_VERSION, range.data),
     });
     checkedUntil = Date.now() + 60_000;
-    if (unreachable) tryAgainSoon();
-    unreachable = false;
+    if (unreachable) {
+      unreachable = false;
+      tryAgainSoon();
+      serverIsBack();
+    }
   })()
     .catch((error: unknown) => {
       unreachable = true;
@@ -311,7 +357,16 @@ export const compatibleFetch: typeof fetch = async (input, init) => {
   await ensureCompatible();
   const headers = headersOf(input, init);
   headers.set(API_PROTOCOL_HEADER, String(API_PROTOCOL_VERSION));
-  const response = await fetch(input, { ...init, credentials: credentialsFor(headers), headers });
+  const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
+  const underWay = method === 'GET' ? 0 : 1;
+  writesUnderWay += underWay;
+  const response = await fetch(input, {
+    ...init,
+    credentials: credentialsFor(headers),
+    headers,
+  }).finally(() => {
+    writesUnderWay -= underWay;
+  });
   if (response.status === 401 && !sentStaleToken(headers)) updateSyncStatus({ signedOut: true });
   // Something else answered, as a proxy does while the server restarts. The next request asks first
   // whether the server is there: if not, it is offline, and nothing blocks its changes.
@@ -459,6 +514,7 @@ async function shapeAnswer(response: Response) {
 /** Keep Electric's stream alive but idle; its default handling terminates on a 426. */
 export const compatibleShapeFetch: typeof fetch = async (input, init) => {
   const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+  const table = new URL(input instanceof Request ? input.url : input, location.href).pathname;
   for (;;) {
     signal?.throwIfAborted();
     await waitForSync(() => !getSyncStatus().signedOut, signal);
@@ -480,8 +536,14 @@ export const compatibleShapeFetch: typeof fetch = async (input, init) => {
         continue;
       }
       const answer = await shapeAnswer(response);
-      if (answer.status >= 500) await reachServer(signal).catch(() => {});
-      else noteReached();
+      if (answer.status >= 500) {
+        await reachServer(signal).catch(() => {});
+        // After that check: the server can answer it before its database is back.
+        awayTables.add(table);
+      } else {
+        noteReached();
+        if (answer.ok) tableIsBack(table);
+      }
       return answer;
     } catch (error) {
       if (!(error instanceof CompatibilityError)) {
@@ -489,6 +551,7 @@ export const compatibleShapeFetch: typeof fetch = async (input, init) => {
         // A check that was answered with an error need not be made again.
         if (error instanceof CheckError) updateSyncStatus({ offline: true });
         else await reachServer(signal).catch(() => {});
+        awayTables.add(table);
         throw error;
       }
       await waitForSync(() => !getSyncStatus().incompatibility, signal);

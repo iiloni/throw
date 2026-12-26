@@ -56,6 +56,10 @@ case in `carriedBy`.
   server answers the compatibility check again or the device has a connection (`lib/shapeRetry.ts`).
   An answer with a `Retry-After` is left to Electric's client, which nothing hurries. A stream that
   keeps syncing must not call `tryAgainSoon`, or it would hurry one that keeps failing.
+- `onServerBack` (`lib/compatibility.ts`) ends the outbox's wait. Call it only for a return: the check
+  works after it had not, or a table that had itself failed gets through. Any other answer would have a
+  blocked change sent in a loop. It must not lead to `tryAgainSoon` or to `offline: false`: listen with
+  `onConnection` (`lib/localStore.ts`) for those. `e2e/sync-return.spec.ts` checks it.
 - Electric's client ends a stream for good over a 4xx other than 409 and 429, and over an answer that is
   cut off or not Electric's. `compatibleShapeFetch` throws instead, so that the stream tries again. The
   shape proxy answers 502 when Electric refuses the server itself: a device would take a 401 for the end

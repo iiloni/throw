@@ -631,6 +631,138 @@ describe('client compatibility transport', () => {
     });
   });
 
+  describe('says that the server is back', () => {
+    const TASKS = 'https://throw.example/api/shapes/tasks';
+    const PROJECTS = 'https://throw.example/api/shapes/projects';
+    type Answer = () => Promise<Response>;
+    const noAnswer: Answer = () => Promise.reject(new TypeError('Failed to fetch'));
+    const serverError: Answer = async () => json({ error: 'No database' }, 500);
+    const works: Answer = async () => rows();
+
+    /** What answers the check and each table's requests from now on, and who hears of a return. */
+    async function listen() {
+      const { compatibleShapeFetch, onServerBack } = await import('./compatibility');
+      const answers: Record<'check' | 'tasks' | 'projects', Answer> = {
+        check: async () => json(compatible),
+        tasks: works,
+        projects: works,
+      };
+      fetcher.mockImplementation((url: string) => {
+        if (url.endsWith('/compatibility')) return answers.check();
+        return url.startsWith(TASKS) ? answers.tasks() : answers.projects();
+      });
+      const back = vi.fn();
+      const stop = onServerBack(back);
+      const ask = (url: string) => compatibleShapeFetch(url).catch(() => {});
+      return { answers, back, stop, ask };
+    }
+
+    it('once it answers the check, though it holds the tables’ requests', async () => {
+      const { answers, back, stop, ask } = await listen();
+      await ask(TASKS);
+      expect(back).not.toHaveBeenCalled();
+      Object.assign(answers, { check: noAnswer, tasks: noAnswer, projects: noAnswer });
+      for (let tries = 0; tries < 3; tries += 1) await Promise.all([ask(TASKS), ask(PROJECTS)]);
+      expect(back).not.toHaveBeenCalled();
+
+      answers.check = async () => json(compatible);
+      let answer = (_: Response) => {};
+      answers.tasks = () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        });
+      const held = ask(TASKS);
+      await vi.waitFor(() => expect(back).toHaveBeenCalledOnce());
+      // Not again for each table that gets through after that.
+      answer(rows());
+      await held;
+      answers.projects = works;
+      await ask(PROJECTS);
+      expect(back).toHaveBeenCalledOnce();
+
+      stop();
+      Object.assign(answers, { check: noAnswer, tasks: noAnswer });
+      await ask(TASKS);
+      Object.assign(answers, { check: async () => json(compatible), tasks: works });
+      await ask(TASKS);
+      expect(back).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+      ['no answer', noAnswer],
+      ['an error of the server', serverError],
+      ['an answer of a proxy', async () => new Response('Bad gateway', { status: 502 })],
+      ['a refusal of a proxy', async () => new Response('Forbidden', { status: 403 })],
+    ])('once a table gets through after %s, though the check worked', async (_, failure) => {
+      const { answers, back, ask } = await listen();
+      Object.assign(answers, { tasks: failure, projects: failure });
+      // Each request of a table has another place in its log.
+      for (let tries = 0; tries < 3; tries += 1)
+        await Promise.all([ask(`${TASKS}?offset=${tries}_0`), ask(PROJECTS)]);
+      expect(back).not.toHaveBeenCalled();
+      Object.assign(answers, { tasks: works, projects: works });
+      await Promise.all([ask(`${TASKS}?offset=3_0`), ask(PROJECTS)]);
+      await ask(TASKS);
+      expect(back).toHaveBeenCalledOnce();
+    });
+
+    it('again when a table that failed as the check returned gets through', async () => {
+      const { answers, back, ask } = await listen();
+      answers.check = noAnswer;
+      await ask(TASKS);
+      // The server answers before its database does.
+      answers.check = async () => json(compatible);
+      answers.tasks = serverError;
+      await ask(TASKS);
+      expect(back).toHaveBeenCalledOnce();
+      answers.tasks = works;
+      await ask(TASKS);
+      expect(back).toHaveBeenCalledTimes(2);
+    });
+
+    it('at most every 30 seconds over tables that fail now and then, but in the end', async () => {
+      vi.useFakeTimers();
+      const { answers, back, ask } = await listen();
+      for (let second = 0; second < 60; second += 1) {
+        answers.tasks = second % 2 === 0 ? serverError : works;
+        answers.projects = second % 2 === 0 ? works : serverError;
+        await Promise.all([ask(TASKS), ask(PROJECTS)]);
+        await vi.advanceTimersByTimeAsync(1000);
+      }
+      expect(back).toHaveBeenCalledTimes(2);
+      Object.assign(answers, { tasks: works, projects: works });
+      await Promise.all([ask(TASKS), ask(PROJECTS)]);
+      expect(back).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(30_000);
+      for (let tries = 0; tries < 3; tries += 1) await Promise.all([ask(TASKS), ask(PROJECTS)]);
+      expect(back).toHaveBeenCalledTimes(3);
+    });
+
+    it('never over a table that syncs while another keeps failing', async () => {
+      const { answers, back, ask } = await listen();
+      answers.projects = noAnswer;
+      for (let tries = 0; tries < 5; tries += 1) {
+        await ask(PROJECTS);
+        await ask(TASKS);
+      }
+      expect(back).not.toHaveBeenCalled();
+    });
+
+    it('never over a request that Electric called off', async () => {
+      const { answers, back, ask } = await listen();
+      const { compatibleShapeFetch } = await import('./compatibility');
+      const controller = new AbortController();
+      answers.tasks = async () => {
+        controller.abort();
+        throw new DOMException('The operation was aborted.', 'AbortError');
+      };
+      await compatibleShapeFetch(TASKS, { signal: controller.signal }).catch(() => {});
+      answers.tasks = works;
+      await ask(TASKS);
+      expect(back).not.toHaveBeenCalled();
+    });
+  });
+
   it('coalesces bootstrap checks and declares its protocol without losing auth headers', async () => {
     fetcher.mockImplementation(async (url: string) =>
       json(url.endsWith('/compatibility') ? compatible : {}),
