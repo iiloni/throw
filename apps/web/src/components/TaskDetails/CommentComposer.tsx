@@ -12,7 +12,13 @@ import { ScrollArea, ScrollAreaViewport, ScrollBar } from '@/components/ui/scrol
 import { acceptFiles } from '@/lib/attachFiles';
 import { attachmentLimits } from '@/lib/attachmentLimits';
 import { readCommentDraft, storeCommentDraft } from '@/lib/commentDrafts';
-import { clearStagedFiles, stageChecked, useIsStaging, useStagedFiles } from '@/lib/stagedFiles';
+import {
+  clearStagedFiles,
+  stageChecked,
+  unstageFile,
+  useIsStaging,
+  useStagedFiles,
+} from '@/lib/stagedFiles';
 import { holdUpdateReload } from '@/lib/useUpdateReloadBlocked';
 import { cn } from '@/lib/utils';
 import { ReplyBanner } from './CommentReply';
@@ -191,7 +197,11 @@ export function CommentComposer({
           {editor}
         </>
       )}
-      <StagedFiles draft={draft} files={staged} className={cn(fill && 'shrink-0 px-4')} />
+      <StagedFiles
+        files={staged}
+        onLeaveOut={(id) => unstageFile(draft, id)}
+        className={cn(fill && 'shrink-0 px-4')}
+      />
       {error && (
         <p role="alert" className={cn('mt-2 text-destructive text-sm', fill && 'px-4')}>
           {error}

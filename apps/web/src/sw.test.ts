@@ -44,13 +44,16 @@ it('installs in a browser that has no such routes, or refuses them', async () =>
 });
 
 /** What the worker answers to a form sent to the share target. */
-async function share(fields: Record<string, string> | Error) {
+async function share(fields: Record<string, string | File> | Error) {
   registerRoute.mockClear();
   await install();
   const route = registerRoute.mock.calls.find(([, , method]) => method === 'POST');
   const [matches, handle] = route as [
     (at: { url: URL }) => boolean,
-    (sent: { request: { formData: () => Promise<FormData> } }) => Promise<Response>,
+    (sent: {
+      request: { formData: () => Promise<FormData> };
+      event: { waitUntil: (work: Promise<unknown>) => void };
+    }) => Promise<Response>,
   ];
   const url = (path: string) => ({ url: new URL(path, self.location.origin) });
   expect(matches(url('/share'))).toBe(true);
@@ -62,7 +65,10 @@ async function share(fields: Record<string, string> | Error) {
     for (const [name, value] of Object.entries(fields)) form.set(name, value);
     return form;
   };
-  const response = await handle({ request: { formData } });
+  const work: Promise<unknown>[] = [];
+  const event = { waitUntil: (promise: Promise<unknown>) => void work.push(promise) };
+  const response = await handle({ request: { formData }, event });
+  await Promise.all(work);
   expect(response.status).toBe(303);
   const { pathname, searchParams } = new URL(response.headers.get('location') ?? '');
   expect(pathname).toBe('/share');
@@ -75,6 +81,15 @@ it('keeps a share before it opens a page, and tells that page only which one', a
   expect(rest).toEqual({});
   const { getIncomingShare } = await import('./lib/shareInbox');
   expect(await getIncomingShare(id ?? '')).toMatchObject({ title: 'Example', userId: null });
+});
+
+it('stores files past the answer, for as long as that takes', async () => {
+  vi.stubGlobal('indexedDB', new IDBFactory());
+  const { id } = await share({ files: new File(['words'], 'a.txt') });
+  const { getIncomingShare } = await import('./lib/shareInbox');
+  expect(await getIncomingShare(id ?? '')).toMatchObject({
+    files: [{ name: 'a.txt', ready: true }],
+  });
 });
 
 it('says why it kept nothing', async () => {

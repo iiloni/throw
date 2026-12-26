@@ -133,8 +133,8 @@ integrations.
   they have seen offline ([ADR 0025](decisions/0025-attachments.md)). The task view adds, shows,
   renames and removes them ([Files](#files)). Agents get the original files through MCP, and see
   images and frames of videos in the answer ([ADR 0014](decisions/0014-mcp-server.md#attachments)).
-- Sharing: text and links shared from other apps open the capture window filled in, in the
-  Android app and the installed web app ([ADR 0026](decisions/0026-incoming-shares.md)).
+- Sharing: text, links and files shared from other apps open the capture window filled in, in
+  the Android app and the installed web app ([ADR 0026](decisions/0026-incoming-shares.md)).
 
 ### Out of scope
 
@@ -1156,6 +1156,13 @@ Text or a link shared from another app opens the same capture window on any page
 boards too, with the title filled in and the rest in a description below it. It offers the
 workspace's projects, with the one last opened chosen. Closing it discards the share
 ([ADR 0026](decisions/0026-incoming-shares.md)).
+
+Photos, videos and other files, up to 20 at once, are listed below the description as they arrive,
+each with a cross to leave it out. The task can be saved once all are there, offline too, and then
+has them attached. Without a title it is called after its files: the one's name, or “3 images”.
+Files that are too large, empty or cut off, and those beyond 20, are left out with a message that
+says why, and the rest is kept. If the server takes no files, the window says that only the text
+will be saved.
 
 ### Phone
 

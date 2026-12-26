@@ -51,7 +51,7 @@ All in `apps/web/src/lib`:
 ### Building on it
 
 - `useAttachmentsSupport()` (`compatibility.ts`): whether the server takes files now. Offer adding only
-  then.
+  then. `useAttachmentsRefused()`: whether it has said that it does not, for files that are here already.
 - `useTaskAttachments(taskId)`: `{ attachments, isLoading }`, with the files of the task's comments.
   `commentId` says which. After a comment is deleted its files stay in it until their rows go, so show
   them under comments that exist. `upload` is null for a file with nothing left to send here.
@@ -60,6 +60,8 @@ All in `apps/web/src/lib`:
 - `acceptFiles` and `addFiles` (`attachFiles.ts`) add files that were picked, and tell the user of those
   that were refused. They ask `attachmentLimits.ts` first, so that one that is too large is refused at
   once. Without an answer in time the server decides.
+- `addFiles` takes ids for files that may be added twice, as those of a share are after the app was
+  closed ([sharing](sharing.md)). An id that is an attachment already adds nothing.
 - `renameAttachment(id, name)`, `retryAttachment(id)` and `removeAttachmentWithUndo(file)`.
   `removeAttachment(id)` removes at once, with no way back.
 - `useAttachmentSource(file, 'preview' | 'original')`: `{ url, state, retry }`. Call `retry` from the
@@ -96,7 +98,8 @@ All in `components/TaskFiles/`, for the task view and its comments:
 - `useFileTarget.ts`: files dropped or pasted. The innermost element marked `data-file-target` gets
   them, so a comment's composer takes them before its task. The text editor never sees them.
   `DropVeil.tsx` shows where they go.
-- `StagedFiles.tsx` and `lib/stagedFiles.ts`: files of a comment that is not posted yet. They are in
+- `StagedFiles.tsx`: lists files that are not attached yet, for a comment and for the capture window of
+  a [share](sharing.md). `lib/stagedFiles.ts` has those of a comment that is not posted yet. They are in
   memory only, and hold an update's reload.
 - `RenameFile.tsx`: a panel of the task's dock, so it is the drawer on a phone.
 

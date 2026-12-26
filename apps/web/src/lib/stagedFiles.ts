@@ -8,6 +8,11 @@ import { holdUpdateReload } from './useUpdateReloadBlocked';
  * task keeps them, but a reload does not.
  */
 export type StagedFile = { id: string; file: File };
+/** A file that another app is still handing over (ADR 0026). It may not say how large it is. */
+export type ComingFile = { name: string; type: string; size: number | null };
+export type ListedFile = { id: string; file: File | ComingFile };
+export const hasArrived = (file: ListedFile): file is StagedFile => file.file instanceof File;
+
 type Draft = {
   files: readonly StagedFile[];
   /** How many times files are being checked before they join it. */

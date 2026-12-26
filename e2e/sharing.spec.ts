@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { connection } from './attachment-helpers';
 import { expect, type Page, test } from './fixtures';
 import {
   APP_LOAD_TIMEOUT,
@@ -51,15 +52,51 @@ async function addProject(page: Page, account: Account, name: string, key: strin
 const tasks = async (page: Page, account: Account) =>
   (await shapeRows(page.request, 'tasks', account.headers)).map((row) => String(row.title));
 
+type SentFile = { name: string; type: string; size: number };
+
 /** Keeps a share as the service worker does, which the development server has none of. */
-function stage(page: Page, sent: { title?: string; text?: string; url?: string }) {
-  return page.evaluate(async (sent) => {
-    const { captureWebShare } = await import(/* @vite-ignore */ '/src/lib/shareInbox.ts');
-    const form = new FormData();
-    for (const [name, value] of Object.entries(sent)) form.set(name, value);
-    return (await captureWebShare(form)) as string;
-  }, sent);
+function stage(
+  page: Page,
+  { files = [], ...sent }: { title?: string; text?: string; url?: string; files?: SentFile[] },
+) {
+  return page.evaluate(
+    async ({ sent, files }) => {
+      const { captureWebShare } = await import(/* @vite-ignore */ '/src/lib/shareInbox.ts');
+      const form = new FormData();
+      for (const [name, value] of Object.entries(sent)) form.set(name, value);
+      for (const { name, type, size } of files)
+        form.append('files', new File(['x'.repeat(size)], name, { type }));
+      const share = await captureWebShare(form);
+      if (!('id' in share)) throw new Error(share.error);
+      await share.stored;
+      return share.id as string;
+    },
+    { sent, files },
+  );
 }
+
+const text = (name: string, size = 20): SentFile => ({ name, type: 'text/plain', size });
+const fileList = (page: Page) => capture(page).getByRole('list', { name: 'Files to attach' });
+const taskFiles = (page: Page) => page.getByRole('region', { name: 'Files', exact: true });
+const onServer = async (page: Page, account: Account) =>
+  (await shapeRows(page.request, 'attachments', account.headers))
+    .map(({ name, status, task_id }) => `${name} ${status} ${task_id}`)
+    .sort();
+
+/** How many records the inbox has: the shares, their receipts and the bytes of files. */
+const inboxSize = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<number>((resolve, reject) => {
+        const request = indexedDB.open('throw-incoming-shares');
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const count = request.result.transaction('shares').objectStore('shares').count();
+          count.onsuccess = () => resolve(count.result);
+          request.result.close();
+        };
+      }),
+  );
 
 /** Opens the page that the service worker would, with a share it has kept. */
 async function share(page: Page, sent: Parameters<typeof stage>[1]) {
@@ -299,6 +336,137 @@ test('a share is saved offline, and sent once', async ({ page }) => {
   await expect.poll(() => tasks(page, account), { timeout: APP_LOAD_TIMEOUT }).toEqual(['Offline']);
 });
 
+test('shared files become one task with each of them, once', async ({ page }) => {
+  const account = await signUp(page);
+  await addProject(page, account, 'Catch', 'CAT');
+  const id = await share(page, {
+    text: 'From the trip',
+    files: [text('../../notes.txt'), text('list.txt'), text('extra.txt')],
+  });
+  await expect(title(page)).toHaveValue('From the trip', { timeout: APP_LOAD_TIMEOUT });
+  await expect(fileList(page).getByRole('listitem')).toHaveCount(3);
+  await fileList(page).getByRole('button', { name: 'Leave out extra.txt' }).click();
+  await expect(fileList(page).getByRole('listitem')).toHaveCount(2);
+  // Nothing is lost by a reload, and what was left out stays out.
+  await expect.poll(() => inboxSize(page)).toBe(3);
+  await page.reload();
+  await expect(fileList(page).getByRole('listitem')).toHaveCount(2, { timeout: APP_LOAD_TIMEOUT });
+  await capture(page).getByRole('button', { name: 'Create task' }).click();
+  await expect(taskTitle(page)).toHaveValue('From the trip');
+  await expect(taskFiles(page)).toContainText('notes.txt');
+  await expect(taskFiles(page)).toContainText('list.txt');
+  await expect
+    .poll(() => onServer(page, account), { timeout: APP_LOAD_TIMEOUT })
+    .toEqual([`list.txt ready ${id}`, `notes.txt ready ${id}`]);
+  // Only the receipt is left.
+  await expect.poll(() => inboxSize(page)).toBe(1);
+
+  await page.goto(`/share?id=${id}`);
+  await expectNothingWaits(page);
+  expect(await tasks(page, account)).toEqual(['From the trip']);
+  expect(await onServer(page, account)).toHaveLength(2);
+});
+
+test('files of an app that was closed before it attached them are attached once', async ({
+  page,
+}) => {
+  const account = await signUp(page);
+  await addProject(page, account, 'Catch', 'CAT');
+  const id = await share(page, { files: [text('a.txt'), text('b.txt')] });
+  await expect(title(page)).toHaveAttribute('placeholder', '2 files', {
+    timeout: APP_LOAD_TIMEOUT,
+  });
+  await waitForDeviceSync(page);
+  // The task is made and one file is attached, but the share does not know of either yet.
+  await page.evaluate(async (id) => {
+    const load = (name: string) => import(/* @vite-ignore */ `/src/lib/${name}.ts`);
+    const { insertTask } = await load('tasks');
+    const { projectsCollection, waitForPendingWritesStored } = await load('collections');
+    const { addAttachment } = await load('attachments');
+    const { getIncomingShare } = await load('shareInbox');
+    insertTask([...projectsCollection.keys()][0], { id, title: '2 files' });
+    await waitForPendingWritesStored();
+    const [file] = (await getIncomingShare(id)).files;
+    await addAttachment(id, new File(['x'.repeat(20)], file.name), null, file.id);
+  }, id);
+  await page.reload();
+  await expect
+    .poll(() => onServer(page, account), { timeout: APP_LOAD_TIMEOUT })
+    .toEqual([`a.txt ready ${id}`, `b.txt ready ${id}`]);
+  await expectNothingWaits(page);
+  await expect.poll(() => inboxSize(page)).toBe(1);
+  expect(await tasks(page, account)).toEqual(['2 files']);
+});
+
+test('shared files are kept offline, and sent with a connection', async ({ page }) => {
+  const account = await signUp(page);
+  await addProject(page, account, 'Catch', 'CAT');
+  await waitForShapeRow(page, 'projects', 'Catch');
+  await waitForShapeRow(page, 'statuses', 'backlog');
+  await waitForDeviceSync(page);
+  const api = await connection(page);
+  api.down();
+  const id = await share(page, { files: [text('Plan.txt')] });
+  // Without words, the task is called after its files.
+  await expect(title(page)).toHaveAttribute('placeholder', 'Plan', { timeout: APP_LOAD_TIMEOUT });
+  await capture(page).getByRole('button', { name: 'Create task' }).click();
+  await expect(taskTitle(page)).toHaveValue('Plan');
+  await expect(taskFiles(page)).toContainText('Plan.txt');
+  await expect.poll(() => isDealtWith(page, id)).toBe(true);
+  await page.reload();
+  await expect(taskFiles(page)).toContainText('Plan.txt', { timeout: APP_LOAD_TIMEOUT });
+  expect(await onServer(page, account)).toEqual([]);
+  await api.up(page);
+  await expect
+    .poll(() => onServer(page, account), { timeout: APP_LOAD_TIMEOUT })
+    .toEqual([`Plan.txt ready ${id}`]);
+});
+
+test('a file the server would not take is refused, and a canceled share leaves none', async ({
+  page,
+}) => {
+  const account = await signUp(page);
+  await addProject(page, account, 'Catch', 'CAT');
+  await page.route('**/api/attachments/limits*', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), maxBytes: 1024 } });
+  });
+  const id = await share(page, { text: 'Words', files: [text('big.txt', 3000), text('ok.txt')] });
+  await expect(page.getByText('“big.txt” was not attached')).toBeVisible({
+    timeout: APP_LOAD_TIMEOUT,
+  });
+  await expect(page.getByText('this server takes files up to 1 KB')).toBeVisible();
+  await expect(fileList(page).getByRole('listitem')).toHaveCount(1);
+  await expect(fileList(page)).toContainText('ok.txt');
+  await expect.poll(() => inboxSize(page)).toBe(2);
+  await title(page).press('Escape');
+  await expect(capture(page)).toHaveCount(0);
+  await expect.poll(() => isDealtWith(page, id)).toBe(true);
+  expect(await inboxSize(page)).toBe(1);
+  expect(await tasks(page, account)).toEqual([]);
+});
+
+test('a server without attachments still takes the words', async ({ page }) => {
+  await page.route('**/api/compatibility', async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    await route.fulfill({
+      response,
+      json: { ...body, attachments: undefined, attachmentSync: undefined },
+    });
+  });
+  const account = await signUp(page);
+  await addProject(page, account, 'Catch', 'CAT');
+  const id = await share(page, { text: 'Only words', files: [text('a.txt')] });
+  await expect(title(page)).toHaveValue('Only words', { timeout: APP_LOAD_TIMEOUT });
+  await expect(capture(page).getByText('This server doesn’t take files.')).toBeVisible();
+  await expect(fileList(page)).toHaveCount(0);
+  await capture(page).getByRole('button', { name: 'Create task' }).click();
+  await expect.poll(() => tasks(page, account)).toEqual(['Only words']);
+  await expect.poll(() => isDealtWith(page, id)).toBe(true);
+  expect(await inboxSize(page)).toBe(1);
+});
+
 test('a share waits for a first project', async ({ page }) => {
   const account = await signUp(page);
   await share(page, { text: 'Early' });
@@ -311,12 +479,12 @@ test('a share waits for a first project', async ({ page }) => {
 
 test('a share that cannot be opened says why', async ({ page }) => {
   await page.goto('/share?error=empty');
-  await expect(page.getByText('The other app did not send any text or link.')).toBeVisible({
+  await expect(page.getByText('The other app did not send anything.')).toBeVisible({
     timeout: APP_LOAD_TIMEOUT,
   });
   // Only the app's own words: anyone can write an address.
   await page.goto('/share?error=Call%20this%20number');
-  await expect(page.getByText('The other app did not send any text or link.')).toBeVisible();
+  await expect(page.getByText('The other app did not send anything.')).toBeVisible();
   await expect(page.getByText('Call this number')).toHaveCount(0);
 });
 
@@ -327,7 +495,7 @@ test.describe('the service worker of a production build', () => {
   );
 
   test('takes a share offline, as the installed app’s share target', async ({ page, context }) => {
-    test.slow();
+    test.setTimeout(8 * APP_LOAD_TIMEOUT);
     // Installed before signing in, as people do. Over HTTP/1.1 the signed-in app's live shapes hold
     // all six connections, and the service worker's downloads would wait for them.
     await page.goto('/login');
@@ -335,7 +503,11 @@ test.describe('the service worker of a production build', () => {
     const account = await signUp(page);
     for (const icon of ['stable', 'preview', 'dev']) {
       const manifest = await (await page.request.get(`/manifest-${icon}.webmanifest`)).json();
-      expect(manifest.share_target).toMatchObject({ action: '/share', method: 'POST' });
+      expect(manifest.share_target).toMatchObject({
+        action: '/share',
+        method: 'POST',
+        params: { files: [{ name: 'files', accept: ['*/*'] }] },
+      });
     }
     await addProject(page, account, 'Catch', 'CAT');
     await expect(page.getByRole('heading', { name: 'Catch', exact: true })).toBeVisible({
@@ -370,18 +542,41 @@ test.describe('the service worker of a production build', () => {
         input.value = value;
         form.append(input);
       }
+      const files = document.createElement('input');
+      files.type = 'file';
+      files.name = 'files';
+      files.multiple = true;
+      const data = new DataTransfer();
+      // Large enough that it is still being stored when the page opens.
+      data.items.add(new File([new Uint8Array(30_000_000)], 'Clip.bin'));
+      data.items.add(new File(['words'], 'Notes.txt', { type: 'text/plain' }));
+      files.files = data.files;
+      form.append(files);
       document.body.append(form);
       form.submit();
     }, LINK);
     await expect(title(page)).toHaveValue('From another app', { timeout: APP_LOAD_TIMEOUT });
     await expect(description(page)).toHaveValue(LINK);
+    await expect(fileList(page).getByRole('listitem')).toHaveCount(2);
+    await expect(capture(page).getByText('Getting the files')).toHaveCount(0);
     await capture(page).getByRole('button', { name: 'Create task' }).click();
     await expect(taskTitle(page)).toHaveValue('From another app');
+    await expect(taskFiles(page)).toContainText('Notes.txt');
+    await expect.poll(() => inboxSize(page)).toBe(1);
     await page.reload();
     await expect(taskTitle(page)).toHaveValue('From another app', { timeout: APP_LOAD_TIMEOUT });
     await context.setOffline(false);
     await expect
       .poll(() => tasks(page, account), { timeout: APP_LOAD_TIMEOUT })
       .toEqual(['From another app']);
+    await expect
+      .poll(async () => (await onServer(page, account)).map((file) => file.split(' ', 2)), {
+        // Each request waits for a live shape to give up its connection, up to 20 seconds.
+        timeout: 4 * APP_LOAD_TIMEOUT,
+      })
+      .toEqual([
+        ['Clip.bin', 'ready'],
+        ['Notes.txt', 'ready'],
+      ]);
   });
 });

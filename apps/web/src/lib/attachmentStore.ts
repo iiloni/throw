@@ -139,16 +139,21 @@ export class AttachmentStore {
   }
 
   /**
-   * Keeps a new file and what is to be done with it, both or neither. Copies of files that the
-   * server has make room for it if the browser gives no more.
+   * Keeps a new file and what is to be done with it, both or neither. One that is on its way
+   * already stays as it is. Copies of files that the server has make room for it if the browser
+   * gives no more.
    */
   add(upload: Upload, blob: Blob) {
     const put = () =>
       this.run(
         'readwrite',
         ({ uploads, files }) => {
-          uploads.put(upload);
-          files.put({ key: originalKey(upload.id), blob } satisfies StoredFile);
+          const there = uploads.getKey(upload.id);
+          there.onsuccess = () => {
+            if (there.result !== undefined) return;
+            uploads.put(upload);
+            files.put({ key: originalKey(upload.id), blob } satisfies StoredFile);
+          };
           return { result: undefined };
         },
         // Until the server has it, this can be the only copy.

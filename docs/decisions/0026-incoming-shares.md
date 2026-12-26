@@ -21,8 +21,7 @@ app's private files until the page has it. The installed web app has a `share_ta
 of every icon. Its service worker stores the form and answers with a redirect to `/share?id=…`, so
 this works offline and the text stays out of addresses. Should the app have lost its worker, the
 server answers with a page that asks to share again. Both end in `throw-incoming-shares`, an
-IndexedDB database that needs no account. Its records are Catch's, `files` included, which is always
-empty until Throw takes files.
+IndexedDB database that needs no account.
 
 **A share belongs to one account.** It goes to the account in use when it arrives. If a session has
 just ended and the sign-in page asks for that account, it goes to that one, and waits for it. If nobody uses the app, it
@@ -40,6 +39,36 @@ the app again when it restores the activity or opens it from Recents. `MainActiv
 share with an ordinary start. `IncomingSharesPlugin` takes a share out of its intent, as Capacitor hands
 plugins the intent of a start twice.
 
+**Files are listed at once and arrive behind the window.** Many videos take a while to copy, and a
+blank screen would look broken. A share is stored first with its files' names. Their bytes follow one
+by one, each in a record of its own beside the shares, so that claiming or changing a share copies
+none of them. The window lists what still comes and saves once all of it is there. On Android the
+plugin copies them off the UI thread, and the WebView streams each into the inbox, so no file crosses
+the bridge as text. The page reads each stream in pieces instead of calling
+`response.blob()`: the WebView's blobs share a store of about 6% of the phone's disk, which is
+emptied only by garbage collections, and a whole file read that way causes none. In the web app the service worker stores them after its redirect, under a Web
+Lock. A page that gets that lock knows that nothing more comes.
+
+**A file is attached once.** Its id is made when it arrives and is the attachment's id too. Saving
+first stores the task, then attaches the files one after the other and takes each out of the share.
+An app that is closed anywhere in between goes on at its next start: the task's id says that it was
+saved, and an id that is an attachment already adds nothing. A file that the device had no room to
+attach stays in the share and is tried again at the next two starts, as it can be the only copy. The
+upload queue has the files from there ([0025](0025-attachments.md)), so this works offline.
+
+**Shared files are not trusted.** Only `content:` addresses are read, and none of Throw's own
+providers, which could reach its private files. A name loses its path, control characters and those
+that turn text around. An announced size only refuses early; what counts is what was copied. A share
+holds up to 20 files of 1 GiB, and copying stops at that size, or when the phone would be left with
+less than 200 MB. The server's own, usually lower, limit is checked in the window. A file that is
+refused or cut off is left out with its reason, and the rest is kept.
+
+**Nothing stays behind.** Canceling, leaving a file out and signing out delete the bytes with their
+record. The plugin asks the inbox before it goes on copying, and remembers that the inbox had a
+share, so one that was cleared by a sign-out does not come back for the next account. A file of
+which nothing came for two minutes counts as cut off, and holds up no other once it is left out. After
+a kill, half a file is deleted at the next start and reported as not sent.
+
 **What was shared is plain text.** Control characters go, the text is cut at 20,000 characters, and
 only `http` and `https` addresses become links. Throw opens or fetches nothing until the task is saved.
 Then the server may preview its links, as for any task (ADR 0020). `/share` shows only its own error
@@ -47,14 +76,22 @@ messages, never one from the address.
 
 ## Left out
 
-- Files, which come next. The Android filters and the manifest offer Throw for text only.
 - Another workspace's projects. The window lists those of the open workspace.
 - iOS, which has no share target for web apps.
 
 ## Compatibility
 
-No request, shape or stored task changes, and an older server needs none. A share that is not yet
-saved is only on its device.
+No request, shape or stored task changes, and an older server needs none. One that takes no files gets
+the text alone, and the window says so. Shares stored before files came open as they did: the
+database keeps its version, and what is new has defaults. A share that is not yet saved is only on its
+device.
+
+## Consequences
+
+- A shared file is on the device up to three times for a moment: the plugin's copy, the inbox's and
+  the upload queue's. Copying leaves room for that.
+- A link that comes with only a picture is taken without it. Browsers add one of the page for the
+  share menu to show.
 
 ## Verification
 

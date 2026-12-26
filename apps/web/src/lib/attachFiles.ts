@@ -5,7 +5,7 @@ import { haptics } from './haptics';
 import { createStore } from './store';
 
 /** Tells the user which files were left out, in one message however many there are. */
-function tellRefused(refused: readonly RefusedFile[]) {
+export function tellRefused(refused: readonly RefusedFile[]) {
   const [first] = refused;
   if (!first) return;
   haptics.warning();
@@ -43,24 +43,26 @@ function reveal(id: string) {
 
 /**
  * Adds files that were accepted, in order. Resolves with the ids of those the device kept, and with
- * the files that it could not, of which the user is told.
+ * the files that it could not, of which the user is told. `fileIds` are the ids they get, if it matters, and `note` ends what the user is told.
  */
 export async function addFiles(
   taskId: string,
   files: readonly File[],
   commentId: string | null = null,
+  fileIds: readonly string[] = [],
+  note = '',
 ) {
   const ids: string[] = [];
   const failed: File[] = [];
   const refused: RefusedFile[] = [];
-  for (const file of files) {
+  for (const [index, file] of files.entries()) {
     try {
-      ids.push(await addAttachment(taskId, file, commentId));
+      ids.push(await addAttachment(taskId, file, commentId, fileIds[index]));
     } catch (error) {
       failed.push(file);
       refused.push({
         name: file.name,
-        reason: error instanceof Error ? error.message : 'This device could not keep it.',
+        reason: `${error instanceof Error ? error.message : 'This device could not keep it.'}${note}`,
       });
     }
   }

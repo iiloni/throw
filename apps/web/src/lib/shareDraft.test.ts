@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { plainDescription, shareDraft } from './shareDraft';
+import { plainDescription, shareDraft, titleForFiles } from './shareDraft';
 
 const link = 'https://example.com/a/page?x=1#part';
 const draft = (sent: { title?: string; text?: string; url?: string }) => {
@@ -8,8 +8,6 @@ const draft = (sent: { title?: string; text?: string; url?: string }) => {
     title: '',
     text: '',
     url: '',
-    userId: null,
-    complete: false,
     ...sent,
   });
   return { title, notes };
@@ -89,5 +87,19 @@ describe('the description', () => {
 
   it('is none without words', () => {
     expect(plainDescription(' \n ')).toBeNull();
+  });
+});
+
+describe('the title of a share that is only files', () => {
+  const named = (name: string, type = 'image/jpeg') => ({ name, type });
+  it.each([
+    ['nothing', [], ''],
+    ['one, without its extension', [named('Beach day.jpg')], 'Beach day'],
+    ['a name that is all extension', [named('.env', '')], '.env'],
+    ['a dot in a sentence', [named('v1. The plan')], 'v1. The plan'],
+    ['several of a kind', [named('a.jpg'), named('b.png', 'image/png')], '2 images'],
+    ['several kinds', [named('a.jpg'), named('b.mp4', 'video/mp4')], '2 files'],
+  ])('%s', (_, files, expected) => {
+    expect(titleForFiles(files)).toBe(expected);
   });
 });
