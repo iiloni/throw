@@ -60,10 +60,13 @@ export async function workDir(backupsDir: string) {
 export async function clearStaleWork(backupsDir: string, now = Date.now()) {
   const root = join(backupsDir, WORK);
   for (const name of await readdir(root).catch(() => [])) {
-    const info = await stat(join(root, name)).catch(() => null);
-    if (info && now - info.mtimeMs > STALE_WORK_MS) {
-      await rm(join(root, name), { recursive: true, force: true });
-    }
+    const dir = join(root, name);
+    // Its files too: a large one is written for hours without changing its directory.
+    const paths = [dir, ...(await readdir(dir).catch(() => [])).map((file) => join(dir, file))];
+    const infos = await Promise.all(paths.map((path) => stat(path).catch(() => null)));
+    const written = Math.max(...infos.map((info) => info?.mtimeMs ?? 0));
+    if (written > 0 && now - written > STALE_WORK_MS)
+      await rm(dir, { recursive: true, force: true });
   }
 }
 
@@ -302,10 +305,18 @@ export async function readSchedule(backupsDir: string): Promise<ScheduleState> {
 export const writeSchedule = (backupsDir: string, state: ScheduleState) =>
   writeState(backupsDir, SCHEDULE, state);
 
+export const writeState = (backupsDir: string, file: string, state: unknown) =>
+  writeNote(backupsDir, file, `${JSON.stringify(state, null, 2)}\n`);
+
 /** Writes what the server remembers beside its backups, whole or not at all. */
-export async function writeState(backupsDir: string, file: string, state: unknown) {
+export async function writeNote(backupsDir: string, file: string, text: string) {
   await mkdir(backupsDir, { recursive: true, mode: 0o700 });
   const temporary = join(backupsDir, `.${file}.${randomUUID()}.tmp`);
-  await writeFile(temporary, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
-  await rename(temporary, join(backupsDir, file));
+  try {
+    await writeFile(temporary, text, { mode: 0o600 });
+    await rename(temporary, join(backupsDir, file));
+  } finally {
+    // A full disk would leave another at every try.
+    await rm(temporary, { force: true });
+  }
 }

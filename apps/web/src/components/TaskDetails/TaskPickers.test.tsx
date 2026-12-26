@@ -19,6 +19,7 @@ vi.mock('@/lib/tasks', () => ({ sendTask: fake.send, updateTask: fake.update }))
 vi.mock('@/lib/tags', () => ({ setPrimaryTag: fake.primary, setSecondaryTag: fake.secondary }));
 vi.mock('@/lib/syncStatus', () => ({ useAwaitingSync: () => false }));
 vi.mock('@/lib/collections', () => ({
+  signedInUserId: null,
   useTags: () => ({ tags: fake.tags, isLoading: false }),
   useTaskTags: () => ({ taskTags: fake.taskTags, isLoading: false }),
 }));
@@ -233,6 +234,18 @@ it('offers Link a task inside More task actions', () => {
   render(<TaskActions task={task} statuses={statuses} onDone={vi.fn()} onLink={onLink} />);
   fireEvent.click(screen.getByRole('button', { name: 'Link a task' }));
   expect(onLink).toHaveBeenCalledOnce();
+});
+
+it('offers the reminder there only where the server keeps reminders, and says when it rings', () => {
+  const onReminder = vi.fn();
+  const props = { task, statuses, onDone: vi.fn() };
+  const { rerender } = render(<TaskActions {...props} />);
+  expect(screen.queryByRole('button', { name: 'Set a reminder' })).toBeNull();
+  rerender(<TaskActions {...props} onReminder={onReminder} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Set a reminder' }));
+  expect(onReminder).toHaveBeenCalledOnce();
+  rerender(<TaskActions {...props} onReminder={onReminder} reminder="Reminder: Tomorrow, 08:00" />);
+  expect(screen.getByRole('button', { name: 'Reminder: Tomorrow, 08:00' })).toBeVisible();
 });
 
 it('offers Link to GitHub there only while the project has something on GitHub', () => {

@@ -102,6 +102,7 @@ vi.mock('@/components/AppShell/shell', () => ({
 }));
 
 vi.mock('@/lib/collections', () => ({
+  signedInUserId: null,
   useStatuses: () => ({ statuses, isLoading: false }),
   useTags: () => ({ tags, isLoading: false }),
   useTasks: () => ({ tasks: [], isLoading: false }),

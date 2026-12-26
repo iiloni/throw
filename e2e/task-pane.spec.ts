@@ -1678,7 +1678,7 @@ test('task size picker and optional card badge work on both boards', async ({ pa
   await newTag(page.request, account, account.projectId, { name: 'Design', color: 'teal' });
   const dock = controls(page);
   await expect(dock.getByRole('button', { name: 'Tags: none. Change' })).toBeVisible();
-  await expect(dock.getByRole('button', { name: 'Set a reminder', exact: true })).toBeVisible();
+  await expect(dock.getByRole('button', { name: 'Attach files', exact: true })).toBeVisible();
   await expect(dock.getByRole('button')).toHaveCount(6);
   const sizeButton = (size: string) => dock.getByRole('button', { name: `Size: ${size}. Change` });
   const picker = page.getByRole('radiogroup', { name: 'Size', exact: true });

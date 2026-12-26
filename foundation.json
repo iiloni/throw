@@ -1,6 +1,6 @@
 {
   "source": "iiloni/foundation",
-  "commit": "c2baba72ad3f87bb3503ad3ac5549d4c5b2d7637",
+  "commit": "c6bc8c0a34468c40c64eaa72df574818dfd96ce5",
   "app": {
     "slug": "throw",
     "name": "Throw",
@@ -21,6 +21,8 @@
     "apps/web/src/lib/shapeRetry.test.ts": "554eba69971ea837f9218bf70d6eddb0ca322fa98b84037255c2ad6e426b1ab1",
     "apps/web/src/lib/shapeRetry.ts": "8a9056a31b6b18b35ff4007beda54c83b2513f42e86166e727f0d15d14120633",
     "e2e/fixtures.ts": "b99382040442af03f34ab1013b613a543310d6e500b532893e6d15a914215c48",
+    "scripts/android-device.sh": "717f27948a373d45a7c685ef2d64199273076abf1fea4fd67393f2d5314c9ffd",
+    "scripts/android-device.test.ts": "fc2a73d7f7ca5b651d20e0e57285e72833aab10156da30f7689f240ff685ea5d",
     "scripts/change-scope.ts": "389020aa6a73a33559712e2555f4106dc2659a9a1c2f00c377a11256203744e1",
     "scripts/changelog.ts": "134e5a93c39fa7ad9f93c7e6f3f0d732fd118d2107e6463105ab9f98954597c8",
     "scripts/ci-check.sh": "9b4b8990bb9e5ce267ef497e725b0d55652776eacbb0d595e6ba4d527abe2809",

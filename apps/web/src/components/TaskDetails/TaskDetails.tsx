@@ -19,7 +19,15 @@ import {
   Trash2,
 } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import {
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { toast } from 'sonner';
 import { z } from 'zod';
 import { ShellContext } from '@/components/AppShell/shell';
@@ -53,11 +61,17 @@ import {
   useScrollEdges,
   useScrollToBottom,
 } from '@/components/ScrollToBottom/ScrollToBottom';
+import { DropVeil } from '@/components/TaskFiles/DropVeil';
+import { FilesRoom, TaskFiles } from '@/components/TaskFiles/TaskFiles';
+import { useFileTarget } from '@/components/TaskFiles/useFileTarget';
 import { TaskGithubLinks } from '@/components/TaskGithubLinks/TaskGithubLinks';
 import { useCanLinkGithub } from '@/components/TaskGithubLinks/useCanLinkGithub';
 import { TaskRelations, useRelationGroups } from '@/components/TaskRelations/TaskRelations';
 import { TaskTags } from '@/components/TaskTags/TaskTags';
 import { ScrollArea, ScrollAreaViewport, ScrollBar } from '@/components/ui/scroll-area';
+import { attachToTask } from '@/lib/attachFiles';
+import { attachmentLimits } from '@/lib/attachmentLimits';
+import { useTaskAttachments } from '@/lib/attachments';
 import {
   useGithubReleases,
   useTags,
@@ -66,7 +80,7 @@ import {
   useTaskReminder,
   useTaskTags,
 } from '@/lib/collections';
-import { useRemindersSupport } from '@/lib/compatibility';
+import { useAttachmentsSupport, useRemindersSupport } from '@/lib/compatibility';
 import { sortGithubLinks, useShownGithubLinks } from '@/lib/githubLinks';
 import { taskReleases } from '@/lib/githubReleases';
 import { haptics } from '@/lib/haptics';
@@ -231,6 +245,20 @@ export function TaskDetails({
   );
   // Web links in the description and comments, past those its GitHub links already show.
   const { links: webLinks, isLoading: webLinksLoading } = useTaskLinkPreviews(task, githubLinks);
+  const { attachments, isLoading: filesLoading } = useTaskAttachments(task.id);
+  const ownFiles = useMemo(() => attachments.filter((file) => !file.commentId), [attachments]);
+  const commentFiles = useMemo(() => attachments.filter((file) => file.commentId), [attachments]);
+  const canAttach = useAttachmentsSupport();
+  const attach = (files: File[]) => void attachToTask(task, files);
+  const askLimits = () => void attachmentLimits(task.workspaceId);
+  // Files dropped on the task or pasted in it, except in a comment being written, are the task's.
+  const pane = useRef<HTMLDivElement>(null);
+  const isFilesOver = useFileTarget(pane, {
+    enabled: canAttach && state.openTaskId === task.id,
+    isPage: true,
+    onFiles: attach,
+    onNear: askLimits,
+  });
   const githubPending = githubLoading || releasesLoading || bindingsLoading;
   // Shared by the timeline's two copies while it moves between the card and its own pane.
   const [composingFor, setComposingFor] = useState<string | null>(null);
@@ -249,6 +277,7 @@ export function TaskDetails({
     paneWidth: phone ? null : paneWidth,
     sources: [
       { has: hasTags, loading: tagsLoading || taskTagsLoading },
+      { has: ownFiles.length > 0, loading: filesLoading },
       { has: task.parentId === null && children.length > 0, loading: false },
       { has: relationGroups.length > 0, loading: relationsLoading },
       { has: githubLinks.length > 0, loading: githubLoading },
@@ -365,6 +394,8 @@ export function TaskDetails({
         content: relations(),
         add: addLinks,
       }}
+      files={commentFiles}
+      canAttach={canAttach}
       variant={variant}
       active={active}
       composer={{ taskId: composingFor, set: setComposingFor }}
@@ -450,6 +481,12 @@ export function TaskDetails({
       )}
     </section>
   );
+  /** The task's files, inline below the description or in the column. */
+  const files = (placement: 'inline' | 'column') => (
+    <FilesRoom open={ownFiles.length > 0} loading={filesLoading} placement={placement}>
+      <TaskFiles files={ownFiles} onAttach={canAttach ? attach : undefined} onNear={askLimits} />
+    </FilesRoom>
+  );
   const card = (
     <ScrollArea
       data-task-card=""
@@ -506,6 +543,9 @@ export function TaskDetails({
           </Fold>
           <TaskRefusalNotice key={`notice:${task.id}`} taskId={task.id} />
           <TaskDescription task={task} recovery={recovery} onControls={setDescriptionControls} />
+          <Fold data-fold="files" amount={column.inline} hidden={column.fits}>
+            {column.inlineMounted && files('inline')}
+          </Fold>
           {task.parentId === null && (
             <Fold data-fold="subtasks" amount={column.closed} hidden={column.open}>
               {/* Flush with the task, as Catch lists a note's links below it. */}
@@ -539,6 +579,8 @@ export function TaskDetails({
   );
   return (
     <motion.div
+      ref={pane}
+      data-file-target=""
       className={cn(
         'relative flex min-h-0 flex-1 flex-col pb-[var(--keyboard)]',
         // A workspace stops at its widest and stands centred in the pane.
@@ -717,6 +759,7 @@ export function TaskDetails({
           card={card}
         >
           {tagRow}
+          {files('column')}
           {task.parentId === null && subtasks('column')}
           <div className="flex flex-col gap-2">
             {linkCount > 0 ? (
@@ -728,6 +771,10 @@ export function TaskDetails({
           </div>
         </TaskColumnFrame>
       )}
+      <DropVeil
+        shown={isFilesOver}
+        label={`Drop to attach to ${taskIdentifier(project, task) ?? 'this task'}`}
+      />
       {!phone && <TaskDrawer task={task} statuses={statuses} />}
       {phone && (
         // The dock's width and place: its glass tops out 1.75rem above the safe area (or the

@@ -32,7 +32,7 @@ test('dev.sh waits for a slot before it runs a check', { timeout: 20_000 }, asyn
   const bin = join(dir, 'bin');
   const turnDir = join(dir, 'turns');
   for (const path of [scripts, bin, turnDir]) mkdirSync(path);
-  for (const name of ['dev.sh', 'turn-queue.sh', 'worktree-processes.sh']) {
+  for (const name of ['dev.sh', 'turn-queue.sh', 'worktree-processes.sh', 'android-device.sh']) {
     copyFileSync(join(import.meta.dirname, name), join(scripts, name));
   }
   writeFileSync(join(bin, 'docker'), '#!/bin/sh\necho admitted\n', { mode: 0o755 });

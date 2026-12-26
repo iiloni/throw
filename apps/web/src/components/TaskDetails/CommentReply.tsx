@@ -39,6 +39,9 @@ export function lightComment(item: HTMLElement) {
   }
 }
 
+/** What stands for a comment that has files and no text. */
+const NO_TEXT = 'Attached files';
+
 /**
  * The quote a reply opens with: who wrote the comment it answers and how that starts, on one
  * line. Pressing it goes to that comment. `target` is null once the comment is gone.
@@ -56,7 +59,7 @@ export function ReplyQuote({ target }: { target: Comment | null }) {
 
 function Quote({ target, reducedMotion }: { target: Comment; reducedMotion: boolean }) {
   const name = useSpeaker(target);
-  const excerpt = commentExcerpt(target.body, 140, useMentionNames(target.workspaceId));
+  const excerpt = commentExcerpt(target.body, 140, useMentionNames(target.workspaceId)) || NO_TEXT;
   return (
     <button
       type="button"
@@ -154,7 +157,7 @@ function BannerText({ target }: { target: Comment }) {
 }
 
 function Excerpt({ target }: { target: Comment }) {
-  return commentExcerpt(target.body, 140, useMentionNames(target.workspaceId));
+  return commentExcerpt(target.body, 140, useMentionNames(target.workspaceId)) || NO_TEXT;
 }
 
 function useSpeaker(target: Comment) {

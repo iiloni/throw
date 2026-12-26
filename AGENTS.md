@@ -51,7 +51,8 @@ checkout's stack. Never hard-code container or project names.
 - `gh workflow run e2e.yml --ref <pushed branch> -f specs=<file> -f repeat=20`: long or repeated
   Playwright runs, on GitHub instead of this machine (`docs/ci.md`, "Chosen E2E tests").
 - `./scripts/dev.sh generate`: create a migration after editing `apps/server/src/db/schema.ts`.
-- `./scripts/dev.sh android`: install Throw Dev on a device (`DEVELOPMENT.md`).
+- `./scripts/dev.sh android --target <device>`: install Throw Dev (`DEVELOPMENT.md`). Agents always
+  name a device: an emulator they started, never a phone unless the owner asks.
 - `./scripts/dev.sh backup <command>`, `production-smoke`: backups (`docs/backups.md`) and a
   disposable production boot, migration, backup and restore check.
 - `./scripts/dev.sh logs app`, `psql`, `shell`, `seed`, `reset -y`, `down`: see

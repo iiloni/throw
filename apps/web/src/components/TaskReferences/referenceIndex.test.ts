@@ -2,7 +2,7 @@ import type { Project, Status, Tag, Task, TaskRelation, TaskTag } from '@throw/s
 import { describe, expect, it, vi } from 'vitest';
 import { buildReferenceIndex, type ReferenceSources } from './referenceIndex';
 
-vi.mock('@/lib/collections', () => ({}));
+vi.mock('@/lib/collections', () => ({ signedInUserId: null }));
 
 const project = (id: string, key: string | null, extra: Partial<Project> = {}): Project => ({
   id,

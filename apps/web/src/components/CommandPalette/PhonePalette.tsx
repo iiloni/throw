@@ -452,7 +452,7 @@ function CaptureControls({
         }
         // Opening a picker moves focus off the title, which puts the keyboard away.
         onOpen={(next) => {
-          if (next !== 'more' && next !== 'size' && next !== 'reminder') onPanel(next);
+          if (next === 'status' || next === 'priority' || next === 'tags') onPanel(next);
         }}
         controlProps={(next) => ({ 'aria-expanded': next === panel })}
         tooltips={false}
