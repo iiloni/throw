@@ -284,13 +284,15 @@ function nameOf(file: File) {
  * Attaches a file to a task, or to a comment on it that the user wrote, offline too. Resolves with
  * its id once the device has kept it: from then on it shows and is sent, also after a reload.
  * Rejects when the device could not, with a message for the user. The server can still refuse it,
- * which its `upload` then says.
+ * which its `upload` then says. With an `id` that is a file already, nothing is added.
  */
 export async function addAttachment(
   taskId: string,
   file: File,
   commentId: string | null = null,
+  id = uuidv7(),
 ): Promise<string> {
+  if (attachmentsCollection.has(id)) return id;
   const task = tasksCollection.get(taskId);
   if (!task) throw new Error('Task not found');
   if (commentId && requireCommentAuthor(commentId).taskId !== taskId)
@@ -303,7 +305,6 @@ export async function addAttachment(
   // what a browser draws or plays keeps its type.
   const isPlain = attachmentKind(mimeType) === 'file';
   const copy = file.slice(0, file.size, isPlain ? 'application/octet-stream' : mimeType);
-  const id = uuidv7();
   try {
     await store.add(
       {

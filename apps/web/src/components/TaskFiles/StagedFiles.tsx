@@ -6,20 +6,20 @@ import { IconButton } from '@/components/IconButton/IconButton';
 import { formatSize } from '@/lib/fileSize';
 import { haptics } from '@/lib/haptics';
 import { curves, springs } from '@/lib/motion';
-import { type StagedFile, unstageFile } from '@/lib/stagedFiles';
+import { hasArrived, type ListedFile } from '@/lib/stagedFiles';
 import { cn } from '@/lib/utils';
 import { splitName } from './fileText';
 
 const kindIcon = { image: ImageIcon, video: Video, audio: AudioLines, file: FileIcon };
 
-/** The files a comment being written will have, each with a cross to leave it out. */
+/** The files that a comment or task being written will have, each with a cross to leave it out. */
 export function StagedFiles({
-  draft,
   files,
+  onLeaveOut,
   className,
 }: {
-  draft: string;
-  files: readonly StagedFile[];
+  files: readonly ListedFile[];
+  onLeaveOut: (id: string) => void;
   className?: string;
 }) {
   const reduced = useReducedMotion();
@@ -40,7 +40,7 @@ export function StagedFiles({
           >
             <AnimatePresence initial={false}>
               {files.map((staged) => (
-                <Staged key={staged.id} draft={draft} staged={staged} />
+                <Staged key={staged.id} staged={staged} onLeaveOut={onLeaveOut} />
               ))}
             </AnimatePresence>
           </ul>
@@ -50,18 +50,20 @@ export function StagedFiles({
   );
 }
 
-function Staged({ draft, staged: { id, file } }: { draft: string; staged: StagedFile }) {
+function Staged({ staged, onLeaveOut }: { staged: ListedFile; onLeaveOut: (id: string) => void }) {
+  const { id, file } = staged;
+  const picture = hasArrived(staged) ? staged.file : null;
   const isPresent = useIsPresent();
   const reduced = useReducedMotion();
   const kind = attachmentKind(file.type);
   const Icon = kindIcon[kind];
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
-    if (kind !== 'image') return;
-    const made = URL.createObjectURL(file);
+    if (kind !== 'image' || !picture) return;
+    const made = URL.createObjectURL(picture);
     setUrl(made);
     return () => URL.revokeObjectURL(made);
-  }, [file, kind]);
+  }, [picture, kind]);
   const [head, tail] = splitName(file.name);
   return (
     <motion.li
@@ -81,6 +83,7 @@ function Staged({ draft, staged: { id, file } }: { draft: string; staged: Staged
             src={url}
             alt=""
             draggable={false}
+            decoding="async"
             // Such as a HEIC photo, which few browsers draw.
             onError={() => setUrl(null)}
             className="size-full object-cover"
@@ -94,7 +97,9 @@ function Staged({ draft, staged: { id, file } }: { draft: string; staged: Staged
           <span className="truncate">{head}</span>
           <span className="shrink-0">{tail}</span>
         </span>
-        <span className="block text-muted-foreground tabular-nums">{formatSize(file.size)}</span>
+        <span className="block text-muted-foreground tabular-nums">
+          {file.size === null ? 'Getting it…' : formatSize(file.size)}
+        </span>
       </span>
       <IconButton
         label={`Leave out ${file.name}`}
@@ -104,7 +109,7 @@ function Staged({ draft, staged: { id, file } }: { draft: string; staged: Staged
         )}
         onClick={() => {
           haptics.selection();
-          unstageFile(draft, id);
+          onLeaveOut(id);
         }}
       >
         <X />

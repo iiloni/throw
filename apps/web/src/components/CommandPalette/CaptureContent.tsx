@@ -1,10 +1,14 @@
 import { ArrowUp, ChevronsUpDown, X } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useShell } from '@/components/AppShell/shell';
+import { StagedFiles } from '@/components/TaskFiles/StagedFiles';
 import { ScrollBox } from '@/components/ui/scroll-area';
+import { useAttachmentsRefused } from '@/lib/compatibility';
+import { checkSharedFiles, leaveOutSharedFile, waitingFiles } from '@/lib/incomingShares';
 import { springs } from '@/lib/motion';
-import type { ShareDraft } from '@/lib/shareDraft';
+import { type ShareDraft, titleForFiles } from '@/lib/shareDraft';
+import { hasArrived, type ListedFile } from '@/lib/stagedFiles';
 import { holdUpdateReload } from '@/lib/useUpdateReloadBlocked';
 import { cn } from '@/lib/utils';
 import {
@@ -16,12 +20,22 @@ import {
 } from './actions';
 import { ProjectBadge, ProjectOptions } from './ProjectOptions';
 
+const noFiles: readonly ListedFile[] = [];
+
+/** The files of the share that a window shows. It keeps them while it leaves. */
+function useSharedFiles(share: ShareDraft | undefined) {
+  const waiting = waitingFiles.use()[share?.id ?? ''];
+  const last = useRef(noFiles);
+  if (waiting) last.current = waiting;
+  return last.current;
+}
+
 /**
  * Catch's quick note for a task: the title, where it lands and create. A project board
  * captures into its own backlog; on the cross-project board a project chip opens a
  * searchable list in place. So does it for what another app shared (ADR 0026), which also shows
- * the description it brings: nobody chose that task's board. The surface around it owns its chrome, gestures, Back and focus
- * on open.
+ * the description and files it brings: nobody chose that task's board. The surface around it owns
+ * its chrome, gestures, Back and focus on open.
  */
 export function CaptureContent({
   actions,
@@ -57,16 +71,32 @@ export function CaptureContent({
   const [error, setError] = useState('');
   const chosen = shell.projects.find((p) => p.id === projectId);
   const backlog = backlogOf(actions.statuses, chosen?.id);
-  const trimmed = title.trim();
+  const shared = useSharedFiles(share);
+  const takesFiles = !useAttachmentsRefused();
+  const files = takesFiles ? shared : noFiles;
+  const isWaiting = !files.every(hasArrived);
+  const shareId = share?.id;
+  const workspaceId = shell.workspace?.id;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: again for each file that arrives
+  useEffect(() => {
+    if (shareId && workspaceId && takesFiles) checkSharedFiles(shareId, workspaceId);
+  }, [shareId, workspaceId, takesFiles, shared]);
+  // What a task of files alone is called if nothing is typed.
+  const namedByFiles = titleForFiles(files.map(({ file }) => file));
+  const trimmed = title.trim() || namedByFiles;
   const tooLong = trimmed.length > MAX_TITLE;
-  const canCreate = trimmed.length > 0 && !tooLong && !!backlog;
+  const canCreate = trimmed.length > 0 && !tooLong && !!backlog && !isWaiting;
   const notice = tooLong
     ? 'Use 500 characters or fewer.'
     : chosen && !backlog
       ? actions.awaitingStatuses
         ? 'Loading statuses…'
         : 'Connect to load this project’s backlog before capturing.'
-      : '';
+      : isWaiting
+        ? 'Getting the files from the other app…'
+        : shared.length > 0 && !takesFiles
+          ? 'This server doesn’t take files. Only the title and text will be saved.'
+          : '';
 
   function closePicker() {
     setChoosing(false);
@@ -84,7 +114,7 @@ export function CaptureContent({
       return;
     }
     const failure = share
-      ? actions.create(chosen?.id, title, {}, { share: { id: share.id, notes } })
+      ? actions.create(chosen?.id, trimmed, {}, { share: { id: share.id, notes } })
       : actions.create(chosen?.id, title);
     setError(failure ?? '');
   }
@@ -112,7 +142,7 @@ export function CaptureContent({
           disabled={disabled}
           rows={1}
           aria-label="Task title"
-          placeholder="Task title"
+          placeholder={namedByFiles || 'Task title'}
           autoComplete="off"
           autoCapitalize="sentences"
           enterKeyHint="done"
@@ -138,6 +168,13 @@ export function CaptureContent({
             value={notes}
             onChange={(event) => setNotes(event.target.value)}
             className="field-sizing-content block w-full resize-none bg-transparent px-5 pb-3 text-base leading-relaxed outline-none [overflow-wrap:anywhere] placeholder:text-muted-foreground md:text-sm"
+          />
+        )}
+        {share && (
+          <StagedFiles
+            files={files}
+            onLeaveOut={(id) => leaveOutSharedFile(share.id, id)}
+            className="px-5 pb-3"
           />
         )}
       </ScrollBox>

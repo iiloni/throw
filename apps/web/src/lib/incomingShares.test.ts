@@ -1,6 +1,6 @@
 import { IDBFactory } from 'fake-indexeddb';
 import { uuidv7 } from 'uuidv7';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   native: false,
@@ -8,6 +8,10 @@ const mocks = vi.hoisted(() => ({
   tasks: new Map<string, unknown>(),
   insertTask: vi.fn(),
   stored: vi.fn(async () => {}),
+  addFiles: vi.fn(async (..._: unknown[]) => {}),
+  tellRefused: vi.fn(),
+  sortFiles: vi.fn(),
+  takesFiles: true,
 }));
 vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: () => mocks.native } }));
 vi.mock('./auth', () => ({
@@ -16,6 +20,9 @@ vi.mock('./auth', () => ({
   currentPath: () => '/',
 }));
 vi.mock('./collections', () => ({ waitForPendingWritesStored: mocks.stored }));
+vi.mock('./attachFiles', () => ({ addFiles: mocks.addFiles, tellRefused: mocks.tellRefused }));
+vi.mock('./attachmentLimits', () => ({ sortFiles: mocks.sortFiles }));
+vi.mock('./compatibility', () => ({ attachmentsRefused: () => !mocks.takesFiles }));
 vi.mock('./startupPhases', () => ({ startupPhases: { whenReady: async () => {} } }));
 vi.mock('./tasks', () => ({
   getTask: (id: string) => mocks.tasks.get(id),
@@ -64,6 +71,12 @@ beforeEach(async () => {
     return { id: fields.id, transaction: { state: 'persisting' } };
   });
   mocks.stored.mockReset().mockResolvedValue(undefined);
+  mocks.addFiles.mockReset().mockResolvedValue(undefined);
+  mocks.tellRefused.mockReset();
+  mocks.sortFiles
+    .mockReset()
+    .mockImplementation(async (_, files) => ({ accepted: files, refused: [] }));
+  mocks.takesFiles = true;
   await load();
 });
 afterEach(() => {
@@ -186,4 +199,138 @@ it('shows a share in one tab at a time', async () => {
   expect(waiting()).toEqual([]);
   first.dismissShare(id);
   await vi.waitFor(() => expect(locks.size).toBe(0));
+});
+
+describe('files', () => {
+  /** A share of files, whose bytes are here but for those named `late`. */
+  async function arriveWithFiles(...names: string[]) {
+    // The Android app's: a browser's service worker would be the one still storing them.
+    mocks.native = true;
+    const files = names.map((name) => ({
+      id: uuidv7(),
+      name,
+      type: 'text/plain',
+      size: 5,
+      ready: false,
+    }));
+    const share = inbox.newShare({ title: '', text: '', url: '', files }, { userId: 'one' });
+    if (!share) throw new Error('No share');
+    await claims.receiveShare(share);
+    for (const { id, name } of files)
+      if (!name.startsWith('late')) await inbox.storeSharedFile(share.id, id, new Blob(['words']));
+    return { id: share.id, fileIds: files.map((file) => file.id) };
+  }
+  const listed = (id: string) => (shares.waitingFiles.get()[id] ?? []).map(({ file }) => file.name);
+  const arrivedFiles = (id: string) =>
+    (shares.waitingFiles.get()[id] ?? []).filter(({ file }) => file instanceof File);
+  const isOver = (id: string) =>
+    vi.waitFor(async () =>
+      expect(await inbox.getIncomingShare(id)).toMatchObject({ complete: true, files: [] }),
+    );
+
+  it('are listed as they arrive', async () => {
+    const { id, fileIds } = await arriveWithFiles('a.txt', 'late.txt');
+    await vi.waitFor(() => expect(arrivedFiles(id)).toHaveLength(1));
+    expect(listed(id)).toEqual(['a.txt', 'late.txt']);
+    const [first] = arrivedFiles(id);
+    await inbox.storeSharedFile(id, fileIds[1] ?? '', new Blob(['words']));
+    await vi.waitFor(() => expect(arrivedFiles(id)).toHaveLength(2));
+    // The same object, or its picture would be drawn again.
+    expect(arrivedFiles(id)[0]).toBe(first);
+  });
+
+  it('are attached under their own ids once the task is stored', async () => {
+    const { id, fileIds } = await arriveWithFiles('a.txt', 'b.txt');
+    await vi.waitFor(() => expect(arrivedFiles(id)).toHaveLength(2));
+    const { promise, resolve } = Promise.withResolvers<void>();
+    mocks.stored.mockReturnValue(promise);
+    shares.saveShare(id, 'project', '', { title: '2 files' });
+    await settle();
+    expect(mocks.addFiles).not.toHaveBeenCalled();
+    resolve();
+    await isOver(id);
+    expect(
+      mocks.addFiles.mock.calls.map(([task, files, comment, ids]) => [
+        task,
+        (files as File[]).map(({ name, type }) => [name, type]),
+        comment,
+        ids,
+      ]),
+    ).toEqual([
+      [id, [['a.txt', 'text/plain']], null, [fileIds[0]]],
+      [id, [['b.txt', 'text/plain']], null, [fileIds[1]]],
+    ]);
+  });
+
+  it('are still attached when the app was closed in between, without those that were', async () => {
+    const { id, fileIds } = await arriveWithFiles('a.txt', 'b.txt');
+    await vi.waitFor(() => expect(arrivedFiles(id)).toHaveLength(2));
+    // The app ends while the second is being attached.
+    mocks.addFiles.mockResolvedValueOnce(undefined).mockReturnValueOnce(new Promise(() => {}));
+    shares.saveShare(id, 'project', '', { title: '2 files' });
+    await vi.waitFor(() => expect(mocks.addFiles).toHaveBeenCalledTimes(2));
+    mocks.addFiles.mockClear();
+    await load();
+    await isOver(id);
+    expect(mocks.insertTask).toHaveBeenCalledOnce();
+    expect(waiting()).toEqual([]);
+    expect(mocks.addFiles).toHaveBeenCalledOnce();
+    expect(mocks.addFiles.mock.calls[0]?.[3]).toEqual([fileIds[1]]);
+  });
+
+  it('wait until the task is stored, however long that takes', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { id } = await arriveWithFiles('a.txt');
+    await vi.waitFor(() => expect(arrivedFiles(id)).toHaveLength(1));
+    mocks.stored.mockRejectedValueOnce(new Error('Still being saved'));
+    shares.saveShare(id, 'project', '', {});
+    await vi.waitFor(() => expect(mocks.addFiles).toHaveBeenCalledOnce(), { timeout: 3000 });
+    await isOver(id);
+  });
+
+  it('can be left out, and go with a canceled share', async () => {
+    const { id, fileIds } = await arriveWithFiles('a.txt', 'b.txt');
+    await vi.waitFor(() => expect(arrivedFiles(id)).toHaveLength(2));
+    shares.leaveOutSharedFile(id, fileIds[0] ?? '');
+    expect(listed(id)).toEqual(['b.txt']);
+    await vi.waitFor(async () =>
+      expect((await inbox.readSharedFiles(fileIds)).has(fileIds[0] ?? '')).toBe(false),
+    );
+    await settle();
+    expect(listed(id)).toEqual(['b.txt']);
+    shares.dismissShare(id);
+    await isOver(id);
+    expect((await inbox.readSharedFiles(fileIds)).size).toBe(0);
+    expect(mocks.addFiles).not.toHaveBeenCalled();
+  });
+
+  it('that the server would not take are left out, and the person is told once', async () => {
+    const { id } = await arriveWithFiles('a.txt', 'big.txt', 'late.txt');
+    await vi.waitFor(() => expect(arrivedFiles(id)).toHaveLength(2));
+    await inbox.refuseSharedFiles(id, null, 'unreadable');
+    mocks.sortFiles.mockImplementation(async (_, files: { name: string }[]) => ({
+      accepted: files.filter(({ name }) => name !== 'big.txt'),
+      refused: files
+        .filter(({ name }) => name === 'big.txt')
+        .map(({ name }) => ({ name, reason: 'Too big' })),
+    }));
+    shares.checkSharedFiles(id, 'workspace');
+    shares.checkSharedFiles(id, 'workspace');
+    await vi.waitFor(() => expect(listed(id)).toEqual(['a.txt']));
+    await settle();
+    expect(mocks.tellRefused.mock.calls.flatMap(([refused]) => refused)).toEqual([
+      { name: 'late.txt', reason: 'The other app did not send all of it.' },
+      { name: 'big.txt', reason: 'Too big' },
+    ]);
+  });
+
+  it('do not go to a server that takes none', async () => {
+    const { id } = await arriveWithFiles('a.txt');
+    await vi.waitFor(() => expect(arrivedFiles(id)).toHaveLength(1));
+    mocks.takesFiles = false;
+    shares.saveShare(id, 'project', 'Words', { title: 'Words' });
+    await isOver(id);
+    expect(mocks.insertTask).toHaveBeenCalledOnce();
+    expect(mocks.addFiles).not.toHaveBeenCalled();
+  });
 });

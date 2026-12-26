@@ -1,4 +1,4 @@
-import { type Description, findBareUrls, taskTitleSchema } from '@throw/shared';
+import { attachmentKind, type Description, findBareUrls, taskTitleSchema } from '@throw/shared';
 import type { IncomingShare } from './shareInbox';
 
 /** What the capture window opens with for a share. */
@@ -30,7 +30,12 @@ function linksMissing(text: string, rest: string) {
  * Splits what was shared into a task's title and description. The title is the one that was sent,
  * or else the first line. Whatever does not fit there, and every link, goes in the description.
  */
-export function shareDraft({ id, title, text, url }: Omit<IncomingShare, 'files'>): ShareDraft {
+export function shareDraft({
+  id,
+  title,
+  text,
+  url,
+}: Omit<IncomingShare, 'files' | 'refused'>): ShareDraft {
   const link = url.trim();
   const sent = `${title}\n${text}`;
   const isWeb = findBareUrls(link).some((found) => found.url === link);
@@ -55,6 +60,18 @@ export function shareDraft({ id, title, text, url }: Omit<IncomingShare, 'files'
   const short = shortTitle(name);
   const above = short === name ? linksMissing(heading, rest).join('\n') : heading;
   return { id, title: short, notes: [above, rest].filter(Boolean).join('\n') };
+}
+
+const kindNames = { image: 'images', video: 'videos', audio: 'recordings', file: 'files' };
+
+/** What a task is called that is only files, unless the person gives it a title. */
+export function titleForFiles(files: readonly { name: string; type: string }[]): string {
+  const [first] = files;
+  if (!first) return '';
+  if (files.length === 1) return shortTitle(first.name.replace(/(?<=.)\.[^.\s]{1,10}$/, ''));
+  const kinds = new Set(files.map(({ type }) => attachmentKind(type)));
+  const [kind = 'file'] = kinds;
+  return `${files.length} ${kindNames[kinds.size === 1 ? kind : 'file']}`;
 }
 
 /** Shared text as a description: only its web addresses become more than text. */

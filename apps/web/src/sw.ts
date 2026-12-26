@@ -54,15 +54,17 @@ registerRoute(
 );
 
 // The installed app's share target (ADR 0026, `share_target` in vite.config.ts). The page it
-// opens says no more than which share it was: the text stays out of addresses and history.
+// opens says no more than which share it was: what was sent stays out of addresses and history.
 registerRoute(
   ({ url }) => url.origin === self.location.origin && url.pathname === '/share',
-  async ({ request }) => {
-    const id = await request
+  async ({ request, event }) => {
+    const share = await request
       .formData()
       .then(captureWebShare)
-      .catch(() => undefined);
-    const search = id ? `id=${id}` : `error=${id === null ? 'empty' : 'storage'}`;
+      .catch(() => ({ error: 'storage' }) as const);
+    // Its files are stored behind the page, which would otherwise stay blank meanwhile.
+    if ('stored' in share) event.waitUntil(share.stored.catch(() => {}));
+    const search = 'id' in share ? `id=${share.id}` : `error=${share.error}`;
     // 303, so that reloading the page does not share again.
     return Response.redirect(new URL(`/share?${search}`, self.location.origin).href, 303);
   },

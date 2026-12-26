@@ -1,7 +1,8 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import type { Project, Status } from '@throw/shared';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { waitingFiles } from '@/lib/incomingShares';
 import { isUpdateReloadBlocked } from '@/lib/useUpdateReloadBlocked';
 import { CommandPalette } from './CommandPalette';
 
@@ -29,6 +30,9 @@ const doneStatus: Status = { ...status, id: 'done', name: 'Shipped', category: '
 const mocks = vi.hoisted(() => ({
   create: vi.fn(),
   saveShare: vi.fn(),
+  checkSharedFiles: vi.fn(),
+  leaveOut: vi.fn(),
+  takesFiles: true,
   shell: vi.fn(),
   tasks: { tasks: [] as unknown[], isLoading: false },
 }));
@@ -41,7 +45,13 @@ vi.mock('@/lib/collections', () => ({
   useStatuses: () => ({ statuses: [status, doneStatus], isLoading: false }),
 }));
 vi.mock('@/lib/tasks', () => ({ createTask: (...args: unknown[]) => mocks.create(...args) }));
-vi.mock('@/lib/incomingShares', () => ({ saveShare: mocks.saveShare }));
+vi.mock('@/lib/incomingShares', async () => ({
+  saveShare: mocks.saveShare,
+  checkSharedFiles: mocks.checkSharedFiles,
+  leaveOutSharedFile: mocks.leaveOut,
+  waitingFiles: (await import('@/lib/store')).createStore({}),
+}));
+vi.mock('@/lib/compatibility', () => ({ useAttachmentsRefused: () => !mocks.takesFiles }));
 vi.mock('motion/react', async (importOriginal) => ({
   ...(await importOriginal<typeof import('motion/react')>()),
   useReducedMotion: () => true,
@@ -336,4 +346,56 @@ it('keeps closed tasks behind a toggle the arrows reach, unless named by identif
   fireEvent.keyDown(input, { key: 'ArrowDown' });
   fireEvent.keyDown(input, { key: 'Enter' });
   expect(onOpenTask).toHaveBeenCalledWith('project', 'lawn', false);
+});
+
+describe('the files of a share', () => {
+  const share = { id: 'share', title: '', notes: '' };
+  const here = { id: 'one', file: new File(['x'], 'Report.pdf', { type: 'application/pdf' }) };
+  const coming = { id: 'two', file: { name: 'b.mp4', type: 'video/mp4', size: null } };
+  const open = () =>
+    render(
+      <TooltipProvider>
+        <CommandPalette mode="capture" share={share} onClose={() => {}} onOpenTask={() => {}} />
+      </TooltipProvider>,
+    );
+  const title = () => screen.getByRole('textbox', { name: 'Task title' });
+  beforeEach(() => {
+    mocks.takesFiles = true;
+    mocks.saveShare.mockReset().mockReturnValue('share');
+    mocks.checkSharedFiles.mockReset();
+    mocks.leaveOut.mockReset();
+  });
+  afterEach(() => waitingFiles.set({}));
+
+  it('are waited for, name the task, and can be left out', () => {
+    waitingFiles.set({ share: [here, coming] });
+    open();
+    expect(screen.getByRole('list', { name: 'Files to attach' }).children).toHaveLength(2);
+    expect(screen.getByText('Getting it…')).toBeInTheDocument();
+    expect(title()).toHaveAttribute('placeholder', '2 files');
+    fireEvent.keyDown(title(), { key: 'Enter' });
+    expect(mocks.saveShare).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Leave out b.mp4' }));
+    expect(mocks.leaveOut).toHaveBeenCalledExactlyOnceWith('share', 'two');
+
+    act(() => waitingFiles.set({ share: [here] }));
+    expect(mocks.checkSharedFiles).toHaveBeenCalledTimes(2);
+    expect(mocks.checkSharedFiles).toHaveBeenCalledWith('share', 'workspace');
+    fireEvent.keyDown(title(), { key: 'Enter' });
+    expect(mocks.saveShare).toHaveBeenCalledExactlyOnceWith('share', 'project', '', {
+      title: 'Report',
+    });
+  });
+
+  it('do not keep a server without attachments from taking the text', () => {
+    mocks.takesFiles = false;
+    waitingFiles.set({ share: [here, coming] });
+    open();
+    expect(screen.queryByRole('list', { name: 'Files to attach' })).toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent('This server doesn’t take files.');
+    expect(mocks.checkSharedFiles).not.toHaveBeenCalled();
+    fireEvent.change(title(), { target: { value: 'Only words' } });
+    fireEvent.keyDown(title(), { key: 'Enter' });
+    expect(mocks.saveShare).toHaveBeenCalledOnce();
+  });
 });
