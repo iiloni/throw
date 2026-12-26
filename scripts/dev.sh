@@ -12,6 +12,8 @@ source "$repo_root/scripts/turn-queue.sh"
 source "$repo_root/scripts/worktree-processes.sh"
 # shellcheck source=scripts/android-device.sh
 source "$repo_root/scripts/android-device.sh"
+# shellcheck source=scripts/memory-limit.sh
+source "$repo_root/scripts/memory-limit.sh"
 
 if [[ ! -f "$env_file" ]]; then
     "$repo_root/scripts/worktree.sh" init
@@ -148,7 +150,7 @@ case "$command" in
         ;;
     check)
         wait_for_turn check
-        "${compose[@]}" exec -T app pnpm check
+        run_in_app app pnpm check
         ;;
     production-smoke)
         wait_for_turn production-smoke
@@ -156,11 +158,11 @@ case "$command" in
         ;;
     test)
         wait_for_turn test
-        "${compose[@]}" exec -T app pnpm test "$@"
+        run_in_app app pnpm test "$@"
         ;;
     build)
         wait_for_turn build
-        "${compose[@]}" exec -T -e "THROW_CHANNEL=${1:-dev}" app pnpm build
+        run_in_app -e "THROW_CHANNEL=${1:-dev}" app pnpm build
         ;;
     e2e)
         # Playwright runs on the host (it needs a browser) against this stack.
@@ -169,7 +171,13 @@ case "$command" in
         # Start with a fresh Vite process and wait for the API before signing up users.
         "${compose[@]}" up -d --no-deps --wait --force-recreate app
         E2E_BASE_URL="http://localhost:$(env_value THROW_PORT)" \
-            pnpm --dir "$repo_root" exec playwright test "$@"
+            run_with_memory_limit "$e2e_memory" \
+            pnpm --dir "$repo_root" exec playwright test "$@" || {
+            status=$?
+            # The container is new, so whatever its limit ended was in this run.
+            explain_app_memory 0
+            exit "$status"
+        }
         ;;
     android)
         # Runs on the host (adb, JDK, SDK). Both modes install the separate Throw Dev app.
@@ -218,7 +226,9 @@ case "$command" in
             pnpm --dir "$repo_root/apps/web" build
             echo "Installing bundled Throw Dev without live reload, using $THROW_DEV_SERVER_URL for the API."
             pnpm --dir "$repo_root/apps/web" exec cap sync android
-            (cd "$repo_root/apps/web/android" && ./gradlew "${extra_args[@]}" assembleDevDebug)
+            # The task comes last: in `clean assembleDevDebug`, clean must not delete the new APK.
+            (cd "$repo_root/apps/web/android" &&
+                run_with_memory_limit "$android_memory" ./gradlew "${extra_args[@]}" assembleDevDebug)
             ! $usb || android_forward_port "$port"
             android_install "$repo_root/apps/web/android/app/build/outputs/apk/dev/debug/app-dev-debug.apk"
             android_launch
@@ -228,7 +238,8 @@ case "$command" in
             [[ -f "$repo_root/apps/web/dist/index.html" ]] || pnpm --dir "$repo_root/apps/web" build
             echo "Live reload from http://$host:$port. Keep this running; Ctrl+C restores the Capacitor config."
             cap_target=$(android_cap_target)
-            pnpm --dir "$repo_root/apps/web" exec cap run android \
+            run_with_memory_limit "$android_memory" \
+                pnpm --dir "$repo_root/apps/web" exec cap run android \
                 --live-reload --host "$host" --port "$port" "${forward[@]}" "${extra_args[@]}" \
                 --target "$cap_target" --flavor dev
         fi
@@ -328,6 +339,10 @@ check, test, build, production-smoke and e2e queue for a host-wide pool of test 
 shared with the companion repos ($DEV_TURN_DIR, default $XDG_RUNTIME_DIR/dev-turn-slots-<uid>).
 The pool has one slot, or a quarter of the logical CPUs up to four on hosts with at least
 12 logical CPUs and 24 GiB RAM. Set DEV_TEST_SLOTS (or THROW_TEST_SLOTS, which wins) to override.
+
+They also wait for free memory first (DEV_RUN_MEMORY_MB overrides how much, 0 for none).
+check, test, build, e2e and the native part of android each have a memory limit: see
+scripts/memory-limit.sh.
 USAGE
         ;;
     *)

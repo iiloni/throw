@@ -20,6 +20,8 @@ paths:
   - "scripts/ci-check.sh"
   - "scripts/ci-validation.sh"
   - "scripts/foundation.ts"
+  - "scripts/memory-limit.sh"
+  - "scripts/memory-limit.test.ts"
   - "scripts/pr-ci-reuse.test.ts"
   - "scripts/pr-ci-reuse.ts"
   - "scripts/turn-queue.sh"
