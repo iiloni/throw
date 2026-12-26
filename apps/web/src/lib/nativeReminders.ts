@@ -56,6 +56,12 @@ export const nativeReminders = {
   },
   enable: () => plugin.enable(),
   disable: () => plugin.disable(),
+  /** Turns them on again without asking for anything: nobody has tapped. */
+  async resume() {
+    if (!available()) return;
+    const { permission } = statusSchema.parse(await plugin.status());
+    if (permission === 'granted') await plugin.enable();
+  },
   test: () => plugin.test(),
   clear(account?: string, switching = false) {
     if (!account || account === getSignedInUser()?.id) cleared = true;

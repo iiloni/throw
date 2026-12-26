@@ -177,6 +177,9 @@ releases, and manual checks. Launch, focus, resume, reconnect and five-minute ch
 the update state. Android targets the server's **exact**, newer published version within
 the installed channel. The plugin verifies SHA-256, package identity, version name,
 increasing version code and signing certificate before opening Android's installer.
+Android 9 and 10 read an APK's certificate only when also asked in the old way, which releases up to
+v0.5.4 do not do, so there the updater refused every update. Such a phone needs one newer APK installed
+by hand, over the old app and without uninstalling it, and updates itself from then on.
 Installation and unknown-source permission still need the device owner's confirmation.
 Dev apps are excluded; changing channel installs the separate package without replacing data.
 In-place updates keep SQLite, the outbox, account/session storage and server settings. Android
@@ -189,7 +192,9 @@ build offers **Reload to update** or **Later**, with reload retained in Settings
 dismissal. Old/malformed metadata and network failures do not invent an update. Reload
 waits for pending writes to reach the outbox/server, installs/activates a waiting worker,
 then reloads only that tab. Other tabs choose when to reload. The logic also works without
-service workers; Vite and native builds do not poll web metadata. Shell drafts block reload;
+service workers. Requests for `/api` and `build.json` go past the service worker where the browser
+allows it (`sw.ts`): one that reached the old worker as it stopped could keep the new one waiting.
+Vite and native builds do not poll web metadata. Shell drafts block reload;
 new editors must acquire the guard in `lib/useUpdateReloadBlocked.ts` until they flush.
 
 Release versions are separate from [ADR 0003](decisions/0003-api-compatibility.md)'s API

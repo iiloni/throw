@@ -600,6 +600,36 @@ test('signing out deletes the files of every tab, one that is sending them inclu
   await expect.poll(() => kept(page, fixture.user.id)).toBeNull();
 });
 
+test('signing out deletes the files though the database of the device never closes', async ({
+  page,
+}) => {
+  const fixture = await workspaceFixture(page);
+  const taskId = fixture.ids['Bake bread']!;
+  await waitForDeviceSync(page);
+  await page.route('**/api/attachments**', (route) => route.abort('connectionrefused'));
+  const id = await attach(page, taskId, 'private.png');
+  expect(await kept(page, fixture.user.id)).toEqual({ uploads: [id], files: [id] });
+  /** What is left of the account's database. */
+  const databaseFiles = () =>
+    page.evaluate(async (userId) => {
+      const names: string[] = [];
+      const root = await navigator.storage.getDirectory();
+      for await (const name of root.keys()) if (name.includes(userId)) names.push(name);
+      return names;
+    }, fixture.user.id);
+  expect(await databaseFiles()).not.toEqual([]);
+  await page.evaluate(async () => {
+    const { signOutCurrentAccount } = await import(/* @vite-ignore */ '/src/lib/accounts.ts');
+    // Its worker answers nothing more, and keeps hold of the files. The next page finds them free.
+    Worker.prototype.postMessage = () => {};
+    void signOutCurrentAccount();
+  });
+  await expect(page).toHaveURL(/\/login/, { timeout: APP_LOAD_TIMEOUT });
+  await expect(page.getByLabel('Email')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  await expect.poll(() => kept(page, fixture.user.id)).toBeNull();
+  await expect.poll(databaseFiles).toEqual([]);
+});
+
 test('a member’s shape has no files of other workspaces, and none that were removed', async ({
   page,
 }) => {

@@ -352,6 +352,30 @@ describe.skipIf(!testPostgres)('admin API against Postgres', { timeout: 30_000 }
     expect((await signup('Retry', token)).status).toBe(200);
   });
 
+  it('ends the unused invites of an admin who no longer is one, keeping the used', async () => {
+    env.REGISTRATION = 'open';
+    const inviter = await account('Inviter');
+    env.REGISTRATION = 'closed';
+    await act(`users/${inviter.id}/role`, 'PATCH', { role: 'admin' });
+    const issueAs = async () =>
+      createInviteResponseSchema.parse(
+        await (await request('admin/invites', 'POST', { label: 'Theirs' }, inviter.token)).json(),
+      );
+    const [used, unused] = [await issueAs(), await issueAs()];
+    const { token } = await issue();
+    expect((await signup('Joined', used.token)).status).toBe(200);
+    // Being made an admin again ends nothing.
+    await act(`users/${inviter.id}/role`, 'PATCH', { role: 'admin' });
+    expect(await sql`SELECT id FROM invites WHERE created_by=${inviter.id}`).toHaveLength(2);
+
+    await act(`users/${inviter.id}/role`, 'PATCH', { role: 'user' });
+    expect((await signup('Late', unused.token)).status).toBe(403);
+    expect(await sql`SELECT id FROM invites WHERE created_by=${inviter.id}`).toEqual([
+      expect.objectContaining({ id: used.invite.id }),
+    ]);
+    expect((await signup('Other admin’s guest', token)).status).toBe(200);
+  });
+
   it('counts unexpired invites after acquiring the admin lock', async () => {
     await sql`DELETE FROM invites`;
     await sql`INSERT INTO invites(token_hash,created_by,expires_at)

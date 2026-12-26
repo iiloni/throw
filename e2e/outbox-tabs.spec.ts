@@ -49,6 +49,29 @@ const lockFree = (page: Page, userId: string) =>
     .toBe(false);
 
 /**
+ * Waits until no tab has the account's files in use, and so they can be deleted. The browser lets
+ * go of a closed tab's files a moment later. Only a file nobody uses can be opened exclusively.
+ */
+const filesFree = (page: Page, userId: string) =>
+  expect
+    .poll(() =>
+      page.evaluate(async (prefix) => {
+        const inUse: string[] = [];
+        const root = await navigator.storage.getDirectory();
+        for await (const [name, handle] of root.entries()) {
+          if (!name.startsWith(prefix)) continue;
+          try {
+            await (await handle.createWritable({ mode: 'exclusive' })).abort();
+          } catch (error) {
+            inUse.push(`${name}: ${error}`);
+          }
+        }
+        return inUse;
+      }, `throw-${userId}`),
+    )
+    .toEqual([]);
+
+/**
  * Waits until the device has stored the rows a board needs, which takes up to a few seconds after
  * they show. The database answers this once it has written what it was given before.
  */
@@ -680,6 +703,8 @@ test('a tab closed before it could leave a signed-out account leaves no data beh
   await loginShown(second);
   expect(await leftOf(second, fixture.user.id)).not.toEqual([]);
   await page.close();
+  // The app deletes what was left once, as it starts.
+  await filesFree(second, fixture.user.id);
   await second.reload();
   await loginShown(second);
   await expect

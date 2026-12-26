@@ -2,6 +2,7 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import type { PersistedTx } from '@tanstack/db-sqlite-persistence-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createOutboxStorage, deleteOutbox, openLocalDatabase, queuedWriteIds } from './localStore';
+import { updateSyncStatus } from './syncStatus';
 
 const mocks = vi.hoisted(() => ({ open: vi.fn() }));
 vi.mock('@tanstack/browser-db-sqlite-persistence', async (importOriginal) => ({
@@ -652,6 +653,86 @@ describe('a database that stops answering while the server cannot be reached', (
     await vi.advanceTimersByTimeAsync(10_000);
     expect(isOver()).toBe(true);
   });
+});
+
+describe('a database that is slow while the server cannot give the rows either', () => {
+  const answers = { min: 1, max: 1 };
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify(answers))),
+    );
+  });
+  afterEach(() => {
+    updateSyncStatus({ incompatibility: null, signedOut: false });
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ['the server needs a newer app', { min: 2, max: 2 }, {}, { min: 1, max: 1 }],
+    ['the session has ended', { min: 1, max: 1 }, { signedOut: true }, { min: 1, max: 1 }],
+  ])(
+    'is waited for while %s, and given up once sync can go on',
+    async (_, range, status, later) => {
+      Object.assign(answers, range);
+      updateSyncStatus(status);
+      shareSqlite();
+      const sqlite = await mocks.open();
+      mocks.open.mockResolvedValue({ ...sqlite, execute: () => new Promise(() => {}) });
+      const unread = vi.fn();
+      const local = await openLocalDatabase('paused-test', unread);
+      void local?.persistence
+        .resolvePersistenceForCollection?.({
+          collectionId: 'notes',
+          mode: 'sync-present',
+          schemaVersion: 1,
+        })
+        .adapter.loadSubset('notes', {});
+      await vi.advanceTimersByTimeAsync(35_000);
+      expect(unread).not.toHaveBeenCalled();
+      Object.assign(answers, later);
+      updateSyncStatus({ signedOut: false });
+      await vi.advanceTimersByTimeAsync(11_000);
+      expect(unread).toHaveBeenCalledExactlyOnceWith('notes');
+    },
+  );
+});
+
+it('does not hold up a sign-out when the database never closes', async () => {
+  vi.useFakeTimers();
+  shareSqlite();
+  const inUse = new DOMException('In use', 'NoModificationAllowedError');
+  Object.defineProperty(navigator, 'storage', {
+    configurable: true,
+    value: {
+      getDirectory: async () => ({
+        async *keys() {
+          yield 'throw-stuck-test.sqlite';
+        },
+        removeEntry: async () => {
+          throw inUse;
+        },
+      }),
+    },
+  });
+  mocks.open.mockResolvedValue({ execute: async () => [], close: () => new Promise(() => {}) });
+  try {
+    const local = await openLocalDatabase('stuck-test');
+    const gone = vi.fn();
+    const failed = vi.fn();
+    void local?.destroy().then(gone, failed);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(failed).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1000);
+    // The next start of the app deletes it then.
+    expect(failed).toHaveBeenCalledExactlyOnceWith(inUse);
+    expect(gone).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 describe('opening browser SQLite', () => {

@@ -1,5 +1,15 @@
-import { describe, expect, it, vi } from 'vitest';
-import { fetchShape, openInTurn } from './shapes';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fetchShape, openInTurn, shapeRoutes } from './shapes';
+
+vi.mock('../lib/requireUser', () => ({
+  requireUser: async (
+    c: { set: (key: string, value: unknown) => void },
+    next: () => Promise<void>,
+  ) => {
+    c.set('user', { id: 'ada' });
+    await next();
+  },
+}));
 
 describe('openInTurn', () => {
   it('runs calls with the same key one at a time, in order, past a failure', async () => {
@@ -98,5 +108,27 @@ describe('fetchShape', () => {
       }),
     ]);
     expect(events).toEqual(['fetch 1', 'fetch 2', 'next turn']);
+  });
+});
+
+describe('when Electric refuses the server', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  // A server that is set up wrong must not look like the end of the user's session.
+  it.each([401, 403])('does not pass its %i on to the device', async (status) => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('Unauthorized', { status })));
+    const answer = await shapeRoutes.request('/tasks?offset=5_0&handle=h');
+    expect(answer.status).toBe(502);
+    expect(answer.headers.get('cache-control')).toBe('no-store');
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('ELECTRIC_SECRET'));
+  });
+
+  it('passes on what Electric says of the request itself', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('[]', { status: 409 })));
+    expect((await shapeRoutes.request('/tasks?offset=5_0&handle=h')).status).toBe(409);
   });
 });

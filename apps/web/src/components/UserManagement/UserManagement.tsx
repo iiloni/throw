@@ -32,6 +32,8 @@ type Props = {
   /** The signed-in admin, who manages their own account in Account settings instead. */
   currentUserId: string;
   onAccessDenied: () => void;
+  /** An admin is one no longer, or gone, and their unused invites with them. */
+  onInvitesEnded?: () => void;
 };
 
 type Query = {
@@ -41,7 +43,7 @@ type Query = {
 };
 
 /** Every account on the server, for its admins (ADR 0018). */
-export function UserManagement({ currentUserId, onAccessDenied }: Props) {
+export function UserManagement({ currentUserId, onAccessDenied, onInvitesEnded }: Props) {
   const [query, setQuery] = useState<Query>({ search: '', offset: 0, load: 0 });
   const [data, setData] = useState<UsersResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -88,6 +90,7 @@ export function UserManagement({ currentUserId, onAccessDenied }: Props) {
   const reload = () => setQuery((current) => ({ ...current, load: current.load + 1 }));
 
   function changed(updated: AdminUser) {
+    if (updated.role !== 'admin') onInvitesEnded?.();
     setData(
       (current) =>
         current && {
@@ -99,6 +102,7 @@ export function UserManagement({ currentUserId, onAccessDenied }: Props) {
 
   function deleted(user: AdminUser) {
     toast.success(`${nameOf(user)} was deleted`);
+    if (user.role === 'admin') onInvitesEnded?.();
     setQuery((current) => ({
       ...current,
       // The last account on a later page leaves that page empty: show the one before it.

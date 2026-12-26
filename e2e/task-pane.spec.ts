@@ -1018,28 +1018,64 @@ test('tags are picked from the task controls and listed on the task', async ({
   await expect(views).toBeVisible();
   // Clicked from the page so the samples start with the click, not after Playwright's wait for
   // the drawer to come to rest.
-  const sampled = await roles.evaluate(
-    (tabs, views) =>
-      new Promise<number[]>((resolve) => {
-        const seen: number[] = [];
-        const step = () => {
-          seen.push(Math.round(views.getBoundingClientRect().height));
-          // Done once it has held still for a while after moving.
-          const still = seen.length > 20 && new Set(seen.slice(-15)).size === 1;
-          if ((still && seen.at(-1) !== seen[0]) || seen.length >= 180) resolve(seen);
-          else requestAnimationFrame(step);
-        };
-        tabs.querySelector<HTMLElement>('[role="tab"]:not([aria-selected="true"])')?.click();
-        requestAnimationFrame(step);
-      }),
-    await views.elementHandle(),
-  );
-  const [from, to] = [sampled[0]!, sampled.at(-1)!];
-  expect(to - from).toBeGreaterThan(20);
-  expect(sampled.filter((h) => h > from + 4 && h < to - 4).length).toBeGreaterThan(2);
-  expect(sampled.findIndex((h) => h !== from)).toBeLessThanOrEqual(3);
-  const steps = sampled.slice(1).map((h, i) => Math.abs(h - sampled[i]!));
-  expect(Math.max(...steps)).toBeLessThan((to - from) / 2);
+  const switchRole = async () =>
+    roles.evaluate(
+      (tabs, views) =>
+        new Promise<{ start: number; read: number; height: number }[]>((resolve) => {
+          const seen: { start: number; read: number; height: number }[] = [];
+          const step = (start: number) => {
+            const height = Math.round(views.getBoundingClientRect().height);
+            seen.push({ start, read: performance.now(), height });
+            // Done once it has held still for a while after moving.
+            const still =
+              seen.length > 20 && seen.slice(-15).every((frame) => frame.height === height);
+            if ((still && height !== seen[0]!.height) || seen.length >= 180) resolve(seen);
+            else requestAnimationFrame(step);
+          };
+          tabs.querySelector<HTMLElement>('[role="tab"]:not([aria-selected="true"])')?.click();
+          requestAnimationFrame(step);
+        }),
+      await views.elementHandle(),
+    );
+  // The spring keeps to the clock, so a slow tab draws few frames of it, each a longer step.
+  // Each step is judged by the time it had: from the start of the frame before until this
+  // height was read, which takes in the moment Motion stepped each of them. `springs.smooth`
+  // covers at most 0.00535 of its way per ms.
+  const switched = async () => {
+    const frames = await switchRole();
+    const [from, to] = [frames[0]!.height, frames.at(-1)!.height];
+    const steps = frames.slice(1).map((frame, i) => ({
+      moved: Math.abs(frame.height - frames[i]!.height),
+      most: 0.0055 * (frame.read - frames[i]!.start) * Math.abs(to - from) + 2,
+    }));
+    const between = frames.some(({ height }) => height > from + 4 && height < to - 4);
+    // One frame long enough for the whole way looks the same whether the panel springs or jumps.
+    const unclear =
+      !between && steps.some(({ moved, most }) => moved > 4 && most >= Math.abs(to - from));
+    return { frames, from, to, steps, between, unclear };
+  };
+  let run = await switched();
+  for (let again = 0; run.unclear && again < 5; again++) {
+    const { from } = run;
+    await roles.getByRole('tab', { name: 'Primary', exact: true }).click();
+    await expect
+      .poll(async () => Math.abs((await views.boundingBox())!.height - from))
+      .toBeLessThanOrEqual(1);
+    run = await switched();
+  }
+  const { frames, from, to, steps, between } = run;
+  const report = JSON.stringify(frames);
+  expect(to - from, report).toBeGreaterThan(20);
+  expect(between, report).toBe(true);
+  expect(
+    steps.filter(({ moved, most }) => moved > most),
+    report,
+  ).toEqual([]);
+  // The new height is measured in the first frame, so the spring moves from the second on. Slow
+  // frames are few, so a late start is told by the time it held still as well as by their count.
+  const moving = frames.findIndex(({ height }) => height !== from);
+  expect(moving, report).toBeLessThanOrEqual(3);
+  expect(frames[moving - 1]!.start - frames[1]!.start, report).toBeLessThan(100);
   await expect(picker.getByRole('tab', { name: 'Secondary', exact: true })).toHaveAttribute(
     'aria-selected',
     'true',

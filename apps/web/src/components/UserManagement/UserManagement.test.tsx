@@ -56,10 +56,14 @@ beforeEach(() => {
   adminApi.users.mockResolvedValue({ users: [me, bea], total: 2 });
 });
 
-function renderPage(onAccessDenied = vi.fn()) {
+function renderPage(onAccessDenied = vi.fn(), onInvitesEnded = vi.fn()) {
   render(
     <TooltipProvider>
-      <UserManagement currentUserId="me" onAccessDenied={onAccessDenied} />
+      <UserManagement
+        currentUserId="me"
+        onAccessDenied={onAccessDenied}
+        onInvitesEnded={onInvitesEnded}
+      />
     </TooltipProvider>,
   );
   return onAccessDenied;
@@ -114,6 +118,26 @@ test('asks before making someone an admin', async () => {
   expect(adminApi.setRole).toHaveBeenCalledWith('bea', 'admin');
   const row = screen.getByRole('listitem', { name: 'bea@example.com' });
   expect(within(row).getByText('Admin')).toBeInTheDocument();
+});
+
+test('says that invites ended when an admin loses the role or is deleted, and not otherwise', async () => {
+  const admin = { ...bea, role: 'admin' as const };
+  adminApi.users.mockResolvedValue({ users: [me, admin], total: 2 });
+  adminApi.setRole.mockResolvedValueOnce(bea).mockResolvedValueOnce(admin);
+  adminApi.deleteUser.mockResolvedValue({ ok: true });
+  const ended = vi.fn();
+  renderPage(vi.fn(), ended);
+  const confirm = async (item: string, button: string) => {
+    await open('bea@example.com', item);
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: button }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  };
+  await confirm('Remove admin access', 'Remove admin access');
+  expect(ended).toHaveBeenCalledTimes(1);
+  await confirm('Make admin', 'Make admin');
+  expect(ended).toHaveBeenCalledTimes(1);
+  await confirm('Delete user', 'Delete user');
+  expect(ended).toHaveBeenCalledTimes(2);
 });
 
 test('shows a reset password once, to copy', async () => {

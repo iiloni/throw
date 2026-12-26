@@ -2,6 +2,9 @@
 @import "tw-animate-css";
 @import "./base.css";
 
+/* The Android project holds no classes, and a save there would reload every development page. */
+@source not "../android";
+
 /*
  * Catch's editor surface inherits the task's tint, type and theme. Its menus are portalled
  * to a themed root of their own beside the page (DescriptionEditor), which takes the type too.
@@ -439,10 +442,10 @@
   --secondary: light-dark(oklch(0.93 0.009 85), oklch(0.3 0.012 70));
   --secondary-foreground: var(--foreground);
   --muted: var(--secondary);
-  --muted-foreground: light-dark(oklch(0.52 0.014 70), oklch(0.72 0.01 85));
+  --muted-foreground: light-dark(oklch(0.49 0.014 70), oklch(0.72 0.01 85));
   --accent: light-dark(#e3f2ec, #173d34);
   --accent-foreground: var(--foreground);
-  --destructive: light-dark(oklch(0.56 0.2 27), oklch(0.72 0.16 22));
+  --destructive: light-dark(oklch(0.52 0.19 27), oklch(0.72 0.16 22));
   /*
    * Priority chevrons, from urgent warm to quiet cool. The default rank stays neutral. Each
    * keeps at least 3:1 against cards and every tag tint in both themes.

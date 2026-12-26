@@ -20,7 +20,8 @@ API accepts the token in `X-Throw-Invite`. The sign-in page reads the fragment a
 forwards it at signup; the Android app, which the link does not open, takes the link pasted
 into sign-up or into its server setup. The database stores its SHA-256 hash. A label is for the
 admin's reference. At most 100 invites are usable at once. Deleting an invite revokes
-the link and preserves the account it made. Backups retain invite hashes, expiry times
+the link and preserves the account it made. An admin who loses the role loses their
+unused invites with it. Backups retain invite hashes, expiry times
 and claim history. Restoring an archive can therefore reactivate a link revoked or used
 after the backup if its original expiry is still in the future.
 

@@ -1,10 +1,10 @@
 import { uuidv7 } from 'uuidv7';
 import {
   attachmentSyncSupported,
-  checkCompatibility,
   commentReadsSupported,
   compatibleShapeFetch,
   notificationsSupported,
+  ShapeRefusedError,
   waitForAttachmentSync,
   waitForCommentReactions,
   waitForCommentReads,
@@ -112,8 +112,9 @@ export const attachmentsShapeFetch: typeof fetch = (input, init) =>
   heldUntilSupported(input, init, waitForAttachmentSync, attachmentSyncSupported);
 
 /**
- * A shape behind a capability. A cached capability can outlive a downgrade, so a 404 checks
- * again and, while the server no longer has it, keeps Electric waiting through the gap.
+ * A shape behind a capability. A cached capability can outlive a downgrade. The server is checked
+ * after a 404 (`compatibleShapeFetch`), and while it no longer has the shape, Electric is kept
+ * waiting through the gap.
  */
 async function heldUntilSupported(
   input: Parameters<typeof fetch>[0],
@@ -123,10 +124,10 @@ async function heldUntilSupported(
 ) {
   for (;;) {
     await wait(signalOf(input, init));
-    const response = await shapeFetch(input, init);
-    if (response.status !== 404) return response;
-    await checkCompatibility(true);
-    if (supported()) return response;
-    await response.body?.cancel();
+    try {
+      return await shapeFetch(input, init);
+    } catch (error) {
+      if (!(error instanceof ShapeRefusedError) || error.status !== 404 || supported()) throw error;
+    }
   }
 }

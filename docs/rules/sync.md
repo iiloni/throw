@@ -56,6 +56,10 @@ case in `carriedBy`.
   server answers the compatibility check again or the device has a connection (`lib/shapeRetry.ts`).
   An answer with a `Retry-After` is left to Electric's client, which nothing hurries. A stream that
   keeps syncing must not call `tryAgainSoon`, or it would hurry one that keeps failing.
+- Electric's client ends a stream for good over a 4xx other than 409 and 429, and over an answer that is
+  cut off or not Electric's. `compatibleShapeFetch` throws instead, so that the stream tries again. The
+  shape proxy answers 502 when Electric refuses the server itself: a device would take a 401 for the end
+  of its session.
 - Postgres 16 and later can leave Electric waiting up to 20 seconds for a commit on a quiet
   server, until the release after 17.12 and 18.7. `db/walNudge.ts` checks 250 ms after a
   transaction whether Postgres is behind, and wakes it with an empty commit if so. A role that may
