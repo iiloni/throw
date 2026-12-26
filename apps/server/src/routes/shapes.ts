@@ -364,6 +364,15 @@ export const shapeRoutes = new Hono<AppEnv>()
     const response = await (upstream.searchParams.get('offset') === '-1'
       ? openInTurn(`${user.id}/${name}`, () => fetchShape(upstream))
       : fetchShape(upstream));
+    // Electric refuses the server, not the user, whose device would take its 401 for the end of the
+    // session.
+    if (response.status === 401 || response.status === 403) {
+      await response.body?.cancel();
+      console.error(
+        `Electric refused the server with ${response.status}. Is ELECTRIC_SECRET its own?`,
+      );
+      return c.json({ error: 'The server cannot read from Electric' }, 502);
+    }
     const headers = new Headers(response.headers);
     // fetch already decoded the body, so these no longer describe it.
     headers.delete('content-encoding');
