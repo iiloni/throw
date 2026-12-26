@@ -192,7 +192,15 @@ type Frame = {
   leaving: number | null;
 };
 
-/** The card's height and where its Eyes pill and Add reaction button sit, every painted frame. */
+/**
+ * The card's height and where its Eyes pill and Add reaction button sit, every painted frame,
+ * until ten in a row leave them alone. Motion steps by painted frames, so on a busy machine
+ * `act` can be over before the frames that show what it did.
+ *
+ * The leaving pill's fade is the browser's own and runs by the clock, so one held-up frame could
+ * skip all of it while the slide had barely moved on. It is stepped here by painted frames too,
+ * by as much as Motion steps the slide at most (`MAX_FRAME_MS` in `lib/motion.ts`).
+ */
 async function sampleFrames(page: Page, act: () => Promise<void>) {
   await page.evaluate(() => {
     const frames: Frame[] = [];
@@ -200,8 +208,21 @@ async function sampleFrames(page: Page, act: () => Promise<void>) {
     store.frames = frames;
     const left = (card: Element, selector: string) =>
       card.querySelector(selector)?.getBoundingClientRect().left ?? null;
+    const faded = new WeakMap<Animation, number>();
+    const stepFade = (fade: Animation, elapsed: number) => {
+      fade.pause();
+      const at = (faded.get(fade) ?? 0) + Math.min(elapsed, 40);
+      faded.set(fade, at);
+      if (at < Number(fade.effect!.getComputedTiming().endTime)) fade.currentTime = at;
+      else fade.finish();
+    };
+    let last = performance.now();
     const tick = () => {
       const card = document.querySelector('article[aria-label="You commented"]');
+      const now = performance.now();
+      const thumbs = card?.querySelector('button[aria-label^="Thumbs up,"]')?.closest('span');
+      for (const fade of thumbs?.getAnimations() ?? []) stepFade(fade, now - last);
+      last = now;
       if (card)
         frames.push({
           card: card.getBoundingClientRect().height,
@@ -217,11 +238,23 @@ async function sampleFrames(page: Page, act: () => Promise<void>) {
     tick();
   });
   await act();
-  return page.evaluate(() => {
-    const store = window as unknown as { frames: Frame[]; sampling: number };
-    cancelAnimationFrame(store.sampling);
-    return store.frames;
-  });
+  return page.evaluate(
+    () =>
+      new Promise<Frame[]>((resolve) => {
+        const store = window as unknown as { frames: Frame[]; sampling: number };
+        let last = '';
+        let still = 0;
+        const step = () => {
+          const now = JSON.stringify(store.frames.at(-1));
+          still = now === last ? still + 1 : 0;
+          last = now;
+          if (still < 10) return void requestAnimationFrame(step);
+          cancelAnimationFrame(store.sampling);
+          resolve(store.frames);
+        };
+        requestAnimationFrame(step);
+      }),
+  );
 }
 
 /** Whether `values` pass through the ground between their first and last, one way only. */

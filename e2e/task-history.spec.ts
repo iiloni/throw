@@ -551,7 +551,7 @@ test('comment composition stays clear of the phone keyboard and dock in both the
 });
 
 type Sample = { height: number; opacity: number; tabs: number; scrollTop: number };
-type Sampling = { samples: Sample[]; stopSampling: () => void };
+type Sampling = { samples: Sample[]; nextFrame: () => Promise<void>; stopSampling: () => void };
 /**
  * Records the timeline's layout as each frame paints it, while `act` runs. A sample taken in
  * the sampler's own animation frame callback could run before motion's in that frame and
@@ -559,10 +559,17 @@ type Sampling = { samples: Sample[]; stopSampling: () => void };
  * moved partway on the click, before the reveal's first step takes it on (THR-274). Resize
  * observers are told after every animation frame callback and layout, just before the paint,
  * so a probe resized each frame samples what that frame shows.
+ *
+ * The first sample shows the timeline before `act`, and the last one shows what `act` ended on.
+ * Reading the layout between two frames can already move the pane: the browser's scroll
+ * anchoring does so before the frame that paints it. `act` can therefore see the pane in a place
+ * no frame has shown yet, so sampling goes on until one has.
  */
 async function sampleFrames(page: Page, act: () => Promise<void>) {
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const samples: Sample[] = [];
+    const waiting: (() => void)[] = [];
+    const nextFrame = () => new Promise<void>((resolve) => waiting.push(resolve));
     const probe = document.createElement('div');
     probe.style.cssText = 'position: fixed; height: 0; visibility: hidden; pointer-events: none';
     document.body.append(probe);
@@ -577,6 +584,7 @@ async function sampleFrames(page: Page, act: () => Promise<void>) {
           tabs: tabs.getBoundingClientRect().top,
           scrollTop: scroller?.scrollTop ?? 0,
         });
+      for (const resolve of waiting.splice(0)) resolve();
     });
     let wide = false;
     let request = 0;
@@ -589,16 +597,20 @@ async function sampleFrames(page: Page, act: () => Promise<void>) {
     tick();
     (window as unknown as { sampling: Sampling }).sampling = {
       samples,
+      nextFrame,
       stopSampling: () => {
         cancelAnimationFrame(request);
         observer.disconnect();
         probe.remove();
       },
     };
+    await nextFrame();
   });
   await act();
-  return page.evaluate(() => {
-    const { samples, stopSampling } = (window as unknown as { sampling: Sampling }).sampling;
+  return page.evaluate(async () => {
+    const { samples, nextFrame, stopSampling } = (window as unknown as { sampling: Sampling })
+      .sampling;
+    await nextFrame();
     stopSampling();
     return samples;
   });
