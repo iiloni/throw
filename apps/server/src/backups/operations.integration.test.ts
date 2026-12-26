@@ -1,6 +1,8 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, statfs, writeFile } from 'node:fs/promises';
+import { type AddressInfo, createConnection, createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { drizzle } from 'drizzle-orm/postgres-js';
@@ -13,7 +15,7 @@ import { DATABASE, extractFile, openArchive, writeArchive } from './archive';
 import { backUpBeforeUpdate, finishUpdate } from './beforeUpdate';
 import { directoryBesideDatabase } from './databaseDisk';
 import { createBackup, restoreBackup } from './operations';
-import { dropLeftScratch, restoreDatabase } from './postgres';
+import { databaseInfo, dropLeftScratch, restoreDatabase } from './postgres';
 import { type BackupConfig, listBackups, pruneAfterBackup } from './store';
 import { ZipWriter } from './zip';
 
@@ -417,6 +419,74 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
     expect(await listed()).toEqual([FILE]);
     expect(await scratch()).toEqual([]);
   }, 30_000);
+
+  /** Another way to this file's database, which can be cut without touching Postgres itself. */
+  async function proxied() {
+    const real = new URL(config.databaseUrl);
+    const sockets: Socket[] = [];
+    const proxy = createServer((client) => {
+      const server = createConnection(Number(real.port || 5432), real.hostname);
+      for (const socket of [client, server]) sockets.push(socket.on('error', () => {}));
+      client.pipe(server).pipe(client);
+    }).listen(0, '127.0.0.1');
+    await once(proxy, 'listening');
+    const url = new URL(real);
+    url.hostname = '127.0.0.1';
+    url.port = String((proxy.address() as AddressInfo).port);
+    const cut = () => {
+      proxy.close();
+      for (const socket of sockets) socket.destroy();
+    };
+    return { url: url.href, cut };
+  }
+
+  it.each(['restore', 'query'])(
+    'ends when Postgres goes away while a %s waits for it',
+    async (kind) => {
+      const archive = await openArchive(at(await createBackup(config, databaseOnly)));
+      const workDir = await mkdtemp(join(dir, 'work-'));
+      const dumpFile = join(workDir, DATABASE);
+      await extractFile(archive, DATABASE, dumpFile);
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { url, cut } = await proxied();
+      const holder = await hold('LOCK TABLE drizzle.__drizzle_migrations IN ACCESS EXCLUSIVE MODE');
+      try {
+        const outcome = (
+          kind === 'restore'
+            ? restoreDatabase(url, dumpFile, { workDir, migrationsFolder, migrated: true })
+            : databaseInfo(url)
+        ).then(
+          () => 'done',
+          () => 'failed',
+        );
+        const waiting = () => control`
+          SELECT 1 FROM pg_locks JOIN pg_database ON pg_database.oid = database
+          WHERE datname = ${databases[0]!} AND NOT granted`;
+        await expect
+          .poll(async () => (await waiting()).length, { timeout: 15_000, interval: 50 })
+          .toBe(1);
+        cut();
+        const never = new Promise((resolve) => setTimeout(resolve, 12_000, 'still running'));
+        expect(await Promise.race([outcome, never])).toBe('failed');
+      } finally {
+        cut();
+        await holder.end();
+        logged.mockRestore();
+      }
+      expect(await listed()).toEqual([FILE]);
+      // Nobody could clear up after the restore. The next look does.
+      await expect
+        .poll(
+          async () => {
+            await dropLeftScratch(config.databaseUrl);
+            return scratch();
+          },
+          { timeout: 10_000 },
+        )
+        .toEqual([]);
+    },
+    60_000,
+  );
 
   it('makes no safety backup for a restore onto tables that do not match', async () => {
     const name = await createBackup(config, databaseOnly);

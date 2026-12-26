@@ -145,7 +145,7 @@ go within hours. If its connection was cut off, Postgres takes up to a minute to
 then the scratch database counts as in use and stays. A restore holds a connection by its name and others to it, so
 that losing one of them does not give it away to another server that looks for leftovers. So the server looks five times, a minute apart, after it
 starts and after each restore of its own, and never while a backup or restore runs. A time that it cannot
-reach Postgres does not count. The server answers API requests with 503/Retry-After while restoring, except
+reach Postgres does not count. A restore whose connection is closed on the way ends within seconds, and says that it failed. The server answers API requests with 503/Retry-After while restoring, except
 health, and the outbox retries later.
 All users' state is rolled back. Queued device writes can apply after restore. The initiating
 admin's session is put back if that account exists; others sign in again.

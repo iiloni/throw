@@ -55,11 +55,18 @@ async function connect(url: string, name = NAME) {
   try {
     await applySettings(sql);
   } catch (error) {
-    await sql.end();
+    await close(sql);
     throw error;
   }
   return sql;
 }
+
+/**
+ * Ends a connection within seconds. One that was cut off while it waited for an answer, and cannot
+ * connect again, would otherwise never say that it ended. The restore would never be over, and the
+ * server would turn everyone away until it was started again.
+ */
+const close = (sql: postgres.Sql) => sql.end({ timeout: 5 });
 
 /** The connection as libpq's environment, which keeps the password out of process arguments. */
 function connectionEnv(url: string): NodeJS.ProcessEnv {
@@ -183,7 +190,7 @@ export async function hasThrowData(url: string) {
       SELECT to_regclass('drizzle.__drizzle_migrations') IS NOT NULL AS found`;
     return row?.found === true;
   } finally {
-    await sql.end();
+    await close(sql);
   }
 }
 
@@ -216,7 +223,7 @@ export async function databaseInfo(url: string): Promise<DatabaseInfo & { size: 
       size: await databaseSize(sql),
     };
   } finally {
-    await sql.end();
+    await close(sql);
   }
 }
 
@@ -243,7 +250,7 @@ export async function serverPlace(url: string) {
         current_setting('data_directory') AS "dataDirectory"`;
     return place ?? null;
   } finally {
-    await sql.end();
+    await close(sql);
   }
 }
 
@@ -261,7 +268,7 @@ export async function listedAttachments(url: string) {
       throw new BackupError('The backup’s attachments are damaged.');
     return ids;
   } finally {
-    await sql.end();
+    await close(sql);
   }
 }
 
@@ -355,7 +362,7 @@ export async function dropLeftScratch(url: string) {
       );
     }
   } finally {
-    await sql.end();
+    await close(sql);
   }
 }
 
@@ -578,7 +585,7 @@ UPDATE public.comments SET txid = pg_current_xact_id();
         : error;
     });
   } finally {
-    await scratch?.end();
+    if (scratch) await close(scratch);
     // What is wrong with the connection shows in the next statement, which says what is left behind.
     await applySettings(live).catch(() => {});
     await live
@@ -589,6 +596,6 @@ UPDATE public.comments SET txid = pg_current_xact_id();
         .unsafe(`DROP ROLE IF EXISTS "${scratchName}"`)
         .catch((error: unknown) => console.error(`Could not drop role ${scratchName}`, error));
     }
-    await live.end();
+    await close(live);
   }
 }
