@@ -276,7 +276,8 @@ export function ControlButtons({
         }
       : {};
   return (
-    <div className="grid h-[var(--dock-height)] w-full auto-cols-fr grid-flow-col gap-1 p-1">
+    // Seven controls sit closer, which keeps each a 44 px target on a 360 px phone.
+    <div className="grid h-[var(--dock-height)] w-full auto-cols-fr grid-flow-col gap-1 p-1 has-[>:nth-child(7)]:gap-0.5">
       <DockControl
         label={`Status: ${status?.name ?? 'Pending'}. Change`}
         tooltip={tooltips}

@@ -948,7 +948,7 @@ view), comments and activity.
   drawer. It opens out of its card and closes back into it, on the card's color. Pulling it
   down from the top closes it too.
 - While a task is open on a phone, the dock (the collapsed [drawer](#the-drawer)) holds
-  that task's primary actions, capped at seven controls so that each stays at least 43 px wide and
+  that task's primary actions, capped at seven controls so that each stays at least 44 px wide and
   56 px tall on a 360 px phone: Status, Priority, Size (when supported), Tags (once the
   project has any, tinted with the primary tag's color), Reminder, [Attach files](#files) and More
   (link a task, close or reopen, copy link). The controls act as
