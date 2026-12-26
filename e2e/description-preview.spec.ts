@@ -240,6 +240,8 @@ async function close(page: Page) {
 test('the description editor takes the preview’s place without moving anything', async ({
   page,
 }) => {
+  // It opens eight tasks in all, which takes most of the usual limit on a busy machine.
+  test.slow();
   await fixture(page);
   let loaded = false;
   page.on('request', (request) => {

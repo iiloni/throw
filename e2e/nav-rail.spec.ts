@@ -1,5 +1,6 @@
 import { fixture } from './board-helpers';
 import { expect, type Page, test } from './fixtures';
+import { APP_LOAD_TIMEOUT } from './helpers';
 
 type Sample = {
   width: number;
@@ -155,15 +156,21 @@ test.describe('navigation rail', () => {
         ),
       )
       .toBe(true);
+    // Motion places the row by the time since the glide began, so a machine that takes long over a
+    // frame draws few of them, or none, between the two ends. From here time goes on by one frame
+    // of a 60 Hz screen for each frame drawn, however long that takes, so every machine draws all.
     await page.evaluate(() => {
       const scope = window as unknown as { __tops: number[]; __stop: () => void };
       scope.__tops = [];
       let running = true;
+      let now = performance.now();
+      performance.now = () => now;
       scope.__stop = () => {
         running = false;
       };
       const tick = () => {
         if (!running) return;
+        now += 1000 / 60;
         const row = document.querySelector('[data-rail] [data-rail-project]');
         if (row) scope.__tops.push(Math.round(row.getBoundingClientRect().top));
         requestAnimationFrame(tick);
@@ -171,7 +178,8 @@ test.describe('navigation rail', () => {
       requestAnimationFrame(tick);
     });
     await rail.getByRole('link', { name: 'Settings', exact: true }).click();
-    await expect(rail.locator('[data-rail-graph]')).toHaveCount(0);
+    // The glide takes as many frames everywhere, which a slow machine needs longer for.
+    await expect(rail.locator('[data-rail-graph]')).toHaveCount(0, { timeout: APP_LOAD_TIMEOUT });
     await page.waitForTimeout(300);
     const tops = await page.evaluate(() => {
       const scope = window as unknown as { __tops: number[]; __stop: () => void };
