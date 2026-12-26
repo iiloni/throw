@@ -80,7 +80,12 @@ import { ApiError, api } from './api';
 import { filesStored } from './attachmentStore';
 import { getAuthToken, removedKey, resolveSignedInUser } from './auth';
 import { clearCommentDrafts } from './commentDrafts';
-import { CompatibilityError, heedingRetryAfter } from './compatibility';
+import {
+  CompatibilityError,
+  heedingRetryAfter,
+  isWriteUnderWay,
+  onServerBack,
+} from './compatibility';
 import { clearDescriptionDrafts, settleDescriptionDraft } from './descriptionDrafts';
 import {
   createOnlineDetector,
@@ -1476,9 +1481,13 @@ function noteBlocked(id: string, [first, ...others]: PendingMutation[]) {
 export async function discardBlockedWrite(id: string) {
   if (getSyncStatus().blocked?.id !== id) return;
   discarded.add(id);
+  await sendAgain();
+}
+
+/** Sends what waits, after a try that is under way, which can end in another wait. */
+async function sendAgain() {
   // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to send before the wait is over.
   const sender = executor['executor'];
-  // It may be on its way now, which can end in another wait.
   await sender?.executeAll();
   sender?.resetRetryDelays();
   await sender?.executeAll();
@@ -1493,7 +1502,15 @@ function reportUnsaved(reason: string) {
   toast.error('A change could not be saved', { description: reason });
 }
 
-const onlineDetector = createOnlineDetector();
+// A try under way as the server comes back may have begun before that, and fail. One whose own check
+// found the server back has yet to send anything, and needs no second. Nor does the one that the
+// detector starts, so this comes before it.
+onServerBack(() => {
+  // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to learn of it.
+  const isTrying = Boolean(executor['executor']?.getRunningCount());
+  if (isTrying && isWriteUnderWay() && !isSigningOut()) sendAgain().catch(() => {});
+});
+const onlineDetector = createOnlineDetector(isSigningOut);
 
 /**
  * Writes found in the outbox rather than made here. They are already durable, so leaving the
@@ -1700,9 +1717,13 @@ async function persistTakingOver(queued: OfflineTransaction) {
 const updateConnection = () => updateSyncStatus({ offline: !onlineDetector.isConnected() });
 updateConnection();
 window.addEventListener('offline', updateConnection);
-onlineDetector.subscribe(() => {
+onlineDetector.onConnection(() => {
   updateConnection();
   if (onlineDetector.isConnected()) tryAgainSoon();
+});
+// Also when the server is back, which says nothing about the connection: the device is offline until
+// a change or a table gets through, and a table that does must not hurry one that keeps failing.
+onlineDetector.subscribe(() => {
   if (unread) void readOutbox();
 });
 

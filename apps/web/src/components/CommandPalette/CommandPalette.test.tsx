@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('@/components/AppShell/shell', () => ({ useShell: () => mocks.shell() }));
 vi.mock('@/lib/collections', () => ({
+  signedInUserId: null,
   useTasks: () => mocks.tasks,
   useAllTags: () => ({ tags: [], isLoading: false }),
   useAllTaskTags: () => ({ taskTags: [], isLoading: false }),

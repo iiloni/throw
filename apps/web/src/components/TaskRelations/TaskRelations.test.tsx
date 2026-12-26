@@ -18,6 +18,7 @@ vi.mock('@/lib/taskRelations', () => ({
   RelationError: class extends Error {},
 }));
 vi.mock('@/lib/collections', () => ({
+  signedInUserId: null,
   useTasks: () => ({ tasks: fake.tasks, isLoading: false }),
   useProjects: () => ({ projects: fake.projects, isLoading: false }),
   useStatuses: () => ({ statuses: fake.statuses, isLoading: false }),

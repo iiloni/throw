@@ -1,7 +1,7 @@
 # Attachments: where the code is
 
 A map of files on tasks and comments. [The index](README.md) says how paths are shortened;
-`attachments/…` is in `apps/server/src`. No component shows them yet.
+`attachments/…` is in `apps/server/src`. What the user sees is in [the spec](../spec.md#files).
 
 Decision: [ADR 0025](../decisions/0025-attachments.md). Fields and rules:
 [data model](../data-model.md#attachment). Settings: [deployment](../deployment.md#attachments).
@@ -57,16 +57,47 @@ All in `apps/web/src/lib`:
   them under comments that exist. `upload` is null for a file with nothing left to send here.
   Otherwise its `state` is `waiting` (with a `reason`), `uploading` (with `progress`) or `failed` (with
   a `code` and the server's `message`).
-- `addAttachment(taskId, file, commentId?)`, `renameAttachment(id, name)`, `removeAttachment(id)` and
-  `retryAttachment(id)`. Adding rejects when the device cannot store the file, so show that.
+- `acceptFiles` and `addFiles` (`attachFiles.ts`) add files that were picked, and tell the user of those
+  that were refused. They ask `attachmentLimits.ts` first, so that one that is too large is refused at
+  once. Without an answer in time the server decides.
+- `renameAttachment(id, name)`, `retryAttachment(id)` and `removeAttachmentWithUndo(file)`.
+  `removeAttachment(id)` removes at once, with no way back.
 - `useAttachmentSource(file, 'preview' | 'original')`: `{ url, state, retry }`. Call `retry` from the
   element's `onError`, as a link lasts an hour. To save a file, add `&download=true` to a link, not to a
-  `blob:` address.
+  `blob:` address. The Android app hands links to the phone's browser, which cannot read a `blob:`
+  address, so it uses `findAttachmentLink`.
 - The hooks do not check who may change a file. Only a comment's author can, for a file on a comment.
-- Check `GET /api/attachments/limits` before adding, so that a file that is too large is refused at once.
-  Nothing calls it yet.
-- HEIC photos have no preview, and most browsers cannot draw them. Nothing converts them yet.
+- HEIC photos have no preview, and most browsers cannot draw them. `pickFiles.ts` has an iPhone convert
+  them. From Android they arrive as they are, and show as a card.
 - Never insert into `attachmentsCollection`, put bytes in the outbox or open the database elsewhere.
 
-Tests: `uploadQueue.test.ts`, `attachments.test.ts` and `e2e/attachments.spec.ts`, which drives the
+### Undoing a removal
+
+`heldRemovals.ts` holds a removal in local storage while Undo is offered, and only then makes it. One
+that is queued cannot be taken back: an upload's bytes go at once, and the outbox may have sent it.
+Held, it hides the file in every tab, works offline and outlives a reload; whichever page is open once
+it is due makes it. `unsyncedChanges` counts those that are held.
+
+Tests: `uploadQueue.test.ts`, `heldRemovals.test.ts`, `attachmentLimits.test.ts`, `pickFiles.test.ts`,
+`attachments.test.ts` and `e2e/attachments.spec.ts`, which drives the
 actions in a page.
+
+## The components
+
+All in `components/TaskFiles/`, for the task view and its comments:
+
+- `TaskFiles.tsx`: `TaskFiles`, a task's section, and `FileList`, the thumbnails and cards of a task or a
+  comment. `TaskDetails.tsx` places the section in the side column and inline
+  ([ADR 0012](../decisions/0012-task-side-column.md)).
+- `openAttachment.ts`: what opening and saving do. **A viewer plugs in here:** every thumbnail and card
+  goes through `openAttachment(file, files)`, with the files of the same list to page between.
+- `AttachButton.tsx`: the "+" and the composer's paperclip, and `AttachPanel`, the dock's choice of
+  picker on a touch screen. `lib/pickFiles.ts` opens the pickers.
+- `useFileTarget.ts`: files dropped or pasted. The innermost element marked `data-file-target` gets
+  them, so a comment's composer takes them before its task. The text editor never sees them.
+  `DropVeil.tsx` shows where they go.
+- `StagedFiles.tsx` and `lib/stagedFiles.ts`: files of a comment that is not posted yet. They are in
+  memory only, and hold an update's reload.
+- `RenameFile.tsx`: a panel of the task's dock, so it is the drawer on a phone.
+
+Tests: `*.test.ts(x)` beside them, and `e2e/task-files.spec.ts` in both layouts.

@@ -22,6 +22,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
+import { formatSize } from '@/lib/fileSize';
 import { BackupRequestError, serverBackups, useServerBackups } from '@/lib/serverBackups';
 
 const numbers = new Intl.NumberFormat();
@@ -33,17 +34,6 @@ const KIND_LABELS: Record<BackupKind, string> = {
   'pre-restore': 'Before a restore',
   upload: 'Uploaded',
 };
-
-function formatSize(bytes: number) {
-  const units = ['bytes', 'KB', 'MB', 'GB', 'TB'];
-  let value = bytes;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  return `${unit === 0 || value >= 100 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`;
-}
 
 const count = (value: number, one: string, many: string) =>
   `${numbers.format(value)} ${value === 1 ? one : many}`;

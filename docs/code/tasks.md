@@ -44,9 +44,9 @@ prototype keeps its mock content. On a phone the same boundary hands the shell's
 task's dock and pickers (`TaskDetails/TaskControls.tsx`); the desktop pane docks them below the
 task's card, as Catch's split view does (`TaskDrawer`).
 
-A desktop pane at least 620 px wide moves the task's tags and subtasks to a side column beside the
+A desktop pane at least 620 px wide moves the task's tags, files and subtasks to a side column beside the
 card while it has any (ADR 0012, `TaskDetails/TaskColumn.tsx`); its web link previews join it
-there.
+there. Files on tasks and comments are `TaskFiles/` ([attachments](attachments.md#the-components)).
 
 Both places hold BlockNote back until they have opened. Read-only text (a thread's comments) then
 takes its editor one painted frame at a time, text in view first and the rest when the page is

@@ -364,7 +364,8 @@ export function createActivityFormatter(
         type: 'comment',
         comment,
         body: withMentionNames(comment.body, names),
-        excerpt: commentExcerpt(comment.body, 140, names),
+        // A comment can be files alone, which the feed does not read.
+        excerpt: commentExcerpt(comment.body, 140, names) || 'Attached files',
         replyToId: comment.replyToId ?? null,
         edited: comment.editedAt !== null,
       };

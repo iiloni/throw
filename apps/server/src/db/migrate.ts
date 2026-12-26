@@ -9,6 +9,7 @@ import { setReplicaIdentities } from './replicaIdentity';
 if (env.UPDATE_BACKUPS) await backUpBeforeUpdate(backupConfig, env.UPDATE_BACKUPS_KEPT);
 await migrate(db, { migrationsFolder });
 await setReplicaIdentities(sql);
-if (env.UPDATE_BACKUPS) await finishUpdate(backupConfig);
+// Also with these backups turned off: a later update must not take an older one for its own.
+await finishUpdate(backupConfig);
 await sql.end();
 console.log('Migrations applied');

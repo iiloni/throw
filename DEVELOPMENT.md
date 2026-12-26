@@ -76,12 +76,11 @@ and connect over USB or wireless adb (`adb connect <ip>:<port>`).
 ./scripts/dev.sh android                 # Throw Dev with live reload over the worktree URL
 ./scripts/dev.sh android --usb           # adb forwards this worktree's port, including on wireless adb
 ./scripts/dev.sh android --static --usb  # bundled code: can reopen/edit offline
-./scripts/dev.sh android --static --target <device-id>
+./scripts/dev.sh android --static --target <device>
 ```
 
 The command starts this checkout's stack, builds/syncs the matching dev web assets, and
-installs the separate **Throw Dev** app. Other arguments pass to `cap run android`, e.g.
-`--target` when several devices are connected. The dev channel is forced; these commands
+installs the separate **Throw Dev** app. The dev channel is forced; these commands
 never replace the stable or preview app. Live reload needs the running server to load code;
 only `--static` verifies offline cold starts. `--usb` works over either USB or wireless adb.
 Without it, the phone must reach the printed worktree URL (normally over Tailscale).
@@ -89,6 +88,18 @@ Bundled dev builds pin API calls to that URL; ordinary stable/preview builds ask
 owner's HTTPS server URL on first run. Server URL and session/preferences stay in WebView
 storage, synced rows in a per-user native SQLite database, and queued writes in IndexedDB,
 through the same collection/outbox path used on the web with OPFS.
+
+- **Which device.** `--target`, or else `ANDROID_SERIAL`, takes a serial, the start of one, or part
+  of the model or device name that `adb devices -l` shows, which is a code such as `SM_…` on Samsung
+  phones. It must match one device. With neither, a person at a terminal gets the only physical
+  device, or is asked which one. For an agent or a script, the command lists the devices and
+  installs nothing.
+- **What `--static` sends.** Only what changed since the last install, when `adb` can. platform-tools
+  37.0.1 can't on Android 16 and later: it sends the whole app, and the command says so. It installs
+  over the app that is there and never uninstalls it, so when Android refuses the new one, the old
+  one and its unsynced changes stay. Live reload goes through `cap run`, which does uninstall an app
+  it cannot replace, such as one signed on another computer.
+- **Other options** go to `cap run android`, or to Gradle with `--static`.
 
 | Channel | Display name | Application ID | Artwork |
 | --- | --- | --- | --- |

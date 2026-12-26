@@ -14,7 +14,7 @@ import {
   WebOnlineDetector,
 } from '@tanstack/offline-transactions';
 import { deleteFiles } from './attachmentStore';
-import { checkCompatibility } from './compatibility';
+import { checkCompatibility, onServerBack } from './compatibility';
 import { isPast, type LogPosition, logPosition, resumeState } from './shapeLog';
 import { getSyncStatus, subscribeToSyncStatus } from './syncStatus';
 import type { SavedRows, TakenStore } from './takenWrites';
@@ -715,7 +715,11 @@ async function openNativeDatabase(
  * Whether the device has a network connection. The Android app asks the OS through the
  * Network plugin rather than trusting the WebView's `navigator.onLine`.
  */
-export function createOnlineDetector(): OnlineDetector & { isConnected: () => boolean } {
+export function createOnlineDetector(isSigningOut = () => false): OnlineDetector & {
+  isConnected: () => boolean;
+  /** As `subscribe`, but not when it is only the server that is back. */
+  onConnection: (listener: () => void) => () => void;
+} {
   const network = Capacitor.isNativePlatform()
     ? new NativeOnlineDetector()
     : new WebOnlineDetector();
@@ -726,13 +730,27 @@ export function createOnlineDetector(): OnlineDetector & { isConnected: () => bo
     blocked = next;
     network.notifyOnline();
   });
+  let onlyServer = false;
+  // The outbox would otherwise wait for its next try, by then up to 78 seconds away.
+  const stopListening = onServerBack(() => {
+    // What is left is about to be deleted, as the user was told.
+    if (isSigningOut()) return;
+    onlyServer = true;
+    network.notifyOnline();
+    onlyServer = false;
+  });
   return {
     isOnline: () => network.isOnline() && !blocked,
     isConnected: () => network.isOnline(),
     subscribe: (listener) => network.subscribe(listener),
+    onConnection: (listener) =>
+      network.subscribe(() => {
+        if (!onlyServer) listener();
+      }),
     notifyOnline: () => network.notifyOnline(),
     dispose: () => {
       unsubscribe();
+      stopListening();
       network.dispose();
     },
   };

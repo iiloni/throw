@@ -93,8 +93,10 @@ made by this one, even one without files, as made by a newer version.
 ## Updating and recovery
 
 Before startup migrations, the server creates an update backup when migrations are pending
-or the release is not the one that last started (`update.json`, beside the backups). An update that
+or the release is not the one that last started. An update that
 cannot start gets one backup a day, however often the server restarts. Failure prevents migration/startup.
+Every start notes the release (`.last-version`) and the time (`update.json`) beside the backups, also with
+these backups turned off, so that a later update does not take an older backup for its own.
 A table that something else keeps locked for a minute fails any backup or restore. `UPDATE_BACKUPS=false`
 is an explicit opt-out. `POSTGRES_MAJOR=17` in the Dockerfile tracks Compose's Postgres major:
 changing Postgres requires matching client tools. Image rollback alone cannot undo migrations.
@@ -130,14 +132,52 @@ truncates/refills live tables in one transaction. The
 tables and their Electric publication identity survive; truncation invalidates shapes so
 devices refetch. A failure before commit leaves live data unchanged, and older safety backups with it.
 
-It needs free space for a while: five to six times the size of the database, plus the attachments
-that the server lacks. It does not start without that. The app sees the backups' disk, and the attachments' if that
-is another, but not the database's own. If the server is stopped halfway, the data is as it was before, or all
-of the backup's. The next start removes the scratch database, and the intermediate files in `.tmp/`
-go within hours. The server answers API
+If replacing the rows fails, they are all back as they were and the pre-restore backup is deleted
+again, so that it does not push out an older one. It stays if the connection to Postgres was lost, or
+if the restore had to migrate the live tables first: it is then the only copy from before that. The log and
+the CLI name it.
+
+If the server is stopped halfway, the data is as it was before, or all
+of the backup's. The next start or restore removes the scratch database, and the intermediate files in `.tmp/`
+go within hours. If its connection was cut off, Postgres takes up to a minute to let go of the tables. A start
+within that minute leaves the scratch database to the one after. The server answers API
 requests with 503/Retry-After while restoring, except health, and the outbox retries later.
 All users' state is rolled back. Queued device writes can apply after restore. The initiating
 admin's session is put back if that account exists; others sign in again.
+
+#### Room for a restore
+
+A restore needs free space for a while: ten times the size of the database, plus the backup's dump, the
+pre-restore backup (counted as the size of the database) and the attachments that the server lacks. It does not
+start without that, and looks again once the backup is loaded, before it changes anything. Most of the room is
+not for copies of the data but for Postgres's log (`pg_wal`), which it keeps until Electric has read it, and for
+what it sets aside for Electric (`pg_replslot`). Comments and activity take the most, because a restore writes
+each of those rows twice.
+
+Measured with Postgres 17 and Electric 1.8.1 running, at the fullest, besides the dump and the pre-restore backup:
+
+| Database | In all | After the backup was loaded |
+| --- | --- | --- |
+| Activity (59 MB) | 9.2 times its size | 7.4 times |
+| Short comments and activity (56 MB) | 8.8 | 7.1 |
+| Pasted logs in descriptions (24 MB) | 7.0 | 5.2 |
+| Long comments (61 MB) | 5.8 | 4.1 |
+| Images: project icons and link previews (60 MB) | 5.3 | 3.4 |
+| Long descriptions (85 MB) | 4.8 | 3.0 |
+
+It asks for 10 times, and then 8. These figures count all that Postgres logged, though it reuses some log files, and
+its memory for Electric's changes was set low, so that small databases spill to disk as large ones do.
+
+Postgres takes most of that room, on its own disk. The server asks Postgres which machine and disk it is on, and
+counts its share there if the backups or the attachments are on that disk too. If neither is, for example with
+Postgres on another machine, only the files written on this side count: four times the size of the database, the
+dump and the pre-restore backup. Whether Postgres has room for the rest, about nine times, is then for you to
+check. The server can only find out as a superuser, like the database user of the standalone Compose file, and with
+the data and the backups on ordinary disks rather than network shares. Otherwise, as in the combined example, it
+takes Postgres to be on the disk with the backups, and asks for all of the room there.
+
+Backups from releases up to 0.5.4 do not say how large their database is. A restore of one starts with room for about
+four times this server's own, and looks for the full amount once the backup is loaded.
 
 The database role needs `CREATEDB` and table ownership. A superuser connection creates a
 restricted temporary role to load untrusted uploaded SQL. A role with dangerous host-file,
@@ -147,6 +187,11 @@ With such an owner there is no sandbox role, so an uploaded backup's SQL runs wi
 rights, and one written to do harm could change or destroy Throw's live database before anything
 is checked. **Restore only files you trust.**
 Replicating apps still share a trusted cluster; use separate stacks for stronger isolation.
+
+Backups and restores also work when `DATABASE_URL` goes through a pooler such as PgBouncer, in session mode. In
+transaction mode their settings, such as giving up on a lock after a minute, would end up on the app's connections.
+As a superuser, a restore makes a role of its own. A pooler with a fixed list of users turns that away, and the
+restore stops before it changes anything: use a `DATABASE_URL` that goes to Postgres itself.
 
 The host restore stops only the app and runs the shipped CLI in a one-off container, so it
 also works when the server cannot boot. Back up the `.env` separately and preserve

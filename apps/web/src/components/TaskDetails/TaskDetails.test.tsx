@@ -25,6 +25,7 @@ const fake = vi.hoisted(() => ({
 const synced = vi.hoisted(() => ({
   githubLinks: [] as unknown[],
   comments: [] as unknown[],
+  files: [] as unknown[],
   previews: new Map<string, unknown>(),
 }));
 
@@ -52,6 +53,14 @@ vi.mock('@/lib/collections', () => ({
   useGithubReleases: () => ({ releases: [], isLoading: false }),
   useTaskGithubReleasesOf: () => ({ bindings: [], isLoading: false }),
   useTaskReminder: () => undefined,
+}));
+vi.mock('@/lib/attachments', () => ({
+  addAttachment: vi.fn(),
+  removeAttachmentWithUndo: vi.fn(),
+  renameAttachment: vi.fn(),
+  retryAttachment: vi.fn(),
+  useAttachmentSource: () => ({ url: null, state: 'unavailable', retry: vi.fn() }),
+  useTaskAttachments: () => ({ attachments: synced.files, isLoading: false }),
 }));
 vi.mock('@/lib/notificationsState', () => ({ useAutoClearNotification: fake.autoClear }));
 vi.mock('@/lib/githubLinks', async (original) => ({
@@ -134,6 +143,7 @@ beforeEach(() => {
   for (const mock of Object.values(fake)) mock.mockReset();
   synced.githubLinks = [];
   synced.comments = [];
+  synced.files = [];
   synced.previews = new Map();
 });
 
