@@ -26,6 +26,8 @@ async function shows(page: Page, name: string) {
     .toBe(0);
 }
 
+/** Moves show a frame or more after the input that made them, so a test polls for them. */
+const middleX = async (page: Page) => (await centre(photo(page))).x;
 const widthOf = async (page: Page) => (await photo(page).boundingBox())!.width;
 
 /** Photos of two shapes, with a file between them that the viewer passes over. */
@@ -137,12 +139,12 @@ test('zooms a photo with the wheel, keys and buttons, and moves it about', async
   await page.mouse.move(middle.x + 160, middle.y + 30, { steps: 5 });
   await page.waitForTimeout(150);
   await page.mouse.up();
+  await expect.poll(() => middleX(page)).toBeGreaterThan(before.x + 30);
   const after = await centre(photo(page));
-  expect(after.x).toBeGreaterThan(before.x + 30);
   // Arrow keys move a zoomed photo too, rather than turn the page.
   await page.keyboard.press('ArrowRight');
   await shows(page, 'wall.png');
-  expect((await centre(photo(page))).x).toBeLessThan(after.x - 40);
+  await expect.poll(() => middleX(page)).toBeLessThan(after.x - 40);
 
   await page.keyboard.press('0');
   await expect.poll(() => widthOf(page)).toBeCloseTo(whole, 0);
