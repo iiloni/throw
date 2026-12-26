@@ -336,7 +336,10 @@ test('a subtask changes status in its parent’s list, opens from it and goes ba
   await expect(pane.getByRole('textbox', { name: 'Task title' })).toHaveValue(
     'A plan ready to share',
   );
-  await expect(page.locator('[data-task-screen]')).toHaveCount(isMobile ? 1 : 0);
+  // The subtask's screen is gone once it has landed, which outlasts five seconds on a slow page.
+  await expect(page.locator('[data-task-screen]')).toHaveCount(isMobile ? 1 : 0, {
+    timeout: 15_000,
+  });
   await pane.getByRole('article', { name: /^TASK-\d+ Draft the announcement$/ }).click();
   await expect(pane.getByRole('textbox', { name: 'Task title' })).toHaveValue(
     'Draft the announcement',

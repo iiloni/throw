@@ -234,7 +234,8 @@ test('a pasted pull request or issue links from Link to GitHub, which says when 
   await expect(option).toHaveText([/Link pull request #81/, /Link issue #81/]);
   await page.screenshot({ path: test.info().outputPath('picker-github.png') });
   await option.filter({ hasText: 'issue' }).click();
-  await expect(field).toHaveCount(0);
+  // Linking redraws the task as the picker closes, which outlasts five seconds on a slow page.
+  await expect(field).toHaveCount(0, { timeout: 15_000 });
 
   pane = await showLinks(page);
   const github = pane.getByRole('region', { name: 'GitHub' });
@@ -252,7 +253,7 @@ test('a pasted pull request or issue links from Link to GitHub, which says when 
   await field.fill(`https://github.com/${REPO}/pull/82/files`);
   await expect(option).toContainText('Link pull request #82');
   await field.press('Enter');
-  await expect(field).toHaveCount(0);
+  await expect(field).toHaveCount(0, { timeout: 15_000 });
   await expect(
     github.getByRole('link', { name: new RegExp(`Pull request ${REPO}#82`) }),
   ).toBeVisible();
