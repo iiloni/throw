@@ -27,6 +27,7 @@ import {
   write,
 } from './collections';
 import { attachmentsSupported, checkCompatibility } from './compatibility';
+import { HeldRemovals, useHeldRemovals } from './heldRemovals';
 import { createStore } from './store';
 import { getSyncStatus, subscribeToSyncStatus } from './syncStatus';
 import { UploadQueue, type UploadStatus } from './uploadQueue';
@@ -63,6 +64,8 @@ type Local = {
   statuses: Readonly<Record<string, UploadStatus>>;
 };
 const local = createStore<Local>({ uploads: [], finished: new Map(), statuses: {} });
+/** Whether `local` has the store's uploads yet. */
+let hasReadUploads = false;
 
 /** Tabs tell each other what changed. The one that sends says how it goes. */
 const channel =
@@ -95,6 +98,9 @@ async function readUploads() {
       finished.set(upload.id, { upload, until: now + ARRIVAL_MS });
   for (const { id } of uploads) finished.delete(id);
   local.set({ uploads, finished: withoutArrived(finished), statuses });
+  if (hasReadUploads) return;
+  hasReadUploads = true;
+  removals?.check();
 }
 
 function withoutArrived(finished: Local['finished']): Local['finished'] {
@@ -216,6 +222,7 @@ export function watchAttachments() {
     }
   };
   channel?.addEventListener('message', onMessage);
+  const stopRemovals = removals?.watch();
   tell({ type: 'hello' });
   void readUploads();
 
@@ -224,8 +231,12 @@ export function watchAttachments() {
     const left = withoutArrived(finished);
     if (left !== finished) local.set({ ...local.get(), finished: left });
     scheduleSweep();
+    removals?.check();
   });
-  attachmentsCollection.onFirstReady(scheduleSweep);
+  attachmentsCollection.onFirstReady(() => {
+    scheduleSweep();
+    removals?.check();
+  });
 
   let last = getSyncStatus();
   const stopStatus = subscribeToSyncStatus(() => {
@@ -243,6 +254,7 @@ export function watchAttachments() {
   return () => {
     stopped.abort();
     clearTimeout(sweeping);
+    stopRemovals?.();
     stopRows();
     stopStatus();
     window.removeEventListener('online', onOnline);
@@ -395,6 +407,44 @@ export async function removeAttachment(id: string) {
   await changed(id);
 }
 
+/** Whether a file is here, or null when its row may only be on its way. */
+function isHere(id: string) {
+  const { uploads, finished } = local.get();
+  if (attachmentsCollection.has(id) || finished.has(id)) return true;
+  if (uploads.some((upload) => upload.id === id)) return true;
+  return attachmentsCollection.isReady() && hasReadUploads ? false : null;
+}
+
+const undoToast = (id: string) => `undo-file-${id}`;
+
+const removals =
+  signedInUserId === null
+    ? null
+    : new HeldRemovals({
+        userId: signedInUserId,
+        remove: removeAttachment,
+        isHere,
+        onSettled: (id) => toast.dismiss(undoToast(id)),
+      });
+
+/**
+ * Removes a file and offers to undo that. It is hidden at once, in every tab, and removed when the
+ * offer ends (`heldRemovals.ts`).
+ */
+export function removeAttachmentWithUndo({ id, name }: Pick<Attachment, 'id' | 'name'>) {
+  requireChangeable(id);
+  if (!removals) return;
+  removals.hold(id);
+  const settle = () => void removals.settle(id);
+  toast(`“${name}” removed`, {
+    id: undoToast(id),
+    duration: 8000,
+    action: { label: 'Undo', onClick: () => removals.undo(id) },
+    onAutoClose: settle,
+    onDismiss: settle,
+  });
+}
+
 /** Tries a file again that the server refused or this device could not read. */
 export async function retryAttachment(id: string) {
   await store?.change(id, (upload) => ({ ...upload, failure: null }));
@@ -477,7 +527,9 @@ const ownUploads = ({ uploads, finished }: Local, taskId: string) =>
 /** A task's files as the device holds them now, outside React. */
 export function readTaskAttachments(taskId: string) {
   const rows = [...attachmentsCollection.values()].filter((row) => row.taskId === taskId);
-  return mergeAttachments(rows, ownUploads(local.get(), taskId), local.get().statuses);
+  return mergeAttachments(rows, ownUploads(local.get(), taskId), local.get().statuses).filter(
+    ({ id }) => !removals?.has(id),
+  );
 }
 
 /**
@@ -487,9 +539,13 @@ export function readTaskAttachments(taskId: string) {
 export function useTaskAttachments(taskId: string) {
   const { rows, isLoading } = useAttachmentRows(taskId);
   const own = local.use();
+  const held = useHeldRemovals(signedInUserId);
   const attachments = useMemo(
-    () => mergeAttachments(rows, ownUploads(own, taskId), own.statuses),
-    [rows, own, taskId],
+    () =>
+      mergeAttachments(rows, ownUploads(own, taskId), own.statuses).filter(
+        ({ id }) => !(id in held),
+      ),
+    [rows, own, taskId, held],
   );
   return { attachments, isLoading };
 }
@@ -504,3 +560,10 @@ export const useAttachmentSource = (file: Attachment, variant: AttachmentVariant
 /** `useAttachmentSource` outside React. Rejects when the server has to be asked and cannot be. */
 export const findAttachmentSource = async (file: Attachment, variant: AttachmentVariant) =>
   (await urls?.find(file, variant)) ?? null;
+
+/**
+ * A link to the original on the server, or null for a file it does not have. For what cannot read
+ * this device's copy, as the browser that the Android app hands links to.
+ */
+export const findAttachmentLink = async (file: Attachment) =>
+  (await urls?.serverLink(file)) ?? null;

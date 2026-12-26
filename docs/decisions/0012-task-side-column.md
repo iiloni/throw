@@ -16,9 +16,9 @@ the dock below it), so its extras follow the same pattern.
 
 **A wide desktop pane has a side column for the task's extras.** It is a fixed 256 px
 (`w-64`) column, 12 px beside the card, with its own scroll area, and like the card it stops
-above the dock. It holds the task's tags, then its subtasks with their slot to add one, then its relations
-(2026-11-22). It is
-the place for later extras such as link previews and media: each is one more block in
+above the dock. It holds the task's tags, then its files (2026-12-25), then its subtasks with their
+slot to add one, then its relations (2026-11-22) and link previews. It is
+the place for later extras: each is one more block in
 `TaskColumnFrame`'s children, in order, with its inline copy folding in the main column
 (`Fold`). Comments and history stay in the main column, below the description; on narrower
 panes and phones, relations live in a third **Links** tab beside Comments and History, which
@@ -128,5 +128,5 @@ widening again returns it beside the thread; sending or cancelling folds the lay
 ## Consequences
 
 - Phone layouts and the prototype board are unchanged.
-- Later extras (link previews, media) join the column; the activity pane is for the task's
+- Later extras join the column; the activity pane is for the task's
   conversation and history.

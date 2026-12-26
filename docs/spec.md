@@ -130,8 +130,8 @@ integrations.
   as a GitHub link is not shown twice ([ADR 0020](decisions/0020-link-previews.md)).
 - Attachments: files on tasks and comments, kept on the server, with previews of images and videos.
   Devices sync them, keep new ones until they are sent, and can show their own files and the previews
-  they have seen offline. The app has no controls for them yet
-  ([ADR 0025](decisions/0025-attachments.md)). Agents get the original files through MCP, and see
+  they have seen offline ([ADR 0025](decisions/0025-attachments.md)). The task view adds, shows,
+  renames and removes them ([Files](#files)). Agents get the original files through MCP, and see
   images and frames of videos in the answer ([ADR 0014](decisions/0014-mcp-server.md#attachments)).
 
 ### Out of scope
@@ -142,7 +142,7 @@ integrations.
 | Milestones | Room is left: one optional reference on a task. |
 | Task dates, recurring tasks | Arrive with or after milestones. |
 | Cycles and sprints | Not planned. |
-| Images in descriptions | Follow with attachments in the app. |
+| Images in descriptions | A picture pasted in a description becomes a file of the task. |
 | List view | The board is the only layout for work itself. The [dependency graph](#the-dependency-graph) is a companion view of blocking relations, not a second way to arrange tasks: nothing is moved or ordered in it. |
 | Filtering by tag across projects | Tags are per project. |
 | Automation inside Throw | Scheduled jobs and rules that change tasks are out of scope, except a project's opt-in GitHub status rules, which follow verified GitHub events. Webhooks only notify. |
@@ -948,10 +948,10 @@ view), comments and activity.
   drawer. It opens out of its card and closes back into it, on the card's color. Pulling it
   down from the top closes it too.
 - While a task is open on a phone, the dock (the collapsed [drawer](#the-drawer)) holds
-  that task's primary actions, capped at five spacious controls so touch targets stay
-  comfortable on narrow screens: Status, Priority, Size (when supported), Tags (once the
-  project has any, tinted with the primary tag's color) and More (link a task, close or
-  reopen, copy link). The controls act as
+  that task's primary actions, capped at seven controls so that each stays at least 43 px wide and
+  56 px tall on a 360 px phone: Status, Priority, Size (when supported), Tags (once the
+  project has any, tinted with the primary tag's color), Reminder, [Attach files](#files) and More
+  (link a task, close or reopen, copy link). The controls act as
   tabs: each opens its panel in the drawer beneath the dock, which stays as the panel's
   header, and the drawer holds still until a panel is open. The status panel is the
   board's grid of statuses by category. The unified Tags panel switches between **Primary**
@@ -1010,10 +1010,10 @@ view), comments and activity.
   the breadcrumb return to the parent, and on a phone the subtask grows out of its card
   over the parent's pane and shrinks back into it.
 - A desktop pane at least 620 px wide has a side column beside the task's card, as a wide
-  Catch note pane does (2026-11-19, ADR 0012). It holds the task's tags and then its
-  subtasks, then its relations, and later its link previews and media. It opens with the
+  Catch note pane does (2026-11-19, ADR 0012). It holds the task's tags, then its files, then its
+  subtasks, then its relations and link previews. It opens with the
   first of them and closes with the last. Until then, “Add subtask” stays below the description. Narrower panes
-  and phones keep tags and subtasks inline, and show relations under a third **Links** tab
+  and phones keep tags, files and subtasks inline, and show relations under a third **Links** tab
   beside Comments and History.
 - Phone opening/closing uses Catch's card-to-note container transform and timing: the
   surface grows from its card and shrinks into its current position, with a fade when no
@@ -1026,6 +1026,31 @@ view), comments and activity.
 - The phone dock's create button adds a task at the top of the current column's default
   priority (the backlog's default status while the backlog is open) and opens it with
   its title selected.
+
+### Files
+
+Files on a task show in a section of their own, once it has any: in the side column of a wide desktop
+pane, and below the description elsewhere. Those of a comment show under its text. Where the server
+takes no files, nothing offers to add any.
+
+- **Adding.** The dock's Attach files opens the system's file window with a mouse. With a finger it asks
+  first: Photos & videos or Files, each a picker of the phone's own. Files can also be dropped on the
+  task or pasted in it, and the section's "+" adds more. Pasted text stays text, also when a picture of
+  it comes along. A file that is too large, or that the workspace has no room for, is refused at once
+  with the reason.
+- **Showing.** Images and videos are square thumbnails, and other files are cards with their name and
+  size. A long name is cut in its middle, so its extension shows. Six thumbnails and four cards show
+  before "Show all". A photo that browsers cannot draw (HEIC) is a card; an iPhone hands over a JPEG
+  instead when it picks from Photos & videos.
+- **On their way.** A file shows at once, with a ring that fills as it is sent, or a cloud while it
+  waits, and one line says why files wait. One that the server refused comes first, with the reason
+  and Try again.
+- **Changing.** Each file's menu opens, saves, renames and removes it. Removing offers Undo for eight
+  seconds, and the removal is only made after that. Until there is a viewer, opening shows an image,
+  video or audio in the browser and saves any other file.
+- **Comments.** The composer's paperclip, a drop or a paste adds files to the comment being written, and
+  they are sent with it. A comment can be files alone. Only its author can change them. Files of a
+  comment that is not posted yet are lost on a reload, unlike its text.
 
 ## Navigation
 

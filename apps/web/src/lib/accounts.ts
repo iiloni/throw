@@ -18,6 +18,7 @@ import {
 } from './auth';
 import { clearCommentDrafts } from './commentDrafts';
 import { clearDescriptionDrafts } from './descriptionDrafts';
+import { forgetHeldRemovals, heldRemovalCount } from './heldRemovals';
 import { deleteLocalDatabase, deleteOutbox, queuedWriteIds } from './localStore';
 import { loadPage, reloadPage } from './pageLoad';
 import { resumePush, stopRinging } from './push';
@@ -186,7 +187,9 @@ export function arrivedBySwitching() {
  * that cannot be read: signing out deletes them, so not knowing is a reason to ask.
  */
 export async function unsyncedChanges({ user }: Pick<Account, 'user'>) {
-  const [queued, files] = await Promise.all([queuedWriteIds(user.id), waitingFileCount(user.id)]);
+  const [queued, waiting] = await Promise.all([queuedWriteIds(user.id), waitingFileCount(user.id)]);
+  // A removal that can still be undone has not been queued yet.
+  const files = waiting + heldRemovalCount(user.id);
   if (user.id !== getSignedInUser()?.id) return queued.length + files;
   // Another tab may keep this account's outbox and have queued more since this page loaded, or
   // have sent what this page still counts. This page's own writes may not be stored yet.
@@ -204,6 +207,7 @@ export async function unsyncedChanges({ user }: Pick<Account, 'user'>) {
 function forgetAccountPreferences(userId: string) {
   clearCommentDrafts(userId);
   clearDescriptionDrafts(userId);
+  forgetHeldRemovals(userId);
   localStorage.removeItem(`throw-navigation-${userId}`);
   for (const key of [
     `throw-push:${userId}`,

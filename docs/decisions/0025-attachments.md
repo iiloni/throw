@@ -131,9 +131,11 @@ outlive an update of the app, so later builds may only add fields to them, with 
 - An older Throw refuses a version 2 archive as made by a newer version.
 - A proxy with its own body limit can refuse a file Throw would take. Cloudflare's is 100 MB on its
   smaller plans.
-- HEIC photos get no preview, as sharp's builds leave its decoder out. Devices should convert them. They do not
-  yet: browsers other than Safari need a large decoder for it.
+- HEIC photos get no preview, as sharp's builds leave its decoder out. An iPhone converts them for a
+  picker that leaves HEIC out of the formats it names. Elsewhere they show as a plain file: browsers
+  other than Safari need a large decoder for them.
 - A device's storage can be cleared by the browser, and with it files that were not sent yet, as with
   queued changes.
+- A removal waits on the device while it can be undone, since one that is queued cannot be taken back.
 - An upload that is cut off starts again from its first byte.
 - Attaching or removing a file is not in the activity log, webhooks or the MCP change feed yet.

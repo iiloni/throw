@@ -47,6 +47,11 @@ export class AttachmentUrls {
     return this.copies.get(`${id}:preview`) ?? (kind === 'image' ? (original ?? null) : null);
   }
 
+  /** A link to the original on the server, for what cannot read this device's copy. */
+  async serverLink({ id, status }: Pick<Shown, 'id' | 'status'>) {
+    return status === 'ready' ? this.linkTo(id) : null;
+  }
+
   /** Gives up the addresses of a file whose copies are gone. */
   forget(id: string) {
     for (const key of [id, `${id}:preview`]) {

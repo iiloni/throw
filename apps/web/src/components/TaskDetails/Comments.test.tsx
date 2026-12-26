@@ -3,6 +3,7 @@ import { type Comment, type CommentReaction, mentionLink, type mentionNames } fr
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LONG_PRESS_MS } from '@/components/ui/context-menu';
 import { haptics } from '@/lib/haptics';
+import { clearStagedFiles, readStagedFiles, stageFiles } from '@/lib/stagedFiles';
 import { CommentComposer } from './CommentComposer';
 import { CommentList, CommentPrompt } from './Comments';
 
@@ -25,6 +26,13 @@ const fake = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/collections', () => ({ signedInUserId: 'me' }));
+vi.mock('@/lib/attachments', () => ({
+  addAttachment: vi.fn(),
+  removeAttachmentWithUndo: vi.fn(),
+  renameAttachment: vi.fn(),
+  retryAttachment: vi.fn(),
+  useAttachmentSource: () => ({ url: null, state: 'unavailable', retry: vi.fn() }),
+}));
 vi.mock('@/lib/comments', () => ({
   deleteComment: fake.deleteComment,
   editComment: fake.editComment,
@@ -46,7 +54,13 @@ vi.mock('@/lib/mentionables', async () => {
   };
 });
 vi.mock('@/lib/haptics', () => ({
-  haptics: { warning: vi.fn(), success: vi.fn(), toggle: vi.fn(), longPress: vi.fn() },
+  haptics: {
+    warning: vi.fn(),
+    success: vi.fn(),
+    toggle: vi.fn(),
+    selection: vi.fn(),
+    longPress: vi.fn(),
+  },
 }));
 vi.mock('@/lib/commentDrafts', () => ({
   readCommentDraft: () => null,
@@ -687,5 +701,39 @@ describe('the comment menu (THR-282)', () => {
     expect(screen.queryByRole('menu')).toBeNull();
     fireEvent.contextMenu(own);
     expect(menu()).toBeInTheDocument();
+  });
+});
+
+describe('files on a comment', () => {
+  const attachTo = { draft: 'files-test', workspaceId: 'w' };
+  const file = new File(['x'], 'sketch.png', { type: 'image/png' });
+  afterEach(() => clearStagedFiles(attachTo.draft));
+
+  it('can be sent without text, and can be left out again', () => {
+    vi.stubGlobal(
+      'URL',
+      Object.assign(URL, { createObjectURL: () => 'blob:x', revokeObjectURL() {} }),
+    );
+    const onSave = vi.fn();
+    render(<CommentComposer draftFor="t" attachTo={attachTo} onSave={onSave} onCancel={vi.fn()} />);
+    const send = screen.getByRole('button', { name: 'Send' });
+    expect(send).toBeDisabled();
+    act(() => stageFiles(attachTo.draft, [file]));
+    fireEvent.click(screen.getByRole('button', { name: 'Leave out sketch.png' }));
+    expect(send).toBeDisabled();
+    act(() => stageFiles(attachTo.draft, [file]));
+    fireEvent.click(send);
+    expect(onSave).toHaveBeenCalledWith([{ type: 'paragraph' }], [file]);
+    expect(readStagedFiles(attachTo.draft)).toEqual([]);
+  });
+
+  it('forgets an edit’s files with the edit, and keeps a new comment’s', () => {
+    const props = { attachTo, onSave: vi.fn(), onCancel: vi.fn() };
+    const written = render(<CommentComposer draftFor="t" {...props} />);
+    act(() => stageFiles(attachTo.draft, [file]));
+    written.unmount();
+    expect(readStagedFiles(attachTo.draft)).toHaveLength(1);
+    render(<CommentComposer initialContent={body('Old')} {...props} />).unmount();
+    expect(readStagedFiles(attachTo.draft)).toEqual([]);
   });
 });
