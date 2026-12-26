@@ -1,5 +1,15 @@
 import { randomUUID } from 'node:crypto';
-import { card, cardIds, carry, centre, finger, fixture, settled, taskRow } from './board-helpers';
+import {
+  card,
+  cardIds,
+  carry,
+  centre,
+  finger,
+  fixture,
+  restingWidth,
+  settled,
+  taskRow,
+} from './board-helpers';
 import { expect, type Page, test } from './fixtures';
 
 test.describe('desktop', () => {
@@ -371,7 +381,7 @@ test.describe('desktop', () => {
     const gallery = backlog.getByRole('region', { name: 'Backlog tasks' });
     const steady = card(page, 'Steady one');
     const before = (await (await settled(steady)).boundingBox())!;
-    const width = (await gallery.boundingBox())!.width;
+    const width = await restingWidth(gallery);
     const closed = page.getByRole('complementary', { name: 'Closed' });
     const review = closed.locator(`[data-drop-status="${board.status('Review')}"]`);
     // Carried to the strip beside the gallery, where the covered columns' statuses wait.

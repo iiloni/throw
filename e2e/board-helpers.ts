@@ -291,6 +291,31 @@ export async function settled(target: Locator) {
 }
 
 /**
+ * A rail's or gallery's width once it has held still for 300 ms of painted frames. A gallery's
+ * cards are laid out for its resting width at once and stand still while it springs open, so
+ * they settle before it does; a row that changes under a rail still springing re-aims that
+ * spring rather than being followed exactly.
+ */
+export const restingWidth = (target: Locator) =>
+  target.evaluate(
+    (element) =>
+      new Promise<number>((resolve, reject) => {
+        const started = performance.now();
+        let still = started;
+        let last = Number.NaN;
+        const tick = (now: number) => {
+          const width = element.getBoundingClientRect().width;
+          if (width !== last) still = now;
+          last = width;
+          if (now - still >= 300) resolve(width);
+          else if (now - started > 10_000) reject(new Error('The width never came to rest'));
+          else requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      }),
+  );
+
+/**
  * A finger on the screen, through Chromium's touch input, so long presses are real touches.
  *
  * Each touch is stamped with when the finger did it. Dispatching one waits until the page has

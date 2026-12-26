@@ -1,4 +1,12 @@
-import { card, carry, fixture, settled, taskRow, workspaceFixture } from './board-helpers';
+import {
+  card,
+  carry,
+  fixture,
+  restingWidth,
+  settled,
+  taskRow,
+  workspaceFixture,
+} from './board-helpers';
 import { expect, type Locator, type Page, test } from './fixtures';
 
 /** The desktop backlog and closed rails: Catch's masonry, its springs, and the rails' edges. */
@@ -17,31 +25,6 @@ test.describe('desktop rails', () => {
   }
 
   const widthOf = (target: Locator) => target.evaluate((element) => element.clientWidth);
-
-  /**
-   * A rail's width once it has held still for 300 ms of painted frames. A gallery's cards are
-   * laid out for its resting width at once and stand still while it springs open, so they
-   * settle before it does; a row that changes under a rail still springing re-aims that spring
-   * rather than being followed exactly.
-   */
-  const restingWidth = (target: Locator) =>
-    target.evaluate(
-      (element) =>
-        new Promise<number>((resolve, reject) => {
-          const started = performance.now();
-          let still = started;
-          let last = Number.NaN;
-          const tick = (now: number) => {
-            const width = element.getBoundingClientRect().width;
-            if (width !== last) still = now;
-            last = width;
-            if (now - still >= 300) resolve(element.clientWidth);
-            else if (now - started > 10_000) reject(new Error('The rail never came to rest'));
-            else requestAnimationFrame(tick);
-          };
-          requestAnimationFrame(tick);
-        }),
-    );
 
   /**
    * Starts recording the backlog's width, the room its row leaves it beside the closed strip
