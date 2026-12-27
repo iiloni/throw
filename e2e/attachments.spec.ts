@@ -406,10 +406,13 @@ test('files wait on the device for a server that takes them', async ({ page }) =
     .toEqual({ state: 'waiting', reason: 'no-storage' });
   expect(asked.filter((url) => !url.includes('/shapes/'))).toEqual([]);
 
+  // From the first request on: a production build asks for a table's changes only once in 20 seconds.
   without = ['attachments', 'attachmentSync'];
-  await page.reload();
-  await openBoard(page);
+  const board = page.url();
+  await page.goto('about:blank');
   asked.length = 0;
+  await page.goto(board);
+  await openBoard(page);
   await expect
     .poll(async () => (await files(page, taskId))[0]?.upload)
     .toEqual({ state: 'waiting', reason: 'no-storage' });

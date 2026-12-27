@@ -14,7 +14,7 @@ test('the workflow only starts by hand, reads only, and writes no cache', () => 
 
 test('inputs only reach the shell through the environment', () => {
   const lines = workflow.split('\n').filter((line) => line.includes('inputs.'));
-  for (const line of lines) assert.match(line, /^(run-name| {2}[A-Z]+): /, line);
+  for (const line of lines) assert.match(line, /^(run-name| {2}[A-Z_]+): /, line);
 });
 
 test('no job takes a name that CI, a release or branch protection looks for', () => {

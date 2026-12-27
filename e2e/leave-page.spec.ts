@@ -1,3 +1,4 @@
+import { codeOf } from './builds';
 import { expect, test } from './fixtures';
 import { signUp } from './helpers';
 
@@ -12,7 +13,7 @@ test('leaving while a page’s code is loading reaches the next page', async ({ 
     requested = resolve;
   });
   // Never answered, so the code is still on its way when the page leaves.
-  await page.route(/\/settings\/general\.tsx\?tsr-split=component/, () => requested());
+  await page.route(codeOf('/src/routes/_app/settings/general.tsx', 'general'), () => requested());
   await page.evaluate(() => window.history.pushState({}, '', '/settings/general'));
   await loading;
   await page.goto('/icon.svg');

@@ -165,10 +165,47 @@ jobs:
               --no-daemon --no-configuration-cache)
           done
 
-  # Each shard has its own runner and dev stack.
+  # The production build that every browser job of this run tests, made once. It is the image that
+  # releases ship, and also serves the modules that tests import (scripts/e2e-source.ts).
+  e2e-build:
+    name: build for browser tests
+    needs: reuse
+    if: needs.reuse.outputs.run_checks == 'true' && needs.reuse.outputs.run_e2e == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Fetch the builder
+        run: |
+          docker buildx create --name e2e-build --driver docker-container --use
+          ./scripts/retry-docker-hub.sh docker buildx inspect --bootstrap e2e-build
+      # Finds that builder by its name, so it downloads nothing. It removes it after the job.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          name: e2e-build
+      # Takes the Debian packages and FFmpeg from the layers that the first Android shard keeps.
+      # GitHub gives the cache's address and token to actions only, so an action starts the build.
+      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: >-
+            await exec.exec('./scripts/retry-docker-hub.sh docker buildx build .
+            --target production --build-arg E2E_SOURCE=1 --tag throw:e2e
+            --output type=docker,dest=${{ runner.temp }}/e2e-image.tar
+            --cache-from type=gha,scope=dev-image')
+      - run: zstd -T0 -3 --rm "$RUNNER_TEMP/e2e-image.tar"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: e2e-image
+          path: ${{ runner.temp }}/e2e-image.tar.zst
+          compression-level: 0
+          # Rerunning failed jobs uses it again.
+          retention-days: 7
+          overwrite: true
+
+  # Each shard has its own runner and stack with that build.
   e2e-desktop:
     name: e2e desktop (${{ matrix.shard }}/${{ strategy.job-total }})
-    needs: reuse
+    needs: [reuse, e2e-build]
     if: needs.reuse.outputs.run_checks == 'true' && needs.reuse.outputs.run_e2e == 'true' && needs.reuse.outputs.scope != 'specs'
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -200,17 +237,36 @@ jobs:
           pnpm exec playwright install chromium
           launch="import { chromium } from '@playwright/test'; await (await chromium.launch()).close();"
           node --input-type=module -e "$launch" || pnpm exec playwright install-deps chromium
-      # Everything that can be fetched from Docker Hub ahead of the steps that use it.
-      - name: Fetch the builder and the database images
+      # Tests tagged @development and the server's own tests with Postgres run on the development
+      # stack. One shard has it beside its own, for both layouts.
+      - id: development
         env:
-          # Only so that Compose accepts the file.
+          SHARD: ${{ matrix.shard }}
+          SPECS: ${{ needs.reuse.outputs.specs }}
+        run: |
+          read -ra files <<< "$SPECS"
+          case "$PROJECT-$SHARD" in
+            android-1|repeat-*) echo 'needed=true' >> "$GITHUB_OUTPUT" ;;
+            selected-*) ! grep -q '@development' "${files[@]}" || echo 'needed=true' >> "$GITHUB_OUTPUT" ;;
+          esac
+      # Everything that can be fetched from Docker Hub ahead of the steps that use it.
+      - name: Fetch the images beside the app's
+        env:
+          # Only so that Compose accepts the files.
           BETTER_AUTH_SECRET: unused
+          THROW_E2E_IMAGE: unused
+          THROW_PORT: 3000
+        run: >-
+          ./scripts/retry-docker-hub.sh docker compose -f docker-compose.yml -f docker-compose.e2e.yml
+          pull postgres electric proxy
+      - name: Fetch the builder
+        if: steps.development.outputs.needed == 'true'
         run: |
           docker buildx create --name dev-stack --driver docker-container --use
           ./scripts/retry-docker-hub.sh docker buildx inspect --bootstrap dev-stack
-          ./scripts/retry-docker-hub.sh docker compose -f docker-compose.yml pull postgres electric
       # Finds that builder by its name, so it downloads nothing. It removes it after the job.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.development.outputs.needed == 'true'
         with:
           name: dev-stack
       # Builds the development image into this builder from layers kept between runs, so its
@@ -221,14 +277,16 @@ jobs:
       # its own after a change.
       # GitHub gives the cache's address and token to actions only, so an action starts the build.
       - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        if: steps.development.outputs.needed == 'true'
         with:
           script: >-
             await exec.exec('./scripts/retry-docker-hub.sh docker buildx build .
             --target development --output type=oci,dest=${{ runner.temp }}/dev-image.tar
             --cache-from type=gha,scope=dev-image
-            ${{ env.PROJECT == 'desktop' && matrix.shard == 1 && '--cache-to type=gha,scope=dev-image,mode=max' || '' }}')
+            ${{ env.PROJECT == 'android' && matrix.shard == 1 && '--cache-to type=gha,scope=dev-image,mode=max' || '' }}')
       # Exercises the same worktree stack developers and agents use.
-      - run: ./scripts/retry-docker-hub.sh ./scripts/dev.sh up
+      - if: steps.development.outputs.needed == 'true'
+        run: ./scripts/retry-docker-hub.sh ./scripts/dev.sh up
       # The bare check runner already ran unit tests. Only these need Postgres.
       - if: env.PROJECT == 'android' && matrix.shard == 1 && (needs.reuse.outputs.scope == 'full' || needs.reuse.outputs.scope == 'server')
         run: ./scripts/dev.sh exec pnpm --filter @throw/server test .integration.test.ts
@@ -237,19 +295,40 @@ jobs:
       - if: failure() && steps.postgres.outcome == 'failure'
         run: |
           mkdir -p "$RUNNER_TEMP/e2e-report"
-          echo './scripts/dev.sh exec pnpm --filter @throw/server test .integration.test.ts' \
+          echo 'THROW_STACK=development ./scripts/dev.sh exec pnpm --filter @throw/server test .integration.test.ts' \
             > "$RUNNER_TEMP/e2e-report/postgres.failed"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: e2e-image
+          path: ${{ runner.temp }}/e2e-image
+      - name: Start the production build
+        env:
+          THROW_STACK: production
+          THROW_E2E_IMAGE: throw:e2e
+        run: |
+          zstd -dc "$RUNNER_TEMP/e2e-image/e2e-image.tar.zst" | docker load
+          ./scripts/dev.sh up
+      - if: env.PROJECT == 'android' && matrix.shard == 1
+        env:
+          THROW_STACK: production
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/e2e-report/development.json
+        run: |
+          ./scripts/dev.sh e2e --project=desktop-development --project=android-development --workers=1 --reporter=list,json
+          THROW_STACK=development ./scripts/dev.sh down
       - if: env.PROJECT == 'android' && matrix.shard == 1 && (needs.reuse.outputs.scope != 'web' || needs.reuse.outputs.specs != '')
         env:
+          THROW_STACK: production
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/e2e-report/api.json
         run: ./scripts/dev.sh e2e --project=api --workers=1 --reporter=list,json
       - if: env.PROJECT == 'desktop' || env.PROJECT == 'android'
         env:
+          THROW_STACK: production
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/e2e-report/shard.json
         run: ./scripts/dev.sh e2e --project=$PROJECT --shard=${{ matrix.shard }}/${{ strategy.job-total }} --workers=1 --reporter=list,json
-      # One stack, all applicable projects (including API), no empty shards.
+      # All applicable projects (including API), no empty shards.
       - if: env.PROJECT == 'selected'
         env:
+          THROW_STACK: production
           SPECS: ${{ needs.reuse.outputs.specs }}
         run: |
           read -ra files <<< "$SPECS"
@@ -263,11 +342,15 @@ jobs:
           pattern: e2e-report-${{ github.run_attempt }}-*
           path: ${{ runner.temp }}/failures
       - if: env.PROJECT == 'repeat'
+        env:
+          THROW_STACK: production
         run: |
           mkdir -p "$RUNNER_TEMP/failures"
           node scripts/repeat-failures.ts "$RUNNER_TEMP/failures"
       - if: failure()
-        run: ./scripts/dev.sh logs-once
+        run: |
+          [[ ! -d .e2e ]] || THROW_STACK=production ./scripts/dev.sh logs-once
+          ./scripts/dev.sh logs-once
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: failure()
         with:
@@ -284,7 +367,7 @@ jobs:
 
   e2e-android:
     name: e2e android (${{ matrix.shard }}/${{ strategy.job-total }})
-    needs: reuse
+    needs: [reuse, e2e-build]
     if: needs.reuse.outputs.run_checks == 'true' && needs.reuse.outputs.run_e2e == 'true' && needs.reuse.outputs.scope != 'specs'
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -295,7 +378,7 @@ jobs:
 
   e2e-selected:
     name: changed E2E specs
-    needs: reuse
+    needs: [reuse, e2e-build]
     if: needs.reuse.outputs.run_checks == 'true' && needs.reuse.outputs.run_e2e == 'true' && needs.reuse.outputs.scope == 'specs'
     runs-on: ubuntu-latest
     timeout-minutes: 45

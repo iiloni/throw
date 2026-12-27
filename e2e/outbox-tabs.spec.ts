@@ -383,11 +383,11 @@ test('tabs opened at once all keep a copy on the device', async ({ page, context
   }
 });
 
-test('an offline reload shows an edit that two tabs were saving at the same time', async ({
-  page,
-  context,
-  isMobile,
-}) => {
+// Each read of the tasks saves the tab's position, which moves its numbers on. Only in development
+// do the tabs read every second, whether or not anything changed.
+test('an offline reload shows an edit that two tabs were saving at the same time', {
+  tag: '@development',
+}, async ({ page, context, isMobile }) => {
   test.skip(isMobile, 'The device database works the same in every layout.');
   test.slow();
   const shape = /\/api\/shapes\/tasks\?/;

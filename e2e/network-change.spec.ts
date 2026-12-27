@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { STARTER_STATUSES } from '../packages/shared/src/statuses';
+import { codeOf } from './builds';
 import { expect, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, shapeRows, signUp } from './helpers';
 
@@ -10,10 +11,10 @@ test.beforeEach(({ browserName }) => {
 // Playwright cannot abort with NetworkChanged. Drop the real request, check the
 // Chromium error, and substitute only its reported reason for the fixture. Other
 // failures, such as an aborted navigation, reach the fixture as they are.
-function simulateNetworkChange(page: Page, path: string) {
+function simulateNetworkChange(page: Page, file: RegExp) {
   const failures: string[] = [];
   page.prependListener('requestfailed', (request) => {
-    if (new URL(request.url()).pathname !== path) return;
+    if (!file.test(request.url())) return;
     const { errorText } = request.failure()!;
     failures.push(errorText);
     if (errorText === 'net::ERR_INTERNET_DISCONNECTED')
@@ -25,22 +26,29 @@ function simulateNetworkChange(page: Page, path: string) {
 // Once per tab, the router answers a lazy module that fails by reloading the page itself. The
 // next one leaves the app's error screen, which names the route's module even if the network
 // change dropped one that it imports.
-for (const lazy of [
-  '/src/routes/_app/settings/shortcuts.tsx?tsr-split=component',
-  '/src/components/KeyboardShortcuts/ShortcutSettings.tsx',
+for (const { lazy, file, tag } of [
+  {
+    lazy: '/src/routes/_app/settings/shortcuts.tsx?tsr-split=component',
+    file: codeOf('/src/routes/_app/settings/shortcuts.tsx?tsr-split=component', 'shortcuts'),
+    tag: [],
+  },
+  {
+    lazy: '/src/components/KeyboardShortcuts/ShortcutSettings.tsx',
+    file: /\/src\/components\/KeyboardShortcuts\/ShortcutSettings\.tsx$/,
+    // A production build has it in the route's own file.
+    tag: '@development',
+  },
 ]) {
-  test(`the app's error screen recovers after a network change drops ${lazy}`, async ({ page }) => {
+  const name = `the app's error screen recovers after a network change drops ${lazy}`;
+  test(name, { tag }, async ({ page }) => {
     await signUp(page);
-    const failures = simulateNetworkChange(page, lazy.split('?')[0]!);
+    const failures = simulateNetworkChange(page, file);
     let drop = false;
-    await page.route(
-      (url) => url.pathname + url.search === lazy,
-      (route) => {
-        if (!drop) return route.continue();
-        drop = false;
-        return route.abort('internetdisconnected');
-      },
-    );
+    await page.route(file, (route) => {
+      if (!drop) return route.continue();
+      drop = false;
+      return route.abort('internetdisconnected');
+    });
     const errorScreens: string[] = [];
     page.on('console', (message) => {
       if (message.text().includes('Failed to fetch dynamically imported module'))
@@ -67,7 +75,10 @@ for (const lazy of [
   });
 }
 
-const EDITOR = '/src/components/DescriptionEditor/DescriptionEditor.tsx';
+const EDITOR = codeOf(
+  '/src/components/DescriptionEditor/DescriptionEditor.tsx',
+  'DescriptionEditor',
+);
 const lazyError = (page: Page) => page.getByText('Failed to fetch dynamically imported module');
 
 /** A project with one task, whose pane loads its description editor lazily. */
@@ -112,7 +123,7 @@ async function taskFixture(page: Page) {
 /** Loses the description editor to a network change the first time the page asks for it. */
 async function dropEditorOnce(page: Page) {
   const failures = simulateNetworkChange(page, EDITOR);
-  await page.route(`**${EDITOR}`, (route) =>
+  await page.route(EDITOR, (route) =>
     failures.length ? route.continue() : route.abort('internetdisconnected'),
   );
   return failures;
@@ -158,7 +169,7 @@ function countLoads(page: Page) {
 
 /** Has the page import /late.js and lose it to a simulated network change. */
 async function loseLateModule(page: Page) {
-  const failures = simulateNetworkChange(page, '/late.js');
+  const failures = simulateNetworkChange(page, /\/late\.js$/);
   await page.route('**/late.js', (route) => route.abort('internetdisconnected'));
   await page.evaluate(() => import(`${location.origin}/late.js`).catch(() => {}));
   await expect.poll(() => failures).toEqual(['net::ERR_INTERNET_DISCONNECTED']);
@@ -168,7 +179,7 @@ async function loseLateModule(page: Page) {
 
 test('a missing module keeps its error screen, even beside a dropped one', async ({ page }) => {
   await signUp(page);
-  await page.route('**/src/routes/_app.tsx?tsr-split=component', (route) =>
+  await page.route(codeOf('/src/routes/_app/settings/account.tsx', 'account'), (route) =>
     route.fulfill({ status: 404 }),
   );
   await page.goto('/settings/account');

@@ -78,6 +78,8 @@ WORKDIR /workspace
 COPY package.json ./
 RUN npm install -g "pnpm@$(node -p "require('./package.json').packageManager.split('@')[1]")"
 ARG THROW_CHANNEL=dev
+# Set only for browser tests, which also need the modules they import (scripts/e2e-source.ts).
+ARG E2E_SOURCE=
 COPY . .
 # The full install above validates workspace patches. The server-only deploy below excludes
 # the web app, so allow its SQLite patch to be unused during that narrowed install.
