@@ -729,7 +729,13 @@ test('a PR goes without the Android build only when its plan says so', () => {
       assert.equal(validate({ ...skipped, SCOPE, [key]: value }).status, 1, `${key}=${value}`);
     }
   }
-  for (const EVENT_NAME of ['push', 'schedule', 'workflow_dispatch', 'workflow_call', 'merge_group'])
+  for (const EVENT_NAME of [
+    'push',
+    'schedule',
+    'workflow_dispatch',
+    'workflow_call',
+    'merge_group',
+  ])
     assert.equal(validate({ ...skipped, EVENT_NAME }).status, 1, EVENT_NAME);
 
   const noE2e = { E2E_REQUESTED: 'false', DESKTOP_RESULT: 'skipped', ANDROID_RESULT: 'skipped' };
@@ -771,7 +777,10 @@ test('the Android job starts no script that a PR could change without that build
   // Every shell script counts as beside the build, so add one to `androidSetup` in change-scope.ts
   // (shared, so in foundation) before the job starts it.
   const steps = job.split('\n').filter((line) => !line.trim().startsWith('#'));
-  assert.deepEqual(steps.filter((line) => /scripts\//.test(line)), []);
+  assert.deepEqual(
+    steps.filter((line) => /scripts\//.test(line)),
+    [],
+  );
 });
 
 test('failures are repeated only once, on the first attempt of a full run on main', () => {
