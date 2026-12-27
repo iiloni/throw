@@ -114,6 +114,26 @@ allows 1 MB unless `client_max_body_size` is set, and Cloudflare 100 MB on its F
 Keep the `access` parameter of `/api/attachments` links out of proxy logs, or treat those logs as
 private: a link opens its file for an hour.
 
+## Stopping and restarting
+
+`docker compose stop`, `restart` and an update let the server stop by itself, usually in well under a
+second and with exit code 0. It takes no more connections, then:
+
+- Requests under way get up to 2 seconds for their answer. An upload or download that takes longer is
+  cut off. Devices send a change or a file without an answer again, and a change that was saved
+  already is not made twice.
+- An app's open request for changes is closed at once. The app asks again when the server is back.
+- A backup or restore, and notifications being sent, get what is left of 8 seconds. What becomes of a
+  longer backup or restore is in [Updating and recovery](backups.md#updating-and-recovery).
+- After 8 seconds it exits in any case, for example when Postgres does not answer.
+
+Docker kills a container after 10 seconds, so leave `stop_grace_period` out or above that. A Compose
+file with its own `command` for Throw has to start the server with `exec`, as the image does.
+
+While the container still makes its update backup or migrates, and for up to a second after that, a
+stop takes Docker's 10 seconds and ends in a kill (exit code 137). Each migration run is one transaction, so
+the next start does it again.
+
 ## Connect an MCP client
 
 On a build with [MCP support](decisions/0014-mcp-server.md), open **Settings → MCP access**.

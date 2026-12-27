@@ -25,6 +25,7 @@ import {
  * to, and the daily schedule. The work itself is in `operations.ts`, which the CLI shares.
  */
 let running: BackupOverview['running'] = null;
+let onEnd = () => {};
 let lastBackup: BackupOverview['lastBackup'] = null;
 let lastRestore: BackupOverview['lastRestore'] = null;
 
@@ -76,6 +77,11 @@ function begin(kind: 'backup' | 'restore') {
   running = { kind, startedAt: new Date().toISOString() };
 }
 
+function end() {
+  running = null;
+  onEnd();
+}
+
 const reason = (error: unknown) =>
   error instanceof BackupError ? error.message : 'It failed unexpectedly. See the server log.';
 
@@ -104,7 +110,7 @@ export async function runBackup(
     lastBackup = { finishedAt: new Date().toISOString(), name: null, error: reason(error) };
     throw error;
   } finally {
-    running = null;
+    end();
   }
 }
 
@@ -141,8 +147,8 @@ export async function runRestore(name: string, session: AuthSession['session'] |
       missingAttachments: 0,
     };
   } finally {
-    running = null;
     looksLeft = LOOKS;
+    end();
   }
 }
 
@@ -221,6 +227,16 @@ export function startBackupSchedule() {
     );
   };
   looksLeft = LOOKS;
-  setInterval(tick, 60_000).unref();
+  const timer = setInterval(tick, 60_000).unref();
   void tick();
+  return {
+    /**
+     * Starts none any more, and waits for a backup or restore under way. One that takes longer than
+     * the server has left is cut off, which leaves the data as docs/backups.md says.
+     */
+    async stop() {
+      clearInterval(timer);
+      if (running) await new Promise<void>((resolve) => (onEnd = resolve));
+    },
+  };
 }

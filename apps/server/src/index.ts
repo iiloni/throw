@@ -9,6 +9,7 @@ import { UPLOAD_TIMEOUT_MS } from './attachments/storage';
 import { isBusy, isRestoring, startBackupSchedule } from './backups/service';
 import { env } from './env';
 import { appContentSecurityPolicy, securityHeaders } from './lib/securityHeaders';
+import { onStopSignal, requestStopper } from './lib/shutdown';
 import { closeSlowRequests } from './lib/slowRequests';
 import { startLinkPreviewWorker } from './linkPreviews';
 import { pruneExpiredTickets } from './mcpOauth/tokens';
@@ -16,6 +17,10 @@ import { startNotificationPruner } from './notifications/prune';
 import { startActivityPush } from './notifications/push';
 import { startReminderSchedule } from './reminders/scheduler';
 import { startWebhookWorker } from './webhooks/worker';
+
+// Until the server listens there is nothing to wait for.
+let stop = async () => {};
+onStopSignal(() => stop());
 
 const webDist = env.WEB_DIST_DIR;
 const indexHtml = webDist ? await readFile(join(webDist, 'index.html'), 'utf8') : null;
@@ -46,7 +51,7 @@ if (webDist && indexHtml !== null) {
   app.get('*', (c) => (c.req.path.startsWith('/api/') ? c.notFound() : c.html(indexHtml)));
 }
 
-startBackupSchedule();
+const backupSchedule = startBackupSchedule();
 let pruning = false;
 const ticketCleanup = setInterval(async () => {
   if (pruning || isBusy()) return;
@@ -78,18 +83,21 @@ const server = serve({ fetch: app.fetch, port: env.PORT, serverOptions }, (info)
 });
 closeSlowRequests(server, { except: isFileUpload });
 
-// Stop claiming deliveries before exiting. One cut off mid-send is retried once its lease ends.
-for (const signal of ['SIGTERM', 'SIGINT'] as const) {
-  process.once(signal, () => {
-    clearInterval(ticketCleanup);
-    server.close();
-    void Promise.all([
-      webhookWorker.stop(),
-      linkPreviewWorker.stop(),
-      reminderSchedule.stop(),
-      notificationPruner.stop(),
-      attachmentCleanup.stop(),
-      activityPush.stop(),
-    ]).finally(() => process.exit(0));
-  });
-}
+// A device asks for its changes again, and such a request stays open for up to 20 seconds.
+const stopRequests = requestStopper(server, { cut: (path) => path.startsWith('/api/shapes/') });
+
+stop = async () => {
+  clearInterval(ticketCleanup);
+  // First, as the last writes still hand over their pushes.
+  await stopRequests();
+  // A webhook delivery cut off mid-send is retried once its lease ends.
+  await Promise.allSettled([
+    backupSchedule.stop(),
+    webhookWorker.stop(),
+    linkPreviewWorker.stop(),
+    reminderSchedule.stop(),
+    notificationPruner.stop(),
+    attachmentCleanup.stop(),
+    activityPush.stop(),
+  ]);
+};

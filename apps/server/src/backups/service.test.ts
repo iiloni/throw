@@ -287,3 +287,23 @@ describe('clearing up after a restore that was cut off', () => {
     expect(await backingUp).toBe(NAME);
   });
 });
+
+describe('stopping the server', () => {
+  it('waits for a backup under way', async () => {
+    const schedule = startBackupSchedule();
+    const archive = deferred<string>();
+    vi.mocked(createBackup).mockReturnValueOnce(archive.promise);
+    const backup = runBackup('manual');
+    const stopped = vi.fn();
+    const stopping = schedule.stop().then(stopped);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(stopped).not.toHaveBeenCalled();
+    archive.resolve('throw-backup-2026-10-01_03-04-05-manual.zip');
+    await backup;
+    await stopping;
+  });
+
+  it('is not held up without one', async () => {
+    await startBackupSchedule().stop();
+  });
+});
