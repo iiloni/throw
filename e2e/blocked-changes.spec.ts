@@ -22,6 +22,25 @@ const pending = (page: Page) =>
 /** Has the outbox try again now, as returning to the app does, rather than after its wait. */
 const retry = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event('online')));
 
+const blockedNow = (page: Page) => page.getByRole('status').filter({ hasText: 'Blocked' });
+
+/** Opens the question before a discard. */
+async function askToDiscard(page: Page) {
+  await page.getByRole('button', { name: 'Details' }).click();
+  const details = page.getByRole('dialog', { name: 'Blocked change' });
+  await details.getByRole('button', { name: 'Discard change…' }).click();
+  return { details, discard: details.getByRole('button', { name: 'Discard', exact: true }) };
+}
+
+/** How many files wait on the device to be uploaded. */
+const waitingFiles = (page: Page) =>
+  page.evaluate(async () => {
+    const { AttachmentStore } = await import(/* @vite-ignore */ '/src/lib/attachmentStore.ts');
+    const { signedInUserId } = await import(/* @vite-ignore */ '/src/lib/collections.ts');
+    const uploads = await new AttachmentStore(signedInUserId, () => false).uploads();
+    return uploads.length as number;
+  });
+
 const unsaved = (page: Page) => page.getByText('A change could not be saved');
 
 const proxyAnswers = [400, 403, 404, 413].flatMap((status) => [
@@ -140,4 +159,154 @@ test('a blocked change says so, and can be discarded to send the ones after it',
   await expect(page.getByRole('status').filter({ hasText: 'Blocked' })).toBeHidden();
   await expect.poll(() => pending(page)).toBe(0);
   await expect(unsaved(page)).toBeHidden();
+});
+
+test('nothing is blocked while the server is not there, whatever answers in its place', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'The outbox does not depend on the layout.');
+  test.slow();
+  const fixture = await workspaceFixture(page);
+  const id = fixture.ids['Bake bread']!;
+  /** Every state the page goes through. */
+  await page.evaluate(async () => {
+    const { getSyncStatus, subscribeToSyncStatus } = await import(
+      /* @vite-ignore */ '/src/lib/syncStatus.ts'
+    );
+    const seen: string[] = [];
+    Object.assign(window, { blockedSeen: seen });
+    subscribeToSyncStatus(() => {
+      const { blocked } = getSyncStatus();
+      if (blocked) seen.push(blocked.label);
+    });
+  });
+  // As the sign-in page of a hotel's network does, from the moment the change is on its way: the app
+  // knows of nothing yet, since the server had just answered its check.
+  let isAway = true;
+  let refused = 0;
+  const welcome = { status: 403, contentType: 'text/html', body: '<h1>Welcome</h1>' };
+  await page.route('**/api/compatibility', (route) =>
+    isAway && refused > 0 ? route.fulfill(welcome) : route.fallback(),
+  );
+  await page.route(`**/api/tasks/${id}`, (route) => {
+    if (!isAway) return route.fallback();
+    refused += 1;
+    return route.fulfill(welcome);
+  });
+  await rename(page, id, 'Bake rye');
+  await expect.poll(() => refused).toBe(1);
+  await expect(page.getByRole('status').filter({ hasText: 'Offline · 1 unsaved' })).toBeVisible();
+  await retry(page);
+  await expect(page.getByRole('status').filter({ hasText: 'Offline · 1 unsaved' })).toBeVisible();
+  isAway = false;
+  await retry(page);
+  await expect
+    .poll(async () => (await taskRow(page, fixture.headers, id))?.title, {
+      timeout: APP_LOAD_TIMEOUT,
+    })
+    .toBe('Bake rye');
+  await expect.poll(() => pending(page)).toBe(0);
+  expect(
+    await page.evaluate(() => (window as unknown as { blockedSeen: string[] }).blockedSeen),
+  ).toEqual([]);
+});
+
+test('a discarded change takes along what needs it, and says so first', async ({ page }) => {
+  test.slow();
+  const fixture = await workspaceFixture(page);
+  const stock = fixture.ids['Simmer stock']!;
+  // Only the new task is refused. What is sent of the others gets to the server.
+  await page.route('**/api/tasks', (route) =>
+    route.request().postDataJSON().title === 'Bake <script>'
+      ? route.fulfill({ status: 403, contentType: 'text/html', body: '<h1>Blocked</h1>' })
+      : route.fallback(),
+  );
+  const id = await page.evaluate(
+    async ({ projectId, stock }) => {
+      const { createTask, updateTask } = await import(/* @vite-ignore */ '/src/lib/tasks.ts');
+      const { addComment } = await import(/* @vite-ignore */ '/src/lib/comments.ts');
+      const { addAttachment } = await import(/* @vite-ignore */ '/src/lib/attachments.ts');
+      const id: string = createTask(projectId, { title: 'Bake <script>' });
+      createTask(projectId, { title: 'Knead', parentId: id });
+      addComment(id, [{ type: 'text', text: 'Rye, please' }]);
+      updateTask(stock, { title: 'Simmer broth' });
+      await addAttachment(id, new File(['flour'], 'list.txt', { type: 'text/plain' }));
+      return id;
+    },
+    { projectId: fixture.projectIds.Kitchen!, stock },
+  );
+  /** What is sent for the task that will not be there. */
+  const sent: string[] = [];
+  page.on('request', (request) => {
+    // The change itself can be tried once more until it is discarded.
+    if (request.method() === 'GET' || request.postData()?.includes('Bake <script>')) return;
+    const { pathname } = new URL(request.url());
+    if (pathname.endsWith('/tasks') || request.postData()?.includes(id)) sent.push(pathname);
+  });
+  await expect(blockedNow(page)).toContainText('Blocked · 4 unsaved');
+  const { details, discard } = await askToDiscard(page);
+  await expect(details).toContainText('and 2 changes and 1 file that need it');
+  await expect(details).toContainText('The other changes are then sent.');
+  await discard.click();
+
+  await expect(blockedNow(page)).toBeHidden();
+  await expect(card(page, 'Simmer broth')).toBeVisible();
+  await expect(card(page, 'Bake <script>')).toBeHidden();
+  await expect
+    .poll(async () => (await taskRow(page, fixture.headers, stock))?.title, {
+      timeout: APP_LOAD_TIMEOUT,
+    })
+    .toBe('Simmer broth');
+  await expect.poll(() => pending(page)).toBe(0);
+  await expect(unsaved(page)).toBeHidden();
+  await expect(page.getByText('was not attached')).toBeHidden();
+  expect(sent).toEqual([]);
+  await expect.poll(() => waitingFiles(page)).toBe(0);
+});
+
+test('a discard holds when the page reloads while the change is still being sent', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'The outbox does not depend on the layout.');
+  test.slow();
+  const fixture = await workspaceFixture(page);
+  const stock = fixture.ids['Simmer stock']!;
+  let isHeld = false;
+  let tries = 0;
+  await page.route('**/api/tasks', async (route) => {
+    tries += 1;
+    // Its answer never comes, or once the page is gone.
+    if (isHeld) return;
+    await route.fulfill({ status: 403, contentType: 'text/html', body: '<h1>Blocked</h1>' });
+  });
+  await page.evaluate(async (projectId) => {
+    const { createTask } = await import(/* @vite-ignore */ '/src/lib/tasks.ts');
+    const { addAttachment } = await import(/* @vite-ignore */ '/src/lib/attachments.ts');
+    const id: string = createTask(projectId, { title: 'Bake <script>' });
+    await addAttachment(id, new File(['flour'], 'list.txt', { type: 'text/plain' }));
+  }, fixture.projectIds.Kitchen!);
+  await rename(page, stock, 'Simmer broth');
+  await expect(blockedNow(page)).toBeVisible();
+  const { discard } = await askToDiscard(page);
+  await expect(discard).toBeEnabled();
+  isHeld = true;
+  const before = tries;
+  await retry(page);
+  await expect.poll(() => tries).toBe(before + 1);
+  await discard.click();
+  await expect(discard).toBeDisabled();
+  await page.reload();
+  await expect(card(page, 'Bake bread')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  await expect
+    .poll(async () => (await taskRow(page, fixture.headers, stock))?.title, {
+      timeout: APP_LOAD_TIMEOUT,
+    })
+    .toBe('Simmer broth');
+  await expect.poll(() => pending(page)).toBe(0);
+  // A page that opened without the file's task would send it to none.
+  await expect.poll(() => waitingFiles(page)).toBe(0);
+  expect(tries).toBe(before + 1);
+  await expect(card(page, 'Bake <script>')).toBeHidden();
 });

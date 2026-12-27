@@ -1,9 +1,11 @@
 import { CloudAlert } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { endExpiredSession } from '@/lib/auth';
 import { useBackHandler } from '@/lib/backButton';
+import type { Dependants } from '@/lib/collections';
 import { DraftOpenError, prepareToLeavePage } from '@/lib/leavePage';
 import { type BlockedChange, useSyncStatus } from '@/lib/syncStatus';
 
@@ -102,6 +104,7 @@ export function SyncIndicator({ compact = false }: { compact?: boolean }) {
  */
 function BlockedDetails({ change, compact }: { change: BlockedChange; compact: boolean }) {
   const [open, setOpen] = useState(false);
+  const dependants = useDependants(open ? change.id : null);
   const [confirming, setConfirming] = useState(false);
   const [discarding, setDiscarding] = useState(false);
   function toggle(next: boolean) {
@@ -113,7 +116,12 @@ function BlockedDetails({ change, compact }: { change: BlockedChange; compact: b
     setDiscarding(true);
     try {
       const { discardBlockedWrite } = await import('@/lib/collections');
-      await discardBlockedWrite(change.id);
+      const outcome = await discardBlockedWrite(change.id);
+      if (outcome === 'saved')
+        toast('The change was saved', { description: 'It got through before it was discarded.' });
+    } catch (error) {
+      console.warn('A blocked change could not be discarded', error);
+      toast.error('The change could not be discarded', { description: 'Try again in a moment.' });
     } finally {
       setDiscarding(false);
     }
@@ -140,7 +148,7 @@ function BlockedDetails({ change, compact }: { change: BlockedChange; compact: b
         <p className="break-words">{change.label}</p>
         <p className="text-muted-foreground">
           {confirming
-            ? 'Discard this change? It is undone here and cannot be brought back. The changes after it are then sent.'
+            ? discardQuestion(dependants)
             : 'A proxy or firewall between this device and your server refuses it. It is kept on this device and tried again, and the changes after it wait.'}
         </p>
         <div className="mt-1 flex justify-end gap-2">
@@ -157,7 +165,7 @@ function BlockedDetails({ change, compact }: { change: BlockedChange; compact: b
               <Button
                 variant="destructive"
                 className="min-h-11"
-                disabled={discarding}
+                disabled={discarding || !dependants}
                 onClick={() => void discard()}
               >
                 Discard
@@ -172,4 +180,48 @@ function BlockedDetails({ change, compact }: { change: BlockedChange; compact: b
       </PopoverContent>
     </Popover>
   );
+}
+
+const count = (number: number, noun: string) => `${number} ${noun}${number === 1 ? '' : 's'}`;
+
+/** Says what a discard takes along, before it is made. */
+export function discardQuestion(dependants: Dependants | null) {
+  const { changes = 0, trimmed = 0, files = 0, hasOthers = false } = dependants ?? {};
+  const along = [
+    ...(changes > 0 ? [count(changes, 'change')] : []),
+    ...(files > 0 ? [count(files, 'file')] : []),
+  ].join(' and ');
+  const needs = changes + files === 1 ? 'needs' : 'need';
+  return [
+    along
+      ? `Discard this change, and ${along} that ${needs} it? They are undone here and cannot be brought back.`
+      : 'Discard this change? It is undone here and cannot be brought back.',
+    ...(trimmed > 0
+      ? [
+          trimmed === 1
+            ? '1 other change stays, without what it uses of this one.'
+            : `${trimmed} other changes stay, without what they use of this one.`,
+        ]
+      : []),
+    ...(hasOthers ? ['The other changes are then sent.'] : []),
+  ].join(' ');
+}
+
+/** What goes with a change that is discarded now, or null until that is known. */
+function useDependants(id: string | null) {
+  const { pending } = useSyncStatus();
+  const [dependants, setDependants] = useState<Dependants | null>(null);
+  // Other changes can be made while the question is open.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: counts again as changes are made.
+  useEffect(() => {
+    if (id === null) return;
+    let isCurrent = true;
+    import('@/lib/collections')
+      .then(({ dependantsOf }) => isCurrent && setDependants(dependantsOf(id)))
+      .catch((error) => console.warn('Could not tell what a discard takes along', error));
+    return () => {
+      isCurrent = false;
+    };
+  }, [id, pending]);
+  return dependants;
 }

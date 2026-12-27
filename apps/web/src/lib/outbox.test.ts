@@ -1,3 +1,4 @@
+import { STATUS_CATEGORIES } from '@throw/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RELOAD_MS } from './outboxLeader';
 
@@ -107,11 +108,11 @@ vi.mock('./localStore', async (original) => ({
         return [...mocks.stored.keys()];
       },
       clear: async () => mocks.stored.clear(),
-      replace: async (entries: ReadonlyMap<string, string>, key: string) => {
+      replace: async (entries: ReadonlyMap<string, string>, ...keys: string[]) => {
         if (isSigningOut()) throw new Error('This account is signing out.');
         await mocks.replacing;
         for (const [entry, value] of entries) mocks.stored.set(entry, value);
-        mocks.stored.delete(key);
+        for (const key of keys) mocks.stored.delete(key);
       },
       taken: {
         get: async (id: string) => mocks.stored.get(`taken:${id}`) ?? null,
@@ -140,7 +141,13 @@ vi.mock('./api', async (original) => ({
         'deleteReminder',
         'deleteComment',
         'deleteTag',
+        'updateWorkspace',
       ].map((name) => [name, (id: string, body?: unknown) => mocks.request(name, id, body)]),
+    ),
+    ...Object.fromEntries(
+      ['createProject', 'createTask', 'createTag', 'createStatus', 'addCommentReaction'].map(
+        (name) => [name, (body: { id: string }) => mocks.request(name, body.id, body)],
+      ),
     ),
     updateComment: (id: string, body: unknown) => mocks.request('updateComment', id, body),
     createComment: (body: { id: string }) => mocks.request('createComment', body.id, body),
@@ -297,6 +304,123 @@ it('is not offline once the server has refused a change', async () => {
 
 describe('a change that something in front of the server refuses', () => {
   const label = 'Workspace “Kitchen”';
+  /** What the server answers when it is asked whether it is there. */
+  let check: () => Promise<Response>;
+
+  beforeEach(() => {
+    check = async () => new Response(JSON.stringify({ min: 1, max: 1 }));
+    vi.stubGlobal('fetch', () => check());
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    ['nothing answers', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['a page answers', async () => new Response('<p>Welcome to the hotel</p>')],
+    ['a proxy answers', async () => new Response('', { status: 502 })],
+  ])('is offline, and never blocked, while the server is not there (%s)', async (_, answers) => {
+    check = answers;
+    const seen: unknown[] = [];
+    status.subscribeToSyncStatus(() => seen.push(status.getSyncStatus().blocked));
+    mocks.send.mockRejectedValue(await answer(403, { refused: false }));
+    const { id } = create('1', 'Kitchen');
+    await vi.waitFor(() => expect(sent().length).toBeGreaterThan(1), { timeout: 5000 });
+    expect(seen.filter(Boolean)).toEqual([]);
+    expect(status.getSyncStatus().offline).toBe(true);
+    // Its next refusal says so, once the server is there.
+    check = async () => new Response(JSON.stringify({ min: 1, max: 1 }));
+    window.dispatchEvent(new Event('online'));
+    await vi.waitFor(() => expect(status.getSyncStatus().blocked).toEqual({ id, label }));
+    expect(status.getSyncStatus().offline).toBe(false);
+  });
+
+  /** A project of that workspace, made after it. */
+  function createProjectIn(last: string, project: string) {
+    const [workspaceId, id] = [last, project].map(
+      (end) => `019bd4c0-0000-7000-8000-00000000000${end}`,
+    ) as [string, string];
+    const { write, projectsCollection, statusesCollection } = collections;
+    write(() => {
+      projectsCollection.insert({
+        id,
+        workspaceId,
+        name: 'Menu',
+        key: 'MEN',
+        icon: null,
+        color: 'red',
+        priorityNames: ['', '', '', '', ''],
+        position: 'a0',
+        deletedAt: null,
+      } as never);
+      for (const [index, category] of STATUS_CATEGORIES.entries())
+        statusesCollection.insert({
+          id: `019bd4c0-0000-7000-8000-0000000000f${index}`,
+          workspaceId,
+          projectId: id,
+          name: category,
+          category,
+          icon: null,
+          color: null,
+          isDefault: true,
+          position: `a${index}`,
+        } as never);
+    }).isPersisted.promise.catch(() => {});
+  }
+
+  it('takes along the changes that need it when it is discarded, without a word of each', async () => {
+    mocks.send.mockRejectedValue(await answer(403, { refused: false }));
+    const { id } = create('1', 'Kitchen');
+    createProjectIn('1', '5');
+    collections
+      .write(() =>
+        collections.workspacesCollection.update('019bd4c0-0000-7000-8000-000000000001', (draft) => {
+          draft.name = 'Bakery';
+        }),
+      )
+      .isPersisted.promise.catch(() => {});
+    create('2', 'Garden');
+    await vi.waitFor(() => expect(status.getSyncStatus().blocked).toEqual({ id, label }));
+    // As the server answers a change to something it does not have.
+    mocks.request.mockRejectedValue(await answer(404, { refused: true }));
+    mocks.send.mockReset().mockResolvedValue({ txid: null });
+    await collections.discardBlockedWrite(id);
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    expect(mocks.toast).not.toHaveBeenCalled();
+    expect(mocks.request).not.toHaveBeenCalled();
+    expect(sent()).toEqual(['Garden']);
+    expect(names()).not.toContain('Bakery');
+    expect([...collections.projectsCollection.values()]).toEqual([]);
+    expect(status.getSyncStatus().pending).toBe(0);
+  });
+
+  it('is discarded also when its last try failed in another way', async () => {
+    mocks.send.mockRejectedValueOnce(await answer(403, { refused: false }));
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    const { id } = create('1', 'Kitchen');
+    await vi.waitFor(() => expect(status.getSyncStatus().blocked).toEqual({ id, label }));
+    await vi.waitFor(() => expect(status.getSyncStatus().blocked).toBeNull(), { timeout: 5000 });
+    await collections.discardBlockedWrite(id);
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    expect(names()).toEqual([]);
+  });
+
+  it('is discarded also when the page closes right after that', async () => {
+    mocks.send.mockRejectedValue(await answer(403, { refused: false }));
+    const { id } = create('1', 'Kitchen');
+    create('2', 'Garden');
+    await vi.waitFor(() => expect(status.getSyncStatus().blocked).toEqual({ id, label }));
+    // Its next try is on its way for a long time.
+    mocks.send.mockReset().mockReturnValue(new Promise(() => {}));
+    window.dispatchEvent(new Event('online'));
+    await vi.waitFor(() => expect(sent()).toEqual(['Kitchen']));
+    void collections.discardBlockedWrite(id);
+    await vi.advanceTimersByTimeAsync(50);
+    mocks.send.mockReset().mockResolvedValue({ txid: null });
+    await load();
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    expect(sent()).toEqual(['Garden']);
+    expect(names()).not.toContain('Kitchen');
+    expect(mocks.toast).not.toHaveBeenCalled();
+  });
 
   it.each([400, 403, 404, 413, 422])('is kept, and sent before the next (%i)', async (code) => {
     mocks.send.mockRejectedValue(await answer(code, { refused: false }));
@@ -434,8 +558,8 @@ describe('a change that something in front of the server refuses', () => {
     refuse();
     await discarding;
     expect(failed).toHaveBeenCalledOnce();
-    expect(sent()).toEqual(['Kitchen', 'Garden']);
-    expect(mocks.stored.size).toBe(0);
+    await vi.waitFor(() => expect(sent()).toEqual(['Kitchen', 'Garden']));
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
   });
 
   it('is not discarded once it got through', async () => {
@@ -444,8 +568,79 @@ describe('a change that something in front of the server refuses', () => {
     await vi.waitFor(() => expect(status.getSyncStatus().blocked).not.toBeNull());
     window.dispatchEvent(new Event('online'));
     await vi.waitFor(() => expect(status.getSyncStatus().pending).toBe(0));
-    await collections.discardBlockedWrite(id);
+    expect(await collections.discardBlockedWrite(id)).toBe('saved');
     expect(sent()).toEqual(['Kitchen', 'Kitchen']);
+    expect(names()).toEqual([]);
+  });
+
+  it('says so when it gets through while it is being discarded, and keeps what needs it', async () => {
+    mocks.send.mockRejectedValue(await answer(403, { refused: false }));
+    const { id } = create('1', 'Kitchen');
+    createProjectIn('1', '5');
+    await vi.waitFor(() => expect(status.getSyncStatus().blocked).toEqual({ id, label }));
+    let accept = () => {};
+    mocks.send.mockReset().mockReturnValue(
+      new Promise((resolve) => {
+        accept = () => resolve({ txid: null });
+      }),
+    );
+    window.dispatchEvent(new Event('online'));
+    await vi.waitFor(() => expect(sent()).toEqual(['Kitchen']));
+    const discarding = collections.discardBlockedWrite(id);
+    await vi.advanceTimersByTimeAsync(50);
+    accept();
+    expect(await discarding).toBe('saved');
+    expect(mocks.toast.mock.calls).toEqual([]);
+    await vi.waitFor(() => expect(mocks.request).toHaveBeenCalledOnce());
+    expect(mocks.request.mock.calls[0]?.[0]).toBe('createProject');
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    expect(mocks.toast).not.toHaveBeenCalled();
+  });
+
+  it('counts what would go with it, for the question', async () => {
+    mocks.send.mockRejectedValue(await answer(403, { refused: false }));
+    const { id } = create('1', 'Kitchen');
+    await vi.waitFor(() => expect(status.getSyncStatus().blocked).toEqual({ id, label }));
+    const none = { changes: 0, trimmed: 0, files: 0, hasOthers: false };
+    expect(collections.dependantsOf(id)).toEqual(none);
+    createProjectIn('1', '5');
+    expect(collections.dependantsOf(id)).toEqual({ ...none, changes: 1 });
+    create('2', 'Garden');
+    expect(collections.dependantsOf(id)).toEqual({ ...none, changes: 1, hasOthers: true });
+    // Only looked at.
+    expect(names()).toEqual(['Kitchen', 'Garden']);
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(3));
+  });
+
+  it('is undone offline too, and stays so on a page that opens offline', async () => {
+    mocks.send.mockRejectedValueOnce(await answer(403, { refused: false }));
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    const { id } = create('1', 'Kitchen');
+    createProjectIn('1', '5');
+    create('2', 'Garden');
+    await vi.waitFor(() => expect(status.getSyncStatus().blocked).toEqual({ id, label }));
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    window.dispatchEvent(new Event('offline'));
+    expect(await collections.discardBlockedWrite(id)).toBe('discarded');
+    expect(names()).toEqual(['Garden']);
+    expect(collections.projectsCollection.size).toBe(0);
+    expect(mocks.stored.size).toBe(1);
+    expect(status.getSyncStatus().pending).toBe(1);
+    await load();
+    expect(names()).toEqual(['Garden']);
+  });
+
+  it('waits with a discard while a sign-out counts the changes', async () => {
+    mocks.send.mockRejectedValue(await answer(403, { refused: false }));
+    const { id } = create('1', 'Kitchen');
+    await vi.waitFor(() => expect(status.getSyncStatus().blocked).toEqual({ id, label }));
+    setMark('counting 1');
+    void collections.discardBlockedWrite(id);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(mocks.stored.size).toBe(1);
+    expect(status.getSyncStatus().pending).toBe(1);
+    stay();
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
     expect(names()).toEqual([]);
   });
 });
@@ -607,6 +802,7 @@ describe('taking the outbox over from a tab that closed', () => {
   });
 
   it('undoes one that something in front of the server refuses, and says so', async () => {
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ min: 1, max: 1 })));
     await follow();
     mocks.send.mockRejectedValue(await answer(403, { refused: false }));
     await expect(create('2', 'Garden').isPersisted.promise).rejects.toThrow();
@@ -616,6 +812,7 @@ describe('taking the outbox over from a tab that closed', () => {
     expect(mocks.toast).toHaveBeenCalledExactlyOnceWith('A change could not be saved', {
       description: 'Something between this device and your server refused it.',
     });
+    vi.unstubAllGlobals();
   });
 
   it('says why one could not be saved that it sent before it took the outbox over', async () => {

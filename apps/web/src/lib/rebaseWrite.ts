@@ -13,6 +13,10 @@ const SETTLES: Record<string, readonly string[]> = {
   timeZone: SCHEDULE,
   recurrence: SCHEDULE,
 };
+/** Whether a change to a reminder sets it anew. One that only snoozes it leaves its schedule. */
+export const setsSchedule = (changes: object) =>
+  ['startsAt', 'timeZone', 'recurrence'].some((field) => field in changes);
+
 /** What a task's position was computed for. The server ignores it anywhere else (ADR 0005). */
 const LANE = ['statusId', 'priority', 'parentId'];
 
@@ -38,6 +42,21 @@ function setUnder(mutation: Update, row: Row) {
   }
   mutation.original = { ...before, ...under };
   mutation.modified = { ...after, ...under };
+}
+
+/**
+ * Puts an update on top of the values that `row` has, once an earlier change is gone that had given
+ * it others. In its own fields it then replaces what that change `replaced`, not what `row` has: another
+ * device may have changed those since, which the server is to notice (ADR 0005).
+ */
+export function rebaseOn(mutation: Update, row: Row, replaced: Row) {
+  setUnder(mutation, { ...row });
+  const own = Object.keys(mutation.changes).filter((field) => field in row && field in replaced);
+  mutation.original = {
+    ...(mutation.original as Row),
+    ...row,
+    ...Object.fromEntries(own.map((field) => [field, replaced[field]])),
+  };
 }
 
 /**
