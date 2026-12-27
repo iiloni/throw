@@ -93,6 +93,12 @@ change made by another one's request a case in `carriedBy`.
   those of the offset saved with them, which the taken writes rely on (ADR 0002). It needs every
   collection to sync eagerly and to fetch through `shapeLogs.fetchFor`, which `shapeOptions` in
   `collections.ts` does.
+- A page goes on from the device's rows and asks only for what has changed since. Electric's collection
+  would take a snapshot of every shape with a subquery on each start, as it does not save which filter
+  values let a row in (its "tags"), so `Stream.watch` (`lib/shapeLog.ts`) tells it that none are needed.
+  Only rows that move out need them, as when a workspace is left: `fetchFor` looks for that and has the
+  collection take a snapshot. So does an update to a row that the device does not have. An upgrade of
+  `@tanstack/electric-db-collection` must pass the tests for it in `lib/shapeLog.test.ts`.
 - Tabs take turns with the database's files, a burst of statements at a time (ADR 0002). An upgrade of
   `@tanstack/browser-db-sqlite-persistence` must keep what `patches/` changes in its worker:
   `e2e/shared-database.spec.ts` checks it. Run that in Firefox too.
