@@ -83,14 +83,16 @@ jobs:
           key: node-cache-${{ runner.os }}-x64-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
       - &install
         run: pnpm install --frozen-lockfile
-      - id: plan
-        run: node scripts/chosen-e2e.ts plan
-      - if: env.THROW_STACK == 'production' && env.SPECS != ''
+      # Before the plan, which fails when these are all that was chosen.
+      - if: env.THROW_STACK == 'production'
         run: |
           read -ra files <<< "$SPECS"
+          (( ${#files[@]} > 0 )) || files=(e2e/*.spec.ts)
           for file in $(grep -l '@development' "${files[@]}"); do
             echo "::warning::$file has tests tagged @development, which are left out. Run them with -f build=development."
           done
+      - id: plan
+        run: node scripts/chosen-e2e.ts plan
 
   # The same production build as in ci.yml, once for all machines.
   build:

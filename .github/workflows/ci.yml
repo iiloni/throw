@@ -302,29 +302,32 @@ jobs:
           name: e2e-image
           path: ${{ runner.temp }}/e2e-image
       - name: Start the production build
+        id: production
         env:
           THROW_STACK: production
           THROW_E2E_IMAGE: throw:e2e
         run: |
           zstd -dc "$RUNNER_TEMP/e2e-image/e2e-image.tar.zst" | docker load
           ./scripts/dev.sh up
+      # A failure here or in the next step doesn't keep the others from running. Each has a folder
+      # for its screenshots and traces, which Playwright empties first.
       - if: env.PROJECT == 'android' && matrix.shard == 1
         env:
           THROW_STACK: production
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/e2e-report/development.json
         run: |
-          ./scripts/dev.sh e2e --project=desktop-development --project=android-development --workers=1 --reporter=list,json
+          ./scripts/dev.sh e2e --project=desktop-development --project=android-development --workers=1 --reporter=list,json --output=test-results/development
           THROW_STACK=development ./scripts/dev.sh down
-      - if: env.PROJECT == 'android' && matrix.shard == 1 && (needs.reuse.outputs.scope != 'web' || needs.reuse.outputs.specs != '')
+      - if: ${{ !cancelled() && steps.production.outcome == 'success' && env.PROJECT == 'android' && matrix.shard == 1 && (needs.reuse.outputs.scope != 'web' || needs.reuse.outputs.specs != '') }}
         env:
           THROW_STACK: production
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/e2e-report/api.json
-        run: ./scripts/dev.sh e2e --project=api --workers=1 --reporter=list,json
-      - if: env.PROJECT == 'desktop' || env.PROJECT == 'android'
+        run: ./scripts/dev.sh e2e --project=api --workers=1 --reporter=list,json --output=test-results/api
+      - if: ${{ !cancelled() && steps.production.outcome == 'success' && (env.PROJECT == 'desktop' || env.PROJECT == 'android') }}
         env:
           THROW_STACK: production
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/e2e-report/shard.json
-        run: ./scripts/dev.sh e2e --project=$PROJECT --shard=${{ matrix.shard }}/${{ strategy.job-total }} --workers=1 --reporter=list,json
+        run: ./scripts/dev.sh e2e --project=$PROJECT --shard=${{ matrix.shard }}/${{ strategy.job-total }} --workers=1 --reporter=list,json --output=test-results/shard
       # All applicable projects (including API), no empty shards.
       - if: env.PROJECT == 'selected'
         env:

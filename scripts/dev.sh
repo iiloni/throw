@@ -126,8 +126,8 @@ fix_permissions() {
 start_production() {
     local project port database
     project=$(env_file=$worktree_env env_value COMPOSE_PROJECT_NAME)
-    # Above the ports of all worktrees (worktree.sh).
-    port=$(($(env_file=$worktree_env env_value THROW_PORT) + 4000))
+    # Above the ports of all worktrees, those of Catch included, which has the next 4,000.
+    port=$(($(env_file=$worktree_env env_value THROW_PORT) + 8000))
     (
         umask 077
         mkdir -p "$e2e_dir"
@@ -137,9 +137,15 @@ THROW_PORT=$port
 THROW_E2E_IMAGE=${THROW_E2E_IMAGE:-$project:e2e}
 BETTER_AUTH_SECRET=$(env_file=$worktree_env env_value BETTER_AUTH_SECRET)
 ENV
-        openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 30 \
+        # A stack that is up already goes on with the certificate it started with.
+        [[ ! -f $e2e_dir/cert.pem ]] || exit 0
+        log=$(openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 30 \
             -subj /CN=localhost -addext 'subjectAltName=DNS:localhost' \
-            -keyout "$e2e_dir/key.pem" -out "$e2e_dir/cert.pem" 2>/dev/null
+            -keyout "$e2e_dir/key.pem" -out "$e2e_dir/cert.pem" 2>&1) || {
+            printf 'Could not make a certificate with openssl:\n%s\n' "$log" >&2
+            rm -f "$e2e_dir/cert.pem"
+            exit 1
+        }
     )
     [[ -n ${THROW_E2E_IMAGE:-} ]] || "${compose[@]}" build app
     "${compose[@]}" up -d --no-build --wait --wait-timeout 180 --remove-orphans
@@ -284,6 +290,8 @@ case "$command" in
         # One turn for all of it. The development stack is not needed, and can be down.
         wait_for_turn e2e
         trap stop_production EXIT
+        # What a run that was killed left behind.
+        stop_production
         start_production
         run_production_e2e "$@"
         ;;

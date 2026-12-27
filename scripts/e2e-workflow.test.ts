@@ -76,6 +76,16 @@ test('tests that need the development server run in CI, once per layout', () => 
   assert.match(ci, /android-1\|repeat-\*\) echo 'needed=true'/);
 });
 
+test('a failed test for the development server hides no other result', () => {
+  const ci = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  const steps = ci
+    .split(/\n {6}- /)
+    .filter((step) => /--project=(api|\$PROJECT) /.test(step) && step.includes('THROW_STACK'));
+  assert.equal(steps.length, 2);
+  for (const step of steps)
+    assert.match(step, /^if: \$\{\{ !cancelled\(\) && steps\.production\.outcome == 'success' && /);
+});
+
 test('a release never gets the files that only tests need', () => {
   const release = readFileSync(
     new URL('../.github/workflows/release.yml', import.meta.url),

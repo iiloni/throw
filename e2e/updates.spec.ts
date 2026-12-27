@@ -1,3 +1,4 @@
+import { webBuildSchema } from '../packages/shared/src/releases';
 import { isProductionBuild } from './builds';
 import { expect, test } from './fixtures';
 import { signUp } from './helpers';
@@ -10,7 +11,7 @@ test('web update prompt only appears for a different deployed build and stays av
   isMobile,
 }) => {
   const { id: current } = isProductionBuild
-    ? await (await page.request.get('/build.json')).json()
+    ? webBuildSchema.parse(await (await page.request.get('/build.json')).json())
     : { id: development };
   let deployed: unknown = { id: current };
   // Vite normally disables production update checks. There, enable the unchanged production logic
