@@ -320,7 +320,9 @@ describe('saving rows from several tabs', () => {
       ts: 0,
       payload: { type: 'tx:committed' },
     });
-    expect(post).not.toHaveBeenCalled();
+    // Only this database's messages. Test files share a worker, and the outbox of one that is over
+    // still answers when another file's outbox elects a leader (`BroadcastChannelLeader`).
+    expect(post).not.toHaveBeenCalledWith(expect.objectContaining({ dbName: 'tabs-test' }));
   });
 });
 

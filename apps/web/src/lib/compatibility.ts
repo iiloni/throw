@@ -9,6 +9,7 @@ import {
 import { useSyncExternalStore } from 'react';
 import { z } from 'zod';
 import { getAuthToken } from './auth';
+import { catchUp } from './catchUp';
 import { getServerUrl } from './serverUrl';
 import { tryAgainSoon } from './shapeRetry';
 import { refuseHeld } from './signOutMark';
@@ -670,6 +671,7 @@ export const compatibleShapeFetch: typeof fetch = async (input, init) => {
         await pause(1000, signal);
         continue;
       }
+      if (response.ok) catchUp.downloading(input);
       const answer = await shapeAnswer(response);
       if (answer.status >= 500) {
         await reachServer(signal).catch(() => {});

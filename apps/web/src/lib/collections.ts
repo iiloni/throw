@@ -79,6 +79,7 @@ import { z } from 'zod';
 import { ApiError, api } from './api';
 import { filesStored } from './attachmentStore';
 import { getAuthToken, resolveSignedInUser } from './auth';
+import { catchUp } from './catchUp';
 import { clearCommentDrafts } from './commentDrafts';
 import {
   CompatibilityError,
@@ -230,16 +231,19 @@ function persisted<TOptions extends object>(options: TOptions, schemaVersion: nu
 }
 
 /** The stream of a collection, whose id is the name of its shape. */
-const shapeOptions = (shape: string, fetch: typeof globalThis.fetch = shapeFetch) => ({
-  url: `${getServerUrl()}/api/shapes/${shape}`,
-  fetchClient: shapeLogs.fetchFor(shape, retryingShape(heedingRetryAfter(fetch))),
-  // For the answers it still retries by itself, which say when to come back.
-  backoffOptions: { ...BackoffDefaults, maxDelay: MAX_WAIT_MS },
-  headers: { Authorization: () => `Bearer ${getAuthToken() ?? ''}` },
-  columnMapper: snakeCamelMapper(),
-  // Server times are kept as ISO strings, which compare in order (see `timestampSchema`).
-  parser: { timestamptz: parseTimestamptz },
-});
+const shapeOptions = (shape: string, fetch: typeof globalThis.fetch = shapeFetch) => {
+  if (user) catchUp.watch(shape, shapeLogs.of(shape), fetch === shapeFetch);
+  return {
+    url: `${getServerUrl()}/api/shapes/${shape}`,
+    fetchClient: shapeLogs.fetchFor(shape, retryingShape(heedingRetryAfter(fetch))),
+    // For the answers it still retries by itself, which say when to come back.
+    backoffOptions: { ...BackoffDefaults, maxDelay: MAX_WAIT_MS },
+    headers: { Authorization: () => `Bearer ${getAuthToken() ?? ''}` },
+    columnMapper: snakeCamelMapper(),
+    // Server times are kept as ISO strings, which compare in order (see `timestampSchema`).
+    parser: { timestamptz: parseTimestamptz },
+  };
+};
 
 /**
  * Keeps a collection syncing whether or not anything on screen reads it, so its rows are on

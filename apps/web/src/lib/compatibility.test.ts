@@ -398,6 +398,29 @@ describe('client compatibility transport', () => {
     await assertion;
   });
 
+  it('says that an answer has begun to arrive before all of it is there', async () => {
+    let finish = () => {};
+    const body = new ReadableStream({
+      start(controller) {
+        finish = () => controller.close();
+      },
+    });
+    fetcher
+      .mockResolvedValueOnce(json(compatible))
+      .mockResolvedValueOnce(new Response(body, { headers: { 'electric-handle': '1' } }));
+    const { catchUp } = await import('./catchUp');
+    const downloading = vi.spyOn(catchUp, 'downloading');
+    const { compatibleShapeFetch } = await import('./compatibility');
+    const arrived = vi.fn();
+    const url = 'https://throw.example/api/shapes/projects';
+    const pending = compatibleShapeFetch(url).then(arrived);
+    await vi.waitFor(() => expect(downloading).toHaveBeenCalledWith(url));
+    expect(arrived).not.toHaveBeenCalled();
+    finish();
+    await pending;
+    expect(arrived).toHaveBeenCalled();
+  });
+
   describe('whether the server answers a shape', () => {
     const SHAPE = 'https://throw.example/api/shapes/projects';
     const lost = () => new TypeError('Failed to fetch');
