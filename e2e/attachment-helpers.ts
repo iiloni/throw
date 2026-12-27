@@ -16,23 +16,6 @@ export const waitForFilesSync = (page: Page) =>
     )
     .toBe(true);
 
-/** Cuts the page off from the server, as a lost connection does. */
-export async function connection(target: Page | BrowserContext) {
-  let isDown = false;
-  await target.route('**/api/**', (route) =>
-    isDown ? route.abort('connectionrefused') : route.fallback(),
-  );
-  return {
-    down: () => {
-      isDown = true;
-    },
-    up: async (page: Page) => {
-      isDown = false;
-      await page.evaluate(() => window.dispatchEvent(new Event('online')));
-    },
-  };
-}
-
 /** Holds back the bytes of files on their way to the server. */
 export async function holdUploads(target: Page | BrowserContext) {
   const held: Route[] = [];

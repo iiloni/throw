@@ -1,6 +1,7 @@
 import { fixture, taskRow, workspaceFixture } from './board-helpers';
 import { expect, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, shapeRows, waitForCommentsSync, waitForDeviceSync } from './helpers';
+import { cutOffServer } from './server-connection';
 import {
   addToDescription,
   addWord,
@@ -79,16 +80,14 @@ test('a task made before the first sync is there after an offline restart', asyn
       timeout: APP_LOAD_TIMEOUT,
     });
 
-  const isApi = (url: URL) => url.pathname.startsWith('/api/');
-  await page.route(isApi, (route) => route.abort());
+  const server = await cutOffServer(page);
   await page.reload();
   await isShown();
   // It is still there on the page after that, and gives way to the server's row in the end.
   await page.reload();
   await isShown();
-  await page.unroute(isApi);
   await page.unroute(isTasks);
-  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await server.up({ online: true });
   await waitForNoneTaken(page);
   expect(await title()).toBe('Made at once');
   expect((await taskRow(page, headers, id))?.title).toBe('Made at once');
@@ -234,7 +233,7 @@ test('a change the server took is not sent again over a newer one after a restar
   const { headers, projectIds } = await workspaceFixture(page);
   const id = projectIds.Garden!;
   await waitForDeviceSync(page);
-  await context.route('**/api/shapes/**', (route) => route.abort());
+  const streams = await cutOffServer(context, '**/api/shapes/**');
   await renameProject(page, id, 'Yard');
   await waitForTaken(page, 'Yard');
   const reopened = await context.newPage();
@@ -247,7 +246,7 @@ test('a change the server took is not sent again over a newer one after a restar
   });
   expect(renamed.ok()).toBe(true);
   const sent = watchChanges(reopened, id);
-  await context.unroute('**/api/shapes/**');
+  await streams.up();
   await reopened.goto('/');
   await expect(async () => {
     expect(await projectName(reopened, id)).toBe('Orchard');
@@ -271,7 +270,7 @@ test('a change the server took is not sent again by the tab that takes the outbo
   await second.goto(page.url());
   await waitForDeviceSync(second);
 
-  await page.route('**/api/shapes/**', (route) => route.abort());
+  await cutOffServer(page, '**/api/shapes/**');
   await renameProject(page, id, 'Yard');
   await waitForTaken(page, 'Yard');
   await expect.poll(() => projectName(second, id), { timeout: APP_LOAD_TIMEOUT }).toBe('Yard');

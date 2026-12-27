@@ -3,6 +3,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { cardIds, fixture } from './board-helpers';
 import { expect, type Locator, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, shapeRows, switcherItem, waitForCachedProject } from './helpers';
+import { cutOffServer } from './server-connection';
 import { newTag, tagTaskUpdate } from './tag-helpers';
 
 async function openBacklog(page: Page, isMobile: boolean) {
@@ -273,7 +274,7 @@ test('a task created offline appears immediately, survives reload and gains its 
     .toBe(true);
   await expect(page.locator('[aria-busy="false"]')).toBeVisible();
   await waitForCachedProject(page, account.projectId, [account.status('Build')]);
-  await page.route('**/api/**', (route) => route.abort('connectionfailed'));
+  const server = await cutOffServer(page);
   await page
     .getByRole('button', { name: isMobile ? 'New task' : 'Add task to Build', exact: true })
     .click();
@@ -300,7 +301,7 @@ test('a task created offline appears immediately, survives reload and gains its 
   await expect(page.getByRole('status')).toContainText('unsaved', { timeout: 40_000 });
   await page.reload();
   await expect(card).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
-  await page.unroute('**/api/**');
+  await server.up();
   await expect(
     page.getByRole('article', { name: 'BRD-1 Written without a connection', exact: true }),
   ).toBeVisible({ timeout: 60_000 });

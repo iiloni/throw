@@ -8,6 +8,7 @@ import {
   waitForCachedProject,
   waitForDeviceSync,
 } from './helpers';
+import { cutOffServer } from './server-connection';
 import { newTag, taggedTask } from './tag-helpers';
 
 async function fixture(page: Page) {
@@ -400,7 +401,7 @@ test('offline capture is immediate, searchable, persists and receives a number o
     account.catchProject.id,
     account.catchProject.statuses.map((status) => status.id),
   );
-  await page.route('**/api/**', (route) => route.abort('connectionfailed'));
+  const server = await cutOffServer(page);
   await open(page);
   await input(page).fill('Captured with no connection');
   await input(page).press('ControlOrMeta+Enter');
@@ -424,7 +425,7 @@ test('offline capture is immediate, searchable, persists and receives a number o
   await input(page).fill('Captured with no connection');
   await expect(found(page, isMobile, 'Captured with no connection')).toContainText('Pending');
   // Reconnecting fetches the shapes again; the open search page stays through it.
-  await page.unroute('**/api/**');
+  await server.up();
   await expect(found(page, isMobile, 'Captured with no connection')).toContainText('CAT-4', {
     timeout: 60_000,
   });
