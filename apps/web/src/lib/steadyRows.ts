@@ -44,10 +44,24 @@ export function steadyRows<T>(
 }
 
 /**
+ * Keeps the last array while it holds the very same rows. A live query makes a new one each time its
+ * collection changes state, as when it has loaded or caught up. On a start each of some twenty does so a
+ * few times, and what is made of its rows, every card of a board included, was drawn again each time.
+ */
+export function useSameRows<T>(rows: T[]): T[] {
+  const last = useRef(rows);
+  const { current } = last;
+  if (rows.length !== current.length || rows.some((row, index) => row !== current[index]))
+    last.current = rows;
+  return last.current;
+}
+
+/**
  * `steadyRows` for a live query's result. A query for one thing (a task's comments) passes
  * what it is for as `key`: rows of another task are never held for this one.
  */
-export function useSteadyRows<T>(rows: T[], key?: string): T[] {
+export function useSteadyRows<T>(next: T[], key?: string): T[] {
+  const rows = useSameRows(next);
   const last = useRef<Steady<T> & { key?: string }>({ rows, emptySince: null, key });
   const [, recheck] = useReducer((count: number) => count + 1, 0);
   const held = last.current.key === key ? last.current : { rows, emptySince: null };

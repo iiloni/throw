@@ -102,6 +102,9 @@ change made by another one's request a case in `carriedBy`.
 - Tabs take turns with the database's files, a burst of statements at a time (ADR 0002). An upgrade of
   `@tanstack/browser-db-sqlite-persistence` must keep what `patches/` changes in its worker:
   `e2e/shared-database.spec.ts` checks it. Run that in Firefox too.
+- A hook that returns a live query's rows passes them through `useSteadyRows` or `useSameRows`
+  (`lib/steadyRows.ts`). The query makes a new array whenever its collection changes state, though no row
+  has, and a board would draw all its cards again for each.
 - Bump a collection's `schemaVersion` in `collections.ts` whenever the columns its shape syncs
   change, or devices keep reading rows of the old shape from their local database.
 - A collection syncs only while something reads it, unless it sets `startSync: true` and
