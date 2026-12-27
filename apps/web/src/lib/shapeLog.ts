@@ -14,7 +14,7 @@ export const resumeSchema = z.discriminatedUnion('kind', [
     handle: z.string(),
     offset: z.string(),
     requiresTagState: z.boolean().optional(),
-    /** Set by builds that never pass over rows that moved out. Those of others may still be here. */
+    /** Set by builds that never pass over rows that moved out (`mayHoldMovedOut`). */
     movesHeard: z.boolean().optional(),
   }),
   z.object({
@@ -28,6 +28,13 @@ export function resumeState(metadata: readonly { key: string; value?: unknown }[
   const state = metadata.find(({ key }) => key === RESUME_KEY);
   return resumeSchema.safeParse(state?.value).data;
 }
+
+/**
+ * Whether the rows saved with this can include some that have moved out: they had tags, and a build
+ * that could pass over that saved them. Then only a snapshot tells.
+ */
+export const mayHoldMovedOut = (resume?: z.infer<typeof resumeSchema>) =>
+  resume?.kind === 'resume' && resume.requiresTagState !== false && !resume.movesHeard;
 
 /** The position a resume state names, or null when it names none. */
 export function logPosition(state: unknown): LogPosition | null {
@@ -87,6 +94,8 @@ class Stream {
    * Only rows that move out need them, and then it takes a snapshot instead (`takeSnapshot`).
    */
   resumed = false;
+  /** It went on from the device's rows, but another log took over, which it reads from the start. */
+  readsAll = false;
   /** Counts the times its collection has begun or ended to sync, to tell what an earlier one left. */
   starts = 0;
   private snapshotNext = false;
@@ -190,8 +199,9 @@ class Stream {
     const found = metadata?.collection.get(RESUME_KEY);
     const resume = resumeSchema.safeParse(found).data;
     const hasTags = resume?.kind === 'resume' && resume.requiresTagState !== false;
-    const fromSnapshot = this.snapshotNext || (hasTags && !resume.movesHeard);
+    const fromSnapshot = this.snapshotNext || mayHoldMovedOut(resume);
     this.snapshotNext = false;
+    this.readsAll = false;
     this.resumed = !fromSnapshot && resume?.kind === 'resume';
     this.position = logPosition(found);
     this.from = this.position;
@@ -320,20 +330,21 @@ export class ShapeLogs {
         await settledOrAborted(this.of(collectionId).hydrated, signalOf(input, init));
       }
       const stream = this.of(collectionId);
-      if (stream.resumed && url.searchParams.get('offset') === '-1') {
+      if (stream.resumed && !stream.readsAll && url.searchParams.get('offset') === '-1') {
         if (!isGone) {
           // Electric's client gave up on the place it had, and does not tell the collection. The device's
           // rows would stay among those of the log, also the ones that are no longer in it.
           stream.takeSnapshot();
           throw new Error('The log is read from its start');
         }
-        // It already takes all rows. An old event in there must not start it over.
-        stream.resumed = false;
+        // It already takes all rows. An old event in there must not start it over. What came before can
+        // still have to, as that may wait for the device's rows, so it counts as resumed until then.
+        stream.readsAll = true;
       }
       const { starts } = stream;
       const response = await fetch(input, init);
       isGone = response.status === 409;
-      if (stream.resumed && response.ok) {
+      if (stream.resumed && !stream.readsAll && response.ok) {
         const body = await response.text();
         // Electric asks for the next part of an answer ahead of time, and does not call that off. So this
         // can be the late answer of a stream that has ended, which nobody reads.

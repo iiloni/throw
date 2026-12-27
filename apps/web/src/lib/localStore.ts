@@ -15,7 +15,7 @@ import {
 } from '@tanstack/offline-transactions';
 import { deleteFiles } from './attachmentStore';
 import { checkCompatibility, onServerBack } from './compatibility';
-import { isPast, type LogPosition, logPosition, resumeState } from './shapeLog';
+import { isPast, type LogPosition, logPosition, mayHoldMovedOut, resumeState } from './shapeLog';
 import { getSyncStatus, subscribeToSyncStatus } from './syncStatus';
 import type { SavedRows, TakenStore } from './takenWrites';
 
@@ -531,11 +531,16 @@ function saveInOrder(
       return;
     if (next?.kind === 'resume') {
       const sameLog = saved?.kind === 'resume' && saved.handle === next.handle;
-      if (sameLog && !isPast(next.offset, saved.offset)) {
-        behind.delete(id);
+      // This tab's changes would not take out what an older build left, and would vouch for it. A
+      // snapshot does take it out, also one that finds nothing new.
+      const isUnsure = mayHoldMovedOut(saved);
+      const replaces = isUnsure && transaction.truncate && sameLog && next.offset === saved.offset;
+      if (sameLog && !isPast(next.offset, saved.offset) && !replaces) {
+        if (isUnsure) behind.add(id);
+        else behind.delete(id);
         return;
       }
-      if (!transaction.truncate && (!sameLog || behind.has(id))) {
+      if (!transaction.truncate && (!sameLog || isUnsure || behind.has(id))) {
         behind.add(id);
         return;
       }
