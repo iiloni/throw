@@ -773,7 +773,8 @@ test('the workflow hands the Android answer to the job, the gate and the reuse c
 
 test('the Android job starts no script that a PR could change without that build', () => {
   const job = workflow.match(/^ {2}android-build:\n((?: {4}.*\n| *\n)+)/m)?.[1];
-  assert.ok(job?.includes('./gradlew'));
+  assert.ok(job);
+  assert.match(job, /\.\/gradlew/);
   // Every shell script counts as beside the build, so add one to `androidSetup` in change-scope.ts
   // (shared, so in foundation) before the job starts it.
   const steps = job.split('\n').filter((line) => !line.trim().startsWith('#'));
