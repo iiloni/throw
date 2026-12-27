@@ -1,5 +1,6 @@
 import { once } from 'node:events';
 import { type AddressInfo, createServer, type Socket } from 'node:net';
+import type { TransactionSql } from 'postgres';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /** Messages of Postgres: signed in and ready, and a simple query done. */
@@ -59,6 +60,7 @@ async function clientOf(asked: (query: string, socket: Socket) => void) {
 
 const answer = (query: string, socket: Socket) => {
   if (/begin/.test(query)) socket.write(done('BEGIN', 'T'), 'latin1');
+  else if (/rollback to|savepoint/.test(query)) socket.write(done('SAVEPOINT', 'T'), 'latin1');
   else if (/rollback|commit/.test(query)) socket.write(done('COMMIT', 'I'), 'latin1');
   else socket.write(done('SELECT', /in transaction/.test(query) ? 'T' : 'I'), 'latin1');
 };
@@ -107,6 +109,43 @@ describe.each(Object.entries(ENDINGS))('when Postgres goes away and %s', (_, end
   });
 
   it.each([
+    ['goes on', async () => {}],
+    ['asks more', async (tx: TransactionSql) => void (await tx.unsafe('SELECT in transaction'))],
+  ])('fails only a transaction that %s after its query failed', async (_, then) => {
+    let cut = false;
+    const sql = await clientOf((query, socket) => {
+      if (cut || /begin/.test(query)) return answer(query, socket);
+      cut = true;
+      end(socket);
+    });
+    const transaction = sql.begin(async (tx) => {
+      try {
+        await tx.unsafe('SELECT in transaction');
+      } catch {
+        await then(tx);
+      }
+    });
+    await expect(transaction).rejects.toThrow(/CONNECTION_CLOSED|ECONNRESET/);
+    await settled();
+    await sql.unsafe('SELECT again');
+    expect(uncaught).toEqual([]);
+  });
+
+  it('lets a transaction clean up when a savepoint in it is cut off', async () => {
+    const sql = await clientOf((query, socket) =>
+      /SELECT/.test(query) ? end(socket) : answer(query, socket),
+    );
+    const cleaned = vi.fn();
+    const transaction = sql.begin((tx) =>
+      tx.savepoint((inner) => inner.unsafe('SELECT in transaction')).finally(cleaned),
+    );
+    await expect(transaction).rejects.toThrow(/CONNECTION_CLOSED|ECONNRESET/);
+    await settled();
+    expect(cleaned).toHaveBeenCalledOnce();
+    expect(uncaught).toEqual([]);
+  });
+
+  it.each([
     ['asks more', 'SELECT in transaction'],
     ['commits', null],
   ])('fails only a transaction that %s after it was busy elsewhere', async (_, query) => {
@@ -131,6 +170,31 @@ describe.each(Object.entries(ENDINGS))('when Postgres goes away and %s', (_, end
     await sql.unsafe('SELECT again');
     expect(uncaught).toEqual([]);
   });
+});
+
+it('goes on after a savepoint that fails by itself', async () => {
+  const queries: string[] = [];
+  const sql = await clientOf((query, socket) => {
+    queries.push(/begin|rollback|savepoint|commit|SELECT \w+/.exec(query)![0]);
+    answer(query, socket);
+  });
+  await sql.begin(async (tx) => {
+    const failing = tx.savepoint(async () => {
+      throw new Error('refused');
+    });
+    await expect(failing).rejects.toThrow('refused');
+    await tx.unsafe('SELECT in transaction');
+  });
+  expect(queries).toEqual(['begin', 'savepoint', 'rollback', 'SELECT in', 'commit']);
+});
+
+it('sends no array with a gap or another array in it', async () => {
+  const sql = await clientOf(answer);
+  const { serialize } = (
+    sql.options as unknown as { types: { arrays: { serialize: (list: unknown) => unknown } } }
+  ).types.arrays;
+  expect(() => serialize(['a', undefined])).toThrow(/undefined/);
+  expect(() => serialize([['a']])).toThrow(/array/);
 });
 
 it('rolls back a transaction that fails by itself, and runs a list of queries in one', async () => {

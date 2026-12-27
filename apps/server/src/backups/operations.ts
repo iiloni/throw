@@ -72,16 +72,14 @@ type Need = { dir: string; bytes: number };
 
 /**
  * Refuses a restore that would fill a disk. A Postgres without room stops for everyone. `whole` is
- * what a restore needs from its start: the least and the most of it when only those are known, and
- * the least alone when it is `atLeast`.
+ * what a restore needs from its start: the least and the most of it when only those are known.
  */
-const requireRestoreRoom = (rest: Need[], whole: Need[][], atLeast = false) =>
+const requireRestoreRoom = (rest: Need[], whole: Need[][]) =>
   requireRoom(
     rest.map((need, index) => ({ ...need, named: whole.map((needs) => needs[index]!.bytes) })),
     (...named) => {
       const [least, most] = named.map((bytes) => Math.ceil(bytes / 1024 / 1024));
-      const about = atLeast ? 'more than' : 'about';
-      const amount = most === undefined ? `${about} ${least}` : `between ${least} and ${most}`;
+      const amount = most === undefined ? `about ${least}` : `between ${least} and ${most}`;
       return `Restoring needs ${amount} MB of free space for a while, and the server has less.`;
     },
   );
@@ -241,15 +239,13 @@ export async function restoreBackup(
             needs('start', Math.max(data, mostLoaded(text)), dumpSize),
           ]
         : [needs('start', Math.max(data, size), dumpSize)];
+    // The dump is compressed, and can hold a hundred times its own size. So its rows are counted
+    // before anything is written: a restore without room leaves the disk as it is, and says how
+    // much it takes in all.
+    text = await rowsAsText(config.databaseUrl, await archive.entries.get(DATABASE)!.open());
+    await requireRestoreRoom(needs('start', size ?? 0, dumpSize), whole(0));
     const dumpFile = join(work, DATABASE);
-    // Unpacked first, so that a refusal can name all that the rows take.
-    const asked = needs('start', size ?? 0, dumpSize);
-    const toUnpack = asked.map((need, index) => ({ ...need, bytes: index === 0 ? dumpSize : 0 }));
-    await requireRestoreRoom(toUnpack, [asked], true);
     await extractFile(archive, DATABASE, dumpFile);
-    // The dump is compressed, and can hold a hundred times its own size.
-    text = await rowsAsText(config.databaseUrl, dumpFile);
-    await requireRestoreRoom(needs('start', size ?? 0), whole(0));
     await restoreDatabase(config.databaseUrl, dumpFile, {
       workDir: work,
       migrationsFolder: config.migrationsFolder,

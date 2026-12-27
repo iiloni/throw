@@ -77,7 +77,7 @@ describe.skipIf(!base)('replica identities against Postgres', () => {
 
   it('does not keep the server from starting when Postgres fails it', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const closed = postgres(base!, { max: 1 });
+    const closed = connect(base!, { max: 1 });
     await closed.end();
     await setReplicaIdentities(closed);
     expect(log).toHaveBeenCalledOnce();
@@ -102,7 +102,7 @@ describe.skipIf(!base || !electric)('the first shape on a table against Electric
       },
       { timeout: 30_000, interval: 250 },
     );
-    sql = postgres(base!, { max: 3, onnotice: () => {} });
+    sql = connect(base!, { max: 3, onnotice: () => {} });
     await sql`CREATE SCHEMA ${sql(schema)}`;
     await sql`CREATE TABLE ${sql(table)} (id int PRIMARY KEY, value int)`;
     await sql`INSERT INTO ${sql(table)} VALUES (1, 0)`;

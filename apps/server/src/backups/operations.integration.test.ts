@@ -421,7 +421,7 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
   }, 30_000);
 
   /** Another way to this file's database, which can be cut without touching Postgres itself. */
-  async function proxied() {
+  async function proxied(cutAt?: RegExp) {
     const real = new URL(config.databaseUrl);
     const sockets: Socket[] = [];
     let away = false;
@@ -429,6 +429,7 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
       if (away) return void client.on('error', () => {}).end();
       const server = createConnection(Number(real.port || 5432), real.hostname);
       for (const socket of [client, server]) sockets.push(socket.on('error', () => {}));
+      client.on('data', (data) => cutAt?.test(data.toString('latin1')) && cut(true));
       client.pipe(server).pipe(client);
     }).listen(0, '127.0.0.1');
     await once(proxy, 'listening');
@@ -497,6 +498,29 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
     60_000,
   );
 
+  it('ends when only what is behind a proxy goes away while a restore clears up', async () => {
+    const archive = await openArchive(at(await createBackup(config, databaseOnly)));
+    const workDir = await mkdtemp(join(dir, 'work-'));
+    const dumpFile = join(workDir, DATABASE);
+    await extractFile(archive, DATABASE, dumpFile);
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { url, cut } = await proxied(/DROP DATABASE/);
+    try {
+      const restored = restoreDatabase(url, dumpFile, { workDir, migrationsFolder }).then(
+        () => 'done',
+      );
+      const never = new Promise((resolve) => setTimeout(resolve, 30_000, 'still running'));
+      expect(await Promise.race([restored, never])).toBe('done');
+      // Neither the database nor its role could be dropped.
+      expect(logged).toHaveBeenCalledTimes(2);
+    } finally {
+      cut();
+      logged.mockRestore();
+    }
+    await dropLeftScratch(config.databaseUrl);
+    expect(await scratch()).toEqual([]);
+  }, 60_000);
+
   it('makes no safety backup for a restore onto tables that do not match', async () => {
     const name = await createBackup(config, databaseOnly);
     await sql`CREATE TABLE operators_own (a int)`;
@@ -557,7 +581,7 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
   it('starts once as much is free as it said it needs', async () => {
     const name = await createBackup(config, databaseOnly);
     await sql`UPDATE attachments SET name = 'later.png'`;
-    free(40);
+    free(1);
     const refusal = await restoreBackup(config, at(name)).catch((error: Error) => error.message);
     const needed = Number(/needs about (\d+) MB of free space/.exec(String(refusal))?.[1]);
     // One more, as the database may have grown a little since: autovacuum adds to it.
@@ -576,13 +600,12 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
       expect(await safetyBackups()).toEqual([]);
       expect(await scratch()).toEqual([]);
     };
-    // Almost ten times the size and the safety backup, beside what always stays free.
-    disk(10.9 * size! + 32 * MB);
+    // Ten times the size and the safety backup, but not the dump, beside what always stays free.
+    vi.mocked(statfs).mockResolvedValue({ bavail: 11 * size! + 32 * MB, bsize: 1 } as never);
     await refused();
     // Checked again once the scratch database is there, of more than 8 MB. The rest takes eight
     // times that.
-    for (let atFirst = 0; atFirst < 2; atFirst++)
-      vi.mocked(statfs).mockResolvedValueOnce({ bavail: 1000, bsize: MB } as never);
+    vi.mocked(statfs).mockResolvedValueOnce({ bavail: 1000, bsize: MB } as never);
     vi.mocked(statfs).mockResolvedValue({ bavail: size! + (62 + 32) * MB, bsize: 1 } as never);
     await refused();
   }, 60_000);
@@ -718,15 +741,13 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
     const name = await createBackup(config, databaseOnly);
     await sql`UPDATE tasks SET description = NULL`;
     await sql`VACUUM FULL tasks`;
-    // Not even enough for the database, however large its text is.
-    disk(60 * MB);
+    // Not even enough for its dump.
+    disk(31 * MB);
     const needed = Number(/about (\d+) MB of free space/.exec(await refusal(at(name)))?.[1]);
+    expect(needed).toBeGreaterThan(183);
     // One more, as the live database may have grown a little since.
     disk((needed + 1) * MB);
     expect(await refusal(at(name))).toBe('restored');
-    // Without room for even the dump, its rows cannot be counted.
-    free(31);
-    expect(await refusal(at(name))).toMatch(/needs more than \d+ MB/);
     await sql`UPDATE tasks SET description = NULL`;
     await sql`VACUUM FULL tasks`;
   }, 60_000);

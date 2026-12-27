@@ -57,9 +57,12 @@ const LOOKS = 5;
 let looksLeft = 0;
 let looking: Promise<void> | null = null;
 
-/** An answer from Postgres, other than that it is stopping, starting or full. */
+/**
+ * An answer from Postgres, other than that it is stopping, starting or full, or from a pooler such as
+ * PgBouncer that it is out of reach.
+ */
 const isRefusal = (error: unknown) =>
-  error instanceof postgres.PostgresError && !/^5[37]/.test(error.code);
+  error instanceof postgres.PostgresError && !/^(08|53|57)/.test(error.code);
 
 function lookForLeftScratch() {
   if (running || looking || looksLeft === 0) return;

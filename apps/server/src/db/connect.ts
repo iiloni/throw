@@ -13,14 +13,15 @@ const arrays = {
   to: 1009,
   from: [1009, 2951],
   // A column's list comes as text already, which Drizzle makes of it.
-  serialize: (list: unknown) =>
-    Array.isArray(list)
-      ? `{${list
-          .map((item) =>
-            item === null ? 'NULL' : `"${String(item).replace(/["\\]/g, (char) => `\\${char}`)}"`,
-          )
-          .join()}}`
-      : list,
+  serialize: (list: unknown) => {
+    if (!Array.isArray(list)) return list;
+    const items = list.map((item) => {
+      if (item === undefined || Array.isArray(item))
+        throw new Error('An array for Postgres cannot hold undefined or another array.');
+      return item === null ? 'NULL' : `"${String(item).replace(/["\\]/g, (char) => `\\${char}`)}"`;
+    });
+    return `{${items.join()}}`;
+  },
   parse: (text: string) =>
     [...text.matchAll(ELEMENT)].map(([, quoted, bare]) =>
       quoted !== undefined ? quoted.replace(/\\(.)/gs, '$1') : bare === 'NULL' ? null : bare,
@@ -45,6 +46,11 @@ export function connect(url: string, options: postgres.Options<Record<string, ne
   return sql;
 }
 
+/** What the package's queries have besides being promises. It sends one by calling its `handler`. */
+type Query = { handler: (query: Query) => unknown; reject: (error: unknown) => void };
+type Transaction = postgres.TransactionSql;
+type Run = (tx: Transaction) => unknown;
+
 /**
  * Sends nothing more in a transaction once its connection is gone. The package would, be it only
  * the `rollback` after a query that failed for that very reason, and then writes to a socket that
@@ -52,32 +58,56 @@ export function connect(url: string, options: postgres.Options<Record<string, ne
  * transaction does, so one that has nothing left to roll back can be left unanswered.
  */
 function endCutTransactions(sql: postgres.Sql) {
-  type Transaction = postgres.TransactionSql;
-  type Run = (tx: Transaction) => unknown;
   const begin = sql.begin.bind(sql) as (...args: unknown[]) => Promise<unknown>;
 
   sql.begin = ((...args: unknown[]) => {
     let cut: { error: unknown } | undefined;
+    /** Set while it is open whether a query failed because the connection is gone. */
+    let doubt: Promise<void> | undefined;
 
-    /** The transaction, or a savepoint in it, for `run`: it fails what is asked after the cut. */
+    // A query can fail a moment before its connection counts as closed: that is known after the
+    // turn of the event loop that is under way, and the end of the next.
+    const failed = () => {
+      doubt ??= nextTurn()
+        .then(() => nextTurn())
+        .then(() => {
+          doubt = undefined;
+        });
+    };
+
+    /** Has a query sent only while the connection is there. */
+    const watched = <Result>(asked: Result) => {
+      // Not a query, but a name or a list to put in one.
+      if (!(asked instanceof Promise)) return asked;
+      const query = asked as unknown as Query;
+      const { handler, reject } = query;
+      query.reject = (error) => {
+        failed();
+        reject(error);
+      };
+      const send = () => (cut ? reject(cut.error) : handler(query));
+      query.handler = () => (doubt ? void doubt.then(send) : send());
+      return asked;
+    };
+
     const guarded = (tx: Transaction) => {
-      const unlessCut =
-        <Args extends unknown[], Result>(ask: (...args: Args) => Result) =>
-        (...args: Args) => {
-          if (cut) throw cut.error;
-          return ask(...args);
-        };
       const savepoint = tx.savepoint as (...args: unknown[]) => Promise<unknown>;
       const own: Partial<Record<PropertyKey, unknown>> = {
-        unsafe: unlessCut(tx.unsafe),
-        savepoint: unlessCut((...args: unknown[]) => {
+        unsafe: (...args: Parameters<Transaction['unsafe']>) => watched(tx.unsafe(...args)),
+        savepoint: async (...args: unknown[]) => {
           const run = args.pop() as Run;
-          return savepoint(...args, (inner: Transaction) => attempt(run, inner));
-        }),
+          await doubt;
+          if (cut) throw cut.error;
+          // Its own end is left unanswered after a cut, and the transaction may have to clean up.
+          return Promise.race([
+            savepoint(...args, (inner: Transaction) => attempt(run, inner)),
+            lost,
+          ]);
+        },
       };
       return new Proxy(tx, {
         apply: (target, self, args) =>
-          unlessCut(() => Reflect.apply(target as unknown as () => unknown, self, args))(),
+          watched(Reflect.apply(target as unknown as () => unknown, self, args)),
         get: (target, key) => own[key] ?? Reflect.get(target, key),
       });
     };
@@ -87,12 +117,10 @@ function endCutTransactions(sql: postgres.Sql) {
         const result = run(guarded(tx));
         return await (Array.isArray(result) ? Promise.all(result) : result);
       } catch (error) {
-        // A query can fail a moment before its connection counts as closed: that is known after
-        // the turn of the event loop that is under way, and the end of the next.
-        await nextTurn();
-        await nextTurn();
+        failed();
         throw error;
       } finally {
+        await doubt;
         // What the package would do next is send `commit` or `rollback`.
         if (cut) await new Promise(() => {});
       }
@@ -101,9 +129,14 @@ function endCutTransactions(sql: postgres.Sql) {
     const run = args.pop() as Run;
     const transaction = begin(...args, (tx: Transaction) => attempt(run, tx));
     // While `run` is still under way, only a lost connection ends the transaction.
-    transaction.catch((error: unknown) => {
-      cut = { error };
-    });
+    const lost = transaction.then(
+      () => new Promise<never>(() => {}),
+      (error: unknown) => {
+        cut = { error };
+        throw error;
+      },
+    );
+    lost.catch(() => {});
     return transaction;
   }) as typeof sql.begin;
 }

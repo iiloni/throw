@@ -239,12 +239,13 @@ describe('clearing up after a restore that was cut off', () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     const answer = (code: string) =>
       Object.assign(Object.create(postgres.PostgresError.prototype), { code }) as Error;
-    // Still starting, and then a session that this user may not end.
-    vi.mocked(dropLeftScratch).mockRejectedValueOnce(answer('57P03'));
+    // Still starting, or out of reach of a pooler, and then a session that this user may not end.
+    for (const code of ['57P03', '08P01'])
+      vi.mocked(dropLeftScratch).mockRejectedValueOnce(answer(code));
     vi.mocked(dropLeftScratch).mockRejectedValue(answer('42501'));
     startBackupSchedule();
     await minutes(60);
-    expect(looks()).toBe(6);
+    expect(looks()).toBe(7);
     logged.mockRestore();
   });
 

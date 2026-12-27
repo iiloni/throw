@@ -160,8 +160,8 @@ pre-restore backup (counted as the size of the database), the attachments that t
 always stay free. It does not start without that. While the backup loads, and once it has, it checks that there is
 room for the rest, and stops otherwise, before it changes anything. The message names all that has to be free on the
 disk that is short to start again, with what the restore had used by then. Logs and other text that repeats itself
-can take more room written out than ten times the database, so the restore unpacks the dump, counts its rows as text
-and asks for that where it is more. Without room for even the dump, the message says "more than". Most of the room
+can take more room written out than ten times the database, so the restore first counts the dump's rows as text,
+without writing anything, and asks for that where it is more. Most of the room
 is not for copies of the data but for Postgres's log (`pg_wal`), which it keeps until Electric has read it, and
 for what it sets aside for Electric (`pg_replslot`). Comments and activity take the most, because a restore
 writes each of those rows twice.
