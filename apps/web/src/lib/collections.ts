@@ -83,7 +83,7 @@ import { clearCommentDrafts } from './commentDrafts';
 import {
   CompatibilityError,
   heedingRetryAfter,
-  noteWriteDone,
+  noteFirstTry,
   onServerBack,
   watchWritesSent,
 } from './compatibility';
@@ -730,7 +730,11 @@ async function pushWrites({
   let through = 0;
   if (!executor.isOfflineEnabled) sentDirectly.add(transaction.id);
   const isQueued = !sentDirectly.has(transaction.id);
-  if (isQueued) hasSent = () => false;
+  if (isQueued) {
+    hasSent = () => false;
+    if (lastTried !== transaction.id) noteFirstTry();
+    lastTried = transaction.id;
+  }
   try {
     if (discarded.has(transaction.id)) throw new NonRetriableError('Discarded');
     const firstPlaces = placesSchema.safeParse(transaction.metadata).data?.places ?? {};
@@ -802,7 +806,6 @@ async function pushWrites({
       const left = mutations.map((mutation) => ({ mutation }));
       await leaveOutbox(transaction.id, left);
       settlePendingWrite(transaction.id);
-      if (isQueued) noteWriteDone();
     }
     throw classified;
   }
@@ -811,7 +814,6 @@ async function pushWrites({
   // it again, over anything newer. That page shows it instead. The outbox removes it once more.
   await leaveOutbox(transaction.id, refused, taken);
   settlePendingWrite(transaction.id);
-  if (isQueued) noteWriteDone();
   await Promise.all(
     waits.flatMap(({ collections, txid }) =>
       // The server has the write; a slow stream only delays the hand-over.
@@ -1534,6 +1536,9 @@ async function sendAgain() {
   sender?.resetRetryDelays();
   await sender?.executeAll();
 }
+
+/** The write that the outbox tried last. */
+let lastTried: string | undefined;
 
 /** Whether the outbox's last try had sent the change it is at when the server was last back. */
 let hasSent = () => false;

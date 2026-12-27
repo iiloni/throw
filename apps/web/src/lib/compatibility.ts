@@ -262,12 +262,16 @@ export function watchWritesSent() {
 }
 
 /**
- * The outbox is done with a change and sends the next at once, so no return is left to tell of. The
- * next change has not been sent again yet, and waits for no time.
+ * The outbox tries a change for the first time. That one has not been sent again yet, so it waits for
+ * no time, and what came back before this is of no use to it. Not told as the change before it is done:
+ * the server can come and go while that streams back, and an outbox that stops there needs a return
+ * that was held back.
  */
-export function noteWriteDone() {
+export function noteFirstTry() {
   clearTimeout(heldBack);
   tableReturnedAt = checkReturnedAt = Number.NEGATIVE_INFINITY;
+  for (const [table, sentBefore] of awayTables)
+    if (sentBefore !== undefined) awayTables.delete(table);
 }
 
 /**

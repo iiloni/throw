@@ -937,6 +937,78 @@ describe('a server that comes back while the device keeps its connection', () =>
     await answered();
     await vi.advanceTimersByTimeAsync(100);
   }
+  /**
+   * Has the device fail to remove the next change that is done. That is asked twice: as the server
+   * answers, and by the outbox library after that, which `first` leaves to fail alone.
+   */
+  function failToRemove({ first }: { first: 'fails' | 'works' }) {
+    const remove = mocks.stored.delete.bind(mocks.stored);
+    const answers = [first === 'works', false];
+    vi.spyOn(mocks.stored, 'delete').mockImplementation((key) => {
+      if (answers.shift() === false) throw new DOMException('Could not write', 'UnknownError');
+      return remove(key);
+    });
+  }
+
+  it('gets the next change at once although it returned while the one before streamed', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    // The stream never brings it, so the next waits for 30 seconds.
+    mocks.send.mockImplementation(lost).mockResolvedValueOnce({ txid: 7 });
+    create('1', 'Kitchen');
+    create('2', 'Garden');
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(sent()).toEqual(['Kitchen']);
+    await comeBack();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(new Set(sent())).toEqual(new Set(['Kitchen', 'Garden']));
+    mocks.send.mockReset().mockResolvedValue({ txid: null });
+    await comeBack();
+    expect(sent()).toEqual(['Garden']);
+  });
+
+  it('gets a change at once although it returned while one was made that could not be stored', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let refuse = () => {};
+    mocks.setting = new Promise((_, reject) => {
+      refuse = () => reject(new DOMException('Full', 'QuotaExceededError'));
+    });
+    const unstored = expect(create('1', 'Kitchen').isPersisted.promise).rejects.toThrow();
+    await comeBack();
+    refuse();
+    await unstored;
+    mocks.setting = Promise.resolve();
+    mocks.send.mockReset().mockImplementation(lost);
+    create('2', 'Garden');
+    await vi.advanceTimersByTimeAsync(11_000);
+    mocks.send.mockReset().mockResolvedValue({ txid: null });
+    await comeBack();
+    expect(sent()).toEqual(['Garden']);
+  });
+
+  it.each(['tags', 'compatibility'])(
+    'gets a change at once although a return by %s was held back until just then',
+    async (name) => {
+      vi.spyOn(Math, 'random').mockReturnValue(0);
+      await waitLong();
+      await comeBack(name);
+      await comeBack(name);
+      expect(sent()).toEqual(['Kitchen']);
+      mocks.send.mockReset().mockResolvedValue({ txid: null });
+      window.dispatchEvent(new Event('online'));
+      await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+      // Its requests alone fail, and it still waits as the 30 seconds are over.
+      mocks.send.mockReset().mockImplementation(lost);
+      create('3', 'Attic');
+      await vi.advanceTimersByTimeAsync(32_000);
+      await ask('tags');
+      await vi.advanceTimersByTimeAsync(100);
+      mocks.send.mockReset().mockResolvedValue({ txid: null });
+      await comeBack(name);
+      expect(sent()).toEqual(['Attic']);
+    },
+  );
+
   /** Has the outbox try the first change by itself, with no answer until the result is called. */
   async function hangTry() {
     let lose = () => {};
@@ -978,6 +1050,17 @@ describe('a server that comes back while the device keeps its connection', () =>
     lose();
     await vi.advanceTimersByTimeAsync(500);
     expect(sent()).toEqual(['Kitchen']);
+  });
+
+  it('gets the next change after a held back return although the outbox stopped before it', async () => {
+    await waitLong();
+    await comeBack();
+    await comeBack();
+    mocks.send.mockReset().mockResolvedValue({ txid: null });
+    failToRemove({ first: 'works' });
+    window.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(sent()).toEqual(['Kitchen', 'Garden']);
   });
 
   it.each([403, 500])(

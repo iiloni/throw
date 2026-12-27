@@ -86,8 +86,10 @@ that is still away gets no extra request from the outbox.
   table that had failed gets through. That is fresh news of the server, and tables have a limit of
   their own, so a change that cannot get through is sent twice in 30 seconds at most. It then counts
   for the check too, which tells no more of its own. Only a return while
-  changes waited starts either limit, and a change that gets through ends both, or an earlier return
-  could delay what is sent after the next outage.
+  changes waited starts either limit, and the first try of the next change ends both (`noteFirstTry`),
+  with a return that waits to count. Otherwise an earlier return could delay what is sent after the next
+  outage. The end of the change before it would be too soon: the server can come and go while that
+  streams back.
 - That does not make the other tables try again, for the same reason. The check does so itself, once.
 - It does not say that the device is online: a change or a table that gets through does.
 - Only the tab with the outbox sends, in order. What a try has sent as the server comes back may have

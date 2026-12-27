@@ -63,7 +63,8 @@ change made by another one's request a case in `carriedBy`.
 - `onServerBack` (`lib/compatibility.ts`) ends the outbox's wait. Call it only for a return: the check
   works after it had not, or a table that had itself failed gets through, and for each of the two every
   30 seconds at most while nothing gets through. Anything more would have a change that cannot get
-  through sent in a loop. It must not lead to `tryAgainSoon` or to `offline: false`: listen with
+  through sent in a loop. `noteFirstTry` ends the 30 seconds: call it only as the outbox gets to another
+  change. A return must not lead to `tryAgainSoon` or to `offline: false`: listen with
   `onConnection` (`lib/localStore.ts`) for those. `e2e/sync-return.spec.ts` checks it.
 - Electric's client ends a stream for good over a 4xx other than 409 and 429, and over an answer that is
   cut off or not Electric's. `compatibleShapeFetch` throws instead, so that the stream tries again. The
