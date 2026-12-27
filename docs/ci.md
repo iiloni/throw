@@ -23,12 +23,37 @@ unreadable diffs take the full plan. The spec filter accepts simple filenames on
 The check runner runs ordinary unit tests once. The first mobile shard runs the server's
 `*.integration.test.ts` files beside Postgres and the API project when required. Each of
 the three desktop and three mobile shards gets its own stack and one Playwright worker.
-Mobile E2E emulates Android in Chromium.
+Mobile E2E emulates Android in Chromium. The browser tests run against
+[a production build](#the-production-build).
 
 A failed download from Docker Hub is tried again up to three times, after 10, 20 and 40 seconds,
 in both `ci.yml` and `e2e.yml`. [The script](../scripts/retry-docker-hub.sh) goes by the error the
 command ended with, so a broken `Dockerfile`, a failed install or a server that doesn't start
 still fails at once, and no test is ever repeated. Each repeat leaves a warning on the run.
+
+### The production build
+
+The job `build for browser tests` builds the production image once per run, and every machine that
+runs browser tests starts it with `THROW_STACK=production ./scripts/dev.sh up`. That stack
+([`docker-compose.e2e.yml`](../docker-compose.e2e.yml)) differs from a real server in four ways:
+
+- **The web app was built with `E2E_SOURCE=1`**, which adds files at the source paths that tests
+  import. The app's own files come from the same code and settings. Release builds never set it.
+- **Caddy serves it over HTTP/2**, as a real proxy does, with a certificate made for that run.
+- **The server runs with `NODE_ENV=development`**, because in production it refuses the `localhost`
+  addresses that the tests use. That also turns off the limit on sign-in attempts.
+- **It holds the sample data**, and registration is open.
+
+Tests tagged `@development` can't run there. The first mobile shard also starts the dev stack, for
+them and for the server's integration tests. They report as the projects `desktop-development` and
+`android-development`. The service worker's test runs only against the build.
+
+`./scripts/dev.sh e2e-production <file>` does the same on your machine: it stops nothing of the dev
+stack, builds, runs the file and removes what it made. Run `./scripts/dev.sh down` first when memory
+is short. It leaves out the `@development` tests, which `./scripts/dev.sh e2e` runs.
+
+A reused result always comes from the same kind of build, because `ci.yml` is part of the commit
+or tree that has to match.
 
 Approving a PR can reuse an earlier full suite on the same PR and exact merge commit.
 CI checks current approval for the tested head before passing the gate. Only a verified
@@ -102,12 +127,15 @@ repeats it starts at once.
 | `layout` | `desktop`, `android` or `both` | `desktop` |
 | `repeat` | How often each test runs, over all machines together, up to 200 | 1 |
 | `machines` | The most machines to use, 1 to 4 | 1 |
+| `build` | `production`, as in CI, or `development` for the dev server | `production` |
 
 - **Tests run without retries**, so one failure fails the run. The other tests still finish, which
   shows how often it fails.
 - Each machine runs one test at a time, as in CI (`WORKERS` in `e2e.yml`).
 - [The script](../scripts/chosen-e2e.ts) divides either the repeats or the files over the
   machines, whichever is done sooner. It never starts a machine without work.
+- With the production build, the tests tagged `@development` are left out, and the plan names the
+  specs that have them. Run those with `-f build=development`.
 - Tests tagged `@api` need no layout. They run once per repeat with any `layout`, also `both`.
 - The run fails before any stack starts on a bad input, a spec that doesn't exist or has no test
   to run, or a name that matches nothing. It fails afterwards when the layout skipped all

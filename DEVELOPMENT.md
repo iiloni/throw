@@ -53,6 +53,13 @@ Then run the specs your change affects:
 ./scripts/dev.sh e2e e2e/auth.spec.ts --grep "signing in" --workers=1
 ```
 
+CI runs them against a production build instead of the dev server. To do that here, for a test
+that fails only there:
+
+```bash
+./scripts/dev.sh e2e-production e2e/auth.spec.ts --grep "signing in"
+```
+
 The full suite is slow and runs in CI before a merge, so it is not a routine local check.
 Runs take a lock shared by all worktrees on the machine and need `flock`.
 
