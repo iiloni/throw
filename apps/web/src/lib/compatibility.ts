@@ -478,8 +478,11 @@ export async function observeSignedOut(response: Response, headers: Headers) {
 
 export const compatibleFetch: typeof fetch = (input, init) => gatedFetch(input, init, refuseHeld);
 
-/** For what a sign-out itself has the server change, while the account's changes are held. */
-export const signOutFetch: typeof fetch = (input, init) => gatedFetch(input, init);
+/**
+ * Also while the account's changes are held: for what a sign-out itself has the server change, and
+ * for a `POST` that only reads.
+ */
+export const unheldFetch: typeof fetch = (input, init) => gatedFetch(input, init);
 
 /** `beforeChange` runs as a request that may change something is about to leave. */
 async function gatedFetch(

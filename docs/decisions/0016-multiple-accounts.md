@@ -68,7 +68,7 @@ before it reloads. A page whose account has signed out has no session at all. A 
 its account signed out in another tab leaves for another account or the sign-in page
 (`followAccountChanges`, from `routes/_app.tsx`), waiting first for any held draft
 (`holdUpdateReload`) to close. If the account has signed in again by then, the page loads again all
-the same: its outbox and database were deleted with the old session. The write path checks the removal
+the same, once what the draft became is stored: its outbox and database were deleted with the old session. The write path checks the removal
 marker (`lib/signOutMark.ts`) before starting a
 transaction, including while another tab is waiting for the server to sign out. No tab sends a change
 (ADR 0002) or a file (ADR 0025) of a marked account either. The tab also deletes the account's database if the tab that signed
@@ -125,6 +125,8 @@ That is also so when nothing was asked before, as there were none.
   included. The count waits for that: a few milliseconds, or a second at most for a tab that does not
   answer. A tab can be as late to hear that a count is over, so the next one in the same tab begins a
   second after the last at the earliest.
+- A device that does not say within five seconds how many there are counts as one that cannot be read, so
+  that a store which hangs does not keep every tab from saving.
 - If the tab closes during a count, the marker is taken off as for a sign-out that was cut short. Until
   then, about a second after a page notices, the account's pages refuse changes. Without Web Locks that
   takes 30 seconds.

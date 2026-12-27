@@ -64,6 +64,8 @@ export class HeldRemovals {
   }
 
   hold(id: string) {
+    // It would go with the account, and nobody was asked about it.
+    if (this.context.isHeld()) throw new Error('This account is signing out.');
     this.own.add(id);
     this.write({ ...read(this.context.userId), [id]: Date.now() + HOLD_MS });
   }

@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   serverSignOut: vi.fn(async (_options?: unknown) => ({})),
   stopRinging: vi.fn(async (_account: unknown) => {}),
   clearLocalData: vi.fn(async () => {}),
+  storing: vi.fn(async () => {}),
   deleteLocalDatabase: vi.fn(async (_userId: string) => {}),
   deleteOutbox: vi.fn((_userId: string) => {}),
   clearIncomingShares: vi.fn(async (_userId: string, _options?: object) => {}),
@@ -25,7 +26,10 @@ vi.mock('better-auth/react', () => ({
   },
 }));
 vi.mock('./push', () => ({ resumePush: async () => {}, stopRinging: mocks.stopRinging }));
-vi.mock('./collections', () => ({ clearLocalData: mocks.clearLocalData }));
+vi.mock('./collections', () => ({
+  clearLocalData: mocks.clearLocalData,
+  waitForPendingWritesStored: () => mocks.storing(),
+}));
 vi.mock('./localStore', () => ({
   deleteLocalDatabase: mocks.deleteLocalDatabase,
   deleteOutbox: mocks.deleteOutbox,
@@ -641,8 +645,22 @@ describe('following other tabs', () => {
     storageChanged();
     await vi.dynamicImportSettled();
     expect(reload).not.toHaveBeenCalled();
+    // What the draft became has to be stored first, and by then there can be another.
+    let store = () => {};
+    const storing = () =>
+      new Promise<void>((resolve) => {
+        store = resolve;
+      });
+    mocks.storing.mockImplementationOnce(storing).mockRejectedValueOnce(new Error('Not yet'));
     release();
-    expect(reload).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(mocks.storing).toHaveBeenCalledOnce());
+    const releaseNext = reloads.holdUpdateReload();
+    store();
+    await vi.dynamicImportSettled();
+    expect(reload).not.toHaveBeenCalled();
+    releaseNext();
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce(), { timeout: 4000 });
+    expect(mocks.storing).toHaveBeenCalledTimes(3);
     expect(mocks.clearLocalData).not.toHaveBeenCalled();
     expect(assign).not.toHaveBeenCalled();
     stop();

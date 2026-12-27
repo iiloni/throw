@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   tasksReady: true,
   /** Settles once the account is not signing out. */
   staying: Promise.resolve(),
+  saving: null as Promise<unknown> | null,
 }));
 vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: () => mocks.native } }));
 vi.mock('./auth', () => ({
@@ -32,6 +33,10 @@ vi.mock('./attachmentLimits', () => ({ sortFiles: mocks.sortFiles }));
 vi.mock('./compatibility', () => ({ attachmentsRefused: () => !mocks.takesFiles }));
 vi.mock('./signOutMark', () => ({
   isHeld: () => false,
+  noteSaving: (saving: Promise<unknown>) => {
+    mocks.saving = saving;
+    return saving;
+  },
   untilSignOutMark: () => mocks.staying,
 }));
 vi.mock('./startupPhases', () => ({ startupPhases: { whenReady: async () => {} } }));
@@ -302,6 +307,9 @@ describe('files', () => {
     const { promise, resolve } = Promise.withResolvers<void>();
     mocks.staying = promise;
     shares.saveShare(id, 'project', '', { title: 'File' });
+    // What a sign-out waits for before it counts them.
+    await mocks.saving;
+    expect(await inbox.unattachedFileIds('one')).toEqual(fileIds);
     await settle();
     expect(mocks.addFiles).not.toHaveBeenCalled();
     // A sign-out would delete them, so it has to count them.

@@ -752,6 +752,9 @@ async function sendUnlessHeld<T>(id: string, isQueued: boolean, send: () => Prom
       if (!(error instanceof ChangeHeldError)) throw error;
       lastTried = before.lastTried;
       if (before.isUntried) untried.add(id);
+      // By what refused it, or this would go round while that still does: this tab can have got the
+      // outbox since it began to send this change directly.
+      await untilSignOutMark(() => !mayNotSend(executor.isOfflineEnabled));
     }
   }
 }

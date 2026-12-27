@@ -6,7 +6,9 @@ let countHeld: typeof import('./signOutMark').countHeld;
 let isHeld: typeof import('./signOutMark').isHeld;
 let isLeaving: typeof import('./signOutMark').isLeaving;
 let tellWhenHeld: typeof import('./signOutMark').tellWhenHeld;
+let noteSaving: typeof import('./signOutMark').noteSaving;
 let SETTLE_MS: number;
+let COUNT_LIMIT_MS: number;
 
 type Request = { mode: string; run: () => void };
 
@@ -58,7 +60,8 @@ beforeEach(async () => {
   localStorage.clear();
   // A page that has counted nothing yet.
   vi.resetModules();
-  ({ countHeld, isHeld, isLeaving, SETTLE_MS, tellWhenHeld } = await import('./signOutMark'));
+  ({ COUNT_LIMIT_MS, countHeld, isHeld, isLeaving, noteSaving, SETTLE_MS, tellWhenHeld } =
+    await import('./signOutMark'));
   count.mockReset().mockResolvedValue(0);
   vi.stubGlobal('navigator', { locks: lockManager() });
 });
@@ -81,6 +84,39 @@ describe('counting the changes of an account that is to be signed out', () => {
     store();
     expect(await counted).toEqual({ pending: 1 });
     expect(isHeld('ada')).toBe(false);
+  });
+
+  it('waits for what is being saved outside the outbox', async () => {
+    void tellWhenHeld('ada', async () => {});
+    let store = () => {};
+    const saved = noteSaving(
+      new Promise<void>((resolve) => {
+        store = resolve;
+      }),
+    );
+    // One that fails is over too.
+    noteSaving(Promise.reject(new Error('Full'))).catch(() => {});
+    await Promise.resolve();
+    const counted = countHeld('ada', 0, count);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(count).not.toHaveBeenCalled();
+    count.mockResolvedValue(1);
+    store();
+    await saved;
+    expect(await counted).toEqual({ pending: 1 });
+  });
+
+  it('asks when the device does not say how many there are', async () => {
+    vi.useFakeTimers();
+    try {
+      count.mockReturnValue(new Promise(() => {}));
+      const counted = countHeld('ada', 5, count);
+      await vi.advanceTimersByTimeAsync(COUNT_LIMIT_MS + SETTLE_MS);
+      expect(await counted).toEqual({ pending: null });
+      expect(isHeld('ada')).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('takes no time when each tab has heard of it', async () => {

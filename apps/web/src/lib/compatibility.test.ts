@@ -349,7 +349,7 @@ describe('client compatibility transport', () => {
 
   it('keeps a change back while the account is held, but not what a sign-out itself asks', async () => {
     fetcher.mockImplementation(async () => json(compatible));
-    const { compatibleFetch, signOutFetch } = await import('./compatibility');
+    const { compatibleFetch, unheldFetch } = await import('./compatibility');
     const { ChangeHeldError, holdChangesWhile } = await import('./signOutMark');
     const url = 'https://throw.example/api/projects';
     let isHeld = true;
@@ -359,7 +359,7 @@ describe('client compatibility transport', () => {
     await expect(compatibleFetch(url, { method: 'POST' })).rejects.toBeInstanceOf(ChangeHeldError);
     expect(left()).toEqual([]);
     expect((await compatibleFetch(url)).ok).toBe(true);
-    await signOutFetch(url, { method: 'DELETE' });
+    await unheldFetch(url, { method: 'DELETE' });
     expect(left()).toEqual(['DELETE']);
     isHeld = false;
     await compatibleFetch(url, { method: 'POST' });

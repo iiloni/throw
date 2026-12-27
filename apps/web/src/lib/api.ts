@@ -107,7 +107,7 @@ import {
   observeProtocolResponse,
   observeSignedOut,
   protocolHeaders,
-  signOutFetch,
+  unheldFetch,
 } from './compatibility';
 import { getServerUrl } from './serverUrl';
 import { refuseHeld } from './signOutMark';
@@ -726,7 +726,7 @@ export const api = {
         headers: asAccount(token),
         signal: signal ?? AbortSignal.timeout(20_000),
       },
-      signOutFetch,
+      unheldFetch,
     ),
   testPush: (endpoint: string) =>
     reminderRequest<unknown>('/push/test', {
@@ -793,12 +793,16 @@ export const api = {
     }).then(attachmentLimitsSchema.parse),
   /** Links to read files with, for those that the user can read now. */
   attachmentLinks: (ids: string[]) =>
-    request<unknown>('/attachments/access', {
-      method: 'POST',
-      body: JSON.stringify({ ids }),
-      cache: 'no-store',
-      signal: AbortSignal.timeout(20_000),
-    }).then(attachmentAccessSchema.parse),
+    request<unknown>(
+      '/attachments/access',
+      {
+        method: 'POST',
+        body: JSON.stringify({ ids }),
+        cache: 'no-store',
+        signal: AbortSignal.timeout(20_000),
+      },
+      unheldFetch,
+    ).then(attachmentAccessSchema.parse),
   removeCommentReaction: async (id: string) => {
     await ensureCommentReactionsSupport();
     return request<TxidResponse>(`/comment-reactions/${id}`, { method: 'DELETE' });

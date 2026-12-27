@@ -1608,6 +1608,39 @@ describe('while its account is signing out, the outbox', () => {
     expect(mocks.toast).not.toHaveBeenCalled();
   });
 
+  it('waits with a change that is sent directly by a tab which got the outbox since', async () => {
+    mocks.follows = true;
+    await load();
+    const { ChangeHeldError, refuseHeld } = await import('./signOutMark');
+    const answerFirst = answerLater();
+    createBoth('Kitchen', 'Garden');
+    await vi.waitFor(() => expect(sent()).toEqual(['Kitchen']));
+    mocks.follows = false;
+    mocks.release();
+    await vi.advanceTimersByTimeAsync(RELOAD_MS + 1000);
+    await vi.waitFor(() => expect(status.getSyncStatus().sharedTab).toBe(false));
+    setMark('counting 1');
+    // As the request does right before it leaves.
+    let refusals = 0;
+    mocks.send.mockImplementation(async () => {
+      try {
+        refuseHeld();
+      } catch (error) {
+        expect(error).toBeInstanceOf(ChangeHeldError);
+        refusals += 1;
+        // Or a loop would never end.
+        if (refusals < 50) throw error;
+      }
+      return { txid: null };
+    });
+    answerFirst();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(refusals).toBe(1);
+    stay();
+    await vi.waitFor(() => expect(status.getSyncStatus().pending).toBe(0));
+    expect(refusals).toBe(1);
+  });
+
   it('never sends what a tab without it held back, but does send its next change', async () => {
     mocks.follows = true;
     await load();

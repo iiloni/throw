@@ -127,3 +127,10 @@ it('is forgotten with the account', () => {
   forgetHeldRemovals('me');
   expect(heldRemovalIds('me')).toEqual([]);
 });
+
+it('takes no new removal while the account is signing out', () => {
+  const one = tab();
+  one.state.isHeld = true;
+  expect(() => one.held.hold('a')).toThrow('signing out');
+  expect(heldRemovalIds('me')).toEqual([]);
+});

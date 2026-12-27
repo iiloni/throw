@@ -177,6 +177,23 @@ export function followAccountChanges() {
   let leaving = false;
   /** Whether the account has left since this page loaded, also if it is back. */
   let wasGone = false;
+  /** What the last draft became may still be on its way to the device. */
+  const reloadOnceStored = async () => {
+    try {
+      const { waitForPendingWritesStored } = await import('./collections');
+      await waitForPendingWritesStored();
+    } catch {
+      // Not stored in ten seconds. The page goes on trying, and so does this.
+      return void setTimeout(again, 1000);
+    }
+    // Another draft can be open by now, or the account can have left again.
+    if (isUpdateReloadBlocked() || pageAccountGone()) again();
+    else reloadPage();
+  };
+  const again = () => {
+    leaving = false;
+    follow();
+  };
   const follow = () => {
     wasGone ||= pageAccountGone();
     if (leaving || !wasGone) return;
@@ -186,7 +203,7 @@ export function followAccountChanges() {
     }
     leaving = true;
     if (!pageAccountGone()) {
-      reloadPage();
+      void reloadOnceStored();
       return;
     }
     const user = pageUser;

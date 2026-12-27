@@ -37,6 +37,19 @@ const savingLock = (userId: string) => `${removedKey(userId)}:saving`;
 /** How long another tab's last changes to local storage can take to arrive here. */
 export const SETTLE_MS = 1000;
 
+const saves = new Set<Promise<unknown>>();
+
+/**
+ * Has a sign-out wait for what this page saves outside the outbox before it counts the changes, as
+ * until then nothing says that they are there.
+ */
+export function noteSaving<T>(saving: Promise<T>) {
+  saves.add(saving);
+  const done = () => void saves.delete(saving);
+  saving.then(done, done);
+  return saving;
+}
+
 /**
  * Lets a sign-out know when this page can save no more changes for the account: it has heard of the
  * mark, and `settled` those it was saving. For as long as the page is open.
@@ -49,9 +62,13 @@ export async function tellWhenHeld(userId: string, settled: () => Promise<void>)
     await locks.request(savingLock(userId), { mode: 'shared' }, async () => {
       await untilSignOutMark(() => isHeld(userId));
       await settled();
+      await Promise.allSettled(saves);
     });
   }
 }
+
+/** How long the device may take to say how many changes wait. Nothing is saved or sent meanwhile. */
+export const COUNT_LIMIT_MS = 5000;
 
 /** Why an account was not signed out: how many unsent changes it has now, or null if unknown. */
 export type Unsent = { pending: number | null };
@@ -79,7 +96,12 @@ export async function countHeld(
     await navigator.locks
       ?.request(savingLock(userId), { signal: AbortSignal.timeout(SETTLE_MS) }, () => {})
       .catch(() => {});
-    const pending = await count().catch(() => null);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((resolve) => {
+      timer = setTimeout(resolve, COUNT_LIMIT_MS, null);
+    });
+    const pending = await Promise.race([count().catch(() => null), late]);
+    clearTimeout(timer);
     leaves = pending !== null && pending <= agreed;
     return leaves ? null : { pending };
   } finally {

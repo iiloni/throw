@@ -40,7 +40,8 @@ paths:
 7. While an account signs out, no change or file of it is saved or sent (ADR 0016). `sendUnlessHeld`
    (`lib/collections.ts`) keeps every change of the outbox, so whatever wakes that needs no check of its own.
    Keep a change waiting there: an error would count as a failed try. `compatibleFetch` refuses any
-   request but a `GET` meanwhile. What a sign-out itself asks of the server goes through `signOutFetch`.
+   request but a `GET` meanwhile. What a sign-out itself asks of the server, and a `POST` that only reads, goes
+   through `unheldFetch`. What a page saves outside the outbox has a sign-out wait with `noteSaving`.
    While the changes are only counted (`isHeld`, but not `isLeaving`) nobody has agreed to lose them, so
    delete nothing then. Every place that signs out passes the number its user agreed to lose to
    `signOutAccount` or `signOutCurrentAccount`, and asks again if that returns another.
