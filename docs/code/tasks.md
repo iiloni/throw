@@ -75,7 +75,8 @@ pane of its own beyond the thread (THR-254): the column steps aside, the card na
 `REPLY_CARD_MIN`) once the workspace has grown into its margin (`sideReplyLayout`), and the
 comment answered is marked and kept in view in the thread. The choice is a device preference
 (`throw-comment-beside`); the draft and reply move between the two places through
-`lib/commentDrafts.ts`.
+`lib/commentDrafts.ts`. `TaskDetails` holds which task the composer is open for and lets an empty
+reply go as it closes: the timeline's copies come and go under an open one.
 
 ## Moving between parents
 
