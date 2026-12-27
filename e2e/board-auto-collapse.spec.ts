@@ -189,6 +189,8 @@ test.describe('desktop', () => {
     await collapse(page, 'Testing').click({ button: 'right' });
     await page.getByRole('menuitemcheckbox', { name: AUTO }).click();
     await expect(expand(page, 'Testing')).toBeVisible();
+    // The closing menu moves the focus once more, which would take it from the card.
+    await expect(page.getByRole('menu')).toHaveCount(0);
     const carried = () => page.getByRole('article', { name: /Earlier position$/ });
     await card(page, 'Earlier position').focus();
     await page.keyboard.press('Space');

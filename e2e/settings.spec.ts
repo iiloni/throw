@@ -1,4 +1,5 @@
 import { fixture } from './board-helpers';
+import { codeOf } from './builds';
 import { type CDPSession, expect, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, signUp, switcherItem } from './helpers';
 
@@ -220,10 +221,17 @@ test('a dev build switches its app icon and restores the choice before the app l
   }
 
   // index.html restores the choice on its own, before (or without) the app's code.
-  await page.route('**/src/main.tsx', (route) => route.abort());
+  const startup = codeOf('/src/main.tsx', 'index');
+  let dropped = 0;
+  await page.route(startup, (route) => {
+    dropped++;
+    return route.abort();
+  });
   await page.reload();
+  expect(dropped).toBeGreaterThan(0);
+  await expect(page.locator('#root')).toBeEmpty();
   await expect(favicon).toHaveAttribute('href', '/favicon-mark.svg');
-  await page.unroute('**/src/main.tsx');
+  await page.unroute(startup);
   await page.reload();
   await expect(section.getByRole('button', { name: 'Stable', exact: true })).toHaveAttribute(
     'aria-pressed',

@@ -11,6 +11,8 @@ including native builds, without granting approval.
 | PR changes, ignoring documentation | Package tests and builds | Native Android | Docker tests on approval |
 | --- | --- | --- | --- |
 | Documentation alone | All | No | None |
+| [Other files that only `check` tests](#documentation-only-changes) | All | No | None |
+| Browser test helpers that at most 8 specs use, also beside specs, scripts and guides | None | No | Those specs in all applicable projects on one runner |
 | Only added or modified `e2e/*.spec.ts` files | None | No | Those files in all applicable projects on one runner |
 | `apps/web/src/` | Web | Yes | Desktop and mobile, plus API if specs also changed |
 | `apps/server/src/` | Server | No | Desktop, mobile, API and Postgres |
@@ -18,17 +20,42 @@ including native builds, without granting approval.
 | Everything else | All | Yes | Desktop, mobile, API and Postgres |
 
 Web or server source changes may include specs. Shared code, dependencies, migrations,
-CI tooling, E2E helpers, mixed application areas, deletions of code, ambiguous paths and
-unreadable diffs take the full plan. The spec filter accepts simple filenames only.
+other CI tooling, E2E helpers that more specs use, the settings of the test stacks, mixed application
+areas, deletions of code, ambiguous paths and unreadable diffs take the full plan. The spec filter accepts simple filenames only.
 The check runner runs ordinary unit tests once. The first mobile shard runs the server's
 `*.integration.test.ts` files beside Postgres and the API project when required. Each of
 the three desktop and three mobile shards gets its own stack and one Playwright worker.
-Mobile E2E emulates Android in Chromium.
+Mobile E2E emulates Android in Chromium. The browser tests run against
+[a production build](#the-production-build).
 
 A failed download from Docker Hub is tried again up to three times, after 10, 20 and 40 seconds,
 in both `ci.yml` and `e2e.yml`. [The script](../scripts/retry-docker-hub.sh) goes by the error the
 command ended with, so a broken `Dockerfile`, a failed install or a server that doesn't start
 still fails at once, and no test is ever repeated. Each repeat leaves a warning on the run.
+
+### The production build
+
+The job `build for browser tests` builds the production image once per run, and every machine that
+runs browser tests starts it with `THROW_STACK=production ./scripts/dev.sh up`. That stack
+([`docker-compose.e2e.yml`](../docker-compose.e2e.yml)) differs from a real server in four ways:
+
+- **The web app was built with `E2E_SOURCE=1`**, which adds files at the source paths that tests
+  import. The app's own files come from the same code and settings. Release builds never set it.
+- **Caddy serves it over HTTP/2**, as a real proxy does, with a certificate made for that run.
+- **The server runs with `NODE_ENV=development`**, because in production it refuses the `localhost`
+  addresses that the tests use. That also turns off the limit on sign-in attempts.
+- **It holds the sample data**, and registration is open.
+
+Tests tagged `@development` can't run there. The first mobile shard also starts the dev stack, for
+them and for the server's integration tests, and so does a run of chosen specs that has any. They report as the projects `desktop-development` and
+`android-development`. The service worker's test runs only against the build.
+
+`./scripts/dev.sh e2e-production <file>` does the same on your machine: it stops nothing of the dev
+stack, builds, runs the file and removes what it made. Run `./scripts/dev.sh down` first when memory
+is short. It leaves out the `@development` tests, which `./scripts/dev.sh e2e` runs.
+
+A reused result always comes from the same kind of build, because `ci.yml` is part of the commit
+or tree that has to match.
 
 Approving a PR can reuse an earlier full suite on the same PR and exact merge commit.
 CI checks current approval for the tested head before passing the gate. Only a verified
@@ -102,18 +129,23 @@ repeats it starts at once.
 | `layout` | `desktop`, `android` or `both` | `desktop` |
 | `repeat` | How often each test runs, over all machines together, up to 200 | 1 |
 | `machines` | The most machines to use, 1 to 4 | 1 |
+| `build` | `production`, as in CI, or `development` for the dev server | `production` |
 
 - **Tests run without retries**, so one failure fails the run. The other tests still finish, which
   shows how often it fails.
 - Each machine runs one test at a time, as in CI (`WORKERS` in `e2e.yml`).
 - [The script](../scripts/chosen-e2e.ts) divides either the repeats or the files over the
   machines, whichever is done sooner. It never starts a machine without work.
+- With the production build, the tests tagged `@development` are left out, and the plan names the
+  specs that have them. Run those with `-f build=development`.
 - Tests tagged `@api` need no layout. They run once per repeat with any `layout`, also `both`.
 - The run fails before any stack starts on a bad input, a spec that doesn't exist or has no test
   to run, or a name that matches nothing. It fails afterwards when the layout skipped all
   chosen tests, or all those in a spec you named.
 - Each machine that fails uploads its Playwright report, screenshots and traces for 7 days. Every
-  test records a trace here, unlike in CI, which makes tests about a fifth slower.
+  test records a trace here, unlike in CI, which makes tests about a fifth slower. A test that
+  fails only on a quick page can then pass every time. Repeat such a test without traces:
+  `./scripts/dev.sh e2e-production <file> --grep <pattern> --repeat-each=20 --retries=0 --workers=1`.
 - Several runs on one branch don't cancel each other, or CI. The owner's repositories share 40
   machines, so ask for more than one only when a run would take long. A machine stops after
   60 minutes.
@@ -377,6 +409,11 @@ input), workflows, scripts and the files CI itself runs from. A change that mixe
 two is code. A renamed file counts under both its old and its new path, and a change the
 workflow cannot read counts as code. Add a path to the list only when nothing that runs
 reads it.
+
+On a PR, some other files need only `check` too: `.claude/`, `foundation.json`, unit tests, and the
+release and gate scripts that `change-scope.ts` lists. Unit tests that need Postgres, lie among the
+routes or are used by anything but unit tests keep the larger plan, and so does a PR with one other
+file. The scheduled full run on `main` is the safety net for this.
 
 For such a change:
 

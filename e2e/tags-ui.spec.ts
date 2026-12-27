@@ -1,10 +1,10 @@
 import { expect, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, shapeRows, signUp } from './helpers';
 
-test('tag workshop manages a real tree and both task roles with touch and keyboard controls', async ({
-  page,
-  isMobile,
-}) => {
+// Only the development server has the workshop.
+test('tag workshop manages a real tree and both task roles with touch and keyboard controls', {
+  tag: '@development',
+}, async ({ page, isMobile }) => {
   test.setTimeout(120_000);
   const account = await signUp(page);
   // The shell heading can paint before its initial workspace redirect finishes.

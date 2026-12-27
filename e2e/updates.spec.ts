@@ -1,15 +1,20 @@
+import { webBuildSchema } from '../packages/shared/src/releases';
+import { isProductionBuild } from './builds';
 import { expect, test } from './fixtures';
 import { signUp } from './helpers';
 
-const current = '00000000-0000-4000-8000-000000000001';
+const development = '00000000-0000-4000-8000-000000000001';
 const newer = '00000000-0000-4000-8000-000000000002';
 
 test('web update prompt only appears for a different deployed build and stays available after Later', async ({
   page,
   isMobile,
 }) => {
+  const { id: current } = isProductionBuild
+    ? webBuildSchema.parse(await (await page.request.get('/build.json')).json())
+    : { id: development };
   let deployed: unknown = { id: current };
-  // Vite normally disables production update checks. Enable the unchanged production logic
+  // Vite normally disables production update checks. There, enable the unchanged production logic
   // against controlled metadata; service-worker activation is covered by webUpdates.test.ts.
   await page.route('**/src/lib/webUpdates.ts*', async (route) => {
     const response = await route.fetch();

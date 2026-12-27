@@ -11,3 +11,4 @@ test-results
 playwright-report
 
 .backups
+.e2e

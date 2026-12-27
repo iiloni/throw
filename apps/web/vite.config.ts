@@ -9,6 +9,7 @@ import { defineConfig } from 'vitest/config';
 import { type WebBuild, webBuildSchema } from '../../packages/shared/src/releases.ts';
 import { buildChannel } from '../../scripts/build-channel.ts';
 import { developmentServerUrl } from '../../scripts/dev-server.ts';
+import { e2eSource } from '../../scripts/e2e-source.ts';
 
 const channel = buildChannel(process.env.THROW_CHANNEL);
 const webBuild = webBuildSchema.parse({ id: randomUUID() } satisfies WebBuild);
@@ -103,6 +104,7 @@ export default defineConfig(({ command }) => ({
       },
     }),
   ],
+  build: e2eSource(process.env.E2E_SOURCE, fileURLToPath(new URL('.', import.meta.url))),
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },

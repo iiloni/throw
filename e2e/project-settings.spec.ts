@@ -1,4 +1,5 @@
 import { centre, finger } from './board-helpers';
+import { codeOf } from './builds';
 import { expect, type Locator, type Page, test } from './fixtures';
 import {
   APP_LOAD_TIMEOUT,
@@ -512,7 +513,13 @@ test('opening a task while settings are still loading goes to its project board'
   const held = new Promise<void>((resolve) => {
     release = resolve;
   });
-  await page.route(/settings\.tsx/, async (route) => {
+  let asked = false;
+  const code = codeOf(
+    '/src/routes/_app/w.$workspaceId.p.$projectId_.settings.tsx',
+    'w._workspaceId.p._projectId_.settings',
+  );
+  await page.route(code, async (route) => {
+    asked = true;
     await held;
     await route.continue();
   });
@@ -524,6 +531,7 @@ test('opening a task while settings are still loading goes to its project board'
     await page.getByRole('menuitem', { name: 'Project settings', exact: true }).click();
   }
   await expect.poll(() => new URL(page.url()).pathname).toBe(fixture.settings);
+  await expect.poll(() => asked).toBe(true);
   await page.keyboard.press('ControlOrMeta+k');
   await page.getByRole('combobox', { name: /^Search tasks/ }).fill('Open while loading');
   await page.getByRole('option', { name: /^Open while loading/ }).click();

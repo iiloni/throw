@@ -88,6 +88,10 @@ test('Gradle and cap sync output does not block removing a worktree', () => {
   );
 });
 
+test('what a killed `dev.sh e2e-production` left does not block it, as `destroy` cleans that up', () => {
+  assert.deepEqual(unexpectedIgnored(['.e2e/env', '.e2e/cert.pem', '.e2e/key.pem']), []);
+});
+
 test('local Android config and signing keys still block removing a worktree', () => {
   const protectedFiles = [
     'apps/web/android/local.properties',

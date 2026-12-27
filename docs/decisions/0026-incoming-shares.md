@@ -97,4 +97,4 @@ device.
 
 Unit tests cover the inbox, the split into title and description, accounts, repeated delivery and the
 Android side. `e2e/sharing.spec.ts` covers the rest in the app. The development server has no service
-worker, so its last test needs a production build: see [the map](../code/sharing.md#testing).
+worker, so its last test runs only against the production build that CI uses: see [the map](../code/sharing.md#testing).
