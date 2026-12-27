@@ -371,3 +371,43 @@ export async function finger(page: Page) {
     },
   };
 }
+
+/** Gives the account a second workspace, whose one project has one task. */
+export async function addWorkspace(page: Page, headers: Record<string, string>) {
+  const other = { workspace: randomUUID(), project: randomUUID(), task: randomUUID() };
+  const status = randomUUID();
+  const post = async (path: string, data: object) =>
+    expect((await page.request.post(path, { headers, data })).status()).toBe(201);
+  await post('/api/workspaces', { id: other.workspace, name: 'Side job', position: 'a5' });
+  await post('/api/projects', {
+    id: other.project,
+    workspaceId: other.workspace,
+    name: 'Shed',
+    key: 'SHD',
+    color: 'teal',
+    icon: null,
+    position: 'a0',
+    statuses: [
+      { id: status, name: 'Doing', category: 'active', position: 'a0', isDefault: true },
+      ...(['backlog', 'done', 'cancelled'] as const).map((category) => ({
+        id: randomUUID(),
+        name: category,
+        category,
+        position: 'a0',
+        isDefault: true,
+      })),
+    ],
+  });
+  await post('/api/tasks', {
+    id: other.task,
+    projectId: other.project,
+    title: 'Paint the shed',
+    statusId: status,
+    priority: 3,
+    position: 'a0',
+    parentId: null,
+    description: null,
+    descriptionVersion: null,
+  });
+  return other;
+}

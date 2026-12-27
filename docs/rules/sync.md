@@ -56,6 +56,9 @@ change made by another one's request a case in `carriedBy`.
   a shape when membership changes, so do not denormalize a user id onto rows to filter them.
 - After an Electric upgrade or a change to a shape's `where`, run `e2e/taken-changes.spec.ts`: taken
   writes rely on Electric streaming every `UPDATE` in a shape with a subquery (ADR 0002).
+- "Syncing…" goes by what each stream asks (`lib/catchUp.ts`, `docs/code/shell.md`), so a shape's
+  requests must go through `shapeFetch`. A change to how a stream comes back after a pause or a lost
+  connection changes what it shows.
 - The shape proxy answers `no-store`. Electric's responses are cacheable, and a browser that
   kept them would restart a reload from an old snapshot that counts as caught up.
 - After a failure a stream waits 10 seconds at most, and tries again once another gets through, the

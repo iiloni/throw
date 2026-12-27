@@ -1386,6 +1386,21 @@ little as possible; it is not the normal way to use the app (ADR 0005).
 - A task created offline is never dropped because its status was deleted meanwhile. It
   lands in the project's default status.
 
+### Showing that changes may still arrive
+
+The app opens with the device's own rows, which can be older than the server's. A quiet
+"Syncing…" says so (2026-12-27), until every table has caught up and its rows are on screen.
+
+- It shows after the app opens or reloads, and after a return from the background or from a lost
+  connection. Another person's change that reaches an app which is already in sync does not
+  show it.
+- It lies over the page and moves nothing: above the dock on a phone, on every screen and over
+  an open task, and above the foot of the desktop rail, as an icon alone when the rail is shut.
+- It appears only when catching up takes longer than 0.8 seconds, and then stays at least as long.
+  After a minute without any answer it goes.
+- Signed out, an update that is needed, offline, a blocked change and "Saving…" take its place.
+- A screen reader hears it once per page load, politely. Reduced motion keeps its icon still.
+
 ## Open questions
 
 1. **Search scope — settled (2026-10-17).** The board search is opened from: one project

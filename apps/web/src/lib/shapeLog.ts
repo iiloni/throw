@@ -95,6 +95,10 @@ class Stream {
   private waiting: Promise<void> | null = null;
   private setHydrated: (hydrated: Promise<void> | undefined) => void = () => {};
   private last: true | Promise<void> = true;
+  /** What the collection itself said to its last commit, and how many it has had. */
+  private application: true | Promise<void> = true;
+  private applications = 0;
+  private applied: true | Promise<void> = true;
   private readonly listeners = new Set<() => void>();
 
   constructor() {
@@ -124,6 +128,30 @@ class Stream {
   /** Settles once all that has streamed so far is on screen and its saving was tried. */
   async saved() {
     await this.last;
+  }
+
+  /**
+   * Settles once all that has streamed so far is on screen, whether or not it is saved yet. Of what
+   * streamed while the device's rows were still being read, only once it is saved too.
+   */
+  async shown() {
+    try {
+      await this.applied;
+    } catch {
+      // It never will be.
+    }
+  }
+
+  /** Notes when the collection takes the rows, which saving them comes after. */
+  noteApplied<T extends Pick<SyncParams, 'commit'>>(params: T): T {
+    return {
+      ...params,
+      commit: (...args: never[]) => {
+        this.application = params.commit(...args);
+        this.applications += 1;
+        return this.application;
+      },
+    };
   }
 
   /** Calls back each time the stream has caught up, in the same task. */
@@ -221,8 +249,11 @@ class Stream {
       }),
       commit: (...args) => {
         this.dropUncommitted = null;
+        const before = this.applications;
         const committed = commit(...args);
         this.last = committed;
+        // Until the device's rows are in, it is made later, and settles after its saving.
+        this.applied = this.applications > before ? this.application : committed;
         if (advanced) {
           advanced = false;
           // Electric's collection says which transactions these were right after it commits them.
@@ -293,10 +324,11 @@ export class ShapeLogs {
   startingOver(collectionId: string, start: Start): Start {
     return (params) => {
       const stream = this.of(collectionId);
-      let running = start(params);
+      const noted = stream.noteApplied(params);
+      let running = start(noted);
       stream.startOver = () => {
         running.cleanup?.();
-        running = start(params);
+        running = start(noted);
       };
       return {
         ...running,
