@@ -27,6 +27,8 @@ type Stream = {
    * not on screen yet. `unsure`: it was current until the connection was lost.
    */
   state: 'current' | 'behind' | 'arriving' | 'unsure';
+  /** The server has its shape, as far as is known: it has asked, and was not left waiting. */
+  asks: boolean;
   /** A request is out that the server may hold until there is a change. */
   held: boolean;
   /** Counts the times it began to catch up, so that rows of an earlier one do not end this one. */
@@ -45,7 +47,8 @@ const signalOf = (input: Parameters<typeof fetch>[0], init?: RequestInit) =>
  * holds until there is a change: those requests, and the changes they bring, do not count.
  *
  * It cannot tell a held request whose connection died unnoticed from one that waits for a change,
- * until the connection is reported lost or Electric calls the request off after 45 seconds.
+ * until the connection is reported lost or Electric calls the request off after 45 seconds. Nor one
+ * whose answer is still being downloaded, since a request ends here once all of it is there.
  */
 export function createCatchUp() {
   const streams = new Map<string, Stream>();
@@ -99,6 +102,11 @@ export function createCatchUp() {
     update();
   }
 
+  const streamOf = (input: Parameters<typeof fetch>[0]) => {
+    const url = input instanceof Request ? input.url : input.toString();
+    return streams.get(new URL(url, location.href).pathname.split('/').at(-1) ?? '');
+  };
+
   function awaitSilence(stream: Stream) {
     clearTimeout(stream.silence);
     if (stream.state === 'unsure' && stream.held && !offline)
@@ -106,6 +114,7 @@ export function createCatchUp() {
   }
 
   function asked(stream: Stream, live: boolean) {
+    stream.asks = true;
     stream.held = live;
     if (!live) {
       stream.turn += 1;
@@ -140,7 +149,7 @@ export function createCatchUp() {
     for (const stream of streams.values()) {
       if (offline) {
         stream.givenUp = false;
-        if (stream.state === 'current') stream.state = 'unsure';
+        if (stream.asks && stream.state === 'current') stream.state = 'unsure';
       }
       awaitSilence(stream);
     }
@@ -159,6 +168,7 @@ export function createCatchUp() {
     watch(shape: string, log: Log, expected: boolean) {
       const stream: Stream = {
         state: expected ? 'behind' : 'current',
+        asks: expected,
         held: false,
         turn: 0,
         givenUp: false,
@@ -177,9 +187,9 @@ export function createCatchUp() {
     /** Notes what the followed streams ask and are answered, and changes neither. */
     follow(fetchShape: typeof fetch): typeof fetch {
       return async (input, init) => {
-        const url = new URL(input instanceof Request ? input.url : input.toString(), location.href);
-        const stream = streams.get(url.pathname.split('/').at(-1) ?? '');
+        const stream = streamOf(input);
         if (!stream) return fetchShape(input, init);
+        const url = new URL(input instanceof Request ? input.url : input.toString(), location.href);
         asked(stream, url.searchParams.get('live') === 'true');
         try {
           const response = await fetchShape(input, init);
@@ -190,6 +200,15 @@ export function createCatchUp() {
           throw error;
         }
       };
+    },
+
+    /** The server does not have this request's shape, so its stream waits for one that does. */
+    leaveOut(input: Parameters<typeof fetch>[0]) {
+      const stream = streamOf(input);
+      if (!stream) return;
+      stream.asks = false;
+      stream.state = 'current';
+      update();
     },
 
     /** Whether to say so, once it has taken a moment. */

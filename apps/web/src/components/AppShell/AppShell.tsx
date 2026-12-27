@@ -747,7 +747,10 @@ export function AppShell() {
                 {/* Over the end of the projects, on the icon column in the shut rail. */}
                 <SyncingPill
                   compact={!expanded}
-                  className={cn('bottom-full z-10 -mb-1', expanded ? 'left-4' : 'left-[1.6875rem]')}
+                  className={cn(
+                    'bottom-full z-10 -mb-1 bg-secondary',
+                    expanded ? 'left-4' : 'left-[1.6875rem]',
+                  )}
                 />
               </div>
               <div className="mx-3 mt-2 flex flex-col gap-0.5 overflow-hidden border-t pt-2">
@@ -867,8 +870,9 @@ export function AppShell() {
         <NewTagHost />
         <ShortcutsHelp />
         <SignOutAccountHost />
-        <SyncingAnnouncement />
       </DrawerHost>
+      {/* Outside the host, whose screens are inert under a page of the drawer. */}
+      <SyncingAnnouncement />
     </ShellContext.Provider>
   );
 }

@@ -129,6 +129,7 @@ async function heldUntilSupported(
       return await shapeFetch(input, init);
     } catch (error) {
       if (!(error instanceof ShapeRefusedError) || error.status !== 404 || supported()) throw error;
+      catchUp.leaveOut(input);
     }
   }
 }

@@ -27,7 +27,7 @@ it('says so without being a live region', () => {
 
 it('keeps its words for the shut rail', () => {
   render(<SyncingPill compact />);
-  expect(screen.getByTitle('Syncing…')).toHaveTextContent('Syncing…');
+  expect(screen.getByText('Syncing…')).toHaveClass('sr-only');
 });
 
 it.each([

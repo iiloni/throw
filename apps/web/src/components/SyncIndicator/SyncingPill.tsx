@@ -14,8 +14,8 @@ function useOtherState() {
 
 /**
  * Says that newer changes may still arrive, after the app opens or comes back. It lies over the
- * page, so nothing moves as it comes and goes: `className` places it. `compact` leaves only the
- * icon, for the shut rail. Not a live region, unlike the other states: `SyncingAnnouncement` is.
+ * page, so nothing moves as it comes and goes, and lets touches through. `className` places it and
+ * gives it its background. `compact` leaves only the icon, for the shut rail. Not a live region, unlike the other states: `SyncingAnnouncement` is.
  */
 export function SyncingPill({
   compact = false,
@@ -31,10 +31,9 @@ export function SyncingPill({
       {syncing && (
         <motion.span
           data-syncing=""
-          title={compact ? 'Syncing…' : undefined}
           className={cn(
-            'absolute flex w-max items-center gap-1.5 rounded-full bg-secondary text-xs',
-            compact ? 'p-1.5' : 'pointer-events-none px-2.5 py-1',
+            'pointer-events-none absolute flex w-max items-center gap-1.5 rounded-full text-xs',
+            compact ? 'p-1.5' : 'px-2.5 py-1',
             className,
           )}
           initial={{ opacity: 0 }}

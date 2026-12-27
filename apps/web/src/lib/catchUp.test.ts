@@ -274,6 +274,26 @@ it('counts a stream an older server may lack only once it asks', async () => {
   expect(catchUp.isShown()).toBe(true);
 });
 
+it('waits for no stream whose shape the server lacks', async () => {
+  const tasks = await current('tasks');
+  stream('reminders', { expected: false });
+  const reads = stream('comment-reads', { expected: false });
+  // The device still counts on a shape that the server no longer has.
+  reads.ask();
+  await pass(SHOW_AFTER_MS);
+  expect(catchUp.isShown()).toBe(true);
+  await reads.fail();
+  catchUp.leaveOut('https://throw.example/api/shapes/comment-reads?offset=-1');
+  await pass(MIN_SHOWN_MS);
+  expect(catchUp.isShown()).toBe(false);
+
+  tasks.ask({ live: true });
+  updateSyncStatus({ offline: true });
+  updateSyncStatus({ offline: false });
+  await pass(SILENCE_MS + LINGER_MS);
+  expect(catchUp.isShown()).toBe(false);
+});
+
 it('shows nothing without a collection, and passes other requests on', async () => {
   const response = new Response('[]');
   const fetch = catchUp.follow(async () => response);
