@@ -67,8 +67,11 @@ Otherwise a page would send one account's queued writes with another's token in 
 before it reloads. A page whose account has signed out has no session at all. A tab that sees
 its account signed out in another tab leaves for another account or the sign-in page
 (`followAccountChanges`, from `routes/_app.tsx`), waiting first for any held draft
-(`holdUpdateReload`) to close. The write path checks the removal marker before starting a
-transaction, including while another tab is waiting for the server to sign out. The tab also deletes the account's database if the tab that signed
+(`holdUpdateReload`) to close. If the account has signed in again by then, the page loads again all
+the same: its outbox and database were deleted with the old session. The write path checks the removal
+marker (`lib/signOutMark.ts`) before starting a
+transaction, including while another tab is waiting for the server to sign out. No tab sends a change
+(ADR 0002) or a file (ADR 0025) of a marked account either. The tab also deletes the account's database if the tab that signed
 it out could not, because this one had it open (`throw-account-removed:<id>`). If it closes before
 it can, the marker stays, and the next start of the app deletes the database (`finishSignOuts`). That
 start can come before the browser has let go of the closed tab's files, so it tries again for two
@@ -99,13 +102,46 @@ Settings > Account) it is what it was, then the device carries on as the next ac
 to sign-in when none is left. For another account, `signOutAccount` ends its session with its
 own token and deletes its database, outbox and per-user state without opening them. Both
 warn first about changes that have not synced. `unsyncedChanges` reads the outbox's store, since
-the account may be open in no tab, or another tab may keep its outbox. A store that cannot be
+the account may be open in no tab, or another tab may keep its outbox. It also counts files that wait
+to be sent, and those of a saved share that are not on their task yet. A store that cannot be
 read is a reason to ask too, and the question then says so instead of giving a number. The server
 gets five seconds in all to drop the browser's push subscription and end the session, then the
 device forgets the account; the request to end it goes on in the background. A push subscription
 the server was not told about in time is dropped by the browser, which gets one second more. The
 device's database gets five seconds to close, or on Android to be deleted. One that takes longer is
 left to the next start of the app (`finishSignOuts`).
+
+**What is lost is counted again.** Another tab can save a change while the question is open. So once a
+sign-out is confirmed, the changes are counted again after no tab can save any more (`countHeld` in
+`lib/signOutMark.ts`). If there are no more than its user agreed to lose, it goes on. If there are more,
+or they cannot be counted, nothing has happened yet and the same question asks again with the new number.
+That is also so when nothing was asked before, as there were none.
+
+- The marker says `counting` meanwhile, which holds changes as signing out does. Nobody has agreed to
+  lose those yet, so nothing may delete or finish then. While it asks again there is no marker, and tabs
+  save and send as usual.
+- A marker can take up to a second to reach another tab. So each tab holds a shared Web Lock while it can
+  save (`tellWhenHeld`). It lets go once it has heard of the marker and stored what it was saving, files
+  included. The count waits for that: a few milliseconds, or a second at most for a tab that does not
+  answer. A tab can be as late to hear that a count is over, so the next one in the same tab begins a
+  second after the last at the earliest.
+- If the tab closes during a count, the marker is taken off as for a sign-out that was cut short. Until
+  then, about a second after a page notices, the account's pages refuse changes. Without Web Locks that
+  takes 30 seconds.
+
+What is left:
+
+- A change of a tab that has still not heard of the marker after that second is not counted, and can still
+  be sent. In a browser without Web Locks, so is one saved in the moment before the marker arrives.
+- A tab without the outbox sends its changes directly and keeps them in no queue, so one that it is still
+  sending after that second is not counted.
+- Changes are counted, not told apart: when one was sent and another made, the number is the same and
+  nobody is asked.
+- A request that has already left cannot be called back. The server may still take that one change.
+- Settings that go to the server outside the outbox, such as the default snooze, are held with the rest but
+  not counted. A comment that is marked as read during a count is marked at the next visit instead.
+- What a user does directly with the server, such as making an access token, fails while the account is
+  held.
 
 **An expired session keeps its data and leaves the others signed in.** The sync indicator's
 "sign in again" (ADR 0002) forgets only the page's account and returns to its page once the

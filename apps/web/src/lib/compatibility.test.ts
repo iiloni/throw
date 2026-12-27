@@ -347,6 +347,25 @@ describe('client compatibility transport', () => {
     expect(getSyncStatus().signedOut).toBe(true);
   });
 
+  it('keeps a change back while the account is held, but not what a sign-out itself asks', async () => {
+    fetcher.mockImplementation(async () => json(compatible));
+    const { compatibleFetch, signOutFetch } = await import('./compatibility');
+    const { ChangeHeldError, holdChangesWhile } = await import('./signOutMark');
+    const url = 'https://throw.example/api/projects';
+    let isHeld = true;
+    holdChangesWhile(() => isHeld);
+    const left = () =>
+      fetcher.mock.calls.flatMap(([, init]) => (init?.method ? [init.method] : []));
+    await expect(compatibleFetch(url, { method: 'POST' })).rejects.toBeInstanceOf(ChangeHeldError);
+    expect(left()).toEqual([]);
+    expect((await compatibleFetch(url)).ok).toBe(true);
+    await signOutFetch(url, { method: 'DELETE' });
+    expect(left()).toEqual(['DELETE']);
+    isHeld = false;
+    await compatibleFetch(url, { method: 'POST' });
+    expect(left()).toEqual(['DELETE', 'POST']);
+  });
+
   it('retries a shape refused for a replaced token with the current one', async () => {
     auth.token = 'old';
     fetcher.mockResolvedValueOnce(json(compatible)).mockImplementationOnce(async () => {

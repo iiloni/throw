@@ -29,6 +29,8 @@ Decision: ADR 0026.
    whose app was closed before it had.
 
 `signOutAccount`, `signOutCurrentAccount` and `finishSignOuts` in `lib/accounts.ts` clear the inbox.
+Before that, `unattachedFileIds` (`lib/shareInbox.ts`) counts the files of saved shares that are not on
+their task yet among the changes a sign-out would delete, and `finishSaved` attaches none meanwhile.
 
 The limits are in `shareInbox.ts` and again in `IncomingShares.java`. Why a file was left out is a
 `FileProblem`, by the same names on both sides.

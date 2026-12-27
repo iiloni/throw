@@ -98,7 +98,7 @@ that is still away gets no extra request from the outbox.
   changes waited starts either limit, and the first try of the next change ends both (`noteFirstTry`),
   with a return that waits to count. Otherwise an earlier return could delay what is sent after the next
   outage. The end of the change before it would be too soon: the server can come and go while that
-  streams back.
+  streams back. A change that is kept for a sign-out has not been tried yet.
 - That does not make the other tables try again, for the same reason. The check does so itself, once.
 - It does not say that the device is online: a change or a table that gets through does.
 - Only the tab with the outbox sends, in order. What a try has sent as the server comes back may have
@@ -112,7 +112,16 @@ that is still away gets no extra request from the outbox.
   change that is done cannot be removed. The page goes on trying to remove it, or the next one would send
   it once more, over anything newer. An outbox that is gone, as after a sign-out in another tab, does stop,
   and nothing is stored in it again.
-- Nothing is woken while the account is signing out, which deletes what waits.
+
+**Nothing is sent while the account signs out.** Signing out deletes what waits, as its user agreed.
+Many things wake the outbox: its own next try, the connection or the server returning, the tab that had
+it closing, the change before getting through. So one place keeps the changes, whatever woke it:
+`sendUnlessHeld` (`lib/collections.ts`), before each request, and once more after the compatibility check,
+which can take ten seconds. A change that is kept waits there. It has not failed, so it stays on the
+screen, in its place in the queue, and with as many failures as it had. It goes at once if the account
+stays. If the sign-out did delete the outbox, what an open page still has of it is never sent, also when
+the account signs in again; what the page changes from then on is. A request that has already left cannot
+be called back. ADR 0016 has how tabs know of a sign-out, and how it counts what waits.
 
 **A change that something in front of the server refuses is kept.** A proxy, firewall or tunnel can
 answer 403, 404 or 413 to a request the server never saw: while the server restarts, or for good, when

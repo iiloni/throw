@@ -21,6 +21,7 @@ import {
   type SharedFile,
   takeRefusedFiles,
 } from './shareInbox';
+import { isHeld, untilSignOutMark } from './signOutMark';
 import { hasArrived, type ListedFile } from './stagedFiles';
 import { startupPhases } from './startupPhases';
 import { createStore } from './store';
@@ -209,6 +210,8 @@ async function finishSaved(id: string, userId: string) {
       const bytes = (await readSharedFiles([file.id])).get(file.id);
       if (!bytes) tellLost([file]);
       else {
+        // An account that is signing out takes no files. One that stays after all must not lose them.
+        await untilSignOutMark(() => !isHeld(userId));
         // The person is told of one that could not be attached.
         const { failed } = await addFiles(id, [toFile(file, bytes)], null, [file.id], note);
         if (failed.length && !isLast) {

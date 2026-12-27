@@ -44,6 +44,8 @@ type Context = {
   remove: (id: string) => Promise<void>;
   /** Whether the file is here, or null while the device cannot tell yet. */
   isHere: (id: string) => boolean | null;
+  /** Whether no change may be made now: the account is signing out, or its changes are counted. */
+  isHeld: () => boolean;
   /** A removal was made, or another tab took it back. Undo is over. */
   onSettled: (id: string) => void;
 };
@@ -74,10 +76,13 @@ export class HeldRemovals {
     return true;
   }
 
-  /** Makes the removal now, if it is still held. */
+  /**
+   * Makes the removal now, if it is still held. Not while the account is signing out: if it stays
+   * after all, the next `check` makes it.
+   */
   async settle(id: string) {
-    const { remove, isHere, onSettled } = this.context;
-    if (!this.has(id) || this.running.has(id)) return;
+    const { remove, isHere, isHeld, onSettled } = this.context;
+    if (!this.has(id) || this.running.has(id) || isHeld()) return;
     const here = isHere(id);
     // Its row may only be on its way, as when the app has just started.
     if (here === null) return;
@@ -85,14 +90,15 @@ export class HeldRemovals {
     try {
       if (here) await remove(id);
     } catch (error) {
+      if (isHeld()) return;
       // It shows again, which says that it is still there.
       console.warn('A file could not be removed.', error);
     } finally {
       this.running.delete(id);
-      this.own.delete(id);
-      this.drop(id);
-      onSettled(id);
     }
+    this.own.delete(id);
+    this.drop(id);
+    onSettled(id);
   }
 
   /** Makes those that are due, and waits for the next one. */

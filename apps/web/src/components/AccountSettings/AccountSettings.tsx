@@ -1,10 +1,12 @@
 import { Capacitor } from '@capacitor/core';
 import { KeyRound, LogOut, Server, UserRound } from 'lucide-react';
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { toast } from 'sonner';
 import { AccountAvatar } from '@/components/AccountAvatar/AccountAvatar';
 import { AccountList } from '@/components/AccountSwitcher/AccountList';
-import { refreshAccounts, unsyncedWarning } from '@/components/AccountSwitcher/deviceAccounts';
+import { refreshAccounts, type SignOutLoss } from '@/components/AccountSwitcher/deviceAccounts';
+import { SignOutQuestion } from '@/components/AccountSwitcher/SignOutQuestion';
 import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurface';
 import { SettingsRow, SettingsSection } from '@/components/SettingsSection/SettingsSection';
 import { Button } from '@/components/ui/button';
@@ -306,19 +308,35 @@ export function ChangePassword() {
 
 export function SignOut() {
   const [confirming, setConfirming] = useState(false);
-  // Null when the device could not say. Kept while the question closes.
-  const [pending, setPending] = useState<number | null>(0);
+  // Kept while the question closes.
+  const [loss, setLoss] = useState<SignOutLoss>({ pending: 0 });
   const [leaving, setLeaving] = useState(false);
   // Not `leaving`: a button disabled while it has focus loses it, and the question closing would
   // have nowhere to return it.
   const asking = useRef(false);
+  const button = useRef<HTMLButtonElement>(null);
 
-  function signOut() {
+  function ask(about: SignOutLoss) {
+    setLoss(about);
+    setConfirming(true);
+  }
+
+  /** Its user agreed to lose `agreed` changes. If there are more by now, it asks again. */
+  async function signOut(agreed: number | null) {
     setLeaving(true);
-    endSession().catch(() => {
+    try {
+      const unsent = await endSession(agreed);
+      // The page loads again.
+      if (!unsent) return;
+      flushSync(() => setLeaving(false));
+      // Nothing was asked yet, so the question returns the focus to where it was.
+      if (!confirming) button.current?.focus();
+      haptics.toggle();
+      ask({ again: true, ...unsent });
+    } catch {
       setLeaving(false);
       toast.error('Could not finish signing out. Try again.');
-    });
+    }
   }
 
   /** Signing out deletes changes the server does not have, so it asks unless there are none. */
@@ -326,17 +344,21 @@ export function SignOut() {
     if (asking.current) return;
     asking.current = true;
     const user = getSignedInUser();
-    const unsynced = user ? await unsyncedChanges({ user }).catch(() => null) : 0;
+    const pending = user ? await unsyncedChanges({ user }).catch(() => null) : 0;
     asking.current = false;
-    if (unsynced === 0) return signOut();
-    setPending(unsynced);
-    setConfirming(true);
+    if (pending === 0) return signOut(0);
+    ask({ pending });
   }
+
+  const cancel = () => {
+    if (!leaving) setConfirming(false);
+  };
 
   return (
     <>
       <div className="rounded-2xl bg-foreground/[0.05]">
         <button
+          ref={button}
           type="button"
           disabled={leaving}
           onClick={() => void askToSignOut()}
@@ -349,30 +371,16 @@ export function SignOut() {
           Sign out
         </button>
       </div>
-      <ManagementSurface
-        open={confirming}
-        title="Sign out?"
-        fit
-        onClose={() => {
-          if (!leaving) setConfirming(false);
-        }}
-      >
-        <p className="mb-5 text-muted-foreground text-sm">{unsyncedWarning(pending)}</p>
-        <div className="flex justify-end gap-2 pb-1">
-          <Button variant="ghost" disabled={leaving} onClick={() => setConfirming(false)}>
-            Cancel
-          </Button>
-          <Button
-            variant="destructive"
-            disabled={leaving}
-            onClick={() => {
-              haptics.warning();
-              signOut();
-            }}
-          >
-            Sign out
-          </Button>
-        </div>
+      <ManagementSurface open={confirming} title="Sign out?" fit onClose={cancel}>
+        <SignOutQuestion
+          loss={loss}
+          leaving={leaving}
+          onCancel={cancel}
+          onSignOut={() => {
+            haptics.warning();
+            void signOut(loss.pending);
+          }}
+        />
       </ManagementSurface>
     </>
   );

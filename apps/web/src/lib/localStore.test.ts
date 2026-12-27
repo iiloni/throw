@@ -704,6 +704,29 @@ describe('an account that is signing out', () => {
     }
   });
 
+  it('says that another tab has deleted its outbox, and does not make it anew', async () => {
+    const onDeleted = vi.fn();
+    const outbox = createOutboxStorage('user-1', () => isSigningOut, onDeleted);
+    await outbox.set('tx:1', 'first');
+    type Connection = { onversionchange: (event: { newVersion: number | null }) => void };
+    const [connection] = connections as unknown as [Connection];
+    isSigningOut = true;
+    connection.onversionchange({ newVersion: null });
+    deleteOutbox('user-1');
+    expect(onDeleted).toHaveBeenCalledOnce();
+    // As a try that ends only now does.
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await outbox.delete('tx:1');
+    warned.mockRestore();
+    await expect(outbox.keys()).rejects.toThrow('signing out');
+    expect(databases.size).toBe(0);
+    // It has signed in again.
+    isSigningOut = false;
+    await outbox.set('tx:2', 'new');
+    expect(await outbox.keys()).toEqual(['tx:2']);
+    expect(onDeleted).toHaveBeenCalledOnce();
+  });
+
   it('lets a queued write be tried again if the sign-out is cut short', async () => {
     const outbox = createOutboxStorage('user-1', () => isSigningOut);
     await outbox.set('tx:1', 'first');
@@ -1017,19 +1040,6 @@ describe('once the server is back', () => {
     detector.dispose();
     mocks.back();
     expect(changed).toHaveBeenCalledTimes(3);
-  });
-
-  it('leaves alone what a sign-out is about to delete', () => {
-    let isSigningOut = true;
-    const detector = createOnlineDetector(() => isSigningOut);
-    const changed = vi.fn();
-    detector.subscribe(changed);
-    mocks.back();
-    expect(changed).not.toHaveBeenCalled();
-    isSigningOut = false;
-    mocks.back();
-    expect(changed).toHaveBeenCalledOnce();
-    detector.dispose();
   });
 
   it('goes on after a listener that fails, in the middle of an answer', () => {

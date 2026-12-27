@@ -382,6 +382,18 @@ export async function pendingIncomingShares(): Promise<IncomingShare[]> {
 }
 
 /**
+ * The files of an account's saved shares that have yet to be attached, under the ids they get. Until
+ * then they are only here.
+ */
+export async function unattachedFileIds(userId: string): Promise<string[]> {
+  if (typeof indexedDB === 'undefined') return [];
+  const shares = await pendingIncomingShares();
+  return shares.flatMap(({ saved, userId: owner, files }) =>
+    saved && owner === userId ? files.map(({ id }) => id) : [],
+  );
+}
+
+/**
  * Deletes a signed-out account's shares and receipts. `unclaimed` adds those that nobody has
  * taken: they arrived while that account was in use, so the next one must not get them.
  */

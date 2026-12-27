@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 
@@ -107,10 +107,41 @@ it('asks before signing out over unsaved changes, and not otherwise', async () =
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
   auth.unsyncedChanges.mockResolvedValue(0);
-  auth.signOut.mockResolvedValue(undefined);
+  auth.signOut.mockResolvedValue(null);
   fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
-  await waitFor(() => expect(auth.signOut).toHaveBeenCalledOnce());
+  await waitFor(() => expect(auth.signOut).toHaveBeenCalledExactlyOnceWith(0));
   expect(screen.getByRole('button', { name: 'Sign out' })).toBeDisabled();
+});
+
+it.each([
+  ['nothing was asked, since there were none', 0],
+  ['it was confirmed with fewer', 2],
+])('asks when there are more changes by then: %s', async (_, before) => {
+  auth.unsyncedChanges.mockResolvedValue(before);
+  auth.signOut.mockResolvedValueOnce({ pending: 3 }).mockResolvedValueOnce(null);
+  render(<SignOut />);
+  const button = screen.getByRole('button', { name: 'Sign out' });
+  fireEvent.click(button);
+  if (before > 0) {
+    const dialog = await screen.findByRole('dialog', { name: 'Sign out?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Sign out' }));
+  }
+  const text =
+    'There are new changes. Signing out deletes 3 changes that have not reached the server.';
+  await screen.findByText(text);
+  expect(auth.signOut).toHaveBeenCalledExactlyOnceWith(before);
+  const dialog = screen.getByRole('dialog', { name: 'Sign out?' });
+  const cancel = within(dialog).getByRole('button', { name: 'Cancel' });
+  const confirm = within(dialog).getByRole('button', { name: 'Sign out' });
+  // Not at the second click of a double click.
+  expect(confirm).toBeDisabled();
+  // A surface that opens for this takes the focus a moment later.
+  await waitFor(() => expect(cancel).toHaveFocus());
+  await waitFor(() => expect(confirm).toBeEnabled());
+  expect(cancel).toHaveFocus();
+  fireEvent.click(confirm);
+  await waitFor(() => expect(auth.signOut).toHaveBeenLastCalledWith(3));
+  expect(auth.signOut).toHaveBeenCalledTimes(2);
 });
 
 it('asks before signing out when it cannot tell whether changes are unsaved', async () => {

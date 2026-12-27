@@ -117,6 +117,8 @@ sweep deletes those that no entry and no row refers to, once the server's rows h
 **Nothing crosses accounts.** The database, the lock and the channel carry the user's id, and only the
 account a page is open in sends. Signing out deletes the database with the account's others
 ([0016](0016-multiple-accounts.md)), after counting waiting files among the changes that would be lost.
+From the moment it is confirmed no file is sent, and one on its way is stopped. If the account stays, the
+uploads go on at once, and the stopped one starts again without that counting as a failed try.
 
 **Old and new servers.** `attachmentSync` in `/api/compatibility` says that the server has the shape,
 and `attachments` that it can store files now ([0003](0003-api-compatibility.md)). A device asks for

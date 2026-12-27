@@ -4,6 +4,7 @@ import { taskRow, workspaceFixture } from './board-helpers';
 import { expect, type Page, test } from './fixtures';
 import {
   APP_LOAD_TIMEOUT,
+  beginSignOut,
   createAccount,
   shapeRows,
   waitForCommentsSync,
@@ -599,6 +600,45 @@ test('signing out deletes the files of every tab, one that is sending them inclu
     await expect(tab.getByLabel('Email')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
   }
   await expect.poll(() => kept(page, fixture.user.id)).toBeNull();
+});
+
+test('files are not sent while their account signs out, and go soon if it stays', async ({
+  page,
+}) => {
+  const fixture = await workspaceFixture(page);
+  const taskId = fixture.ids['Bake bread']!;
+  await waitForDeviceSync(page);
+  await waitForFilesSync(page);
+  const asked: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() !== 'GET' && request.url().includes('/api/attachments'))
+      asked.push(request.method());
+  });
+  const uploads = await holdUploads(page);
+  const first = await attach(page, taskId, 'first.bin', { size: 300_000 });
+  await expect.poll(() => uploads.held.length).toBe(1);
+  const second = await attach(page, taskId, 'second.bin', { size: 300_000 });
+  const stopped = page.waitForEvent(
+    'requestfailed',
+    (request) => request === uploads.held[0]!.request(),
+  );
+  const signOut = await beginSignOut(page, fixture.user.id);
+  // The one on its way stops, and the next does not begin.
+  await stopped;
+  asked.length = 0;
+  uploads.release();
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.waitForTimeout(3000);
+  expect(asked).toEqual([]);
+  expect((await kept(page, fixture.user.id))?.uploads.sort()).toEqual([first, second].sort());
+
+  await signOut.callOff();
+  await expect
+    .poll(() => shownFiles(page, taskId), { timeout: 2 * APP_LOAD_TIMEOUT })
+    .toEqual([
+      ['first.bin', 'ready', null],
+      ['second.bin', 'ready', null],
+    ]);
 });
 
 test('signing out deletes the files though the database of the device never closes', async ({

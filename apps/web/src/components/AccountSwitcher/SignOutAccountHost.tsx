@@ -2,15 +2,16 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 import { accountLabel } from '@/components/AccountAvatar/AccountAvatar';
 import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurface';
-import { Button } from '@/components/ui/button';
 import { signOutAccount } from '@/lib/accounts';
 import { haptics } from '@/lib/haptics';
-import { refreshAccounts, signOutRequest, unsyncedWarning } from './deviceAccounts';
+import { refreshAccounts, signOutRequest } from './deviceAccounts';
+import { SignOutQuestion } from './SignOutQuestion';
 
 /**
  * Asks before an account signs out, since that deletes its copy on the device and any change
- * that has not synced. It lives with the shell, so the list that asked (the rail's popover, the
- * phone's switcher) can close first: on a phone it takes the drawer's page (ADR 0009).
+ * that has not synced. It asks again if there are more of those once no tab can save any. It lives
+ * with the shell, so the list that asked (the rail's popover, the phone's switcher) can close first:
+ * on a phone it takes the drawer's page (ADR 0009).
  */
 export function SignOutAccountHost() {
   const request = signOutRequest.use();
@@ -26,7 +27,12 @@ export function SignOutAccountHost() {
     setLeaving(true);
     try {
       // Signing out the account in use loads the page again; any other just leaves the list.
-      await signOutAccount(request.account);
+      const unsent = await signOutAccount(request.account, request.pending);
+      if (unsent) {
+        haptics.toggle();
+        signOutRequest.set({ account: request.account, again: true, ...unsent });
+        return;
+      }
       signOutRequest.set(null);
       refreshAccounts();
     } catch {
@@ -39,20 +45,7 @@ export function SignOutAccountHost() {
   return (
     <ManagementSurface open={request !== null} title={title} fit onClose={close}>
       {request && (
-        <>
-          <p className="mb-5 text-muted-foreground text-sm">
-            {unsyncedWarning(request.pending) ??
-              'This removes its tasks from this device. Sign in again to sync them from the server.'}
-          </p>
-          <div className="flex justify-end gap-2 pb-1">
-            <Button variant="ghost" disabled={leaving} onClick={close}>
-              Cancel
-            </Button>
-            <Button variant="destructive" disabled={leaving} onClick={signOut}>
-              Sign out
-            </Button>
-          </div>
-        </>
+        <SignOutQuestion loss={request} leaving={leaving} onCancel={close} onSignOut={signOut} />
       )}
     </ManagementSurface>
   );

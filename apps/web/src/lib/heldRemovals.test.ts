@@ -4,10 +4,16 @@ vi.mock('./serverUrl', () => ({ getServerUrl: () => 'https://throw.test' }));
 const { forgetHeldRemovals, HeldRemovals, heldRemovalIds } = await import('./heldRemovals');
 
 function tab(here: boolean | null = true) {
-  const state = { here };
+  const state = { here, isHeld: false };
   const remove = vi.fn(async () => {});
   const onSettled = vi.fn();
-  const held = new HeldRemovals({ userId: 'me', remove, isHere: () => state.here, onSettled });
+  const held = new HeldRemovals({
+    userId: 'me',
+    remove,
+    isHere: () => state.here,
+    isHeld: () => state.isHeld,
+    onSettled,
+  });
   return { held, remove, onSettled, state };
 }
 
@@ -55,6 +61,32 @@ it('is made by the next page when the one that offered Undo has gone', async () 
   expect(next.remove).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(5000);
   expect(next.remove).toHaveBeenCalledWith('a');
+  expect(heldRemovalIds('me')).toEqual([]);
+});
+
+it('is kept while the account is signing out, for if it stays', async () => {
+  const one = tab();
+  watch(one);
+  one.held.hold('a');
+  one.state.isHeld = true;
+  await one.held.settle('a');
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(one.remove).not.toHaveBeenCalled();
+  expect(heldRemovalIds('me')).toEqual(['a']);
+  one.state.isHeld = false;
+  // It begins only as the removal is made.
+  one.remove.mockImplementationOnce(async () => {
+    one.state.isHeld = true;
+    throw new Error('This account is signing out.');
+  });
+  one.held.check();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(heldRemovalIds('me')).toEqual(['a']);
+  expect(one.onSettled).not.toHaveBeenCalled();
+  one.state.isHeld = false;
+  one.held.check();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(one.remove).toHaveBeenCalledTimes(2);
   expect(heldRemovalIds('me')).toEqual([]);
 });
 

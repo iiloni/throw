@@ -123,6 +123,8 @@ an invite link's `#invite=` fragment, or a pasted link, and sends it in `X-Throw
 
 Several accounts can be signed in on one device (ADR 0016): `lib/auth.ts` keeps the list, the
 tab's account (`sessionStorage`) and the `/u/<n>` address prefix the router strips and adds
-(`routerRewrite`); `lib/accounts.ts` switches (a full load) and signs one account out. The desktop
+(`routerRewrite`); `lib/accounts.ts` switches (a full load) and signs one account out, and
+`lib/signOutMark.ts` is how the tabs know of that. `AccountSwitcher/SignOutQuestion` is what both dialogs
+ask, and ask again if there are more unsent changes once it is confirmed. The desktop
 rail, phone project switcher and Account settings share the account list in
 `components/AccountSwitcher`. Swiping the rail or phone avatar cycles through accounts.

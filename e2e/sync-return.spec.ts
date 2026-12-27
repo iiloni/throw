@@ -1,6 +1,6 @@
 import { card, taskRow, workspaceFixture } from './board-helpers';
 import { expect, type Page, type Request, test } from './fixtures';
-import { APP_LOAD_TIMEOUT, waitForDeviceSync, waitForQueuedWrites } from './helpers';
+import { APP_LOAD_TIMEOUT, beginSignOut, waitForDeviceSync, waitForQueuedWrites } from './helpers';
 import { cutOffServer, serverConnection } from './server-connection';
 
 // The server goes away and comes back while the device keeps its connection, as when the server or
@@ -196,4 +196,44 @@ test('nothing is sent for an account that signed out while the server was away',
   await page.waitForTimeout(5000);
   expect(sent).toEqual([]);
   expect((await taskRow(page, fixture.headers, id))?.title).toBe('Bake bread');
+});
+
+test('what waits is not sent while the account signs out, and goes soon if it stays', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'Signing out does not depend on the layout.');
+  test.slow();
+  const fixture = await workspaceFixture(page);
+  const id = fixture.ids['Bake bread']!;
+  await waitForDeviceSync(page);
+  const sent: string[] = [];
+  let answer = () => {};
+  const answered = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route(`**/api/tasks/${id}`, async (route) => {
+    sent.push(...titleSent(route.request()));
+    await answered;
+    return route.fallback();
+  });
+  await rename(page, id, 'Bake rye');
+  await rename(page, id, 'Bake buns');
+  await expect.poll(() => sent).toEqual(['Bake rye']);
+  await waitForQueuedWrites(page);
+  const signOut = await beginSignOut(page, fixture.user.id);
+  answer();
+  await expect.poll(async () => (await taskRow(page, fixture.headers, id))?.title).toBe('Bake rye');
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.waitForTimeout(3000);
+  expect(sent).toEqual(['Bake rye']);
+  await expect(card(page, 'Bake buns')).toBeVisible();
+
+  // Its tab closes before it is done, so the account stays.
+  await signOut.callOff();
+  await expect.poll(() => sent, { timeout: 10_000 }).toEqual(['Bake rye', 'Bake buns']);
+  await expect
+    .poll(async () => (await taskRow(page, fixture.headers, id))?.title)
+    .toBe('Bake buns');
+  await expect(card(page, 'Bake buns')).toBeVisible();
 });
