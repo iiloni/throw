@@ -65,7 +65,8 @@ change made by another one's request a case in `carriedBy`.
 - `onServerBack` (`lib/compatibility.ts`) ends the outbox's wait. Call it only for a return: the check
   works after it had not, or a table that had itself failed gets through, and for each of the two every
   30 seconds at most while nothing gets through. Anything more would have a change that cannot get
-  through sent in a loop. It must not lead to `tryAgainSoon` or to `offline: false`: listen with
+  through sent in a loop. `noteFirstTry` ends the 30 seconds: call it only as the outbox gets to another
+  change. A return must not lead to `tryAgainSoon` or to `offline: false`: listen with
   `onConnection` (`lib/localStore.ts`) for those. `e2e/sync-return.spec.ts` checks it.
 - Electric's client ends a stream for good over a 4xx other than 409 and 429, and over an answer that is
   cut off or not Electric's. `compatibleShapeFetch` throws instead, so that the stream tries again. The
@@ -89,8 +90,9 @@ change made by another one's request a case in `carriedBy`.
 ## Collections
 
 - TanStack DB is pre-1.0. Keep its usage inside `src/lib/collections.ts`, `src/lib/localStore.ts`,
-  `src/lib/shapeLog.ts` and `src/lib/takenWrites.ts` (which wrap a collection's sync and draw over
-  its synced rows) and route files so upgrades stay contained.
+  `src/lib/outboxLeader.ts` (which wraps private parts of the outbox library), `src/lib/shapeLog.ts` and
+  `src/lib/takenWrites.ts` (which wrap a collection's sync and draw over its synced rows) and route files
+  so upgrades stay contained.
 - Every tab streams and saves rows by itself. `saveInOrder` (`localStore.ts`) keeps the saved rows
   those of the offset saved with them, which the taken writes rely on (ADR 0002). It needs every
   collection to sync eagerly and to fetch through `shapeLogs.fetchFor`, which `shapeOptions` in

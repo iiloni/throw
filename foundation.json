@@ -1,6 +1,6 @@
 {
   "source": "iiloni/foundation",
-  "commit": "00db56c15d84ab93ea1d55410bb007412b6b580a",
+  "commit": "a03c06ab73449d999484d6fe9617cc26a2b09830",
   "app": {
     "slug": "throw",
     "name": "Throw",
@@ -14,7 +14,9 @@
     "apps/server/src/db/walNudge.ts": "73efeb065546280635773a0f38a2b6a4d7ce4c2f476aed5c55ac4278ed6478c5",
     "apps/web/android/app/src/main/java/org/iloni/acme/HapticFeedbackPlugin.java": "ff4822744881e7966eff2d43b583691342fdac6baa1b80e54e82ef23b47290e1",
     "apps/web/android/app/src/main/java/org/iloni/acme/ResumeRepaint.java": "42b944fbc6139894bdb75ee5826eceb837b4fb7f12320985c6b88f116c89ae3b",
+    "apps/web/android/app/src/main/java/org/iloni/acme/SystemTheme.java": "a9c1c100ee76daed981b6e0f196e4817fb6c0a6176ebb4098496c5f9015a7be3",
     "apps/web/android/app/src/test/java/org/iloni/acme/ResumeRepaintTest.java": "75d2c17f591696cad9f7486047f879c4f5895f4cf57f5b27a0283595ac9519d5",
+    "apps/web/android/app/src/test/java/org/iloni/acme/SystemThemeTest.java": "7d76254334d9c206308c4922db108f2c93d9e6c525b469dc5e077865c22f7002",
     "apps/web/src/base.css": "390152ec205e2bbf4395638a54606e0f2c2f616c64a57edb816a64993a834164",
     "apps/web/src/lib/motion.test.ts": "963f7c6bb68b6944afb418707282d5f24042741805534eb540460af6f425086a",
     "apps/web/src/lib/motion.ts": "4ca1257aeb37d5bce6e8f25c1feef7fc1b04537ec8f63b9879f6a52b59588c7d",
