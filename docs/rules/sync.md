@@ -88,8 +88,9 @@ change made by another one's request a case in `carriedBy`.
 ## Collections
 
 - TanStack DB is pre-1.0. Keep its usage inside `src/lib/collections.ts`, `src/lib/localStore.ts`,
-  `src/lib/shapeLog.ts` and `src/lib/takenWrites.ts` (which wrap a collection's sync and draw over
-  its synced rows) and route files so upgrades stay contained.
+  `src/lib/outboxLeader.ts` (which wraps private parts of the outbox library), `src/lib/shapeLog.ts` and
+  `src/lib/takenWrites.ts` (which wrap a collection's sync and draw over its synced rows) and route files
+  so upgrades stay contained.
 - Every tab streams and saves rows by itself. `saveInOrder` (`localStore.ts`) keeps the saved rows
   those of the offset saved with them, which the taken writes rely on (ADR 0002). It needs every
   collection to sync eagerly and to fetch through `shapeLogs.fetchFor`, which `shapeOptions` in
