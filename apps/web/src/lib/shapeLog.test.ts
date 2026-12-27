@@ -35,8 +35,13 @@ let reading: Promise<void>;
 let slowness: number;
 /** Holds back every save but the first of a page, which then never happens: the page closed. */
 let savesLeft: number;
+/** Of each test its own: Electric's client remembers by it which logs the server no longer has. */
+let shapeUrl: string;
+let tests = 0;
 
 beforeEach(() => {
+  tests += 1;
+  shapeUrl = `https://throw.example/${tests}/api/shapes/notes`;
   sqlite = new DatabaseSync(':memory:');
   reading = Promise.resolve();
   slowness = 0;
@@ -119,7 +124,7 @@ async function openPage(answers: Array<Response | Promise<Response>>, logs = new
         id: 'notes',
         getKey: (row: Row) => row.id,
         shapeOptions: {
-          url: 'https://throw.example/api/shapes/notes',
+          url: shapeUrl,
           fetchClient: logs.fetchFor('notes', fetch),
         },
       } as never),
@@ -248,12 +253,13 @@ describe('rows that a subquery let into the shape', () => {
     rows: Row[],
     operation: 'insert' | 'update',
     events: object[] = [],
+    txid = 1,
   ) => {
     const messages = [
       ...rows.map((value) => ({
         key: `"public"."notes"/"${value.id}"`,
         value,
-        headers: { operation, tags: [PLACE], active_conditions: [true] },
+        headers: { operation, tags: [PLACE], active_conditions: [true], txids: [txid] },
       })),
       ...events,
       { headers: { control: 'up-to-date' } },
@@ -305,6 +311,7 @@ describe('rows that a subquery let into the shape', () => {
   it.each([
     ['as the page opens', []],
     ['later', [tagged('15_0', [{ id: 'a', text: 'new' }], 'update')]],
+    ['after an answer without changes', [tagged('15_0', [], 'update')]],
   ])('are taken from the server again once some have moved out %s', async (_, before) => {
     await visited();
     const page = await openPage([
@@ -369,9 +376,32 @@ describe('rows that a subquery let into the shape', () => {
     expect(page.collection._state.pendingSyncedTransactions).toEqual([]);
   });
 
+  it('are taken once from the server again when a build that could miss some saved them', async () => {
+    await visited();
+    const { movesHeard, ...older } = resume();
+    expect(movesHeard).toBe(true);
+    sqlite
+      .prepare("UPDATE collection_metadata SET value = ? WHERE key = 'electric:resume'")
+      .run(JSON.stringify(older));
+    const page = await openPage([tagged('20_0', [{ id: 'c', text: 'kept' }], 'insert')]);
+    await vi.waitFor(() => expect([...page.collection.keys()]).toEqual(['c']));
+    expect(page.asked[0]).toBe('-1');
+    await vi.waitFor(() => expect(saved()).toEqual({ text: 'kept', offset: '20_0' }));
+    await page.collection.cleanup();
+    const next = await openPage([]);
+    await vi.waitFor(() => expect(next.asked[0]).toBe('20_0'));
+    expect([...next.collection.keys()]).toEqual(['c']);
+  });
+
   it('are asked for once, though Electric asks for the same part again before the next start', async () => {
     const stream = new ShapeLogs();
-    const position = { kind: 'resume', offset: '10_0', handle: 'log', shapeId: 'notes' };
+    const position = {
+      kind: 'resume',
+      offset: '10_0',
+      handle: 'log',
+      shapeId: 'notes',
+      movesHeard: true,
+    };
     const startOver = vi.fn();
     stream.of('notes').watch({
       commit: () => true,
@@ -386,6 +416,100 @@ describe('rows that a subquery let into the shape', () => {
     await expect(fetch(url)).rejects.toThrow('moved out');
     await expect(fetch(url)).resolves.toBeInstanceOf(Response);
     expect(startOver).toHaveBeenCalledTimes(1);
+  });
+
+  /** A stream that goes on from the device's rows, without a collection. */
+  function goneOn(...given: Response[]) {
+    const logs = new ShapeLogs();
+    const position = {
+      kind: 'resume',
+      offset: '10_0',
+      handle: 'log',
+      shapeId: 'notes',
+      movesHeard: true,
+    };
+    const startOver = vi.fn();
+    logs.of('notes').watch({
+      commit: () => true,
+      metadata: { row: {}, collection: { get: () => position, set: () => {} } },
+    });
+    logs.of('notes').startOver = startOver;
+    const asked = vi.fn(async () => given.shift() ?? expect.unreachable());
+    const fetch = logs.fetchFor('notes', asked);
+    return { stream: logs.of('notes'), fetch, asked, startOver };
+  }
+  const from = (offset: string) => `${shapeUrl}?offset=${offset}`;
+
+  it('are not passed over when Electric calls off the request whose answer says so', async () => {
+    const { stream, fetch, startOver } = goneOn(tagged('20_0', [], 'update', [left]));
+    // As it does when the tab is hidden. It asks for the same part again when the tab is back.
+    const signal = AbortSignal.abort('pause-stream');
+    await expect(fetch(from('10_0'), { signal })).rejects.toThrow('moved out');
+    expect(startOver).not.toHaveBeenCalled();
+    expect(stream.resumed).toBe(true);
+  });
+
+  /** The server no longer has the log that the device's rows are from, and names another. */
+  const gone = () =>
+    new Response('[{"headers":{"control":"must-refetch"}}]', {
+      status: 409,
+      headers: { 'electric-handle': 'next' },
+    });
+
+  it('are taken once when another log takes over and names some that moved out', async () => {
+    await visited();
+    let read = () => {};
+    reading = new Promise((resolve) => {
+      read = resolve;
+    });
+    const news = tagged('20_0', [{ id: 'c', text: 'kept' }], 'insert', [
+      { headers: { event: 'move-out', patterns: [{ pos: 0, value: 'workspace-2' }] } },
+    ]);
+    news.headers.set('electric-handle', 'next');
+    const page = await openPage([gone(), news]);
+    await vi.waitFor(() => expect(page.asked).toContain('-1'));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    read();
+    await vi.waitFor(() => expect([...page.collection.keys()]).toEqual(['c']));
+    expect(page.asked.filter((offset) => offset === '-1')).toHaveLength(1);
+    expect(page.logs.of('notes').resumed).toBe(false);
+  });
+
+  it('go when Electric reads the log from its start again without saying so', async () => {
+    await visited();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const stuck = () => {
+      const { headers } = answer('10_0', [], 'update');
+      headers.delete('electric-up-to-date');
+      return new Response('[]', { headers });
+    };
+    const news = () => {
+      const all = tagged('20_0', [{ id: 'c', text: 'kept' }], 'insert');
+      all.headers.set('electric-handle', 'next');
+      return all;
+    };
+    const page = await openPage([...Array.from({ length: 4 }, stuck), news(), news()]);
+    await vi.waitFor(() => expect(page.collection.get('c')?.text).toBe('kept'));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect([...page.collection.keys()]).toEqual(['c']);
+  });
+
+  it('go on the device too when another tab has gone on from the same rows', async () => {
+    await visited();
+    const open = (cursor: string) => {
+      const snapshot = tagged('20_0', [{ id: 'c', text: 'kept' }], 'insert');
+      // The client takes an answer with the cursor of an earlier one for the browser's cached copy.
+      snapshot.headers.set('electric-cursor', cursor);
+      return openPage([tagged('20_0', [], 'update', [left]), snapshot]);
+    };
+    const tabs = [await open('1'), await open('2')];
+    for (const { collection } of tabs)
+      await vi.waitFor(() => expect([...collection.keys()]).toEqual(['c']));
+    await vi.waitFor(() => expect(saved()).toEqual({ text: 'kept', offset: '20_0' }));
+    for (const { collection } of tabs) await collection.cleanup();
+    const next = await openPage([]);
+    await vi.waitFor(() => expect([...next.collection.keys()]).toEqual(['c']));
+    expect(next.asked[0]).toBe('20_0');
   });
 
   it('stay when a note only quotes such an event', async () => {
@@ -411,6 +535,41 @@ describe('rows that a subquery let into the shape', () => {
     expect(page.asked[0]).toBe('10_0');
     expect(page.asked).toContain('-1');
     await vi.waitFor(() => expect(saved().offset).toBe('30_0'));
+  });
+
+  it('show a change the server took when some move out before the device has given its rows', async () => {
+    await visited();
+    const { on } = keptWrites();
+    const first = await openPage([tagged('12_0', [], 'update')]);
+    await vi.waitFor(() => expect(saved().offset).toBe('12_0'));
+    // This page closes before the change has streamed.
+    await on(first).take('mine', 7);
+    expect(first.collection.get('a')?.text).toBe('mine');
+    await first.collection.cleanup();
+
+    const reads = [Promise.withResolvers<void>(), Promise.withResolvers<void>()] as const;
+    reading = reads[0].promise;
+    const snapshot = later(tagged('20_0', [{ id: 'a', text: 'mine' }], 'insert', [], 7));
+    const page = await openPage([tagged('20_0', [], 'update', [left]), snapshot.waiting]);
+    const restored = vi.fn();
+    void on(page).writes.restore(undefined, 60_000).then(restored);
+    await vi.waitFor(() => expect(page.asked).toEqual(['12_0']));
+    await vi.waitFor(() => expect(page.logs.of('notes').resumed).toBe(false));
+    // What it was reading is thrown away, and it reads again for the snapshot.
+    reading = reads[1].promise;
+    reads[0].resolve();
+    await vi.waitFor(() => expect(page.asked).toContain('-1'));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // The page opens for editing once this is done.
+    expect(restored).not.toHaveBeenCalled();
+    reads[1].resolve();
+    await vi.waitFor(() => expect(restored).toHaveBeenCalled());
+    expect(page.collection.get('a')?.text).toBe('mine');
+    const shown = new Set<string | undefined>();
+    page.collection.subscribeChanges(() => shown.add(page.collection.get('a')?.text));
+    snapshot.arrive();
+    await vi.waitFor(() => expect(page.collection.has('b')).toBe(false));
+    expect([...shown]).toEqual(['mine']);
   });
 });
 
