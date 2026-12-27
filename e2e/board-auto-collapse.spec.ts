@@ -90,6 +90,8 @@ test.describe('desktop', () => {
   test('a column set to auto-collapse folds while empty, takes a drop as a strip and opens with it', async ({
     page,
   }) => {
+    // Another device's moves can take most of a minute between them (`waitForMove`).
+    test.slow();
     const board = await withTesting(page);
     await collapse(page, 'Testing').click({ button: 'right' });
     await page.getByRole('menuitemcheckbox', { name: AUTO }).click();

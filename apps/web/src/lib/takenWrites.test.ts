@@ -284,7 +284,8 @@ describe('a page that opens after a write was taken', () => {
     page.stream(at('20_0'), { id: 'a', text: 'newer' }, 7, 8);
     expect(page.writes.isCovered('notes')).toBe(true);
     await settle();
-    expect(seen.slice(1)).toEqual([[false, 'newer']]);
+    expect(seen.length).toBeGreaterThan(1);
+    for (const each of seen.slice(1)) expect(each).toEqual([false, 'newer']);
 
     const other = await closedInBetween();
     const later = other.open();
@@ -295,6 +296,24 @@ describe('a page that opens after a write was taken', () => {
     later.stream(at('10_0'), { id: 'a', text: 'old' });
     await settle();
     expect(later.writes.isCovered('notes')).toBe(false);
+  });
+
+  it('says so too while another write holds back the row that has streamed', async () => {
+    const kept = await closedInBetween();
+    const page = kept.open();
+    await page.writes.restore();
+    const seen: (string | undefined)[] = [];
+    page.writes.onCovered(() => page.writes.isCovered('notes') || seen.push(page.text()));
+    const sent = page.send();
+    page.stream(at('20_0'), { id: 'a', text: 'newer' }, 7, 8);
+    await settle();
+    expect(page.text()).toBe('mine');
+    expect(page.writes.isCovered('notes')).toBe(true);
+    sent();
+    await settle();
+    expect(page.text()).toBe('newer');
+    expect(page.writes.isCovered('notes')).toBe(false);
+    expect(new Set(seen)).toEqual(new Set(['newer']));
   });
 
   it('does not say so of one that this page sent', async () => {

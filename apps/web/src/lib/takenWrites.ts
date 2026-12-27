@@ -181,19 +181,28 @@ export class TakenWrites {
   /**
    * Whether a write that an earlier page or another tab left shows over the collection's rows. What
    * has streamed can be newer, also once the collection is ready: it is so before it says which
-   * transactions it has. Ends with the write (`follow`), so for one that never streams as well.
+   * transactions it has. Ends with the write (`follow`), so for one that never streams as well, or
+   * once the row shows if that waits for another write to be sent.
    */
   isCovered(id: string) {
     return [...this.entries.values()].some(
       ({ held, isLeft }) =>
-        isLeft && held.some((each) => each.shown && !each.over && collectionId(each) === id),
+        isLeft &&
+        held.some(
+          (each) =>
+            each.shown && collectionId(each) === id && (!each.over || isRowWaiting(each.mutation)),
+        ),
     );
   }
 
-  /** Calls back when `isCovered` may have changed, once the rows show as they then are. */
+  /** Calls back when `isCovered` may have changed. */
   onCovered(listener: () => void) {
     this.listeners.add(listener);
     return () => void this.listeners.delete(listener);
+  }
+
+  private noteCovered() {
+    for (const listener of this.listeners) listener();
   }
 
   /** The changes that show now, over the rows and under every write that is not sent yet. */
@@ -206,7 +215,7 @@ export class TakenWrites {
     const held = this.entries.get(id)?.held ?? [];
     for (const each of held) each.shown = true;
     for (const each of held) this.draw(each);
-    for (const listener of this.listeners) listener();
+    this.noteCovered();
   }
 
   /**
@@ -390,6 +399,8 @@ export class TakenWrites {
       await stream.saved();
     } catch {
       return false;
+    } finally {
+      this.noteCovered();
     }
     return !this.device?.rows.isBehind(id);
   }
@@ -412,7 +423,7 @@ export class TakenWrites {
     held.over = true;
     held.onEnd();
     this.draw(held);
-    for (const listener of this.listeners) listener();
+    this.noteCovered();
   }
 
   /** Draws the changes to a row over it as it is now, in the order the server made them. */
@@ -529,5 +540,12 @@ const isAfter = (sentAt: LogPosition | null, position: LogPosition | null) =>
   position && sentAt?.handle === position.handle
     ? !isPast(position.offset, sentAt.offset)
     : undefined;
+
+/** Whether the row has streamed but does not show yet, as while a write is being sent. */
+const isRowWaiting = ({ collection, key }: PendingMutation) =>
+  collection._state.pendingSyncedTransactions.some(
+    ({ committed, operations }) =>
+      committed && operations.some((operation) => operation.key === key),
+  );
 
 const collectionId = ({ mutation }: TakenMutation) => mutation.collection.id;
