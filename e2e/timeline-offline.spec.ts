@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, shapeRows, signUp, waitForCommentsSync } from './helpers';
+import { cutOffServer } from './server-connection';
 
 // As in `tasks-offline.spec.ts`, this drives the app's own actions independently of the
 // task view. The dev server serves each module at its source path, so `import()`
@@ -112,7 +113,7 @@ test('comments and task edits made offline join the timeline in the server’s o
     ]);
   await waitForStoredTimeline(page, taskId, [kept!, removed!]);
 
-  await page.route('**/api/**', (route) => route.abort('connectionfailed'));
+  const server = await cutOffServer(page);
   const offline = await page.evaluate(
     async ({ taskId, kept, removed, bodies }) => {
       const comments = await import(/* @vite-ignore */ '/src/lib/comments.ts');
@@ -191,7 +192,7 @@ test('comments and task edits made offline join the timeline in the server’s o
       heard.push(changeId),
     );
   });
-  await page.unroute('**/api/**');
+  await server.up();
 
   // The server dates everything this device sent after the other device's writes. The offline
   // title loses to the rename and the priority applies; the comment edit that arrived last

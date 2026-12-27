@@ -4,7 +4,7 @@ import type {
   TaskGithubLink,
   Task as TaskRow,
 } from '@throw/shared';
-import { type ReactNode, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useMemo, useState } from 'react';
 import { useSelectionContent } from '@/components/BulkActions/BulkActions';
 import { type TaskPanel, taskDrawerContent } from '@/components/TaskDetails/TaskControls';
 import { TaskDetails } from '@/components/TaskDetails/TaskDetails';
@@ -24,17 +24,6 @@ import {
   TaskContentContext,
   type TaskHost,
 } from './taskContent';
-
-/**
- * The same array while it holds the same rows. The shell filters its projects afresh on each
- * render, and the board re-adapting on each would render the shell again.
- */
-export function useSameRows<T>(rows: T[]): T[] {
-  const last = useRef(rows);
-  if (rows.length !== last.current.length || rows.some((row, index) => row !== last.current[index]))
-    last.current = rows;
-  return last.current;
-}
 
 /**
  * The open task's content for a board of a workspace's projects (the cross-project board, or
