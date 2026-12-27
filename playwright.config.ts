@@ -1,13 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { cpus, totalmem } from 'node:os';
 import { defineConfig, devices } from '@playwright/test';
+import { isProductionBuild } from './e2e/builds.ts';
 import { API_PROTOCOL_HEADER, API_PROTOCOL_VERSION } from './packages/shared/src/protocol.ts';
 
-/**
- * Whether the stack runs a production build (`./scripts/dev.sh e2e-production`, and CI). Tests
- * tagged @development need the development server and are left out there.
- */
-const production = process.env.THROW_STACK === 'production';
+// These need the development server, and are left out where the stack runs a production build.
 const developmentTests = /@development/;
 
 /**
@@ -35,7 +32,7 @@ const apiTests = /@api/;
 
 const desktop = devices['Desktop Chrome'];
 const android = devices['Pixel 7'];
-const grepInvert = production ? [apiTests, developmentTests] : apiTests;
+const grepInvert = isProductionBuild ? [apiTests, developmentTests] : apiTests;
 
 export function workerCount(env: NodeJS.ProcessEnv, logicalCpus: number, memoryBytes: number) {
   if (env.CI) return 2;
@@ -70,7 +67,7 @@ export default defineConfig({
     // The first failure has no trace, so keep a picture of where it stopped.
     screenshot: 'only-on-failure',
     extraHTTPHeaders: { [API_PROTOCOL_HEADER]: String(API_PROTOCOL_VERSION) },
-    ...(production && {
+    ...(isProductionBuild && {
       // The stack makes its own certificate. A service worker also needs one that the browser takes.
       ignoreHTTPSErrors: true,
       launchOptions: { args: ['--ignore-certificate-errors'] },
@@ -84,7 +81,7 @@ export default defineConfig({
     { name: 'api', grep: apiTests },
     // In CI, a development stack beside the production one runs the tests that need it. They have
     // names of their own, so that a failed one is repeated on the stack it failed on.
-    ...(production && process.env.E2E_DEVELOPMENT_URL
+    ...(isProductionBuild && process.env.E2E_DEVELOPMENT_URL
       ? Object.entries({ desktop, android }).map(([name, device]) => ({
           name: `${name}-development`,
           grep: developmentTests,
