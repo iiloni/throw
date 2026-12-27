@@ -84,7 +84,7 @@ import { clearCommentDrafts } from './commentDrafts';
 import {
   CompatibilityError,
   heedingRetryAfter,
-  noteWriteDone,
+  noteFirstTry,
   onServerBack,
   watchWritesSent,
 } from './compatibility';
@@ -99,7 +99,7 @@ import {
   takenKey,
 } from './localStore';
 import { orderQueuedWrites } from './orderQueuedWrites';
-import { OutboxLeader } from './outboxLeader';
+import { keepTrying, OutboxLeader } from './outboxLeader';
 import { dropRefused, hideDeleted, keepUnder, rebaseWrite, refusedColumns } from './rebaseWrite';
 import { reportRefusedChanges } from './refusedChanges';
 import { getServerUrl } from './serverUrl';
@@ -735,7 +735,11 @@ async function pushWrites({
   let through = 0;
   if (!executor.isOfflineEnabled) sentDirectly.add(transaction.id);
   const isQueued = !sentDirectly.has(transaction.id);
-  if (isQueued) hasSent = () => false;
+  if (isQueued) {
+    hasSent = () => false;
+    if (lastTried !== transaction.id) noteFirstTry();
+    lastTried = transaction.id;
+  }
   try {
     if (discarded.has(transaction.id)) throw new NonRetriableError('Discarded');
     const firstPlaces = placesSchema.safeParse(transaction.metadata).data?.places ?? {};
@@ -807,7 +811,6 @@ async function pushWrites({
       const left = mutations.map((mutation) => ({ mutation }));
       await leaveOutbox(transaction.id, left);
       settlePendingWrite(transaction.id);
-      if (isQueued) noteWriteDone();
     }
     throw classified;
   }
@@ -816,7 +819,6 @@ async function pushWrites({
   // it again, over anything newer. That page shows it instead. The outbox removes it once more.
   await leaveOutbox(transaction.id, refused, taken);
   settlePendingWrite(transaction.id);
-  if (isQueued) noteWriteDone();
   await Promise.all(
     waits.flatMap(({ collections, txid }) =>
       // The server has the write; a slow stream only delays the hand-over.
@@ -1534,11 +1536,14 @@ export async function discardBlockedWrite(id: string) {
 async function sendAgain() {
   // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to send before the wait is over.
   const sender = executor['executor'];
-  // One that the device could not store as failed has set no time for its next try either.
+  // One that found the outbox gone has set no time for its next try either.
   await sender?.executeAll().catch(() => {});
   sender?.resetRetryDelays();
   await sender?.executeAll();
 }
+
+/** The write that the outbox tried last. */
+let lastTried: string | undefined;
 
 /** Whether the outbox's last try had sent the change it is at when the server was last back. */
 let hasSent = () => false;
@@ -1548,7 +1553,7 @@ async function tryOnceMore() {
   // biome-ignore lint/complexity/useLiteralKeys: private, as above.
   const sender = executor['executor'];
   const [trying] = queuedWrites();
-  // Also after one that the device could not store as failed, as above.
+  // Also after one that found the outbox gone, as above.
   await sender?.executeAll().catch(() => {});
   // The ones after it are first sent once it is through, to a server that is back.
   if (isSigningOut() || queuedWrites()[0]?.id !== trying?.id) return;
@@ -1628,6 +1633,7 @@ let unread = false;
 const readQueue = executor['loadAndReplayTransactions'].bind(executor);
 function readOutbox() {
   unread = false;
+  keepTrying(executor);
   // What the server has goes first, since the oldest of the others is sent as soon as it is read.
   const read = restoreTaken()
     .then(readQueue)
