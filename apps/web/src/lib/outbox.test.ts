@@ -928,6 +928,58 @@ describe('a server that comes back while the device keeps its connection', () =>
     },
   );
 
+  /** Has the check, or a table, fail once and then get through. */
+  async function comeBack(name = 'compatibility') {
+    const answered = () => (name === 'compatibility' ? check() : ask(name));
+    failing.add(name);
+    await answered();
+    failing.delete(name);
+    await answered();
+    await vi.advanceTimersByTimeAsync(100);
+  }
+  /** Has the outbox try the first change by itself, with no answer until the result is called. */
+  async function hangTry() {
+    let lose = () => {};
+    mocks.send.mockReset().mockImplementation(lost);
+    mocks.send.mockImplementationOnce(async () => {
+      await request();
+      return new Promise((_, reject) => {
+        lose = () => reject(new TypeError('Failed to fetch'));
+      });
+    });
+    window.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(100);
+    return () => lose();
+  }
+
+  it('gets a second try of a change that left before the last of several tables was back', async () => {
+    await waitLong();
+    await comeBack('tags');
+    await comeBack('projects');
+    const lose = await hangTry();
+    await comeBack('tags');
+    await vi.advanceTimersByTimeAsync(31_000);
+    // Back before the change left, and the first to tell now that the time is over.
+    await ask('projects');
+    expect(sent()).toEqual(['Kitchen']);
+    lose();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(sent()).toEqual(['Kitchen', 'Kitchen']);
+  });
+
+  it('gets no second try of a change that left after a table was back, told of later', async () => {
+    await waitLong();
+    await comeBack('tags');
+    await comeBack('tags');
+    const lose = await hangTry();
+    await vi.advanceTimersByTimeAsync(31_000);
+    await ask('tags');
+    expect(sent()).toEqual(['Kitchen']);
+    lose();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(sent()).toEqual(['Kitchen']);
+  });
+
   it.each([403, 500])(
     'gets a change that is answered with %i a few times a minute at most while it comes and goes',
     async (code) => {

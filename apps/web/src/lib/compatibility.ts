@@ -220,8 +220,11 @@ let checkedUntil = 0;
 let checking: Promise<void> | null = null;
 /** The last check got no answer it could use. */
 let unreachable = false;
-/** The tables whose last request failed, by path, unless the server has come back since. */
-const awayTables = new Set<string>();
+/**
+ * The tables whose last request failed, by path, unless the server has come back since. With each, how
+ * many changes had left when it got through after that, if this came too soon to be told of.
+ */
+const awayTables = new Map<string, number | undefined>();
 /**
  * The least between two returns that tables tell of, and between two that the check does. A change
  * that cannot get through would otherwise be sent again each time that a server which comes and goes
@@ -235,7 +238,7 @@ let checkReturnedAt = Number.NEGATIVE_INFINITY;
 let heldBack: ReturnType<typeof setTimeout> | undefined;
 /** The requests that may change something and have left, past the check before them. */
 let writesSent = 0;
-/** How many of them had left when the server was last back. */
+/** How many of them had left when the server was last back, as far as that has been told of. */
 let sentBeforeBack = 0;
 const backListeners = new Set<() => void>();
 
@@ -274,11 +277,15 @@ export function noteWriteDone() {
  */
 function tableIsBack(table: string) {
   if (getSyncStatus().blocked) awayTables.delete(table);
+  if (!awayTables.has(table)) return;
+  awayTables.set(table, awayTables.get(table) ?? writesSent);
   // Still counted as away, so that its next answer tells once the time is over.
-  if (!awayTables.has(table) || performance.now() < tableReturnedAt + RETURNS_APART_MS) return;
+  if (performance.now() < tableReturnedAt + RETURNS_APART_MS) return;
   if (hasWriteToSend()) tableReturnedAt = performance.now();
+  // It tells for the others that are back, and for the check.
+  clearTimeout(heldBack);
+  sentBeforeBack = Math.max(sentBeforeBack, ...[...awayTables.values()].map((sent) => sent ?? 0));
   awayTables.clear();
-  sentBeforeBack = writesSent;
   serverIsBack();
 }
 
@@ -638,7 +645,7 @@ export const compatibleShapeFetch: typeof fetch = async (input, init) => {
       if (answer.status >= 500) {
         await reachServer(signal).catch(() => {});
         // After that check: the server can answer it before its database is back.
-        awayTables.add(table);
+        awayTables.set(table, undefined);
       } else {
         proxyAsksStreams = false;
         noteReached();
@@ -653,7 +660,7 @@ export const compatibleShapeFetch: typeof fetch = async (input, init) => {
         if (isProxyAsking) proxyAsksStreams = true;
         if (isProxyAsking || error instanceof CheckError) updateSyncStatus({ offline: true });
         else await reachServer(signal).catch(() => {});
-        awayTables.add(table);
+        awayTables.set(table, undefined);
         throw error;
       }
       await waitForSync(() => !getSyncStatus().incompatibility, signal);

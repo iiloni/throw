@@ -83,15 +83,18 @@ that is still away gets no extra request from the outbox.
   on, tables wake it every 30 seconds at most.
 - Nor does the check wake it more often than that, for a server that comes and goes. A return too soon
   after the last counts once the 30 seconds are over, if the server is still there, or sooner once a
-  table that had failed gets through. Only a return while
+  table that had failed gets through. That is fresh news of the server, and tables have a limit of
+  their own, so a change that cannot get through is sent twice in 30 seconds at most. It then counts
+  for the check too, which tells no more of its own. Only a return while
   changes waited starts either limit, and a change that gets through ends both, or an earlier return
   could delay what is sent after the next outage.
 - That does not make the other tables try again, for the same reason. The check does so itself, once.
 - It does not say that the device is online: a change or a table that gets through does.
 - Only the tab with the outbox sends, in order. What a try has sent as the server comes back may have
   left before that, so if the try fails there is one more of the same change at once. That includes an
-  answer that breaks off after its headers, and a failure that the device could not store. A change
-  whose own check found the server back has not left yet, and gets no second try.
+  answer that breaks off after its headers, and a failure that the device could not store. A change that
+  left after the return gets no second try, also when that return counts only later. Nor does one whose
+  own check found the server back, which has not left yet.
 - Nothing is woken while the account is signing out, which deletes what waits.
 
 **A change that something in front of the server refuses is kept.** A proxy, firewall or tunnel can

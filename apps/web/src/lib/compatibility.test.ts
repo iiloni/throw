@@ -796,7 +796,7 @@ describe('client compatibility transport', () => {
       expect(back).toHaveBeenCalledTimes(2);
     });
 
-    it('by a table that had failed, though the check’s own return is held back', async () => {
+    it('by a table that had failed, though the check’s own return is held back, and once', async () => {
       vi.useFakeTimers();
       const { answers, back, ask } = await listen();
       (await import('./syncStatus')).addPendingWrite('queued');
@@ -807,6 +807,8 @@ describe('client compatibility transport', () => {
         await ask(TASKS);
         expect(back).toHaveBeenCalledTimes(times);
       }
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(back).toHaveBeenCalledTimes(2);
     });
 
     it('never over a table that syncs while another keeps failing', async () => {
