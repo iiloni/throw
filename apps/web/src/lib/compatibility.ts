@@ -12,6 +12,7 @@ import { getAuthToken } from './auth';
 import { catchUp } from './catchUp';
 import { getServerUrl } from './serverUrl';
 import { tryAgainSoon } from './shapeRetry';
+import { refuseHeld } from './signOutMark';
 import { readPreference, writePreference } from './storage';
 import { createStore } from './store';
 import {
@@ -475,12 +476,29 @@ export async function observeSignedOut(response: Response, headers: Headers) {
   if (!sentStaleToken(headers)) updateSyncStatus({ signedOut: true });
 }
 
-export const compatibleFetch: typeof fetch = async (input, init) => {
+export const compatibleFetch: typeof fetch = (input, init) => gatedFetch(input, init, refuseHeld);
+
+/**
+ * Also while the account's changes are held: for what a sign-out itself has the server change, and
+ * for a `POST` that only reads.
+ */
+export const unheldFetch: typeof fetch = (input, init) => gatedFetch(input, init);
+
+/** `beforeChange` runs as a request that may change something is about to leave. */
+async function gatedFetch(
+  input: Parameters<typeof fetch>[0],
+  init?: RequestInit,
+  beforeChange?: () => void,
+) {
   await ensureCompatible();
   const headers = headersOf(input, init);
   headers.set(API_PROTOCOL_HEADER, String(API_PROTOCOL_VERSION));
   const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
-  if (method !== 'GET') writesSent += 1;
+  if (method !== 'GET') {
+    // Only here: the check before this can take ten seconds.
+    beforeChange?.();
+    writesSent += 1;
+  }
   const response = await fetch(input, { ...init, credentials: credentialsFor(headers), headers });
   await observeSignedOut(response, headers);
   // Something else answered, as a proxy does while the server restarts. The next request asks first
@@ -488,7 +506,7 @@ export const compatibleFetch: typeof fetch = async (input, init) => {
   if (!response.ok && !mayBeOwnAnswer(response)) checkedUntil = 0;
   await observeProtocolResponse(response);
   return response;
-};
+}
 
 /**
  * Each attempt carries the token this device holds when it is sent: Electric works its headers

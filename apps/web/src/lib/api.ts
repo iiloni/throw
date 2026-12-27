@@ -107,8 +107,10 @@ import {
   observeProtocolResponse,
   observeSignedOut,
   protocolHeaders,
+  unheldFetch,
 } from './compatibility';
 import { getServerUrl } from './serverUrl';
+import { refuseHeld } from './signOutMark';
 import { uploadFetch } from './uploadFetch';
 
 export class ApiError extends Error {
@@ -143,9 +145,9 @@ function isRefusal(response: Response, body: string) {
   }
 }
 
-async function apiResponse(path: string, init: RequestInit) {
+async function apiResponse(path: string, init: RequestInit, send = compatibleFetch) {
   const token = getAuthToken();
-  const response = await compatibleFetch(`${getServerUrl()}/api${path}`, {
+  const response = await send(`${getServerUrl()}/api${path}`, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
@@ -186,8 +188,8 @@ function withTimeout(signal: AbortSignal, ms = 30_000) {
   return controller.signal;
 }
 
-async function request<T>(path: string, init: RequestInit): Promise<T> {
-  const response = await apiResponse(path, init);
+async function request<T>(path: string, init: RequestInit, send?: typeof fetch): Promise<T> {
+  const response = await apiResponse(path, init, send);
   return response.json() as Promise<T>;
 }
 
@@ -196,9 +198,13 @@ const asAccount = (token: string | undefined) =>
   token ? { Authorization: `Bearer ${token}` } : undefined;
 
 /** Reminder and push routes exist only on a server that says it keeps reminders (ADR 0021). */
-async function reminderRequest<T>(path: string, init: RequestInit): Promise<T> {
+async function reminderRequest<T>(
+  path: string,
+  init: RequestInit,
+  send?: typeof fetch,
+): Promise<T> {
   await ensureRemindersSupport();
-  return request<T>(path, init);
+  return request<T>(path, init, send);
 }
 
 async function notificationRequest<T>(path: string, init: RequestInit): Promise<T> {
@@ -712,12 +718,16 @@ export const api = {
       signal: AbortSignal.timeout(20_000),
     }),
   deletePushSubscription: (endpoint: string, token?: string, signal?: AbortSignal) =>
-    reminderRequest<{ ok: true }>('/push/subscriptions', {
-      method: 'DELETE',
-      body: JSON.stringify({ endpoint }),
-      headers: asAccount(token),
-      signal: signal ?? AbortSignal.timeout(20_000),
-    }),
+    reminderRequest<{ ok: true }>(
+      '/push/subscriptions',
+      {
+        method: 'DELETE',
+        body: JSON.stringify({ endpoint }),
+        headers: asAccount(token),
+        signal: signal ?? AbortSignal.timeout(20_000),
+      },
+      unheldFetch,
+    ),
   testPush: (endpoint: string) =>
     reminderRequest<unknown>('/push/test', {
       method: 'POST',
@@ -741,6 +751,7 @@ export const api = {
     // session, so without this page's own token it is not sent (see `credentialsFor`).
     const token = getAuthToken();
     if (!token) throw new ApiError(401, 'Signed out');
+    refuseHeld();
     const headers = {
       ...protocolHeaders,
       Authorization: `Bearer ${token}`,
@@ -782,12 +793,16 @@ export const api = {
     }).then(attachmentLimitsSchema.parse),
   /** Links to read files with, for those that the user can read now. */
   attachmentLinks: (ids: string[]) =>
-    request<unknown>('/attachments/access', {
-      method: 'POST',
-      body: JSON.stringify({ ids }),
-      cache: 'no-store',
-      signal: AbortSignal.timeout(20_000),
-    }).then(attachmentAccessSchema.parse),
+    request<unknown>(
+      '/attachments/access',
+      {
+        method: 'POST',
+        body: JSON.stringify({ ids }),
+        cache: 'no-store',
+        signal: AbortSignal.timeout(20_000),
+      },
+      unheldFetch,
+    ).then(attachmentAccessSchema.parse),
   removeCommentReaction: async (id: string) => {
     await ensureCommentReactionsSupport();
     return request<TxidResponse>(`/comment-reactions/${id}`, { method: 'DELETE' });

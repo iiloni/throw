@@ -31,8 +31,10 @@ Electric or a Gradle daemon left by an earlier build reached it. A stack that wa
 gets its limits at the next `up`. On GitHub nothing waits for memory and nothing is limited.
 
 Only the app is published to the host, on one port per worktree. Postgres and Electric stay
-on the stack's private network. The pnpm download cache (`throw-pnpm-store`) is the only
-volume shared between worktrees.
+on the stack's private network. That Postgres does not wait for the disk (`fsync=off`), which
+keeps the integration tests quick on a busy machine: if the whole computer crashes, its data may
+be damaged, and `./scripts/dev.sh reset` starts anew. The pnpm download cache (`throw-pnpm-store`)
+is the only volume shared between worktrees.
 Each worktree also keeps its own pnpm metadata cache, so repeated `up` runs can reuse
 lockfile supply-chain verification results.
 

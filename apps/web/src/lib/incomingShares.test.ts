@@ -14,6 +14,9 @@ const mocks = vi.hoisted(() => ({
   sortFiles: vi.fn(),
   takesFiles: true,
   tasksReady: true,
+  /** Settles once the account is not signing out. */
+  staying: Promise.resolve(),
+  saving: null as Promise<unknown> | null,
 }));
 vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: () => mocks.native } }));
 vi.mock('./auth', () => ({
@@ -28,6 +31,14 @@ vi.mock('./collections', () => ({
 vi.mock('./attachFiles', () => ({ addFiles: mocks.addFiles, tellRefused: mocks.tellRefused }));
 vi.mock('./attachmentLimits', () => ({ sortFiles: mocks.sortFiles }));
 vi.mock('./compatibility', () => ({ attachmentsRefused: () => !mocks.takesFiles }));
+vi.mock('./signOutMark', () => ({
+  isHeld: () => false,
+  noteSaving: (saving: Promise<unknown>) => {
+    mocks.saving = saving;
+    return saving;
+  },
+  untilSignOutMark: () => mocks.staying,
+}));
 vi.mock('./startupPhases', () => ({ startupPhases: { whenReady: async () => {} } }));
 vi.mock('./tasks', () => ({
   getTask: (id: string) => mocks.tasks.get(id),
@@ -87,6 +98,7 @@ beforeEach(async () => {
     .mockImplementation(async (_, files) => ({ accepted: files, refused: [] }));
   mocks.takesFiles = true;
   mocks.tasksReady = true;
+  mocks.staying = Promise.resolve();
   await load();
 });
 afterEach(() => {
@@ -287,6 +299,26 @@ describe('files', () => {
     expect(waiting()).toEqual([]);
     expect(mocks.addFiles).toHaveBeenCalledOnce();
     expect(mocks.addFiles.mock.calls[0]?.[3]).toEqual([fileIds[1]]);
+  });
+
+  it('wait while the account is signing out, and are attached if it stays', async () => {
+    const { id, fileIds } = await arriveWithFiles('a.txt');
+    await vi.waitFor(() => expect(arrivedFiles(id)).toHaveLength(1));
+    const { promise, resolve } = Promise.withResolvers<void>();
+    mocks.staying = promise;
+    shares.saveShare(id, 'project', '', { title: 'File' });
+    // What a sign-out waits for before it counts them.
+    await mocks.saving;
+    expect(await inbox.unattachedFileIds('one')).toEqual(fileIds);
+    await settle();
+    expect(mocks.addFiles).not.toHaveBeenCalled();
+    // A sign-out would delete them, so it has to count them.
+    expect(await inbox.unattachedFileIds('one')).toEqual(fileIds);
+    expect(await inbox.unattachedFileIds('two')).toEqual([]);
+    resolve();
+    await isOver(id);
+    expect(mocks.addFiles).toHaveBeenCalledOnce();
+    expect(await inbox.unattachedFileIds('one')).toEqual([]);
   });
 
   it('wait until the task is stored, however long that takes', async () => {

@@ -46,7 +46,8 @@ All in `apps/web/src/lib`:
 - `uploadFetch.ts`: a `fetch` that reports how much was sent.
 - `collections.ts` has the rows and the outbox's part (rename and remove of a sent file), `api.ts` the
   requests, `compatibility.ts` the two capabilities. `deleteOutbox` in `localStore.ts` deletes the files
-  on every way of signing out, and `unsyncedChanges` in `accounts.ts` counts those that wait.
+  on every way of signing out, and `unsyncedChanges` in `accounts.ts` counts those that wait. While an
+  account signs out, `isHeld` in the queue's and `heldRemovals.ts`' context keeps files and removals back.
 
 ### Building on it
 

@@ -359,3 +359,27 @@ export async function connectMcp(token: string, name: string) {
   );
   return client;
 }
+
+/**
+ * Has a tab of its own begin to sign the account out in every tab, and get no further. Closing the
+ * tab calls that off, as for one that a user closes meanwhile.
+ */
+export async function beginSignOut(page: Page, userId: string) {
+  const tab = await page.context().newPage();
+  await tab.goto('/api/health');
+  await tab.evaluate(async (userId) => {
+    const mark = `throw-account-removed:${userId}`;
+    await new Promise<void>((resolve) => {
+      void navigator.locks.request(`${mark}:running`, () => {
+        resolve();
+        return new Promise(() => {});
+      });
+    });
+    localStorage.setItem(mark, 'true');
+  }, userId);
+  await page.waitForFunction(
+    (userId) => localStorage.getItem(`throw-account-removed:${userId}`) === 'true',
+    userId,
+  );
+  return { callOff: () => tab.close() };
+}

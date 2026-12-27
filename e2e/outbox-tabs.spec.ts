@@ -659,6 +659,51 @@ test('signing out and in again beside a tab with an open draft loads, and keeps 
     .toBe('Queued after signing in again');
 });
 
+test('a page with an open draft loads again after its account left and came back', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'Signing out does not depend on the layout.');
+  test.slow();
+  const fixture = await workspaceFixture(page);
+  const id = fixture.ids['Bake bread']!;
+  const second = await openSecondTab(page, 'Bake bread');
+  await page.evaluate(async () => {
+    const { holdUpdateReload } = await import(
+      /* @vite-ignore */ '/src/lib/useUpdateReloadBlocked.ts'
+    );
+    Object.assign(window, { closeDraft: holdUpdateReload() });
+  });
+  let loads = 0;
+  page.on('load', () => {
+    loads += 1;
+  });
+  await second.goto('/settings/account');
+  await second.getByRole('button', { name: 'Sign out', exact: true }).click({
+    timeout: APP_LOAD_TIMEOUT,
+  });
+  await loginShown(second);
+  await second.getByLabel('Email').fill(fixture.email);
+  await second.getByLabel('Password').fill('password123');
+  await second.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(second.getByRole('button', { name: /^Account: / })).toBeVisible({
+    timeout: APP_LOAD_TIMEOUT,
+  });
+  await page.waitForTimeout(2000);
+  expect(loads).toBe(0);
+
+  await page.evaluate(() => (window as unknown as { closeDraft: () => void }).closeDraft());
+  await expect.poll(() => loads, { timeout: APP_LOAD_TIMEOUT }).toBe(1);
+  await expect(card(page, 'Bake bread')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  await rename(page, id, 'Made after it');
+  const token = await second.evaluate(() => localStorage.getItem('throw-auth-token'));
+  await expect
+    .poll(async () => (await taskRow(second, { Authorization: `Bearer ${token}` }, id))?.title, {
+      timeout: APP_LOAD_TIMEOUT,
+    })
+    .toBe('Made after it');
+});
+
 test('a tab closed before it could leave a signed-out account leaves no data behind', async ({
   page,
   isMobile,

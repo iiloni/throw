@@ -21,6 +21,7 @@ import {
   type SharedFile,
   takeRefusedFiles,
 } from './shareInbox';
+import { isHeld, noteSaving, untilSignOutMark } from './signOutMark';
 import { hasArrived, type ListedFile } from './stagedFiles';
 import { startupPhases } from './startupPhases';
 import { createStore } from './store';
@@ -209,6 +210,8 @@ async function finishSaved(id: string, userId: string) {
       const bytes = (await readSharedFiles([file.id])).get(file.id);
       if (!bytes) tellLost([file]);
       else {
+        // An account that is signing out takes no files. One that stays after all must not lose them.
+        await untilSignOutMark(() => !isHeld(userId));
         // The person is told of one that could not be attached.
         const { failed } = await addFiles(id, [toFile(file, bytes)], null, [file.id], note);
         if (failed.length && !isLast) {
@@ -326,9 +329,14 @@ export function saveShare(id: string, projectId: string, notes: string, fields: 
         files.map((file) => file.id),
       );
   }
+  const save = async () => {
+    if (transaction && !(await isStored(transaction))) return false;
+    await markShareSaved(id);
+    return true;
+  };
   const finish = async () => {
-    if (transaction && !(await isStored(transaction))) return;
-    if (userId) await finishSaved(id, userId);
+    // A sign-out counts the files only once the share says that it is saved.
+    if ((await noteSaving(save())) && userId) await finishSaved(id, userId);
   };
   void finish()
     .catch((error: unknown) => console.warn('A saved share is still on this device', error))

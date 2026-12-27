@@ -78,7 +78,7 @@ import { uuidv7 } from 'uuidv7';
 import { z } from 'zod';
 import { ApiError, api } from './api';
 import { filesStored } from './attachmentStore';
-import { getAuthToken, removedKey, resolveSignedInUser } from './auth';
+import { getAuthToken, pageAccountGone, resolveSignedInUser } from './auth';
 import { catchUp } from './catchUp';
 import { clearCommentDrafts } from './commentDrafts';
 import {
@@ -117,6 +117,15 @@ import {
 } from './shapeFetch';
 import { type LogPosition, logPositionSchema, ShapeLogs } from './shapeLog';
 import { MAX_WAIT_MS, retryingShape, tryAgainSoon } from './shapeRetry';
+import {
+  ChangeHeldError,
+  holdChangesWhile,
+  isHeld,
+  isLeaving,
+  onMarkChange,
+  tellWhenHeld,
+  untilSignOutMark,
+} from './signOutMark';
 import { CRITICAL_COLLECTIONS, startupPhases } from './startupPhases';
 import {
   noteLocalWrite,
@@ -128,6 +137,7 @@ import {
 } from './steadyRows';
 import {
   addPendingWrite,
+  getOwnPendingWriteIds,
   getPendingWriteIds,
   getPendingWriteIdsElsewhere,
   getSyncStatus,
@@ -661,10 +671,22 @@ const writableCollections = {
 type WritableCollection = (typeof writableCollections)[keyof typeof writableCollections];
 
 /** Nothing of an account may be written down once it is being signed out. */
-export const isSigningOut = () =>
-  user !== null && localStorage.getItem(removedKey(user.id)) === 'true';
+export const isSigningOut = () => user !== null && isLeaving(user.id);
+/** Also while a sign-out counts the unsent changes again, which may call it off. */
+const mayNotSave = () => user !== null && isHeld(user.id);
 
-const outboxStorage = createOutboxStorage(user?.id ?? null, isSigningOut);
+/** Once it has signed out, its mark goes too. A page that still holds a draft stays open meanwhile. */
+const hasLeft = () => user !== null && pageAccountGone();
+
+const outboxStorage = createOutboxStorage(
+  user?.id ?? null,
+  isSigningOut,
+  () => {
+    // Their user agreed to lose them, and signing in again does not bring them back.
+    for (const id of getOwnPendingWriteIds()) givenUp.add(id);
+  },
+  hasLeft,
+);
 
 /** What the outbox stores along with a write that is taken, both or neither, by the write's id. */
 const alongside = new Map<string, () => ReadonlyMap<string, string>>();
@@ -706,6 +728,45 @@ const appliedSchema = z.object({
 /** How long to wait for Electric to stream a write back before letting it settle anyway. */
 const SYNC_WAIT_MS = 30_000;
 
+/**
+ * Whether no change may leave now. Its user agreed to lose what waits when the account signs out.
+ * One that a tab without the outbox sends goes on while the changes are counted again, since it is
+ * not among them.
+ */
+const mayNotSend = (isQueued: boolean) => hasLeft() || (isQueued ? mayNotSave() : isSigningOut());
+holdChangesWhile(() => mayNotSend(executor.isOfflineEnabled));
+
+/**
+ * Sends a change once it may leave. This is the one place that keeps the changes of an account that
+ * is signing out, whatever woke the outbox. Such a change waits here rather than fail, so it is sent
+ * as if nothing had happened if the account stays. One that has left cannot be called back.
+ */
+async function sendUnlessHeld<T>(id: string, isQueued: boolean, send: () => Promise<T>) {
+  for (;;) {
+    // What is held has not been sent since the server was last back.
+    if (isQueued) hasSent = () => false;
+    if (mayNotSend(isQueued)) await untilSignOutMark(() => !mayNotSend(isQueued));
+    if (discarded.has(id) || givenUp.has(id)) throw new NonRetriableError('Discarded');
+    const before = { lastTried, isUntried: untried.has(id) };
+    // Not while it is held: a return in that time would delay the change once it may leave.
+    if (isQueued) {
+      if (lastTried !== id) noteFirstTry();
+      lastTried = id;
+    }
+    try {
+      return await send();
+    } catch (error) {
+      // Held only as it was about to leave. From the start again: the account may have a new token.
+      if (!(error instanceof ChangeHeldError)) throw error;
+      lastTried = before.lastTried;
+      if (before.isUntried) untried.add(id);
+      // By what refused it, or this would go round while that still does: this tab can have got the
+      // outbox since it began to send this change directly.
+      await untilSignOutMark(() => !mayNotSend(executor.isOfflineEnabled));
+    }
+  }
+}
+
 /** How often a tab looks whether the one with the outbox is done with the writes counted here. */
 const ELSEWHERE_CHECK_MS = 1000;
 
@@ -735,29 +796,28 @@ async function pushWrites({
   let through = 0;
   if (!executor.isOfflineEnabled) sentDirectly.add(transaction.id);
   const isQueued = !sentDirectly.has(transaction.id);
-  if (isQueued) {
-    hasSent = () => false;
-    if (lastTried !== transaction.id) noteFirstTry();
-    lastTried = transaction.id;
-  }
   try {
-    if (discarded.has(transaction.id)) throw new NonRetriableError('Discarded');
     const firstPlaces = placesSchema.safeParse(transaction.metadata).data?.places ?? {};
-    if (untried.delete(transaction.id)) {
-      // The writes before it may have streamed while it waited for them.
-      for (const [id, place] of await placesOf(mutations)) if (place) firstPlaces[id] = place;
-      // The outbox stores it again if this try fails.
-      Object.assign(transaction.metadata, { places: firstPlaces });
-    }
     // A workspace must exist before its projects. Preserve mutation order, also during a
     // retry after only the first requests reached the server.
     for (const [index, [mutation, ...carried]] of requests.entries()) {
       through = index;
-      if (isQueued) hasSent = watchWritesSent();
-      const places = await placesOf([mutation, ...carried]);
-      const sent = send(mutation, mutations, idempotencyKey, transaction.metadata);
+      const sent = await sendUnlessHeld(transaction.id, isQueued, async () => {
+        if (untried.delete(transaction.id)) {
+          // The writes before it may have streamed while it waited for them.
+          for (const [id, place] of await placesOf(mutations)) if (place) firstPlaces[id] = place;
+          // The outbox stores it again if this try fails.
+          Object.assign(transaction.metadata, { places: firstPlaces });
+        }
+        if (isQueued) hasSent = watchWritesSent();
+        const places = await placesOf([mutation, ...carried]);
+        const sending = send(mutation, mutations, idempotencyKey, transaction.metadata);
+        if (!sending) return null;
+        const { request, waitOn } = sending;
+        return { places, waitOn, response: ownAnswer(await request) };
+      });
       if (!sent) continue;
-      const response = ownAnswer(await sent.request);
+      const { places, response } = sent;
       const applied = appliedSchema.parse(response);
       const columns = refusedColumns((response.refused ?? []).map(({ field }) => field));
       for (const each of [mutation, ...carried]) {
@@ -791,8 +851,11 @@ async function pushWrites({
       if (columns.length > 0) refused.push({ mutation, columns });
     }
   } catch (error) {
-    const quiet = transaction.metadata.quiet === true || discarded.has(transaction.id);
-    const classified = classifyWriteError(error, quiet);
+    const isGivenUp = givenUp.has(transaction.id);
+    const quiet = transaction.metadata.quiet === true || discarded.has(transaction.id) || isGivenUp;
+    const failure = classifyWriteError(error, quiet);
+    // Not tried again, and there is nothing left to note its failure in.
+    const classified = isGivenUp ? new NonRetriableError('Discarded') : failure;
     // What was sent directly is undone rather than tried again, so it holds nothing up.
     if (classified instanceof BlockedError && isQueued)
       noteBlocked(
@@ -1486,6 +1549,9 @@ const sentDirectly = new Set<string>();
 /** Writes the user gave up on, which are dropped in place of their next try. */
 const discarded = new Set<string>();
 
+/** Writes that were lost with the outbox, as the account signed out. */
+const givenUp = new Set<string>();
+
 const changeNames: Record<keyof typeof writableCollections, string> = {
   workspaces: 'Workspace',
   projects: 'Project',
@@ -1556,7 +1622,7 @@ async function tryOnceMore() {
   // Also after one that found the outbox gone, as above.
   await sender?.executeAll().catch(() => {});
   // The ones after it are first sent once it is through, to a server that is back.
-  if (isSigningOut() || queuedWrites()[0]?.id !== trying?.id) return;
+  if (queuedWrites()[0]?.id !== trying?.id) return;
   sender?.resetRetryDelays();
   await sender?.executeAll();
 }
@@ -1576,9 +1642,14 @@ function reportUnsaved(reason: string) {
 onServerBack(() => {
   // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to learn of it.
   const isTrying = Boolean(executor['executor']?.getRunningCount());
-  if (isTrying && hasSent() && !isSigningOut()) tryOnceMore().catch(() => {});
+  if (isTrying && hasSent()) tryOnceMore().catch(() => {});
 });
-const onlineDetector = createOnlineDetector(isSigningOut);
+const onlineDetector = createOnlineDetector();
+// The account stays after all, or its sign-out failed: what was held goes at once.
+if (user)
+  onMarkChange(user.id, () => {
+    if (!mayNotSend(true)) onlineDetector.wakeOutbox();
+  });
 
 /**
  * Writes found in the outbox rather than made here. They are already durable, so leaving the
@@ -1770,13 +1841,19 @@ async function persistAfterOlder(queued: OfflineTransaction, early = false) {
   else await persistWrite(queued);
 }
 // biome-ignore lint/complexity/useLiteralKeys: private, as above.
-executor['persistTransaction'] = (queued: OfflineTransaction) => persistAfterOlder(queued);
+executor['persistTransaction'] = async (queued: OfflineTransaction) => {
+  await persistAfterOlder(queued);
+  noteStored(queued.id);
+};
 
 /** Stores a write made after the tab with the outbox closed, once this tab has the outbox. */
 async function persistTakingOver(queued: OfflineTransaction) {
   // What the closed tab left goes first. Sent after this write, it would undo it.
   await leader?.takeOver();
-  if (executor.isOfflineEnabled) return persistAfterOlder(queued, true);
+  if (executor.isOfflineEnabled) {
+    await persistAfterOlder(queued, true);
+    return noteStored(queued.id);
+  }
   // Another tab had the outbox first.
   const { id, mutations, metadata, idempotencyKey } = queued;
   await pushWrites({ transaction: { id, mutations, metadata: metadata ?? {} }, idempotencyKey });
@@ -1831,6 +1908,23 @@ async function followElsewhere(userId: string) {
   }
 }
 
+/** Writes that would be lost with the page: nothing has stored them yet, nor has the server them. */
+const unstored = new Set<string>();
+let onAllStored = () => {};
+function noteStored(id: string) {
+  unstored.delete(id);
+  if (unstored.size === 0) onAllStored();
+}
+// A sign-out counts what waits once each tab has stored what it was saving.
+if (user)
+  void tellWhenHeld(user.id, async () => {
+    await filesStored();
+    if (unstored.size === 0) return;
+    await new Promise<void>((resolve) => {
+      onAllStored = resolve;
+    });
+  }).catch(() => {});
+
 /** Why this device could not keep a write that the server did not refuse. */
 function unsentReason(id: string, error: unknown) {
   // By how it was sent, not by which tab has the outbox now: this one may have taken it over since.
@@ -1857,7 +1951,7 @@ export function write(
     notificationCatchUp?: NotificationCatchUp;
   } = {},
 ): Transaction {
-  if (isSigningOut()) {
+  if (mayNotSave()) {
     const reason = 'This account is signing out. Changes cannot be saved.';
     if (!quiet) reportUnsaved(reason);
     throw new Error(reason);
@@ -1878,20 +1972,22 @@ export function write(
   const transaction = offline.mutate(mutate);
   addPendingWrite(transaction.id);
   untried.add(transaction.id);
+  unstored.add(transaction.id);
   for (const { collection } of transaction.mutations) {
     const { position } = shapeLogs.of(collection.id);
     if (position) places[collection.id] = position;
   }
-  offline.commit().then(
-    () => settlePendingWrite(transaction.id),
-    (error: unknown) => {
-      settlePendingWrite(transaction.id);
-      // `pushWrites` reports the changes the server refused. Anything else failed on the
-      // device: in a tab without the outbox, a write that could not be sent straight away.
-      if (!(error instanceof NonRetriableError) && !quiet)
-        reportUnsaved(unsentReason(transaction.id, error));
-    },
-  );
+  const settle = () => {
+    noteStored(transaction.id);
+    settlePendingWrite(transaction.id);
+  };
+  offline.commit().then(settle, (error: unknown) => {
+    settle();
+    // `pushWrites` reports the changes the server refused. Anything else failed on the
+    // device: in a tab without the outbox, a write that could not be sent straight away.
+    if (!(error instanceof NonRetriableError) && !quiet)
+      reportUnsaved(unsentReason(transaction.id, error));
+  });
   return transaction;
 }
 
