@@ -40,6 +40,22 @@ async function holdTaskSaves(page: Page) {
   return () => holder.close();
 }
 
+/**
+ * Waits until another device's move shows on this one. Postgres can keep Electric waiting for up to
+ * 20 seconds on a quiet server (`docs/rules/sync.md`), and what the board does then has its own time.
+ */
+const waitForMove = (page: Page, id: string, statusId: string) =>
+  expect
+    .poll(
+      () =>
+        page.evaluate(async (id) => {
+          const { tasksCollection } = await import(/* @vite-ignore */ '/src/lib/collections.ts');
+          return tasksCollection.get(id)?.statusId as string | undefined;
+        }, id),
+      { timeout: 25_000 },
+    )
+    .toBe(statusId);
+
 /** The fixture's board with an empty active column, Testing, between Build and Review. */
 async function withTesting(page: Page) {
   const board = await fixture(page);
@@ -74,6 +90,8 @@ test.describe('desktop', () => {
   test('a column set to auto-collapse folds while empty, takes a drop as a strip and opens with it', async ({
     page,
   }) => {
+    // Another device's moves can take most of a minute between them (`waitForMove`).
+    test.slow();
     const board = await withTesting(page);
     await collapse(page, 'Testing').click({ button: 'right' });
     await page.getByRole('menuitemcheckbox', { name: AUTO }).click();
@@ -96,6 +114,7 @@ test.describe('desktop', () => {
 
     // Emptied from another device, it folds again.
     await board.move(board.ids['Earlier position']!, board.testing, board.status('Build'));
+    await waitForMove(page, board.ids['Earlier position']!, board.status('Build'));
     await expect(expand(page, 'Testing')).toBeVisible();
 
     // Opened by hand while empty, it stays open, and the setting is kept on the device.
@@ -111,8 +130,10 @@ test.describe('desktop', () => {
     await page.keyboard.press('Escape');
     // The next card in and out ends the fold made by hand.
     await board.move(board.ids['Review this']!, board.status('Review'), board.testing);
+    await waitForMove(page, board.ids['Review this']!, board.testing);
     await expect(region(page, 'Testing').getByRole('article')).toHaveCount(1);
     await board.move(board.ids['Review this']!, board.testing, board.status('Review'));
+    await waitForMove(page, board.ids['Review this']!, board.status('Review'));
     await expect(expand(page, 'Testing')).toBeVisible();
   });
 

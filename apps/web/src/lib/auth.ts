@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core';
+import { API_PROTOCOL_HEADER } from '@throw/shared';
 import { inferAdditionalFields } from 'better-auth/client/plugins';
 import { createAuthClient } from 'better-auth/react';
 import { z } from 'zod';
@@ -431,6 +432,14 @@ export const authClient = createAuthClient({
       context.headers.has('authorization') || /\/(sign-in|sign-up)\//.test(String(context.url))
         ? context
         : { ...context, credentials: 'omit' as const },
+    // Better Auth forgets the session over any 401 to this. The server answers null for one that has
+    // ended, so a 401 without its mark is a proxy's, and the last answer stands (ADR 0003).
+    onResponse: ({ request, response }) =>
+      response.status === 401 &&
+      !response.headers.has(API_PROTOCOL_HEADER) &&
+      /\/get-session(\?|$)/.test(String(request.url))
+        ? new Response(null, { status: 503 })
+        : response,
     onSuccess: (context) => {
       const token = context.response.headers.get('set-auth-token');
       const url = String(context.request.url);

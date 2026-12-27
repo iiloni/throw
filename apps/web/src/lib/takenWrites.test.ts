@@ -272,6 +272,58 @@ describe('a page that opens after a write was taken', () => {
     expect(kept.taken.size).toBe(0);
   });
 
+  it('says that it covers a row until that shows as it streamed, or it is given up', async () => {
+    const kept = await closedInBetween();
+    const page = kept.open();
+    const seen: [boolean, string | undefined][] = [];
+    page.writes.onCovered(() => seen.push([page.writes.isCovered('notes'), page.text()]));
+    expect(page.writes.isCovered('notes')).toBe(false);
+    await page.writes.restore();
+    expect(seen).toEqual([[true, 'mine']]);
+    expect(page.writes.isCovered('others')).toBe(false);
+    page.stream(at('20_0'), { id: 'a', text: 'newer' }, 7, 8);
+    expect(page.writes.isCovered('notes')).toBe(true);
+    await settle();
+    expect(seen.length).toBeGreaterThan(1);
+    for (const each of seen.slice(1)) expect(each).toEqual([false, 'newer']);
+
+    const other = await closedInBetween();
+    const later = other.open();
+    await later.writes.restore();
+    later.stream(at('10_0'), { id: 'a', text: 'old' });
+    await vi.advanceTimersByTimeAsync(GIVE_UP_MS);
+    expect(later.writes.isCovered('notes')).toBe(true);
+    later.stream(at('10_0'), { id: 'a', text: 'old' });
+    await settle();
+    expect(later.writes.isCovered('notes')).toBe(false);
+  });
+
+  it('says so too while another write holds back the row that has streamed', async () => {
+    const kept = await closedInBetween();
+    const page = kept.open();
+    await page.writes.restore();
+    const seen: (string | undefined)[] = [];
+    page.writes.onCovered(() => page.writes.isCovered('notes') || seen.push(page.text()));
+    const sent = page.send();
+    page.stream(at('20_0'), { id: 'a', text: 'newer' }, 7, 8);
+    await settle();
+    expect(page.text()).toBe('mine');
+    expect(page.writes.isCovered('notes')).toBe(true);
+    sent();
+    await settle();
+    expect(page.text()).toBe('newer');
+    expect(page.writes.isCovered('notes')).toBe(false);
+    expect(new Set(seen)).toEqual(new Set(['newer']));
+  });
+
+  it('does not say so of one that this page sent', async () => {
+    const page = device().open();
+    await page.take('w', 'mine', 7);
+    page.writes.show('w');
+    expect(page.text()).toBe('mine');
+    expect(page.writes.isCovered('notes')).toBe(false);
+  });
+
   it('shows the later of two changes to a row, in whichever order they are read', async () => {
     const kept = device();
     kept.saved.position = at('10_0');

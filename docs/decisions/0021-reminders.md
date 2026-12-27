@@ -103,7 +103,7 @@ notification's Snooze reaches the outbox at once.
 The native service rings for the active account. Switching accounts cancels its alarms
 and posted notifications and removes its native bearer token. Unsent snoozes stay scoped
 to the departing account until it returns. Signing out also erases its pending snoozes.
-A 401 ends background refresh for that session. Android's Automatic clock setting
+The server's own 401 ends background refresh for that session (ADR 0003). Android's Automatic clock setting
 follows the system's 12- or 24-hour clock.
 
 The web slice syncs `reminders` into a persisted collection and writes set, snooze
