@@ -90,6 +90,8 @@ class IndexedDBOutbox extends IndexedDBAdapter implements OutboxStorage {
   private readonly gone = new Set<string>();
   /** Those this page has stored or read. */
   private readonly known = new Set<string>();
+  /** Transactions that wait for this page to hear what they read, which makes others wait too. */
+  private readonly unheard = new Set<{ transaction: IDBTransaction; gaveWay: boolean }>();
   /** Settles as the transaction does, which `work` may still add to once it has an answer. */
   private readonly waitForAll: (store: IDBObjectStore, work: () => void) => Promise<void>;
 
@@ -103,11 +105,22 @@ class IndexedDBOutbox extends IndexedDBAdapter implements OutboxStorage {
     this.waitForAll = this['waitForWrite'].bind(this);
     // A change is on the screen by now, so a reload must not lose it.
     // biome-ignore lint/complexity/useLiteralKeys: private.
-    this['waitForWrite'] = (asked: IDBObjectStore, write: () => void) =>
-      this.waitForAll(asked, () => {
+    this['waitForWrite'] = (asked: IDBObjectStore, write: () => void) => {
+      // Nor may it wait behind one that is undone if this page goes away. That one is made again.
+      for (const work of this.unheard) {
+        try {
+          work.transaction.abort();
+          work.gaveWay = true;
+        } catch {
+          // It has ended already, so nothing waits behind it.
+        }
+      }
+      this.unheard.clear();
+      return this.waitForAll(asked, () => {
         write();
         commitNow(asked);
       });
+    };
     // biome-ignore lint/complexity/useLiteralKeys: private.
     const open = this['openDB'].bind(this);
     // Another tab signing the account out deletes the outbox. A connection kept open would hold
@@ -162,17 +175,38 @@ class IndexedDBOutbox extends IndexedDBAdapter implements OutboxStorage {
     forget: async (id: string, value?: string) => {
       this.refuseWhileSigningOut();
       if (value === undefined) return this.delete(takenKey(id));
-      // biome-ignore lint/complexity/useLiteralKeys: private.
-      const store = await this['getStore']('readwrite');
+      await this.revise(takenKey(id), (kept) => (kept === value ? null : kept));
+    },
+    revise: (id: string, revise: (value: string) => string) =>
+      this.again(() => this.revise(takenKey(id), revise)),
+  };
+
+  /** Stores what `revise` makes of an entry, or deletes it for null. Not one that is not there. */
+  private async revise(key: string, revise: (value: string) => string | null): Promise<void> {
+    this.refuseWhileSigningOut();
+    // biome-ignore lint/complexity/useLiteralKeys: private.
+    const store = await this['getStore']('readwrite');
+    const work = { transaction: store.transaction, gaveWay: false };
+    this.unheard.add(work);
+    try {
       await this.waitForAll(store, () => {
-        const kept = store.get(takenKey(id));
-        kept.onsuccess = () => {
-          if (kept.result === value) store.delete(takenKey(id));
+        const asked: IDBRequest<string | undefined> = store.get(key);
+        asked.onsuccess = () => {
+          const kept = asked.result;
+          const next = kept === undefined ? undefined : revise(kept);
+          if (next === null) store.delete(key);
+          else if (next !== undefined && next !== kept) store.put(next, key);
           commitNow(store);
+          this.unheard.delete(work);
         };
       });
-    },
-  };
+    } catch (error) {
+      if (!work.gaveWay) throw error;
+      return this.revise(key, revise);
+    } finally {
+      this.unheard.delete(work);
+    }
+  }
 
   /** The outbox may be deleted by then, and opening it again would make it anew. */
   private refuseWhileSigningOut() {

@@ -64,7 +64,8 @@ once the page has heard that this worked, after every earlier transaction on the
 if the page goes away first. A page that is busy drawing hears late, so a reload, a closed tab or the
 end of the app just after a change could lose it. Every transaction on the outbox is therefore
 committed as it is made (`commitNow` in `lib/localStore.ts`). So are the reads, since changes wait
-behind them. One that writes after it has read (`forget`) is committed in the read's answer. "1
+behind them. One that writes after it has read (`forget` and `revise`) is committed in the read's
+answer. A change made before that answer undoes it, goes first, and has it made again after. "1
 unsaved" means that the server does not have the change yet, not that the device doesn't. There are two
 exceptions (below): a tab without the outbox stores nothing, and one that is just taking it over stores
 a change only once it has read what was left there.
@@ -139,6 +140,19 @@ with the stream until the write's own transaction arrives. A page shows a write 
 left only when its saved rows are in the same log and no further along than that. Shown are the
 fields the request set, not the whole row, and of a task not the ones the server refused. The next
 edit of a task therefore replaces what the server has, and its check (ADR 0005) stays as it was.
+
+Tabs that follow the same write share its record, and each reads the log at its own speed. So a tab
+that has read on compares its place with the one that is kept, change by change, in one IndexedDB
+transaction (`revise` in `lib/localStore.ts`), and a record that another tab has forgotten stays gone.
+Every place a tab has is right, so the choice cannot put the write over something newer. It decides
+whether a page that opens offline can show the write.
+
+- In one log the later place wins, as the saved rows may be that far along.
+- Offsets of two logs cannot be compared. The place in the log of the saved rows wins, since a page can
+  use no other. A tab takes a place in a new log only once that log's rows are saved, so the first one it
+  has there replaces what is kept, however far along that was. While a tab goes on in the log it kept a
+  place in before, a kept place in another log stays: a tab that has moved to a newer log left it.
+- Any place wins over none.
 
 The place is not known (`sentAt` is null) for a write sent before the device has read anything, as
 right after signing in. The first snapshot settles it: Electric says which transactions a snapshot
@@ -267,7 +281,9 @@ devices drop and resync that collection.
   kept, since nothing says where in the log it is: those listed above, and every change on a server up to
   v0.5.4. Nor is an edit that was queued by an app up to v0.5.4, or one whose log another tab has saved
   more of since: the saved rows may have it, and something newer. All of them are right again once the
-  device syncs. An older build neither sends nor loses them, but
+  device syncs. The same goes for a change followed by two tabs of which one runs a build from before
+  places were compared, as that one still sets the place back, and by two that save the rows of two
+  different new logs at the same moment. An older build neither sends nor loses them, but
   does not show them offline, and counts them as unsynced when signing out. Two open tabs that edit the
   same comment at once still race: the later save wins. Postgres numbers transactions as they start, so
   of two at once the lower can be committed last. Its change is then not shown until it streams too, a

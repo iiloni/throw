@@ -30,7 +30,9 @@ paths:
    until its rows are saved on the device (`lib/takenWrites.ts`).
    Every transaction on the outbox's IndexedDB, a read too, is committed as it is made (`commitNow` in
    `lib/localStore.ts`), or a reload just after a change could lose it (ADR 0002). One that writes
-   after a read is committed in that read's `onsuccess`, since nothing can be added after a commit.
+   after a read is committed in that read's `onsuccess`, since nothing can be added after a commit. Put
+   it in `unheard`, as `IndexedDBOutbox.revise` does, so that a change made meanwhile goes first.
+   Tabs share the record of a taken write: once it is stored, change it only through `revise`.
 5. IDs are UUIDv7 and are generated **on the client** so rows can be created offline.
 6. Components call actions in `apps/web/src/lib` (such as `lib/projects.ts`) rather than
    mutating a collection directly. Those actions wrap their changes in `write()`; collections
