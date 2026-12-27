@@ -123,6 +123,7 @@ import {
   RESET_HOLD_MS,
   type Steady,
   steadyRows,
+  useSameRows,
   useSteadyRows,
 } from './steadyRows';
 import {
@@ -1963,8 +1964,10 @@ export function useTaskTimeline(taskId: string) {
       q.from({ comment: commentsCollection }).where(({ comment }) => eq(comment.taskId, taskId)),
     [taskId],
   );
+  const entryRows = useSameRows(entries.data ?? emptyActivity);
+  const commentRows = useSameRows(comments.data ?? emptyComments);
   return {
-    timeline: taskTimeline(entries.data ?? [], comments.data ?? []),
+    timeline: useMemo(() => taskTimeline(entryRows, commentRows), [entryRows, commentRows]),
     isLoading: entries.isLoading || comments.isLoading,
   };
 }
@@ -1977,18 +1980,18 @@ export function useTags(projectId: string) {
     [projectId],
   );
   // Keep the result stable between sync changes: the board adapts it in a layout effect.
-  return { tags: data ?? emptyTags, isLoading };
+  return { tags: useSameRows(data ?? emptyTags), isLoading };
 }
 /** Every tag of the user's projects, for the workspace board's cards. */
 export function useAllTags() {
   const { data, isLoading } = useLiveQuery((q) => q.from({ tag: tagsCollection }));
-  return { tags: data ?? emptyTags, isLoading };
+  return { tags: useSameRows(data ?? emptyTags), isLoading };
 }
 
 /** Every secondary tag assignment, for board cards and search. */
 export function useAllTaskTags() {
   const { data, isLoading } = useLiveQuery((q) => q.from({ assignment: taskTagsCollection }));
-  return { taskTags: data ?? emptyTaskTags, isLoading };
+  return { taskTags: useSameRows(data ?? emptyTaskTags), isLoading };
 }
 const emptyTaskTags: TaskTag[] = [];
 
@@ -2018,7 +2021,7 @@ export function useProjectTaskTags(projectId: string) {
         .where(({ assignment }) => eq(assignment.projectId, projectId)),
     [projectId],
   );
-  return data ?? emptyTaskTags;
+  return useSameRows(data ?? emptyTaskTags);
 }
 
 export function useTaskTags(taskId: string) {
@@ -2029,7 +2032,7 @@ export function useTaskTags(taskId: string) {
         .where(({ assignment }) => eq(assignment.taskId, taskId)),
     [taskId],
   );
-  return { taskTags: data ?? emptyTaskTags, isLoading };
+  return { taskTags: useSameRows(data ?? emptyTaskTags), isLoading };
 }
 
 const emptyReactions: CommentReaction[] = [];

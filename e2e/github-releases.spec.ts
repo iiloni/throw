@@ -4,6 +4,7 @@ import { STARTER_STATUSES } from '../packages/shared/src/statuses';
 import { fixture } from './board-helpers';
 import { expect, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, createAccount, shapeRows } from './helpers';
+import { endOpenRequests } from './server-connection';
 
 test('manual releases and lightweight tags survive disconnect and stay project scoped @api', async ({
   request,
@@ -145,6 +146,7 @@ test('a task is put in and taken out of releases, connected or not', async ({
   await expect.poll(bindings).toBe(2);
   // Offline they can be read, not changed.
   await context.setOffline(true);
+  await endOpenRequests(page);
   await expect(page.locator('[data-github-note]')).toContainText('You are offline.');
   await expect(first).toBeDisabled();
   await context.setOffline(false);

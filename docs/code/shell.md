@@ -41,6 +41,9 @@ through it, and from when their rows are on screen (`Stream.shown` in `lib/shape
 - The silence ends when an answer's headers arrive (`downloading`, from `compatibleShapeFetch`), so
   one that is slow to download still counts as on its way.
 - A shape that the server lacks is not waited for (`leaveOut`).
+- A start goes on from the device's rows, and a collection takes a snapshot instead when some have moved
+  out (`docs/rules/sync.md`). It is behind until the snapshot is on screen. Parts of an answer that
+  Electric still asks for on behalf of the ended stream do not count (`follow`).
 
 `SyncIndicator/SyncingPill.tsx` draws it, in `DrawerHost` on a phone and above the rail's foot in
 `AppShell`, and `SyncingAnnouncement` tells screen readers. The other states are `SyncIndicator`'s,

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createCatchUp,
   GIVE_UP_MS,
@@ -265,6 +265,49 @@ it('ignores rows of an earlier answer once the stream asks anew', async () => {
   await tasks.drawRows();
   await pass(5000);
   expect(catchUp.isShown()).toBe(true);
+});
+
+describe('a stream that ended while Electric had asked for its next part', () => {
+  /** That part, which nobody waits for. Returns how to answer it. */
+  function askPart(shape: string) {
+    const part = Promise.withResolvers<Response>();
+    void catchUp.follow(() => part.promise)(
+      `https://throw.example/api/shapes/${shape}?offset=5_0&handle=ended`,
+    );
+    return async (response: Response) => {
+      part.resolve(response);
+      await pass(0);
+    };
+  }
+  const notAll = () => new Response('[]');
+
+  it('does not count once the new one is in sync', async () => {
+    await current('tasks');
+    const answer = askPart('tasks');
+    await pass(SHOW_AFTER_MS);
+    expect(catchUp.isShown()).toBe(false);
+    await answer(notAll());
+    await pass(SHOW_AFTER_MS);
+    expect(catchUp.isShown()).toBe(false);
+  });
+
+  it('neither ends nor prolongs the wait for the new one', async () => {
+    const tasks = stream('tasks');
+    const answer = askPart('tasks');
+    tasks.ask();
+    await answer(upToDate());
+    await pass(SHOW_AFTER_MS + LINGER_MS);
+    expect(catchUp.isShown()).toBe(true);
+    await tasks.answer();
+    // Asked for between the new one's answer and its rows.
+    const answerNext = askPart('tasks');
+    await answerNext(notAll());
+    await tasks.commit();
+    expect(catchUp.isShown()).toBe(true);
+    tasks.ask({ live: true });
+    await pass(MIN_SHOWN_MS);
+    expect(catchUp.isShown()).toBe(false);
+  });
 });
 
 it('gives up on a stream that keeps failing, and mentions it again after a return', async () => {

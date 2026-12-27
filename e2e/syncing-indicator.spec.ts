@@ -1,4 +1,4 @@
-import { card, workspaceFixture } from './board-helpers';
+import { addWorkspace, card, workspaceFixture } from './board-helpers';
 import { expect, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, waitForDeviceSync } from './helpers';
 
@@ -104,6 +104,46 @@ test('says that changes may still arrive after a reload and after a return', asy
   letGo();
   await expect(syncing(page)).toBeHidden({ timeout: APP_LOAD_TIMEOUT });
   expect(await card(page, 'Bake rolls').count()).toBe(1);
+});
+
+test('stays until all tasks are there when a start has to download them again', async ({
+  page,
+}) => {
+  test.slow();
+  const fixture = await workspaceFixture(page);
+  const { headers, ids } = fixture;
+  const other = await addWorkspace(page, headers);
+  await waitForSavedTasks(page, [ids['Bake bread']!, other.task]);
+  const address = page.url();
+  // Closed, while the user leaves a workspace: its tasks move out of what the device has saved.
+  await page.goto('about:blank');
+  const removed = await page.request.delete(`/api/workspaces/${other.workspace}`, { headers });
+  expect(removed.status()).toBe(200);
+
+  let letGo = () => {};
+  const held = new Promise<void>((resolve) => {
+    letGo = resolve;
+  });
+  let downloads = 0;
+  await page.route(/\/api\/shapes\/tasks\b.*[?&]offset=-1\b/, async (route) => {
+    downloads += 1;
+    await held;
+    await route.fallback().catch(() => {});
+  });
+  await page.goto(address);
+  await expect.poll(() => downloads, { timeout: APP_LOAD_TIMEOUT }).toBe(1);
+  await expect(card(page, 'Bake bread')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  await expect(syncing(page)).toBeVisible();
+  // Longer than the other tables take, and than it would stay for them.
+  await page.waitForTimeout(3000);
+  await expect(syncing(page)).toBeVisible();
+  letGo();
+  await expect(syncing(page)).toBeHidden({ timeout: APP_LOAD_TIMEOUT });
+  const shown = await page.evaluate(async () => {
+    const { tasksCollection } = await import(/* @vite-ignore */ '/src/lib/collections.ts');
+    return [...tasksCollection.keys()].map(String).sort();
+  });
+  expect(shown).toEqual(Object.values(ids).sort());
 });
 
 test('can be seen on every screen', async ({ page, isMobile }) => {

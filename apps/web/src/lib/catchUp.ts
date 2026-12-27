@@ -22,6 +22,7 @@ type Log = {
 };
 
 type Stream = {
+  log: Log;
   /**
    * `behind`: the server has not said yet that this is all. `arriving`: it has, and the rows are
    * not on screen yet. `unsure`: it was current until the connection was lost.
@@ -31,6 +32,8 @@ type Stream = {
   asks: boolean;
   /** A request is out that the server may hold until there is a change. */
   held: boolean;
+  /** Counts its requests, of which only the last one's answer says how far along it is. */
+  requests: number;
   /** Counts the times it began to catch up, so that rows of an earlier one do not end this one. */
   turn: number;
   givenUp: boolean;
@@ -112,15 +115,32 @@ export function createCatchUp() {
       stream.silence = setTimeout(() => progressed(stream, 'current'), SILENCE_MS);
   }
 
+  /** The server has said that this is all. Once those rows are on screen, the stream is current. */
+  function drawing(stream: Stream) {
+    if (stream.state !== 'arriving') return;
+    const { turn } = stream;
+    void stream.log.shown().then(() => {
+      if (stream.turn === turn && stream.state === 'arriving') progressed(stream, 'current');
+    });
+  }
+
+  /** Returns the number of the request. */
   function asked(stream: Stream, live: boolean) {
     stream.asks = true;
     stream.held = live;
+    stream.requests += 1;
     if (!live) {
       stream.turn += 1;
       stream.state = 'behind';
+    } else if (stream.state === 'behind') {
+      // Electric asks this only once it has everything, so it was a part of an ended stream that
+      // came in between and said otherwise.
+      progressed(stream, 'arriving');
+      drawing(stream);
     }
     awaitSilence(stream);
     update();
+    return stream.requests;
   }
 
   function answered(stream: Stream, { status, headers }: Response) {
@@ -166,36 +186,40 @@ export function createCatchUp() {
      */
     watch(shape: string, log: Log, expected: boolean) {
       const stream: Stream = {
+        log,
         state: expected ? 'behind' : 'current',
         asks: expected,
         held: false,
+        requests: 0,
         turn: 0,
         givenUp: false,
       };
       streams.set(shape, stream);
-      log.onCaughtUp(() => {
-        if (stream.state !== 'arriving') return;
-        const { turn } = stream;
-        void log.shown().then(() => {
-          if (stream.turn === turn && stream.state === 'arriving') progressed(stream, 'current');
-        });
-      });
+      log.onCaughtUp(() => drawing(stream));
       update();
     },
 
-    /** Notes what the followed streams ask and are answered, and changes neither. */
+    /**
+     * Notes what the followed streams ask and are answered, and changes neither. A collection that
+     * starts over (`Stream.takeSnapshot` in `shapeLog.ts`) has a new stream, while Electric can still
+     * ask for a part that the old one had asked for ahead of time. Those do not count.
+     */
     follow(fetchShape: typeof fetch): typeof fetch {
       return async (input, init) => {
         const stream = streamOf(input);
         if (!stream) return fetchShape(input, init);
         const url = new URL(input instanceof Request ? input.url : input.toString(), location.href);
-        asked(stream, url.searchParams.get('live') === 'true');
+        const live = url.searchParams.get('live') === 'true';
+        // One stream asks for one thing at a time, and a new one from the start.
+        if (stream.held && !live && url.searchParams.get('offset') !== '-1')
+          return fetchShape(input, init);
+        const request = asked(stream, live);
         try {
           const response = await fetchShape(input, init);
-          answered(stream, response);
+          if (request === stream.requests) answered(stream, response);
           return response;
         } catch (error) {
-          failed(stream, signalOf(input, init)?.aborted ?? false);
+          if (request === stream.requests) failed(stream, signalOf(input, init)?.aborted ?? false);
           throw error;
         }
       };

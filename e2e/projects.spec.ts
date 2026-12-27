@@ -1,5 +1,6 @@
 import { expect, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, shapeRows, signUp, switcherItem, waitForShapeRow } from './helpers';
+import { cutOffServer } from './server-connection';
 
 async function openMenu(page: Page, isMobile: boolean) {
   await page
@@ -373,7 +374,7 @@ test('offline workspace and project edits survive reload and replay in order', a
   await expect
     .poll(async () => (await shapeRows(page.request, 'projects', headers)).map((row) => row.name))
     .toEqual(['Existing']);
-  await page.route('**/api/**', (route) => route.abort('connectionfailed'));
+  const server = await cutOffServer(page);
   await openMenu(page, false);
   await page.getByRole('menuitem', { name: 'New workspace', exact: true }).click();
   await page.getByLabel('Workspace name').fill('Offline studio');
@@ -393,7 +394,7 @@ test('offline workspace and project edits survive reload and replay in order', a
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Existing');
   await selectWorkspace(page, 'Offline studio', false);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Edited offline');
-  await page.unroute('**/api/**');
+  await server.up();
   await expect
     .poll(
       async () =>

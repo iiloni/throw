@@ -40,6 +40,14 @@ Electric's collection holds back what streams until the device's rows are loaded
 all of it with the last offset it read. `ShapeLogs.fetchFor` (`lib/shapeLog.ts`) therefore asks for
 nothing more, once a stream has caught up, until those rows are there.
 
+**A start asks only for what has changed.** Electric gives each row of a shape with a subquery "tags",
+which say what let it in, and names those when rows move out, as when the user leaves a workspace. Its
+collection does not save them. So on every start it took a new snapshot of all but the three tables
+filtered by `user_id`: the whole workspace was downloaded, saved and drawn again before the newest change
+showed. A page now goes on from the saved offset without them (`Stream` in `lib/shapeLog.ts`). It takes a
+snapshot when the log says that rows have moved out, or changes a row that the device does not have. The
+saved state keeps saying that the rows had tags, so an older build still takes its snapshot.
+
 If the device's rows cannot be read, or the database has answered nothing for ten seconds while the
 server answers, the collection starts over without the device: that page takes all rows from the
 server and saves none, and the next page tries the device again. Offline, or while sync waits for an
