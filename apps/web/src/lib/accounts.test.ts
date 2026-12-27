@@ -28,6 +28,7 @@ vi.mock('./collections', () => ({ clearLocalData: mocks.clearLocalData }));
 vi.mock('./localStore', () => ({
   deleteLocalDatabase: mocks.deleteLocalDatabase,
   deleteOutbox: mocks.deleteOutbox,
+  isInUse: (error: unknown) => error instanceof DOMException,
   queuedWriteIds: mocks.queuedWriteIds,
 }));
 vi.mock('./shareInbox', () => ({ clearIncomingShares: mocks.clearIncomingShares }));
@@ -328,6 +329,61 @@ describe('signing out', () => {
       expect(mocks.deleteLocalDatabase).toHaveBeenCalledTimes(2);
       expect(mocks.deleteLocalDatabase).toHaveBeenLastCalledWith('gone');
       expect(marked('gone')).toBe(false);
+    });
+
+    describe('still in use by a tab that is closing', () => {
+      const inUse = () => new DOMException('In use', 'NoModificationAllowedError');
+      beforeEach(async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        await signInBoth();
+        localStorage.setItem(auth.removedKey('gone'), 'true');
+        vi.useFakeTimers();
+      });
+      afterEach(() => {
+        vi.useRealTimers();
+        mocks.deleteLocalDatabase.mockReset().mockImplementation(async () => {});
+      });
+
+      it('is deleted a moment later, without another start', async () => {
+        mocks.deleteLocalDatabase.mockRejectedValueOnce(inUse());
+        const finished = accounts.finishSignOuts();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(marked('gone')).toBe(true);
+        await vi.advanceTimersByTimeAsync(200);
+        await finished;
+        expect(marked('gone')).toBe(false);
+        expect(mocks.deleteLocalDatabase).toHaveBeenCalledTimes(2);
+        expect(console.warn).not.toHaveBeenCalled();
+      });
+
+      it('is left to the next start if it is never let go, and holds up no other', async () => {
+        localStorage.setItem(auth.removedKey('other'), 'true');
+        mocks.deleteLocalDatabase.mockImplementation(async (userId) => {
+          if (userId === 'gone') throw inUse();
+        });
+        const finished = accounts.finishSignOuts();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(marked('other')).toBe(false);
+        await vi.advanceTimersByTimeAsync(3000);
+        await finished;
+        expect(marked('gone')).toBe(true);
+        expect(console.warn).toHaveBeenCalledOnce();
+        const tries = mocks.deleteLocalDatabase.mock.calls.length;
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(mocks.deleteLocalDatabase).toHaveBeenCalledTimes(tries);
+      });
+
+      it('is kept once its account has signed in again', async () => {
+        mocks.deleteLocalDatabase.mockRejectedValue(inUse());
+        const finished = accounts.finishSignOuts();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(mocks.deleteLocalDatabase).toHaveBeenCalledOnce();
+        signIn('new-token', { id: 'gone', name: '', email: 'gone@example.com' });
+        await vi.advanceTimersByTimeAsync(3000);
+        await finished;
+        expect(mocks.deleteLocalDatabase).toHaveBeenCalledOnce();
+        expect(mocks.deleteOutbox).toHaveBeenCalledOnce();
+      });
     });
 
     it('is no reason to touch an account that is signed in', async () => {

@@ -20,7 +20,7 @@ import {
 import { clearCommentDrafts } from './commentDrafts';
 import { clearDescriptionDrafts } from './descriptionDrafts';
 import { forgetHeldRemovals, heldRemovalIds } from './heldRemovals';
-import { deleteLocalDatabase, deleteOutbox, queuedWriteIds } from './localStore';
+import { deleteLocalDatabase, deleteOutbox, isInUse, queuedWriteIds } from './localStore';
 import { loadPage, reloadPage } from './pageLoad';
 import { resumePush, stopRinging } from './push';
 import { getServerUrl } from './serverUrl';
@@ -229,31 +229,45 @@ function forgetAccountPreferences(userId: string) {
 }
 
 /**
+ * How long to wait before trying again to delete a database that is in use. The browser lets go of
+ * a closed tab's files a moment after the tab is gone: within 130 ms when it was measured.
+ */
+const TRY_AGAIN_MS = [100, 400, 1500];
+
+/**
  * Deletes what sign-outs left on the device: a database that another tab had open, where that
  * tab was closed before it could delete it as it left. Run as the app starts, signed in or not,
  * since a signed-out account is no longer listed for anyone to try again.
  */
 export async function finishSignOuts() {
   const [before = '', after = ''] = removedKey('\n').split('\n');
-  const userIds = Object.keys(localStorage)
+  let userIds = Object.keys(localStorage)
     .filter((key) => key.startsWith(before) && key.endsWith(after))
     .map((key) => key.slice(before.length, key.length - after.length))
     // Another server's, in a development app that has been built for both.
     .filter((userId) => !userId.includes(':'));
-  for (const userId of userIds) {
-    try {
-      await withAccountStorage(userId, async () => {
-        // One still listed was cut short (`resolveInterruptedSignOut`), or signed in again.
-        if (!isLeaving(userId) || isListed(userId)) return;
-        // First, as the database may still not let go.
-        deleteOutbox(userId);
-        await deleteLocalDatabase(userId);
-        await clearIncomingShares(userId);
-        localStorage.removeItem(removedKey(userId));
-      });
-    } catch (error) {
-      leftBehind(error);
+  for (const wait of [...TRY_AGAIN_MS, null]) {
+    const inUse: string[] = [];
+    for (const userId of userIds) {
+      try {
+        // Not held between tries, or signing in would wait for them.
+        await withAccountStorage(userId, async () => {
+          // One still listed was cut short (`resolveInterruptedSignOut`), or signed in again.
+          if (!isLeaving(userId) || isListed(userId)) return;
+          // First, as the database may still not let go.
+          deleteOutbox(userId);
+          await deleteLocalDatabase(userId);
+          await clearIncomingShares(userId);
+          localStorage.removeItem(removedKey(userId));
+        });
+      } catch (error) {
+        if (wait !== null && isInUse(error)) inUse.push(userId);
+        else leftBehind(error);
+      }
     }
+    if (wait === null || inUse.length === 0) return;
+    userIds = inUse;
+    await new Promise((resolve) => setTimeout(resolve, wait));
   }
 }
 

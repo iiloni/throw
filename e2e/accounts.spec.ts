@@ -344,6 +344,55 @@ test('signing out does not wait for a server that never answers', async ({ page,
   await expect.poll(() => storedFor(page, account)).toEqual({ database: false, outbox: false });
 });
 
+test('what a closing tab still had open is deleted without another start', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'What is left on the device does not depend on the layout.');
+  const gone = { user: { id: 'gone' } } as Account;
+  // A worker has the database's file open, as a tab's does, until the app has failed to delete it.
+  const tab = await page.context().newPage();
+  await tab.goto('/login');
+  await tab.evaluate(async () => {
+    const code = `(async () => {
+      const root = await navigator.storage.getDirectory();
+      const file = await root.getFileHandle('throw-gone.sqlite', { create: true });
+      const handle = await file.createSyncAccessHandle();
+      new BroadcastChannel('in-use').onmessage = () => handle.close();
+      postMessage('open');
+    })()`;
+    const worker = new Worker(URL.createObjectURL(new Blob([code])));
+    await new Promise((resolve) => {
+      worker.onmessage = resolve;
+    });
+    Object.assign(window, { worker });
+    localStorage.setItem('throw-account-removed:gone', 'true');
+  });
+  expect((await storedFor(tab, gone)).database).toBe(true);
+
+  await page.addInitScript(() => {
+    const remove = FileSystemDirectoryHandle.prototype.removeEntry;
+    FileSystemDirectoryHandle.prototype.removeEntry = async function (...args) {
+      try {
+        await remove.apply(this, args);
+      } catch (error) {
+        Object.assign(window, { refused: (error as Error).name });
+        new BroadcastChannel('in-use').postMessage('refused');
+        throw error;
+      }
+    };
+  });
+  await page.goto('/login');
+  await expect.poll(async () => (await storedFor(page, gone)).database).toBe(false);
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('throw-account-removed:gone')))
+    .toBeNull();
+  // The first try did fail.
+  expect(await page.evaluate(() => (window as unknown as { refused?: string }).refused)).toBe(
+    'NoModificationAllowedError',
+  );
+});
+
 test('an address names its account, as a bookmark of it does', async ({ page, isMobile }) => {
   test.skip(isMobile, 'Addresses do not depend on the layout.');
   const first = await signUp(page);
