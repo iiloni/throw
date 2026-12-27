@@ -591,6 +591,14 @@ export function TaskTimeline({
     setWasBeside(besideOn);
     if (besideOn) setBesideSession(besideSession + 1);
   }
+  // So does one in a copy that takes over again before it has gone: the comment was written in
+  // the other copy meanwhile, and an editor left from before would store its older text.
+  const [activeSession, setActiveSession] = useState(0);
+  const [wasActive, setWasActive] = useState(active);
+  if (wasActive !== active) {
+    setWasActive(active);
+    if (active) setActiveSession(activeSession + 1);
+  }
   // Which task the composer is open for: the timeline stays mounted as the pane switches tasks.
   const setComposingFor = composer.set;
   const composing = composer.taskId === task.id;
@@ -890,9 +898,9 @@ export function TaskTimeline({
    * The comment being written: below the thread in its prompt, or filling the pane beside it.
    * Both read the draft as they mount, so moving between them keeps the text.
    */
-  const commentComposer = (filling: boolean, session = 0) => (
+  const commentComposer = (filling: boolean, session: number) => (
     <CommentComposer
-      key={filling ? `beside:${task.id}:${session}` : task.id}
+      key={`${filling ? 'beside' : 'below'}:${task.id}:${session}`}
       bare
       fill={filling}
       draftFor={task.id}
@@ -911,14 +919,17 @@ export function TaskTimeline({
       }
       beside={beside && { on: filling, toggle: () => toggleBeside(!filling) }}
       onSave={(body, files) => {
-        const id = addComment(task.id, body, repliesSupported ? (replyTarget?.id ?? null) : null);
+        const answers = repliesSupported ? replyTargetId : null;
+        const id = addComment(task.id, body, answers);
         storeCommentReply(task.id, null);
         haptics.success();
         void addFiles(task.id, files, id).then(({ ids: kept, failed }) => {
           if (!failed.length) return;
           // They are picked still, for another try, and a comment that was only them goes again.
           stageFiles(task.id, failed);
-          if (!kept.length && !hasCommentText(body)) deleteComment(id);
+          if (kept.length || hasCommentText(body)) return;
+          deleteComment(id);
+          if (answers) storeCommentReply(task.id, answers);
         });
         setComposingFor(null);
         // Before the thread changes: React commits it once this has returned.
@@ -956,7 +967,7 @@ export function TaskTimeline({
           onCompose={compose}
           beside={besideOn}
           onWriteHere={() => toggleBeside(false)}
-          composer={commentComposer(false)}
+          composer={commentComposer(false, activeSession)}
         />
       </div>
       <div

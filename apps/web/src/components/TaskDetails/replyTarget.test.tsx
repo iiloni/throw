@@ -12,7 +12,7 @@ import type { Comment, Project, Status, Task } from '@throw/shared';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { TaskPaneWidthContext } from '@/components/Board/taskMotionContext';
 import { storeCommentDraft, storeCommentReply, useCommentReply } from '@/lib/commentDrafts';
-import { clearStagedFiles, stageFiles } from '@/lib/stagedFiles';
+import { clearStagedFiles, stageChecked, stageFiles } from '@/lib/stagedFiles';
 import { TaskDetails } from './TaskDetails';
 
 /**
@@ -33,6 +33,11 @@ vi.stubGlobal(
 Element.prototype.scrollIntoView = vi.fn();
 
 const synced = vi.hoisted(() => ({ timeline: [] as unknown[] }));
+const fake = vi.hoisted(() => ({
+  addFiles: vi.fn(),
+  written: (text: string) => [{ type: 'paragraph', content: [{ type: 'text', text }] }],
+}));
+const { written } = fake;
 
 vi.mock('@/lib/collections', () => ({
   signedInUserId: 'me',
@@ -55,9 +60,14 @@ vi.mock('@/lib/tasks', () => ({
   trashTask: vi.fn(),
 }));
 vi.mock('@/lib/comments', () => ({ addComment: vi.fn(() => 'posted'), deleteComment: vi.fn() }));
+vi.mock('@/lib/attachFiles', async (original) => ({
+  ...(await original<typeof import('@/lib/attachFiles')>()),
+  addFiles: fake.addFiles,
+}));
 vi.mock('@/lib/commentReads', () => ({ useMarkCommentsRead: vi.fn() }));
 vi.mock('@/lib/compatibility', async (original) => ({
   ...(await original<typeof import('@/lib/compatibility')>()),
+  useAttachmentsSupport: () => true,
   useCommentRepliesSupport: () => true,
   useCommentReactionsSupport: () => false,
 }));
@@ -97,8 +107,23 @@ vi.mock('@/components/TaskRelations/TaskRelations', () => ({
 vi.mock('./TaskDescription', () => ({ TaskDescription: () => null }));
 vi.mock('./TaskDrawer', () => ({ TaskDrawer: () => null }));
 vi.mock('@/components/DescriptionEditor/LazyDescriptionEditor', () => ({
-  LazyDescriptionEditor: ({ editable }: { editable?: boolean }) =>
-    editable ? <div contentEditable data-testid="editor" /> : null,
+  // Reads its content as it mounts and tells of each change, as the real one does.
+  LazyDescriptionEditor: ({
+    editable,
+    initialContent,
+    onChange,
+  }: {
+    editable?: boolean;
+    initialContent: { content: { text: string }[] }[] | null;
+    onChange?: (document: unknown) => void;
+  }) =>
+    editable ? (
+      <input
+        data-testid="editor"
+        defaultValue={initialContent?.[0]?.content[0]?.text ?? ''}
+        onChange={(event) => onChange?.(written(event.currentTarget.value))}
+      />
+    ) : null,
 }));
 
 const project: Project = {
@@ -148,11 +173,10 @@ const answered: Comment = {
   taskId: 'task-1',
   userId: 'someone',
   viaTokenName: null,
-  body: [{ type: 'paragraph', content: [{ type: 'text', text: 'Which one?' }] }],
+  body: written('Which one?') as never,
   createdAt: '2026-10-15T00:00:00Z',
   editedAt: null,
 };
-const draft = [{ type: 'paragraph', content: [{ type: 'text', text: 'This one' }] }];
 
 /** Wide enough for the workspace, whose timeline has a pane of its own; and too narrow for it. */
 const WIDE = 1600;
@@ -165,13 +189,16 @@ const at = (width: number) => (
 const copies = () => document.querySelectorAll('[data-task-timeline]').length;
 const inPane = () => document.querySelector<HTMLElement>('[data-task-timeline="pane"]');
 const inCard = () => document.querySelector<HTMLElement>('[data-task-timeline=""]');
+const editor = (copy: HTMLElement | null) => within(copy!).getByTestId<HTMLInputElement>('editor');
+const type = (copy: HTMLElement | null, text: string) =>
+  fireEvent.change(editor(copy), { target: { value: text } });
 const banner = (copy: HTMLElement | null) => copy?.querySelector('[data-reply-banner]') ?? null;
 const press = (copy: HTMLElement | null, name: RegExp | string) =>
   fireEvent.click(within(copy!).getByRole('button', { name }));
 /** The comment the task's reply answers. A banner let go still shows while it folds. */
 const answers = () => renderHook(() => useCommentReply('task-1')).result.current;
 /** One copy takes over from the other on a spring, and the other then goes. */
-const settled = () => waitFor(() => expect(copies()).toBe(1), { timeout: 5000 });
+const settled = () => waitFor(() => expect(copies()).toBe(1), { timeout: 3000 });
 
 beforeEach(() => {
   localStorage.clear();
@@ -180,22 +207,20 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-it('keeps the comment answered as the task widens and narrows, before anything is typed', async () => {
-  const { rerender } = render(at(NARROW));
-  press(inCard(), 'Reply');
-  expect(banner(inCard())).toBeInTheDocument();
+it.each([
+  ['widens', NARROW, WIDE],
+  ['narrows', WIDE, NARROW],
+])('keeps the comment answered as the task %s, before anything is typed', async (_, from, to) => {
+  const shown = (width: number) => (width === WIDE ? inPane() : inCard());
+  const { rerender } = render(at(from));
+  press(shown(from), 'Reply');
+  expect(banner(shown(from))).toBeInTheDocument();
 
-  rerender(at(WIDE));
+  rerender(at(to));
   expect(copies()).toBe(2);
   await settled();
   expect(answers()).toBe(answered.id);
-  expect(banner(inPane())).toBeInTheDocument();
-
-  rerender(at(NARROW));
-  expect(copies()).toBe(2);
-  await settled();
-  expect(answers()).toBe(answered.id);
-  expect(banner(inCard())).toBeInTheDocument();
+  expect(banner(shown(to))).toBeInTheDocument();
 });
 
 it('keeps it for a reply begun while the task is still widening', async () => {
@@ -232,11 +257,54 @@ it.each(['text', 'a file'])('keeps it with a draft of %s while the task is close
   const { unmount } = render(at(NARROW));
   press(inCard(), 'Reply');
   act(() => {
-    if (what === 'text') storeCommentDraft('task-1', draft as never);
+    if (what === 'text') storeCommentDraft('task-1', written('This one') as never);
     else stageFiles('task-1', [new File(['x'], 'notes.txt')]);
   });
   unmount();
   render(at(NARROW));
   press(inCard(), 'Resume comment draft');
   expect(banner(inCard())).toBeInTheDocument();
+});
+
+it('keeps it with a file that is still being checked as the task closes', async () => {
+  const { unmount } = render(at(NARROW));
+  press(inCard(), 'Reply');
+  let accept = (_files: File[]) => {};
+  const check = new Promise<File[]>((resolve) => {
+    accept = resolve;
+  });
+  let staged = Promise.resolve();
+  act(() => {
+    staged = stageChecked('task-1', check);
+  });
+  unmount();
+  accept([new File(['x'], 'notes.txt')]);
+  await staged;
+  render(at(NARROW));
+  press(inCard(), 'Resume comment draft');
+  expect(banner(inCard())).toBeInTheDocument();
+});
+
+it('gives it back with files that the device could not keep', async () => {
+  const file = new File(['x'], 'notes.txt');
+  fake.addFiles.mockResolvedValue({ ids: [], failed: [file] });
+  render(at(NARROW));
+  press(inCard(), 'Reply');
+  act(() => stageFiles('task-1', [file]));
+  press(inCard(), 'Send');
+  fireEvent.click(await within(inCard()!).findByRole('button', { name: 'Resume comment draft' }));
+  expect(answers()).toBe(answered.id);
+});
+
+it('shows all that was typed when the task narrows again while it is still widening', async () => {
+  const { rerender } = render(at(NARROW));
+  press(inCard(), /Write a comment/);
+  type(inCard(), 'First');
+  const copy = inCard();
+  rerender(at(WIDE));
+  type(inPane(), 'First and more');
+  rerender(at(NARROW));
+  // The card's copy never went.
+  expect(inCard()).toBe(copy);
+  expect(editor(inCard()).value).toBe('First and more');
 });

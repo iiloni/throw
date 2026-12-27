@@ -44,6 +44,11 @@ export const useStagedFiles = (draft: string) => (drafts.use()[draft] ?? empty).
 /** Whether files are still being checked for the draft, which must not be sent without them. */
 export const useIsStaging = (draft: string) => (drafts.use()[draft] ?? empty).checking > 0;
 export const readStagedFiles = (draft: string) => read(draft).files;
+/** Whether the draft has files, or some that are still being checked for it. */
+export const holdsFiles = (draft: string) => {
+  const { files, checking } = read(draft);
+  return files.length > 0 || checking > 0;
+};
 
 export const stageFiles = (draft: string, files: readonly File[]) =>
   change(draft, {

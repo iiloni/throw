@@ -92,7 +92,7 @@ import { useShownReleaseBindings } from '@/lib/releaseBindings';
 import { removeReminder, snoozeReminder } from '@/lib/reminders';
 import { useShortcut } from '@/lib/shortcuts';
 import { snoozeUntil } from '@/lib/snooze';
-import { readStagedFiles } from '@/lib/stagedFiles';
+import { holdsFiles } from '@/lib/stagedFiles';
 import { usePersistentState } from '@/lib/storage';
 import { createTask, restoreTask, sendTask, trashTask } from '@/lib/tasks';
 import { cn } from '@/lib/utils';
@@ -272,7 +272,7 @@ export function TaskDetails({
   useEffect(() => {
     const id = task.id;
     const letGo = () => {
-      if (!readCommentDraft(id) && !readStagedFiles(id).length) storeCommentReply(id, null);
+      if (!readCommentDraft(id) && !holdsFiles(id)) storeCommentReply(id, null);
     };
     if (!composing) return letGo();
     return letGo;
