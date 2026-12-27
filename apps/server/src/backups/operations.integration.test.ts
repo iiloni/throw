@@ -21,7 +21,7 @@ import { ZipWriter } from './zip';
 
 const lasting = vi.hoisted(() => ({ value: true }));
 vi.mock('../lib/lastingDir', () => ({ isLastingDir: async () => lasting.value }));
-vi.mock('./lockTimeout', () => ({ LOCK_TIMEOUT_MS: 2000 }));
+vi.mock('./lockTimeout', () => ({ LOCK_TIMEOUT_MS: 2000, ANSWER_TIMEOUT_MS: 5000 }));
 vi.mock('node:fs/promises', async (actual) => {
   const fs = await actual<typeof import('node:fs/promises')>();
   return {
@@ -424,7 +424,9 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
   async function proxied() {
     const real = new URL(config.databaseUrl);
     const sockets: Socket[] = [];
+    let away = false;
     const proxy = createServer((client) => {
+      if (away) return void client.on('error', () => {}).end();
       const server = createConnection(Number(real.port || 5432), real.hostname);
       for (const socket of [client, server]) sockets.push(socket.on('error', () => {}));
       client.pipe(server).pipe(client);
@@ -433,16 +435,23 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
     const url = new URL(real);
     url.hostname = '127.0.0.1';
     url.port = String((proxy.address() as AddressInfo).port);
-    const cut = () => {
-      proxy.close();
+    /** One that `listens` on takes connections all the same, and closes them. */
+    const cut = (listens = false) => {
+      away = true;
+      if (!listens) proxy.close();
       for (const socket of sockets) socket.destroy();
     };
     return { url: url.href, cut };
   }
 
-  it.each(['restore', 'query'])(
-    'ends when Postgres goes away while a %s waits for it',
-    async (kind) => {
+  it.each([
+    ['restore', 'Postgres', false],
+    ['query', 'Postgres', false],
+    ['restore', 'only what is behind a proxy', true],
+    ['query', 'only what is behind a proxy', true],
+  ])(
+    'ends when a %s waits for an answer and %s goes away',
+    async (kind, _, listens) => {
       const archive = await openArchive(at(await createBackup(config, databaseOnly)));
       const workDir = await mkdtemp(join(dir, 'work-'));
       const dumpFile = join(workDir, DATABASE);
@@ -465,8 +474,8 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
         await expect
           .poll(async () => (await waiting()).length, { timeout: 15_000, interval: 50 })
           .toBe(1);
-        cut();
-        const never = new Promise((resolve) => setTimeout(resolve, 12_000, 'still running'));
+        cut(listens);
+        const never = new Promise((resolve) => setTimeout(resolve, 20_000, 'still running'));
         expect(await Promise.race([outcome, never])).toBe('failed');
       } finally {
         cut();
@@ -548,7 +557,7 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
   it('starts once as much is free as it said it needs', async () => {
     const name = await createBackup(config, databaseOnly);
     await sql`UPDATE attachments SET name = 'later.png'`;
-    free(1);
+    free(40);
     const refusal = await restoreBackup(config, at(name)).catch((error: Error) => error.message);
     const needed = Number(/needs about (\d+) MB of free space/.exec(String(refusal))?.[1]);
     // One more, as the database may have grown a little since: autovacuum adds to it.
@@ -567,12 +576,13 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
       expect(await safetyBackups()).toEqual([]);
       expect(await scratch()).toEqual([]);
     };
-    // Ten times the size and the safety backup, but not the dump, beside what always stays free.
-    vi.mocked(statfs).mockResolvedValue({ bavail: 11 * size! + 32 * MB, bsize: 1 } as never);
+    // Almost ten times the size and the safety backup, beside what always stays free.
+    disk(10.9 * size! + 32 * MB);
     await refused();
     // Checked again once the scratch database is there, of more than 8 MB. The rest takes eight
     // times that.
-    vi.mocked(statfs).mockResolvedValueOnce({ bavail: 1000, bsize: MB } as never);
+    for (let atFirst = 0; atFirst < 2; atFirst++)
+      vi.mocked(statfs).mockResolvedValueOnce({ bavail: 1000, bsize: MB } as never);
     vi.mocked(statfs).mockResolvedValue({ bavail: size! + (62 + 32) * MB, bsize: 1 } as never);
     await refused();
   }, 60_000);
@@ -701,6 +711,24 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
     disk(room);
     expect(await refusal(at(name))).toMatch(/about \d+ MB of free space/);
     expect(await scratch()).toEqual([]);
+  }, 60_000);
+
+  it('names room that is enough also for text that repeats itself', async () => {
+    await sql`UPDATE tasks SET description = to_jsonb(repeat('lorem ipsum ', 16000000))`;
+    const name = await createBackup(config, databaseOnly);
+    await sql`UPDATE tasks SET description = NULL`;
+    await sql`VACUUM FULL tasks`;
+    // Not even enough for the database, however large its text is.
+    disk(60 * MB);
+    const needed = Number(/about (\d+) MB of free space/.exec(await refusal(at(name)))?.[1]);
+    // One more, as the live database may have grown a little since.
+    disk((needed + 1) * MB);
+    expect(await refusal(at(name))).toBe('restored');
+    // Without room for even the dump, its rows cannot be counted.
+    free(31);
+    expect(await refusal(at(name))).toMatch(/needs more than \d+ MB/);
+    await sql`UPDATE tasks SET description = NULL`;
+    await sql`VACUUM FULL tasks`;
   }, 60_000);
 
   it('stops loading a backup once the rest of the restore would not fit', async () => {

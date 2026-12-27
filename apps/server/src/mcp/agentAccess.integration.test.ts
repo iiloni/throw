@@ -291,6 +291,23 @@ describe.skipIf(!testPostgres)(
       ).toBeNull();
     });
 
+    it('lists tags with the names of all their parents, whatever is in them', async () => {
+      const { secret } = await agentWithToken('Tag reader');
+      const names = ['Area, {or} "so"', 'back\\slash', 'NULL'];
+      const ids = names.map(() => uuidv7());
+      for (const [index, name] of names.entries())
+        await sql`
+          INSERT INTO tags (id, workspace_id, project_id, parent_id, name)
+          VALUES (${ids[index]!}, ${workspaceId}, ${site.projectId}, ${ids[index - 1] ?? null},
+            ${name})`;
+      const listed = await call(secret, 'list_tags', { projectId: site.projectId });
+      const paths = new Map(
+        listed.data.items.map(({ id, path }: { id: string; path: string[] }) => [id, path]),
+      );
+      expect(ids.map((id) => paths.get(id))).toEqual([names.slice(0, 1), names.slice(0, 2), names]);
+      await sql`DELETE FROM tags WHERE id = ${ids[0]!}`;
+    });
+
     it('shows a scoped agent only its projects, and says so on connecting', async () => {
       const { secret, agentId } = await agentWithToken('Site reader');
       await setAccess(agentId, { access: 'read_comment', projectIds: [site.projectId] });

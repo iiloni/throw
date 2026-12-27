@@ -4,11 +4,12 @@ import { readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
-import postgres from 'postgres';
+import type postgres from 'postgres';
 import { z } from 'zod';
+import { connect as openConnection } from '../db/connect';
 import type { DatabaseInfo } from './archive';
 import { BackupError, CommandError, RolledBackError } from './errors';
-import { LOCK_TIMEOUT_MS } from './lockTimeout';
+import { ANSWER_TIMEOUT_MS, LOCK_TIMEOUT_MS } from './lockTimeout';
 
 /**
  * How soon Postgres lets go of a connection whose other end is gone. One that is cut off, or killed
@@ -29,8 +30,18 @@ const settings = (values: Record<string, number>, set = 'SET') =>
     .map(([name, value]) => `${set} ${name} = ${value};\n`)
     .join('');
 
-const applySettings = (sql: postgres.Sql) =>
-  sql.unsafe(settings({ lock_timeout: LOCK_TIMEOUT_MS, ...LOST_CLIENT }));
+/**
+ * Also finds out whether Postgres is there. A proxy that takes connections and closes them, as it has
+ * none to pass them on to, would be tried again without end. This gives the connection up instead.
+ */
+async function applySettings(sql: postgres.Sql) {
+  const unanswered = setTimeout(() => void sql.end({ timeout: 0 }), ANSWER_TIMEOUT_MS);
+  try {
+    await sql.unsafe(settings({ lock_timeout: LOCK_TIMEOUT_MS, ...LOST_CLIENT }));
+  } finally {
+    clearTimeout(unanswered);
+  }
+}
 
 /** What this server's connections are called, and those of the Postgres tools that it runs. */
 const NAME = 'throw-backup';
@@ -43,12 +54,9 @@ async function connect(url: string, name = NAME) {
   const target = new URL(url);
   // One in the URL would win over the name given here.
   target.searchParams.delete('application_name');
-  const sql = postgres(target.href, {
+  const sql = openConnection(target.href, {
     max: 1,
     max_lifetime: null,
-    // Nothing here reads arrays, and one cut off while it asks for their types throws where nobody
-    // catches it, which would stop the server.
-    fetch_types: false,
     onnotice: () => {},
     connection: { application_name: name },
   });

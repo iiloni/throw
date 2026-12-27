@@ -1,5 +1,6 @@
 import type { BackupItem } from '@throw/shared';
 import { DEFAULT_BACKUP_SCHEDULE } from '@throw/shared';
+import postgres from 'postgres';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../db/client';
 import { BackupError } from './errors';
@@ -232,6 +233,19 @@ describe('clearing up after a restore that was cut off', () => {
     vi.mocked(dropLeftScratch).mockResolvedValue();
     await minutes(60);
     expect(looks()).toBe(16);
+  });
+
+  it('counts the times that Postgres refused, which it would each minute from then on', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const answer = (code: string) =>
+      Object.assign(Object.create(postgres.PostgresError.prototype), { code }) as Error;
+    // Still starting, and then a session that this user may not end.
+    vi.mocked(dropLeftScratch).mockRejectedValueOnce(answer('57P03'));
+    vi.mocked(dropLeftScratch).mockRejectedValue(answer('42501'));
+    startBackupSchedule();
+    await minutes(60);
+    expect(looks()).toBe(6);
+    logged.mockRestore();
   });
 
   it('looks again after a restore here, which may have lost its connection', async () => {

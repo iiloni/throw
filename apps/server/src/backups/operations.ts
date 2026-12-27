@@ -242,8 +242,10 @@ export async function restoreBackup(
           ]
         : [needs('start', Math.max(data, size), dumpSize)];
     const dumpFile = join(work, DATABASE);
-    const first = needs('start', size ?? 0, dumpSize);
-    await requireRestoreRoom(first, [first], size === undefined);
+    // Unpacked first, so that a refusal can name all that the rows take.
+    const asked = needs('start', size ?? 0, dumpSize);
+    const toUnpack = asked.map((need, index) => ({ ...need, bytes: index === 0 ? dumpSize : 0 }));
+    await requireRestoreRoom(toUnpack, [asked], true);
     await extractFile(archive, DATABASE, dumpFile);
     // The dump is compressed, and can hold a hundred times its own size.
     text = await rowsAsText(config.databaseUrl, dumpFile);

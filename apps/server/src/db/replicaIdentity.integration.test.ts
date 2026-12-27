@@ -4,6 +4,7 @@ import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { SHAPES } from '../routes/shapes';
+import { connect } from './connect';
 import { migrationsFolder } from './migrations';
 import { setReplicaIdentities, syncedTables } from './replicaIdentity';
 
@@ -27,7 +28,8 @@ describe.skipIf(!base)('replica identities against Postgres', () => {
     await control`CREATE DATABASE ${control(name)}`;
     const url = new URL(base!);
     url.pathname = name;
-    sql = postgres(url.href, { max: 3, onnotice: () => {} });
+    // As the server's own client, which knows only some arrays.
+    sql = connect(url.href, { max: 3, onnotice: () => {} });
     await migrate(drizzle(sql), { migrationsFolder });
   });
 
