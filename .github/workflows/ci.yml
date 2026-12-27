@@ -44,6 +44,7 @@ jobs:
       specs: ${{ steps.scope.outputs.specs }}
       parent: ${{ steps.scope.outputs.parent }}
       tree: ${{ steps.scope.outputs.tree }}
+      android: ${{ steps.scope.outputs.android }}
       run_e2e: ${{ steps.ci.outputs.run_e2e }}
       on_main: ${{ steps.main.outputs.contains }}
     steps:
@@ -95,6 +96,7 @@ jobs:
           BEFORE: ${{ github.event.before }}
           TREE: ${{ steps.scope.outputs.tree }}
           EXPECTED_SCOPE: ${{ steps.scope.outputs.expected }}
+          EXPECTED_ANDROID: ${{ steps.scope.outputs.expected_android }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           NEEDS_CHECKS: ${{ steps.exact.outputs.run_checks }}
@@ -137,7 +139,10 @@ jobs:
   android-build:
     name: android build
     needs: reuse
-    if: needs.reuse.outputs.run_checks == 'true' && contains(fromJSON('["full","web","native"]'), needs.reuse.outputs.scope)
+    # A PR that changes nothing this build uses goes without it (`needsAndroid` in
+    # scripts/change-scope.ts, which has to know any script this job starts). The full run on
+    # `main` always builds.
+    if: needs.reuse.outputs.run_checks == 'true' && contains(fromJSON('["full","web","native"]'), needs.reuse.outputs.scope) && needs.reuse.outputs.android != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -526,6 +531,7 @@ jobs:
           PR_CI_SOURCE: ${{ needs.reuse.outputs.pr_ci_source }}
           PR_APPROVED_NOW: ${{ steps.approval.outputs.current }}
           CHECK_RESULT: ${{ needs.check.result }}
+          BUILD_ANDROID: ${{ needs.reuse.outputs.android }}
           NATIVE_RESULT: ${{ needs.android-build.result }}
           DESKTOP_RESULT: ${{ needs.e2e-desktop-passed.result }}
           ANDROID_RESULT: ${{ needs.e2e-android-passed.result }}
