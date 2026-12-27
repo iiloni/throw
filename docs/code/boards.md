@@ -141,7 +141,9 @@ last seen, and a `board` subscriber in `state.ts` (`settleAutoFolds`) folds or o
 empties or fills, which also ends a fold made by hand (`setCollapsed` writes there while it is
 on). While the rows a device starts from catch up with the server (`catchingUp`), a column that
 merely differs from when it was last seen waits, since those rows can be older than what it
-last showed; one that changes on screen, as by a drop, does not. Offline nothing waits. Empty
+last showed; one that changes on screen, as by a drop, does not. A change that an earlier page sent
+and that still shows over a task counts as catching up too (`useCatchingUp` in `Board/boundary.ts`),
+until it streams or is given up. Offline nothing waits. Empty
 counts every card, not what the search or filters leave; held sync waits, so a column never
 folds under a drag, and a strip takes a drop as before and opens with it, the landing copy
 keeping to the card's width while its column opens (`followWidth` in `drag.ts`). A keyboard

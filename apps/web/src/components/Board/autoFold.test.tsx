@@ -1,5 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { useBoardBoundary, useCatchingUp } from './boundary';
 import { type BoardData, laneOf, type Project, type Status, type Task } from './model';
 import {
   board,
@@ -15,6 +16,11 @@ import {
   update,
   useCollapsedColumns,
 } from './state';
+
+const taken = vi.hoisted(() => ({ covering: false }));
+vi.mock('@/lib/collections', () => ({ useTasksCovered: () => taken.covering }));
+vi.mock('@/lib/tasks', () => ({}));
+vi.mock('@/lib/descriptionEditing', () => ({ flushTaskDescription: vi.fn() }));
 
 const status = (project: string, name: string, category: Status['category']): Status => ({
   id: `${project}-${name.toLowerCase()}`,
@@ -81,6 +87,7 @@ describe('auto-collapse when empty', () => {
   beforeEach(() => {
     localStorage.clear();
     vi.unstubAllGlobals();
+    taken.covering = false;
     board.set(initialBoard());
   });
 
@@ -205,6 +212,52 @@ describe('auto-collapse when empty', () => {
       act(() => folds.current.setCollapsed(REVIEW, true));
       sync([task('a', 'thr', REVIEW)]);
       expect(folds.current.isCollapsed(REVIEW)).toBe(true);
+    });
+
+    describe('with a move over its rows that an earlier page sent', () => {
+      /** The board as its boundary fills it, once the rows are in but the move still covers one. */
+      function cover(tasks: Task[]) {
+        taken.covering = true;
+        const { rerender } = renderHook(
+          ({ tasks, loading }: { tasks: Task[]; loading: boolean }) =>
+            useBoardBoundary({ project: thr, tasks }, actions, false, useCatchingUp(loading)),
+          { initialProps: { tasks, loading: true } },
+        );
+        const show = (tasks: Task[]) => rerender({ tasks, loading: false });
+        show(tasks);
+        const uncover = (tasks: Task[]) => {
+          taken.covering = false;
+          show(tasks);
+        };
+        return { show, uncover };
+      }
+
+      it('keeps a column opened by hand open when the card has left it since', () => {
+        const folds = reload(true, [task('a', 'thr', REVIEW)]);
+        const { show, uncover } = cover([task('a', 'thr', REVIEW)]);
+        uncover([task('a', 'thr', NEXT)]);
+        expect(folds.current.isCollapsed(REVIEW)).toBe(false);
+        show([task('a', 'thr', REVIEW)]);
+        show([task('a', 'thr', NEXT)]);
+        expect(folds.current.isCollapsed(REVIEW)).toBe(true);
+      });
+
+      it('opens a column that holds the card once the move is through', () => {
+        const folds = reload(false, [task('a', 'thr', REVIEW)]);
+        const { uncover } = cover([task('a', 'thr', REVIEW)]);
+        expect(folds.current.isCollapsed(REVIEW)).toBe(true);
+        uncover([task('a', 'thr', REVIEW)]);
+        expect(folds.current.isCollapsed(REVIEW)).toBe(false);
+      });
+
+      it('opens and folds a column at once as a drop fills and empties it', () => {
+        const folds = reload(false, [task('a', 'thr', NEXT)]);
+        const { show } = cover([task('a', 'thr', NEXT)]);
+        show([task('a', 'thr', REVIEW)]);
+        expect(folds.current.isCollapsed(REVIEW)).toBe(false);
+        show([task('a', 'thr', NEXT)]);
+        expect(folds.current.isCollapsed(REVIEW)).toBe(true);
+      });
     });
   });
 

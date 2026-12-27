@@ -1930,6 +1930,13 @@ export function useTasks() {
   return { tasks: useSteadyRows(data), isLoading };
 }
 
+const onCovered = (listener: () => void) => takenWrites.onCovered(listener);
+
+/** Whether a change that an earlier page sent still shows over a task, whose row may be newer. */
+export function useTasksCovered() {
+  return useSyncExternalStore(onCovered, () => takenWrites.isCovered(tasksCollection.id));
+}
+
 /**
  * A task's timeline as the device holds it now: its log entries and comments in the server's
  * order, with comments not yet received by the server last (see `taskTimeline`).
