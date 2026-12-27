@@ -14,6 +14,8 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
+import { SyncingPill } from '@/components/SyncIndicator/SyncingPill';
+import { cn } from '@/lib/utils';
 import { DockFace } from './DockFace';
 import { type Detent, Drawer, type DrawerPage } from './Drawer';
 
@@ -113,9 +115,25 @@ export function DrawerHost({ enabled, children }: { enabled: boolean; children: 
         <div className="contents" inert={lentOpen}>
           {children}
         </div>
+        {enabled && <SyncingOverDock host={host} />}
         {enabled && <ShellDrawer host={host} />}
       </LentContext.Provider>
     </HostContext.Provider>
+  );
+}
+
+/** Above the dock on every screen, an open task too, and always beneath the drawer. */
+function SyncingOverDock({ host }: { host: Host }) {
+  const raised = useSyncExternalStore(host.subscribe, () => host.get().slot?.raised ?? false);
+  return (
+    <div
+      className={cn(
+        'pointer-events-none fixed inset-x-0 bottom-[calc(var(--keyboard)+var(--safe-bottom)+var(--dock-height)+2.5rem)] flex justify-center',
+        raised ? 'z-[41]' : 'z-[29]',
+      )}
+    >
+      <SyncingPill className="glass-thick bottom-0 px-3 py-1.5" />
+    </div>
   );
 }
 

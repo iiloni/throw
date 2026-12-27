@@ -170,6 +170,36 @@ it('claims no rows it has not saved, when more streams while the device is still
   expect(saved()).toEqual({ text: 'old', offset: '10_0' });
 });
 
+it('says when rows are on screen, without waiting for them to be saved', async () => {
+  const first = await openPage([answer('0_0', [{ id: 'a', text: 'old' }], 'insert')]);
+  await vi.waitFor(() => expect(saved()).toEqual({ text: 'old', offset: '0_0' }));
+  await first.collection.cleanup();
+
+  let read = () => {};
+  reading = new Promise((resolve) => {
+    read = resolve;
+  });
+  const logs = new ShapeLogs();
+  const seen: (string | undefined)[] = [];
+  let page: Awaited<ReturnType<typeof openPage>> | undefined;
+  logs.of('notes').onCaughtUp(async () => {
+    await logs.of('notes').shown();
+    seen.push(page?.collection.get('a')?.text);
+  });
+  page = await openPage(
+    [answer('10_0', [], 'update'), answer('20_0', [{ id: 'a', text: 'new' }], 'update')],
+    logs,
+  );
+  await vi.waitFor(() => expect(page?.asked.length).toBeGreaterThan(0));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(seen).toEqual([]);
+  // The second save never ends.
+  savesLeft = 1;
+  read();
+  await vi.waitFor(() => expect(seen.at(-1)).toBe('new'));
+  expect(saved()).toEqual({ text: 'old', offset: '10_0' });
+});
+
 it('saves all that streamed while the device was still read', async () => {
   const first = await openPage([answer('0_0', [{ id: 'a', text: 'old' }], 'insert')]);
   await vi.waitFor(() => expect(saved()).toEqual({ text: 'old', offset: '0_0' }));

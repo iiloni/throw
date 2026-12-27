@@ -79,6 +79,7 @@ import { ProjectIcon } from '@/components/ProjectIcon/ProjectIcon';
 import { SettingsHub } from '@/components/SettingsLayout/SettingsHub';
 import { type ShellForm, ShellForms } from '@/components/ShellForms/ShellForms';
 import { SyncIndicator } from '@/components/SyncIndicator/SyncIndicator';
+import { SyncingAnnouncement, SyncingPill } from '@/components/SyncIndicator/SyncingPill';
 import { UpdateDot } from '@/components/UpdateDot/UpdateDot';
 import { ScrollBox } from '@/components/ui/scroll-area';
 import { WebUpdatePrompt } from '@/components/WebUpdatePrompt/WebUpdatePrompt';
@@ -742,6 +743,13 @@ export function AppShell() {
                 The rail's foot: what the device and its account are doing, then the way to
                 settings, the account and the rail's own width, under a hairline of their own.
               */}
+              <div className="relative">
+                {/* Over the end of the projects, on the icon column in the shut rail. */}
+                <SyncingPill
+                  compact={!expanded}
+                  className={cn('bottom-full z-10 -mb-1', expanded ? 'left-4' : 'left-[1.6875rem]')}
+                />
+              </div>
               <div className="mx-3 mt-2 flex flex-col gap-0.5 overflow-hidden border-t pt-2">
                 {fullBoard && (
                   <div className="px-2 py-1.5 empty:hidden">
@@ -859,6 +867,7 @@ export function AppShell() {
         <NewTagHost />
         <ShortcutsHelp />
         <SignOutAccountHost />
+        <SyncingAnnouncement />
       </DrawerHost>
     </ShellContext.Provider>
   );

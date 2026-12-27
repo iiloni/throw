@@ -1,4 +1,5 @@
 import { uuidv7 } from 'uuidv7';
+import { catchUp } from './catchUp';
 import {
   attachmentSyncSupported,
   commentReadsSupported,
@@ -21,7 +22,7 @@ const signalOf = (input: Parameters<typeof fetch>[0], init?: RequestInit) =>
   init?.signal ?? (input instanceof Request ? input.signal : undefined);
 
 /** Keep HTTP development sync from occupying every browser connection (ADR 0007). */
-export const shapeFetch: typeof fetch = async (input, init) => {
+export const shapeFetch: typeof fetch = catchUp.follow(async (input, init) => {
   // A cold start reads the device's rows before Electric's catch-up competes for its SQLite.
   await startupPhases.waitForRemoteSync(signalOf(input, init));
   if (!import.meta.env.DEV) return compatibleShapeFetch(input, init);
@@ -63,7 +64,7 @@ export const shapeFetch: typeof fetch = async (input, init) => {
     statusText: response.statusText,
     headers,
   });
-};
+});
 
 export const githubLinksShapeFetch: typeof fetch = async (input, init) => {
   await waitForGithubLinks(signalOf(input, init));
