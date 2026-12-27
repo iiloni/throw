@@ -304,6 +304,7 @@ async function leaveServer(account: Account | null, endSession: () => Promise<un
 export async function signOutAccount(account: Account) {
   if (account.user.id === getSignedInUser()?.id) return signOutCurrentAccount();
   const { id } = account.user;
+  let inUse = false;
   await whileSigningOut(id, async () => {
     await leaveServer(account, () =>
       fetch(`${getServerUrl()}/api/auth/sign-out`, {
@@ -318,7 +319,10 @@ export async function signOutAccount(account: Account) {
     await withAccountStorage(id, async () => {
       // A fresh sign-in can finish while the old session is being revoked remotely.
       if (!isLeaving(id)) return;
-      await deleteLocalDatabase(id).catch(leftBehind);
+      await deleteLocalDatabase(id).catch((error: unknown) => {
+        inUse = isInUse(error);
+        leftBehind(error);
+      });
       await clearIncomingShares(id).catch(leftBehind);
       deleteOutbox(id);
       forgetAccountPreferences(id);
@@ -326,6 +330,8 @@ export async function signOutAccount(account: Account) {
       takeExpiredUser();
     });
   });
+  // This page stays, so no start follows to do it.
+  if (inUse) void finishSignOuts();
 }
 
 /** Signs out the account in use, then carries on as another if one is signed in. */

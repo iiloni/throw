@@ -72,7 +72,8 @@ transaction, including while another tab is waiting for the server to sign out. 
 it out could not, because this one had it open (`throw-account-removed:<id>`). If it closes before
 it can, the marker stays, and the next start of the app deletes the database (`finishSignOuts`). That
 start can come before the browser has let go of the closed tab's files, so it tries again for two
-seconds. Before each try it checks that the account has not signed in again.
+seconds. Before each try it checks that the account has not signed in again. A page that signs another
+account out does the same, since it does not load again.
 
 **A sign-out cut short is dropped, not finished.** If the tab that signs an account out closes
 midway, the account is still signed in, and its marker would refuse every change. The sign-out

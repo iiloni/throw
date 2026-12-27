@@ -356,6 +356,16 @@ describe('signing out', () => {
         expect(console.warn).not.toHaveBeenCalled();
       });
 
+      it('is deleted a moment after another account signs out, which loads no page', async () => {
+        mocks.deleteLocalDatabase.mockRejectedValueOnce(inUse()).mockRejectedValueOnce(inUse());
+        await accounts.signOutAccount({ user: first, token: 'first-token' });
+        expect(auth.getAccounts()).toEqual([{ user: second, token: 'second-token' }]);
+        expect(marked(first.id)).toBe(true);
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(marked(first.id)).toBe(false);
+        expect(assign).not.toHaveBeenCalled();
+      });
+
       it('is left to the next start if it is never let go, and holds up no other', async () => {
         localStorage.setItem(auth.removedKey('other'), 'true');
         mocks.deleteLocalDatabase.mockImplementation(async (userId) => {
