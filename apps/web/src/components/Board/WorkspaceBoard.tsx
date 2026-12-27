@@ -26,7 +26,13 @@ import { useDesktop } from '@/lib/media';
 import { useAwaitingSync } from '@/lib/syncStatus';
 import { BoardAnnouncer } from './BoardAnnouncer';
 import { boardRelations } from './blockers';
-import { alignedWrites, taskScreens, taskWrites, useBoardBoundary } from './boundary';
+import {
+  alignedWrites,
+  taskScreens,
+  taskWrites,
+  useBoardBoundary,
+  useCatchingUp,
+} from './boundary';
 import { DesktopBoard } from './DesktopBoard';
 import { DragOverlay } from './DragOverlay';
 import { alignedBoard, isAligned } from './model';
@@ -127,9 +133,7 @@ export function WorkspaceBoard({
   );
   const awaiting = useAwaitingSync(loadingStatuses, data.project.statuses.length);
   const awaitingTasks = useAwaitingSync(loadingTasks, data.tasks.length);
-  // Whatever the device has to show already: its rows can be older than the server's. Offline they
-  // are all there is.
-  const catchingUp = useAwaitingSync(loadingProjects || loadingStatuses || loadingTasks, 0);
+  const catchingUp = useCatchingUp(loadingProjects || loadingStatuses || loadingTasks);
   // Search on a phone stays open while a project chosen from it changes the board's layout.
   const [searchOpen, setSearchOpen] = useState(false);
   const search = useMemo(() => ({ open: searchOpen, onOpen: setSearchOpen }), [searchOpen]);

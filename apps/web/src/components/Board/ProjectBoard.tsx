@@ -34,7 +34,7 @@ import { useAwaitingSync } from '@/lib/syncStatus';
 import { createTask } from '@/lib/tasks';
 import { BoardAnnouncer } from './BoardAnnouncer';
 import { boardRelations, TaskBlockersContext } from './blockers';
-import { taskScreens, taskWrites, useBoardBoundary } from './boundary';
+import { taskScreens, taskWrites, useBoardBoundary, useCatchingUp } from './boundary';
 import { commentCountsByTask, TaskCommentsContext } from './comments';
 import { DesktopBoard } from './DesktopBoard';
 import { DragOverlay } from './DragOverlay';
@@ -113,9 +113,7 @@ export function ProjectBoard({
   ]);
   const awaiting = useAwaitingSync(loadingStatuses, data.project.statuses.length);
   const awaitingTasks = useAwaitingSync(loadingTasks, data.tasks.length);
-  // Whatever the device has to show already: its rows can be older than the server's. Offline they
-  // are all there is.
-  const catchingUp = useAwaitingSync(loadingStatuses || loadingTasks, 0);
+  const catchingUp = useCatchingUp(loadingStatuses || loadingTasks);
   // The open task's page in the phone drawer belongs to that task alone.
   const [taskPage, setTaskPage] = useState<{ taskId: string; panel: TaskPanel } | null>(null);
   if (taskPage && taskPage.taskId !== state.openTaskId) setTaskPage(null);

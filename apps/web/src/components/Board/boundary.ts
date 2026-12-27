@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect } from 'react';
+import { useTasksCovered } from '@/lib/collections';
 import { flushTaskDescription } from '@/lib/descriptionEditing';
+import { useAwaitingSync } from '@/lib/syncStatus';
 import {
   createTask,
   discardUntouchedTask,
@@ -79,6 +81,16 @@ export function alignedWrites(data: BoardData, projectIds: readonly string[]): B
         }),
     }),
   };
+}
+
+/**
+ * Whether the tasks a board shows can still be older than the server's: whatever the device has is
+ * shown while its collections load, and for a moment longer a change that an earlier page sent.
+ * Offline they are all there is.
+ */
+export function useCatchingUp(isLoading: boolean) {
+  const isCovered = useTasksCovered();
+  return useAwaitingSync(isLoading || isCovered, 0);
 }
 
 /**

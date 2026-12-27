@@ -66,7 +66,13 @@ export interface SavedRows {
 type Streamed = { utils: { awaitTxId: (txid: number, timeout: number) => Promise<boolean> } };
 
 type Held = TakenMutation & { shown: boolean; over: boolean; onEnd: () => void };
-type Entry = { held: Held[]; kept: Promise<void>; keepingAgain?: boolean };
+type Entry = {
+  held: Held[];
+  kept: Promise<void>;
+  /** An earlier page or another tab had the server take it. */
+  isLeft: boolean;
+  keepingAgain?: boolean;
+};
 /** What is drawn over a row, and what it was made from. */
 type Overlay = { transaction: Transaction; row: object | undefined; from: Held[] };
 
@@ -103,6 +109,7 @@ export class TakenWrites {
   private readonly taken = new Set<string>();
   /** Collections whose saved position the device is slow to say. */
   private readonly slow = new Set<string>();
+  private readonly listeners = new Set<() => void>();
 
   constructor(
     private readonly logs: ShapeLogs,
@@ -171,6 +178,24 @@ export class TakenWrites {
     );
   }
 
+  /**
+   * Whether a write that an earlier page or another tab left shows over the collection's rows. What
+   * has streamed can be newer, also once the collection is ready: it is so before it says which
+   * transactions it has. Ends with the write (`follow`), so for one that never streams as well.
+   */
+  isCovered(id: string) {
+    return [...this.entries.values()].some(
+      ({ held, isLeft }) =>
+        isLeft && held.some((each) => each.shown && !each.over && collectionId(each) === id),
+    );
+  }
+
+  /** Calls back when `isCovered` may have changed, once the rows show as they then are. */
+  onCovered(listener: () => void) {
+    this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
+  }
+
   /** The changes that show now, over the rows and under every write that is not sent yet. */
   shown(): Transaction[] {
     return [...this.overlays.values()].map(({ transaction }) => transaction);
@@ -181,6 +206,7 @@ export class TakenWrites {
     const held = this.entries.get(id)?.held ?? [];
     for (const each of held) each.shown = true;
     for (const each of held) this.draw(each);
+    for (const listener of this.listeners) listener();
   }
 
   /**
@@ -255,7 +281,7 @@ export class TakenWrites {
       over: !isNewest(index),
       onEnd: () => {},
     }));
-    const entry: Entry = { held, kept };
+    const entry: Entry = { held, kept, isLeft: found !== undefined };
     kept.catch(() => {});
     this.entries.set(id, entry);
     // What the saved rows seem to have is forgotten only as it was found: a tab that still follows it
@@ -386,6 +412,7 @@ export class TakenWrites {
     held.over = true;
     held.onEnd();
     this.draw(held);
+    for (const listener of this.listeners) listener();
   }
 
   /** Draws the changes to a row over it as it is now, in the order the server made them. */
