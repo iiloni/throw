@@ -87,6 +87,28 @@ test('a change that a proxy answers with a 401 is kept and sent later', async ({
   await expectSaved(page, headers, id);
 });
 
+/** The board shows before the device has saved its rows, which a reload without the tables needs. */
+async function waitForSavedBoard(page: Page, taskId: string) {
+  await expect
+    .poll(
+      () =>
+        page.evaluate(async (taskId) => {
+          const { projectsCollection, statusesCollection, tasksCollection, workspacesCollection } =
+            await import(/* @vite-ignore */ '/src/lib/collections.ts');
+          const { adapter } = tasksCollection.config.persistence;
+          const saved = async ({ id }: { id: string }) =>
+            (await adapter.scanRows(id)) as Array<{ key: string | number }>;
+          const [tasks, ...others] = await Promise.all([
+            saved(tasksCollection),
+            ...[projectsCollection, statusesCollection, workspacesCollection].map(saved),
+          ]);
+          return tasks.some(({ key }) => key === taskId) && others.every((rows) => rows.length > 0);
+        }, taskId),
+      { timeout: APP_LOAD_TIMEOUT },
+    )
+    .toBe(true);
+}
+
 test('tables that a proxy refuses read as offline, though the check gets through', async ({
   page,
 }) => {
@@ -99,9 +121,10 @@ test('tables that a proxy refuses read as offline, though the check gets through
     refused += 1;
     return route.fulfill(signInPage);
   });
+  await waitForSavedBoard(page, id);
   await page.reload();
   await expect(status(page, 'Offline')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
-  // The device's own rows still show.
+  // The device's own rows still show, as without a connection.
   await expect(card(page, 'Bake bread')).toBeVisible();
   const before = refused;
   await expect.poll(() => refused, { timeout: 30_000 }).toBeGreaterThan(before);
