@@ -25,6 +25,11 @@ The check runner runs ordinary unit tests once. The first mobile shard runs the 
 the three desktop and three mobile shards gets its own stack and one Playwright worker.
 Mobile E2E emulates Android in Chromium.
 
+A failed download from Docker Hub is tried again up to three times, after 10, 20 and 40 seconds,
+in both `ci.yml` and `e2e.yml`. [The script](../scripts/retry-docker-hub.sh) goes by the error the
+command ended with, so a broken `Dockerfile`, a failed install or a server that doesn't start
+still fails at once, and no test is ever repeated. Each repeat leaves a warning on the run.
+
 Approving a PR can reuse an earlier full suite on the same PR and exact merge commit.
 CI checks current approval for the tested head before passing the gate. Only a verified
 full suite can satisfy a full test request. See [What gets merged](#what-gets-merged)
