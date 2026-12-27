@@ -28,6 +28,8 @@ paths:
   - "scripts/pr-ci-reuse.ts"
   - "scripts/repeat-failures.test.ts"
   - "scripts/repeat-failures.ts"
+  - "scripts/retry-docker-hub.sh"
+  - "scripts/retry-docker-hub.test.ts"
   - "scripts/start-e2e.test.ts"
   - "scripts/start-e2e.ts"
   - "scripts/turn-queue.sh"
