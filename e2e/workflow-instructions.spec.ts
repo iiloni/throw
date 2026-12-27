@@ -23,6 +23,8 @@ async function openWorkspaceSettings(page: Page, isMobile: boolean) {
   } else {
     await page.getByRole('button', { name: 'Switch workspace', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Workspace settings', exact: true }).click();
+    // Once closed it gives the focus back to its button, which would take it from a field.
+    await expect(page.getByRole('menu')).toHaveCount(0);
   }
   await expect(page).toHaveURL(/\/w\/[^/]+\/settings$/);
   await expect(page.getByRole('heading', { name: 'Workspace', exact: true })).toBeVisible();

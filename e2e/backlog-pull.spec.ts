@@ -149,7 +149,7 @@ test.describe('on a phone', () => {
       }
       return seen;
     });
-    expect(new Set(tops).size).toBe(1);
+    expect([...new Set(tops)]).toHaveLength(1);
   });
 });
 

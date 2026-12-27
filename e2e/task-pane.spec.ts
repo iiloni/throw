@@ -1648,7 +1648,8 @@ test('a wide desktop pane keeps tags and subtasks in a column that opens and shu
   await expect(column.getByRole('article')).toHaveCount(1);
   await expect(subtask).not.toHaveClass(/border-foreground\/20/);
   await expect(subtask).toBeFocused();
-  expect(await width()).toBe(full - 268);
+  // It may still be springing open.
+  await expect.poll(width).toBe(full - 268);
   // Opening it and coming back keeps the column as it was, without springing it again.
   room = await columnRoom(page, async () => {
     await subtask.click();

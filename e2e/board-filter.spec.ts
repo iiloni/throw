@@ -627,6 +627,8 @@ test.describe('desktop', () => {
     await openBar(page);
     const sidebar = bar(page);
     await expect(sidebar).toHaveAttribute('data-docked', '');
+    // One that arrives later makes the list longer than it was scrolled for.
+    await expect(sidebar.getByRole('button', { name: /^Tag \d+,/ })).toHaveCount(14);
     const area = sidebar.locator('[data-slot="scroll-area"][data-edges]').first();
     const viewport = area.locator('> [data-slot="scroll-area-viewport"]');
     await expect(area).toBeVisible();
