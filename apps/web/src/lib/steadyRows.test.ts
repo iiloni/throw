@@ -49,4 +49,19 @@ describe('useSteadyRows', () => {
     rerender({ rows: [], key: 'task-b' });
     expect(result.current).toEqual([]);
   });
+
+  it('hands on the same array until a row changes, comes or goes', () => {
+    const [first, second] = [{ id: 1 }, { id: 2 }];
+    const { result, rerender } = renderHook(({ rows }) => useSteadyRows(rows), {
+      initialProps: { rows: [first, second] },
+    });
+    const shown = result.current;
+    // As a live query does when its collection has caught up.
+    rerender({ rows: [first, second] });
+    expect(result.current).toBe(shown);
+    for (const rows of [[first, { id: 2 }], [first], [second, first], [second, first, { id: 3 }]]) {
+      rerender({ rows });
+      expect(result.current).toBe(rows);
+    }
+  });
 });

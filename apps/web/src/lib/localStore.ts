@@ -500,9 +500,10 @@ function saveInOrder(
   async function save(id: string, transaction: PersistedTx) {
     const next = resumeState(transaction.collectionMetadataMutations);
     const saved = next && resumeState(await load?.(id));
-    // A page that starts over from a snapshot says so before it has one. Of rows with tags no
-    // page ever resumes, so nothing is gained by saving that, and the tab that kept them up to
-    // date could not go on if this page closed first.
+    // A page that starts over from a snapshot says so before it has one. The saved rows are still
+    // those of their offset, so the next page can go on from there if this one closes first, as
+    // can the tab that kept them up to date. If it cannot, it finds out as this one did
+    // (`Stream.takeSnapshot`).
     if (
       next?.kind === 'reset' &&
       saved?.kind === 'resume' &&

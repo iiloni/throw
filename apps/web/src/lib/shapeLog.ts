@@ -46,13 +46,29 @@ type Metadata = {
   row: { whenHydrated?: () => Promise<void> };
   collection: { get: (key: string) => unknown; set: (key: string, value: unknown) => void };
 };
-type SyncParams = { commit: (...args: never[]) => true | Promise<void>; metadata?: Metadata };
+type SyncParams = {
+  begin?: (...args: never[]) => void;
+  commit: (...args: never[]) => true | Promise<void>;
+  truncate?: () => void;
+  markError?: (error?: unknown) => void;
+  metadata?: Metadata;
+};
 /** A persisted collection's sync, which returns how to stop it and to read more rows. */
 type Start = (params: Parameters<SyncConfig<object, string | number>['sync']>[0]) => SyncConfigRes;
 type Synced = { id?: string; sync: { sync: (params: SyncParams) => unknown } };
 
+/**
+ * Rows leave a shape because what its filter's subquery finds has changed, as when the user leaves a
+ * workspace. It names the filter's values ("tags") and not the rows. Quotes in a row's own text are
+ * escaped, so this never matches those.
+ */
+const MOVED_OUT = /"event":\s*"move-out"/;
+
 /** How long a write waits for the device's database, which needs no connection. */
 const START_MS = 5000;
+
+const signalOf = (input: Parameters<typeof fetch>[0], init?: RequestInit) =>
+  init?.signal ?? (input instanceof Request ? input.signal : undefined);
 
 /** What this page knows of one collection's stream. */
 class Stream {
@@ -64,6 +80,16 @@ class Stream {
   hydrated: Promise<void>;
   /** Has the collection start again, for when the device's rows cannot be read. */
   startOver = () => {};
+  /**
+   * It went on from the device's rows, without the tags that Electric gave them: those are not saved.
+   * Only rows that move out need them, and then it takes a snapshot instead (`takeSnapshot`).
+   */
+  resumed = false;
+  /** How often its collection has begun to sync, to tell a late answer to an earlier time. */
+  starts = 0;
+  private snapshotNext = false;
+  /** Drops the rows that its collection has begun to commit, if there are any. */
+  private dropUncommitted: (() => void) | null = null;
   private readonly started: Promise<void>;
   private setStarted = () => {};
   private waiting: Promise<void> | null = null;
@@ -106,9 +132,28 @@ class Stream {
     return () => void this.listeners.delete(listener);
   }
 
+  /** Has the collection start again with all rows from the server, in place of the device's. */
+  takeSnapshot() {
+    // At once, as the next start may have to wait for the device.
+    this.resumed = false;
+    this.snapshotNext = true;
+    // Of an answer in several parts, those before this one. They would stay uncommitted for good, and
+    // have their rows count as syncing.
+    this.dropUncommitted?.();
+    this.startOver();
+  }
+
   watch(params: SyncParams): SyncParams {
     const { metadata, commit } = params;
-    this.position = logPosition(metadata?.collection.get(RESUME_KEY));
+    this.starts += 1;
+    this.dropUncommitted = null;
+    const found = metadata?.collection.get(RESUME_KEY);
+    const resume = resumeSchema.safeParse(found).data;
+    const fromSnapshot = this.snapshotNext;
+    this.snapshotNext = false;
+    this.resumed = !fromSnapshot && resume?.kind === 'resume';
+    const hasTags = resume?.kind === 'resume' && resume.requiresTagState !== false;
+    this.position = logPosition(found);
     this.from = this.position;
     this.setStarted();
     const hydrated = Promise.resolve(metadata?.row.whenHydrated?.());
@@ -123,8 +168,21 @@ class Stream {
           ...metadata,
           collection: {
             ...metadata.collection,
+            // Electric's collection takes a snapshot on every start of rows that had tags.
+            get: (key) => {
+              if (key !== RESUME_KEY) return metadata.collection.get(key);
+              if (fromSnapshot) return undefined;
+              return this.resumed ? { ...(found as object), requiresTagState: false } : found;
+            },
             set: (key, value) => {
-              metadata.collection.set(key, value);
+              // It knows of no tags if nothing has changed since. A build that does not look for rows
+              // that move out must still take its snapshot.
+              const keepsTags =
+                this.resumed && hasTags && resumeState([{ key, value }])?.kind === 'resume';
+              metadata.collection.set(
+                key,
+                keepsTags ? { ...(value as object), requiresTagState: true } : value,
+              );
               const next = key === RESUME_KEY ? logPosition(value) : null;
               if (!next) return;
               this.position = next;
@@ -133,7 +191,36 @@ class Stream {
           },
         },
       }),
+      ...(params.begin && {
+        begin: (...args) => {
+          params.begin?.(...args);
+          this.dropUncommitted = () => {
+            this.dropUncommitted = null;
+            // As Electric's collection does it. TypeScript cannot see that a signal is what it takes.
+            (commit as (signal: AbortSignal) => unknown)(AbortSignal.abort());
+          };
+        },
+      }),
+      ...(params.truncate && {
+        truncate: () => {
+          // Every row now comes from the server, with its tags.
+          this.resumed = false;
+          params.truncate?.();
+        },
+      }),
+      ...(params.markError && {
+        markError: (error) => {
+          if (!this.resumed) return params.markError?.(error);
+          // Mostly, the log changes a row that the device does not have. The collection would stay as it
+          // is, so whatever ended the stream, all rows from the server are worth a try.
+          console.warn('Sync starts over with all rows from the server', error);
+          this.resumed = false;
+          // Once Electric's collection is done with the answer that said so.
+          queueMicrotask(() => this.takeSnapshot());
+        },
+      }),
       commit: (...args) => {
+        this.dropUncommitted = null;
         const committed = commit(...args);
         this.last = committed;
         if (advanced) {
@@ -167,6 +254,9 @@ export class ShapeLogs {
    * device's rows are in it, and then saves all of it under the last offset it has read. So once a
    * stream has caught up it asks for no more until those rows are there: otherwise the first of
    * two saves would claim the rows of the second.
+   *
+   * It also reads the answers of a stream that went on from the device's rows for any that have moved
+   * out, which its collection could not find.
    */
   fetchFor(collectionId: string, fetch: typeof globalThis.fetch): typeof globalThis.fetch {
     let caughtUp = false;
@@ -174,10 +264,23 @@ export class ShapeLogs {
       const url = new URL(input instanceof Request ? input.url : input.toString(), location.href);
       caughtUp ||= url.searchParams.get('live') === 'true';
       if (caughtUp) {
-        const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
-        await settledOrAborted(this.of(collectionId).hydrated, signal);
+        await settledOrAborted(this.of(collectionId).hydrated, signalOf(input, init));
       }
+      const stream = this.of(collectionId);
+      const { starts } = stream;
       const response = await fetch(input, init);
+      if (stream.resumed && response.ok) {
+        const body = await response.text();
+        // Unless this is the late answer of a stream that has ended. Electric asks for the next part of
+        // an answer ahead of time, and does not call that off, so its signal does not always say so.
+        const isLate = stream.starts !== starts || signalOf(input, init)?.aborted;
+        if (stream.resumed && !isLate && MOVED_OUT.test(body)) {
+          stream.takeSnapshot();
+          throw new Error('Rows have moved out of the shape');
+        }
+        caughtUp ||= response.headers.has('electric-up-to-date');
+        return new Response(body || null, response);
+      }
       caughtUp ||= response.headers.has('electric-up-to-date');
       return response;
     };
