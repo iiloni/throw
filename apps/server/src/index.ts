@@ -18,7 +18,7 @@ import { startActivityPush } from './notifications/push';
 import { startReminderSchedule } from './reminders/scheduler';
 import { startWebhookWorker } from './webhooks/worker';
 
-// Until the server listens there is nothing to wait for.
+// Until any work starts there is nothing to wait for.
 let stop = async () => {};
 onStopSignal(() => stop());
 
@@ -51,6 +51,12 @@ if (webDist && indexHtml !== null) {
   app.get('*', (c) => (c.req.path.startsWith('/api/') ? c.notFound() : c.html(indexHtml)));
 }
 
+// Sends the activity pushes each write queues as it commits (ADR 0023).
+const activityPush = startActivityPush();
+// Listening before the first request, so no write commits a push with nobody to send it. Nothing below
+// waits, so that no signal comes between the start of any work and the `stop` that ends it.
+await activityPush.ready;
+
 const backupSchedule = startBackupSchedule();
 let pruning = false;
 const ticketCleanup = setInterval(async () => {
@@ -67,10 +73,6 @@ const ticketCleanup = setInterval(async () => {
 const reminderSchedule = startReminderSchedule();
 const notificationPruner = startNotificationPruner();
 const attachmentCleanup = startAttachmentCleanup();
-// Sends the activity pushes each write queues as it commits (ADR 0023).
-const activityPush = startActivityPush();
-// Listening before the first request, so no write commits a push with nobody to send it.
-await activityPush.ready;
 const webhookWorker = startWebhookWorker({ paused: isRestoring });
 // Picks up previews a previous run left pending, then each one a write adds.
 const linkPreviewWorker = startLinkPreviewWorker({ paused: isRestoring });
@@ -88,7 +90,8 @@ const stopRequests = requestStopper(server, { cut: (path) => path.startsWith('/a
 
 stop = async () => {
   clearInterval(ticketCleanup);
-  // First, as the last writes still hand over their pushes.
+  backupSchedule.startNoMore();
+  // Before the rest, as the last writes still hand over their pushes.
   await stopRequests();
   // A webhook delivery cut off mid-send is retried once its lease ends.
   await Promise.allSettled([

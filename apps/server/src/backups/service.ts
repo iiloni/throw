@@ -195,6 +195,8 @@ export async function saveSchedule(schedule: BackupSchedule, now = new Date()) {
   await writeSchedule(backupConfig.backupsDir, { ...state, schedule });
 }
 
+/** Set once the server stops: a backup started then would be cut off, and its day lost. */
+let ending = false;
 /** The run last tried, for when a directory that cannot be written to cannot keep it either. */
 let attempted = '';
 
@@ -203,7 +205,7 @@ export async function runDueBackup(now = new Date()) {
   const due = backupDueDate(state.schedule, state.lastRunDate, now);
   const { time, timeZone, keep } = state.schedule;
   const run = `${due} ${time} ${timeZone}`;
-  if (!due || run === attempted || isBusy()) return;
+  if (ending || !due || run === attempted || isBusy()) return;
   attempted = run;
   // Recorded first, so a backup that fails is reported once rather than retried each minute,
   // and only once the server is claimed, so a manual backup cannot take the day's turn.
@@ -227,15 +229,22 @@ export function startBackupSchedule() {
     );
   };
   looksLeft = LOOKS;
+  ending = false;
   const timer = setInterval(tick, 60_000).unref();
   void tick();
+  const startNoMore = () => {
+    ending = true;
+    clearInterval(timer);
+  };
   return {
+    /** For while the last requests are answered, which can still start one by hand. */
+    startNoMore,
     /**
-     * Starts none any more, and waits for a backup or restore under way. One that takes longer than
-     * the server has left is cut off, which leaves the data as docs/backups.md says.
+     * Waits for a backup or restore under way too. One that takes longer than the server has left
+     * is cut off, which leaves the data as docs/backups.md says.
      */
     async stop() {
-      clearInterval(timer);
+      startNoMore();
       if (running) await new Promise<void>((resolve) => (onEnd = resolve));
     },
   };

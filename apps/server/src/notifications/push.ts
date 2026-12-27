@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   type ActivityPush,
   activityPushSchema,
@@ -39,6 +40,8 @@ export async function queueActivityPushes(tx: Transaction, pushes: readonly Queu
 
 /** A commit's notifications arrive together; they are gathered this long before sending. */
 export const GATHER_MS = 250;
+/** How long a stop waits for Postgres to hand over the last ones. */
+const LAST_CALL_MS = 1000;
 /**
  * Most tasks one burst rings for each reader. An agent moving thirty tasks at once sends a
  * notification for the first few and one more for the rest, not thirty.
@@ -108,6 +111,8 @@ export function startActivityPush({
   let stopped = false;
   let unlisten: (() => Promise<void>) | undefined;
   const sending = new Set<Promise<unknown>>();
+  const lastCall = randomUUID();
+  let onLastCall = () => {};
 
   function flush() {
     timer = undefined;
@@ -124,6 +129,7 @@ export function startActivityPush({
 
   function receive(payload: string) {
     if (stopped) return;
+    if (payload === lastCall) return onLastCall();
     let parsed: unknown;
     try {
       parsed = JSON.parse(payload);
@@ -148,11 +154,21 @@ export function startActivityPush({
     /** Resolves once the listener is in place. */
     ready: listening,
     async stop() {
+      await listening;
+      // Postgres hands these over in the order of their commits, so once this one is here, so are
+      // those of all writes that were answered before.
+      if (unlisten)
+        await new Promise<void>((resolve) => {
+          const giveUp = setTimeout(resolve, LAST_CALL_MS);
+          onLastCall = () => {
+            clearTimeout(giveUp);
+            resolve();
+          };
+          client.notify(ACTIVITY_PUSH_CHANNEL, lastCall).catch(() => onLastCall());
+        });
       stopped = true;
       clearTimeout(timer);
-      // What committed writes already handed over is still sent.
       if (waiting.length) flush();
-      await listening;
       await unlisten?.();
       await Promise.allSettled(sending);
     },

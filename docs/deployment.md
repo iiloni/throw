@@ -123,7 +123,7 @@ second and with exit code 0. It takes no more connections, then:
   cut off. Devices send a change or a file without an answer again, and a change that was saved
   already is not made twice.
 - An app's open request for changes is closed at once. The app asks again when the server is back.
-- A backup or restore, and notifications being sent, get what is left of 8 seconds. What becomes of a
+- A backup or restore, and notifications and webhooks being sent, get what is left of 8 seconds. What becomes of a
   longer backup or restore is in [Updating and recovery](backups.md#updating-and-recovery).
 - After 8 seconds it exits in any case, for example when Postgres does not answer.
 
