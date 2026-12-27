@@ -211,6 +211,25 @@ it('leaves a lost connection to its own state, and shows after it until the serv
   expect(catchUp.isShown()).toBe(false);
 });
 
+it('does not take an answer that is slow to download for silence', async () => {
+  const tasks = await current('tasks');
+  updateSyncStatus({ offline: true });
+  tasks.ask({ live: true });
+  updateSyncStatus({ offline: false });
+  await pass(SILENCE_MS - 1);
+  catchUp.downloading('https://throw.example/api/shapes/tasks?live=true');
+  await pass(SILENCE_MS * 3);
+  expect(catchUp.isShown()).toBe(true);
+  await tasks.catchUp();
+  await pass(LINGER_MS);
+  expect(catchUp.isShown()).toBe(false);
+
+  // A change that reaches a stream in sync is still nothing to mention, however slow it is.
+  catchUp.downloading('https://throw.example/api/shapes/tasks?live=true');
+  await pass(SHOW_AFTER_MS);
+  expect(catchUp.isShown()).toBe(false);
+});
+
 it('is unsure once Electric calls off a held request that nobody answered', async () => {
   const tasks = await current('tasks');
   const lost = new AbortController();

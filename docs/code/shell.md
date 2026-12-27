@@ -38,8 +38,8 @@ through it, and from when their rows are on screen (`Stream.shown` in `lib/shape
   holds if not. Four seconds of silence once the server can be reached count as "nothing new".
 - A held request whose connection died unnoticed looks like one that waits. Electric calls it off
   after 45 seconds, and only then does the stream count as unsure.
-- An answer counts once all of it is there. After a lost connection, one that takes longer than those
-  four seconds to download is taken for silence, and its changes arrive unannounced.
+- The silence ends when an answer's headers arrive (`downloading`, from `compatibleShapeFetch`), so
+  one that is slow to download still counts as on its way.
 - A shape that the server lacks is not waited for (`leaveOut`).
 
 `SyncIndicator/SyncingPill.tsx` draws it, in `DrawerHost` on a phone and above the rail's foot in

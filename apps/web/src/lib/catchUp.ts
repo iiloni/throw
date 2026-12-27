@@ -47,8 +47,7 @@ const signalOf = (input: Parameters<typeof fetch>[0], init?: RequestInit) =>
  * holds until there is a change: those requests, and the changes they bring, do not count.
  *
  * It cannot tell a held request whose connection died unnoticed from one that waits for a change,
- * until the connection is reported lost or Electric calls the request off after 45 seconds. Nor one
- * whose answer is still being downloaded, since a request ends here once all of it is there.
+ * until the connection is reported lost or Electric calls the request off after 45 seconds.
  */
 export function createCatchUp() {
   const streams = new Map<string, Stream>();
@@ -200,6 +199,18 @@ export function createCatchUp() {
           throw error;
         }
       };
+    },
+
+    /**
+     * The answer to this request has begun to arrive, and `follow` hears of it once all of it is
+     * there. On a slow connection that takes a while, which is not the server's silence.
+     */
+    downloading(input: Parameters<typeof fetch>[0]) {
+      const stream = streamOf(input);
+      if (stream?.state !== 'unsure') return;
+      stream.held = false;
+      clearTimeout(stream.silence);
+      progressed(stream, 'unsure');
     },
 
     /** The server does not have this request's shape, so its stream waits for one that does. */
