@@ -88,25 +88,27 @@ test('a change that a proxy answers with a 401 is kept and sent later', async ({
 });
 
 /** The board shows before the device has saved its rows, which a reload without the tables needs. */
-async function waitForSavedBoard(page: Page, taskId: string) {
+async function waitForSavedBoard(page: Page) {
   await expect
     .poll(
       () =>
-        page.evaluate(async (taskId) => {
+        page.evaluate(async () => {
           const { projectsCollection, statusesCollection, tasksCollection, workspacesCollection } =
             await import(/* @vite-ignore */ '/src/lib/collections.ts');
-          const { adapter } = tasksCollection.config.persistence;
-          const saved = async ({ id }: { id: string }) =>
-            (await adapter.scanRows(id)) as Array<{ key: string | number }>;
-          const [tasks, ...others] = await Promise.all([
-            saved(tasksCollection),
-            ...[projectsCollection, statusesCollection, workspacesCollection].map(saved),
-          ]);
-          return tasks.some(({ key }) => key === taskId) && others.every((rows) => rows.length > 0);
-        }, taskId),
+          const unsaved = await Promise.all(
+            [workspacesCollection, projectsCollection, statusesCollection, tasksCollection].map(
+              // Each through its own adapter, which knows the version of its rows.
+              async ({ id, size, config }) => {
+                const saved = await config.persistence.adapter.scanRows(id);
+                return size > 0 && saved.length === size ? [] : [id];
+              },
+            ),
+          );
+          return unsaved.flat();
+        }),
       { timeout: APP_LOAD_TIMEOUT },
     )
-    .toBe(true);
+    .toEqual([]);
 }
 
 test('tables that a proxy refuses read as offline, though the check gets through', async ({
@@ -121,7 +123,7 @@ test('tables that a proxy refuses read as offline, though the check gets through
     refused += 1;
     return route.fulfill(signInPage);
   });
-  await waitForSavedBoard(page, id);
+  await waitForSavedBoard(page);
   await page.reload();
   await expect(status(page, 'Offline')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
   // The device's own rows still show, as without a connection.
