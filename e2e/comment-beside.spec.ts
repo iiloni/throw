@@ -246,6 +246,53 @@ test.describe('writing a comment beside the thread', () => {
     await expect(thread(page).getByRole('button', { name: /Write a comment/ })).toBeVisible();
   });
 
+  test('a reply not typed yet keeps the comment it answers as the task expands, beside the thread and back', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const f = await fixture(page);
+    const [answered] = await postComments(page, f.headers, f.ids['Board parent']!, [
+      'Which one?',
+      'A short follow-up.',
+    ]);
+    await waitForCommentsSync(page);
+    await card(page, 'Board parent').click();
+    // The card's own copy of the thread, and the workspace's: both are there while one takes over.
+    const inCard = page.locator('[data-task-timeline=""]');
+    const banner = '[data-reply-banner]';
+    const item = inCard.locator(`[id="history-${answered}"]`);
+    await expect(item).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+    await item.hover();
+    await item.getByRole('button', { name: 'Reply' }).click();
+    await expect(editorIn(inCard)).toBeFocused({ timeout: APP_LOAD_TIMEOUT });
+    await expect(inCard.locator(banner)).toBeVisible();
+
+    await pane(page).getByRole('button', { name: 'Expand task' }).click();
+    await expect(inCard).toHaveCount(0);
+    await expect(editorIn(thread(page))).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+    await expect(thread(page).locator(banner)).toBeVisible();
+
+    await toggle(page, 'Write beside the comments').click();
+    await expect(editorIn(besidePane(page))).toBeFocused();
+    await expect(besidePane(page).locator(banner)).toBeVisible();
+    await toggle(page, 'Write below the comments').click();
+    await expect(besidePane(page)).toHaveCount(0);
+    await expect(thread(page).locator(banner)).toBeVisible();
+
+    await pane(page).getByRole('button', { name: 'Show the board' }).click();
+    await expect(thread(page)).toHaveCount(0);
+    await expect(inCard.locator(banner)).toBeVisible();
+
+    // It is posted as the reply it was begun as.
+    await editorIn(inCard).click();
+    await page.keyboard.type('This one');
+    await page.keyboard.press('ControlOrMeta+Enter');
+    const posted = inCard.getByRole('article', { name: 'You commented' }).last();
+    await expect(posted).toContainText('This one');
+    await expect(posted.locator('[data-reply-quote]')).toBeVisible();
+  });
+
   test('opens the thread at its latest comment, fading its ends, and writes beside it from the prompt', async ({
     page,
   }) => {

@@ -116,4 +116,6 @@ COPY --from=build /workspace/apps/web/dist ./web
 RUN mkdir -p /data/attachments /data/backups && chown node:node /data/attachments /data/backups
 USER node
 EXPOSE 3000
-CMD ["sh", "-c", "node dist/db/migrate.mjs && node dist/index.mjs"]
+# `exec` makes the server the first process, which Docker sends the signal to stop. The shell would
+# not pass it on, and Docker would kill everything ten seconds later.
+CMD ["sh", "-c", "node dist/db/migrate.mjs && exec node dist/index.mjs"]

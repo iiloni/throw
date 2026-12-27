@@ -200,22 +200,35 @@ jobs:
           pnpm exec playwright install chromium
           launch="import { chromium } from '@playwright/test'; await (await chromium.launch()).close();"
           node --input-type=module -e "$launch" || pnpm exec playwright install-deps chromium
+      # Everything that can be fetched from Docker Hub ahead of the steps that use it.
+      - name: Fetch the builder and the database images
+        env:
+          # Only so that Compose accepts the file.
+          BETTER_AUTH_SECRET: unused
+        run: |
+          docker buildx create --name dev-stack --driver docker-container --use
+          ./scripts/retry-docker-hub.sh docker buildx inspect --bootstrap dev-stack
+          ./scripts/retry-docker-hub.sh docker compose -f docker-compose.yml pull postgres electric
+      # Finds that builder by its name, so it downloads nothing. It removes it after the job.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          name: dev-stack
       # Builds the development image into this builder from layers kept between runs, so its
       # Debian packages are only fetched when the Dockerfile changes. `dev.sh up` then builds
       # the same image and finds every layer here. Writing the image out is what downloads
       # the kept layers: a build with no output reads only their names, and `dev.sh up` would
       # run every step again. One job keeps the layers: each would otherwise store a copy of
       # its own after a change.
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      # GitHub gives the cache's address and token to actions only, so an action starts the build.
+      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         with:
-          context: .
-          target: development
-          outputs: type=oci,dest=${{ runner.temp }}/dev-image.tar
-          cache-from: type=gha,scope=dev-image
-          cache-to: ${{ env.PROJECT == 'desktop' && matrix.shard == 1 && 'type=gha,scope=dev-image,mode=max' || '' }}
+          script: >-
+            await exec.exec('./scripts/retry-docker-hub.sh docker buildx build .
+            --target development --output type=oci,dest=${{ runner.temp }}/dev-image.tar
+            --cache-from type=gha,scope=dev-image
+            ${{ env.PROJECT == 'desktop' && matrix.shard == 1 && '--cache-to type=gha,scope=dev-image,mode=max' || '' }}')
       # Exercises the same worktree stack developers and agents use.
-      - run: ./scripts/dev.sh up
+      - run: ./scripts/retry-docker-hub.sh ./scripts/dev.sh up
       # The bare check runner already ran unit tests. Only these need Postgres.
       - if: env.PROJECT == 'android' && matrix.shard == 1 && (needs.reuse.outputs.scope == 'full' || needs.reuse.outputs.scope == 'server')
         run: ./scripts/dev.sh exec pnpm --filter @throw/server test .integration.test.ts

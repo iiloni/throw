@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createOnlineDetector,
   createOutboxStorage,
+  deleteLocalDatabase,
   deleteOutbox,
   openLocalDatabase,
   queuedWriteIds,
@@ -815,6 +816,45 @@ it('does not hold up a sign-out when the database never closes', async () => {
   } finally {
     vi.useRealTimers();
   }
+});
+
+describe('deleting a database whose files are partly in use', () => {
+  const inUse = new DOMException('In use', 'NoModificationAllowedError');
+
+  function storeFiles(names: string[], held: string) {
+    const files = new Set(names);
+    Object.defineProperty(navigator, 'storage', {
+      configurable: true,
+      value: {
+        getDirectory: async () => ({
+          async *keys() {
+            yield* [...files];
+          },
+          removeEntry: async (name: string) => {
+            if (name === held) throw inUse;
+            files.delete(name);
+          },
+        }),
+      },
+    });
+    return files;
+  }
+
+  it('deletes the others, says that one is left, and leaves another account alone', async () => {
+    const files = storeFiles(
+      ['throw-ada.sqlite-journal', 'throw-ada.sqlite-wal', 'throw-ada.sqlite', 'throw-ada2.sqlite'],
+      'throw-ada.sqlite-journal',
+    );
+    await expect(deleteLocalDatabase('ada')).rejects.toBe(inUse);
+    expect([...files]).toEqual(['throw-ada.sqlite-journal', 'throw-ada2.sqlite']);
+  });
+
+  it('keeps the journal of a database that stays, which may need it', async () => {
+    const names = ['throw-ada.sqlite-journal', 'throw-ada.sqlite'];
+    const files = storeFiles(names, 'throw-ada.sqlite');
+    await expect(deleteLocalDatabase('ada')).rejects.toBe(inUse);
+    expect([...files]).toEqual(names);
+  });
 });
 
 describe('opening browser SQLite', () => {

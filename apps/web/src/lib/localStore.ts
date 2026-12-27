@@ -288,13 +288,36 @@ export async function deleteLocalDatabase(userId: string) {
   else await removeBrowserDatabase(name);
 }
 
-/** The VFS keeps a database and its journals as files named after it. */
+const browserFile = (name: string) => `${name}.sqlite`;
+
+/**
+ * The VFS keeps a database and its journals as files named after it. Rejects if any is left, as one
+ * that a tab still has open is, once it has deleted what it can.
+ */
 async function removeBrowserDatabase(name: string) {
   const root = await navigator.storage.getDirectory();
-  for await (const entryName of root.keys()) {
-    if (entryName.startsWith(name)) await root.removeEntry(entryName, { recursive: true });
+  const file = browserFile(name);
+  const files: string[] = [];
+  // With the dot, or an account whose id starts with this one's would lose its database.
+  for await (const entryName of root.keys())
+    if (entryName.startsWith(`${name}.`)) files.push(entryName);
+  const errors: unknown[] = [];
+  // The database sorts before its journals. While it is there they stay too: its account may sign
+  // in again and open it, and one cut off in the middle of a save is broken without its journal.
+  for (const entryName of files.sort()) {
+    try {
+      await root.removeEntry(entryName, { recursive: true });
+    } catch (error) {
+      if (entryName === file) throw error;
+      errors.push(error);
+    }
   }
+  if (errors.length > 0) throw errors[0];
 }
+
+/** Whether a database was not deleted because a tab, maybe one that is closing, has it open. */
+export const isInUse = (error: unknown) =>
+  error instanceof DOMException && error.name === 'NoModificationAllowedError';
 
 class MemoryStorage implements OutboxStorage {
   readonly taken = null;
@@ -597,7 +620,7 @@ async function openBrowserDatabase(
     openBrowserWASQLiteOPFSDatabase,
   } = await import('@tanstack/browser-db-sqlite-persistence');
   const database = await openInTurn(() =>
-    openBrowserWASQLiteOPFSDatabase({ databaseName: `${name}.sqlite` }),
+    openBrowserWASQLiteOPFSDatabase({ databaseName: browserFile(name) }),
   );
   const persistence = createBrowserWASQLitePersistence({ database });
   type CoordinatorAdapter = NonNullable<

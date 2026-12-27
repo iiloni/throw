@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { finger } from './board-helpers';
+import { boardAtRest, finger } from './board-helpers';
 import { type APIRequestContext, expect, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, shapeRows, signUp } from './helpers';
 
@@ -84,8 +84,36 @@ async function addBlocksRelation(
 }
 
 /**
+ * Waits until the board's columns have finished folding and its cards stand still.
+ *
+ * A fold slides the cards for half a second. `hover()` waits only for two frames with the badge
+ * in one place, which a slow tab can give halfway: the badge then slides on from under the
+ * pointer, and nothing lights up. So this waits for the slide itself to end.
+ */
+async function columnsAtRest(page: Page) {
+  await page.evaluate(async () => {
+    const slides = () =>
+      document
+        .getAnimations()
+        .filter(
+          (animation) =>
+            animation instanceof CSSTransition &&
+            animation.effect instanceof KeyframeEffect &&
+            animation.effect.target?.matches('.board-column[data-column]'),
+        );
+    for (let running = slides(); running.length > 0; running = slides())
+      await Promise.allSettled(running.map((animation) => animation.finished));
+  });
+  // The project board's Backlog closes on a spring, which is no transition.
+  await boardAtRest(page);
+}
+
+/**
  * Stops the page's timers, so that a short hover or tap lasts only as long as `page.clock.runFor`
  * says, however slowly the test's own steps run. `page.clock.resume()` starts them again.
+ *
+ * Load no page after this: Playwright starts the next page's clock ahead of its animations, which
+ * then stand at their first frame for seconds.
  */
 async function pauseTimers(page: Page) {
   await page.clock.install();
@@ -164,6 +192,28 @@ test('lingering on a blocked card badge spotlights blockers, highlights collapse
   await addBlocksRelation(page.request, headers, backlogBlocker, blocked);
   await addBlocksRelation(page.request, headers, opsBlocker, blocked);
 
+  // Cross-project board spotlights blockers from another project and collapsed category columns too.
+  await page.goto(`/w/${workspaceId}/board`);
+  const wsBlockedCard = page.getByRole('article', { name: 'APP-1 Ship the release', exact: true });
+  const wsOpsBlocker = page.getByRole('article', { name: 'OPS-1 Rotate keys', exact: true });
+  const wsUnrelated = page.getByRole('article', { name: 'APP-5 Write changelog', exact: true });
+  await expect(wsBlockedCard).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  await expect(wsOpsBlocker).toBeVisible();
+
+  await page.getByRole('button', { name: 'Collapse Backlog column', exact: true }).click();
+  const wsBacklogStrip = page.getByRole('button', { name: 'Expand Backlog column', exact: true });
+  await expect(wsBacklogStrip).toBeVisible();
+  await columnsAtRest(page);
+
+  await wsBlockedCard.locator('[data-blocked]').hover();
+  await expect(wsBlockedCard).toHaveAttribute('data-spotlight', 'blocked', { timeout: 3000 });
+  await expect(wsOpsBlocker).toHaveAttribute('data-spotlight', 'blocker');
+  await expect(wsUnrelated).toHaveAttribute('data-spotlight', 'dimmed');
+  await expect(wsBacklogStrip).toHaveAttribute('data-spotlight', 'blocker');
+  await page.mouse.move(10, 10);
+  await expect(wsBlockedCard).not.toHaveAttribute('data-spotlight');
+  await expect(wsBacklogStrip).not.toHaveAttribute('data-spotlight');
+
   await page.goto(`/w/${workspaceId}/p/${app.id}?view=board`);
   const blockedCard = page.getByRole('article', { name: 'APP-1 Ship the release', exact: true });
   const blockerCard = page.getByRole('article', { name: 'APP-2 Finish the API', exact: true });
@@ -183,6 +233,7 @@ test('lingering on a blocked card badge spotlights blockers, highlights collapse
 
   const badge = blockedCard.locator('[data-blocked]');
   await expect(badge).toBeVisible();
+  await columnsAtRest(page);
 
   // Brief hover shows no spotlight flash across the board.
   await pauseTimers(page);
@@ -235,27 +286,6 @@ test('lingering on a blocked card badge spotlights blockers, highlights collapse
   await expect(blockedCard).not.toHaveAttribute('data-spotlight');
   await expect(page.getByLabel('Task', { exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
-
-  // Cross-project board spotlights blockers from another project and collapsed category columns too.
-  await page.goto(`/w/${workspaceId}/board`);
-  const wsBlockedCard = page.getByRole('article', { name: 'APP-1 Ship the release', exact: true });
-  const wsOpsBlocker = page.getByRole('article', { name: 'OPS-1 Rotate keys', exact: true });
-  const wsUnrelated = page.getByRole('article', { name: 'APP-5 Write changelog', exact: true });
-  await expect(wsBlockedCard).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
-  await expect(wsOpsBlocker).toBeVisible();
-
-  await page.getByRole('button', { name: 'Collapse Backlog column', exact: true }).click();
-  const wsBacklogStrip = page.getByRole('button', { name: 'Expand Backlog column', exact: true });
-  await expect(wsBacklogStrip).toBeVisible();
-
-  await wsBlockedCard.locator('[data-blocked]').hover();
-  await expect(wsBlockedCard).toHaveAttribute('data-spotlight', 'blocked', { timeout: 3000 });
-  await expect(wsOpsBlocker).toHaveAttribute('data-spotlight', 'blocker');
-  await expect(wsUnrelated).toHaveAttribute('data-spotlight', 'dimmed');
-  await expect(wsBacklogStrip).toHaveAttribute('data-spotlight', 'blocker');
-  await page.mouse.move(10, 10);
-  await expect(wsBlockedCard).not.toHaveAttribute('data-spotlight');
-  await expect(wsBacklogStrip).not.toHaveAttribute('data-spotlight');
 });
 
 test('a task blocked by its own subtask highlights the subtask underlay and pip without bordering the parent', async ({
@@ -314,6 +344,7 @@ test('a task blocked by its own subtask highlights the subtask underlay and pip 
   const blockerPip = page.locator(`[data-subtask-pip="${blockerSubtaskId}"]`);
   const otherPip = page.locator(`[data-subtask-pip="${otherSubtaskId}"]`);
   await expect(underlay).toBeVisible();
+  await columnsAtRest(page);
 
   await parentCard.locator('[data-blocked]').hover();
   await expect(parentCard).toHaveAttribute('data-spotlight', 'parent', { timeout: 3000 });

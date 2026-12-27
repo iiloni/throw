@@ -646,4 +646,44 @@ describe.skipIf(!testPostgres)('webhook quiet mode against Postgres', { timeout:
     );
     expect(response.status).toBe(404);
   });
+
+  it('finishes a delivery under way when the server stops, and claims no more', async () => {
+    const { startWebhookWorker } = await import('./worker');
+    const id = await webhook();
+    const sent = await delivery(id);
+    let release = () => {};
+    let worker: ReturnType<typeof startWebhookWorker> | undefined;
+    let stopping: Promise<void> | undefined;
+    const stopped = vi.fn();
+    const held = sql.begin(async (tx) => {
+      // How it went is noted on the webhook last, which waits for this.
+      await tx`SELECT FROM webhooks WHERE id = ${id} FOR NO KEY UPDATE`;
+      await new Promise<void>((resolve) => (release = resolve));
+    });
+    try {
+      worker = startWebhookWorker({ paused: () => false });
+      await vi.waitFor(
+        async () => expect((await deliveries(id))[0]).toMatchObject({ id: sent, status: 'failed' }),
+        { timeout: 5000 },
+      );
+      stopping = worker.stop().then(stopped);
+      const later = await delivery(id);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(stopped).not.toHaveBeenCalled();
+      release();
+      await stopping;
+      const [hook] =
+        await sql`SELECT last_delivery_status AS status FROM webhooks WHERE id = ${id}`;
+      expect(hook?.status).toBe('error');
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect((await deliveries(id)).find((row) => row.id === later)).toMatchObject({
+        status: 'pending',
+        attempts: 0,
+      });
+    } finally {
+      release();
+      await held;
+      await (stopping ?? worker?.stop());
+    }
+  });
 });

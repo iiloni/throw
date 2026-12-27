@@ -32,12 +32,7 @@ import { ScrollArea, ScrollAreaViewport, ScrollBar } from '@/components/ui/scrol
 import { addFiles } from '@/lib/attachFiles';
 import type { TaskAttachment } from '@/lib/attachments';
 import { signedInUserId, useTaskCommentReactions, useTaskTimeline } from '@/lib/collections';
-import {
-  readCommentDraft,
-  storeCommentReply,
-  useCommentReply,
-  useHasCommentDraft,
-} from '@/lib/commentDrafts';
+import { storeCommentReply, useCommentReply, useHasCommentDraft } from '@/lib/commentDrafts';
 import { FOCUS_COMMENT_EVENT, hasPendingComment, takePendingComment } from '@/lib/commentFocus';
 import { useMarkCommentsRead } from '@/lib/commentReads';
 import { addComment, deleteComment } from '@/lib/comments';
@@ -46,7 +41,7 @@ import { haptics } from '@/lib/haptics';
 import { springs } from '@/lib/motion';
 import { getServerUrl } from '@/lib/serverUrl';
 import { useShortcut } from '@/lib/shortcuts';
-import { readStagedFiles, stageFiles, useStagedFiles } from '@/lib/stagedFiles';
+import { stageFiles, useStagedFiles } from '@/lib/stagedFiles';
 import { usePersistentState } from '@/lib/storage';
 import { cn } from '@/lib/utils';
 import { CommentComposer } from './CommentComposer';
@@ -559,8 +554,11 @@ export function TaskTimeline({
    * turns to a panel asked for.
    */
   active?: boolean;
-  /** Which task a comment is being written for, kept by the caller so both copies share it. */
-  composer?: { taskId: string | null; set: (taskId: string | null) => void };
+  /**
+   * Which task a comment is being written for, kept by the caller so both copies share it. The
+   * caller also lets an empty reply go: a copy that goes away does not mean the composer closed.
+   */
+  composer: { taskId: string | null; set: (taskId: string | null) => void };
   /** In a workspace's pane, writing a comment beside the thread rather than below it. */
   beside?: BesideComposer;
   /**
@@ -593,24 +591,19 @@ export function TaskTimeline({
     setWasBeside(besideOn);
     if (besideOn) setBesideSession(besideSession + 1);
   }
+  // So does one in a copy that takes over again before it has gone: the comment was written in
+  // the other copy meanwhile, and an editor left from before would store its older text.
+  const [activeSession, setActiveSession] = useState(0);
+  const [wasActive, setWasActive] = useState(active);
+  if (wasActive !== active) {
+    setWasActive(active);
+    if (active) setActiveSession(activeSession + 1);
+  }
   // Which task the composer is open for: the timeline stays mounted as the pane switches tasks.
-  const [ownComposingFor, setOwnComposingFor] = useState<string | null>(null);
-  const composingFor = composer ? composer.taskId : ownComposingFor;
-  const setComposingFor = composer ? composer.set : setOwnComposingFor;
-  const composing = composingFor === task.id;
+  const setComposingFor = composer.set;
+  const composing = composer.taskId === task.id;
   const hasStagedFiles = useStagedFiles(task.id).length > 0;
   const hasDraft = useHasCommentDraft(task.id) || hasStagedFiles;
-  // A reply is kept only beside a draft or an open composer: one closed empty, however it
-  // closed (a task switch, the pane, a reload), lets its target go, so a later comment does
-  // not quietly start as that reply.
-  useEffect(() => {
-    const id = task.id;
-    const letGo = () => {
-      if (!readCommentDraft(id) && !readStagedFiles(id).length) storeCommentReply(id, null);
-    };
-    if (!composing) return letGo();
-    return letGo;
-  }, [composing, task.id]);
   const [stored, setTab] = usePersistentState('throw-task-timeline-tab', tabSchema, 'comments');
   const [lastBase, setLastBase] = useState<'comments' | 'history'>(
     stored === 'history' ? 'history' : 'comments',
@@ -905,9 +898,9 @@ export function TaskTimeline({
    * The comment being written: below the thread in its prompt, or filling the pane beside it.
    * Both read the draft as they mount, so moving between them keeps the text.
    */
-  const commentComposer = (filling: boolean, session = 0) => (
+  const commentComposer = (filling: boolean, session: number) => (
     <CommentComposer
-      key={filling ? `beside:${task.id}:${session}` : task.id}
+      key={`${filling ? 'beside' : 'below'}:${task.id}:${session}`}
       bare
       fill={filling}
       draftFor={task.id}
@@ -926,14 +919,17 @@ export function TaskTimeline({
       }
       beside={beside && { on: filling, toggle: () => toggleBeside(!filling) }}
       onSave={(body, files) => {
-        const id = addComment(task.id, body, repliesSupported ? (replyTarget?.id ?? null) : null);
+        const answers = repliesSupported ? replyTargetId : null;
+        const id = addComment(task.id, body, answers);
         storeCommentReply(task.id, null);
         haptics.success();
         void addFiles(task.id, files, id).then(({ ids: kept, failed }) => {
           if (!failed.length) return;
           // They are picked still, for another try, and a comment that was only them goes again.
           stageFiles(task.id, failed);
-          if (!kept.length && !hasCommentText(body)) deleteComment(id);
+          if (kept.length || hasCommentText(body)) return;
+          deleteComment(id);
+          if (answers) storeCommentReply(task.id, answers);
         });
         setComposingFor(null);
         // Before the thread changes: React commits it once this has returned.
@@ -971,7 +967,7 @@ export function TaskTimeline({
           onCompose={compose}
           beside={besideOn}
           onWriteHere={() => toggleBeside(false)}
-          composer={commentComposer(false)}
+          composer={commentComposer(false, activeSession)}
         />
       </div>
       <div

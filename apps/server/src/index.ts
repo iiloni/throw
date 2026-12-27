@@ -9,6 +9,7 @@ import { UPLOAD_TIMEOUT_MS } from './attachments/storage';
 import { isBusy, isRestoring, startBackupSchedule } from './backups/service';
 import { env } from './env';
 import { appContentSecurityPolicy, securityHeaders } from './lib/securityHeaders';
+import { onStopSignal, requestStopper } from './lib/shutdown';
 import { closeSlowRequests } from './lib/slowRequests';
 import { startLinkPreviewWorker } from './linkPreviews';
 import { pruneExpiredTickets } from './mcpOauth/tokens';
@@ -16,6 +17,10 @@ import { startNotificationPruner } from './notifications/prune';
 import { startActivityPush } from './notifications/push';
 import { startReminderSchedule } from './reminders/scheduler';
 import { startWebhookWorker } from './webhooks/worker';
+
+// Until any work starts there is nothing to wait for.
+let stop = async () => {};
+onStopSignal(() => stop());
 
 const webDist = env.WEB_DIST_DIR;
 const indexHtml = webDist ? await readFile(join(webDist, 'index.html'), 'utf8') : null;
@@ -46,7 +51,13 @@ if (webDist && indexHtml !== null) {
   app.get('*', (c) => (c.req.path.startsWith('/api/') ? c.notFound() : c.html(indexHtml)));
 }
 
-startBackupSchedule();
+// Sends the activity pushes each write queues as it commits (ADR 0023).
+const activityPush = startActivityPush();
+// Listening before the first request, so no write commits a push with nobody to send it. Nothing below
+// waits, so that no signal comes between the start of any work and the `stop` that ends it.
+await activityPush.ready;
+
+const backupSchedule = startBackupSchedule();
 let pruning = false;
 const ticketCleanup = setInterval(async () => {
   if (pruning || isBusy()) return;
@@ -62,10 +73,6 @@ const ticketCleanup = setInterval(async () => {
 const reminderSchedule = startReminderSchedule();
 const notificationPruner = startNotificationPruner();
 const attachmentCleanup = startAttachmentCleanup();
-// Sends the activity pushes each write queues as it commits (ADR 0023).
-const activityPush = startActivityPush();
-// Listening before the first request, so no write commits a push with nobody to send it.
-await activityPush.ready;
 const webhookWorker = startWebhookWorker({ paused: isRestoring });
 // Picks up previews a previous run left pending, then each one a write adds.
 const linkPreviewWorker = startLinkPreviewWorker({ paused: isRestoring });
@@ -78,18 +85,22 @@ const server = serve({ fetch: app.fetch, port: env.PORT, serverOptions }, (info)
 });
 closeSlowRequests(server, { except: isFileUpload });
 
-// Stop claiming deliveries before exiting. One cut off mid-send is retried once its lease ends.
-for (const signal of ['SIGTERM', 'SIGINT'] as const) {
-  process.once(signal, () => {
-    clearInterval(ticketCleanup);
-    server.close();
-    void Promise.all([
-      webhookWorker.stop(),
-      linkPreviewWorker.stop(),
-      reminderSchedule.stop(),
-      notificationPruner.stop(),
-      attachmentCleanup.stop(),
-      activityPush.stop(),
-    ]).finally(() => process.exit(0));
-  });
-}
+// A device asks for its changes again, and such a request stays open for up to 20 seconds.
+const stopRequests = requestStopper(server, { cut: (path) => path.startsWith('/api/shapes/') });
+
+stop = async () => {
+  clearInterval(ticketCleanup);
+  backupSchedule.startNoMore();
+  // Before the rest, as the last writes still hand over their pushes.
+  await stopRequests();
+  // A webhook delivery cut off mid-send is retried once its lease ends.
+  await Promise.allSettled([
+    backupSchedule.stop(),
+    webhookWorker.stop(),
+    linkPreviewWorker.stop(),
+    reminderSchedule.stop(),
+    notificationPruner.stop(),
+    attachmentCleanup.stop(),
+    activityPush.stop(),
+  ]);
+};

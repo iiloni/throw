@@ -159,7 +159,7 @@ async function prune() {
  */
 export function startWebhookWorker({ paused }: { paused: () => boolean }) {
   let timer: NodeJS.Timeout | undefined;
-  let running = false;
+  let running: Promise<void> | undefined;
   let again = false;
   let stopped = false;
   let lastPrune = 0;
@@ -168,7 +168,7 @@ export function startWebhookWorker({ paused }: { paused: () => boolean }) {
   const schedule = (ms: number) => {
     if (stopped) return;
     clearTimeout(timer);
-    timer = setTimeout(run, Math.min(ms, IDLE_POLL_MS));
+    timer = setTimeout(start, Math.min(ms, IDLE_POLL_MS));
     timer.unref();
   };
 
@@ -178,16 +178,20 @@ export function startWebhookWorker({ paused }: { paused: () => boolean }) {
     else schedule(0);
   }
 
+  function start() {
+    if (!running && !stopped) running = run();
+  }
+
   async function run() {
-    if (running || stopped) return;
-    running = true;
     let wait = IDLE_POLL_MS;
     try {
       if (paused()) {
         wait = 5_000;
         return;
       }
-      for (let batch = await claim(); batch.length && !stopped; batch = await claim()) {
+      while (!stopped) {
+        const batch = await claim();
+        if (!batch.length) break;
         await Promise.all(
           batch.map((delivery) =>
             deliver(delivery).catch((error: unknown) =>
@@ -204,7 +208,7 @@ export function startWebhookWorker({ paused }: { paused: () => boolean }) {
     } catch (error) {
       console.error('Webhook worker failed', error);
     } finally {
-      running = false;
+      running = undefined;
       if (again) {
         again = false;
         schedule(0);
@@ -226,6 +230,8 @@ export function startWebhookWorker({ paused }: { paused: () => boolean }) {
     async stop() {
       stopped = true;
       clearTimeout(timer);
+      // One that arrived but is not noted as delivered would be sent again.
+      await running;
       await unlisten?.();
     },
   };
