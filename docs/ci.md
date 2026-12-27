@@ -11,6 +11,8 @@ including native builds, without granting approval.
 | PR changes, ignoring documentation | Package tests and builds | Native Android | Docker tests on approval |
 | --- | --- | --- | --- |
 | Documentation alone | All | No | None |
+| [Other files that only `check` tests](#documentation-only-changes) | All | No | None |
+| Browser test helpers that at most 8 specs use, also beside specs, scripts and guides | None | No | Those specs in all applicable projects on one runner |
 | Only added or modified `e2e/*.spec.ts` files | None | No | Those files in all applicable projects on one runner |
 | `apps/web/src/` | Web | Yes | Desktop and mobile, plus API if specs also changed |
 | `apps/server/src/` | Server | No | Desktop, mobile, API and Postgres |
@@ -18,8 +20,8 @@ including native builds, without granting approval.
 | Everything else | All | Yes | Desktop, mobile, API and Postgres |
 
 Web or server source changes may include specs. Shared code, dependencies, migrations,
-CI tooling, E2E helpers, mixed application areas, deletions of code, ambiguous paths and
-unreadable diffs take the full plan. The spec filter accepts simple filenames only.
+other CI tooling, E2E helpers that more specs use, the settings of the test stacks, mixed application
+areas, deletions of code, ambiguous paths and unreadable diffs take the full plan. The spec filter accepts simple filenames only.
 The check runner runs ordinary unit tests once. The first mobile shard runs the server's
 `*.integration.test.ts` files beside Postgres and the API project when required. Each of
 the three desktop and three mobile shards gets its own stack and one Playwright worker.
@@ -45,7 +47,7 @@ runs browser tests starts it with `THROW_STACK=production ./scripts/dev.sh up`. 
 - **It holds the sample data**, and registration is open.
 
 Tests tagged `@development` can't run there. The first mobile shard also starts the dev stack, for
-them and for the server's integration tests. They report as the projects `desktop-development` and
+them and for the server's integration tests, and so does a run of chosen specs that has any. They report as the projects `desktop-development` and
 `android-development`. The service worker's test runs only against the build.
 
 `./scripts/dev.sh e2e-production <file>` does the same on your machine: it stops nothing of the dev
@@ -407,6 +409,11 @@ input), workflows, scripts and the files CI itself runs from. A change that mixe
 two is code. A renamed file counts under both its old and its new path, and a change the
 workflow cannot read counts as code. Add a path to the list only when nothing that runs
 reads it.
+
+On a PR, some other files need only `check` too: `.claude/`, `foundation.json`, unit tests, and the
+release and gate scripts that `change-scope.ts` lists. Unit tests that need Postgres, lie among the
+routes or are used by anything but unit tests keep the larger plan, and so does a PR with one other
+file. The scheduled full run on `main` is the safety net for this.
 
 For such a change:
 

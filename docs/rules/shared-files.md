@@ -32,6 +32,7 @@ paths:
   - "scripts/repeat-failures.ts"
   - "scripts/retry-docker-hub.sh"
   - "scripts/retry-docker-hub.test.ts"
+  - "scripts/smaller-plan.test.ts"
   - "scripts/start-e2e.test.ts"
   - "scripts/start-e2e.ts"
   - "scripts/turn-queue.sh"
