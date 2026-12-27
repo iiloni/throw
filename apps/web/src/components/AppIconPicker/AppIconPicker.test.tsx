@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { APP_ICON_KEY } from '@/lib/appIcon';
 import { AppIconPicker } from './AppIconPicker';
 
@@ -31,8 +31,6 @@ beforeEach(() => {
       'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6yFkAAAAASUVORK5CYII=',
   });
 });
-
-afterEach(() => vi.unstubAllEnvs());
 
 describe('AppIconPicker', () => {
   it('dev builds offer three text-only choices and preview the selection above them', async () => {

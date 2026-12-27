@@ -83,8 +83,9 @@ import { clearCommentDrafts } from './commentDrafts';
 import {
   CompatibilityError,
   heedingRetryAfter,
-  isWriteUnderWay,
+  noteWriteDone,
   onServerBack,
+  watchWritesSent,
 } from './compatibility';
 import { clearDescriptionDrafts, settleDescriptionDraft } from './descriptionDrafts';
 import {
@@ -728,6 +729,8 @@ async function pushWrites({
   /** How many of them are through. */
   let through = 0;
   if (!executor.isOfflineEnabled) sentDirectly.add(transaction.id);
+  const isQueued = !sentDirectly.has(transaction.id);
+  if (isQueued) hasSent = () => false;
   try {
     if (discarded.has(transaction.id)) throw new NonRetriableError('Discarded');
     const firstPlaces = placesSchema.safeParse(transaction.metadata).data?.places ?? {};
@@ -741,6 +744,7 @@ async function pushWrites({
     // retry after only the first requests reached the server.
     for (const [index, [mutation, ...carried]] of requests.entries()) {
       through = index;
+      if (isQueued) hasSent = watchWritesSent();
       const places = await placesOf([mutation, ...carried]);
       const sent = send(mutation, mutations, idempotencyKey, transaction.metadata);
       if (!sent) continue;
@@ -781,7 +785,7 @@ async function pushWrites({
     const quiet = transaction.metadata.quiet === true || discarded.has(transaction.id);
     const classified = classifyWriteError(error, quiet);
     // What was sent directly is undone rather than tried again, so it holds nothing up.
-    if (classified instanceof BlockedError && !sentDirectly.has(transaction.id))
+    if (classified instanceof BlockedError && isQueued)
       noteBlocked(
         transaction.id,
         requests.slice(through).map(([mutation]) => mutation),
@@ -798,6 +802,7 @@ async function pushWrites({
       const left = mutations.map((mutation) => ({ mutation }));
       await leaveOutbox(transaction.id, left);
       settlePendingWrite(transaction.id);
+      if (isQueued) noteWriteDone();
     }
     throw classified;
   }
@@ -806,6 +811,7 @@ async function pushWrites({
   // it again, over anything newer. That page shows it instead. The outbox removes it once more.
   await leaveOutbox(transaction.id, refused, taken);
   settlePendingWrite(transaction.id);
+  if (isQueued) noteWriteDone();
   await Promise.all(
     waits.flatMap(({ collections, txid }) =>
       // The server has the write; a slow stream only delays the hand-over.
@@ -1523,7 +1529,24 @@ export async function discardBlockedWrite(id: string) {
 async function sendAgain() {
   // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to send before the wait is over.
   const sender = executor['executor'];
+  // One that the device could not store as failed has set no time for its next try either.
+  await sender?.executeAll().catch(() => {});
+  sender?.resetRetryDelays();
   await sender?.executeAll();
+}
+
+/** Whether the outbox's last try had sent the change it is at when the server was last back. */
+let hasSent = () => false;
+
+/** Has the outbox try once more after the try under way, if that fails. */
+async function tryOnceMore() {
+  // biome-ignore lint/complexity/useLiteralKeys: private, as above.
+  const sender = executor['executor'];
+  const [trying] = queuedWrites();
+  // Also after one that the device could not store as failed, as above.
+  await sender?.executeAll().catch(() => {});
+  // The ones after it are first sent once it is through, to a server that is back.
+  if (isSigningOut() || queuedWrites()[0]?.id !== trying?.id) return;
   sender?.resetRetryDelays();
   await sender?.executeAll();
 }
@@ -1537,13 +1560,13 @@ function reportUnsaved(reason: string) {
   toast.error('A change could not be saved', { description: reason });
 }
 
-// A try under way as the server comes back may have begun before that, and fail. One whose own check
-// found the server back has yet to send anything, and needs no second. Nor does the one that the
-// detector starts, so this comes before it.
+// What a try has sent as the server comes back may have left before that, and fail. A change whose
+// own check found the server back has yet to leave, and needs no second try. Nor does the one that
+// the detector starts, so this comes before it.
 onServerBack(() => {
   // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to learn of it.
   const isTrying = Boolean(executor['executor']?.getRunningCount());
-  if (isTrying && isWriteUnderWay() && !isSigningOut()) sendAgain().catch(() => {});
+  if (isTrying && hasSent() && !isSigningOut()) tryOnceMore().catch(() => {});
 });
 const onlineDetector = createOnlineDetector(isSigningOut);
 
