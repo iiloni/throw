@@ -367,6 +367,80 @@ test.describe('writing a comment beside the thread', () => {
     await expect(editorIn(besidePane(page))).toContainText('Written beside');
   });
 
+  test('a comment growing before the scroll is told keeps the thread at its end, and a reader where they are', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    const f = await fixture(page);
+    await postComments(page, f.headers, f.ids['Board parent']!, [LONG, LONG, 'The latest word.']);
+    await openExpanded(page, 'Board parent');
+    const scroller = thread(page).locator('[data-slot="scroll-area-viewport"]');
+    const fromEnd = () =>
+      scroller.evaluate(
+        (element) => element.scrollHeight - element.clientHeight - element.scrollTop,
+      );
+    const prompt = thread(page).getByRole('button', { name: /Write a comment/ });
+    await expect(thread(page).getByText('The latest word.', { exact: true })).toBeInViewport({
+      timeout: APP_LOAD_TIMEOUT,
+    });
+    await expect(thread(page).locator('.comment-body .bn-editor')).toHaveCount(3, {
+      timeout: APP_LOAD_TIMEOUT,
+    });
+    await expect.poll(fromEnd).toBeLessThan(2);
+
+    // Motion also draws after a React commit, between frames: an arriving comment's room can
+    // grow after the thread is scrolled and before the browser tells of that scroll, on the next
+    // frame. Here the last comment grows at exactly that moment, by its style alone, as there.
+    await thread(page).getByRole('tab', { name: 'History' }).click();
+    await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBe(0);
+    const switched = scroller.evaluate(
+      (element) =>
+        new Promise<{ before: number; grown: number }>((resolve) => {
+          const panel = element.querySelector('[role="tabpanel"][id$="-comments"]')!;
+          const short = () => element.scrollHeight - element.clientHeight - element.scrollTop;
+          new MutationObserver((_, observer) => {
+            if (panel.hasAttribute('hidden')) return;
+            observer.disconnect();
+            const before = short();
+            panel.querySelector<HTMLElement>('ol > li:last-child')!.style.paddingBottom = '17px';
+            resolve({ before, grown: short() });
+          }).observe(panel, { attributes: true, attributeFilter: ['hidden'] });
+        }),
+    );
+    await thread(page)
+      .getByRole('tab', { name: /Comments/ })
+      .click();
+    // It was at its end, and the growth left it short of the new one.
+    const { before, grown } = await switched;
+    expect(before).toBeLessThan(2);
+    expect(grown).toBeGreaterThan(15);
+    await expect.poll(fromEnd).toBeLessThan(2);
+    await expect(prompt).toBeInViewport({ ratio: 1 });
+
+    // A reader who scrolls up at that same moment keeps their place, then and as it grows on.
+    const place = await scroller.evaluate(async (element) => {
+      const last = element.querySelector<HTMLElement>('ol > li:last-child')!;
+      const frames = async () => {
+        for (let index = 0; index < 5; index++)
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+      };
+      await frames();
+      // In a task of its own, as input is: scrolled inside a frame, it would only be told of on
+      // the next one, after that frame had seen the comment grow.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      element.scrollTop -= 60;
+      const reading = element.scrollTop;
+      last.style.paddingBottom = '34px';
+      await frames();
+      const after = element.scrollTop;
+      last.style.paddingBottom = '51px';
+      await frames();
+      return { reading, after, later: element.scrollTop };
+    });
+    expect(Math.abs(place.after - place.reading)).toBeLessThan(2);
+    expect(Math.abs(place.later - place.reading)).toBeLessThan(2);
+  });
+
   test('a task opening expanded keeps its thread at the end as its comments take their editors', async ({
     page,
   }) => {

@@ -391,6 +391,11 @@ function untilNextFrame() {
  * brings it back there. A jump to a comment lets go with `leave`; only the reader's own scroll
  * holds it again, not the thread settling at its end under the jump.
  *
+ * A scroll is told on the next frame, and the thread can grow before that: Motion also draws after
+ * a React commit, between frames, so an arriving comment's room opens further by then (THR-401).
+ * Being short of the end is therefore no sign of a scroll away from it; standing higher than the
+ * hold left the thread is.
+ *
  * Content taken out and put back within one task (comment bodies taking their editors as the
  * pane finishes opening) clamps the scroll to the shorter thread, which is as tall again by the
  * time the scroll is told and no observer sees resized. The end is taken back as the change
@@ -400,15 +405,23 @@ function untilNextFrame() {
 function holdAtEnd(scroller: HTMLElement, from: 'end' | 'here') {
   let held = from === 'end';
   let left = false;
+  // Where the thread stood when it was last seen at its end.
+  let rest = 0;
   const reshaped = untilNextFrame();
   const touched = untilNextFrame();
   const atEnd = () => scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 1;
   const toEnd = () => {
-    if (held) scroller.scrollTop = scroller.scrollHeight;
+    if (!held) return;
+    scroller.scrollTop = scroller.scrollHeight;
+    rest = scroller.scrollTop;
   };
   const onScroll = () => {
-    if (held && reshaped.get() && !touched.get() && !atEnd()) return toEnd();
+    if (held && !atEnd()) {
+      const grew = scroller.scrollTop >= rest;
+      if (grew || (reshaped.get() && !touched.get())) return toEnd();
+    }
     held = !left && atEnd();
+    if (held) rest = scroller.scrollTop;
   };
   const byReader = () => {
     left = false;
@@ -444,6 +457,7 @@ function holdAtEnd(scroller: HTMLElement, from: 'end' | 'here') {
     resume: () => {
       left = false;
       held = atEnd();
+      if (held) rest = scroller.scrollTop;
     },
     stop: () => {
       observer?.disconnect();
