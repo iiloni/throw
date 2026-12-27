@@ -17,6 +17,21 @@ type Account = Awaited<ReturnType<typeof createAccount>>;
  * waits for the server to have it, so another tab loading the account sees it too.
  */
 async function nameWorkspace(page: Page, name: string) {
+  await renameOnDevice(page, name);
+  await expect
+    .poll(
+      () =>
+        page.evaluate(
+          async () =>
+            (await import(/* @vite-ignore */ '/src/lib/syncStatus.ts')).getSyncStatus().pending,
+        ),
+      { timeout: APP_LOAD_TIMEOUT },
+    )
+    .toBe(0);
+}
+
+/** Renames the page's workspace, which shows at once. */
+async function renameOnDevice(page: Page, name: string) {
   // A reload's snapshot can briefly empty the collection behind what the page shows.
   await expect
     .poll(
@@ -35,16 +50,6 @@ async function nameWorkspace(page: Page, name: string) {
     )
     .toBe(true);
   await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
-  await expect
-    .poll(
-      () =>
-        page.evaluate(
-          async () =>
-            (await import(/* @vite-ignore */ '/src/lib/syncStatus.ts')).getSyncStatus().pending,
-        ),
-      { timeout: APP_LOAD_TIMEOUT },
-    )
-    .toBe(0);
 }
 
 const phone = (page: Page) => (page.viewportSize()?.width ?? 0) < 768;
@@ -302,13 +307,7 @@ test('tabs show different accounts side by side, and signing one out leaves the 
 
 /** Renames the page's workspace on the device, for a server that does not hear of it. */
 async function renameUnsent(page: Page, name: string) {
-  await page.evaluate(async (name) => {
-    const { workspacesCollection } = await import(/* @vite-ignore */ '/src/lib/collections.ts');
-    const { renameWorkspace } = await import(/* @vite-ignore */ '/src/lib/workspaces.ts');
-    const [workspace] = [...workspacesCollection.values()] as { id: string }[];
-    renameWorkspace(workspace!.id, name);
-  }, name);
-  await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+  await renameOnDevice(page, name);
   await waitForQueuedWrites(page);
 }
 

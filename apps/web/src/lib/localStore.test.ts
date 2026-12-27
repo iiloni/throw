@@ -708,7 +708,13 @@ describe('an account that is signing out', () => {
 
   it('says that another tab has deleted its outbox, and does not make it anew', async () => {
     const onDeleted = vi.fn();
-    const outbox = createOutboxStorage('user-1', () => isSigningOut, onDeleted);
+    let isGone = false;
+    const outbox = createOutboxStorage(
+      'user-1',
+      () => isSigningOut,
+      onDeleted,
+      () => isGone,
+    );
     await outbox.set('tx:1', 'first');
     type Connection = { onversionchange: (event: { newVersion: number | null }) => void };
     const [connection] = connections as unknown as [Connection];
@@ -721,9 +727,14 @@ describe('an account that is signing out', () => {
     await outbox.delete('tx:1');
     warned.mockRestore();
     await expect(outbox.keys()).rejects.toThrow('signing out');
+    // It is done, and the page is still open.
+    isSigningOut = false;
+    isGone = true;
+    await expect(outbox.keys()).rejects.toThrow('signed out');
+    await expect(outbox.set('tx:3', 'late')).rejects.toThrow('signed out');
     expect(databases.size).toBe(0);
     // It has signed in again.
-    isSigningOut = false;
+    isGone = false;
     await outbox.set('tx:2', 'new');
     expect(await outbox.keys()).toEqual(['tx:2']);
     expect(onDeleted).toHaveBeenCalledOnce();

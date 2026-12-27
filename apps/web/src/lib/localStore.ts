@@ -102,6 +102,7 @@ class IndexedDBOutbox extends IndexedDBAdapter implements OutboxStorage {
     store: string,
     private readonly isSigningOut: () => boolean,
     onDeleted: () => void,
+    isGone: () => boolean,
   ) {
     super(name, store);
     // biome-ignore lint/complexity/useLiteralKeys: private.
@@ -132,7 +133,10 @@ class IndexedDBOutbox extends IndexedDBAdapter implements OutboxStorage {
     // biome-ignore lint/complexity/useLiteralKeys: private.
     this['openDB'] = async () => {
       // Opening it would make it anew, and leave that on the device.
-      if (this.isDeleted) this.refuseWhileSigningOut();
+      if (this.isDeleted) {
+        this.refuseWhileSigningOut();
+        if (isGone()) throw new Error('This account has signed out.');
+      }
       const db = await open();
       this.isDeleted = false;
       db.onversionchange = (event?: IDBVersionChangeEvent) => {
@@ -268,15 +272,17 @@ class IndexedDBOutbox extends IndexedDBAdapter implements OutboxStorage {
 /**
  * Where the outbox of writes that have not reached the server is kept: IndexedDB, per user.
  * Signed out there is nothing to write, so it stays in memory. `onDeleted` is called when a sign-out
- * has deleted it, also in another tab: what this page still has of it is gone.
+ * has deleted it, also in another tab: what this page still has of it is gone. `isGone` says whether
+ * the account has left since, while a page of it is still open.
  */
 export function createOutboxStorage(
   userId: string | null,
   isSigningOut = () => false,
   onDeleted = () => {},
+  isGone = () => false,
 ): OutboxStorage {
   if (!userId) return new MemoryStorage();
-  return new IndexedDBOutbox(outboxName(userId), 'transactions', isSigningOut, onDeleted);
+  return new IndexedDBOutbox(outboxName(userId), 'transactions', isSigningOut, onDeleted, isGone);
 }
 
 /** Deletes an account's outbox and the files kept beside it. */

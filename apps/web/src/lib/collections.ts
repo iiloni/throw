@@ -78,7 +78,7 @@ import { uuidv7 } from 'uuidv7';
 import { z } from 'zod';
 import { ApiError, api } from './api';
 import { filesStored } from './attachmentStore';
-import { getAuthToken, resolveSignedInUser } from './auth';
+import { getAuthToken, pageAccountGone, resolveSignedInUser } from './auth';
 import { catchUp } from './catchUp';
 import { clearCommentDrafts } from './commentDrafts';
 import {
@@ -675,10 +675,18 @@ export const isSigningOut = () => user !== null && isLeaving(user.id);
 /** Also while a sign-out counts the unsent changes again, which may call it off. */
 const mayNotSave = () => user !== null && isHeld(user.id);
 
-const outboxStorage = createOutboxStorage(user?.id ?? null, isSigningOut, () => {
-  // Their user agreed to lose them, and signing in again does not bring them back.
-  for (const id of getOwnPendingWriteIds()) givenUp.add(id);
-});
+/** Once it has signed out, its mark goes too. A page that still holds a draft stays open meanwhile. */
+const hasLeft = () => user !== null && pageAccountGone();
+
+const outboxStorage = createOutboxStorage(
+  user?.id ?? null,
+  isSigningOut,
+  () => {
+    // Their user agreed to lose them, and signing in again does not bring them back.
+    for (const id of getOwnPendingWriteIds()) givenUp.add(id);
+  },
+  hasLeft,
+);
 
 /** What the outbox stores along with a write that is taken, both or neither, by the write's id. */
 const alongside = new Map<string, () => ReadonlyMap<string, string>>();
@@ -725,7 +733,7 @@ const SYNC_WAIT_MS = 30_000;
  * One that a tab without the outbox sends goes on while the changes are counted again, since it is
  * not among them.
  */
-const mayNotSend = (isQueued: boolean) => (isQueued ? mayNotSave() : isSigningOut());
+const mayNotSend = (isQueued: boolean) => hasLeft() || (isQueued ? mayNotSave() : isSigningOut());
 holdChangesWhile(() => mayNotSend(executor.isOfflineEnabled));
 
 /**
@@ -1640,7 +1648,7 @@ const onlineDetector = createOnlineDetector();
 // The account stays after all, or its sign-out failed: what was held goes at once.
 if (user)
   onMarkChange(user.id, () => {
-    if (!mayNotSave()) onlineDetector.wakeOutbox();
+    if (!mayNotSend(true)) onlineDetector.wakeOutbox();
   });
 
 /**

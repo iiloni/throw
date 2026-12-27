@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => ({
   release: () => {},
   /** Tells the open page that another tab has deleted the outbox, as it signed the account out. */
   deleted: () => {},
+  /** Whether the account has signed out, while the page is still open. */
+  gone: false,
   /** Whether the open page says that it may still save changes. */
   saving: false,
   toast: vi.fn(),
@@ -38,6 +40,7 @@ vi.mock('./auth', () => ({
   getSignedInUser: () => ({ id: 'user-1' }),
   resolveSignedInUser: async () => ({ id: 'user-1', name: 'Ada', email: 'ada@example.com' }),
   removedKey: (userId: string) => `throw-account-removed:${userId}`,
+  pageAccountGone: () => mocks.gone,
 }));
 vi.mock('./shapeFetch', () => {
   const pending = () => new Promise<Response>(() => {});
@@ -255,6 +258,7 @@ beforeEach(async () => {
   mocks.setting = Promise.resolve();
   mocks.replacing = Promise.resolve();
   mocks.follows = false;
+  mocks.gone = false;
   mocks.device = null;
   mocks.opening = async () => {};
   mocks.silence = new Promise(() => {});
@@ -1658,6 +1662,19 @@ describe('while its account is signing out, the outbox', () => {
     expect(mocks.toast).not.toHaveBeenCalled();
     create('3', 'Attic');
     await vi.waitFor(() => expect(sent()).toEqual(['Kitchen', 'Attic']));
+  });
+
+  it('sends nothing once the account has left, though its mark is gone', async () => {
+    await waitLong();
+    signOut();
+    online();
+    await vi.advanceTimersByTimeAsync(100);
+    mocks.gone = true;
+    stay();
+    online();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(sent()).toEqual([]);
+    expect(mocks.toast).not.toHaveBeenCalled();
   });
 
   it('never sends what the sign-out deleted, also if the account signs in again', async () => {
