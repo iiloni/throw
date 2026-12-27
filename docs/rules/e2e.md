@@ -27,7 +27,8 @@ paths:
   `e2e/server-connection.ts` (see `e2e/projects.spec.ts`), or `serverSwitch` in
   `e2e/taken-helpers.ts` to hold back the streams first. Never cut the server off with a
   `page.route` or `context.setOffline` alone: a request that is already open goes on, and a
-  production build keeps one per table for up to 20 seconds, which still brings changes. A
+  production build keeps one per table for up to 20 seconds, which still brings changes. For a
+  test that needs the browser itself offline, call `endOpenRequests` after `setOffline`. A
   `page.route` is for blocking or answering single paths, or for a request that has to stay open.
 - A shape's first response (`offset=-1`) is the shape as Electric first built it, not as it
   is now. Tests read a shape with `shapeRows` in `e2e/helpers.ts`, which follows its log.

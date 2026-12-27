@@ -2,6 +2,7 @@ import { createHmac, randomUUID } from 'node:crypto';
 import { card, fixture, taskRow } from './board-helpers';
 import { type APIRequestContext, expect, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, shapeRows } from './helpers';
+import { endOpenRequests } from './server-connection';
 
 type Headers = Record<string, string>;
 const REPO = 'octo-org/website';
@@ -262,6 +263,7 @@ test('a pasted pull request or issue links from Link to GitHub, which says when 
   await openPicker(page).click();
   await expect(field).toBeVisible();
   await context.setOffline(true);
+  await endOpenRequests(page);
   await expect(page.locator('[data-github-note]')).toContainText('You are offline.');
   await field.fill('#83');
   await expect(option).toHaveCount(0);
