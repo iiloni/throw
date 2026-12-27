@@ -141,7 +141,9 @@ repeats it starts at once.
   to run, or a name that matches nothing. It fails afterwards when the layout skipped all
   chosen tests, or all those in a spec you named.
 - Each machine that fails uploads its Playwright report, screenshots and traces for 7 days. Every
-  test records a trace here, unlike in CI, which makes tests about a fifth slower.
+  test records a trace here, unlike in CI, which makes tests about a fifth slower. A test that
+  fails only on a quick page can then pass every time. Repeat such a test without traces:
+  `./scripts/dev.sh e2e-production <file> --grep <pattern> --repeat-each=20 --retries=0 --workers=1`.
 - Several runs on one branch don't cancel each other, or CI. The owner's repositories share 40
   machines, so ask for more than one only when a run would take long. A machine stops after
   60 minutes.

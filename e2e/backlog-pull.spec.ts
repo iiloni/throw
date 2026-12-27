@@ -139,7 +139,9 @@ test.describe('on a phone', () => {
     await expect(tray).toHaveAttribute('data-detent', 'half');
     // Placed in the frame after letting go, then still: no spring frames on the way.
     const tops = await tray.evaluate(async (element) => {
-      const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+      // Once it is painted. The app may draw later in the same frame than this asks for it.
+      const frame = () =>
+        new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve)));
       await frame();
       await frame();
       const seen: number[] = [];
