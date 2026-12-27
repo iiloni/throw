@@ -139,7 +139,9 @@ again, so that it does not push out an older one. It stays if the connection to 
 if the restore had to migrate the live tables first: it is then the only copy from before that. The log and
 the CLI name it.
 
-If the server is stopped halfway, the data is as it was before, or all
+A server that is stopped waits up to 8 seconds for a backup or restore. After that, or when it is
+killed, a backup leaves no archive, only files in `.tmp/`, and a scheduled one is not made again before the next day.
+If a restore is stopped halfway, the data is as it was before, or all
 of the backup's. The next start or restore removes the scratch database, and the intermediate files in `.tmp/`
 go within hours. If its connection was cut off, Postgres takes up to a minute to let go of the tables, and until
 then the scratch database counts as in use and stays. A restore holds a connection by its name and others to it, so

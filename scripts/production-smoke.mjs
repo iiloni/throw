@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -323,7 +324,36 @@ try {
   const oid = sql("SELECT 'public.workspaces'::regclass::oid;");
   // What a killed restore leaves, which this one clears up without being a superuser.
   sql('CREATE DATABASE throw_restore_0123456789ab;');
+  // Stopped by itself while an app waits for changes and a browser holds a connection. Docker kills
+  // a server that does not stop after 10 s, with exit code 137.
+  const readShape = (query) => fetch(`${base}/api/shapes/workspaces?${query}`, { headers });
+  let shape = await readShape('offset=-1');
+  let resume = '';
+  for (;;) {
+    assert.equal(shape.status, 200);
+    await shape.text();
+    const at = (name) => shape.headers.get(`electric-${name}`) ?? '';
+    resume = `offset=${at('offset')}&handle=${at('handle')}`;
+    if (shape.headers.has('electric-up-to-date')) break;
+    shape = await readShape(resume);
+  }
+  let polling = true;
+  const poll = readShape(`${resume}&live=true`)
+    .catch(() => null)
+    .finally(() => {
+      polling = false;
+    });
+  const silent = connect(Number(new URL(base).port), '127.0.0.1').on('error', () => {});
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  assert.ok(polling, 'The app waits for changes');
+  const container = dc(['ps', '-q', 'throw'], { capture: true });
+  const stopping = Date.now();
   dc(['stop', 'throw']);
+  const stopped = Date.now() - stopping;
+  assert.equal(run(['inspect', '-f', '{{.State.ExitCode}}', container], { capture: true }), '0');
+  assert.ok(stopped < 5000, `Stopping took ${stopped} ms`);
+  await poll;
+  silent.destroy();
   dc(['run', '--rm', '-T', 'throw', 'node', 'dist/backups/cli.mjs', 'restore', name, '--yes']);
   assert.equal(sql(`SELECT name FROM workspaces WHERE id = '${id}';`), 'before backup');
   assert.equal(
@@ -404,7 +434,7 @@ try {
   }
   assert.match(scheduled, /-scheduled.zip/);
   console.log(
-    'PASS: production boot/migrations/web metadata, attachments with video posters, refusing them without a volume, non-superuser backup/restore with files, session and MCP token exclusion, table identity, sibling database preservation, scratch cleanup, pre-update and scheduled backups.',
+    'PASS: production boot/migrations/web metadata, attachments with video posters, refusing them without a volume, non-superuser backup/restore with files, session and MCP token exclusion, table identity, sibling database preservation, scratch cleanup, a clean stop with an app connected, pre-update and scheduled backups.',
   );
 } catch (error) {
   dc(['logs', '--tail', '80', 'throw'], { allowFailure: true });

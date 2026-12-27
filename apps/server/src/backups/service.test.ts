@@ -14,7 +14,13 @@ import {
   saveSchedule,
   startBackupSchedule,
 } from './service';
-import { destinationStatus, listBackups, readSchedule, writeSchedule } from './store';
+import {
+  destinationStatus,
+  listBackups,
+  readSchedule,
+  type ScheduleState,
+  writeSchedule,
+} from './store';
 
 vi.mock('./operations', () => ({ createBackup: vi.fn(), restoreBackup: vi.fn() }));
 vi.mock('./postgres', () => ({ dropLeftScratch: vi.fn(async () => {}) }));
@@ -285,5 +291,43 @@ describe('clearing up after a restore that was cut off', () => {
     expect(createBackup).not.toHaveBeenCalled();
     next.resolve();
     expect(await backingUp).toBe(NAME);
+  });
+});
+
+describe('stopping the server', () => {
+  it('waits for a backup under way', async () => {
+    const schedule = startBackupSchedule();
+    const archive = deferred<string>();
+    vi.mocked(createBackup).mockReturnValueOnce(archive.promise);
+    const backup = runBackup('manual');
+    const stopped = vi.fn();
+    const stopping = schedule.stop().then(stopped);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(stopped).not.toHaveBeenCalled();
+    archive.resolve('throw-backup-2026-10-01_03-04-05-manual.zip');
+    await backup;
+    await stopping;
+  });
+
+  it('starts no scheduled backup any more, also not one it was about to', async () => {
+    const state = deferred<ScheduleState>();
+    vi.mocked(readSchedule).mockReturnValueOnce(state.promise);
+    vi.mocked(writeSchedule).mockClear();
+    vi.mocked(createBackup).mockClear();
+    const schedule = startBackupSchedule();
+    await schedule.stop();
+    // Due since the day before. Recorded as run and then cut off, it would be lost.
+    state.resolve({
+      schedule: { ...DEFAULT_BACKUP_SCHEDULE, enabled: true },
+      lastRunDate: '2026-01-01',
+      ran: true,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(createBackup).not.toHaveBeenCalled();
+    expect(writeSchedule).not.toHaveBeenCalled();
+  });
+
+  it('is not held up without one', async () => {
+    await startBackupSchedule().stop();
   });
 });

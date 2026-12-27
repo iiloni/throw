@@ -25,6 +25,7 @@ import {
  * to, and the daily schedule. The work itself is in `operations.ts`, which the CLI shares.
  */
 let running: BackupOverview['running'] = null;
+let onEnd = () => {};
 let lastBackup: BackupOverview['lastBackup'] = null;
 let lastRestore: BackupOverview['lastRestore'] = null;
 
@@ -76,6 +77,11 @@ function begin(kind: 'backup' | 'restore') {
   running = { kind, startedAt: new Date().toISOString() };
 }
 
+function end() {
+  running = null;
+  onEnd();
+}
+
 const reason = (error: unknown) =>
   error instanceof BackupError ? error.message : 'It failed unexpectedly. See the server log.';
 
@@ -104,7 +110,7 @@ export async function runBackup(
     lastBackup = { finishedAt: new Date().toISOString(), name: null, error: reason(error) };
     throw error;
   } finally {
-    running = null;
+    end();
   }
 }
 
@@ -141,8 +147,8 @@ export async function runRestore(name: string, session: AuthSession['session'] |
       missingAttachments: 0,
     };
   } finally {
-    running = null;
     looksLeft = LOOKS;
+    end();
   }
 }
 
@@ -189,6 +195,8 @@ export async function saveSchedule(schedule: BackupSchedule, now = new Date()) {
   await writeSchedule(backupConfig.backupsDir, { ...state, schedule });
 }
 
+/** Set once the server stops: a backup started then would be cut off, and its day lost. */
+let ending = false;
 /** The run last tried, for when a directory that cannot be written to cannot keep it either. */
 let attempted = '';
 
@@ -197,7 +205,7 @@ export async function runDueBackup(now = new Date()) {
   const due = backupDueDate(state.schedule, state.lastRunDate, now);
   const { time, timeZone, keep } = state.schedule;
   const run = `${due} ${time} ${timeZone}`;
-  if (!due || run === attempted || isBusy()) return;
+  if (ending || !due || run === attempted || isBusy()) return;
   attempted = run;
   // Recorded first, so a backup that fails is reported once rather than retried each minute,
   // and only once the server is claimed, so a manual backup cannot take the day's turn.
@@ -221,6 +229,23 @@ export function startBackupSchedule() {
     );
   };
   looksLeft = LOOKS;
-  setInterval(tick, 60_000).unref();
+  ending = false;
+  const timer = setInterval(tick, 60_000).unref();
   void tick();
+  const startNoMore = () => {
+    ending = true;
+    clearInterval(timer);
+  };
+  return {
+    /** For while the last requests are answered, which can still start one by hand. */
+    startNoMore,
+    /**
+     * Waits for a backup or restore under way too. One that takes longer than the server has left
+     * is cut off, which leaves the data as docs/backups.md says.
+     */
+    async stop() {
+      startNoMore();
+      if (running) await new Promise<void>((resolve) => (onEnd = resolve));
+    },
+  };
 }

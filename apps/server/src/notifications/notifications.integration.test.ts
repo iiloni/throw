@@ -621,6 +621,19 @@ describe.skipIf(!base)('activity notifications against Postgres', () => {
     expect(held).toEqual([]);
     await stopping.stop();
     expect(held).toEqual(['Member commented']);
+
+    // Nor the one of a write that was answered only just before.
+    const last: string[] = [];
+    const late = startActivityPush({
+      gatherMs: 60_000,
+      send: async (_userId, message) => {
+        last.push(message.body);
+      },
+    });
+    await late.ready;
+    await comment(id);
+    await late.stop();
+    expect(last).toEqual(['Member commented']);
   });
 
   it('prunes only rows read over 30 days ago, preserving never-read and reawakened rows', async () => {
