@@ -708,6 +708,63 @@ test('the full suite runs on main on a schedule, which is what lets a merge run 
   assert.equal(decide(scheduled), 'run_checks=true');
 });
 
+test('a PR goes without the Android build only when its plan says so', () => {
+  const skipped = { BUILD_ANDROID: 'false', NATIVE_RESULT: 'skipped' };
+  for (const SCOPE of ['full', 'web']) {
+    const result = validate({ ...skipped, SCOPE });
+    assert.equal(result.status, 0, SCOPE);
+    assert.match(result.stdout, /No Android build: this PR changes nothing that it uses/);
+    for (const [key, value] of [
+      ['BUILD_ANDROID', ''],
+      ['BUILD_ANDROID', 'true'],
+      ['NATIVE_RESULT', 'failure'],
+      ['NATIVE_RESULT', 'cancelled'],
+      ['NATIVE_RESULT', ''],
+      ['CHECK_RESULT', 'skipped'],
+      ['DESKTOP_RESULT', 'skipped'],
+      ['ANDROID_RESULT', 'skipped'],
+      ['FORCE_FULL', 'true'],
+      ['MERGE_APPROVED', 'false'],
+    ]) {
+      assert.equal(validate({ ...skipped, SCOPE, [key]: value }).status, 1, `${key}=${value}`);
+    }
+  }
+  for (const EVENT_NAME of ['push', 'schedule', 'workflow_dispatch', 'workflow_call', 'merge_group'])
+    assert.equal(validate({ ...skipped, EVENT_NAME }).status, 1, EVENT_NAME);
+
+  const noE2e = { E2E_REQUESTED: 'false', DESKTOP_RESULT: 'skipped', ANDROID_RESULT: 'skipped' };
+  // A change to the Android project itself always needs the build.
+  assert.equal(validate({ ...noE2e, SCOPE: 'native' }).status, 0);
+  assert.equal(validate({ ...skipped, ...noE2e, SCOPE: 'native' }).status, 1);
+  const waiting = { ...noE2e, BEFORE_APPROVAL: 'true', MERGE_APPROVED: 'false' };
+  for (const SCOPE of ['full', 'web']) {
+    assert.equal(validate({ ...skipped, ...waiting, SCOPE }).status, 0, SCOPE);
+    assert.equal(validate({ ...waiting, SCOPE, NATIVE_RESULT: 'skipped' }).status, 1, SCOPE);
+  }
+});
+
+test('the workflow hands the Android answer to the job, the gate and the reuse check', () => {
+  // The scope step writes these only when the answer is no, so a missing one has to build.
+  assert.match(workflow, /^ {6}android: \$\{\{ steps\.scope\.outputs\.android \}\}$/m);
+  assert.match(
+    workflow,
+    /^ {10}EXPECTED_ANDROID: \$\{\{ steps\.scope\.outputs\.expected_android \}\}$/m,
+  );
+  assert.match(workflow, /^ {10}BUILD_ANDROID: \$\{\{ needs\.reuse\.outputs\.android \}\}$/m);
+  const guard = expression(/ {2}android-build:\n(?: {4}.*\n)*? {4}if: (.+)\n/);
+  const builds = (scope: string, android?: string) =>
+    runInNewContext(guard, {
+      needs: { reuse: { outputs: { run_checks: 'true', scope, android } } },
+      contains: (values: string[], value: string) => values.includes(value),
+      fromJSON: JSON.parse,
+    });
+  for (const scope of ['full', 'web', 'native']) {
+    for (const answer of [undefined, '', 'true']) assert.equal(builds(scope, answer), true);
+    assert.equal(builds(scope, 'false'), false);
+  }
+  for (const scope of ['docs', 'server', 'specs', 'merged']) assert.equal(builds(scope), false);
+});
+
 test('failures are repeated only once, on the first attempt of a full run on main', () => {
   const guard = expression(/ {2}repeat-failures:\n(?: {4}.*\n)*? {4}if: \$\{\{ (.+) \}\}\n/);
   // docs/ci.md and foundation's tools/watch-full-runs.ts go by this name.
