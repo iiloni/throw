@@ -47,6 +47,7 @@ type Metadata = {
   collection: { get: (key: string) => unknown; set: (key: string, value: unknown) => void };
 };
 type SyncParams = {
+  begin?: (...args: never[]) => void;
   commit: (...args: never[]) => true | Promise<void>;
   truncate?: () => void;
   markError?: (error?: unknown) => void;
@@ -84,7 +85,11 @@ class Stream {
    * Only rows that move out need them, and then it takes a snapshot instead (`takeSnapshot`).
    */
   resumed = false;
+  /** How often its collection has begun to sync, to tell a late answer to an earlier time. */
+  starts = 0;
   private snapshotNext = false;
+  /** Drops the rows that its collection has begun to commit, if there are any. */
+  private dropUncommitted: (() => void) | null = null;
   private readonly started: Promise<void>;
   private setStarted = () => {};
   private waiting: Promise<void> | null = null;
@@ -129,12 +134,19 @@ class Stream {
 
   /** Has the collection start again with all rows from the server, in place of the device's. */
   takeSnapshot() {
+    // At once, as the next start may have to wait for the device.
+    this.resumed = false;
     this.snapshotNext = true;
+    // Of an answer in several parts, those before this one. They would stay uncommitted for good, and
+    // have their rows count as syncing.
+    this.dropUncommitted?.();
     this.startOver();
   }
 
   watch(params: SyncParams): SyncParams {
     const { metadata, commit } = params;
+    this.starts += 1;
+    this.dropUncommitted = null;
     const found = metadata?.collection.get(RESUME_KEY);
     const resume = resumeSchema.safeParse(found).data;
     const fromSnapshot = this.snapshotNext;
@@ -179,6 +191,16 @@ class Stream {
           },
         },
       }),
+      ...(params.begin && {
+        begin: (...args) => {
+          params.begin?.(...args);
+          this.dropUncommitted = () => {
+            this.dropUncommitted = null;
+            // As Electric's collection does it. TypeScript cannot see that a signal is what it takes.
+            (commit as (signal: AbortSignal) => unknown)(AbortSignal.abort());
+          };
+        },
+      }),
       ...(params.truncate && {
         truncate: () => {
           // Every row now comes from the server, with its tags.
@@ -188,14 +210,17 @@ class Stream {
       }),
       ...(params.markError && {
         markError: (error) => {
-          // The log changes a row that the device does not have. The collection would stay as it is.
           if (!this.resumed) return params.markError?.(error);
+          // Mostly, the log changes a row that the device does not have. The collection would stay as it
+          // is, so whatever ended the stream, all rows from the server are worth a try.
+          console.warn('Sync starts over with all rows from the server', error);
           this.resumed = false;
           // Once Electric's collection is done with the answer that said so.
           queueMicrotask(() => this.takeSnapshot());
         },
       }),
       commit: (...args) => {
+        this.dropUncommitted = null;
         const committed = commit(...args);
         this.last = committed;
         if (advanced) {
@@ -241,12 +266,15 @@ export class ShapeLogs {
       if (caughtUp) {
         await settledOrAborted(this.of(collectionId).hydrated, signalOf(input, init));
       }
-      const response = await fetch(input, init);
       const stream = this.of(collectionId);
+      const { starts } = stream;
+      const response = await fetch(input, init);
       if (stream.resumed && response.ok) {
         const body = await response.text();
-        // Unless this is the late answer of a stream that has ended.
-        if (MOVED_OUT.test(body) && !signalOf(input, init)?.aborted) {
+        // Unless this is the late answer of a stream that has ended. Electric asks for the next part of
+        // an answer ahead of time, and does not call that off, so its signal does not always say so.
+        const isLate = stream.starts !== starts || signalOf(input, init)?.aborted;
+        if (stream.resumed && !isLate && MOVED_OUT.test(body)) {
           stream.takeSnapshot();
           throw new Error('Rows have moved out of the shape');
         }

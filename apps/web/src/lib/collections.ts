@@ -1960,8 +1960,10 @@ export function useTaskTimeline(taskId: string) {
       q.from({ comment: commentsCollection }).where(({ comment }) => eq(comment.taskId, taskId)),
     [taskId],
   );
+  const entryRows = useSameRows(entries.data ?? emptyActivity);
+  const commentRows = useSameRows(comments.data ?? emptyComments);
   return {
-    timeline: taskTimeline(entries.data ?? [], comments.data ?? []),
+    timeline: useMemo(() => taskTimeline(entryRows, commentRows), [entryRows, commentRows]),
     isLoading: entries.isLoading || comments.isLoading,
   };
 }

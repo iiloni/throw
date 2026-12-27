@@ -287,6 +287,49 @@ describe('rows that a subquery let into the shape', () => {
     expect(page.logs.of('notes').resumed).toBe(false);
   });
 
+  it('are taken once, with nothing left over, when the part of an answer before was taken', async () => {
+    await visited();
+    const part = JSON.stringify([
+      {
+        key: '"public"."notes"/"a"',
+        value: { id: 'a', text: 'new' },
+        headers: { operation: 'update', tags: [PLACE], active_conditions: [true] },
+      },
+    ]);
+    const { headers } = answer('15_0', [], 'update');
+    headers.delete('electric-up-to-date');
+    const page = await openPage([
+      // By the time this is in, the device's rows are too.
+      tagged('12_0', [{ id: 'b', text: 'newer' }], 'update'),
+      new Response(part, { headers }),
+      tagged('20_0', [], 'update', [left]),
+      tagged('20_0', [{ id: 'c', text: 'kept' }], 'insert'),
+    ]);
+    await vi.waitFor(() => expect(page.collection.get('c')?.text).toBe('kept'));
+    expect(page.asked.filter((offset) => offset === '-1')).toHaveLength(1);
+    expect([...page.collection.keys()]).toEqual(['c']);
+    expect(page.collection._state.pendingSyncedTransactions).toEqual([]);
+  });
+
+  it('are asked for once, though Electric asks for the same part again before the next start', async () => {
+    const stream = new ShapeLogs();
+    const position = { kind: 'resume', offset: '10_0', handle: 'log', shapeId: 'notes' };
+    const startOver = vi.fn();
+    stream.of('notes').watch({
+      commit: () => true,
+      metadata: {
+        row: {},
+        collection: { get: () => ({ ...position, updatedAt: 1 }), set: () => {} },
+      },
+    });
+    stream.of('notes').startOver = startOver;
+    const fetch = stream.fetchFor('notes', async () => tagged('20_0', [], 'update', [left]));
+    const url = 'https://throw.example/api/shapes/notes?offset=10_0';
+    await expect(fetch(url)).rejects.toThrow('moved out');
+    await expect(fetch(url)).resolves.toBeInstanceOf(Response);
+    expect(startOver).toHaveBeenCalledTimes(1);
+  });
+
   it('stay when a note only quotes such an event', async () => {
     await visited();
     const text = JSON.stringify(left);

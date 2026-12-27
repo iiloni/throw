@@ -20,11 +20,7 @@ import { TaskScreen } from '@/components/Board/TaskView';
 import { TaskContentContext } from '@/components/Board/taskContent';
 import { useTaskSurfaceShown } from '@/components/Board/taskTransition';
 import { useTaskUrl } from '@/components/Board/taskUrl';
-import {
-  BoardTaskProviders,
-  useSameRows,
-  useWorkspaceTaskContent,
-} from '@/components/Board/workspaceTasks';
+import { BoardTaskProviders, useWorkspaceTaskContent } from '@/components/Board/workspaceTasks';
 import { DockFace } from '@/components/Drawer/DockFace';
 import type { DrawerPage } from '@/components/Drawer/Drawer';
 import { useDrawerSlot } from '@/components/Drawer/DrawerHost';
@@ -49,6 +45,7 @@ import { useDesktop } from '@/lib/media';
 import { springs } from '@/lib/motion';
 import { useNotificationSettings } from '@/lib/notificationSettings';
 import { unreadIn, useVisibleNotifications } from '@/lib/notificationsState';
+import { useSameRows } from '@/lib/steadyRows';
 import { useAwaitingSync, useSyncStatus } from '@/lib/syncStatus';
 import { cn } from '@/lib/utils';
 import {
