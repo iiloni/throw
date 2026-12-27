@@ -43,11 +43,17 @@ test('a table that has waited long for the server syncs as soon as another gets 
   const back = page.waitForResponse(
     (response) => !refused.projects && response.url().includes('/api/shapes/projects'),
   );
-  const project = await page.request.patch(`/api/projects/${fixture.projectIds.Garden!}`, {
-    headers,
-    data: { name: 'Orchard' },
-  });
-  expect(project.ok()).toBeTruthy();
+  const renameProject = async (name: string) => {
+    const project = await page.request.patch(`/api/projects/${fixture.projectIds.Garden!}`, {
+      headers,
+      data: { name },
+    });
+    expect(project.ok()).toBeTruthy();
+  };
+  // The first ends the request that is open, and the second has the one after the failure answered.
+  await renameProject('Orchard');
+  await expect.poll(() => refused.projects).toBe(false);
+  await renameProject('Grove');
   await back;
   await expect(card(page, 'Bake rolls')).toBeVisible();
 });
