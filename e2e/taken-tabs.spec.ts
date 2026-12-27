@@ -1,6 +1,7 @@
 import { workspaceFixture } from './board-helpers';
 import { expect, type Page, type Route, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, waitForDeviceSync } from './helpers';
+import { cutOffServer } from './server-connection';
 import { waitForTaken } from './taken-helpers';
 
 // A change the server has taken, followed by two tabs that read the log at different speeds (ADR 0002).
@@ -122,7 +123,7 @@ test('a change shows after an offline restart though a slower tab read the log a
   // Soft, so that a failure also says what the next page shows.
   expect.soft(await keptOffset(page)).toBe(further);
 
-  await context.route('**/api/**', (route) => route.abort('connectionrefused'));
+  await cutOffServer(context);
   const reopened = await context.newPage();
   await Promise.all([page.close(), second.close()]);
   await reopened.goto('/');
