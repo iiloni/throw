@@ -7,6 +7,7 @@ import {
   waitForCachedProject,
   waitForQueuedWrites,
 } from './helpers';
+import { cutOffServer } from './server-connection';
 import { tagTaskUpdate } from './tag-helpers';
 
 test('offline tag creation and assignments survive reload and sync beside another device', async ({
@@ -70,7 +71,7 @@ test('offline tag creation and assignments survive reload and sync beside anothe
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Offline tags', {
     timeout: APP_LOAD_TIMEOUT,
   });
-  await page.route('**/api/**', (route) => route.abort('connectionfailed'));
+  const server = await cutOffServer(page);
   const offline = await page.evaluate(
     async ({ projectId, online }) => {
       const tags = await import(/* @vite-ignore */ '/src/lib/tags.ts');
@@ -124,8 +125,7 @@ test('offline tag creation and assignments survive reload and sync beside anothe
     },
     randomUUID(),
   );
-  await page.unroute('**/api/**');
-  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await server.up({ online: true });
   await expect
     .poll(async () => (await shapeRows(page.request, 'tags', account.headers)).length, {
       timeout: 90_000,
@@ -226,7 +226,7 @@ for (const mode of ['update', 'create'] as const) {
       await import(/* @vite-ignore */ '/src/lib/tags.ts');
       await import(/* @vite-ignore */ '/src/lib/tasks.ts');
     });
-    await page.route('**/api/**', (route) => route.abort('connectionfailed'));
+    const server = await cutOffServer(page);
     const createdId = await page.evaluate(
       async ({ taskId, projectId, goneId, keptId, mode }) => {
         const { setSecondaryTag } = await import(/* @vite-ignore */ '/src/lib/tags.ts');
@@ -251,8 +251,7 @@ for (const mode of ['update', 'create'] as const) {
           response.url().endsWith(`/api/tasks/${task.id}`)
         : response.request().method() === 'POST' && response.url().endsWith('/api/tasks'),
     );
-    await page.unroute('**/api/**');
-    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await server.up({ online: true });
     const response = await sent;
     expect(response.status()).toBe(mode === 'update' ? 200 : 201);
     if (mode === 'update')

@@ -11,6 +11,7 @@ import {
   taskRow,
 } from './board-helpers';
 import { expect, type Page, test } from './fixtures';
+import { cutOffServer } from './server-connection';
 
 test.describe('desktop', () => {
   test.skip(({ isMobile }) => isMobile, 'Phone moves have their own tests');
@@ -419,14 +420,14 @@ test.describe('sync', () => {
     page,
   }) => {
     const board = await fixture(page);
-    await page.route('**/api/**', (route) => route.abort('connectionfailed'));
+    const server = await cutOffServer(page);
     const review = page.getByRole('region', { name: 'Review', exact: true });
     await carry(page, card(page, 'Later position'), [review]);
     await expect(review.getByRole('article', { name: /Later position$/ })).toBeVisible();
     expect((await taskRow(page, board.headers, board.ids['Later position']!))?.status_id).toBe(
       board.status('Build'),
     );
-    await page.unroute('**/api/**');
+    await server.up();
     await expect
       .poll(
         async () => (await taskRow(page, board.headers, board.ids['Later position']!))?.status_id,
