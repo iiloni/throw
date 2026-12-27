@@ -1083,8 +1083,9 @@ describe('a server that comes back while the device keeps its connection', () =>
       expect(sent()).toEqual(['Kitchen', 'Garden']);
       expect(status.getSyncStatus().pending).toBe(0);
       expect(names()).toEqual([]);
-      // One that could never be removed is sent once more by the next page.
-      expect(mocks.stored.size).toBe(first === 'works' ? 0 : 1);
+      // Left there, it would be sent again by the next page, over anything newer.
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(mocks.stored.size).toBe(0);
     },
   );
 

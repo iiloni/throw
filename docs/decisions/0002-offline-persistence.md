@@ -100,8 +100,9 @@ that is still away gets no extra request from the outbox.
 - A device that is full, or whose storage fails, may be unable to store that a try failed. The change is
   tried again all the same, after the same wait (`keepTrying` in `lib/outboxLeader.ts`). The outbox library
   would set no time for it, and all that waits behind it would wait too. Nor does the outbox stop when a
-  change that is done cannot be removed. If that is still stored, the next page sends it once more. An
-  outbox that is gone, as after a sign-out in another tab, does stop, and nothing is stored in it again.
+  change that is done cannot be removed. The page goes on trying to remove it, or the next one would send
+  it once more, over anything newer. An outbox that is gone, as after a sign-out in another tab, does stop,
+  and nothing is stored in it again.
 - Nothing is woken while the account is signing out, which deletes what waits.
 
 **A change that something in front of the server refuses is kept.** A proxy, firewall or tunnel can

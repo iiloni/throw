@@ -182,7 +182,17 @@ export function keepTrying(executor: OfflineExecutor) {
         await outbox.remove(id);
       } catch (error) {
         console.warn('The device could not remove a change that is done', error);
+        removeLater(id);
       }
     },
   });
+
+  /** Left there, it would be sent again by the next page, over anything newer. */
+  function removeLater(id: string, wait = 1000) {
+    setTimeout(() => {
+      // A sign-out has deleted it, or the next page has the outbox.
+      if (!executor.isOfflineEnabled) return;
+      outbox?.remove(id).catch(() => removeLater(id, Math.min(wait * 2, 60_000)));
+    }, wait);
+  }
 }
