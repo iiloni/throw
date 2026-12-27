@@ -175,7 +175,7 @@ class IndexedDBOutbox extends IndexedDBAdapter implements OutboxStorage {
     forget: async (id: string, value?: string) => {
       this.refuseWhileSigningOut();
       if (value === undefined) return this.delete(takenKey(id));
-      await this.revise(takenKey(id), (kept) => (kept === value ? null : kept));
+      await this.again(() => this.revise(takenKey(id), (kept) => (kept === value ? null : kept)));
     },
     revise: (id: string, revise: (value: string) => string) =>
       this.again(() => this.revise(takenKey(id), revise)),

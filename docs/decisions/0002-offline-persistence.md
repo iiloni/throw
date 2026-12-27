@@ -149,9 +149,9 @@ whether a page that opens offline can show the write.
 
 - In one log the later place wins, as the saved rows may be that far along.
 - Offsets of two logs cannot be compared. The place in the log of the saved rows wins, since a page can
-  use no other. A tab takes a place in a new log only once that log's rows are saved, so the first one it
-  has there replaces what is kept, however far along that was. While a tab goes on in the log it kept a
-  place in before, a kept place in another log stays: a tab that has moved to a newer log left it.
+  use no other. The tab asks the device which log that is and compares once more. If it is neither, or
+  the device does not say, what is kept stays. The rows are in another database, so another log's can be
+  saved in between. Any tab that still reads the log then puts that right as it goes on.
 - Any place wins over none.
 
 The place is not known (`sentAt` is null) for a write sent before the device has read anything, as
@@ -281,9 +281,10 @@ devices drop and resync that collection.
   kept, since nothing says where in the log it is: those listed above, and every change on a server up to
   v0.5.4. Nor is an edit that was queued by an app up to v0.5.4, or one whose log another tab has saved
   more of since: the saved rows may have it, and something newer. All of them are right again once the
-  device syncs. The same goes for a change followed by two tabs of which one runs a build from before
-  places were compared, as that one still sets the place back, and by two that save the rows of two
-  different new logs at the same moment. An older build neither sends nor loses them, but
+  device syncs. The same goes for a change that several tabs follow when one runs a build from before
+  places were compared, as that one still sets the place back. It also goes for one that a page forgot
+  as it opened, between another tab's save of the rows and of its place: that tab does not bring the
+  record back, since it cannot tell why it is gone. An older build neither sends nor loses them, but
   does not show them offline, and counts them as unsynced when signing out. Two open tabs that edit the
   same comment at once still race: the later save wins. Postgres numbers transactions as they start, so
   of two at once the lower can be committed last. Its change is then not shown until it streams too, a

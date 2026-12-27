@@ -1028,13 +1028,29 @@ describe('a write that two open tabs follow', () => {
     expect(await textOffline(kept)).toBe('mine');
   });
 
-  it('tries again to keep a place in a new log when that failed', async () => {
+  it('puts right a place that was kept in a log the saved rows are not in', async () => {
     const { kept, tabs } = await twoTabs();
-    const failing = vi.spyOn(kept.store, 'revise').mockRejectedValue(new Error('Full'));
+    tabs[0].stream(at('3_0', 'new'), theirs, 6);
+    await settle();
+    // Another tab was late to keep the place it had before these rows were saved.
+    const value = JSON.parse(kept.taken.get('w') ?? '');
+    value.sent[0].sentAt = at('9_0', 'between');
+    kept.taken.set('w', JSON.stringify(value));
+    tabs[0].stream(at('4_0', 'new'), theirs, 6);
+    await settle();
+    expect(places(kept)).toEqual([at('4_0', 'new')]);
+    expect(await textOffline(kept)).toBe('mine');
+  });
+
+  it('keeps what is there when the device does not say which log its rows are in', async () => {
+    const { kept, tabs } = await twoTabs();
+    const failed = Promise.reject(new Error('No answer'));
+    failed.catch(() => {});
+    kept.lookAfter(failed);
     tabs[0].stream(at('3_0', 'new'), theirs, 6);
     await settle();
     expect(places(kept)).toEqual([at('10_0')]);
-    failing.mockRestore();
+    kept.lookAfter(Promise.resolve());
     tabs[0].stream(at('4_0', 'new'), theirs, 6);
     await settle();
     expect(places(kept)).toEqual([at('4_0', 'new')]);

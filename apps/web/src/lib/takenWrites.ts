@@ -70,13 +70,7 @@ export interface SavedRows {
 
 type Streamed = { utils: { awaitTxId: (txid: number, timeout: number) => Promise<boolean> } };
 
-type Held = TakenMutation & {
-  shown: boolean;
-  over: boolean;
-  /** The log of the place that this tab found, or kept last. */
-  keptLog: string | undefined;
-  onEnd: () => void;
-};
+type Held = TakenMutation & { shown: boolean; over: boolean; onEnd: () => void };
 type Entry = {
   held: Held[];
   kept: Promise<void>;
@@ -299,7 +293,6 @@ export class TakenWrites {
       ...mutation,
       shown: false,
       over: !isNewest(index),
-      keptLog: mutation.sentAt?.handle,
       onEnd: () => {},
     }));
     const entry: Entry = { held, kept, isLeft: found !== undefined };
@@ -336,16 +329,22 @@ export class TakenWrites {
   }
 
   private async keepPlaces(id: string, held: readonly Held[]) {
-    let logs: (string | undefined)[] | undefined;
-    await this.device?.store.revise(id, (value) => {
-      logs = held.map(({ sentAt }) => sentAt?.handle);
-      return withPlaces(value, held);
+    const { device } = this;
+    if (!device) return;
+    let isUndecided = false;
+    await device.store.revise(id, (value) => {
+      const revised = withPlaces(value, held);
+      isUndecided = revised.isUndecided;
+      return revised.value;
     });
-    // Only now: a try that failed has told the other tabs nothing.
-    logs?.forEach((log, index) => {
-      const each = held[index];
-      if (each) each.keptLog = log;
-    });
+    if (!isUndecided) return;
+    // Read before the comparison, and not in it: the rows are in another database. A tab that saves
+    // those of another log in between keeps its own place after that, and so comes here itself.
+    const ids = [...new Set(held.map(collectionId))];
+    const logs = await Promise.all(
+      ids.map(async (each) => [each, (await device.rows.savedPosition(each))?.handle] as const),
+    );
+    await device.store.revise(id, (value) => withPlaces(value, held, new Map(logs)).value);
   }
 
   /**
@@ -569,38 +568,41 @@ const isAfter = (sentAt: LogPosition | null, position: LogPosition | null) =>
     ? !isPast(position.offset, sentAt.offset)
     : undefined;
 
-/** What is kept of a write, with the better place of each of its changes. */
-function withPlaces(value: string, held: readonly Held[]) {
+/**
+ * What is kept of a write, with the better place of each of its changes: the one kept, which can be
+ * another tab's, or this tab's. Both are right, so neither can put the change over something newer.
+ * The better one is of more use to a page that opens offline, which can only compare it with the
+ * rows the device has saved. In one log that is the later place. Offsets of two logs say nothing about
+ * each other: there it is the place in the log of the saved rows, by collection in `savedLogs`.
+ * Without that such a change is undecided. It stays as it is, also if the saved rows are of neither.
+ */
+function withPlaces(
+  value: string,
+  held: readonly Held[],
+  savedLogs?: ReadonlyMap<string, string | undefined>,
+) {
+  let isUndecided = false;
+  const betterOf = (kept: LogPosition | null, ours: Held) => {
+    const { sentAt } = ours;
+    if (!sentAt || !kept) return sentAt ?? kept;
+    if (sentAt.handle === kept.handle) return isPast(sentAt.offset, kept.offset) ? sentAt : kept;
+    if (!savedLogs) isUndecided = true;
+    return savedLogs?.get(collectionId(ours)) === sentAt.handle ? sentAt : kept;
+  };
   try {
     const { write, sent } = keptSchema.parse(JSON.parse(value));
-    const places = sent.map((kept, index) => {
+    const places = sent.map(({ txid, sentAt }, index) => {
       const ours = held[index];
-      return ours?.txid === kept.txid ? betterPlace(kept.sentAt, ours) : kept.sentAt;
+      return ours?.txid === txid ? betterOf(sentAt, ours) : sentAt;
     });
-    if (places.every((place, index) => place === sent[index]?.sentAt)) return value;
-    return JSON.stringify({
-      write,
-      sent: sent.map((kept, index) => ({ ...kept, sentAt: places[index] })),
-    });
+    if (places.every((place, index) => place === sent[index]?.sentAt))
+      return { value, isUndecided };
+    const revised = sent.map((each, index) => ({ ...each, sentAt: places[index] }));
+    return { value: JSON.stringify({ write, sent: revised }), isUndecided };
   } catch {
     // The next page says so, and forgets it (`parse`).
-    return value;
+    return { value, isUndecided: false };
   }
-}
-
-/**
- * Which place of a change to keep: the one another tab may have kept, or this tab's. Both are right,
- * so neither can put the change over something newer. The better one is of more use to a page that
- * opens offline, which can only compare it with the rows the device has saved. In one log that is the
- * later place. Offsets of two logs say nothing about each other: there it is the place in the log of
- * the saved rows. A tab has a place in a new log only once the device has saved that log's rows
- * (`follow`), so that one replaces a place in any other log, once. After that the tab just goes on in
- * its log, and one kept in another is by a tab that came to a newer log since.
- */
-function betterPlace(kept: LogPosition | null, { sentAt, keptLog }: Held) {
-  if (!sentAt || !kept) return sentAt ?? kept;
-  if (sentAt.handle === kept.handle) return isPast(sentAt.offset, kept.offset) ? sentAt : kept;
-  return sentAt.handle === keptLog ? kept : sentAt;
 }
 
 /** Whether the row has streamed but does not show yet, as while a write is being sent. */
