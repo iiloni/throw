@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { type Browser, expect, type Locator, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, shapeRows, signUp, switcherItem, waitForCachedProject } from './helpers';
+import { cutOffServer } from './server-connection';
 import { newTag, taggedTask, tagTaskUpdate } from './tag-helpers';
 
 /**
@@ -432,7 +433,7 @@ test('offline field edits and a description save survive reload and sync', async
     account.projectId,
     account.statuses.map((row) => row.id),
   );
-  await page.route('**/api/**', (route) => route.abort('connectionfailed'));
+  const server = await cutOffServer(page);
   await pane.getByRole('textbox', { name: 'Task title' }).fill('Plan written offline');
   await pane.getByRole('textbox', { name: 'Task title' }).press('Enter');
   await controls(page).getByRole('button', { name: 'Priority: Default. Change' }).click();
@@ -452,7 +453,7 @@ test('offline field edits and a description save survive reload and sync', async
     { timeout: APP_LOAD_TIMEOUT },
   );
   await expect(pane).toContainText('Written on the train.');
-  await page.unroute('**/api/**');
+  await server.up();
   await expect
     .poll(
       async () => {
@@ -527,7 +528,7 @@ test('a refused offline description stays recoverable after closing and reloadin
       account.projectId,
       account.statuses.map((row) => row.id),
     );
-    await page.route('**/api/**', (route) => route.abort('connectionfailed'));
+    const server = await cutOffServer(page);
     await closeTask(pane);
     await editDescription(otherPane, 'The server keeps this version.');
     await closeTask(otherPane);
@@ -538,7 +539,7 @@ test('a refused offline description stays recoverable after closing and reloadin
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Task workspace', {
       timeout: APP_LOAD_TIMEOUT,
     });
-    await page.unroute('**/api/**');
+    await server.up();
     await expect
       .poll(
         async () =>
@@ -1794,7 +1795,7 @@ test('description code blocks dedent pasted code, highlight it and export the so
   await expect(block.getByRole('button', { name: 'Code language: Plain text' })).toBeVisible();
 
   // The dev server has no service worker. Allow locally bundled modules while the API is offline.
-  await page.route('**/api/**', (route) => route.abort());
+  await cutOffServer(page);
   const source = 'def greet(name):\n    print("Hello", name)';
   await code.evaluate((node, value) => {
     const clipboardData = new DataTransfer();

@@ -9,6 +9,7 @@ import {
   waitForDeviceSync,
   waitForShapeRow,
 } from './helpers';
+import { cutOffServer } from './server-connection';
 
 // Outbox writes settle in order and can wait for the stream before the next request.
 const synced = expect.configure({ timeout: 60_000 });
@@ -389,7 +390,7 @@ test('offline settings edits persist and replay; refused renames, keys and delet
       ),
     )
     .toBe(true);
-  await page.route('**/api/**', (route) => route.abort('connectionfailed'));
+  const server = await cutOffServer(page);
   await statusAction(page, 'Review', 'Rename');
   await page.getByLabel('Status name').fill('Offline review');
   await page.getByRole('button', { name: 'Save status', exact: true }).click();
@@ -403,7 +404,7 @@ test('offline settings edits persist and replay; refused renames, keys and delet
     timeout: APP_LOAD_TIMEOUT,
   });
   await expect(statusRow(page, 'Offline review')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
-  await page.unroute('**/api/**');
+  await server.up();
   await synced
     .poll(
       async () =>

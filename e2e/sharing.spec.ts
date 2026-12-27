@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { connection } from './attachment-helpers';
 import { expect, type Page, test } from './fixtures';
 import {
   APP_LOAD_TIMEOUT,
@@ -9,6 +8,7 @@ import {
   waitForDeviceSync,
   waitForShapeRow,
 } from './helpers';
+import { cutOffServer } from './server-connection';
 
 const LINK = 'https://example.com/a/page?from=share#part';
 const NOTHING_OPENS_MS = 2500;
@@ -322,7 +322,7 @@ test('a share is saved offline, and sent once', async ({ page }) => {
   await waitForShapeRow(page, 'statuses', 'backlog');
   await waitForDeviceSync(page);
   // The development server has no service worker, so only the API is cut off.
-  await page.route('**/api/**', (route) => route.abort());
+  const server = await cutOffServer(page);
   await share(page, { title: 'Offline', text: LINK });
   await expect(title(page)).toHaveValue('Offline', { timeout: APP_LOAD_TIMEOUT });
   await capture(page).getByRole('button', { name: 'Create task' }).click();
@@ -332,7 +332,7 @@ test('a share is saved offline, and sent once', async ({ page }) => {
   await page.waitForTimeout(NOTHING_OPENS_MS);
   await expect(capture(page)).toHaveCount(0);
   expect(await tasks(page, account)).toEqual([]);
-  await page.unroute('**/api/**');
+  await server.up();
   await expect.poll(() => tasks(page, account), { timeout: APP_LOAD_TIMEOUT }).toEqual(['Offline']);
 });
 
@@ -404,8 +404,7 @@ test('shared files are kept offline, and sent with a connection', async ({ page 
   await waitForShapeRow(page, 'projects', 'Catch');
   await waitForShapeRow(page, 'statuses', 'backlog');
   await waitForDeviceSync(page);
-  const api = await connection(page);
-  api.down();
+  const api = await cutOffServer(page);
   const id = await share(page, { files: [text('Plan.txt')] });
   // Without words, the task is called after its files.
   await expect(title(page)).toHaveAttribute('placeholder', 'Plan', { timeout: APP_LOAD_TIMEOUT });
@@ -416,7 +415,7 @@ test('shared files are kept offline, and sent with a connection', async ({ page 
   await page.reload();
   await expect(taskFiles(page)).toContainText('Plan.txt', { timeout: APP_LOAD_TIMEOUT });
   expect(await onServer(page, account)).toEqual([]);
-  await api.up(page);
+  await api.up({ online: true });
   await expect
     .poll(() => onServer(page, account), { timeout: APP_LOAD_TIMEOUT })
     .toEqual([`Plan.txt ready ${id}`]);

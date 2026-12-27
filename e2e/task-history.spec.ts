@@ -10,6 +10,7 @@ import {
   waitForCommentsSync,
   waitForQueuedWrites,
 } from './helpers';
+import { cutOffServer } from './server-connection';
 
 const body = (text: string) => [{ type: 'paragraph', content: [{ type: 'text', text }] }];
 async function fixture(page: Page) {
@@ -396,7 +397,7 @@ test('offline comments survive reload, sync in server order, and refused changes
       'Delete offline',
       { timeout: APP_LOAD_TIMEOUT },
     );
-    await page.route('**/api/**', (route) => route.abort('connectionfailed'));
+    const server = await cutOffServer(page);
     await compose(page, 'Written offline');
     const pending = f.history.getByRole('article').filter({ hasText: 'Written offline' });
     await expect(pending).toContainText('Pending sync');
@@ -426,7 +427,7 @@ test('offline comments survive reload, sync in server order, and refused changes
     await expect(title).toHaveValue('Offline title');
     await expect(f.history).toContainText('Pending sync');
     await expect(f.history).not.toContainText('Delete offline');
-    await page.unroute('**/api/**');
+    await server.up();
     await expect(f.history).toContainText(
       'Title Not applied Offline titleKept Server title · changed before this synced',
       { timeout: 60_000 },
