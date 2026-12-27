@@ -55,6 +55,8 @@ test('dev.sh waits for a slot before it runs a check', { timeout: 20_000 }, asyn
     cwd: dir,
     env: {
       ...process.env,
+      // CI repeats a failed check with the other stack chosen.
+      THROW_STACK: 'development',
       THROW_TEST_SLOTS: '1',
       THROW_WORKTREE_ENV: join(dir, '.env.worktree'),
       DEV_TURN_DIR: turnDir,

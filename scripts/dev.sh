@@ -3,6 +3,20 @@
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+command=${1:-help}
+[[ $# -eq 0 ]] || shift
+[[ $command != e2e-production ]] || export THROW_STACK=production
+
+# `production` is a disposable stack with a production build, for browser tests alone
+# (docker-compose.e2e.yml). Everything else is about the development stack.
+stack=${THROW_STACK:-development}
+case "$stack/$command" in
+    development/*) ;;
+    production/up|production/down|production/e2e|production/e2e-production) ;;
+    production/logs|production/logs-once|production/ps|production/url|production/config) ;;
+    production/exec|production/psql) ;;
+    *) echo "THROW_STACK=$stack has no command $command." >&2; exit 2 ;;
+esac
 env_file=${THROW_WORKTREE_ENV:-"$repo_root/.env.worktree"}
 export THROW_UID=${THROW_UID:-$(id -u)}
 export THROW_GID=${THROW_GID:-$(id -g)}
@@ -33,16 +47,36 @@ compose=(
     -f "$repo_root/docker-compose.dev.yml"
 )
 
+development=("${compose[@]}")
+# The production stack's settings and certificate, made by start_production.
+e2e_dir=$repo_root/.e2e
+if [[ $stack == production ]]; then
+    worktree_env=$env_file
+    env_file=$e2e_dir/env
+    compose=(
+        docker compose
+        --project-directory "$repo_root"
+        --env-file "$env_file"
+        -f "$repo_root/docker-compose.yml"
+        -f "$repo_root/docker-compose.e2e.yml"
+    )
+fi
+
 env_value() {
     awk -F= -v key="$1" '$1 == key {sub(/^[^=]*=/, ""); print; exit}' "$env_file"
 }
 
 app_url() {
+    if [[ $stack == production ]]; then
+        echo "https://localhost:$(env_value THROW_PORT)"
+        return
+    fi
     echo "http://$(env_value THROW_PUBLIC_HOST):$(env_value THROW_PORT)"
 }
 
 show_url() {
     echo "Throw: $(app_url)"
+    [[ $stack == development ]] || return 0
     echo "  also http://localhost:$(env_value THROW_PORT)"
 }
 
@@ -87,13 +121,78 @@ fix_permissions() {
     ' sh "$THROW_UID" "$THROW_GID"
 }
 
-ensure_mount_points
+# Starts the production stack. It builds the image first, unless THROW_E2E_IMAGE names one that is
+# there, as in CI.
+start_production() {
+    local project port database
+    project=$(env_file=$worktree_env env_value COMPOSE_PROJECT_NAME)
+    # Above the ports of all worktrees, those of Catch included, which has the next 4,000.
+    port=$(($(env_file=$worktree_env env_value THROW_PORT) + 8000))
+    (
+        umask 077
+        mkdir -p "$e2e_dir"
+        cat >"$env_file" <<ENV
+COMPOSE_PROJECT_NAME=${project}_e2e
+THROW_PORT=$port
+THROW_E2E_IMAGE=${THROW_E2E_IMAGE:-$project:e2e}
+BETTER_AUTH_SECRET=$(env_file=$worktree_env env_value BETTER_AUTH_SECRET)
+ENV
+        # A stack that is up already goes on with the certificate it started with.
+        [[ ! -f $e2e_dir/cert.pem ]] || exit 0
+        log=$(openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 30 \
+            -subj /CN=localhost -addext 'subjectAltName=DNS:localhost' \
+            -keyout "$e2e_dir/key.pem" -out "$e2e_dir/cert.pem" 2>&1) || {
+            printf 'Could not make a certificate with openssl:\n%s\n' "$log" >&2
+            rm -f "$e2e_dir/cert.pem"
+            exit 1
+        }
+    )
+    [[ -n ${THROW_E2E_IMAGE:-} ]] || "${compose[@]}" build app
+    "${compose[@]}" up -d --no-build --wait --wait-timeout 180 --remove-orphans
+    # The image has no seed script, so it runs from the checkout.
+    [[ -x "$repo_root/apps/server/node_modules/.bin/tsx" ]] ||
+        pnpm --dir "$repo_root" install --frozen-lockfile
+    database=$("${compose[@]}" port postgres 5432)
+    DATABASE_URL="postgres://throw:throw@$database/throw" ELECTRIC_URL=http://localhost \
+        BETTER_AUTH_SECRET=$(env_value BETTER_AUTH_SECRET) BETTER_AUTH_URL=$(app_url) \
+        REGISTRATION=open ATTACHMENTS_DIR="$e2e_dir/attachments" THROW_SEED_PROFILE=demo \
+        pnpm --dir "$repo_root/apps/server" exec tsx src/db/seed.ts
+    show_url
+}
 
-command=${1:-help}
-[[ $# -eq 0 ]] || shift
+# Removes all of it, with its data and the image it built.
+stop_production() {
+    [[ -f $env_file ]] || return 0
+    "${compose[@]}" down -v --remove-orphans
+    [[ -n ${THROW_E2E_IMAGE:-} ]] || docker image rm -f "$(env_value THROW_E2E_IMAGE)" >/dev/null
+    rm -rf "$e2e_dir"
+}
+
+run_production_e2e() {
+    local development_url='' status
+    # In CI both stacks can be up, and then this also runs the tests that need the other one.
+    if [[ -n ${GITHUB_ACTIONS:-} && -n $("${development[@]}" ps -q --status running app) ]]; then
+        development_url=http://localhost:$(env_file=$worktree_env env_value THROW_PORT)
+    fi
+    # The tests call this script too, which THROW_STACK sends to the same stack.
+    E2E_BASE_URL=$(app_url) E2E_DEVELOPMENT_URL=$development_url \
+        NODE_EXTRA_CA_CERTS="$e2e_dir/cert.pem" \
+        run_with_memory_limit "$e2e_memory" \
+        pnpm --dir "$repo_root" exec playwright test "$@" || {
+        status=$?
+        explain_app_memory 0
+        return "$status"
+    }
+}
+
+ensure_mount_points
 
 case "$command" in
     up)
+        if [[ $stack == production ]]; then
+            start_production
+            exit
+        fi
         "${compose[@]}" build app
         if [[ -n "$(find "$repo_root" -path "$repo_root/.git" -prune -o ! -user "$THROW_UID" -print -quit)" ]]; then
             fix_permissions
@@ -106,6 +205,10 @@ case "$command" in
         install_dependencies
         ;;
     down)
+        if [[ $stack == production ]]; then
+            stop_production
+            exit
+        fi
         # A process that will not stop is reported; the stack still goes down.
         cleanup_status=0
         stop_worktree_processes "$repo_root" || cleanup_status=$?
@@ -167,6 +270,10 @@ case "$command" in
     e2e)
         # Playwright runs on the host (it needs a browser) against this stack.
         wait_for_turn e2e
+        if [[ $stack == production ]]; then
+            run_production_e2e "$@"
+            exit
+        fi
         # HMR timestamps give direct imports in tests a second copy of module state.
         # Start with a fresh Vite process and wait for the API before signing up users.
         "${compose[@]}" up -d --no-deps --wait --force-recreate app
@@ -178,6 +285,15 @@ case "$command" in
             explain_app_memory 0
             exit "$status"
         }
+        ;;
+    e2e-production)
+        # One turn for all of it. The development stack is not needed, and can be down.
+        wait_for_turn e2e
+        trap stop_production EXIT
+        # What a run that was killed left behind.
+        stop_production
+        start_production
+        run_production_e2e "$@"
         ;;
     android)
         # Runs on the host (adb, JDK, SDK). Both modes install the separate Throw Dev app.
@@ -275,6 +391,8 @@ case "$command" in
         else
             cleanup_status=0
             stop_worktree_processes "$repo_root" || cleanup_status=$?
+            # What an e2e-production that was killed left behind.
+            [[ ! -d $e2e_dir ]] || THROW_STACK=production "$0" down || cleanup_status=$?
             # --rmi local removes only images Compose built (those without an image: tag),
             # so pulled ones such as postgres and electric stay.
             "${compose[@]}" down -v --remove-orphans --rmi local
@@ -317,6 +435,9 @@ Usage: ./scripts/dev.sh <command>
   test [args]         Unit tests (in the container)
   build [channel]     Build all packages (in the container; dev by default, or stable, preview)
   e2e [args]          Playwright from the host (2 or 4 workers; override with E2E_WORKERS)
+  e2e-production [args]
+                      The same against a production build, as in CI: builds it, starts a stack
+                      of its own, and removes that again. Leaves out tests tagged @development
   android [--static] [--usb] [--target <device>]
                       Install Throw Dev on a connected device (host adb, JDK 21, SDK 36)
                       --target: a serial, the start of one, or part of the model or device
@@ -335,7 +456,7 @@ Usage: ./scripts/dev.sh <command>
   reset [-y]          Delete this worktree's volumes and start fresh
   destroy [-y]        Stop the stack and host processes, delete volumes and built images
 
-check, test, build, production-smoke and e2e queue for a host-wide pool of test slots
+check, test, build, production-smoke, e2e and e2e-production queue for a host-wide pool of test slots
 shared with the companion repos ($DEV_TURN_DIR, default $XDG_RUNTIME_DIR/dev-turn-slots-<uid>).
 The pool has one slot, or a quarter of the logical CPUs up to four on hosts with at least
 12 logical CPUs and 24 GiB RAM. Set DEV_TEST_SLOTS (or THROW_TEST_SLOTS, which wins) to override.

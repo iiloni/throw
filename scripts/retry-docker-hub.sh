@@ -13,7 +13,7 @@ hub='docker\.(io|com)|failed to copy|download failed after attempts|received une
 hub+='|short read: expected|failed to read expected number of bytes|error from registry'
 network=': (403|429|5[0-9][0-9]) |toomanyrequests|EOF|time(d )?out|deadline exceeded|request canceled'
 network+='|connection (reset|refused|closed)|broken pipe|unreachable|no route to host|no such host'
-network+='|connection lost|closed network connection|stream error|GOAWAY'
+network+='|connection lost|transport connection broken|closed network connection|stream error|GOAWAY'
 network+='|server misbehaving|failure in name resolution|TLS handshake'
 network+='|server closed idle connection|bad record MAC|error from registry: (unavailable|retry-after)'
 # The registry's own answer, which Docker puts on a line of its own after the error.

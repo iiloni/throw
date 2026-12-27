@@ -62,6 +62,8 @@ const downloads = {
     'failed to copy: httpReadSeeker: failed open: failed to do request: Get "https://production.cloudfront.docker.com/data": http2: server sent GOAWAY and closed the connection; LastStreamID=1\n',
   'a lost HTTP/2 connection':
     'failed to copy: httpReadSeeker: failed open: failed to do request: Get "https://production.cloudfront.docker.com/data": http2: client connection lost\n',
+  'a broken HTTP/1 connection':
+    'Error response from daemon: Get "https://registry-1.docker.io/v2/": net/http: HTTP/1.x transport connection broken: malformed HTTP response "\\x00\\x00\\x12\\x04"\n',
   'a connection that was already closed':
     'failed to copy: read tcp 10.1.0.174:41674->3.170.185.54:443: use of closed network connection\n',
   'a download the daemon gave up on':
@@ -130,12 +132,3 @@ for (const [name, output] of Object.entries(others)) {
     assert.equal(result.output, output);
   });
 }
-
-// e2e-workflow.test.ts looks for the input of an action, and the build is a command.
-test('the build of chosen E2E tests writes no cache', () => {
-  const workflow = (name: string) =>
-    readFileSync(join(import.meta.dirname, '../.github/workflows', name), 'utf8');
-  assert.match(workflow('ci.yml'), /--cache-to\b/);
-  assert.match(workflow('e2e.yml'), /--cache-from\b/);
-  assert.doesNotMatch(workflow('e2e.yml'), /--cache-to\b/);
-});

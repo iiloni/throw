@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { codeOf } from './builds';
 import { expect, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, shapeRows, signUp, waitForCommentsSync } from './helpers';
 
@@ -243,9 +244,13 @@ test('the description editor takes the preview’s place without moving anything
   // It opens eight tasks in all, which takes most of the usual limit on a busy machine.
   test.slow();
   await fixture(page);
+  const editor = codeOf(
+    '/src/components/DescriptionEditor/DescriptionEditor.tsx',
+    'DescriptionEditor',
+  );
   let loaded = false;
   page.on('request', (request) => {
-    if (request.url().includes('/DescriptionEditor/DescriptionEditor.tsx')) loaded = true;
+    if (editor.test(request.url())) loaded = true;
   });
   // The first task opened loads the editor and BlockNote's stylesheet while it opens.
   expect(loaded).toBe(false);

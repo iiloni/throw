@@ -196,6 +196,8 @@ async function openWorkspaceSettings(page: Page, isMobile: boolean) {
   } else {
     await rail(page).getByRole('button', { name: 'Switch workspace' }).click();
     await page.getByRole('menuitem', { name: 'Workspace settings', exact: true }).click();
+    // Once closed it gives the focus back to its button, which would take it from a row's handle.
+    await expect(page.getByRole('menu')).toHaveCount(0);
   }
   await expect(page.getByLabel('Workspace name', { exact: true })).toBeVisible({
     timeout: APP_LOAD_TIMEOUT,

@@ -167,6 +167,8 @@ test('an invite link opened over the sign-in page opens sign-up too', async ({ p
     await refused;
     await route.fallback();
   });
+  // Only development fills in this address by itself.
+  await page.getByLabel('Email').fill('admin@example.com');
   await page.getByLabel('Password').fill('not the password');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   // The page is open already, so following the link changes only its fragment.

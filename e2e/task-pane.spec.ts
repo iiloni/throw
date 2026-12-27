@@ -1648,7 +1648,8 @@ test('a wide desktop pane keeps tags and subtasks in a column that opens and shu
   await expect(column.getByRole('article')).toHaveCount(1);
   await expect(subtask).not.toHaveClass(/border-foreground\/20/);
   await expect(subtask).toBeFocused();
-  expect(await width()).toBe(full - 268);
+  // It may still be springing open.
+  await expect.poll(width).toBe(full - 268);
   // Opening it and coming back keeps the column as it was, without springing it again.
   room = await columnRoom(page, async () => {
     await subtask.click();
@@ -1812,7 +1813,9 @@ test('description code blocks dedent pasted code, highlight it and export the so
   await expect(keyword).toBeVisible();
   const light = await keyword.evaluate((node) => getComputedStyle(node).color);
   await page.evaluate(() => {
-    document.documentElement.style.colorScheme = 'dark';
+    // As a chosen theme does (base.css). A production build's colors follow that, or the device's
+    // setting, and not a color scheme set by itself.
+    document.documentElement.dataset.theme = 'dark';
   });
   await expect.poll(() => keyword.evaluate((node) => getComputedStyle(node).color)).not.toBe(light);
 

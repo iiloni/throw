@@ -100,10 +100,11 @@ for (const server of ['this server', 'an older server'])
     expect(sent).toEqual(['Bake rye', 'Simmer broth']);
   });
 
-test('a change that a proxy refuses is not sent over and over while a table fails', async ({
-  page,
-  isMobile,
-}) => {
+// This one and the next need a table that asks every second, as only in development. A production
+// build's request stays open for 20 seconds, so too few of them fail to cause what they look for.
+test('a change that a proxy refuses is not sent over and over while a table fails', {
+  tag: '@development',
+}, async ({ page, isMobile }) => {
   test.skip(isMobile, 'The outbox does not depend on the layout.');
   test.slow();
   const fixture = await workspaceFixture(page);
@@ -129,10 +130,9 @@ test('a change that a proxy refuses is not sent over and over while a table fail
   expect(counted).toBeLessThanOrEqual(6);
 });
 
-test('a change that a proxy refuses is not sent over and over while the server comes and goes', async ({
-  page,
-  isMobile,
-}) => {
+test('a change that a proxy refuses is not sent over and over while the server comes and goes', {
+  tag: '@development',
+}, async ({ page, isMobile }) => {
   test.skip(isMobile, 'The outbox does not depend on the layout.');
   test.slow();
   const fixture = await workspaceFixture(page);

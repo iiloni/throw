@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isProductionBuild } from './builds';
 import { expect, type Page, test } from './fixtures';
 import {
   APP_LOAD_TIMEOUT,
@@ -488,15 +489,13 @@ test('a share that cannot be opened says why', async ({ page }) => {
 });
 
 test.describe('the service worker of a production build', () => {
-  test.skip(
-    !process.env.E2E_PWA,
-    'Set E2E_PWA=1, and E2E_BASE_URL to a production build with the API behind it',
-  );
+  test.skip(!isProductionBuild, 'The development server has no service worker.');
+  // All other tests block it (playwright.config.ts).
+  test.use({ serviceWorkers: 'allow' });
 
   test('takes a share offline, as the installed app’s share target', async ({ page, context }) => {
     test.setTimeout(8 * APP_LOAD_TIMEOUT);
-    // Installed before signing in, as people do. Over HTTP/1.1 the signed-in app's live shapes hold
-    // all six connections, and the service worker's downloads would wait for them.
+    // Installed before signing in, as people do.
     await page.goto('/login');
     await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
     const account = await signUp(page);
@@ -513,7 +512,7 @@ test.describe('the service worker of a production build', () => {
       timeout: APP_LOAD_TIMEOUT,
     });
     // Until the device has the board, it cannot open offline. The helpers that ask the app about
-    // this import its source, which only the development server has.
+    // this import its source, which the service worker doesn't keep.
     const board = page.getByRole('region', { name: 'active', exact: true });
     await expect(async () => {
       await context.setOffline(false);
@@ -570,7 +569,7 @@ test.describe('the service worker of a production build', () => {
       .toEqual(['From another app']);
     await expect
       .poll(async () => (await onServer(page, account)).map((file) => file.split(' ', 2)), {
-        // Each request waits for a live shape to give up its connection, up to 20 seconds.
+        // The first of them is large.
         timeout: 4 * APP_LOAD_TIMEOUT,
       })
       .toEqual([

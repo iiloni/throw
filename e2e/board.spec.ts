@@ -316,10 +316,10 @@ test('a task created offline appears immediately, survives reload and gains its 
     ]);
 });
 
-test('prototype board settings opens in the drawer on a phone and in a panel held to the window on desktop', async ({
-  page,
-  isMobile,
-}) => {
+// A production build has no prototype.
+test('prototype board settings opens in the drawer on a phone and in a panel held to the window on desktop', {
+  tag: '@development',
+}, async ({ page, isMobile }) => {
   const height = 568;
   await page.setViewportSize({ width: isMobile ? 320 : 1024, height });
   await page.emulateMedia({ reducedMotion: 'reduce' });
