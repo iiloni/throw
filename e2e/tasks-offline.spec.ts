@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { card, taskRow, workspaceFixture } from './board-helpers';
 import { expect, type Page, test } from './fixtures';
-import { APP_LOAD_TIMEOUT, shapeRows, signUp } from './helpers';
+import { APP_LOAD_TIMEOUT, OWN_ANSWER, shapeRows, signUp } from './helpers';
 
 // This exercises chained conflicts through the app's own actions; board.spec.ts covers UI
 // creation offline. The dev server serves each module at its source path, which the app imported too,
@@ -29,7 +29,7 @@ test('signing in again after a 401 replays the account’s saved write', async (
   // leave one of its modules unanswered, a blank page with no form.
   let refusing = true;
   await page.route(`**/api/tasks/${taskId}`, (route) =>
-    refusing ? route.fulfill({ status: 401 }) : route.fallback(),
+    refusing ? route.fulfill({ status: 401, headers: OWN_ANSWER }) : route.fallback(),
   );
   await page.evaluate(async (id) => {
     const { updateTask } = await import(/* @vite-ignore */ '/src/lib/tasks.ts');

@@ -22,6 +22,9 @@ paths:
   write formats need a lossless device migration; the protocol gate and `schemaVersion` do not
   migrate the outbox. Never clear local data or classify protocol rejection as a permanent
   write failure to resolve incompatibility.
+- Only the server's own 401 ends a session (ADR 0003). `compatibleFetch` sees to that and rejects over a
+  proxy's as `fetch` does without a connection. One made any other way goes by `observeSignedOut`,
+  not by the status.
 - New data routes are gated by default. Use `compatibleFetch` for client REST requests and
   `compatibleShapeFetch` for Electric. Keep bootstrap and auth requests backward compatible.
 

@@ -105,10 +105,10 @@ import {
   ensureTaskSizeSupport,
   mayBeOwnAnswer,
   observeProtocolResponse,
+  observeSignedOut,
   protocolHeaders,
 } from './compatibility';
 import { getServerUrl } from './serverUrl';
-import { updateSyncStatus } from './syncStatus';
 import { uploadFetch } from './uploadFetch';
 
 export class ApiError extends Error {
@@ -741,18 +741,19 @@ export const api = {
     // session, so without this page's own token it is not sent (see `credentialsFor`).
     const token = getAuthToken();
     if (!token) throw new ApiError(401, 'Signed out');
+    const headers = {
+      ...protocolHeaders,
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/octet-stream',
+    };
     const response = await uploadFetch(`${getServerUrl()}/api/attachments/${id}/content`, {
       method: 'PUT',
-      headers: {
-        ...protocolHeaders,
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/octet-stream',
-      },
+      headers,
       body: file,
       signal,
       onProgress,
     });
-    if (response.status === 401 && token === getAuthToken()) updateSyncStatus({ signedOut: true });
+    await observeSignedOut(response, new Headers(headers));
     await observeProtocolResponse(response);
     return attachmentWriteSchema.parse(await (await requireOk(response, token)).json());
   },

@@ -75,14 +75,43 @@ public class ReminderRefreshService extends JobService {
 
     private static class Expired extends Exception {}
 
-    private static JSONObject request(JSONObject settings, String path, JSONObject data) throws Exception {
+    private static HttpURLConnection open(JSONObject settings, String path) throws Exception {
         HttpURLConnection connection = (HttpURLConnection) new URL(settings.getString("server") + path).openConnection();
+        connection.setInstanceFollowRedirects(false);
+        connection.setConnectTimeout(20_000);
+        connection.setReadTimeout(20_000);
+        connection.setRequestProperty("Authorization", "Bearer " + settings.getString("token"));
+        connection.setRequestProperty("X-Throw-Protocol", settings.getString("protocol"));
+        return connection;
+    }
+
+    private static String read(HttpURLConnection connection) throws Exception {
+        try (InputStream input = connection.getInputStream()) {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            for (int n; (n = input.read(buffer)) != -1;) bytes.write(buffer, 0, n);
+            return new String(bytes.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+
+    /**
+     * Whether a 401 means that the session has ended. The server marks its own (ADR 0003). One
+     * without the mark can be a proxy's or an older server's, so the server is asked: it answers
+     * null for a session that has ended.
+     */
+    private static boolean hasExpired(JSONObject settings, HttpURLConnection refused) throws Exception {
+        if (refused.getHeaderField("X-Throw-Protocol") != null) return true;
+        HttpURLConnection connection = open(settings, "/api/auth/get-session");
         try {
-            connection.setInstanceFollowRedirects(false);
-            connection.setConnectTimeout(20_000);
-            connection.setReadTimeout(20_000);
-            connection.setRequestProperty("Authorization", "Bearer " + settings.getString("token"));
-            connection.setRequestProperty("X-Throw-Protocol", settings.getString("protocol"));
+            return connection.getResponseCode() == 200 && read(connection).trim().equals("null");
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    static JSONObject request(JSONObject settings, String path, JSONObject data) throws Exception {
+        HttpURLConnection connection = open(settings, path);
+        try {
             if (data != null) {
                 connection.setRequestMethod("PUT");
                 connection.setDoOutput(true);
@@ -92,14 +121,9 @@ public class ReminderRefreshService extends JobService {
                 }
             }
             int status = connection.getResponseCode();
-            if (status == 401) throw new Expired();
+            if (status == 401 && hasExpired(settings, connection)) throw new Expired();
             if (status != 200) throw new java.io.IOException("HTTP " + status);
-            try (InputStream input = connection.getInputStream()) {
-                ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-                byte[] buffer = new byte[8192];
-                for (int n; (n = input.read(buffer)) != -1;) bytes.write(buffer, 0, n);
-                return new JSONObject(new String(bytes.toByteArray(), StandardCharsets.UTF_8));
-            }
+            return new JSONObject(read(connection));
         } finally {
             connection.disconnect();
         }
