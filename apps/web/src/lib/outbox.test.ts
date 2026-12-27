@@ -928,6 +928,208 @@ describe('a server that comes back while the device keeps its connection', () =>
     },
   );
 
+  /** Has the check, or a table, fail once and then get through. */
+  async function comeBack(name = 'compatibility') {
+    const answered = () => (name === 'compatibility' ? check() : ask(name));
+    failing.add(name);
+    await answered();
+    failing.delete(name);
+    await answered();
+    await vi.advanceTimersByTimeAsync(100);
+  }
+  /**
+   * Has the device fail to remove the next change that is done. That is asked twice: as the server
+   * answers, and by the outbox library after that, which `first` leaves to fail alone.
+   */
+  function failToRemove({ first }: { first: 'fails' | 'works' }) {
+    const remove = mocks.stored.delete.bind(mocks.stored);
+    const answers = [first === 'works', false];
+    vi.spyOn(mocks.stored, 'delete').mockImplementation((key) => {
+      if (answers.shift() === false) throw new DOMException('Could not write', 'UnknownError');
+      return remove(key);
+    });
+  }
+
+  it('gets the next change at once although it returned while the one before streamed', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    // The stream never brings it, so the next waits for 30 seconds.
+    mocks.send.mockImplementation(lost).mockResolvedValueOnce({ txid: 7 });
+    create('1', 'Kitchen');
+    create('2', 'Garden');
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(sent()).toEqual(['Kitchen']);
+    await comeBack();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(new Set(sent())).toEqual(new Set(['Kitchen', 'Garden']));
+    mocks.send.mockReset().mockResolvedValue({ txid: null });
+    await comeBack();
+    expect(sent()).toEqual(['Garden']);
+  });
+
+  it('gets a change at once although it returned while one was made that could not be stored', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let refuse = () => {};
+    mocks.setting = new Promise((_, reject) => {
+      refuse = () => reject(new DOMException('Full', 'QuotaExceededError'));
+    });
+    const unstored = expect(create('1', 'Kitchen').isPersisted.promise).rejects.toThrow();
+    await comeBack();
+    refuse();
+    await unstored;
+    mocks.setting = Promise.resolve();
+    mocks.send.mockReset().mockImplementation(lost);
+    create('2', 'Garden');
+    await vi.advanceTimersByTimeAsync(11_000);
+    mocks.send.mockReset().mockResolvedValue({ txid: null });
+    await comeBack();
+    expect(sent()).toEqual(['Garden']);
+  });
+
+  it.each(['tags', 'compatibility'])(
+    'gets a change at once although a return by %s was held back until just then',
+    async (name) => {
+      vi.spyOn(Math, 'random').mockReturnValue(0);
+      await waitLong();
+      await comeBack(name);
+      await comeBack(name);
+      expect(sent()).toEqual(['Kitchen']);
+      mocks.send.mockReset().mockResolvedValue({ txid: null });
+      window.dispatchEvent(new Event('online'));
+      await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+      // Its requests alone fail, and it still waits as the 30 seconds are over.
+      mocks.send.mockReset().mockImplementation(lost);
+      create('3', 'Attic');
+      await vi.advanceTimersByTimeAsync(32_000);
+      await ask('tags');
+      await vi.advanceTimersByTimeAsync(100);
+      mocks.send.mockReset().mockResolvedValue({ txid: null });
+      await comeBack(name);
+      expect(sent()).toEqual(['Attic']);
+    },
+  );
+
+  /** Has the outbox try the first change by itself, with no answer until the result is called. */
+  async function hangTry() {
+    let lose = () => {};
+    mocks.send.mockReset().mockImplementation(lost);
+    mocks.send.mockImplementationOnce(async () => {
+      await request();
+      return new Promise((_, reject) => {
+        lose = () => reject(new TypeError('Failed to fetch'));
+      });
+    });
+    window.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(100);
+    return () => lose();
+  }
+
+  it('gets a second try of a change that left before the last of several tables was back', async () => {
+    await waitLong();
+    await comeBack('tags');
+    await comeBack('projects');
+    const lose = await hangTry();
+    await comeBack('tags');
+    await vi.advanceTimersByTimeAsync(31_000);
+    // Back before the change left, and the first to tell now that the time is over.
+    await ask('projects');
+    expect(sent()).toEqual(['Kitchen']);
+    lose();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(sent()).toEqual(['Kitchen', 'Kitchen']);
+  });
+
+  it('gets no second try of a change that left after a table was back, told of later', async () => {
+    await waitLong();
+    await comeBack('tags');
+    await comeBack('tags');
+    const lose = await hangTry();
+    await vi.advanceTimersByTimeAsync(31_000);
+    await ask('tags');
+    expect(sent()).toEqual(['Kitchen']);
+    lose();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(sent()).toEqual(['Kitchen']);
+  });
+
+  it('gets the next change after a held back return although the outbox stopped before it', async () => {
+    await waitLong();
+    await comeBack();
+    await comeBack();
+    mocks.send.mockReset().mockResolvedValue({ txid: null });
+    failToRemove({ first: 'works' });
+    window.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(sent()).toEqual(['Kitchen', 'Garden']);
+  });
+
+  it.each([
+    ['got through', 'fails'],
+    ['got through', 'works'],
+    ['was refused', 'fails'],
+    ['was refused', 'works'],
+  ] as const)(
+    'gets the next change although the device cannot remove the one that %s (and at first %s)',
+    async (outcome, first) => {
+      const isRefused = outcome === 'was refused';
+      await waitLong();
+      const refusal = await answer(400, { refused: true });
+      mocks.send.mockReset().mockResolvedValue({ txid: null });
+      if (isRefused) mocks.send.mockRejectedValueOnce(refusal);
+      failToRemove({ first });
+      // By the outbox's own timer, which leaves none behind.
+      while (sent().length === 0) await vi.advanceTimersByTimeAsync(1000);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(sent()).toEqual(['Kitchen', 'Garden']);
+      expect(status.getSyncStatus().pending).toBe(0);
+      expect(names()).toEqual([]);
+      // Left there, it would be sent again by the next page, over anything newer.
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(mocks.stored.size).toBe(0);
+    },
+  );
+
+  it.each([403, 500])(
+    'gets a change that is answered with %i again although the device could not store that',
+    async (code) => {
+      const failure = await answer(code, { refused: false });
+      let failed = vi.fn();
+      mocks.send.mockImplementationOnce(async () => {
+        failed = failToStoreOnce();
+        throw failure;
+      });
+      create('1', 'Kitchen');
+      create('2', 'Garden');
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(failed).toHaveBeenCalledOnce();
+      expect(sent()).toEqual(['Kitchen', 'Kitchen', 'Garden']);
+      expect(mocks.stored.size).toBe(0);
+    },
+  );
+
+  it('gets a change no more often from a device that stays full', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    mocks.send.mockImplementation(lost);
+    create('1', 'Kitchen');
+    await vi.waitFor(() => expect(sent()).toHaveLength(1));
+    const full = Promise.reject(new DOMException('Full', 'QuotaExceededError'));
+    full.catch(() => {});
+    mocks.setting = full;
+    await vi.advanceTimersByTimeAsync(60_000);
+    // After 0, 1, 3, 7, 15 and 31 seconds, as from one that is not.
+    expect(sent()).toHaveLength(6);
+    expect(mocks.stored.size).toBe(1);
+  });
+
+  it('gets a change no more once another tab has deleted the outbox', async () => {
+    await waitLong();
+    mocks.stored.clear();
+    // The next try finds it gone.
+    await vi.advanceTimersByTimeAsync(180_000);
+    expect(sent()).toEqual(['Kitchen']);
+    expect(mocks.stored.size).toBe(0);
+  });
+
   it.each([403, 500])(
     'gets a change that is answered with %i a few times a minute at most while it comes and goes',
     async (code) => {

@@ -91,15 +91,26 @@ that is still away gets no extra request from the outbox.
   on, tables wake it every 30 seconds at most.
 - Nor does the check wake it more often than that, for a server that comes and goes. A return too soon
   after the last counts once the 30 seconds are over, if the server is still there, or sooner once a
-  table that had failed gets through. Only a return while
-  changes waited starts either limit, and a change that gets through ends both, or an earlier return
-  could delay what is sent after the next outage.
+  table that had failed gets through. That is fresh news of the server, and tables have a limit of
+  their own, so returns wake the outbox twice in 30 seconds at most. It then counts for the check too,
+  which tells no more of its own. Only a return while
+  changes waited starts either limit, and the first try of the next change ends both (`noteFirstTry`),
+  with a return that waits to count. Otherwise an earlier return could delay what is sent after the next
+  outage. The end of the change before it would be too soon: the server can come and go while that
+  streams back.
 - That does not make the other tables try again, for the same reason. The check does so itself, once.
 - It does not say that the device is online: a change or a table that gets through does.
 - Only the tab with the outbox sends, in order. What a try has sent as the server comes back may have
   left before that, so if the try fails there is one more of the same change at once. That includes an
-  answer that breaks off after its headers, and a failure that the device could not store. A change
-  whose own check found the server back has not left yet, and gets no second try.
+  answer that breaks off after its headers, and a failure that the device could not store. A change that
+  left after the return gets no second try, also when that return counts only later. Nor does one whose
+  own check found the server back, which has not left yet.
+- A device that is full, or whose storage fails, may be unable to store that a try failed. The change is
+  tried again all the same, after the same wait (`keepTrying` in `lib/outboxLeader.ts`). The outbox library
+  would set no time for it, and all that waits behind it would wait too. Nor does the outbox stop when a
+  change that is done cannot be removed. The page goes on trying to remove it, or the next one would send
+  it once more, over anything newer. An outbox that is gone, as after a sign-out in another tab, does stop,
+  and nothing is stored in it again.
 - Nothing is woken while the account is signing out, which deletes what waits.
 
 **A change that something in front of the server refuses is kept.** A proxy, firewall or tunnel can
