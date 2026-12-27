@@ -17,7 +17,10 @@ const fake = vi.hoisted(() => ({
 }));
 vi.mock('@/lib/tasks', () => ({ sendTask: fake.send, updateTask: fake.update }));
 vi.mock('@/lib/tags', () => ({ setPrimaryTag: fake.primary, setSecondaryTag: fake.secondary }));
-vi.mock('@/lib/syncStatus', () => ({ useAwaitingSync: () => false }));
+vi.mock('@/lib/syncStatus', async (original) => ({
+  ...(await original<typeof import('@/lib/syncStatus')>()),
+  useAwaitingSync: () => false,
+}));
 vi.mock('@/lib/collections', () => ({
   signedInUserId: null,
   useTags: () => ({ tags: fake.tags, isLoading: false }),

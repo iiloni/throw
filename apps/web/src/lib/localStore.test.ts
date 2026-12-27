@@ -1,5 +1,6 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import type { PersistedTx } from '@tanstack/db-sqlite-persistence-core';
+import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createOnlineDetector,
@@ -319,7 +320,9 @@ describe('saving rows from several tabs', () => {
       ts: 0,
       payload: { type: 'tx:committed' },
     });
-    expect(post).not.toHaveBeenCalled();
+    // Only this database's messages. Test files share a worker, and the outbox of one that is over
+    // still answers when another file's outbox elects a leader (`BroadcastChannelLeader`).
+    expect(post).not.toHaveBeenCalledWith(expect.objectContaining({ dbName: 'tabs-test' }));
   });
 });
 
@@ -413,6 +416,9 @@ describe('leaving the page right after a change', () => {
             commit: () => {
               asked.committed = true;
             },
+            abort: () => {
+              transactions.splice(transactions.indexOf(asked), 1);
+            },
           },
           getAllKeys: () => ({}),
           get: () => ({}),
@@ -458,6 +464,60 @@ describe('leaving the page right after a change', () => {
     void outbox.set('tx:1', 'write');
     await settle();
     expect(kept()).toEqual(['taken:0', 'tx:1']);
+  });
+
+  it('keeps it ahead of a taken write whose place is being compared', async () => {
+    const kept = stubLeavingPage();
+    const outbox = createOutboxStorage('user-1');
+    void outbox.taken?.revise('0', (value) => value);
+    void outbox.taken?.forget('0', 'write');
+    await settle();
+    void outbox.set('tx:1', 'write');
+    await settle();
+    expect(kept()).toEqual(['tx:1']);
+  });
+});
+
+describe('a taken write that two tabs keep', () => {
+  beforeEach(() => vi.stubGlobal('indexedDB', new IDBFactory()));
+  afterEach(() => vi.unstubAllGlobals());
+
+  async function twoTabs() {
+    const tabs = [createOutboxStorage('user-1'), createOutboxStorage('user-1')] as const;
+    await tabs[0].set('tx:1', 'queued');
+    await tabs[0].replace(new Map([['taken:1', '0']]), 'tx:1');
+    return tabs;
+  }
+
+  it('is read and stored in one transaction, so that neither tab undoes the other', async () => {
+    const tabs = await twoTabs();
+    await Promise.all(
+      Array.from({ length: 20 }, (_, index) =>
+        tabs[index % 2]?.taken?.revise('1', (value) => String(Number(value) + 1)),
+      ),
+    );
+    expect(await tabs[0].taken?.get('1')).toBe('20');
+  });
+
+  it('is still revised, or forgotten, when another change went first', async () => {
+    const [tab] = await twoTabs();
+    const revised = tab.taken?.revise('1', (value) => `${value}+`);
+    await Promise.all([revised, tab.set('tx:2', 'queued'), tab.set('tx:3', 'queued')]);
+    expect(await tab.taken?.get('1')).toBe('0+');
+    const forgotten = tab.taken?.forget('1', '0+');
+    await Promise.all([forgotten, tab.set('tx:4', 'queued')]);
+    expect(await tab.keys()).toEqual(['tx:2', 'tx:3', 'tx:4']);
+  });
+
+  it('does not come back once the other tab has forgotten it', async () => {
+    const tabs = await twoTabs();
+    const revise = vi.fn((value: string) => value);
+    await Promise.all([tabs[0].taken?.forget('1'), tabs[1].taken?.revise('1', revise)]);
+    await tabs[1].taken?.revise('1', revise);
+    expect(await tabs[1].keys()).toEqual([]);
+    // The first `take` of a write must store it all the same.
+    await tabs[1].replace(new Map([['taken:1', 'again']]), 'tx:1');
+    expect(await tabs[0].taken?.get('1')).toBe('again');
   });
 });
 
@@ -614,6 +674,7 @@ describe('an account that is signing out', () => {
     ['what a refused write leaves', { 'tx:2': 'corrected' }, 'tx:1'],
     ['a queued write that is stored again', { 'tx:2': 'corrected' }, null],
     ['a taken write that is over', {}, 'taken:1'],
+    ['a taken write whose place moves on', null, 'taken:1'],
   ])('does not get its outbox back for %s', async (_, entries, gone) => {
     for (const closed of ['before', 'as it is stored', 'by the deletion']) {
       isSigningOut = false;
@@ -631,9 +692,11 @@ describe('an account that is signing out', () => {
       if (closed !== 'as it is stored') signOut();
       const stored =
         gone === 'taken:1'
-          ? outbox.taken?.forget('1')
+          ? entries
+            ? outbox.taken?.forget('1')
+            : outbox.taken?.revise('1', (value) => `${value}, later`)
           : gone
-            ? outbox.replace(new Map(Object.entries(entries)), gone)
+            ? outbox.replace(new Map(Object.entries(entries ?? {})), gone)
             : outbox.set('tx:2', 'corrected');
       // Asked for while the account stood, and refused by the browser after.
       if (closed === 'as it is stored') signOut();

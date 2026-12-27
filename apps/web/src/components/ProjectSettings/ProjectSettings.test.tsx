@@ -38,7 +38,8 @@ vi.mock('@/lib/collections', () => ({
   useTasks: () => ({ tasks: [], isLoading: false }),
 }));
 const sync = vi.hoisted(() => ({ offline: false }));
-vi.mock('@/lib/syncStatus', () => ({
+vi.mock('@/lib/syncStatus', async (original) => ({
+  ...(await original<typeof import('@/lib/syncStatus')>()),
   useAwaitingSync: () => false,
   useSyncStatus: () => sync,
 }));
