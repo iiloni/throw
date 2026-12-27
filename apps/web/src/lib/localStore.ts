@@ -298,7 +298,9 @@ async function removeBrowserDatabase(name: string) {
   const root = await navigator.storage.getDirectory();
   const file = browserFile(name);
   const files: string[] = [];
-  for await (const entryName of root.keys()) if (entryName.startsWith(file)) files.push(entryName);
+  // With the dot, or an account whose id starts with this one's would lose its database.
+  for await (const entryName of root.keys())
+    if (entryName.startsWith(`${name}.`)) files.push(entryName);
   const errors: unknown[] = [];
   // The database sorts before its journals. While it is there they stay too: its account may sign
   // in again and open it, and one cut off in the middle of a save is broken without its journal.
