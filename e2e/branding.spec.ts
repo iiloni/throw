@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, signUp, switcherItem, waitForShapeRow } from './helpers';
+import { cutOffServer } from './server-connection';
 
 async function contrast(
   locator: Locator,
@@ -215,7 +216,7 @@ test('brand surfaces preserve artwork, contrast and usable layout on light and d
   // The outbox sends in order and holds each write until its transaction streams back, so
   // the earlier project must arrive first or the offline write waits behind it as "Saving…".
   await waitForShapeRow(page, 'projects', 'Brand check');
-  await page.route('**/api/**', (route) => route.abort());
+  await cutOffServer(page);
   await addProject(page, 'Offline brand check', true);
   await expect(page.getByRole('status')).toContainText('Offline');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(

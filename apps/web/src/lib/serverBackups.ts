@@ -15,9 +15,11 @@ import {
   compatibleFetch,
   ensureCompatible,
   observeProtocolResponse,
+  observeSignedOut,
   protocolHeaders,
 } from './compatibility';
 import { getServerUrl } from './serverUrl';
+import { headersOf } from './uploadFetch';
 
 /**
  * The server's backups, for its admins (ADR 0011). These are plain requests rather than
@@ -98,13 +100,25 @@ export const serverBackups = {
       // XMLHttpRequest rather than fetch, which cannot report how much has been sent.
       const request = new XMLHttpRequest();
       request.open('POST', url('/upload'));
-      request.setRequestHeader('Authorization', authorization().Authorization);
-      request.setRequestHeader('Content-Type', 'application/octet-stream');
-      for (const [key, value] of Object.entries(protocolHeaders))
-        request.setRequestHeader(key, value);
+      const sent = {
+        ...protocolHeaders,
+        ...authorization(),
+        'Content-Type': 'application/octet-stream',
+      };
+      for (const [key, value] of Object.entries(sent)) request.setRequestHeader(key, value);
       request.upload.onprogress = (event) => onProgress(event.loaded, event.total);
       request.onerror = () => reject(new BackupRequestError(0, 'The upload was interrupted.'));
       request.onload = async () => {
+        if (request.status === 401) {
+          const headers = headersOf(request.getAllResponseHeaders());
+          const response = new Response(null, { status: 401, headers });
+          try {
+            await observeSignedOut(response, new Headers(sent));
+          } catch (error) {
+            reject(error);
+            return;
+          }
+        }
         if (request.status === 426) {
           try {
             await observeProtocolResponse(new Response(request.responseText, { status: 426 }));

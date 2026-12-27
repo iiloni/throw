@@ -408,6 +408,51 @@ export function credentialsFor(headers: Headers): RequestCredentials {
   return /^Bearer \S/.test(headers.get('Authorization') ?? '') ? 'same-origin' : 'omit';
 }
 
+/** Something in front of the server asked for a sign-in, so the request never reached it. */
+class ProxySignInError extends TypeError {}
+
+/** The sessions the server is being asked about, by the credential of each. */
+const sessionQuestions = new Map<string | null, Promise<boolean>>();
+
+/**
+ * Whether the server says that a session has ended. It answers this question with a 200 either way,
+ * so a proxy that puts a page of its own in place of the server's 401s lets the answer through.
+ */
+function hasSessionEnded(authorization: string | null) {
+  let question = sessionQuestions.get(authorization);
+  if (!question) {
+    const headers = new Headers(authorization ? { Authorization: authorization } : undefined);
+    question = fetch(`${getServerUrl()}/api/auth/get-session`, {
+      cache: 'no-store',
+      credentials: credentialsFor(headers),
+      headers,
+      signal: AbortSignal.timeout(10_000),
+    })
+      .then(async (response) => response.ok && (await response.json()) === null)
+      .catch(() => false)
+      .finally(() => sessionQuestions.delete(authorization));
+    sessionQuestions.set(authorization, question);
+  }
+  return question;
+}
+
+/**
+ * Notices that the session a request went with has ended, by its 401. Something in front of the
+ * server can answer one too, which says nothing about the session (ADR 0003): that rejects as
+ * `fetch` does when the server cannot be reached.
+ */
+export async function observeSignedOut(response: Response, headers: Headers) {
+  if (response.status !== 401) return;
+  if (!mayBeOwnAnswer(response) && !(await hasSessionEnded(headers.get('authorization')))) {
+    // The next request asks first whether the server is there.
+    checkedUntil = 0;
+    // Left unread, it could keep one of the browser's few connections to the server busy.
+    await response.body?.cancel();
+    throw new ProxySignInError('Something in front of the server asks for a sign-in');
+  }
+  if (!sentStaleToken(headers)) updateSyncStatus({ signedOut: true });
+}
+
 export const compatibleFetch: typeof fetch = async (input, init) => {
   await ensureCompatible();
   const headers = headersOf(input, init);
@@ -415,7 +460,7 @@ export const compatibleFetch: typeof fetch = async (input, init) => {
   const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
   if (method !== 'GET') writesSent += 1;
   const response = await fetch(input, { ...init, credentials: credentialsFor(headers), headers });
-  if (response.status === 401 && !sentStaleToken(headers)) updateSyncStatus({ signedOut: true });
+  await observeSignedOut(response, headers);
   // Something else answered, as a proxy does while the server restarts. The next request asks first
   // whether the server is there: if not, it is offline, and nothing blocks its changes.
   if (!response.ok && !mayBeOwnAnswer(response)) checkedUntil = 0;
@@ -491,6 +536,12 @@ function waitForSync(
   });
 }
 
+/**
+ * A stream was last answered by a proxy that asks for a sign-in. The proxy can let the check through
+ * and nothing else, so only a stream that is answered says that the server can be reached again.
+ */
+let proxyAsksStreams = false;
+
 /** The server answered the stream. A write still waiting says so itself once it is sent. */
 function noteReached() {
   if (!hasWriteToSend()) updateSyncStatus({ offline: false });
@@ -508,7 +559,7 @@ async function reachServer(signal?: AbortSignal | null) {
     if (!signal?.aborted) updateSyncStatus({ offline: true });
     throw error;
   }
-  noteReached();
+  if (!proxyAsksStreams) noteReached();
 }
 
 /**
@@ -589,6 +640,7 @@ export const compatibleShapeFetch: typeof fetch = async (input, init) => {
         // After that check: the server can answer it before its database is back.
         awayTables.add(table);
       } else {
+        proxyAsksStreams = false;
         noteReached();
         if (answer.ok) tableIsBack(table);
       }
@@ -597,7 +649,9 @@ export const compatibleShapeFetch: typeof fetch = async (input, init) => {
       if (!(error instanceof CompatibilityError)) {
         if (signal?.aborted) throw error;
         // A check that was answered with an error need not be made again.
-        if (error instanceof CheckError) updateSyncStatus({ offline: true });
+        const isProxyAsking = error instanceof ProxySignInError;
+        if (isProxyAsking) proxyAsksStreams = true;
+        if (isProxyAsking || error instanceof CheckError) updateSyncStatus({ offline: true });
         else await reachServer(signal).catch(() => {});
         awayTables.add(table);
         throw error;

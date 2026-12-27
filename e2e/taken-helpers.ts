@@ -1,5 +1,6 @@
 import { expect, type Page, type Route } from './fixtures';
 import { APP_LOAD_TIMEOUT } from './helpers';
+import { endOpenRequests, serverConnection } from './server-connection';
 
 // For tests of changes the server has taken but whose rows have not reached the device (ADR 0002).
 
@@ -15,23 +16,23 @@ export function plain(body: unknown) {
   return blocks.map(({ content }) => content.map(({ text }) => text).join('')).join('\n');
 }
 
-/** Stands between the page and the server. Install it before the page's streams matter. */
+/** A `serverConnection` that can also hold back the streams. */
 export async function serverSwitch(page: Page) {
-  let state: 'up' | 'stalled' | 'down' = 'up';
   const held: Route[] = [];
-  const shapeOf = (route: Route) => new URL(route.request().url()).pathname.split('/').at(-1);
-  await page.route('**/api/**', async (route) => {
-    if (state === 'down') return route.abort('connectionrefused');
-    if (state === 'stalled' && route.request().url().includes('/api/shapes/')) {
-      held.push(route);
-      return;
-    }
-    return route.fallback();
+  let isStalled = false;
+  const server = await serverConnection(page);
+  await page.route('**/api/shapes/**', (route) => {
+    if (!isStalled) return route.fallback();
+    held.push(route);
   });
+  const shapeOf = (route: Route) => new URL(route.request().url()).pathname.split('/').at(-1);
   return {
-    /** Holds back the streams. A stream asks once at a time, so a held one has nothing under way. */
+    /** Holds back the streams, and waits until these have asked again. */
     async stall(...shapes: string[]) {
-      state = 'stalled';
+      isStalled = true;
+      // A stream asks once at a time. One that has asked already could still bring rows, and in a
+      // production build it would only ask again after 20 seconds.
+      await endOpenRequests(page);
       await expect
         .poll(() => shapes.every((shape) => held.some((route) => shapeOf(route) === shape)), {
           timeout: APP_LOAD_TIMEOUT,
@@ -39,15 +40,11 @@ export async function serverSwitch(page: Page) {
         .toBe(true);
     },
     async down() {
-      state = 'down';
-      await Promise.all(
-        held.splice(0).map((route) => route.abort('connectionrefused').catch(() => {})),
-      );
+      isStalled = false;
+      await server.down();
+      held.length = 0;
     },
-    async up() {
-      state = 'up';
-      await page.evaluate(() => window.dispatchEvent(new Event('online')));
-    },
+    up: ({ online = true } = {}) => server.up({ online }),
   };
 }
 

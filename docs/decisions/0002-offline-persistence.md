@@ -102,7 +102,8 @@ apart. Before the next try the device asks whether the server is there, and is o
 change is not skipped, since the ones after it may build on it. So the sync indicator says
 “Blocked”, and its details name the change and let the user discard it (`discardBlockedWrite`), which
 undoes it as a refusal does and sends the rest. Without that, one change that can never get through
-would hold up the outbox until the user signs out, which deletes all of it. A tab without the outbox
+would hold up the outbox until the user signs out, which deletes all of it. A proxy's 401 is not
+“Blocked” but offline, since it asks for a sign-in rather than refuse the change (ADR 0003). A tab without the outbox
 cannot keep the change: it undoes it and says why.
 
 **A refused value goes with its write.** Each queued update holds the whole row its page had, so the

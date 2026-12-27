@@ -1,7 +1,6 @@
 import {
   attach,
   choose,
-  connection,
   holdUploads,
   openTask,
   picture,
@@ -11,6 +10,7 @@ import {
 } from './attachment-helpers';
 import { expect, type Locator, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, shapeRows, waitForCommentsSync } from './helpers';
+import { cutOffServer } from './server-connection';
 
 // The interface of files on tasks and comments (ADR 0025), in both layouts. `attachments.spec.ts`
 // covers how they are sent and kept.
@@ -89,15 +89,14 @@ test('attaches files from the dock, renames one and shows them after a reload', 
 
 test('says why files wait offline, and sends them once back online', async ({ page, isMobile }) => {
   const { headers } = await openTask(page);
-  const server = await connection(page);
-  server.down();
+  const server = await cutOffServer(page);
   await attach(page, isMobile, [text('notes.txt')]);
   const file = item(section(page), 'notes.txt');
   await expect(file).toContainText('Waiting', { timeout: 30_000 });
   await expect(section(page).getByRole('status')).toContainText('1 file is kept here.', {
     timeout: 30_000,
   });
-  await server.up(page);
+  await server.up({ online: true });
   await expect
     .poll(() => onServer(page, headers), { timeout: 60_000 })
     .toEqual([['notes.txt', 'ready']]);

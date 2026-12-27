@@ -2,7 +2,7 @@
 export const STALL_MS = 120_000;
 
 /** `xhr.getAllResponseHeaders()` as headers. */
-function headersOf(lines: string) {
+export function headersOf(lines: string) {
   const headers = new Headers();
   for (const line of lines.trim().split(/[\r\n]+/)) {
     const colon = line.indexOf(':');

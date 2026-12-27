@@ -23,7 +23,13 @@ paths:
   can `import('/src/lib/tasks.ts')` inside `page.evaluate` to drive the app's own actions
   without UI (`e2e/tasks-offline.spec.ts`).
 - The dev server has no service worker, so a page cannot load code offline in development.
-  E2E tests for offline behavior block `/api` instead (see `e2e/projects.spec.ts`).
+  E2E tests for offline behavior cut off `/api` instead, with `cutOffServer` in
+  `e2e/server-connection.ts` (see `e2e/projects.spec.ts`), or `serverSwitch` in
+  `e2e/taken-helpers.ts` to hold back the streams first. Never cut the server off with a
+  `page.route` or `context.setOffline` alone: a request that is already open goes on, and a
+  production build keeps one per table for up to 20 seconds, which still brings changes. For a
+  test that needs the browser itself offline, call `endOpenRequests` after `setOffline`. A
+  `page.route` is for blocking or answering single paths, or for a request that has to stay open.
 - A shape's first response (`offset=-1`) is the shape as Electric first built it, not as it
   is now. Tests read a shape with `shapeRows` in `e2e/helpers.ts`, which follows its log.
 - Raw shape messages (what `shapeRows` returns) hold every value as a string: booleans are

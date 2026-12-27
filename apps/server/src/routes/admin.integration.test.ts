@@ -286,8 +286,13 @@ describe.skipIf(!testPostgres)('admin API against Postgres', { timeout: 30_000 }
     const { temporaryPassword } = resetUserPasswordResponseSchema.parse(await reset.json());
     for (const token of [target.token, second.headers.get('set-auth-token')!]) {
       expect((await request('mcp-tokens', 'GET', undefined, token)).status).toBe(401);
+      // What a device asks when something in front of the server took the mark off that 401.
+      const session = await request('auth/get-session', 'GET', undefined, token);
+      expect([session.status, await session.json()]).toEqual([200, null]);
     }
-    expect((await login('password123')).status).toBe(401);
+    const refused = await login('password123');
+    expect(refused.status).toBe(401);
+    expect(refused.headers.get(API_PROTOCOL_HEADER)).toBe('1');
     expect((await login(temporaryPassword)).status).toBe(200);
     const [personal] =
       await sql`SELECT workspace_id FROM workspace_members WHERE user_id=${target.id}`;

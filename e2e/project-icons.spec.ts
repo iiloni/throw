@@ -1,6 +1,7 @@
 import { deflateSync } from 'node:zlib';
 import { expect, type Locator, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, shapeRows, signUp, switcherItem, waitForDeviceSync } from './helpers';
+import { endOpenRequests } from './server-connection';
 
 const synced = expect.configure({ timeout: 60_000 });
 
@@ -186,6 +187,7 @@ test('uploads, shows, replaces and removes a custom project icon', async ({
 
   // Offline it still shows, uploading waits for a connection, and removing queues.
   await context.setOffline(true);
+  await endOpenRequests(page);
   await expect(page.getByRole('button', { name: 'Replace image', exact: true })).toBeDisabled();
   await expect(page.getByText('Uploading an image needs a connection.')).toBeVisible();
   await expectAround(page, secondSrc);

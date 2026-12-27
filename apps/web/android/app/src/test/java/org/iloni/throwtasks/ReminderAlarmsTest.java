@@ -7,7 +7,15 @@ import android.app.Notification;
 import android.app.NotificationManager;
 import android.app.job.JobScheduler;
 import android.content.Intent;
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import android.content.Context;
 import java.text.SimpleDateFormat;
@@ -223,6 +231,47 @@ public class ReminderAlarmsTest {
         assertEquals(java.util.Arrays.asList("/api/reminders/" + TASK + "/snooze", "/api/reminders/alarms"), calls);
         assertEquals(0, ReminderAlarms.pending(context, ACCOUNT).length());
         assertEquals(0, ReminderAlarms.preferences(context).getStringSet("scheduled", null).size());
+    }
+
+    /** Refreshes against a server that answers the first request with a 401, and then `session`. */
+    private int alarmsLeftAfterA401(String mark, String session) throws Exception {
+        try (ServerSocket server = new ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))) {
+            Thread answers = new Thread(() -> {
+                for (String answer : new String[] {"401 Unauthorized\r\n" + mark + "Content-Length: 0\r\n\r\n", session}) {
+                    try (Socket socket = server.accept()) {
+                        BufferedReader request = new BufferedReader(new InputStreamReader(socket.getInputStream()));
+                        for (String line; (line = request.readLine()) != null && !line.isEmpty();) {}
+                        socket.getOutputStream().write(("HTTP/1.1 " + answer).getBytes(StandardCharsets.UTF_8));
+                    } catch (IOException closed) {
+                        return;
+                    }
+                }
+            });
+            answers.start();
+            JSONObject settings = new JSONObject().put("server", "http://127.0.0.1:" + server.getLocalPort())
+                    .put("protocol", "1").put("token", "session");
+            ReminderAlarms.sync(context, ACCOUNT, settings, alarms(wall(5)));
+            ReminderRefreshService.refresh(context, () -> true, ReminderRefreshService::request);
+            server.close();
+            answers.join();
+        }
+        return ReminderAlarms.preferences(context).getStringSet("scheduled", new HashSet<>()).size();
+    }
+
+    private static String ok(String body) {
+        return "200 OK\r\nContent-Length: " + body.length() + "\r\nConnection: close\r\n\r\n" + body;
+    }
+
+    @Test
+    public void onlyTheServerItselfEndsTheSession() throws Exception {
+        String gone = "401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        // A proxy's: the session stands, or nothing says otherwise.
+        assertEquals(1, alarmsLeftAfterA401("Connection: close\r\n", ok("{\"user\":{\"id\":\"alice\"}}")));
+        assertEquals(1, alarmsLeftAfterA401("Connection: close\r\n", gone));
+        assertEquals(1, alarmsLeftAfterA401("Connection: close\r\n", ok("<html></html>")));
+        // The server's own, an older server's, or one that a proxy put its page over.
+        assertEquals(0, alarmsLeftAfterA401("Connection: close\r\nX-Throw-Protocol: 1\r\n", gone));
+        assertEquals(0, alarmsLeftAfterA401("Connection: close\r\n", ok("null")));
     }
 
     @Test

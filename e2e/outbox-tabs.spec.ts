@@ -8,6 +8,8 @@ import {
   waitForDeviceSync,
   waitForQueuedWrites,
 } from './helpers';
+import { cutOffServer } from './server-connection';
+import { serverSwitch } from './taken-helpers';
 
 // Tabs share one outbox per account (ADR 0002).
 
@@ -173,7 +175,7 @@ test('a change made just after another tab closed comes after what that tab left
       { projectId, taskId, name },
     );
   const second = await openSecondTab(page, 'Bake bread');
-  await page.route('**/api/**', (route) => route.abort('connectionrefused'));
+  await cutOffServer(page);
   await renameBoth(page, 'Older');
   await waitForQueuedWrites(page);
   await page.close();
@@ -246,13 +248,10 @@ test('a change made just after another tab closed keeps what that tab changed in
         }, id),
       )
       .toBe(true);
-  await page.route('**/api/**', (route) => route.abort('connectionrefused'));
+  await cutOffServer(page);
   await edit(page, 'Older title', '2099-01-02T09:00');
   await waitForQueuedWrites(page);
-  let offline = true;
-  await second.route('**/api/**', (route) =>
-    offline ? route.abort('connectionrefused') : route.fallback(),
-  );
+  const server = await cutOffServer(second);
   await page.close();
   await lockFree(second, fixture.user.id);
   expect((await syncStatus(second)).sharedTab).toBe(true);
@@ -260,8 +259,7 @@ test('a change made just after another tab closed keeps what that tab changed in
   await waitForQueuedWrites(second);
   await expect(card(second, 'Older title')).toBeVisible();
 
-  offline = false;
-  await second.evaluate(() => window.dispatchEvent(new Event('online')));
+  await server.up({ online: true });
   await expect
     .poll(() => taskRow(second, fixture.headers, id), { timeout: APP_LOAD_TIMEOUT })
     .toMatchObject({ title: 'Older title', priority: '5' });
@@ -286,12 +284,12 @@ for (const theirs of [false, true])
     // It reloads below without a server.
     await waitForDeviceSync(page);
     await rowsStored(page);
-    let server: 'gone' | 'refuses' | 'back' = 'gone';
+    const server = await cutOffServer(page);
+    // Once, and nothing else is answered.
+    let refuses = false;
     await page.route('**/api/**', async (route) => {
-      if (server === 'back') return route.fallback();
-      if (server === 'gone' || route.request().method() !== 'PATCH')
-        return route.abort('connectionrefused');
-      server = 'gone';
+      if (!refuses || route.request().method() !== 'PATCH') return route.fallback();
+      refuses = false;
       return route.fulfill({ status: 400, headers: OWN_ANSWER, json: { error: 'Invalid change' } });
     });
     await rename(page, id, 'Refused');
@@ -300,7 +298,7 @@ for (const theirs of [false, true])
       updateTask(id, { priority: 5 });
     }, id);
     await waitForQueuedWrites(page);
-    server = 'refuses';
+    refuses = true;
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
     await expect.poll(async () => (await syncStatus(page)).pending).toBe(1);
     // The one left in the outbox no longer holds the refused title.
@@ -319,8 +317,7 @@ for (const theirs of [false, true])
       });
       expect(response.ok()).toBeTruthy();
     }
-    server = 'back';
-    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await server.up({ online: true });
     await expect
       .poll(() => taskRow(page, fixture.headers, id), { timeout: APP_LOAD_TIMEOUT })
       .toMatchObject({ title: theirs ? 'Theirs' : 'Mine', priority: '5' });
@@ -334,29 +331,21 @@ test('a change waiting behind one that has not streamed back says when the serve
   test.slow();
   const fixture = await workspaceFixture(page);
   const id = fixture.ids['Bake bread']!;
-  let server: 'up' | 'stalled' | 'down' = 'stalled';
-  const stalled: Route[] = [];
-  await page.route('**/api/**', async (route) => {
-    if (server === 'down') return route.abort('connectionrefused');
-    if (server === 'stalled' && route.request().url().includes('/api/shapes/')) {
-      stalled.push(route);
-      return;
-    }
-    return route.fallback();
-  });
+  const server = await serverSwitch(page);
+  await server.stall('tasks');
   await rename(page, id, 'First');
   await expect.poll(async () => (await taskRow(page, fixture.headers, id))?.title).toBe('First');
   await expect.poll(async () => (await syncStatus(page)).pending).toBe(0);
   // Not sent before the stream brings the first back.
   await rename(page, id, 'Second');
   await expect(page.getByRole('status').filter({ hasText: 'Saving…' })).toBeVisible();
-  server = 'down';
-  await Promise.all(stalled.splice(0).map((route) => route.abort('connectionrefused')));
+  await server.down();
   await expect(page.getByRole('status').filter({ hasText: 'Offline · 1 unsaved' })).toBeVisible({
     timeout: 10_000,
   });
 
-  server = 'up';
+  // The app finds out by itself.
+  await server.up({ online: false });
   await expect
     .poll(async () => (await taskRow(page, fixture.headers, id))?.title, {
       timeout: APP_LOAD_TIMEOUT,
@@ -457,7 +446,7 @@ test('an offline reload shows an edit that two tabs were saving at the same time
 
   // Offline, or the page would take a new snapshot and put the device's rows right.
   await page.unrouteAll({ behavior: 'ignoreErrors' });
-  await page.route('**/api/**', (route) => route.abort('connectionrefused'));
+  await cutOffServer(page);
   await page.reload();
   await expect(card(page, 'Saved by one')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
 });
@@ -472,10 +461,7 @@ test('signing out asks first about changes another tab has queued', async ({ pag
   await second.goto('/settings/account');
   const signOut = second.getByRole('button', { name: 'Sign out', exact: true });
   await expect(signOut).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
-  let offline = true;
-  await page.route('**/api/**', (route) =>
-    offline ? route.abort('connectionrefused') : route.fallback(),
-  );
+  const server = await cutOffServer(page);
   await rename(page, id, 'Queued in the first tab');
   await waitForQueuedWrites(page);
 
@@ -485,8 +471,7 @@ test('signing out asks first about changes another tab has queued', async ({ pag
   await confirm.getByRole('button', { name: 'Cancel' }).click();
   await expect(confirm).toBeHidden();
   // Nothing was deleted: the change still reaches the server.
-  offline = false;
-  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await server.up({ online: true });
   await expect
     .poll(async () => (await taskRow(second, fixture.headers, id))?.title, {
       timeout: APP_LOAD_TIMEOUT,
@@ -604,10 +589,7 @@ test('the tab that keeps the outbox still has it after it reloads, with another 
   test.slow();
   const fixture = await workspaceFixture(page);
   const second = await openSecondTab(page, 'Bake bread');
-  let offline = true;
-  await page.route('**/api/**', (route) =>
-    offline ? route.abort('connectionrefused') : route.fallback(),
-  );
+  const server = await cutOffServer(page);
   await rename(page, fixture.ids['Bake bread']!, 'Before the reload');
   await waitForQueuedWrites(page);
   await page.reload();
@@ -622,8 +604,7 @@ test('the tab that keeps the outbox still has it after it reloads, with another 
   await expect(card(page, 'After the reload')).toBeVisible();
   expect((await syncStatus(second)).sharedTab).toBe(true);
 
-  offline = false;
-  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await server.up({ online: true });
   for (const [task, title] of [
     ['Bake bread', 'Before the reload'],
     ['Simmer stock', 'After the reload'],
@@ -665,7 +646,7 @@ test('signing out and in again beside a tab with an open draft loads, and keeps 
   });
 
   // What the first tab queues from here on is not the signed-out session's, and stays.
-  await page.route('**/api/**', (route) => route.abort('connectionrefused'));
+  await cutOffServer(page);
   await rename(page, id, 'Queued after signing in again');
   await waitForQueuedWrites(page);
   await page.close();
