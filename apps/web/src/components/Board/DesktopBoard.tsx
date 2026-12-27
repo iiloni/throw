@@ -435,8 +435,20 @@ export function DesktopBoard({ onReset }: { onReset?: () => void }) {
   );
 }
 
-/** An active status's column, which folds to a strip and is remembered folded per project. */
-function StatusColumn({ status, index }: { status: Status; index: number }) {
+/**
+ * An active status's column, which folds to a strip and is remembered folded per project.
+ *
+ * Memoized: the board renders on every frame of the task pane sliding, as its row narrows, and
+ * the column hands its list a new header each time, which would draw all its cards again. It reads
+ * the board, the folds and the settings itself, so nothing it shows waits for the board's render.
+ */
+const StatusColumn = memo(function StatusColumn({
+  status,
+  index,
+}: {
+  status: Status;
+  index: number;
+}) {
   const state = board.use();
   const { project } = current(state);
   const { isCollapsed, setCollapsed } = useCollapsedColumns(project);
@@ -471,7 +483,7 @@ function StatusColumn({ status, index }: { status: Status; index: number }) {
       )}
     </BoardColumn>
   );
-}
+});
 
 function openTaskOf(state: BoardState) {
   const data = current(state);

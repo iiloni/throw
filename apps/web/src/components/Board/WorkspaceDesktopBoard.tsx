@@ -1,5 +1,5 @@
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { useRef } from 'react';
+import { memo, useRef } from 'react';
 import {
   BoardSearch,
   BoardSearchSidebar,
@@ -70,7 +70,6 @@ export function WorkspaceDesktopBoard() {
   const { project } = current(state);
   const lanes = workspaceLanes(project, state.filter.projectIds);
   const [frame, frameWidth] = useWidth();
-  const { isCollapsed, setCollapsed } = useCollapsedColumns(project);
   const searchFrame = dockedFrameWidth(frameWidth, state.searching);
   const docked = searchDocks(frameWidth);
   const paneSpace = usePaneSpace(state, frameWidth);
@@ -123,23 +122,7 @@ export function WorkspaceDesktopBoard() {
                   className="[&>div]:!flex-row [&>div]:h-full [&>div]:gap-3 [&>div]:px-6"
                 >
                   {lanes.map((lane, index) => (
-                    <BoardColumn
-                      key={lane.id}
-                      columnId={lane.id}
-                      homes={lane.statusIds}
-                      color={lane.color}
-                      name={lane.name}
-                      category={lane.category}
-                      count={countIn(state, lane.id)}
-                      collapsed={isCollapsed(lane.id)}
-                      onToggle={(value) => setCollapsed(lane.id, value)}
-                      index={index}
-                      className="min-w-[18rem] max-w-[200rem] grow basis-[18rem]"
-                    >
-                      {() => (
-                        <LaneColumn lane={lane} onCollapse={() => setCollapsed(lane.id, true)} />
-                      )}
-                    </BoardColumn>
+                    <FoldingLane key={lane.id} lane={lane} index={index} />
                   ))}
                 </ScrollAreaViewport>
                 <SeamFades />
@@ -156,6 +139,31 @@ export function WorkspaceDesktopBoard() {
     </div>
   );
 }
+
+/**
+ * A lane's column, which folds to a strip. Memoized as the project board's is: dragging the task
+ * pane's edge renders the board at every step, and no lane's cards need drawing again for it.
+ */
+const FoldingLane = memo(function FoldingLane({ lane, index }: { lane: Lane; index: number }) {
+  const state = board.use();
+  const { isCollapsed, setCollapsed } = useCollapsedColumns(current(state).project);
+  return (
+    <BoardColumn
+      columnId={lane.id}
+      homes={lane.statusIds}
+      color={lane.color}
+      name={lane.name}
+      category={lane.category}
+      count={countIn(state, lane.id)}
+      collapsed={isCollapsed(lane.id)}
+      onToggle={(value) => setCollapsed(lane.id, value)}
+      index={index}
+      className="min-w-[18rem] max-w-[200rem] grow basis-[18rem]"
+    >
+      {() => <LaneColumn lane={lane} onCollapse={() => setCollapsed(lane.id, true)} />}
+    </BoardColumn>
+  );
+});
 
 /**
  * One lane across the shown projects: each project's status of its name. Under a single held
