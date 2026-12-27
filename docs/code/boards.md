@@ -24,6 +24,10 @@ and members' statuses) are the lane ids, which the boundary draws with the proje
 `DesktopBoard` / `PhoneBoard` (`isAligned`); `alignedWrites` in `Board/boundary.ts` turns lane ids
 back into each task's own status (`ownStatusId`).
 
+The desktop boards render at every step of the task pane's slide or its edge being dragged, so their
+columns (`StatusColumn`, `FoldingLane`) are memoized and read the board, folds and settings
+themselves: hand them nothing that is new on each render (THR-384, `e2e/board-redraws.spec.ts`).
+
 A scope change that swaps the two layouts cross-fades through a `layout` view transition
 (`crossFadeLayout` in `lib/pageTransition.ts`, started from `Board/state.ts`). The cross-project
 board's Projects filter is `BoardFilter.projectIds`, kept per workspace on the device by
