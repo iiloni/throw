@@ -80,6 +80,7 @@ import {
   useTaskReminder,
   useTaskTags,
 } from '@/lib/collections';
+import { readCommentDraft, storeCommentReply } from '@/lib/commentDrafts';
 import { useAttachmentsSupport, useRemindersSupport } from '@/lib/compatibility';
 import { sortGithubLinks, useShownGithubLinks } from '@/lib/githubLinks';
 import { taskReleases } from '@/lib/githubReleases';
@@ -91,6 +92,7 @@ import { useShownReleaseBindings } from '@/lib/releaseBindings';
 import { removeReminder, snoozeReminder } from '@/lib/reminders';
 import { useShortcut } from '@/lib/shortcuts';
 import { snoozeUntil } from '@/lib/snooze';
+import { holdsFiles } from '@/lib/stagedFiles';
 import { usePersistentState } from '@/lib/storage';
 import { createTask, restoreTask, sendTask, trashTask } from '@/lib/tasks';
 import { cn } from '@/lib/utils';
@@ -262,6 +264,19 @@ export function TaskDetails({
   const githubPending = githubLoading || releasesLoading || bindingsLoading;
   // Shared by the timeline's two copies while it moves between the card and its own pane.
   const [composingFor, setComposingFor] = useState<string | null>(null);
+  const composing = composingFor === task.id;
+  // A reply is kept only beside a draft or an open composer: one closed empty, however it
+  // closed (a task switch, the pane, a reload), lets its target go, so a later comment does
+  // not quietly start as that reply. Decided here, not in the timeline: one of its copies going
+  // away as the other takes over leaves the composer open.
+  useEffect(() => {
+    const id = task.id;
+    const letGo = () => {
+      if (!readCommentDraft(id) && !holdsFiles(id)) storeCommentReply(id, null);
+    };
+    if (!composing) return letGo();
+    return letGo;
+  }, [composing, task.id]);
   // In a workspace a comment can be written beside the thread (THR-254): the column steps
   // aside and the card narrows for it. Remembered on the device, as expanding the task is.
   const [besidePreferred, setBesidePreferred] = usePersistentState(
@@ -270,7 +285,7 @@ export function TaskDetails({
     false,
   );
   const replyBeside = useSideReply(
-    besidePreferred && composingFor === task.id && workspaceFits(phone ? null : paneWidth),
+    besidePreferred && composing && workspaceFits(phone ? null : paneWidth),
   );
   const column = useTaskColumn({
     reply: replyBeside,
