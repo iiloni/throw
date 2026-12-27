@@ -46,7 +46,8 @@ system splash slots use mechanically rendered channel icons without wordmarks.
   server setup with the dev cleartext/mixed-content overrides disabled.
 - CI compiles all three matching debug builds on one runner with Gradle caching and no
   emulator, release artifacts or signing secrets. The required `validation` job fails
-  closed when a code change's native build is skipped/failed/cancelled. Its unit tests and
+  closed when a native build that the change needs ([which ones do](ci.md#native-android-build))
+  is skipped/failed/cancelled. Its unit tests and
   exact-commit CI reuse tests include the native build result.
 
 ## Physical phone

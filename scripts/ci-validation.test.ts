@@ -765,6 +765,15 @@ test('the workflow hands the Android answer to the job, the gate and the reuse c
   for (const scope of ['docs', 'server', 'specs', 'merged']) assert.equal(builds(scope), false);
 });
 
+test('the Android job starts no script that a PR could change without that build', () => {
+  const job = workflow.match(/^ {2}android-build:\n((?: {4}.*\n| *\n)+)/m)?.[1];
+  assert.ok(job?.includes('./gradlew'));
+  // Every shell script counts as beside the build, so add one to `androidSetup` in change-scope.ts
+  // (shared, so in foundation) before the job starts it.
+  const steps = job.split('\n').filter((line) => !line.trim().startsWith('#'));
+  assert.deepEqual(steps.filter((line) => /scripts\//.test(line)), []);
+});
+
 test('failures are repeated only once, on the first attempt of a full run on main', () => {
   const guard = expression(/ {2}repeat-failures:\n(?: {4}.*\n)*? {4}if: \$\{\{ (.+) \}\}\n/);
   // docs/ci.md and foundation's tools/watch-full-runs.ts go by this name.

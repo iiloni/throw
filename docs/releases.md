@@ -101,7 +101,8 @@ branch refs before checkout and validates version and signing inputs. Stable and
 use the same CI gate. A full pass on the exact tagged commit qualifies immediately.
 Otherwise Release waits for active CI and checks the [approved PR](ci.md#what-gets-merged)
 that introduced the commit on `main`. It compares the tagged tree and parent, and accepts the
-PR only if it passed the full suite, the [Android build](ci.md#native-android-build) included. A green push with skipped jobs alone proves nothing.
+PR only if it passed the full suite, the [Android build](ci.md#native-android-build) included.
+A green push with skipped jobs alone proves nothing.
 
 While the last [full run on `main`](ci.md#full-runs-on-main) is red, nothing older than its commit
 can be released, and that includes promoting a preview. The commit itself or a later one can, once
