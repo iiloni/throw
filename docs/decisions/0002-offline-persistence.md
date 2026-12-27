@@ -84,8 +84,8 @@ that is still away gets no extra request from the outbox.
 - Nor does the check wake it more often than that, for a server that comes and goes. A return too soon
   after the last counts once the 30 seconds are over, if the server is still there, or sooner once a
   table that had failed gets through. That is fresh news of the server, and tables have a limit of
-  their own, so a change that cannot get through is sent twice in 30 seconds at most. It then counts
-  for the check too, which tells no more of its own. Only a return while
+  their own, so returns wake the outbox twice in 30 seconds at most. It then counts for the check too,
+  which tells no more of its own. Only a return while
   changes waited starts either limit, and the first try of the next change ends both (`noteFirstTry`),
   with a return that waits to count. Otherwise an earlier return could delay what is sent after the next
   outage. The end of the change before it would be too soon: the server can come and go while that
