@@ -147,7 +147,8 @@ go within hours. If its connection was cut off, Postgres takes up to a minute to
 then the scratch database counts as in use and stays. A restore holds a connection by its name and others to it, so
 that losing one of them does not give it away to another server that looks for leftovers. So the server looks five times, a minute apart, after it
 starts and after each restore of its own, and never while a backup or restore runs. A time that it cannot
-reach Postgres does not count. A restore whose connection is closed on the way ends within seconds, and says that it failed. The server answers API requests with 503/Retry-After while restoring, except
+reach Postgres does not count, one that Postgres refuses does. A restore whose connection is closed on the way ends within
+a minute, mostly within seconds, and says that it failed. The server answers API requests with 503/Retry-After while restoring, except
 health, and the outbox retries later.
 All users' state is rolled back. Queued device writes can apply after restore. The initiating
 admin's session is put back if that account exists; others sign in again.
@@ -159,8 +160,8 @@ pre-restore backup (counted as the size of the database), the attachments that t
 always stay free. It does not start without that. While the backup loads, and once it has, it checks that there is
 room for the rest, and stops otherwise, before it changes anything. The message names all that has to be free on the
 disk that is short to start again, with what the restore had used by then. Logs and other text that repeats itself
-can take more room written out than ten times the database, so the restore counts the dump's rows as text first and
-asks for that where it is more. Most of the room
+can take more room written out than ten times the database, so the restore first counts the dump's rows as text,
+without writing anything, and asks for that where it is more. Most of the room
 is not for copies of the data but for Postgres's log (`pg_wal`), which it keeps until Electric has read it, and
 for what it sets aside for Electric (`pg_replslot`). Comments and activity take the most, because a restore
 writes each of those rows twice.

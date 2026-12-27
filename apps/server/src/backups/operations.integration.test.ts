@@ -21,7 +21,7 @@ import { ZipWriter } from './zip';
 
 const lasting = vi.hoisted(() => ({ value: true }));
 vi.mock('../lib/lastingDir', () => ({ isLastingDir: async () => lasting.value }));
-vi.mock('./lockTimeout', () => ({ LOCK_TIMEOUT_MS: 2000 }));
+vi.mock('./lockTimeout', () => ({ LOCK_TIMEOUT_MS: 2000, ANSWER_TIMEOUT_MS: 5000 }));
 vi.mock('node:fs/promises', async (actual) => {
   const fs = await actual<typeof import('node:fs/promises')>();
   return {
@@ -421,28 +421,38 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
   }, 30_000);
 
   /** Another way to this file's database, which can be cut without touching Postgres itself. */
-  async function proxied() {
+  async function proxied(cutAt?: RegExp) {
     const real = new URL(config.databaseUrl);
     const sockets: Socket[] = [];
+    let away = false;
     const proxy = createServer((client) => {
+      if (away) return void client.on('error', () => {}).end();
       const server = createConnection(Number(real.port || 5432), real.hostname);
       for (const socket of [client, server]) sockets.push(socket.on('error', () => {}));
+      client.on('data', (data) => cutAt?.test(data.toString('latin1')) && cut(true));
       client.pipe(server).pipe(client);
     }).listen(0, '127.0.0.1');
     await once(proxy, 'listening');
     const url = new URL(real);
     url.hostname = '127.0.0.1';
     url.port = String((proxy.address() as AddressInfo).port);
-    const cut = () => {
-      proxy.close();
+    /** One that `listens` on takes connections all the same, and closes them. */
+    const cut = (listens = false) => {
+      away = true;
+      if (!listens) proxy.close();
       for (const socket of sockets) socket.destroy();
     };
     return { url: url.href, cut };
   }
 
-  it.each(['restore', 'query'])(
-    'ends when Postgres goes away while a %s waits for it',
-    async (kind) => {
+  it.each([
+    ['restore', 'Postgres', false],
+    ['query', 'Postgres', false],
+    ['restore', 'only what is behind a proxy', true],
+    ['query', 'only what is behind a proxy', true],
+  ])(
+    'ends when a %s waits for an answer and %s goes away',
+    async (kind, _, listens) => {
       const archive = await openArchive(at(await createBackup(config, databaseOnly)));
       const workDir = await mkdtemp(join(dir, 'work-'));
       const dumpFile = join(workDir, DATABASE);
@@ -465,8 +475,8 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
         await expect
           .poll(async () => (await waiting()).length, { timeout: 15_000, interval: 50 })
           .toBe(1);
-        cut();
-        const never = new Promise((resolve) => setTimeout(resolve, 12_000, 'still running'));
+        cut(listens);
+        const never = new Promise((resolve) => setTimeout(resolve, 20_000, 'still running'));
         expect(await Promise.race([outcome, never])).toBe('failed');
       } finally {
         cut();
@@ -487,6 +497,29 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
     },
     60_000,
   );
+
+  it('ends when only what is behind a proxy goes away while a restore clears up', async () => {
+    const archive = await openArchive(at(await createBackup(config, databaseOnly)));
+    const workDir = await mkdtemp(join(dir, 'work-'));
+    const dumpFile = join(workDir, DATABASE);
+    await extractFile(archive, DATABASE, dumpFile);
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { url, cut } = await proxied(/DROP DATABASE/);
+    try {
+      const restored = restoreDatabase(url, dumpFile, { workDir, migrationsFolder }).then(
+        () => 'done',
+      );
+      const never = new Promise((resolve) => setTimeout(resolve, 30_000, 'still running'));
+      expect(await Promise.race([restored, never])).toBe('done');
+      // Neither the database nor its role could be dropped.
+      expect(logged).toHaveBeenCalledTimes(2);
+    } finally {
+      cut();
+      logged.mockRestore();
+    }
+    await dropLeftScratch(config.databaseUrl);
+    expect(await scratch()).toEqual([]);
+  }, 60_000);
 
   it('makes no safety backup for a restore onto tables that do not match', async () => {
     const name = await createBackup(config, databaseOnly);
@@ -701,6 +734,22 @@ describe.skipIf(!base)('backing up and restoring attachments', () => {
     disk(room);
     expect(await refusal(at(name))).toMatch(/about \d+ MB of free space/);
     expect(await scratch()).toEqual([]);
+  }, 60_000);
+
+  it('names room that is enough also for text that repeats itself', async () => {
+    await sql`UPDATE tasks SET description = to_jsonb(repeat('lorem ipsum ', 16000000))`;
+    const name = await createBackup(config, databaseOnly);
+    await sql`UPDATE tasks SET description = NULL`;
+    await sql`VACUUM FULL tasks`;
+    // Not even enough for its dump.
+    disk(31 * MB);
+    const needed = Number(/about (\d+) MB of free space/.exec(await refusal(at(name)))?.[1]);
+    expect(needed).toBeGreaterThan(183);
+    // One more, as the live database may have grown a little since.
+    disk((needed + 1) * MB);
+    expect(await refusal(at(name))).toBe('restored');
+    await sql`UPDATE tasks SET description = NULL`;
+    await sql`VACUUM FULL tasks`;
   }, 60_000);
 
   it('stops loading a backup once the rest of the restore would not fit', async () => {

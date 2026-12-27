@@ -1,6 +1,7 @@
 import type { BackupOverview, BackupSchedule } from '@throw/shared';
 import { backupDay, backupDueDate, latestBackupDay } from '@throw/shared';
 import { eq } from 'drizzle-orm';
+import postgres from 'postgres';
 import type { AuthSession } from '../auth';
 import { db } from '../db/client';
 import * as schema from '../db/schema';
@@ -56,13 +57,20 @@ const LOOKS = 5;
 let looksLeft = 0;
 let looking: Promise<void> | null = null;
 
+/**
+ * An answer from Postgres, other than that it is stopping, starting or full, or from a pooler such as
+ * PgBouncer that it is out of reach.
+ */
+const isRefusal = (error: unknown) =>
+  error instanceof postgres.PostgresError && !/^(08|53|57)/.test(error.code);
+
 function lookForLeftScratch() {
   if (running || looking || looksLeft === 0) return;
   looksLeft -= 1;
   looking = dropLeftScratch(backupConfig.databaseUrl)
     .catch((error: unknown) => {
-      // Postgres may be away for longer, as after a full disk.
-      looksLeft += 1;
+      // Postgres may be away for longer, as after a full disk. What it refuses, it will again.
+      if (!isRefusal(error)) looksLeft += 1;
       console.error('Could not remove what an interrupted restore left', error);
     })
     .finally(() => {
