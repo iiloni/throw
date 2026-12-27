@@ -10,10 +10,14 @@ tries=4
 # downloads it repeated by itself, which say nothing about a build that broke later.
 # Some errors of an image download don't name the registry.
 hub='docker\.(io|com)|failed to copy|download failed after attempts|received unexpected HTTP status'
+hub+='|short read: expected|failed to read expected number of bytes|error from registry'
 network=': (403|429|5[0-9][0-9]) |toomanyrequests|EOF|time(d )?out|deadline exceeded|request canceled'
 network+='|connection (reset|refused|closed)|broken pipe|unreachable|no route to host|no such host'
 network+='|connection lost|closed network connection|stream error|GOAWAY'
 network+='|server misbehaving|failure in name resolution|TLS handshake'
+network+='|server closed idle connection|bad record MAC|error from registry: (unavailable|retry-after)'
+# The registry's own answer, which Docker puts on a line of its own after the error.
+answer='^(unavailable|toomanyrequests|unknown)(:|$)'
 
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
@@ -23,7 +27,9 @@ for ((try = 1; ; try++)); do
     "$@" 2>&1 | tee "$log" || status=$?
     [[ $status -ne 0 ]] || exit 0
 
-    error=$(grep -v '^[[:space:]]*$' "$log" | tail -n 1 || true)
+    error=$(grep -v '^[[:space:]]*$' "$log" | tail -n 2 || true)
+    last=${error##*$'\n'}
+    [[ $last =~ $answer ]] || error=$last
     if ((try == tries)) || ! grep -Eq "$hub" <<< "$error" || ! grep -Eq "$network" <<< "$error"; then
         exit "$status"
     fi

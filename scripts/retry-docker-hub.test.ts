@@ -68,6 +68,19 @@ const downloads = {
     'error pulling image configuration: download failed after attempts=6: dial tcp 104.16.98.215:443: i/o timeout\n',
   'a status without an address':
     'Error response from daemon: received unexpected HTTP status: 503 Service Unavailable\n',
+  "an error with the registry's answer below it":
+    'ERROR: failed to build: failed to solve: failed to compute cache key: failed to copy: httpReadSeeker: failed open: unexpected status from GET request to https://registry-1.docker.io/v2/library/node/blobs/sha256:3d5a: 503 Service Unavailable\nunavailable\n',
+  'a rate limit with the answer below it':
+    'ERROR: failed to build: failed to solve: failed to compute cache key: failed to copy: httpReadSeeker: failed open: unexpected status from GET request to https://registry-1.docker.io/v2/library/node/blobs/sha256:823d: 429 Too Many Requests\ntoomanyrequests: retry-after: 1ms\n',
+  "the daemon's error for an unavailable registry":
+    'error from registry: unavailable\nunavailable\n',
+  "the daemon's error for a rate limit": 'error from registry: retry-after: 1ms\n',
+  'a layer that was cut off':
+    'ERROR: failed to build: failed to solve: failed to compute cache key: short read: expected 199000 bytes but got 0: unexpected EOF\n',
+  'an idle connection the server closed':
+    'Error response from daemon: Get "https://registry-1.docker.io/v2/": http: server closed idle connection\n',
+  'a damaged TLS record':
+    'ERROR: failed to build: failed to solve: node:24-bookworm-slim: failed to copy: local error: tls: bad record MAC\n',
 };
 
 for (const [name, output] of Object.entries(downloads)) {
@@ -99,6 +112,9 @@ const others = {
     'failed to solve: dockerfile parse error on line 3: unknown instruction: FORM\n',
   'an image that does not exist':
     'failed to solve: node:99: failed to resolve source metadata for docker.io/library/node:99: docker.io/library/node:99: not found\n',
+  'an image the registry refuses': 'error from registry: access denied\ndenied: access denied\n',
+  "an answer that isn't about a download":
+    'failed to solve: process "/bin/sh -c make" did not complete successfully: exit code: 2\nunavailable\n',
   'a failed install': 'ERR_PNPM_FETCH_502  GET https://registry.npmjs.org/zod: Bad Gateway - 502\n',
   'a server that does not start':
     'dependency failed to start: container throw_main_1-app-1 is unhealthy\n',
