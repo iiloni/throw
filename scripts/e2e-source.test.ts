@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { e2eEntries, e2eEntryFile, e2eSource, importedPaths } from './e2e-source.ts';
+import {
+  appFilesUsingEntries,
+  e2eEntries,
+  e2eEntryFile,
+  e2eSource,
+  importedPaths,
+} from './e2e-source.ts';
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
@@ -20,17 +26,26 @@ test('a build for browser tests writes each module they import at its own path',
     '/src/components/Board/boardSettings.ts',
     '/@id/@tanstack/some-package',
   ]);
-  const entries = e2eEntries([...paths, paths[0]!], '/web');
-  assert.deepEqual(Object.values(entries).sort(), [
-    '/web/src/components/Board/boardSettings.ts',
-    '/web/src/lib/tasks.ts',
-    '@tanstack/some-package',
-  ]);
+  const entries = e2eEntries([...paths, paths[0]!]);
   assert.deepEqual(
     Object.keys(entries).map((name) => `/${e2eEntryFile({ name })}`),
     [...paths].sort(),
   );
   assert.equal(e2eEntryFile({ name: 'index' }), 'assets/[name]-[hash].js');
+});
+
+test('the app may not load a file made for the tests, which its service worker does not keep', () => {
+  const [name] = Object.keys(e2eEntries(['/src/lib/tasks.ts']));
+  const bundle = {
+    'src/lib/tasks.ts': { type: 'chunk', name, imports: ['assets/tasks.js'] },
+    'assets/tasks.js': { type: 'chunk', name: 'tasks', imports: [], dynamicImports: [] },
+    'assets/index.css': { type: 'asset' },
+  };
+  assert.deepEqual(appFilesUsingEntries(bundle), []);
+  const index = { type: 'chunk', name: 'index', dynamicImports: ['src/lib/tasks.ts'] };
+  assert.deepEqual(appFilesUsingEntries({ ...bundle, 'assets/index.js': index }), [
+    'assets/index.js',
+  ]);
 });
 
 test('no module that a test imports is left out', () => {

@@ -23,21 +23,31 @@ test('a table that has waited long for the server syncs as soon as another gets 
     else refused.projects = false;
     await route.abort('connectionrefused');
   });
+  const { headers } = fixture;
+  const rename = async (before: string, after: string) => {
+    const renamed = await page.request.patch(`/api/tasks/${fixture.ids[before]!}`, {
+      headers,
+      data: { changeId: crypto.randomUUID(), changes: { title: { before, after } } },
+    });
+    expect(renamed.ok()).toBeTruthy();
+    expect(await renamed.json()).toMatchObject({ refused: [] });
+  };
   refused.tasks = true;
+  // A production build's request stays open for up to 20 seconds. A change ends it at once, and the
+  // next one is refused.
+  await rename('Simmer stock', 'Simmer broth');
   await expect.poll(() => failures, { timeout: APP_LOAD_TIMEOUT }).toBe(5);
   refused.tasks = false;
-  const id = fixture.ids['Bake bread']!;
-  const renamed = await page.request.patch(`/api/tasks/${id}`, {
-    headers: fixture.headers,
-    data: {
-      changeId: crypto.randomUUID(),
-      changes: { title: { before: 'Bake bread', after: 'Bake rolls' } },
-    },
-  });
-  expect(renamed.ok()).toBeTruthy();
-  expect(await renamed.json()).toMatchObject({ refused: [] });
+  await rename('Bake bread', 'Bake rolls');
   refused.projects = true;
-  await expect.poll(() => refused.projects).toBe(false);
-  await page.waitForResponse((response) => response.url().includes('/api/shapes/projects'));
+  const back = page.waitForResponse(
+    (response) => !refused.projects && response.url().includes('/api/shapes/projects'),
+  );
+  const project = await page.request.patch(`/api/projects/${fixture.projectIds.Garden!}`, {
+    headers,
+    data: { name: 'Orchard' },
+  });
+  expect(project.ok()).toBeTruthy();
+  await back;
   await expect(card(page, 'Bake rolls')).toBeVisible();
 });
