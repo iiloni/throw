@@ -124,17 +124,12 @@ describe.skipIf(!base)('the server on Postgres', () => {
       async (_, at) => {
         listens = 0;
         const way = await relayed(at);
-        const free = createServer().listen(0, '127.0.0.1');
-        await once(free, 'listening');
-        const port = (free.address() as AddressInfo).port;
-        free.close();
-        const origin = `http://localhost:${port}`;
         const server = spawn('node', ['--import', 'tsx', 'src/index.ts'], {
           env: {
             ...process.env,
             DATABASE_URL: way.url,
-            PORT: String(port),
-            BETTER_AUTH_URL: origin,
+            // Any that is free, which it says as it starts.
+            PORT: '0',
             WEB_DIST_DIR: '',
           },
           stdio: ['ignore', 'pipe', 'pipe'],
@@ -149,11 +144,15 @@ describe.skipIf(!base)('the server on Postgres', () => {
         const later = new Promise((resolve) => setTimeout(resolve, 1000, 'still up'));
         expect(await Promise.race([later, ended]), log).toBe('still up');
         await way.reopen();
+        const address = () => /listening on (http:\S+)/.exec(log)?.[1];
         // Refused for the password, which only the database can tell.
-        const signIn = () =>
-          fetch(`${origin}/api/auth/sign-in/email`, {
+        const signIn = async () =>
+          fetch(`${address()}/api/auth/sign-in/email`, {
             method: 'POST',
-            headers: { 'content-type': 'application/json', origin },
+            headers: {
+              'content-type': 'application/json',
+              origin: process.env.BETTER_AUTH_URL!,
+            },
             body: JSON.stringify({ email: 'nobody@example.com', password: 'not-a-password' }),
             signal: AbortSignal.timeout(2000),
           }).then(
