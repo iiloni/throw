@@ -838,6 +838,30 @@ describe('client compatibility transport', () => {
       expect(back).toHaveBeenCalledTimes(2);
     });
 
+    it('once by the check and a table whose returns were both held back', async () => {
+      vi.useFakeTimers();
+      const { answers, back, ask } = await listen();
+      (await import('./syncStatus')).addPendingWrite('queued');
+      // The first return of each is told of at once, by the table 5 seconds before the check.
+      answers.tasks = serverError;
+      await ask(TASKS);
+      answers.tasks = works;
+      await ask(TASKS);
+      await vi.advanceTimersByTimeAsync(5000);
+      for (let times = 0; times < 2; times += 1) {
+        Object.assign(answers, { check: noAnswer, tasks: noAnswer });
+        await ask(TASKS);
+        Object.assign(answers, { check: async () => json(compatible), tasks: works });
+        await ask(TASKS);
+        await vi.advanceTimersByTimeAsync(1000);
+      }
+      expect(back).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(back).toHaveBeenCalledTimes(3);
+      await ask(TASKS);
+      expect(back).toHaveBeenCalledTimes(3);
+    });
+
     it('never over a table that syncs while another keeps failing', async () => {
       const { answers, back, ask } = await listen();
       answers.projects = noAnswer;

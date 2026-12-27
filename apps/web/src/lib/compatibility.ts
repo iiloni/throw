@@ -270,8 +270,16 @@ export function watchWritesSent() {
 export function noteFirstTry() {
   clearTimeout(heldBack);
   tableReturnedAt = checkReturnedAt = Number.NEGATIVE_INFINITY;
-  for (const [table, sentBefore] of awayTables)
-    if (sentBefore !== undefined) awayTables.delete(table);
+  countReturned();
+}
+
+/** Counts the tables that are back and yet to tell of it, which then have nothing left to tell. */
+function countReturned() {
+  for (const [table, sentBefore] of awayTables) {
+    if (sentBefore === undefined) continue;
+    sentBeforeBack = Math.max(sentBeforeBack, sentBefore);
+    awayTables.delete(table);
+  }
 }
 
 /**
@@ -288,7 +296,7 @@ function tableIsBack(table: string) {
   if (hasWriteToSend()) tableReturnedAt = performance.now();
   // It tells for the others that are back, and for the check.
   clearTimeout(heldBack);
-  sentBeforeBack = Math.max(sentBeforeBack, ...[...awayTables.values()].map((sent) => sent ?? 0));
+  countReturned();
   awayTables.clear();
   serverIsBack();
 }
@@ -305,7 +313,9 @@ function checkIsBack() {
   if (wait > 0) {
     // Until then a table that had failed can still tell. Away again, the next return does.
     heldBack = setTimeout(() => {
-      if (!unreachable) tell();
+      if (unreachable) return;
+      countReturned();
+      tell();
     }, wait);
     return;
   }
