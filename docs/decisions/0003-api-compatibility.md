@@ -49,6 +49,10 @@ it keeps the session and its changes, says that it is offline and tries again (`
   session. The compatibility check also runs before the next request, so a server that was put back to an
   older version is believed on the next try.
 
+The proxy can let the compatibility check through and refuse the tables, so the app stays offline until a
+table is answered, not only the check. Better Auth's client forgets the session's user over any 401, so one
+without the mark is handed to it as a 503 (`lib/auth.ts`).
+
 Android's hourly reminder refresh does not know whether the server marks its answers, so it asks about
 every 401 without the mark. Older servers answer that question the same way.
 

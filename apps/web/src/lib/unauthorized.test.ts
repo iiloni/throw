@@ -89,6 +89,30 @@ async function app() {
   return { fails, ApiError, getSyncStatus };
 }
 
+it('stays offline while a proxy refuses the tables but lets the check through', async () => {
+  const { fails, getSyncStatus } = await app();
+  await fails('a synced table');
+  expect(getSyncStatus().offline).toBe(true);
+  // The next try asks the check first, which works.
+  await fails('a synced table');
+  expect(getSyncStatus().offline).toBe(true);
+  data = () => new Response('[]', { headers: { ...mark, 'electric-handle': '1' } });
+  const { compatibleShapeFetch } = await import('./compatibility');
+  expect((await compatibleShapeFetch(SHAPE)).status).toBe(200);
+  expect(getSyncStatus()).toMatchObject({ offline: false, signedOut: false });
+});
+
+it('goes by the same for a backup that is uploaded', async () => {
+  const { getSyncStatus } = await app();
+  const { serverBackups, BackupRequestError } = await import('./serverBackups');
+  const upload = () => serverBackups.upload(new Blob(['a']), () => {});
+  await expect(upload()).rejects.toBeInstanceOf(TypeError);
+  expect(getSyncStatus().signedOut).toBe(false);
+  data = servers;
+  await expect(upload()).rejects.toBeInstanceOf(BackupRequestError);
+  expect(getSyncStatus().signedOut).toBe(true);
+});
+
 const kinds = ['a synced table', 'a change', 'an upload'] as const;
 
 it.each(kinds)('takes a proxy’s 401 to %s for a server out of reach', async (kind) => {

@@ -86,3 +86,30 @@ test('a change that a proxy answers with a 401 is kept and sent later', async ({
   await retry(page);
   await expectSaved(page, headers, id);
 });
+
+test('tables that a proxy refuses read as offline, though the check gets through', async ({
+  page,
+}) => {
+  const { headers, ids } = await workspaceFixture(page);
+  const id = ids['Bake bread']!;
+  let refusing = true;
+  let refused = 0;
+  await page.route('**/api/shapes/**', (route) => {
+    if (!refusing) return route.fallback();
+    refused += 1;
+    return route.fulfill(signInPage);
+  });
+  await page.reload();
+  await expect(status(page, 'Offline')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  // The device's own rows still show.
+  await expect(card(page, 'Bake bread')).toBeVisible();
+  const before = refused;
+  await expect.poll(() => refused, { timeout: 30_000 }).toBeGreaterThan(before);
+  await expect(status(page, 'Offline')).toBeVisible();
+  await expect(status(page, 'Signed out')).toBeHidden();
+
+  refusing = false;
+  await expect(status(page, 'Offline')).toBeHidden({ timeout: 30_000 });
+  await rename(page, id, 'Bake rye');
+  await expectSaved(page, headers, id);
+});
