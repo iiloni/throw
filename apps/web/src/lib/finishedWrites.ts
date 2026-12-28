@@ -114,8 +114,8 @@ export class FinishedWrites {
   }
 
   /**
-   * Changes a record that waits to be kept, or drops it for null. Whether it was waiting: it is on the
-   * device otherwise, or gone. In turn, so that it is not on its way there.
+   * Changes a record that waits to be kept, or drops it for null. Whether it still waits: the device may
+   * have it otherwise. In turn, so that it is not on its way there.
    */
   revise(id: string, revise: (record: string) => string | null) {
     return this.inTurn(async () => {
@@ -126,7 +126,7 @@ export class FinishedWrites {
         if (next === null) records.delete(id);
         else records.set(id, next);
         if (records.size === 0) this.records.delete(write);
-        return true;
+        return next !== null;
       }
       return false;
     });

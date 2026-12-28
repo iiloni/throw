@@ -50,9 +50,10 @@ export interface TakenStore {
   take: (id: string, value: string) => Promise<void>;
   /**
    * Keeps what `revise` makes of what is kept of the write, or forgets it for null, with no other
-   * tab in between. Does nothing once the write is forgotten.
+   * tab in between. Does nothing once the write is forgotten. One that `waits` is not on the device
+   * yet, so no other tab has it.
    */
-  revise: (id: string, revise: (value: string) => string | null) => Promise<void>;
+  revise: (id: string, revise: (value: string, waits?: boolean) => string | null) => Promise<void>;
   all: () => Promise<{ id: string; value: string }[]>;
   /** What is kept of one write, or null once it is forgotten. */
   get: (id: string) => Promise<string | null>;
@@ -323,7 +324,9 @@ export class TakenWrites {
     if (!done.every(Boolean)) return;
     const forget = () =>
       found === undefined
-        ? this.device?.store.revise(id, (value) => (isFurther(value, entry.held) ? value : null))
+        ? this.device?.store.revise(id, (value, waits) =>
+            !waits && isFurther(value, entry.held) ? value : null,
+          )
         : this.device?.store.forget(id, found);
     // Also if it could not be kept at first: it can have been since (`FinishedWrites`).
     await entry.kept

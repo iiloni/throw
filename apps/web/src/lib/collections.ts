@@ -745,9 +745,11 @@ const takenWrites = new TakenWrites(
             : finished.split(write, id, value));
           if (!isKept) throw new Error('What the server has could not be kept.');
         },
-        // One that waits for room is not on the device yet.
+        // One that is dropped as it waits for room goes from the device too, which may have stored it
+        // though it said that it could not.
         revise: async (id, revise) => {
-          if (!(await finished.revise(id, revise))) await outboxStorage.taken?.revise(id, revise);
+          const waits = await finished.revise(id, (value) => revise(value, true));
+          if (!waits) await outboxStorage.taken?.revise(id, revise);
         },
       },
       rows: database.rows,

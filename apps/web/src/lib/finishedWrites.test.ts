@@ -181,7 +181,7 @@ it('keeps a record as it was made while it waited, and none that was dropped', a
   await finished.split('2', '2:a', 'part');
   await finished.split('2', '2:b', 'other part');
   expect(await finished.revise('1', (record) => `${record}, moved`)).toBe(true);
-  expect(await finished.revise('2:a', () => null)).toBe(true);
+  expect(await finished.revise('2:a', () => null)).toBe(false);
   expect(await finished.revise('2:a', () => 'again')).toBe(false);
   work();
   await vi.advanceTimersByTimeAsync(10_000);
