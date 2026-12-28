@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => ({
   request: vi.fn<(name: string, ...args: unknown[]) => Promise<unknown>>(),
   /** Ends the page that is open: one that closed sends nothing more. */
   close: () => {},
+  /** Answers the requests for more of the tags. */
+  tags: null as null | (() => Promise<Response>),
 }));
 
 vi.mock('sonner', () => ({ toast: { error: mocks.toast } }));
@@ -29,7 +31,8 @@ vi.mock('./auth', () => ({
 vi.mock('./shapeFetch', () => {
   const pending = () => new Promise<Response>(() => {});
   return {
-    shapeFetch: pending,
+    shapeFetch: (input: string | URL) =>
+      (new URL(String(input)).pathname.endsWith('/tags') && mocks.tags?.()) || pending(),
     attachmentsShapeFetch: pending,
     commentReactionsShapeFetch: pending,
     commentReadsShapeFetch: pending,
@@ -798,6 +801,144 @@ describe('a device that cannot store how a try went', { timeout: 30_000 }, () =>
     await pass(100);
     expect(await stored()).toEqual([]);
     expect(await taken()).toEqual([]);
+  });
+
+  describe('and streams what the server has meanwhile', () => {
+    /** Brings what a transaction did to the tags, once the page asks for more. */
+    let stream: (txid: number, ...rows: ReturnType<typeof tag>[]) => Promise<void>;
+
+    beforeEach(async () => {
+      let answer: ((response: Response) => void) | undefined;
+      mocks.tags = () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        });
+      stream = async (txid, ...rows) => {
+        await vi.waitFor(() => expect(answer).toBeDefined());
+        const messages = rows.map((row) => ({
+          key: row.id,
+          value: {
+            id: row.id,
+            workspace_id: row.workspaceId,
+            project_id: row.projectId,
+            name: row.name,
+            parent_id: null,
+            icon: null,
+            color: null,
+            position: null,
+          },
+          headers: { operation: 'insert', txids: [txid] },
+        }));
+        const respond = answer;
+        answer = undefined;
+        respond?.(
+          new Response(JSON.stringify([...messages, { headers: { control: 'up-to-date' } }]), {
+            headers: {
+              'content-type': 'application/json',
+              'electric-handle': 'log',
+              'electric-offset': `${txid}_0`,
+              'electric-cursor': String(txid),
+              'electric-up-to-date': '',
+              'electric-schema': '{}',
+            },
+          }),
+        );
+        await pass(100);
+      };
+      await load();
+      await stream(5);
+    });
+    afterEach(() => {
+      mocks.tags = null;
+    });
+
+    /**
+     * The server takes a change, or the first part of one, as 7, and the device can store nothing by
+     * then. The rest gets through as 8, once there is a connection.
+     */
+    async function takeWhileFull(change: () => Promise<unknown>) {
+      let empty = () => {};
+      mocks.request
+        .mockReset()
+        .mockResolvedValue({ txid: 8 })
+        .mockImplementationOnce(async () => {
+          empty = refuse('put', 'delete');
+          return { txid: 7 };
+        })
+        .mockImplementationOnce(lost);
+      await change();
+      await pass(100);
+      expect(await stored()).toHaveLength(1);
+      expect(await taken()).toEqual([]);
+      connect(false);
+      return () => empty();
+    }
+
+    describe.each([
+      ['a change', () => create('Garden', second), false],
+      ['the part it has of a change', () => createTwo(), true],
+    ])('of %s', (_, change, isPart) => {
+      /** The rows of a part wait for the rest of the change. */
+      async function streamAll() {
+        connect(true);
+        await pass(100);
+        await stream(7, tag('Garden', second));
+        if (isPart) await stream(8, tag('Attic', third));
+      }
+
+      it('keeps nothing that has its rows saved before there is room', async () => {
+        const empty = await takeWhileFull(change);
+        await streamAll();
+        empty();
+        await pass(60_000);
+        expect(await stored()).toEqual([]);
+        expect(await taken()).toEqual([]);
+      });
+
+      it('keeps it as far along as the log is by then', async () => {
+        const empty = await takeWhileFull(change);
+        await stream(6, tag('Theirs'));
+        empty();
+        await pass(10_000);
+        expect(await stored()).toHaveLength(isPart ? 1 : 0);
+        const [kept, ...others] = await taken();
+        expect(others).toEqual([]);
+        expect(kept?.value).toContain('"6_0"');
+        await streamAll();
+        expect(await stored()).toEqual([]);
+        expect(await taken()).toEqual([]);
+      });
+    });
+
+    it.each([
+      ['moves on', 6, () => tag('Theirs')],
+      ['brings its rows', 7, () => tag('Garden', second)],
+    ])('has it right on the device if the log %s just as it is stored', async (_, txid, row) => {
+      const empty = await takeWhileFull(() => create('Garden', second));
+      empty();
+      const { put } = IDBObjectStore.prototype;
+      const heard = vi.fn();
+      vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
+        this: IDBObjectStore,
+        value: unknown,
+        key?: IDBValidKey,
+      ) {
+        const { transaction } = this;
+        const { oncomplete } = transaction;
+        // A busy page hears late that it is stored.
+        if (String(key).startsWith('taken:') && heard.mock.calls.length === 0) {
+          heard();
+          transaction.oncomplete = (event) =>
+            void stream(txid, row()).then(() => oncomplete?.call(transaction, event));
+        }
+        return put.call(this, value, key);
+      });
+      await pass(10_000);
+      expect(heard).toHaveBeenCalledOnce();
+      expect(await stored()).toEqual([]);
+      const places = (await taken()).map(({ value }) => /"\d+_0"/.exec(value)?.[0]);
+      expect(places).toEqual(txid === 7 ? [] : ['"6_0"']);
+    });
   });
 
   describe('and has a blocked change to discard', () => {

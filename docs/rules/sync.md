@@ -31,7 +31,8 @@ paths:
    Every transaction on the outbox's IndexedDB, a read too, is committed as it is made (`commitNow` in
    `lib/localStore.ts`), or a reload just after a change could lose it (ADR 0002), in another tab too.
    So none may write what depends on its own read. Tabs share the record of a taken write: once it is
-   stored, change it only through `revise`, which reads and writes apart, under a Web Lock.
+   stored, change it only through `revise`, which reads and writes apart, under a Web Lock. While it waits
+   for room on the device, `FinishedWrites` has it, and `revise` changes it there.
    Take a change that is done out of the outbox, or a part of one, only through `finished`
    (`lib/finishedWrites.ts`), and store a corrected one with its `noteChanged` or `store`. On a device whose
    storage fails, a newer one that left first would be undone by an older one (ADR 0002). What reads the

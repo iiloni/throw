@@ -716,8 +716,7 @@ const finished = new FinishedWrites(outboxName(user?.id ?? ''), {
     // Another tab that has the outbox now has read them, and may have sent them.
     const writes = executor.isOfflineEnabled ? queuedWrites() : [];
     const entries = stored(writes.filter(({ id }) => changed.has(id) && !givenUp.has(id)));
-    for (const [id, value] of records)
-      if (!takenWrites.isForgotten(id)) entries.set(takenKey(id), value);
+    for (const [id, value] of records) entries.set(takenKey(id), value);
     if (keys.length + entries.size > 0) await outboxStorage.replace(entries, ...keys);
   },
   isLeaving: isSigningOut,
@@ -746,6 +745,12 @@ const takenWrites = new TakenWrites(
             ? finished.finish([id], value)
             : finished.split(write, id, value));
           if (!isKept) throw new Error('What the server has could not be kept.');
+        },
+        // One that is dropped as it waits for room goes from the device too, which may have stored it
+        // though it said that it could not.
+        revise: async (id, revise) => {
+          const waits = await finished.revise(id, (value) => revise(value, true));
+          if (!waits) await outboxStorage.taken?.revise(id, revise);
         },
       },
       rows: database.rows,
