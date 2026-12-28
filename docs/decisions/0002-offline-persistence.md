@@ -240,6 +240,8 @@ put the write over something newer. It decides whether a page that opens offline
 A tab can lose track of a write without having seen it stream, as when it goes on from rows that another
 tab saved. It then leaves a record in which another tab has kept a later place, or one in another log
 (`isFurther`). That tab forgets it once the rows are saved, or else the next page that finds rows past it.
+So does that page if each of two tabs had the later place of another change of the write, and neither
+saw its own stream.
 
 The place is not known (`sentAt` is null) for a write sent before the device has read anything, as
 right after signing in. The first snapshot settles it: Electric says which transactions a snapshot
@@ -372,11 +374,12 @@ devices drop and resync that collection.
   places were compared, as that one still sets the place back. It also goes for one that a page forgot
   between another tab's save of the rows and of its place, as it opened or went on from those rows: that
   tab does not bring the record back, since it cannot tell why it is gone. And it goes for one whose tab
-  closes while another that is busy has its lock. An older build neither sends nor loses them, but
-  does not show them offline, and counts them as unsynced when signing out. Two open tabs that edit the
-  same comment at once still race: the later save wins. Postgres numbers transactions as they start, so
-  of two at once the lower can be committed last. Its change is then not shown until it streams too, a
-  moment after the other.
+  closes while another that is busy has its lock. An older build takes no lock, so one that it forgets
+  while a newer tab compares it can come back, until that tab or the next page finds rows past it. It
+  neither sends nor loses them, but does not show them offline, and counts them as unsynced when signing
+  out. Two open tabs that edit the same comment at once still race: the later save wins. Postgres numbers
+  transactions as they start, so of two at once the lower can be committed last. Its change is then not
+  shown until it streams too, a moment after the other.
 - If a database that was silent for 10 seconds offline answers after all, its rows show a moment before
   the taken writes do. An edit begun in that moment starts from the older text.
 - After a save that failed, a tab saves no more of that collection until it starts again, takes a
