@@ -15,6 +15,7 @@ import {
 } from '@tanstack/offline-transactions';
 import { deleteFiles } from './attachmentStore';
 import { onServerBack, serverGivesRows } from './compatibility';
+import { finishedWrites } from './finishedWrites';
 import { isPast, type LogPosition, logPosition, mayHoldMovedOut, resumeState } from './shapeLog';
 import { getSyncStatus, subscribeToSyncStatus } from './syncStatus';
 import type { SavedRows, TakenStore } from './takenWrites';
@@ -34,7 +35,7 @@ export type LocalDatabase = {
 };
 
 const databaseName = (userId: string) => `throw-${userId}`;
-const outboxName = (userId: string) => `throw-outbox-${userId}`;
+export const outboxName = (userId: string) => `throw-outbox-${userId}`;
 
 /**
  * Opens the user's database, or returns null when this device cannot keep one. `onUnread` is called
@@ -157,8 +158,26 @@ class IndexedDBOutbox extends IndexedDBAdapter implements OutboxStorage {
   }
 
   override async delete(key: string) {
-    if (key.startsWith(QUEUED)) this.gone.add(key);
-    await super.delete(key);
+    await this.letGo([key], async () => {
+      // The package's own would say that it went well when the store cannot be opened.
+      // biome-ignore lint/complexity/useLiteralKeys: private.
+      const store = await this['getStore']('readwrite');
+      // biome-ignore lint/complexity/useLiteralKeys: private.
+      await this['waitForWrite'](store, () => store.delete(key));
+    });
+  }
+
+  /** Notes that queued writes have left, from before `work` takes them out, unless it fails. */
+  private async letGo(keys: readonly string[], work: () => Promise<void>) {
+    const leaving = keys.filter((key) => key.startsWith(QUEUED) && !this.gone.has(key));
+    for (const key of leaving) this.gone.add(key);
+    try {
+      await work();
+    } catch (error) {
+      // Still there. One that is not discarded after all is stored again as it changes.
+      for (const key of leaving) this.gone.delete(key);
+      throw error;
+    }
   }
 
   readonly taken = {
@@ -208,8 +227,7 @@ class IndexedDBOutbox extends IndexedDBAdapter implements OutboxStorage {
   }
 
   replace(entries: ReadonlyMap<string, string>, ...keys: string[]) {
-    for (const key of keys) if (key.startsWith(QUEUED)) this.gone.add(key);
-    return this.again(async () => {
+    const attempt = async () => {
       // Each time: the sign-out may be why the first connection was closed.
       this.refuseWhileSigningOut();
       // biome-ignore lint/complexity/useLiteralKeys: private.
@@ -219,7 +237,8 @@ class IndexedDBOutbox extends IndexedDBAdapter implements OutboxStorage {
         for (const [entry, value] of entries) if (!this.gone.has(entry)) store.put(value, entry);
         for (const key of keys) store.delete(key);
       });
-    });
+    };
+    return this.letGo(keys, () => this.again(attempt));
   }
 
   private read<T>(ask: (store: IDBObjectStore) => IDBRequest<T>, check = () => {}): Promise<T> {
@@ -275,11 +294,13 @@ export function deleteOutbox(userId: string) {
 }
 
 /**
- * The ids of the writes in an account's outbox, read from its store without starting it: for
- * an account this page has not opened, or whose outbox another tab keeps. Rejects when the
- * store cannot be read, which is not the same as having nothing in it.
+ * The ids of the writes in an account's outbox that are not sent, read from its store without
+ * starting it: for an account this page has not opened, or whose outbox another tab keeps. Rejects
+ * when the store cannot be read, which is not the same as having nothing in it.
  */
-export function queuedWriteIds(userId: string): Promise<string[]> {
+export async function queuedWriteIds(userId: string): Promise<string[]> {
+  // Before the outbox is read, or one that leaves it in between would count.
+  const finished = await finishedWrites(outboxName(userId));
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(outboxName(userId));
     let missing = false;
@@ -301,7 +322,8 @@ export function queuedWriteIds(userId: string): Promise<string[]> {
               .map(String)
               // Not those the server has taken.
               .filter((key) => key.startsWith(QUEUED))
-              .map((key) => key.slice(QUEUED.length)),
+              .map((key) => key.slice(QUEUED.length))
+              .filter((id) => !finished.has(id)),
           );
         keys.onerror = () => reject(keys.error);
       } catch (error) {

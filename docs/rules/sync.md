@@ -32,6 +32,10 @@ paths:
    `lib/localStore.ts`), or a reload just after a change could lose it (ADR 0002), in another tab too.
    So none may write what depends on its own read. Tabs share the record of a taken write: once it is
    stored, change it only through `revise`, which reads and writes apart, under a Web Lock.
+   Take a change that is done out of the outbox, or a part of one, only through `finished`
+   (`lib/finishedWrites.ts`), and store a corrected one with its `noteChanged` or `store`. On a device whose
+   storage fails, a newer one that left first would be undone by an older one (ADR 0002). What reads the
+   outbox to count what is unsent leaves out `finishedWrites`.
    "Blocked" is a refusal by something in front of a server that is there. A discard of such a change
    (`discardBlockedWrite`) takes along what the server would refuse without it, by `lib/discardPlan.ts`
    and the table in ADR 0002.

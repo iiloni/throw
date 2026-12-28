@@ -228,6 +228,28 @@ describe('a page that opens after a write was taken', () => {
     expect(kept.taken.size).toBe(0);
   });
 
+  it('moves one along, and forgets it, that the device could keep only later', async () => {
+    const kept = device();
+    kept.saved.position = at('10_0');
+    const page = kept.open();
+    let late = '';
+    kept.store.take = async (_, value) => {
+      late = value;
+      throw new DOMException('Full', 'QuotaExceededError');
+    };
+    expect(await page.take('w', 'mine', 7)).toBe(false);
+    expect(page.writes.isForgotten('w')).toBe(false);
+    // As `FinishedWrites` does once there is room.
+    kept.taken.set('w', late);
+    page.stream(at('11_0'), { id: 'a', text: 'theirs' });
+    await settle();
+    expect(kept.taken.get('w')).toContain('11_0');
+    page.stream(at('12_0'), { id: 'a', text: 'mine' }, 7);
+    await settle();
+    expect(kept.taken.size).toBe(0);
+    expect(page.writes.isForgotten('w')).toBe(true);
+  });
+
   it('never shows it over a newer edit of another device', async () => {
     const kept = await closedInBetween();
     const page = kept.open();

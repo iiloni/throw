@@ -126,9 +126,30 @@ that is still away gets no extra request from the outbox.
 - A device that is full, or whose storage fails, may be unable to store that a try failed. The change is
   tried again all the same, after the same wait (`keepTrying` in `lib/outboxLeader.ts`). The outbox library
   would set no time for it, and all that waits behind it would wait too. Nor does the outbox stop when a
-  change that is done cannot be removed. The page goes on trying to remove it, or the next one would send
-  it once more, over anything newer. An outbox that is gone, as after a sign-out in another tab, does stop,
-  and nothing is stored in it again.
+  change that is done cannot be removed (below). An outbox that is gone, as after a sign-out in another
+  tab, does stop, and nothing is stored in it again.
+
+**Finished changes leave the outbox in the order they were done**, also on a device that is full or whose
+storage fails for a while. One that stays there is sent again by the next page, which cannot tell that it
+is done. Had a newer one left before it, the older would undo that on the server: an old name comes back, or
+a deleted tag. While both are there they are sent in order, and the newer one stands. So whatever takes a
+change out, or a part of one, goes through one place (`FinishedWrites` in `lib/finishedWrites.ts`).
+
+- All that is done goes in one IndexedDB transaction, with what is to be stored along with it: corrected
+  changes, how a try went, and records of what the server has taken (all below). If that fails, a second
+  transaction only removes, since a full device can have room for that. Then those records are not kept, and
+  the rows show the changes once they stream. If that fails too, all of it stays as it was.
+- What the device could not do is tried again with each later change, and after 1 second, 2, 4 and so on up
+  to a minute. It sends nothing. It waits while the account signs out or its changes are counted.
+- A change that is done and still there is not unsent. The page says so with a Web Lock for each
+  (`finishedWrites`), so that no tab counts it, also when signing out, and no file waits for it. The browser
+  lets go of the locks with the page, and the next page then counts what it sends again.
+- A change of which the server has a part stays whole on the device while an older one is still there.
+  Without that part it would no longer undo the older one.
+
+What remains if the storage fails until the page closes: the next page sends its finished changes again, in
+order. That can put them over a newer change of another device, or bring back a new row that one has
+deleted. In a browser without Web Locks other tabs still count them.
 
 **Nothing is sent while the account signs out.** Signing out deletes what waits, as its user agreed.
 Many things wake the outbox: its own next try, the connection or the server returning, the tab that had
@@ -190,7 +211,9 @@ All of it is one IndexedDB transaction. Until then:
 - A try may be under way. The discard waits for it, since the change may get through. Then it stays, with
   all that needs it, and a notice says so.
 - It is stored with the change that it is discarded, so a page that closes meanwhile leaves the discard to
-  the next one. The change is not sent again.
+  the next one. The change is not sent again. A device without room for that takes the change out right away
+  instead. If the page closes at that moment, what needs the change is still sent, and refused. One that can
+  do neither keeps the change blocked and says that it could not be discarded.
 - It does not depend on what the last try met. Offline it is made at once.
 - It waits while a sign-out counts the changes, like any other.
 
@@ -199,7 +222,7 @@ stays. If not, that goes, and the change itself shows again as it streams.
 
 **A refused value goes with its write.** Each queued update holds the whole row its page had, so the
 ones made after a refused change hold the refused values too. They are corrected as it leaves the
-outbox, in one IndexedDB transaction, and keep every field that they changed themselves
+outbox, in one IndexedDB transaction if the device can, and keep every field that they changed themselves
 (`dropRefused` in `lib/rebaseWrite.ts`). The same goes for the fields of a task that the server did
 not apply.
 
