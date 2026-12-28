@@ -90,10 +90,6 @@ class IndexedDBOutbox extends IndexedDBAdapter implements OutboxStorage {
   private readonly gone = new Set<string>();
   /** Those this page has stored or read. */
   private readonly known = new Set<string>();
-  /** Transactions that wait for this page to hear what they read, which makes others wait too. */
-  private readonly unheard = new Set<{ transaction: IDBTransaction; gaveWay: boolean }>();
-  /** Settles as the transaction does, which `work` may still add to once it has an answer. */
-  private readonly waitForAll: (store: IDBObjectStore, work: () => void) => Promise<void>;
   /** Whether a sign-out has deleted it, also in another tab, and nothing has opened it since. */
   private isDeleted = false;
 
@@ -106,25 +102,14 @@ class IndexedDBOutbox extends IndexedDBAdapter implements OutboxStorage {
   ) {
     super(name, store);
     // biome-ignore lint/complexity/useLiteralKeys: private.
-    this.waitForAll = this['waitForWrite'].bind(this);
+    const waitForWrite = this['waitForWrite'].bind(this);
     // A change is on the screen by now, so a reload must not lose it.
     // biome-ignore lint/complexity/useLiteralKeys: private.
-    this['waitForWrite'] = (asked: IDBObjectStore, write: () => void) => {
-      // Nor may it wait behind one that is undone if this page goes away. That one is made again.
-      for (const work of this.unheard) {
-        try {
-          work.transaction.abort();
-          work.gaveWay = true;
-        } catch {
-          // It has ended already, so nothing waits behind it.
-        }
-      }
-      this.unheard.clear();
-      return this.waitForAll(asked, () => {
+    this['waitForWrite'] = (asked: IDBObjectStore, write: () => void) =>
+      waitForWrite(asked, () => {
         write();
         commitNow(asked);
       });
-    };
     // biome-ignore lint/complexity/useLiteralKeys: private.
     const open = this['openDB'].bind(this);
     // Another tab signing the account out deletes the outbox. A connection kept open would hold
@@ -185,40 +170,36 @@ class IndexedDBOutbox extends IndexedDBAdapter implements OutboxStorage {
       );
       return kept.flatMap(({ id, value }) => (value === null ? [] : [{ id, value }]));
     },
-    forget: async (id: string, value?: string) => {
-      this.refuseWhileSigningOut();
-      if (value === undefined) return this.delete(takenKey(id));
-      await this.again(() => this.revise(takenKey(id), (kept) => (kept === value ? null : kept)));
-    },
-    revise: (id: string, revise: (value: string) => string) =>
-      this.again(() => this.revise(takenKey(id), revise)),
+    revise: (id: string, revise: (value: string) => string | null) =>
+      this.revise(takenKey(id), revise),
+    forget: (id: string, value?: string) =>
+      this.revise(takenKey(id), (kept) => (value === undefined || kept === value ? null : kept)),
   };
 
-  /** Stores what `revise` makes of an entry, or deletes it for null. Not one that is not there. */
-  private async revise(key: string, revise: (value: string) => string | null): Promise<void> {
-    this.refuseWhileSigningOut();
+  /**
+   * Stores what `revise` makes of an entry, or deletes it for null. Not one that is not there.
+   * One transaction could do this too, but it would wait for this page to hear what it read. A change
+   * made meanwhile would wait behind it, in another tab as well, and be lost if its page went away.
+   * So the two parts are committed as they are made, and a lock keeps other tabs out in between. Each
+   * entry has its own, since a tab that is busy keeps it until it has heard both answers.
+   */
+  private async revise(key: string, revise: (value: string) => string | null) {
+    const run = async () => {
+      // Checked at each try, as `replace` does: to read a deleted outbox would make it anew too.
+      const kept = await this.read<string | undefined>(
+        (store) => store.get(key),
+        () => this.refuseWhileSigningOut(),
+      );
+      if (kept === undefined) return;
+      const next = revise(kept);
+      if (next === null) await this.replace(new Map(), key);
+      else if (next !== kept) await this.replace(new Map([[key, next]]));
+    };
+    // Without locks there is one page only, as in the app with live reload. A browser over plain HTTP
+    // has none either, but keeps no rows there, and so no taken writes.
     // biome-ignore lint/complexity/useLiteralKeys: private.
-    const store = await this['getStore']('readwrite');
-    const work = { transaction: store.transaction, gaveWay: false };
-    this.unheard.add(work);
-    try {
-      await this.waitForAll(store, () => {
-        const asked: IDBRequest<string | undefined> = store.get(key);
-        asked.onsuccess = () => {
-          const kept = asked.result;
-          const next = kept === undefined ? undefined : revise(kept);
-          if (next === null) store.delete(key);
-          else if (next !== undefined && next !== kept) store.put(next, key);
-          commitNow(store);
-          this.unheard.delete(work);
-        };
-      });
-    } catch (error) {
-      if (!work.gaveWay) throw error;
-      return this.revise(key, revise);
-    } finally {
-      this.unheard.delete(work);
-    }
+    const name = `${this['dbName']}:${key}`;
+    await (navigator.locks ? navigator.locks.request(name, run) : run());
   }
 
   /** The outbox may be deleted by then, and opening it again would make it anew. */
@@ -241,8 +222,9 @@ class IndexedDBOutbox extends IndexedDBAdapter implements OutboxStorage {
     });
   }
 
-  private read<T>(ask: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  private read<T>(ask: (store: IDBObjectStore) => IDBRequest<T>, check = () => {}): Promise<T> {
     return this.again(async () => {
+      check();
       // biome-ignore lint/complexity/useLiteralKeys: private.
       const store = await this['getStore']('readonly');
       const request = ask(store);

@@ -23,7 +23,9 @@ function device() {
     get: async (id) => taken.get(id) ?? null,
     revise: async (id, revise) => {
       const value = taken.get(id);
-      if (value !== undefined) taken.set(id, revise(value));
+      const next = value === undefined ? null : revise(value);
+      if (next === null) taken.delete(id);
+      else taken.set(id, next);
     },
     forget: async (id, value) => {
       if (value === undefined || taken.get(id) === value) taken.delete(id);
@@ -33,6 +35,8 @@ function device() {
     row: { id: 'a', text: 'old' } as Row | null,
     position: null as LogPosition | null,
   };
+  /** Collections whose rows it does not give. */
+  const unread = new Set<string>();
   let behind = false;
   let looking: Promise<unknown> = Promise.resolve();
 
@@ -96,13 +100,19 @@ function device() {
       params.commit();
     };
     hydrate();
+    /** A second collection, of which nothing streams. */
+    const others = Object.create(collection, { id: { value: 'others' } }) as typeof collection;
     const writes = new TakenWrites(
       logs,
-      { notes: collection as never },
+      { notes: collection as never, others: others as never },
       {
         store,
         rows: {
-          savedPosition: () => looking.then(() => saved.position),
+          savedPosition: async (id) => {
+            await looking;
+            if (unread.has(id)) throw new Error('Not given');
+            return saved.position;
+          },
           isBehind: () => behind,
         },
       },
@@ -132,6 +142,12 @@ function device() {
         return writes.take(id, [{ mutation: mutation(text, type), txid, sentAt, implied }]);
       },
       mutation,
+      otherMutation: () => ({
+        ...mutation('other'),
+        key: 'b',
+        globalKey: 'KEY::others/b',
+        collection: others as never,
+      }),
       /** Nothing used the collection for a while, and then something does. */
       restart: async () => {
         await collection.cleanup();
@@ -159,6 +175,7 @@ function device() {
     open,
     saved,
     taken,
+    unread,
     store,
     /** The database answers only once this has. */
     lookAfter: (until: Promise<unknown>) => {
@@ -507,6 +524,19 @@ describe('a page that opens after a write was taken', () => {
     await page.writes.restore();
     expect(page.text()).toBe('mine');
     expect([...kept.taken.keys()]).toEqual(['w']);
+  });
+
+  it('does not wait until another tab lets go of one it cannot read', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const kept = await closedInBetween();
+    kept.taken.set('broken', '{"write":"{}"}');
+    kept.store.forget = () => new Promise(() => {});
+    const page = kept.open();
+    const restored = vi.fn();
+    void page.writes.restore().then(restored);
+    await settle();
+    expect(restored).toHaveBeenCalled();
+    expect(page.text()).toBe('mine');
   });
 });
 
@@ -1067,6 +1097,96 @@ describe('a write that two open tabs follow', () => {
     await settle();
     expect(kept.taken.size).toBe(0);
     expect(await textOffline(kept)).toBe('theirs, after');
+  });
+
+  it('does not put back a place in a log that another tab has moved on from meanwhile', async () => {
+    const { kept, tabs } = await twoTabs();
+    const { revise } = kept.store;
+    let comparisons = 0;
+    kept.store.revise = async (...asked) => {
+      comparisons += 1;
+      // The first tab has heard which log the saved rows are in, and then another log takes over.
+      if (comparisons === 2) {
+        const value = JSON.parse(kept.taken.get('w') ?? '');
+        value.sent[0].sentAt = at('1_0', 'newest');
+        kept.taken.set('w', JSON.stringify(value));
+        kept.saved.position = at('1_0', 'newest');
+      }
+      return revise(...asked);
+    };
+    tabs[0].stream(at('3_0', 'new'), theirs, 6);
+    await settle();
+    expect(comparisons).toBeGreaterThan(1);
+    expect(places(kept)).toEqual([at('1_0', 'newest')]);
+    expect(await textOffline(kept)).toBe('mine');
+  });
+
+  it('has its place compared though the device does not give the rows of another change', async () => {
+    const kept = device();
+    kept.saved.position = at('10_0');
+    kept.unread.add('others');
+    const page = kept.open();
+    const sentAt = at('10_0');
+    await page.writes.take('w', [
+      { mutation: page.mutation('mine'), txid: 7, sentAt },
+      { mutation: page.otherMutation(), txid: 7, sentAt },
+    ]);
+    page.stream(at('3_0', 'new'), theirs, 6);
+    await settle();
+    expect(places(kept)).toEqual([at('3_0', 'new'), at('10_0')]);
+  });
+
+  /** One tab has read on to this place, and the other goes on from the rows that the first saved. */
+  async function lostByOne(place: LogPosition) {
+    const { kept, tabs } = await twoTabs();
+    tabs[1].stream(place, theirs, 6);
+    await settle();
+    expect(places(kept)).toEqual([place]);
+    // It cannot tell whether these rows have the write.
+    await tabs[0].restart();
+    tabs[0].stream(place, theirs);
+    await settle();
+    expect(tabs[0].text()).toBe('theirs, before');
+    return { kept, tabs };
+  }
+  const further: [string, LogPosition][] = [
+    ['further along', at('14_0')],
+    ['in another log', at('3_0', 'new')],
+  ];
+
+  it.each(further)('stays when one loses track of it while the other is %s', async (_, place) => {
+    const { kept, tabs } = await lostByOne(place);
+    expect(places(kept)).toEqual([place]);
+    expect(await textOffline(kept)).toBe('mine');
+    tabs[1].stream(at('20_0', place.handle), { id: 'a', text: 'mine' }, 7);
+    await settle();
+    expect(kept.taken.size).toBe(0);
+  });
+
+  it.each(further)('is dropped by the next page if nobody follows it %s', async (_, place) => {
+    const { kept } = await lostByOne(place);
+    // The tab that followed it has closed, and the one that lost it saves the rows with a newer change.
+    Object.assign(kept.saved, {
+      row: { id: 'a', text: 'theirs, after' },
+      position: at('20_0', place.handle),
+    });
+    expect(kept.taken.size).toBe(1);
+    expect(await textOffline(kept)).toBe('theirs, after');
+    await settle();
+    expect(kept.taken.size).toBe(0);
+  });
+
+  it('is given up in the end by a page that finds one left this way', async () => {
+    const { kept } = await lostByOne(at('14_0'));
+    expect(kept.taken.size).toBe(1);
+    const page = kept.open();
+    await page.writes.restore();
+    page.stream(at('15_0'), theirs);
+    await vi.advanceTimersByTimeAsync(GIVE_UP_MS);
+    page.stream(at('16_0'), theirs);
+    await settle();
+    expect(page.text()).toBe('theirs, before');
+    expect(kept.taken.size).toBe(0);
   });
 
   it('leaves what it cannot read as it is', async () => {

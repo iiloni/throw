@@ -120,6 +120,13 @@ vi.mock('./localStore', async (original) => ({
           [...mocks.stored]
             .filter(([key]) => key.startsWith('taken:'))
             .map(([key, value]) => ({ id: key.slice('taken:'.length), value })),
+        revise: async (id: string, revise: (value: string) => string | null) => {
+          const key = `taken:${id}`;
+          const value = mocks.stored.get(key);
+          const next = value === undefined ? null : revise(value);
+          if (next === null) mocks.stored.delete(key);
+          else mocks.stored.set(key, next);
+        },
         forget: async (id: string, value?: string) => {
           const key = `taken:${id}`;
           if (value === undefined || mocks.stored.get(key) === value) mocks.stored.delete(key);

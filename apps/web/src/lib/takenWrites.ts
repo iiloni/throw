@@ -46,10 +46,10 @@ export interface TakenStore {
   /** Keeps the write and takes it out of the outbox, both or neither. */
   take: (id: string, value: string) => Promise<void>;
   /**
-   * Keeps what `revise` makes of what is kept of the write, with no other tab in between. Does
-   * nothing once the write is forgotten. `revise` can be called again, if the first try fails.
+   * Keeps what `revise` makes of what is kept of the write, or forgets it for null, with no other
+   * tab in between. Does nothing once the write is forgotten.
    */
-  revise: (id: string, revise: (value: string) => string) => Promise<void>;
+  revise: (id: string, revise: (value: string) => string | null) => Promise<void>;
   all: () => Promise<{ id: string; value: string }[]>;
   /** What is kept of one write, or null once it is forgotten. */
   get: (id: string) => Promise<string | null>;
@@ -70,7 +70,13 @@ export interface SavedRows {
 
 type Streamed = { utils: { awaitTxId: (txid: number, timeout: number) => Promise<boolean> } };
 
-type Held = TakenMutation & { shown: boolean; over: boolean; onEnd: () => void };
+type Held = TakenMutation & {
+  shown: boolean;
+  over: boolean;
+  /** It is over because it streamed, or a later change to its row did. */
+  streamed: boolean;
+  onEnd: () => void;
+};
 type Entry = {
   held: Held[];
   kept: Promise<void>;
@@ -244,7 +250,8 @@ export class TakenWrites {
     };
     const deciding = left.map(async ({ id, value: found }) => {
       const read = this.parse(found);
-      if (!read) return device.store.forget(id);
+      // The start does not wait for this, as another tab can be at the same.
+      if (!read) return void device.store.forget(id).catch(() => {});
       // One that nothing uses yet has not read the device's rows.
       for (const { mutation } of read) mutation.collection.startSyncImmediate();
       const saved = await Promise.all(read.map((each) => savedPosition(collectionId(each))));
@@ -293,6 +300,7 @@ export class TakenWrites {
       ...mutation,
       shown: false,
       over: !isNewest(index),
+      streamed: false,
       onEnd: () => {},
     }));
     const entry: Entry = { held, kept, isLeft: found !== undefined };
@@ -310,7 +318,11 @@ export class TakenWrites {
     );
     if (this.entries.get(id) === entry) this.entries.delete(id);
     if (!done.every(Boolean)) return;
-    await entry.kept.then(() => this.device?.store.forget(id, found)).catch(() => {});
+    const forget = () =>
+      found === undefined
+        ? this.device?.store.revise(id, (value) => (isFurther(value, entry.held) ? value : null))
+        : this.device?.store.forget(id, found);
+    await entry.kept.then(forget).catch(() => {});
   }
 
   /**
@@ -331,20 +343,30 @@ export class TakenWrites {
   private async keepPlaces(id: string, held: readonly Held[]) {
     const { device } = this;
     if (!device) return;
-    let isUndecided = false;
-    await device.store.revise(id, (value) => {
-      const revised = withPlaces(value, held);
-      isUndecided = revised.isUndecided;
-      return revised.value;
-    });
-    if (!isUndecided) return;
-    // Read before the comparison, and not in it: the rows are in another database. A tab that saves
-    // those of another log in between keeps its own place after that, and so comes here itself.
-    const ids = [...new Set(held.map(collectionId))];
-    const logs = await Promise.all(
-      ids.map(async (each) => [each, (await device.rows.savedPosition(each))?.handle] as const),
-    );
-    await device.store.revise(id, (value) => withPlaces(value, held, new Map(logs)).value);
+    let compared: string | undefined;
+    let savedLogs = new Map<string, string | undefined>();
+    for (;;) {
+      const undecided = new Set<string>();
+      let isDecided = false;
+      await device.store.revise(id, (value) => {
+        // Another tab that kept its place since may have saved the rows of yet another log before it.
+        isDecided = value === compared;
+        compared = withPlaces(value, held, isDecided ? savedLogs : new Map(), undecided);
+        return compared;
+      });
+      if (isDecided || undecided.size === 0) return;
+      // Read before the comparison, and not in it: the rows are in another database. A tab that has
+      // saved those of another log, but not kept its place yet, puts that right as it does.
+      savedLogs = new Map(
+        await Promise.all(
+          [...undecided].map(async (each) => {
+            // One collection whose rows the device does not give must not keep the others from this.
+            const saved = await device.rows.savedPosition(each).catch(() => null);
+            return [each, saved?.handle] as const;
+          }),
+        ),
+      );
+    }
   }
 
   /**
@@ -363,6 +385,7 @@ export class TakenWrites {
         utils.awaitTxId(held.txid, FOREVER).then(
           () => {
             streamed = true;
+            held.streamed = true;
             this.endBefore(held);
             resolve();
           },
@@ -441,7 +464,10 @@ export class TakenWrites {
   private endBefore({ txid, mutation: { globalKey } }: Held) {
     for (const { held } of this.entries.values())
       for (const each of held)
-        if (each.mutation.globalKey === globalKey && each.txid < txid) this.end(each);
+        if (each.mutation.globalKey === globalKey && each.txid < txid) {
+          each.streamed = true;
+          this.end(each);
+        }
   }
 
   /** Leaves it to the synced rows. */
@@ -573,36 +599,57 @@ const isAfter = (sentAt: LogPosition | null, position: LogPosition | null) =>
  * another tab's, or this tab's. Both are right, so neither can put the change over something newer.
  * The better one is of more use to a page that opens offline, which can only compare it with the
  * rows the device has saved. In one log that is the later place. Offsets of two logs say nothing about
- * each other: there it is the place in the log of the saved rows, by collection in `savedLogs`.
- * Without that such a change is undecided. It stays as it is, also if the saved rows are of neither.
+ * each other: there it is the place in the log of the saved rows, by collection in `savedLogs`. A
+ * change whose place is in neither, or whose log is not known, stays as it is. Its collection is added
+ * to `undecided`.
  */
 function withPlaces(
   value: string,
   held: readonly Held[],
-  savedLogs?: ReadonlyMap<string, string | undefined>,
+  savedLogs: ReadonlyMap<string, string | undefined>,
+  undecided: Set<string>,
 ) {
-  let isUndecided = false;
   const betterOf = (kept: LogPosition | null, ours: Held) => {
     const { sentAt } = ours;
     if (!sentAt || !kept) return sentAt ?? kept;
     if (sentAt.handle === kept.handle) return isPast(sentAt.offset, kept.offset) ? sentAt : kept;
-    if (!savedLogs) isUndecided = true;
-    return savedLogs?.get(collectionId(ours)) === sentAt.handle ? sentAt : kept;
+    const id = collectionId(ours);
+    if (savedLogs.get(id) === sentAt.handle) return sentAt;
+    undecided.add(id);
+    return kept;
   };
+  const read = readKept(value);
+  // The next page says so, and forgets it (`parse`).
+  if (!read) return value;
+  const { write, sent } = read;
+  const revised = sent.map((each, index) => {
+    const ours = held[index];
+    return ours?.txid === each.txid ? { ...each, sentAt: betterOf(each.sentAt, ours) } : each;
+  });
+  if (revised.every(({ sentAt }, index) => sentAt === sent[index]?.sentAt)) return value;
+  return JSON.stringify({ write, sent: revised });
+}
+
+/** Null for what cannot be read. */
+function readKept(value: string) {
   try {
-    const { write, sent } = keptSchema.parse(JSON.parse(value));
-    const places = sent.map(({ txid, sentAt }, index) => {
-      const ours = held[index];
-      return ours?.txid === txid ? betterOf(sentAt, ours) : sentAt;
-    });
-    if (places.every((place, index) => place === sent[index]?.sentAt))
-      return { value, isUndecided };
-    const revised = sent.map((each, index) => ({ ...each, sentAt: places[index] }));
-    return { value: JSON.stringify({ write, sent: revised }), isUndecided };
+    return keptSchema.parse(JSON.parse(value));
   } catch {
-    // The next page says so, and forgets it (`parse`).
-    return { value, isUndecided: false };
+    return null;
   }
+}
+
+/**
+ * Whether another tab has kept a place for a change that this one has only lost track of, and that
+ * this one's does not reach. That tab still knows the change to be newer than those rows.
+ */
+function isFurther(value: string, held: readonly Held[]) {
+  const kept = readKept(value)?.sent;
+  return held.some(({ streamed, txid, sentAt }, index) => {
+    const place = kept?.[index];
+    if (streamed || place?.txid !== txid || !place.sentAt) return false;
+    return place.sentAt.handle !== sentAt?.handle || isPast(place.sentAt.offset, sentAt.offset);
+  });
 }
 
 /** Whether the row has streamed but does not show yet, as while a write is being sent. */
