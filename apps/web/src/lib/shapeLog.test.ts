@@ -108,10 +108,14 @@ const answer = (offset: string, rows: Row[], operation: 'insert' | 'update') =>
 /** Opens a page whose stream gets these answers, one after another. */
 async function openPage(answers: Array<Response | Promise<Response>>, logs = new ShapeLogs()) {
   const asked: string[] = [];
+  /** Which of these had Electric's mark that no cache knows. */
+  const marked: boolean[] = [];
   const catchUp = createCatchUp();
   catchUp.watch('notes', logs.of('notes'), true);
   const fetch = catchUp.follow(async (input) => {
-    asked.push(new URL(String(input)).searchParams.get('offset') ?? '');
+    const { searchParams } = new URL(String(input));
+    asked.push(searchParams.get('offset') ?? '');
+    marked.push(searchParams.has('cache-buster'));
     return answers.shift() ?? new Promise<Response>(() => {});
   });
   const local = await openLocalDatabase('stream-test', (id) => logs.of(id).startOver());
@@ -135,7 +139,7 @@ async function openPage(answers: Array<Response | Promise<Response>>, logs = new
   options.sync.sync = logs.startingOver('notes', sync as never) as never;
   const collection = createCollection(options);
   collection.subscribeChanges(() => {});
-  return { collection, local, asked, logs, catchUp };
+  return { collection, local, asked, marked, logs, catchUp };
 }
 
 /** The note's text in the device's database, and the offset it claims to be from. */
@@ -496,14 +500,16 @@ describe('rows that a subquery let into the shape', () => {
       movesHeard: true,
     };
     const startOver = vi.fn();
-    logs.of('notes').watch({
-      commit: () => true,
-      metadata: { row: {}, collection: { get: () => position, set: () => {} } },
-    });
+    const start = () =>
+      logs.of('notes').watch({
+        commit: () => true,
+        metadata: { row: {}, collection: { get: () => position, set: () => {} } },
+      });
+    start();
     logs.of('notes').startOver = startOver;
     const asked = vi.fn(async () => given.shift() ?? expect.unreachable());
     const fetch = logs.fetchFor('notes', asked);
-    return { stream: logs.of('notes'), fetch, asked, startOver };
+    return { stream: logs.of('notes'), fetch, asked, startOver, start };
   }
   const from = (offset: string) => `${shapeUrl}?offset=${offset}`;
 
@@ -532,26 +538,100 @@ describe('rows that a subquery let into the shape', () => {
     read();
     await vi.waitFor(() => expect([...page.collection.keys()]).toEqual(['c']));
     expect(page.asked.filter((offset) => offset === '-1')).toHaveLength(1);
+    // It did not start over, so Electric's client still marks the request that follows a 409.
+    expect(page.marked).toEqual([false, true, false]);
+    expect(page.logs.of('notes').starts).toBe(1);
     expect(page.logs.of('notes').resumed).toBe(false);
   });
+
+  /** An answer that brings the page no further. After a few, Electric's client reads from the start. */
+  const stuck = (offset: string) => {
+    const { headers } = answer(offset, [], 'update');
+    headers.delete('electric-up-to-date');
+    return new Response('[]', { headers });
+  };
+  const allStuck = (offset: string) => Array.from({ length: 4 }, () => stuck(offset));
+  /** All rows of the log that took over, from its start. */
+  const allOfNext = () => {
+    const all = tagged('20_0', [{ id: 'c', text: 'kept' }], 'insert');
+    all.headers.set('electric-handle', 'next');
+    return all;
+  };
+  /** Only the rows of the log that took over are left, on the screen and on the device. */
+  async function expectOnlyNext({ collection }: Awaited<ReturnType<typeof openPage>>) {
+    await vi.waitFor(() => expect(collection.get('c')?.text).toBe('kept'));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect([...collection.keys()]).toEqual(['c']);
+    await vi.waitFor(() => expect(saved()).toEqual({ text: 'kept', offset: '20_0' }));
+  }
 
   it('go when Electric reads the log from its start again without saying so', async () => {
     await visited();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const stuck = () => {
-      const { headers } = answer('10_0', [], 'update');
-      headers.delete('electric-up-to-date');
-      return new Response('[]', { headers });
-    };
-    const news = () => {
-      const all = tagged('20_0', [{ id: 'c', text: 'kept' }], 'insert');
-      all.headers.set('electric-handle', 'next');
-      return all;
-    };
-    const page = await openPage([...Array.from({ length: 4 }, stuck), news(), news()]);
-    await vi.waitFor(() => expect(page.collection.get('c')?.text).toBe('kept'));
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect([...page.collection.keys()]).toEqual(['c']);
+    const page = await openPage([...allStuck('10_0'), allOfNext(), allOfNext()]);
+    await expectOnlyNext(page);
+    await page.collection.cleanup();
+    const next = await openPage([]);
+    await vi.waitFor(() => expect(next.asked[0]).toBe('20_0'));
+    expect([...next.collection.keys()]).toEqual(['c']);
+  });
+
+  it('go too when Electric had asked ahead, and passes over the answer that the log is gone', async () => {
+    await visited();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    // The last of these is asked for ahead of time, and is still unused as the client gives up.
+    const answers = [stuck('11_0'), ...allStuck('11_0'), gone(), allOfNext(), allOfNext()];
+    const page = await openPage(answers);
+    await expectOnlyNext(page);
+    expect(page.asked.slice(0, 7)).toEqual(['10_0', ...Array(5).fill('11_0'), '-1']);
+  });
+
+  it('go too when Electric gives up on answers of a log that it knows is gone', async () => {
+    await visited();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    // This page hears that the log is gone, and closes before the next one is in.
+    const before = await openPage([gone()]);
+    await vi.waitFor(() => expect(before.asked).toEqual(['10_0', '-1']));
+    await before.collection.cleanup();
+    // A proxy still answers from the old log. Electric marks what it asks after such an answer too.
+    const page = await openPage([...allStuck('11_0'), allOfNext(), allOfNext()]);
+    await expectOnlyNext(page);
+    expect(page.asked.slice(0, 5)).toEqual([...Array(4).fill('10_0'), '-1']);
+    expect(page.marked.slice(0, 5)).toEqual([false, true, true, true, false]);
+  });
+
+  it('are replaced at once when Electric goes by another address than that they were saved from', async () => {
+    await visited();
+    // The server has moved, so Electric's collection does not use the place, and drops them by itself.
+    shapeUrl = shapeUrl.replace('throw.example', 'moved.example');
+    const page = await openPage([tagged('20_0', [{ id: 'c', text: 'kept' }], 'insert')]);
+    await expectOnlyNext(page);
+    expect(page.asked.filter((offset) => offset === '-1')).toHaveLength(1);
+    expect(page.logs.of('notes').starts).toBe(1);
+  });
+
+  it('are kept when the log is read from its start by a request that was called off', async () => {
+    const { stream, fetch, asked, startOver } = goneOn(stuck('15_0'));
+    await fetch(from('10_0'));
+    // As when the tab is hidden just then. It is asked for again once the tab is back.
+    await expect(fetch(from('-1'), { signal: AbortSignal.abort() })).rejects.toThrow('its start');
+    expect(asked).toHaveBeenCalledOnce();
+    expect(startOver).not.toHaveBeenCalled();
+    expect(stream.resumed).toBe(true);
+    await expect(fetch(from('-1'))).rejects.toThrow('its start');
+    expect(startOver).toHaveBeenCalledOnce();
+  });
+
+  it('are looked after again when the collection starts anew before the log that took over is in', async () => {
+    const news = () => tagged('20_0', [], 'update', [left]);
+    const { fetch, startOver, start } = goneOn(gone(), news(), news());
+    await fetch(from('10_0'));
+    // An old event of the new log says nothing of the rows that come with it.
+    await expect(fetch(`${from('-1')}&cache-buster=1`)).resolves.toBeInstanceOf(Response);
+    expect(startOver).not.toHaveBeenCalled();
+    start();
+    await expect(fetch(from('10_0'))).rejects.toThrow('moved out');
+    expect(startOver).toHaveBeenCalledOnce();
   });
 
   it('go on the device too when another tab has gone on from the same rows', async () => {

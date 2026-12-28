@@ -51,7 +51,10 @@ saved state keeps saying that the rows had tags, so an older build still takes i
 The log says only once that rows have moved out, and a device that goes on from after that would keep them
 for good. So the page refuses such an answer even when its request was called off, as happens when a tab is
 hidden, and is given it again. It also takes a snapshot when Electric's client goes back to the log's start by
-itself, which its collection is not told. The first builds that went on from saved rows could miss the event.
+itself, which its collection is not told. The client does tell it when the server no longer has the log
+(409), and marks its next request (`cache-buster`), by which the page tells the two apart. The 409 alone
+does not say so: the client also asks ahead, and can go back to the start without having used that answer.
+The first builds that went on from saved rows could miss the event.
 The saved place now says that its build cannot (`movesHeard`), and a start from one that does not say so
 takes one more snapshot.
 
@@ -384,6 +387,11 @@ devices drop and resync that collection.
   shown until it streams too, a moment after the other.
 - If a database that was silent for 10 seconds offline answers after all, its rows show a moment before
   the taken writes do. An edit begun in that moment starts from the older text.
+- Electric's client can also go back to a log's start without a 409 in a page that did not go on from saved
+  rows, or that has taken all rows since. No snapshot is taken then. A row that was deleted between the two
+  readings stays on the screen until a reload. During a first download in several parts it is saved too, and
+  stays until all rows are taken again. That takes answers that bring the client no further, as from a proxy
+  that keeps old ones.
 - After a save that failed, a tab saves no more of that collection until it starts again, takes a
   snapshot, or another tab catches up.
 - A tab still open on a build from before saves were ordered saves without regard to the order, and

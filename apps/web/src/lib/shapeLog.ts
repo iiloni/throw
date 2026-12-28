@@ -317,12 +317,12 @@ export class ShapeLogs {
    * two saves would claim the rows of the second.
    *
    * It also reads the answers of a stream that went on from the device's rows for any that have moved
-   * out, which its collection could not find.
+   * out, which its collection could not find, and notices when the log is read from its start again.
    */
   fetchFor(collectionId: string, fetch: typeof globalThis.fetch): typeof globalThis.fetch {
     let caughtUp = false;
-    /** The server no longer has the log. Electric's collection hears of that, and drops its rows. */
-    let isGone = false;
+    /** The start of the collection in which its stream last asked for what came after a place. */
+    let wentOnIn: number | null = null;
     return async (input, init) => {
       const url = new URL(input instanceof Request ? input.url : input.toString(), location.href);
       caughtUp ||= url.searchParams.get('live') === 'true';
@@ -330,11 +330,20 @@ export class ShapeLogs {
         await settledOrAborted(this.of(collectionId).hydrated, signalOf(input, init));
       }
       const stream = this.of(collectionId);
-      if (stream.resumed && !stream.readsAll && url.searchParams.get('offset') === '-1') {
-        if (!isGone) {
-          // Electric's client gave up on the place it had, and does not tell the collection. The device's
-          // rows would stay among those of the log, also the ones that are no longer in it.
-          stream.takeSnapshot();
+      if (url.searchParams.get('offset') !== '-1') wentOnIn = stream.starts;
+      else if (wentOnIn !== stream.starts) {
+        // Electric's collection did not go on from the saved place, as after the server has moved, and
+        // drops the device's rows by itself.
+        stream.resumed = false;
+      } else if (stream.resumed && !stream.readsAll) {
+        // When Electric's client hears that the server no longer has the log (409), it has the collection
+        // drop its rows, and marks its next request. The status alone does not tell: the client also asks
+        // ahead, and can pass over that answer.
+        if (!url.searchParams.has('cache-buster')) {
+          // It gave up on the place it had by itself, and does not tell the collection. The device's rows
+          // would stay among those of the log, also the ones that are no longer in it. If the request was
+          // called off, as when a tab is hidden, it is made again once the stream goes on.
+          if (!signalOf(input, init)?.aborted) stream.takeSnapshot();
           throw new Error('The log is read from its start');
         }
         // It already takes all rows. An old event in there must not start it over. What came before can
@@ -343,7 +352,6 @@ export class ShapeLogs {
       }
       const { starts } = stream;
       const response = await fetch(input, init);
-      isGone = response.status === 409;
       if (stream.resumed && !stream.readsAll && response.ok) {
         const body = await response.text();
         // Electric asks for the next part of an answer ahead of time, and does not call that off. So this

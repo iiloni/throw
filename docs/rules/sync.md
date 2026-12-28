@@ -119,9 +119,11 @@ rows needs a case in `refusedOf` (`lib/discardPlan.ts`), and a row in the table 
   would take a snapshot of every shape with a subquery on each start, as it does not save which filter
   values let a row in (its "tags"), so `Stream.watch` (`lib/shapeLog.ts`) tells it that none are needed.
   Only rows that move out need them, as when a workspace is left: `fetchFor` looks for that and has the
-  collection take a snapshot. So does an update to a row that the device does not have. An upgrade of
-  `@tanstack/electric-db-collection` or `@electric-sql/client` must pass the tests for it in
-  `lib/shapeLog.test.ts` and `e2e/start-from-saved.spec.ts`.
+  collection take a snapshot. So does an update to a row that the device does not have, and a client that
+  goes back to the log's start without a 409, which its collection is not told. `fetchFor` knows that by
+  the `cache-buster` that `@electric-sql/client` adds to a request from the start (`offset=-1`) only once
+  it has told its collection of a 409. An upgrade of that or `@tanstack/electric-db-collection` must pass
+  the tests for it in `lib/shapeLog.test.ts` and `e2e/start-from-saved.spec.ts`.
 - Electric names rows that move out once, so an answer that does must never reach a collection without
   their tags. `fetchFor` refuses it also when its request was called off, as when the tab is hidden:
   Electric can still use such an answer, and asks for it again if it is refused. A build that could miss
