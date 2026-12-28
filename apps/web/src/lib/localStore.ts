@@ -14,7 +14,7 @@ import {
   WebOnlineDetector,
 } from '@tanstack/offline-transactions';
 import { deleteFiles } from './attachmentStore';
-import { checkCompatibility, onServerBack } from './compatibility';
+import { onServerBack, serverGivesRows } from './compatibility';
 import { isPast, type LogPosition, logPosition, mayHoldMovedOut, resumeState } from './shapeLog';
 import { getSyncStatus, subscribeToSyncStatus } from './syncStatus';
 import type { SavedRows, TakenStore } from './takenWrites';
@@ -453,22 +453,18 @@ function onSilence(unsaved: Unsaved, onSilent: (goOn: () => void) => void) {
 }
 
 /**
- * Settles as the read does, but rejects one of a silent database while the server answers, which
- * can give the rows instead. Offline, or with sync paused until an update or a sign-in, the device's
- * are all there is, so it waits on.
+ * Settles as the read does, but rejects one of a silent database while the server can give the rows
+ * instead. Offline, behind a proxy that refuses the tables, or with sync paused until an update or a
+ * sign-in, the device's are all there is, so it waits on.
  */
 function readOrGiveUp<T>(reading: Promise<T>, unsaved: Unsaved) {
   return new Promise<T>((resolve, reject) => {
     let settled = false;
     const stop = onSilence(unsaved, (goOn) =>
-      checkCompatibility(true).then(
-        () => {
-          const { incompatibility, signedOut } = getSyncStatus();
-          if (!incompatibility && !signedOut) reject(new Error('The database does not answer.'));
-          else if (!settled) goOn();
-        },
-        () => settled || goOn(),
-      ),
+      serverGivesRows().then((givesRows) => {
+        if (givesRows) reject(new Error('The database does not answer.'));
+        else if (!settled) goOn();
+      }),
     );
     reading.then(resolve, reject).finally(() => {
       unsaved.answeredAt = performance.now();

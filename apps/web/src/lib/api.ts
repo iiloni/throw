@@ -764,7 +764,7 @@ export const api = {
       signal,
       onProgress,
     });
-    await observeSignedOut(response, new Headers(headers));
+    await observeSignedOut(response, new Headers(headers), signal);
     await observeProtocolResponse(response);
     return attachmentWriteSchema.parse(await (await requireOk(response, token)).json());
   },

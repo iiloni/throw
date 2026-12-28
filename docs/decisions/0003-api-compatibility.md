@@ -49,8 +49,16 @@ it keeps the session and its changes, says that it is offline and tries again (`
   session. The compatibility check also runs before the next request, so a server that was put back to an
   older version is believed on the next try.
 
-The proxy can let the compatibility check through and refuse the tables, so the app stays offline until a
-table is answered, not only the check. Better Auth's client forgets the session's user over any 401, so one
+A request that is called off while the device asks this ends at once.
+
+The proxy can let the compatibility check through and refuse the tables, or some of them. So the device
+notes which it refuses (`refusedTables`), and the app stays offline until the server itself has answered for
+each, not only for the check. The server holds a table's request for some 20 seconds while nothing changes.
+A refused table is therefore asked for without `live`, which the server answers at once, and one that gets
+through has the others try again. Meanwhile the server gives no rows, so a page goes on waiting for a slow
+device's own (ADR 0002).
+
+Better Auth's client forgets the session's user over any 401, so one
 without the mark is handed to it as a 503 (`lib/auth.ts`).
 
 Android's hourly reminder refresh does not know whether the server marks its answers, so it asks about
