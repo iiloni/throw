@@ -113,6 +113,25 @@ export class FinishedWrites {
     return isStored;
   }
 
+  /**
+   * Changes a record that waits to be kept, or drops it for null. Whether it was waiting: it is on the
+   * device otherwise, or gone. In turn, so that it is not on its way there.
+   */
+  revise(id: string, revise: (record: string) => string | null) {
+    return this.inTurn(async () => {
+      for (const [write, records] of this.records) {
+        const record = records.get(id);
+        if (record === undefined) continue;
+        const next = revise(record);
+        if (next === null) records.delete(id);
+        else records.set(id, next);
+        if (records.size === 0) this.records.delete(write);
+        return true;
+      }
+      return false;
+    });
+  }
+
   /** Takes a write out that is not done, or rejects and leaves it as it is. */
   async takeOut(id: string) {
     const { isOut, error } = await this.inTurn(() => this.flush([id]));
@@ -155,7 +174,7 @@ export class FinishedWrites {
     return records;
   }
 
-  private inTurn(work: () => Promise<Outcome>) {
+  private inTurn<Result>(work: () => Promise<Result>) {
     const done = this.last.then(work);
     this.last = done.catch(() => {});
     return done;
@@ -166,7 +185,11 @@ export class FinishedWrites {
     const changed = new Map(this.changed);
     const records = new Map([...this.records.values()].flatMap((each) => [...each]));
     const stores = changed.size + records.size > 0;
-    if (done.length === 0 && !stores) return { isOut: true, isStored: true };
+    if (done.length === 0 && !stores) {
+      // What it was for may have been dropped.
+      this.stop();
+      return { isOut: true, isStored: true };
+    }
 
     const outcome = await this.save(done, stores ? new Set(changed.keys()) : null, records);
     const { isOut, isStored } = outcome;

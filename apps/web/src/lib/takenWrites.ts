@@ -43,7 +43,10 @@ export type TakenMutation = {
 
 /** Where taken writes are kept: beside the outbox, so that one leaves it as the other gets it. */
 export interface TakenStore {
-  /** Keeps the write and takes it out of the outbox. Rejects if it could not be kept. */
+  /**
+   * Keeps the write and takes it out of the outbox. Rejects if it could not be kept. It may be kept
+   * later then, as `revise` has made it by that time.
+   */
   take: (id: string, value: string) => Promise<void>;
   /**
    * Keeps what `revise` makes of what is kept of the write, or forgets it for null, with no other
@@ -118,7 +121,6 @@ export class TakenWrites {
   private readonly overlays = new Map<string, Overlay>();
   private readonly serializer: TransactionSerializer;
   private readonly taken = new Set<string>();
-  private readonly forgotten = new Set<string>();
   /** Collections whose saved position the device is slow to say. */
   private readonly slow = new Set<string>();
   private readonly listeners = new Set<() => void>();
@@ -181,11 +183,6 @@ export class TakenWrites {
   /** Whether this page had the server take the whole write. */
   hasTaken(id: string) {
     return this.taken.has(id);
-  }
-
-  /** Whether the rows of the write, or of the part of one, are saved, so that no page needs it any more. */
-  isForgotten(id: string) {
-    return this.forgotten.has(id);
   }
 
   /** Whether a change to the row is still on its way back. */
@@ -324,8 +321,6 @@ export class TakenWrites {
     );
     if (this.entries.get(id) === entry) this.entries.delete(id);
     if (!done.every(Boolean)) return;
-    // The device may only now have room for it.
-    this.forgotten.add(id);
     const forget = () =>
       found === undefined
         ? this.device?.store.revise(id, (value) => (isFurther(value, entry.held) ? value : null))

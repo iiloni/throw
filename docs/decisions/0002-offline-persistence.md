@@ -141,6 +141,10 @@ change out, or a part of one, goes through one place (`FinishedWrites` in `lib/f
   the rows show the changes once they stream. If that fails too, all of it stays as it was.
 - What the device could not do is tried again with each later change, and after 1 second, 2, 4 and so on up
   to a minute. It sends nothing. It waits while the account signs out or its changes are counted.
+- A record that waits for room moves along with the log meanwhile, and is dropped once its rows are saved
+  (`revise`). With the place it had at first, a page that opens offline would take the saved rows for newer
+  than the change, and show the text from before it. Left behind, it could bring back a deleted row once the
+  log starts again.
 - A change that is done and still there is not unsent. The page says so with a Web Lock for each
   (`finishedWrites`), so that no tab counts it, also when signing out, and no file waits for it. The browser
   lets go of the locks with the page, and the next page then counts what it sends again.

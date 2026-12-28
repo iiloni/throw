@@ -175,6 +175,55 @@ it('keeps a record of one that got through after it was taken out', async () => 
   expect(vi.getTimerCount()).toBe(0);
 });
 
+it('keeps a record as it was made while it waited, and none that was dropped', async () => {
+  const { device, work, finished } = open('mine');
+  await finished.finish(['1'], 'first');
+  await finished.split('2', '2:a', 'part');
+  await finished.split('2', '2:b', 'other part');
+  expect(await finished.revise('1', (record) => `${record}, moved`)).toBe(true);
+  expect(await finished.revise('2:a', () => null)).toBe(true);
+  expect(await finished.revise('2:a', () => 'again')).toBe(false);
+  work();
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(device.kept).toEqual({ 1: 'first, moved', '2:b': 'other part' });
+  // It is on the device by now.
+  expect(await finished.revise('1', () => null)).toBe(false);
+});
+
+it('revises a record that is being stored only once that has ended', async () => {
+  const { device, finished } = open('mine');
+  let fail = () => {};
+  device.save.mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        fail = () => reject(new DOMException('Full', 'QuotaExceededError'));
+      }),
+  );
+  const finishing = finished.finish(['1'], 'first');
+  const revise = vi.fn(() => 'moved');
+  const revising = finished.revise('1', revise);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(revise).not.toHaveBeenCalled();
+  fail();
+  expect(await finishing).toBe(false);
+  expect(await revising).toBe(true);
+  expect(revise).toHaveBeenCalledWith('first');
+});
+
+it('has no timer left, and no longer wait, once all that waited was dropped', async () => {
+  const { device, finished } = open('mine', { works: true });
+  await finished.takeOut('1');
+  device.stores = false;
+  await finished.finish(['1'], 'record');
+  await finished.revise('1', () => null);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(vi.getTimerCount()).toBe(0);
+  await finished.store(['2']);
+  device.stores = true;
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(device.stored).toEqual(['2']);
+});
+
 it('stores nothing and says nothing while the account is signing out, but does so if it stays', async () => {
   const { device, work, finished } = open('mine');
   device.leaving = true;
