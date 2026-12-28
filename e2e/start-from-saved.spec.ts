@@ -1,7 +1,8 @@
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { addWorkspace, card, workspaceFixture } from './board-helpers';
 import { expect, type Page, test } from './fixtures';
-import { APP_LOAD_TIMEOUT } from './helpers';
+import { APP_LOAD_TIMEOUT, createAccount } from './helpers';
 
 // A page starts with the rows an earlier one saved, and asks the server only for what has changed since
 // (ADR 0002). Here nothing of the app is open while it changes.
@@ -96,4 +97,147 @@ test('what a removed workspace held is gone at the next start', async ({ page, i
   const { projects, statuses } = await rows(page);
   for (const { shown, saved } of [projects!, statuses!]) expect(saved).toEqual(shown);
   expect(projects?.shown).not.toContain(other.project);
+});
+
+/**
+ * Runs SQL on this checkout's database: nothing in the app adds or removes a member yet. Postgres can
+ * hold back the last commit on a quiet server, so another follows, as `db/walNudge.ts` does.
+ */
+const sql = (statement: string) =>
+  execFileSync(
+    './scripts/dev.sh',
+    [
+      ...['psql', '-v', 'ON_ERROR_STOP=1', '-c', statement],
+      ...['-c', "SELECT pg_logical_emit_message(true, 'throw_nudge', '')"],
+    ],
+    { stdio: ['ignore', 'pipe', 'pipe'] },
+  );
+
+/** Takes the page to the background or brings it back, as Electric's client is told of it. */
+const setHidden = (page: Page, hidden: boolean) =>
+  page.evaluate((hidden) => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+
+test.describe('the rows of a workspace someone was removed from', () => {
+  test.skip(({ isMobile }) => isMobile, 'What the device keeps does not depend on the layout.');
+  test.slow();
+
+  /** A device with the rows of the user's own workspace and of one that another user shares. */
+  async function visited(page: Page) {
+    const { ids, user } = await workspaceFixture(page);
+    const tasks = Object.values(ids).sort();
+    await expect
+      .poll(async () => (await rows(page)).tasks, { timeout: APP_LOAD_TIMEOUT })
+      .toEqual({ shown: tasks, saved: tasks });
+    const own = await rows(page);
+    const other = await addWorkspace(page, (await createAccount(page.request)).headers);
+    sql(
+      `INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ('${other.workspace}', '${user.id}', 'member')`,
+    );
+    const added = { workspaces: 1, projects: 1, statuses: 4, tasks: 1 };
+    await expect
+      .poll(
+        async () => {
+          const now = await rows(page);
+          return TABLES.map((table) => now[table]!.saved.length - own[table]!.saved.length);
+        },
+        { timeout: APP_LOAD_TIMEOUT },
+      )
+      .toEqual(TABLES.map((table) => added[table]));
+    await page.goto('about:blank');
+    return {
+      own,
+      address: `/w/${other.workspace}/board`,
+      remove: () =>
+        sql(
+          `DELETE FROM workspace_members WHERE workspace_id = '${other.workspace}' AND user_id = '${user.id}'`,
+        ),
+    };
+  }
+
+  /** Opens the shared workspace in a tab that has gone on from the device's rows. */
+  async function open(page: Page, address: string) {
+    const asked = askedFrom(page);
+    await page.goto(address);
+    await expect(card(page, 'Paint the shed')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+    for (const table of TABLES)
+      await expect
+        .poll(() => asked[table]?.length, { timeout: APP_LOAD_TIMEOUT })
+        .toBeGreaterThan(1);
+    for (const table of TABLES) expect(asked[table], table).not.toContain('-1');
+  }
+
+  type Rows = Awaited<ReturnType<typeof rows>>;
+  async function expectGone(page: Page, own: Rows) {
+    await expect.poll(() => rows(page), { timeout: APP_LOAD_TIMEOUT }).toEqual(own);
+    await expect(card(page, 'Paint the shed')).toHaveCount(0);
+  }
+
+  test('go from an open tab', async ({ page }) => {
+    const { own, address, remove } = await visited(page);
+    await open(page, address);
+    remove();
+    await expectGone(page, own);
+  });
+
+  test('go at the next start, which leaves the device with rows to go on from', async ({
+    page,
+  }) => {
+    const { own, address, remove } = await visited(page);
+    remove();
+    await page.goto(address);
+    await expectGone(page, own);
+    await page.goto('about:blank');
+    const asked = askedFrom(page);
+    await page.goto(address);
+    for (const table of TABLES)
+      await expect
+        .poll(() => asked[table]?.length, { timeout: APP_LOAD_TIMEOUT })
+        .toBeGreaterThan(1);
+    await expectGone(page, own);
+    for (const table of TABLES) expect(asked[table], table).not.toContain('-1');
+  });
+
+  test('go from a tab that is hidden just as it hears of that', async ({ page }) => {
+    const { own, address, remove } = await visited(page);
+    // Electric calls off its requests then, also the one whose answer is in and not yet used.
+    await page.addInitScript(() => {
+      const read = Response.prototype.text;
+      Response.prototype.text = async function () {
+        const body = await read.call(this);
+        if (this.url.includes('/api/shapes/tasks') && /"event":\s*"move-out"/.test(body)) {
+          Response.prototype.text = read;
+          Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+          document.dispatchEvent(new Event('visibilitychange'));
+        }
+        return body;
+      };
+    });
+    await open(page, address);
+    remove();
+    await page.waitForFunction(() => document.hidden, undefined, { timeout: APP_LOAD_TIMEOUT });
+    // Time for the tab to use the answer, if it does.
+    await page.waitForTimeout(500);
+    await setHidden(page, false);
+    await expectGone(page, own);
+  });
+
+  test('go from a hidden tab too, after another tab has saved that they are gone', async ({
+    page,
+    context,
+  }) => {
+    const { own, address, remove } = await visited(page);
+    await open(page, address);
+    const tab = await context.newPage();
+    await open(tab, address);
+    await setHidden(page, true);
+    remove();
+    await expectGone(tab, own);
+    expect((await rows(page)).tasks?.shown).not.toEqual(own.tasks?.shown);
+    await setHidden(page, false);
+    await expectGone(page, own);
+    await expectGone(tab, own);
+  });
 });
