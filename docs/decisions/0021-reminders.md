@@ -50,6 +50,7 @@ the reminder, task, parent and project while checking eligibility, skips missed
 repeats, and commits the next wall time, next instant and last ring before sending.
 Delivery is best effort. A crash, push service rejection, rate limit or timeout can
 lose that ring. The next tick and a process restart both use the committed schedule.
+A server that is stopped commits no more of them, and has up to 8 seconds to send the one it has.
 
 An in-app backup restore closes admission to the scheduler, drops any push still
 being claimed and waits for in-flight deliveries before replacing the database.

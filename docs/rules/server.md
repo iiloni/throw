@@ -37,6 +37,10 @@ paths:
   development and is blocked in production until the policy allows it.
 - The first signup becomes admin. Further signups need invites (`REGISTRATION=closed`, the
   default; ADR 0018). Dev stacks set `REGISTRATION=open`.
+- The server stops within 8 seconds, as Docker kills it after 10. Work that runs outside a request is
+  started and stopped in `index.ts`: at the signal if the next start finds what is left of it in the
+  database, and only after the last requests if they hand it something that is kept nowhere. It may be cut
+  off at any moment all the same.
 - `./scripts/dev.sh generate` makes the migration for an edit to `src/db/schema.ts`. Commit the
   generated SQL and journal. Only one agent changes the schema at a time (Drizzle migrations are
   numbered; see `WORKTREES.md`).

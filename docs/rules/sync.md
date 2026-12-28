@@ -90,8 +90,9 @@ rows needs a case in `refusedOf` (`lib/discardPlan.ts`), and a row in the table 
 - Postgres 16 and later can leave Electric waiting up to 20 seconds for a commit on a quiet
   server, until the release after 17.12 and 18.7. `db/walNudge.ts` checks 250 ms after a
   transaction whether Postgres is behind, and wakes it with an empty commit if so. A role that may
-  not see that goes by whether anything was written. Write synced tables in `db.transaction`, as
-  `currentTxid` already requires; a bare `db.update` is not covered.
+  not see that goes by whether anything was written. The look for due reminders is a transaction too, at
+  every start and each 10 seconds, which covers a stop that came before that check. Write synced
+  tables in `db.transaction`, as `currentTxid` already requires; a bare `db.update` is not covered.
 - Electric deadlocks with a write if it has to set `REPLICA IDENTITY FULL` when a table's first shape
   opens, so `db/replicaIdentity.ts` sets it with the migrations, before every server start. It reads
   the tables from `SHAPES`, those in a `where`'s subquery included, so a new shape needs no entry
