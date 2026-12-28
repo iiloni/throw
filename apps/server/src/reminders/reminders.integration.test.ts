@@ -272,6 +272,15 @@ describe.skipIf(!base)('personal task reminders against Postgres', () => {
     },
   );
 
+  // `db/walNudge.ts` checks after each transaction that Electric gets the last changes. A stop can come
+  // before the check after the last write, and nothing else makes one on a quiet server that starts.
+  it('looks in a transaction, also when nothing is due', async () => {
+    const begin = vi.spyOn(sql, 'begin');
+    await fireDueReminders(new Date());
+    expect(begin).toHaveBeenCalledOnce();
+    begin.mockRestore();
+  });
+
   it('drains an in-flight push before a live restore and admits no new claim meanwhile', async () => {
     const push = await import('../push');
     const operations = await import('../backups/operations');
