@@ -1,6 +1,7 @@
 import { card, taskRow, workspaceFixture } from './board-helpers';
 import { expect, type Page, test } from './fixtures';
-import { APP_LOAD_TIMEOUT } from './helpers';
+import { APP_LOAD_TIMEOUT, holdTaskSaves } from './helpers';
+import { endOpenRequests } from './server-connection';
 
 // Something in front of the server can answer 401, which says nothing about the session (ADR 0003).
 
@@ -137,4 +138,94 @@ test('tables that a proxy refuses read as offline, though the check gets through
   await expect(status(page, 'Offline')).toBeHidden({ timeout: 30_000 });
   await rename(page, id, 'Bake rye');
   await expectSaved(page, headers, id);
+});
+
+/** Refuses tables in an open app, whose requests the server holds while nothing changes. */
+async function refuseTables(page: Page) {
+  let refuses = (_table: string) => true;
+  const refused = new Map<string, number>();
+  await page.route('**/api/shapes/**', (route) => {
+    const table = new URL(route.request().url()).pathname.split('/').at(-1)!;
+    if (!refuses(table)) return route.fallback();
+    refused.set(table, (refused.get(table) ?? 0) + 1);
+    return route.fulfill(signInPage);
+  });
+  await endOpenRequests(page);
+  for (const table of ['workspaces', 'tasks', 'tags', 'comments', 'notifications'])
+    await expect.poll(() => refused.get(table), { timeout: APP_LOAD_TIMEOUT }).toBeGreaterThan(0);
+  await expect(status(page, 'Offline')).toBeVisible();
+  return {
+    timesRefused: (table: string) => refused.get(table) ?? 0,
+    /** From now on the proxy refuses only the tables that this says. */
+    refuseOnly: (next: (table: string) => boolean) => {
+      refuses = next;
+    },
+  };
+}
+
+test('the app is online again soon after a proxy lets its tables through, though nothing changes', async ({
+  page,
+}) => {
+  await workspaceFixture(page);
+  await waitForSavedBoard(page);
+  const proxy = await refuseTables(page);
+  // Until the tables wait for some time between tries.
+  await expect
+    .poll(() => proxy.timesRefused('tasks'), { timeout: 30_000 })
+    .toBeGreaterThanOrEqual(3);
+
+  proxy.refuseOnly(() => false);
+  // A build's server holds a table's request for 20 seconds, which must not be waited for.
+  await expect(status(page, 'Offline')).toBeHidden({ timeout: 12_000 });
+  // The tables have answered, so "Syncing…" has no silence to wait for (`SILENCE_MS`).
+  await expect(page.locator('[data-syncing]')).toBeHidden({ timeout: 2500 });
+});
+
+test('the app stays offline while a proxy still refuses one of its tables', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'What the app asks does not depend on the layout.');
+  test.slow();
+  await workspaceFixture(page);
+  await waitForSavedBoard(page);
+  const proxy = await refuseTables(page);
+  await page.evaluate(() => {
+    const seen = window as unknown as { wasOnline: boolean };
+    seen.wasOnline = false;
+    setInterval(() => {
+      const texts = [...document.querySelectorAll('[role=status]')].map((each) => each.textContent);
+      if (!texts.some((text) => text?.includes('Offline'))) seen.wasOnline = true;
+    }, 20);
+  });
+  proxy.refuseOnly((table) => table === 'tags');
+  const before = proxy.timesRefused('tags');
+  await expect
+    .poll(() => proxy.timesRefused('tags'), { timeout: 45_000 })
+    .toBeGreaterThan(before + 2);
+  expect(await page.evaluate(() => (window as unknown as { wasOnline: boolean }).wasOnline)).toBe(
+    false,
+  );
+  proxy.refuseOnly(() => false);
+  await expect(status(page, 'Offline')).toBeHidden({ timeout: 16_000 });
+});
+
+test('a slow device shows its own rows in the end while a proxy refuses the tables', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'How the device is read does not depend on the layout.');
+  test.slow();
+  await workspaceFixture(page);
+  await waitForSavedBoard(page);
+  await page.route('**/api/shapes/**', (route) => route.fulfill(signInPage));
+  const release = await holdTaskSaves(page);
+  await page.reload();
+  await expect(status(page, 'Offline')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  // A page gives a database that answers nothing ten seconds before it counts on the server.
+  await page.waitForTimeout(13_000);
+  await expect(card(page, 'Bake bread')).toBeHidden();
+  await release();
+  await expect(card(page, 'Bake bread')).toBeVisible();
+  await expect(status(page, 'Offline')).toBeVisible();
 });
