@@ -47,7 +47,9 @@ The `.env`, TLS/proxy configuration and `schedule.json` are not part of the data
 Retention is independent per kind. Manual backups cannot be evicted by the daily schedule.
 Schedules live beside backups and survive database restore. A failed scheduled attempt is
 reported and retried the following day, rather than every minute. A server that was off at the
-scheduled time makes the backup when it starts, also when that is after midnight. Only one app process may
+scheduled time makes the backup when it starts, also when that is after midnight. Turning the schedule on,
+or moving its time, starts it the next time that time comes, unless that day's has run already. That also
+goes for a backup that is only about to begin when the schedule is changed. Only one app process may
 manage a given backup directory; host CLI operations must not overlap app backup/restore jobs.
 
 Standalone Compose mounts `backup_data` at `/data/backups`. Set `THROW_BACKUPS_MOUNT` to an

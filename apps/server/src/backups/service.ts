@@ -94,27 +94,32 @@ function end() {
 const reason = (error: unknown) =>
   error instanceof BackupError ? error.message : 'It failed unexpectedly. See the server log.';
 
+/** Ends a scheduled backup that is not to begin after all. Nothing failed. */
+const NOT_BEGUN = new BackupError('The scheduled backup did not begin.');
+
 /**
  * Claims the server before its first await, so a caller can tell at once that it started.
- * `first` runs once the server is claimed.
+ * `first` runs once the server is claimed, and says how many of the kind to keep.
  */
-export async function runBackup(
-  kind: 'manual' | 'scheduled',
-  keep?: number,
-  first?: () => Promise<void>,
-) {
+export async function runBackup(kind: 'manual' | 'scheduled', first?: () => Promise<number>) {
   begin('backup');
   try {
     await looking;
-    await first?.();
+    const keep = await first?.();
     const name = await createBackup(backupConfig, {
       kind,
       includeAttachments: env.BACKUP_ATTACHMENTS,
     });
-    if (keep) await pruneAfterBackup(backupConfig, name, keep);
+    if (keep) {
+      // An admin can have raised it while the backup was made. A lower one waits for the next
+      // backup: a file that cannot be read gives the default, which must not remove any.
+      const { schedule } = await readSchedule(backupConfig.backupsDir);
+      await pruneAfterBackup(backupConfig, name, Math.max(keep, schedule.keep));
+    }
     lastBackup = { finishedAt: new Date().toISOString(), name, error: null };
     return name;
   } catch (error) {
+    if (error === NOT_BEGUN) throw error;
     if (!(error instanceof BackupError)) console.error('Backup failed', error);
     lastBackup = { finishedAt: new Date().toISOString(), name: null, error: reason(error) };
     throw error;
@@ -188,8 +193,26 @@ export async function restorableBackup(name: string) {
   return item;
 }
 
-export async function saveSchedule(schedule: BackupSchedule, now = new Date()) {
-  const previous = await readSchedule(backupConfig.backupsDir);
+let scheduleFree: Promise<unknown> = Promise.resolve();
+
+/**
+ * Runs what changes `schedule.json`, one at a time and from what the file holds by then: an admin
+ * can save the schedule while a scheduled backup notes its day.
+ */
+function changeSchedule<T>(change: (state: ScheduleState) => Promise<T>) {
+  const changed = scheduleFree.then(async () =>
+    change(await readSchedule(backupConfig.backupsDir)),
+  );
+  scheduleFree = changed.catch(() => {});
+  return changed;
+}
+
+export const saveSchedule = (schedule: BackupSchedule, now = new Date()) =>
+  changeSchedule((previous) =>
+    writeSchedule(backupConfig.backupsDir, withSchedule(previous, schedule, now)),
+  );
+
+function withSchedule(previous: ScheduleState, schedule: BackupSchedule, now: Date): ScheduleState {
   const before = previous.schedule;
   const moved =
     (schedule.enabled && !before.enabled) ||
@@ -201,36 +224,55 @@ export async function saveSchedule(schedule: BackupSchedule, now = new Date()) {
   // Today's has run already when its time moves to later today.
   const ranToday = previous.ran && previous.lastRunDate === backupDay(schedule, now).date;
   const state = moved && !ranToday ? { lastRunDate: latest, ran: false } : previous;
-  await writeSchedule(backupConfig.backupsDir, { ...state, schedule });
+  return { ...state, schedule };
 }
 
 /** Set once the server stops: a backup started then would be cut off, and its day lost. */
 let ending = false;
-const NOT_BEGUN = new BackupError('The server stopped before the backup began.');
 /** The run last tried, for when a directory that cannot be written to cannot keep it either. */
 let attempted = '';
 
-export async function runDueBackup(now = new Date()) {
-  const state = await readSchedule(backupConfig.backupsDir);
-  const due = backupDueDate(state.schedule, state.lastRunDate, now);
-  const { time, timeZone, keep } = state.schedule;
-  const run = `${due} ${time} ${timeZone}`;
-  if (ending || !due || run === attempted || isBusy()) return;
-  attempted = run;
-  // Recorded first, so a backup that fails is reported once rather than retried each minute,
-  // and only once the server is claimed, so a manual backup cannot take the day's turn.
-  const name = await runBackup('scheduled', keep, async () => {
+/** The run that is due at `now`, or null. */
+function dueRun({ schedule, lastRunDate }: ScheduleState, now: Date) {
+  const date = backupDueDate(schedule, lastRunDate, now);
+  return date && { date, id: `${date} ${schedule.time} ${schedule.timeZone}` };
+}
+
+/**
+ * Notes that the day has its backup, and says how many to keep. It has waited for a look at what a
+ * restore left, so the server may be stopping by now, or an admin may have moved the schedule or
+ * turned it off. Then there is no backup, and the file is left as it was for the next one.
+ */
+const noteRun = (now: Date) =>
+  changeSchedule(async (state) => {
+    const run = dueRun(state, now);
     // What is wrong with the directory is for the backup itself to say.
     const note = (next: ScheduleState) =>
       writeSchedule(backupConfig.backupsDir, next).catch(() => {});
-    // It can have waited until now for a look at what a restore left.
-    if (ending) throw NOT_BEGUN;
-    await note({ ...state, lastRunDate: due, ran: true });
-    if (!ending) return;
-    await note(state);
+    if (!ending && run) {
+      attempted = run.id;
+      await note({ ...state, lastRunDate: run.date, ran: true });
+      if (!ending) return state.schedule.keep;
+      // Nobody has changed the file since: that waits for its turn.
+      await note(state);
+    }
+    attempted = '';
     throw NOT_BEGUN;
   });
-  console.log(`Scheduled backup saved as ${name}`);
+
+/** `at` stands in for the clock, which can pass midnight while the backup waits. */
+export async function runDueBackup(at?: Date) {
+  const run = dueRun(await readSchedule(backupConfig.backupsDir), at ?? new Date());
+  if (ending || !run || run.id === attempted || isBusy()) return;
+  attempted = run.id;
+  try {
+    // Noted first, so a backup that fails is reported once rather than retried each minute,
+    // and only once the server is claimed, so a manual backup cannot take the day's turn.
+    const name = await runBackup('scheduled', () => noteRun(at ?? new Date()));
+    console.log(`Scheduled backup saved as ${name}`);
+  } catch (error) {
+    if (error !== NOT_BEGUN) throw error;
+  }
 }
 
 /** Checks the schedule each minute. A missed day is caught up when the server next runs. */
@@ -239,10 +281,9 @@ export function startBackupSchedule() {
     // A restore killed by a restart left its copy of the data only just before this start.
     if (!isBusy()) clearStaleWork(backupConfig.backupsDir).catch(() => {});
     lookForLeftScratch();
-    return runDueBackup().catch((error: unknown) => {
-      // The next start makes it.
-      if (error !== NOT_BEGUN) console.error('Scheduled backup failed', error);
-    });
+    return runDueBackup().catch((error: unknown) =>
+      console.error('Scheduled backup failed', error),
+    );
   };
   looksLeft = LOOKS;
   ending = false;
