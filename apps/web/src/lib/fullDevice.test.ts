@@ -584,6 +584,25 @@ describe('a device that cannot store how a try went', { timeout: 30_000 }, () =>
     },
   );
 
+  it.each(['true', 'counting 1'])(
+    'shows what the server has in a tab that opens while another signs the account out (%s)',
+    async (mark) => {
+      mocks.request.mockReset().mockResolvedValue({ txid: null, appliedTxid: 7 });
+      await create('Kitchen');
+      await pass(100);
+      expect(await taken()).toHaveLength(1);
+      setMark(mark);
+      // It does not get the outbox.
+      isTaken = true;
+      await load();
+      expect(collections.tagsCollection.get(id)?.name).toBe('Kitchen');
+      // The sign-out is cut short.
+      setMark(null);
+      await pass(1000);
+      expect(collections.tagsCollection.get(id)?.name).toBe('Kitchen');
+    },
+  );
+
   it('never brings back what a sign-out has deleted', async () => {
     const empty = refuse('put', 'delete');
     empty();
