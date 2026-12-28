@@ -19,7 +19,10 @@ const pending = (page: Page) =>
     return getSyncStatus().pending as number;
   });
 
-/** Has the outbox try again now, as returning to the app does, rather than after its wait. */
+/**
+ * Has the outbox try again now, as returning to the app does, rather than after its wait. Does nothing
+ * while a try is under way: if that one fails, the wait after it is as long as ever.
+ */
 const retry = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event('online')));
 
 const blockedNow = (page: Page) => page.getByRole('status').filter({ hasText: 'Blocked' });
@@ -41,8 +44,14 @@ const waitingFiles = (page: Page) =>
     return uploads.length as number;
   });
 
-/** How many changes in the device's outbox are marked as discarded, for the next page to drop. */
-const storedDiscards = (page: Page) =>
+interface StoredChange {
+  /** How many tries have failed. Stored once the outbox has set the time for the next one. */
+  retryCount: number;
+  metadata?: { discarded?: boolean };
+}
+
+/** The changes in the device's outbox. */
+const storedChanges = (page: Page) =>
   page.evaluate(async () => {
     const { signedInUserId } = await import(/* @vite-ignore */ '/src/lib/collections.ts');
     const outbox = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -56,11 +65,18 @@ const storedDiscards = (page: Page) =>
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
       });
-      return values.filter((value) => JSON.parse(value).metadata?.discarded === true).length;
+      return values.map((value) => JSON.parse(value) as StoredChange);
     } finally {
       outbox.close();
     }
   });
+
+/** How many changes in the device's outbox are marked as discarded, for the next page to drop. */
+const storedDiscards = async (page: Page) =>
+  (await storedChanges(page)).filter(({ metadata }) => metadata?.discarded === true).length;
+
+/** How many tries of the only change in the outbox have failed, as far as the app is done with them. */
+const failedTries = async (page: Page) => (await storedChanges(page))[0]?.retryCount ?? 0;
 
 const unsaved = (page: Page) => page.getByText('A change could not be saved');
 
@@ -91,6 +107,8 @@ test('a change that a proxy refuses is kept, and sent once it lets it through', 
     await expect.poll(() => answered).toBeGreaterThanOrEqual(count);
     await expect(card(page, 'Bake rye')).toBeVisible();
     expect(await pending(page)).toBe(1);
+    // The answer has only left by now, and a retry before the app is done with it is lost.
+    await expect.poll(() => failedTries(page)).toBeGreaterThanOrEqual(count);
     await retry(page);
   }
   await expect
