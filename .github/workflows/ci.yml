@@ -332,7 +332,7 @@ jobs:
         env:
           THROW_STACK: production
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/e2e-report/shard.json
-        run: ./scripts/dev.sh e2e --project=$PROJECT --shard=${{ matrix.shard }}/${{ strategy.job-total }} --workers=1 --reporter=list,json --output=test-results/shard
+        run: ./scripts/dev.sh e2e --project=$PROJECT --shard=${{ matrix.shard }}/${{ strategy.job-total }} --workers=2 --reporter=list,json --output=test-results/shard
       # All applicable projects (including API), no empty shards.
       - if: env.PROJECT == 'selected'
         env:

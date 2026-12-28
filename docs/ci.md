@@ -25,7 +25,8 @@ areas, deletions of code, ambiguous paths and unreadable diffs take the full pla
 go without the Android build. The spec filter accepts simple filenames only.
 The check runner runs ordinary unit tests once. The first mobile shard runs the server's
 `*.integration.test.ts` files beside Postgres and the API project when required. Each of
-the three desktop and three mobile shards gets its own stack and one Playwright worker.
+the three desktop and three mobile shards gets its own stack and runs two tests at once. The API
+project, the `@development` tests and a run of only changed specs go one test at a time.
 Mobile E2E emulates Android in Chromium. The browser tests run against
 [a production build](#the-production-build).
 
@@ -134,7 +135,9 @@ repeats it starts at once.
 
 - **Tests run without retries**, so one failure fails the run. The other tests still finish, which
   shows how often it fails.
-- Each machine runs one test at a time, as in CI (`WORKERS` in `e2e.yml`).
+- Each machine runs two tests at once on the production build, as CI's shards do, and one on the
+  development server (`WORKERS` in `e2e.yml`). Repeats of one test can overlap each other, and
+  `@api` tests too, which CI runs one at a time.
 - [The script](../scripts/chosen-e2e.ts) divides either the repeats or the files over the
   machines, whichever is done sooner. It never starts a machine without work.
 - With the production build, the tests tagged `@development` are left out, and the plan names the
@@ -483,7 +486,8 @@ maintainer looks at them, or has an agent do it:
 - **It is red, so something failed again:** treat it as a real fault. The run's summary names it. If
   the summary names nothing, the job's own setup broke: rerun the failed jobs as below.
 - **It is green, so nothing did:** rerun the failed jobs once they have all ended, with
-  `gh run rerun <run id> --failed`. If they fail again, treat it as a real fault.
+  `gh run rerun <run id> --failed`. If they fail again, treat it as a real fault. The repeats run
+  alone, so green doesn't rule out a fault that only shows with a second test on the machine.
 - **It was skipped**, for example because a job was cancelled: rerun the failed jobs as well.
 - **No full run started:** start one with `gh workflow run ci.yml --ref main`.
 

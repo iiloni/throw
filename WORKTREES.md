@@ -142,10 +142,11 @@ or the container's `pnpm check` directly bypasses it.
 Each run recreates the app container and waits for it to be healthy, clearing Vite's HMR
 module timestamps so test imports share the app's state. The database and Electric stay running.
 
-CI runs each Playwright project on its own runner with its own stack and one worker; the
-`api` project (tests that only call the server) runs beside the Android project. To reproduce
-a failure, run that project the same way:
-`./scripts/dev.sh e2e-production <file> --project=android --workers=1`.
+CI splits the desktop and Android projects over runners with a stack each and two workers; the
+`api` project (tests that only call the server) runs beside the Android project with one. To
+reproduce a failure, run that project the same way:
+`./scripts/dev.sh e2e-production <file> <another file> --project=android --workers=2`. The tests
+of one file run one after another, so a second file gives the load that CI has.
 
 ## Shared settings
 

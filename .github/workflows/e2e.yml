@@ -39,8 +39,9 @@ permissions:
 # No concurrency group: runs on one branch are separate questions, and none replaces another.
 
 env:
-  # Tests at once on each machine, the same as `--workers` in ci.yml.
-  WORKERS: 1
+  # Tests at once on each machine, the same as ci.yml's shards: two on the production build, one on
+  # the development server.
+  WORKERS: ${{ inputs.build == 'production' && 2 || 1 }}
   # Inputs reach a command only from here.
   SPECS: ${{ inputs.specs }}
   NAME: ${{ inputs.name }}
