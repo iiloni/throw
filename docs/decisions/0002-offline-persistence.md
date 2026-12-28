@@ -129,6 +129,41 @@ that is still away gets no extra request from the outbox.
   change that is done cannot be removed (below). An outbox that is gone, as after a sign-out in another
   tab, does stop, and nothing is stored in it again.
 
+**A change that gets no answer is given up and sent again, if a late copy of it does no harm.** A server
+or a network that vanishes without closing the connection leaves a request open for as long as the browser
+waits, and every change behind it waits too. The outbox gives such a request up (`lib/unanswered.ts`), but
+the first copy may still reach the server after the second try and a newer change. So this is only for
+the kinds of which a late copy changes nothing. `replays.integration.test.ts` checks both columns against
+Postgres.
+
+| Given up and sent again | Waited for: a late copy undoes a newer change |
+| --- | --- |
+| Every edit of a task, its moves, tags, parent, trashing and restoring included: the server knows it by its change id | Anything new, a relation included: it would be back after it was deleted |
+| Deleting a comment, reaction, relation, tag or workspace: what is made later has another id | An edit of a comment, tag, status, project, workspace or file: it carries no id, so the last to arrive stands |
+| Comments and notifications that were read: the time only moves forward | Setting and removing a reminder, which goes by its task |
+| | Deleting a task or project for good, and removing a file: it may have been restored in the meantime |
+| | Deleting a status: the first copy can be refused while the status is in use, and a late one not |
+
+- It takes a time limit and an answer. 40 seconds are enough if the server has been away since the request
+  left, or a table failed and got through again, and otherwise it takes two minutes. Then the server has
+  to give a table's rows, and five seconds later the request is given up. A server that is away therefore
+  gets nothing extra, but for one try if it went in those five seconds.
+- Neither would do alone. A return shows nothing about an outage that nobody noticed, and would cut off a
+  long description that is still being sent. A limit alone would send to a server that is away.
+- Two minutes is past the one after which most proxies answer for a slow server themselves. A server that
+  gives rows but takes longer than that for a change gets the change again.
+- On top of that comes the time to send it at 8 KB a second: some two minutes for each megabyte. The
+  limit doubles each time the same request is given up, up to eight times as long, so one that is only slow
+  gets through. That is past the five minutes after which the server ends a request still arriving.
+- The check alone does not count as an answer, since it works while the database is away. A hidden tab asks
+  for no tables, so it gives up only once it is seen again. Tables that are cut off in the same way as the
+  change get no answer either, until the browser ends their requests.
+- The next try follows at once (`tryOnceMore`). It says neither that the device is offline nor that the
+  change was refused. A tab without the outbox waits on, as it would have to undo the change.
+- Nothing is given up while the account signs out, since the first copy may still get through and a second
+  one would be kept. A change that the user discards meanwhile is waited for too: its next try would drop
+  it, and the first copy could then bring it back.
+
 **Finished changes leave the outbox in the order they were done**, also on a device that is full or whose
 storage fails for a while. One that stays there is sent again by the next page, which cannot tell that it
 is done. Had a newer one left before it, the older would undo that on the server: an old name comes back, or
@@ -221,7 +256,7 @@ All of it is one IndexedDB transaction. Until then:
 - It does not depend on what the last try met. Offline it is made at once.
 - It waits while a sign-out counts the changes, like any other.
 
-An earlier try may have arrived, with only its answer lost. If the change has streamed since, what needs it
+An earlier try may have arrived, with only its answer lost, or still arrive after it was given up. If the change has streamed since, what needs it
 stays. If not, that goes, and the change itself shows again as it streams.
 
 **A refused value goes with its write.** Each queued update holds the whole row its page had, so the

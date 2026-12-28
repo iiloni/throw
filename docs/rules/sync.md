@@ -92,6 +92,10 @@ rows needs a case in `refusedOf` (`lib/discardPlan.ts`), and a row in the table 
   `onConnection` (`lib/localStore.ts`) for those. `e2e/sync-return.spec.ts` checks it.
 - The outbox's library hears of a return only between tries. `tryOnceMore` (`lib/collections.ts`) covers one
   during a try. It has to listen before the library does, or it would repeat the try that a return starts.
+- Only a request of which a late copy changes nothing may be given up while it waits for an answer
+  (`lib/unanswered.ts`, the table in ADR 0002). Before you pass `signalFor` to one more, show that in
+  `routes/replays.integration.test.ts`. One that has it has to stay so: a new task field goes by the
+  change id, and what a client makes again after a deletion gets a new id.
 - Electric's client ends a stream for good over a 4xx other than 409 and 429, and over an answer that is
   cut off or not Electric's. `compatibleShapeFetch` throws instead, so that the stream tries again. The
   shape proxy answers 502 when Electric refuses the server itself: a device would take a 401 for the end

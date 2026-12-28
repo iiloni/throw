@@ -159,6 +159,7 @@ import {
 } from './syncStatus';
 import { FOREVER, overlayId, type TakenMutation, TakenWrites } from './takenWrites';
 import { taskTimeline } from './timeline';
+import { type SignalFor, UnansweredError, unlessUnanswered } from './unanswered';
 import { writeRefusalMessage } from './writeRefusal';
 import {
   changeIdFor,
@@ -861,12 +862,26 @@ async function pushWrites({
           // The outbox stores it again if this try fails.
           Object.assign(transaction.metadata, { places: firstPlaces });
         }
-        if (isQueued) hasSent = watchWritesSent();
+        const sentSince = watchWritesSent();
+        if (isQueued) hasSent = sentSince;
         const places = await placesOf([mutation, ...carried]);
-        const sending = send(mutation, mutations, idempotencyKey, transaction.metadata);
-        if (!sending) return null;
-        const { request, waitOn } = sending;
-        return { places, waitOn, response: ownAnswer(await request) };
+        let waitOn: WritableCollection[] = [];
+        const request = (signalFor?: SignalFor) => {
+          const { metadata } = transaction;
+          const sending = send(mutation, mutations, idempotencyKey, metadata, signalFor);
+          if (sending) waitOn = sending.waitOn;
+          return sending && sending.request;
+        };
+        // What was sent directly is undone when it fails, so it is waited for.
+        const sending = isQueued
+          ? unlessUnanswered(
+              partOf(transaction.id, mutation.globalKey),
+              sentSince.beforeBack,
+              (abort) => giveUp(transaction.id, abort),
+              request,
+            )
+          : request();
+        return sending && { places, waitOn, response: ownAnswer(await sending) };
       });
       if (!sent) continue;
       const { places, response } = sent;
@@ -1284,13 +1299,15 @@ const isImplied = ({ collection, type }: PendingMutation, sent: PendingMutation)
 
 /**
  * The API call for one mutation, or null when there is nothing to send. `mutations` is the
- * whole write, since some rows travel with another's request (`carriedBy`).
+ * whole write, since some rows travel with another's request (`carriedBy`). Only a request whose late
+ * copy changes nothing may have `signalFor`, by which it can be given up (ADR 0002).
  */
 function send(
   mutation: PendingMutation,
   mutations: readonly PendingMutation[],
   idempotencyKey: string,
   metadata: Record<string, unknown> = {},
+  signalFor?: SignalFor,
 ): Sent | null {
   const key = String(mutation.key);
   if (mutation.collection.id === workspacesCollection.id) {
@@ -1308,7 +1325,7 @@ function send(
           : sending(api.updateWorkspace(key, changes), workspacesCollection);
       }
       case 'delete':
-        return sending(api.deleteWorkspace(key), workspacesCollection);
+        return sending(api.deleteWorkspace(key, signalFor), workspacesCollection);
     }
   }
   if (mutation.collection.id === projectsCollection.id) {
@@ -1385,17 +1402,21 @@ function send(
         return sending(api.updateTag(key, updateTagSchema.parse(changes)), tagsCollection);
       }
       case 'delete':
-        return sending(api.deleteTag(key), tagsCollection);
+        return sending(api.deleteTag(key, signalFor), tagsCollection);
     }
   }
   if (mutation.collection.id === taskTagsCollection.id) {
     const row = (mutation.type === 'delete' ? mutation.original : mutation.modified) as TaskTag;
     return sending(
       api
-        .updateTask(row.taskId, {
-          changeId: changeIdFor(idempotencyKey, key),
-          changes: { secondaryTags: [{ tagId: row.tagId, present: mutation.type !== 'delete' }] },
-        })
+        .updateTask(
+          row.taskId,
+          {
+            changeId: changeIdFor(idempotencyKey, key),
+            changes: { secondaryTags: [{ tagId: row.tagId, present: mutation.type !== 'delete' }] },
+          },
+          signalFor,
+        )
         .then(ownAnswer)
         .then((response) => {
           reportRefusedChanges(row.taskId, response.refused, changeIdFor(idempotencyKey, key));
@@ -1421,7 +1442,7 @@ function send(
         if (!body) return null;
         return sending(
           api
-            .updateTask(key, body)
+            .updateTask(key, body, signalFor)
             .then(ownAnswer)
             .then((response) => {
               if (body.changes.description) {
@@ -1478,7 +1499,7 @@ function send(
         // A relation is replaced, never edited.
         return null;
       case 'delete':
-        return sending(api.deleteTaskRelation(key), taskRelationsCollection);
+        return sending(api.deleteTaskRelation(key, signalFor), taskRelationsCollection);
     }
   }
   if (mutation.collection.id === commentsCollection.id) {
@@ -1493,7 +1514,7 @@ function send(
         return body ? sending(api.updateComment(key, body), commentsCollection) : null;
       }
       case 'delete':
-        return sending(api.deleteComment(key), commentsCollection);
+        return sending(api.deleteComment(key, signalFor), commentsCollection);
     }
   }
   if (mutation.collection.id === commentReactionsCollection.id) {
@@ -1509,7 +1530,7 @@ function send(
         // A reaction is added or removed, never edited.
         return null;
       case 'delete':
-        return sending(api.removeCommentReaction(key), commentReactionsCollection);
+        return sending(api.removeCommentReaction(key, signalFor), commentReactionsCollection);
     }
   }
   if (mutation.collection.id === attachmentsCollection.id) {
@@ -1542,12 +1563,15 @@ function send(
       (other) => other.collection.id === commentReadsCollection.id && other.type !== 'delete',
     );
     return sending(
-      api.markCommentReads({
-        reads: reads.map((read) => ({
-          taskId: String(read.key),
-          readAt: (read.modified as CommentRead).readAt,
-        })),
-      }),
+      api.markCommentReads(
+        {
+          reads: reads.map((read) => ({
+            taskId: String(read.key),
+            readAt: (read.modified as CommentRead).readAt,
+          })),
+        },
+        signalFor,
+      ),
       commentReadsCollection,
     );
   }
@@ -1566,6 +1590,7 @@ function send(
           })),
           metadata.notificationCatchUp,
         ),
+        signalFor,
       ),
       notificationsCollection,
     );
@@ -1581,6 +1606,8 @@ function send(
 function classifyWriteError(error: unknown, quiet: boolean): Error {
   // A protocol mismatch must never become a permanent rejection that discards local edits.
   if (error instanceof CompatibilityError) return new Error(error.message);
+  // The server answers other requests, so this says neither that it is away nor that it refused.
+  if (error instanceof UnansweredError) return new Error('No answer');
   if (error instanceof NonRetriableError) return reject(error.message, quiet);
   if (error instanceof z.ZodError) return reject('Invalid change', quiet);
   if (error instanceof BlockedError) return error;
@@ -1886,6 +1913,16 @@ async function tryOnceMore(isNeeded = () => true) {
   if (queuedWrites()[0]?.id !== trying?.id || !isNeeded()) return;
   sender?.resetRetryDelays();
   await sender?.executeAll();
+}
+
+/** Calls off the request that the outbox waits for, and has the change sent again. */
+function giveUp(id: string, abort: () => void) {
+  // Not while it is held, or it would wait here although this try may get through. Nor once it is
+  // discarded: it would be dropped in place of its next try, and this one could then bring it back.
+  if (mayNotSend(true) || discarded.has(id)) return;
+  // First, since it waits for the try that this ends. The outbox's own wait can be a minute long.
+  tryOnceMore().catch(() => {});
+  abort();
 }
 
 function reject(reason: string, quiet: boolean) {
