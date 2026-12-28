@@ -227,7 +227,7 @@ describe('the Android app’s database', () => {
     await load();
     const page = await openNotes('ada');
     await page.save('0_inf', { a: 'A' }, true);
-    await store.deleteLocalDatabase('bob');
+    await store.deleteLocalDatabase('bob', async () => true);
     expect([...device.files.keys()]).toEqual(['throw-ada']);
     await page.save('5_0', { a: 'A1' });
     expect(await page.rows()).toEqual({ a: 'A1' });
@@ -239,7 +239,7 @@ describe('the Android app’s database', () => {
     try {
       device.silent = true;
       const failed = vi.fn();
-      void page.local.destroy().catch(failed);
+      void page.local.destroy(async () => true).catch(failed);
       await vi.advanceTimersByTimeAsync(4000);
       expect(failed).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1000);
@@ -253,10 +253,10 @@ describe('the Android app’s database', () => {
   it('is deleted when its account signs out, and is new after signing in again', async () => {
     const page = await openNotes('ada');
     await page.save('0_inf', { a: 'A' }, true);
-    await page.local.destroy();
+    await page.local.destroy(async () => true);
     expect(device.files.size).toBe(0);
     device.opened = 0;
-    await store.deleteLocalDatabase('ada');
+    await store.deleteLocalDatabase('ada', async () => true);
     // As every later start asks: it must not make the file only to delete it.
     expect(device.opened).toBe(0);
     await load();

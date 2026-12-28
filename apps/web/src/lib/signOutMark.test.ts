@@ -7,13 +7,26 @@ let isHeld: typeof import('./signOutMark').isHeld;
 let isLeaving: typeof import('./signOutMark').isLeaving;
 let tellWhenHeld: typeof import('./signOutMark').tellWhenHeld;
 let noteSaving: typeof import('./signOutMark').noteSaving;
+let stillMarked: typeof import('./signOutMark').stillMarked;
+let storeSession: typeof import('./signOutMark').storeSession;
 let SETTLE_MS: number;
 let COUNT_LIMIT_MS: number;
 
 type Request = { mode: string; run: () => void };
 
-/** One lock, shared by some or held by one, in the order it was asked for. */
+/** Locks, each shared by some or held by one, in the order they were asked for. */
 function lockManager() {
+  const locks = new Map<string, ReturnType<typeof oneLock>>();
+  return {
+    request: (name: string, options: LockOptions, act: (lock: object | null) => unknown) => {
+      const lock = locks.get(name) ?? oneLock();
+      locks.set(name, lock);
+      return lock(options, act);
+    },
+  };
+}
+
+function oneLock() {
   const waiting: Request[] = [];
   let sharing = 0;
   let exclusive = false;
@@ -24,15 +37,17 @@ function lockManager() {
     next.run();
     grant();
   };
-  const request = (_name: string, options: LockOptions, act: () => unknown) =>
+  return (options: LockOptions, act: (lock: object | null) => unknown) =>
     new Promise((resolve, reject) => {
       const mode = options.mode ?? 'exclusive';
+      if (options.ifAvailable && (exclusive || sharing > 0 || waiting.length > 0))
+        return resolve(act(null));
       const entry = {
         mode,
         run: () => {
           if (mode === 'shared') sharing += 1;
           else exclusive = true;
-          Promise.resolve(act())
+          Promise.resolve(act({}))
             .then(resolve, reject)
             .finally(() => {
               if (mode === 'shared') sharing -= 1;
@@ -51,7 +66,6 @@ function lockManager() {
       waiting.push(entry);
       grant();
     });
-  return { request };
 }
 
 const count = vi.fn(async () => 0);
@@ -60,8 +74,17 @@ beforeEach(async () => {
   localStorage.clear();
   // A page that has counted nothing yet.
   vi.resetModules();
-  ({ COUNT_LIMIT_MS, countHeld, isHeld, isLeaving, noteSaving, SETTLE_MS, tellWhenHeld } =
-    await import('./signOutMark'));
+  ({
+    COUNT_LIMIT_MS,
+    countHeld,
+    isHeld,
+    isLeaving,
+    noteSaving,
+    SETTLE_MS,
+    stillMarked,
+    storeSession,
+    tellWhenHeld,
+  } = await import('./signOutMark'));
   count.mockReset().mockResolvedValue(0);
   vi.stubGlobal('navigator', { locks: lockManager() });
 });
@@ -162,5 +185,145 @@ describe('counting the changes of an account that is to be signed out', () => {
     expect(await countHeld('ada', 1, count)).toEqual({ pending: 2 });
     expect(await countHeld('ada', 2, count)).toBeNull();
     expect(isLeaving('ada')).toBe(true);
+  });
+});
+
+describe('signing in to an account', () => {
+  const mark = (value = 'true') => localStorage.setItem('mark:ada', value);
+  const store = vi.fn(async () => {});
+  /** Another tab holds what the device keeps of the account until the result is called. */
+  function holdStorage() {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    void navigator.locks.request('mark:ada', {}, () => held);
+    return release;
+  }
+  beforeEach(() => {
+    store.mockReset().mockResolvedValue();
+    vi.useFakeTimers();
+    // Fake timers do not reach the browser's own.
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const abort = new AbortController();
+      setTimeout(() => abort.abort(new DOMException('Too late', 'TimeoutError')), ms);
+      return abort.signal;
+    });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('takes no time when nobody is signing it out', async () => {
+    await storeSession('ada', store);
+    expect(store).toHaveBeenCalledOnce();
+    vi.stubGlobal('navigator', {});
+    void storeSession('ada', store);
+    expect(store).toHaveBeenCalledTimes(2);
+  });
+
+  it('waits for the tab that deletes its data, and for its last changes to arrive', async () => {
+    mark();
+    const release = holdStorage();
+    void storeSession('ada', store);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(store).not.toHaveBeenCalled();
+    release();
+    await vi.advanceTimersByTimeAsync(SETTLE_MS * 0.9);
+    expect(store).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(SETTLE_MS * 0.2);
+    expect(store).toHaveBeenCalledOnce();
+  });
+
+  it('does not wait for good, and is no longer signing out by the time it is stored', async () => {
+    mark();
+    holdStorage();
+    const seen: boolean[] = [];
+    store.mockImplementation(async () => void seen.push(isHeld('ada')));
+    void storeSession('ada', store);
+    await vi.advanceTimersByTimeAsync(19_900);
+    expect(isLeaving('ada')).toBe(true);
+    await vi.advanceTimersByTimeAsync(200);
+    // For the stuck tab to see before there is anything new to delete.
+    expect(isHeld('ada')).toBe(false);
+    expect(store).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(SETTLE_MS);
+    expect(seen).toEqual([false]);
+  });
+
+  it('calls off a sign-out that has yet to delete anything, with or without locks', async () => {
+    for (const navigator of [{ locks: lockManager() }, {}]) {
+      vi.stubGlobal('navigator', navigator);
+      store.mockClear();
+      mark();
+      const goesOn = stillMarked('ada');
+      expect(await goesOn()).toBe(true);
+      void storeSession('ada', store);
+      await vi.advanceTimersByTimeAsync(SETTLE_MS / 2);
+      expect(await goesOn()).toBe(false);
+      expect(store).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(SETTLE_MS);
+      expect(store).toHaveBeenCalledOnce();
+    }
+  });
+
+  it('keeps an update from loading the page over a session that is not stored yet', async () => {
+    const { isUpdateReloadBlocked } = await import('./useUpdateReloadBlocked');
+    mark();
+    void storeSession('ada', store);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(isUpdateReloadBlocked()).toBe(true);
+    await vi.advanceTimersByTimeAsync(SETTLE_MS);
+    expect(isUpdateReloadBlocked()).toBe(false);
+  });
+
+  it('lets others at its data again when it could not be stored', async () => {
+    store.mockRejectedValueOnce(new Error('Full'));
+    await expect(storeSession('ada', store)).rejects.toThrow('Full');
+    await navigator.locks.request('mark:ada', {}, store);
+    expect(store).toHaveBeenCalledTimes(2);
+  });
+
+  it('is seen by a tab that was asleep, though it hears of it late', async () => {
+    mark();
+    const goesOn = stillMarked('ada');
+    vi.setSystemTime(Date.now() + 60_000);
+    const asked = goesOn();
+    await vi.advanceTimersByTimeAsync(SETTLE_MS / 2);
+    localStorage.removeItem('mark:ada');
+    await vi.advanceTimersByTimeAsync(SETTLE_MS);
+    expect(await asked).toBe(false);
+  });
+
+  it('is waited for only once by a slow sign-out, however many steps are left', async () => {
+    mark();
+    const goesOn = stillMarked('ada');
+    vi.setSystemTime(Date.now() + 60_000);
+    const woke = Date.now();
+    const asked = (async () => {
+      for (let step = 0; step < 9; step += 1) await goesOn();
+      return Date.now() - woke;
+    })();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(await asked).toBe(SETTLE_MS);
+  });
+
+  it('is not signed out by a count that was stuck', async () => {
+    let answer = (_: number) => {};
+    count.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const counted = navigator.locks.request('mark:ada', {}, () => countHeld('ada', 5, count));
+    void storeSession('ada', store);
+    await vi.advanceTimersByTimeAsync(100);
+    // The sign-in has gone ahead.
+    localStorage.removeItem('mark:ada');
+    answer(0);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await counted).toEqual({ pending: null });
+    expect(isHeld('ada')).toBe(false);
   });
 });

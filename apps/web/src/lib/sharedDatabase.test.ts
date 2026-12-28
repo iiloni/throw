@@ -135,7 +135,7 @@ async function openTab() {
     close: async () => {
       openTabs.splice(openTabs.indexOf(tab), 1);
       await collection.cleanup();
-      await local.destroy();
+      await local.destroy(async () => true);
     },
   };
   openTabs.push(tab);

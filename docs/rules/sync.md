@@ -49,8 +49,9 @@ paths:
    request but a `GET` meanwhile. What a sign-out itself asks of the server, and a `POST` that only reads, goes
    through `unheldFetch`. What a page saves outside the outbox has a sign-out wait with `noteSaving`.
    While the changes are only counted (`isHeld`, but not `isLeaving`) nobody has agreed to lose them, so
-   delete nothing then. Every place that signs out passes the number its user agreed to lose to
-   `signOutAccount` or `signOutCurrentAccount`, and asks again if that returns another.
+   delete nothing then. A sign-in goes ahead of a stuck sign-out after 20 seconds, so ask `stillMarked` before
+   each step that deletes something of an account. Every place that signs out passes the number its user
+   agreed to lose to `signOutAccount` or `signOutCurrentAccount`, and asks again if that returns another.
 
 ## Adding a synced table
 

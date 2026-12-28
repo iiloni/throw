@@ -511,6 +511,143 @@ test('what a closing tab still had open is deleted without another start', async
   );
 });
 
+/**
+ * Opens a tab that stays in the middle of signing an account out until `goOn`: either waiting for the
+ * server, or in a step that deletes its data. The step itself is done by then, as what the tab does
+ * next is what matters.
+ */
+async function openStuckTab(page: Page, path: string, at: 'server' | 'deletion') {
+  const tab = await page.context().newPage();
+  await tab.addInitScript((at) => {
+    const freed = new Promise((resolve) => window.addEventListener('test-go-on', resolve));
+    const stop = () => {
+      Object.assign(window, { isStuck: true });
+      return freed;
+    };
+    if (at === 'deletion') {
+      const remove = FileSystemDirectoryHandle.prototype.removeEntry;
+      FileSystemDirectoryHandle.prototype.removeEntry = async function (...args) {
+        await remove.apply(this, args);
+        await stop();
+      };
+      return;
+    }
+    // The app gives up on the server after five seconds.
+    const start = window.setTimeout;
+    window.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => {
+      if (ms !== 5000) return start(run, ms, ...rest);
+      void freed.then(run);
+      return 0;
+    }) as typeof window.setTimeout;
+    const send = window.fetch;
+    window.fetch = async (input, init) => {
+      const answer = await send(input, init);
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.endsWith('/api/auth/sign-out')) await stop();
+      return answer;
+    };
+  }, at);
+  await tab.goto(path);
+  return tab;
+}
+
+const untilStuck = (tab: Page) =>
+  expect
+    .poll(() => tab.evaluate(() => 'isStuck' in window), { timeout: APP_LOAD_TIMEOUT })
+    .toBe(true);
+
+async function signInAgain(page: Page, account: Account) {
+  await page.goto('/login');
+  await page.getByLabel('Email').fill(account.email, { timeout: APP_LOAD_TIMEOUT });
+  await page.getByLabel('Password').fill('password123');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+}
+
+/** `tab` goes on, and what was changed on `page` since it signed in again is kept, and is sent. */
+async function expectKept(page: Page, tab: Page) {
+  const server = await cutOffServer(page.context(), '**/api/workspaces/**');
+  await renameUnsent(page, 'Changed since');
+  const token = () => page.evaluate(() => localStorage.getItem('throw-auth-token'));
+  const session = await token();
+  const headers = { Authorization: `Bearer ${session}` };
+  await tab.evaluate(() => window.dispatchEvent(new Event('test-go-on')));
+  // Longer than the rest of a sign-out takes.
+  await page.waitForTimeout(4000);
+  expect(await token()).toBe(session);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Changed since', exact: true })).toBeVisible({
+    timeout: APP_LOAD_TIMEOUT,
+  });
+  await server.up({ online: true });
+  await expect
+    .poll(async () => (await shapeRows(page.request, 'workspaces', headers))[0]?.name, {
+      timeout: APP_LOAD_TIMEOUT,
+    })
+    .toBe('Changed since');
+}
+
+test('signing in again during a sign-out keeps what is changed from then on', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'What is kept does not depend on the layout.');
+  test.slow();
+  const account = await signUp(page);
+  const tab = await openStuckTab(page, '/settings/account', 'server');
+  await tab
+    .getByRole('button', { name: 'Sign out', exact: true })
+    .click({ timeout: APP_LOAD_TIMEOUT });
+  await untilStuck(tab);
+  await signInAgain(page, account);
+  await expect(page.getByRole('heading', { name: 'Personal', exact: true })).toBeVisible({
+    timeout: APP_LOAD_TIMEOUT,
+  });
+  await expectKept(page, tab);
+});
+
+for (const which of ['the account in use', 'another account'])
+  test(`signing in again does not wait for good for a tab stuck signing out ${which}`, async ({
+    page,
+    isMobile,
+  }) => {
+    const isOther = which === 'another account';
+    test.skip(isMobile && isOther, 'The one with the account in use runs on both layouts.');
+    test.slow();
+    const account = await signUp(page);
+    await waitForDeviceSync(page);
+    const tab = await openStuckTab(page, isOther ? '/' : '/settings/account', 'deletion');
+    if (isOther) {
+      await expect(tab.getByRole('heading', { name: 'Personal', exact: true })).toBeVisible({
+        timeout: APP_LOAD_TIMEOUT,
+      });
+      await addAccount(tab);
+    }
+    // Its database can be deleted only once no other tab has it open.
+    await page.goto('about:blank');
+    if (isOther)
+      await (await openAccounts(tab))
+        .getByRole('button', { name: `Sign out ${account.email}`, exact: true })
+        .click()
+        .then(() =>
+          tab
+            .getByRole('dialog', { name: `Sign out ${account.email}?` })
+            .getByRole('button', { name: 'Sign out', exact: true })
+            .click(),
+        );
+    else
+      await tab
+        .getByRole('button', { name: 'Sign out', exact: true })
+        .click({ timeout: APP_LOAD_TIMEOUT });
+    await untilStuck(tab);
+    await signInAgain(page, account);
+    await expect(page.getByRole('button', { name: 'Finishing sign-out…' })).toBeDisabled();
+    // It waits for 20 seconds.
+    await expect(page.getByRole('heading', { name: 'Personal', exact: true })).toBeVisible({
+      timeout: APP_LOAD_TIMEOUT + 25_000,
+    });
+    await expectKept(page, tab);
+  });
+
 test('an address names its account, as a bookmark of it does', async ({ page, isMobile }) => {
   test.skip(isMobile, 'Addresses do not depend on the layout.');
   const first = await signUp(page);
