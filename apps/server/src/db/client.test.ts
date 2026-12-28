@@ -1,17 +1,38 @@
+import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { type AddressInfo, createServer, type Socket } from 'node:net';
-import type { TransactionSql } from 'postgres';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { type AddressInfo, createServer, Socket } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { TLSSocket } from 'node:tls';
+import type { Sql, TransactionSql } from 'postgres';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAL_NUDGE_MS } from './walNudge';
 
 /** Messages of Postgres: signed in and ready, and a simple query done. */
 const WELCOME = 'R\0\0\0\x08\0\0\0\0Z\0\0\0\x05I';
 const done = (command: string, state: 'I' | 'T') =>
   `C\0\0\0${String.fromCharCode(command.length + 5)}${command}\0Z\0\0\0\x05${state}`;
 
+/** An error, after which a query is over only with `Z`. */
+const error = (severity: string, code: string) => {
+  const fields = `S${severity}\0V${severity}\0C${code}\0Mno\0\0`;
+  return `E\0\0\0${String.fromCharCode(fields.length + 4)}${fields}`;
+};
+
 const ENDINGS = {
   'closes it': (socket: Socket) => void socket.end(),
   'resets it': (socket: Socket) => void socket.resetAndDestroy(),
 };
+
+// The first import can take seconds on a busy machine. A test that it made too late would go on during
+// the next one, on that one's Postgres.
+beforeAll(async () => {
+  vi.stubEnv('DATABASE_URL', 'postgres://throw:throw@127.0.0.1:1/throw');
+  await import('./client');
+  vi.unstubAllEnvs();
+  vi.resetModules();
+}, 60_000);
 
 let uncaught: unknown[];
 const note = (error: unknown) => void uncaught.push(error);
@@ -31,20 +52,27 @@ afterEach(async () => {
   vi.resetModules();
 });
 
+const welcome = (socket: Socket) => void socket.write(WELCOME, 'latin1');
+
+/** Greets who connects, and then passes on each query. */
+function serve(socket: Socket, asked: (query: string, socket: Socket) => void, greet = welcome) {
+  socket.once('data', () => {
+    greet(socket);
+    socket.on('data', (data) => {
+      // Queries sent at once can come together. The first byte says what a message is.
+      for (let at = 0; at < data.length; at += 1 + data.readUInt32BE(at + 1))
+        if (data[at] === 0x51 || data[at] === 0x50)
+          asked(data.toString('latin1', at + 5, at + 1 + data.readUInt32BE(at + 1)), socket);
+    });
+  });
+}
+
 /** The server's client, on a Postgres that `asked` tells each query, with the socket it came on. */
-async function clientOf(asked: (query: string, socket: Socket) => void) {
+async function clientOf(asked: (query: string, socket: Socket) => void, greet = welcome) {
   const sockets = new Set<Socket>();
   const server = createServer((socket) => {
     sockets.add(socket.on('error', () => {}));
-    socket.once('data', () => {
-      socket.write(WELCOME, 'latin1');
-      socket.on('data', (data) => {
-        // Queries sent at once can come together. The first byte says what a message is.
-        for (let at = 0; at < data.length; at += 1 + data.readUInt32BE(at + 1))
-          if (data[at] === 0x51 || data[at] === 0x50)
-            asked(data.toString('latin1', at + 5, at + 1 + data.readUInt32BE(at + 1)), socket);
-      });
-    });
+    serve(socket, asked, greet);
   }).listen(0, '127.0.0.1');
   await once(server, 'listening');
   const { port } = server.address() as AddressInfo;
@@ -65,8 +93,27 @@ const answer = (query: string, socket: Socket) => {
   else socket.write(done('SELECT', /in transaction/.test(query) ? 'T' : 'I'), 'latin1');
 };
 
-/** Long enough for all that a lost connection sets off, such as a write put off to the next turn. */
+/**
+ * Long enough to see that nothing more comes of a lost connection, such as a write put off to the next
+ * turn. For what does come, wait for that: on a busy machine it can take longer.
+ */
 const settled = () => new Promise((resolve) => setTimeout(resolve, 100));
+/** For what does happen, on a busy machine too. */
+const SOON = { timeout: 4000 };
+
+/** Has the client's own sockets noted from here on, to wait until those open by then have closed. */
+function ownSockets() {
+  const opened = vi.spyOn(Socket.prototype, 'connect');
+  return () => {
+    const sockets = opened.mock.contexts as Socket[];
+    opened.mockRestore();
+    const closed = sockets
+      .filter((socket) => !socket.closed)
+      .map((socket) => new Promise<void>((resolve) => socket.once('close', () => resolve())));
+    return Promise.all(closed);
+  };
+}
+const LOST = /CONNECTION_CLOSED|ECONNRESET/;
 
 // An error that nobody catches ends the server, and these come from inside the `postgres` package.
 describe.each(Object.entries(ENDINGS))('when Postgres goes away and %s', (_, end) => {
@@ -79,9 +126,9 @@ describe.each(Object.entries(ENDINGS))('when Postgres goes away and %s', (_, end
       cut = true;
       end(socket);
     });
-    await expect(sql.unsafe('SELECT mine')).rejects.toThrow(/CONNECTION_CLOSED|ECONNRESET/);
+    await expect(sql.unsafe('SELECT mine')).rejects.toThrow(LOST);
     await settled();
-    // The package asked for the types of arrays before that, and nobody caught what became of it.
+    // The package would ask for the types of arrays before that, and nobody catch what became of it.
     expect(queries).toEqual([expect.stringContaining('SELECT mine')]);
     await sql.unsafe('SELECT again');
     expect(uncaught).toEqual([]);
@@ -102,7 +149,7 @@ describe.each(Object.entries(ENDINGS))('when Postgres goes away and %s', (_, end
         ? tx.savepoint((inner) => inner.unsafe('SELECT in transaction'))
         : tx.unsafe('SELECT in transaction'),
     );
-    await expect(transaction).rejects.toThrow(/CONNECTION_CLOSED|ECONNRESET/);
+    await expect(transaction).rejects.toThrow(LOST);
     await settled();
     await sql.unsafe('SELECT again');
     expect(uncaught).toEqual([]);
@@ -125,9 +172,74 @@ describe.each(Object.entries(ENDINGS))('when Postgres goes away and %s', (_, end
         await then(tx);
       }
     });
-    await expect(transaction).rejects.toThrow(/CONNECTION_CLOSED|ECONNRESET/);
+    await expect(transaction).rejects.toThrow(LOST);
     await settled();
     await sql.unsafe('SELECT again');
+    expect(uncaught).toEqual([]);
+  });
+
+  it.each([
+    ['', false],
+    [' in a savepoint', true],
+  ])('answers each of several queries that ran at the same time%s', async (_, nested) => {
+    const asked: string[] = [];
+    const sql = await clientOf((query, socket) => {
+      const [, name] = /SELECT (\w+) in transaction/.exec(query) ?? [];
+      if (name) asked.push(name);
+      if (name === 'second') end(socket);
+      else answer(query, socket);
+    });
+    let outcomes: PromiseSettledResult<unknown>[] = [];
+    const cleaned = vi.fn();
+    const several = async (tx: TransactionSql) => {
+      try {
+        // With a value, one has to be described first, and the package holds back those after it.
+        outcomes = await Promise.allSettled([
+          tx.unsafe('SELECT first in transaction'),
+          tx.unsafe('SELECT second in transaction $1', ['made up']),
+          tx.unsafe('SELECT third in transaction $1', ['made up']),
+          tx.unsafe('SELECT fourth in transaction'),
+        ]);
+      } finally {
+        cleaned();
+      }
+    };
+    const transaction = sql.begin((tx) => (nested ? tx.savepoint(several) : several(tx)));
+    await expect(transaction).rejects.toThrow(LOST);
+    await settled();
+    expect(asked).toEqual(['first', 'second']);
+    expect(cleaned).toHaveBeenCalledOnce();
+    // The first was answered before, and stays so.
+    const statuses = outcomes.map(({ status }) => status);
+    expect(statuses).toEqual(['fulfilled', 'rejected', 'rejected', 'rejected']);
+    expect(uncaught).toEqual([]);
+  });
+
+  it.each([
+    ['was held back', false],
+    ['is asked after the cut', true],
+  ])('is not stopped by a query that %s and nobody waits for', async (_, late) => {
+    const sql = await clientOf((query, socket) =>
+      /SELECT/.test(query) ? end(socket) : answer(query, socket),
+    );
+    const asked = vi.fn();
+    const ask = (tx: TransactionSql) => {
+      asked();
+      tx.unsafe('SELECT unwatched $1', ['made up']).execute();
+    };
+    let over = () => {};
+    const ended = new Promise<void>((resolve) => (over = resolve));
+    const transaction = sql.begin(async (tx) => {
+      const waited = tx.unsafe('SELECT in transaction $1', ['made up']).execute();
+      if (!late) ask(tx);
+      await waited.catch(() => {});
+      await ended;
+      if (late) ask(tx);
+    });
+    await expect(transaction).rejects.toThrow(LOST);
+    over();
+    await settled();
+    expect(asked).toHaveBeenCalledOnce();
     expect(uncaught).toEqual([]);
   });
 
@@ -139,7 +251,7 @@ describe.each(Object.entries(ENDINGS))('when Postgres goes away and %s', (_, end
     const transaction = sql.begin((tx) =>
       tx.savepoint((inner) => inner.unsafe('SELECT in transaction')).finally(cleaned),
     );
-    await expect(transaction).rejects.toThrow(/CONNECTION_CLOSED|ECONNRESET/);
+    await expect(transaction).rejects.toThrow(LOST);
     await settled();
     expect(cleaned).toHaveBeenCalledOnce();
     expect(uncaught).toEqual([]);
@@ -157,19 +269,227 @@ describe.each(Object.entries(ENDINGS))('when Postgres goes away and %s', (_, end
       held ??= socket;
     });
     let resumed = false;
+    const closed = ownSockets();
     const transaction = sql.begin(async (tx) => {
+      const gone = closed();
       end(held!);
-      await settled();
+      await gone;
       resumed = true;
       if (query) await tx.unsafe(query);
     });
-    await expect(transaction).rejects.toThrow(/CONNECTION_CLOSED|ECONNRESET/);
-    await expect.poll(() => resumed).toBe(true);
+    await expect(transaction).rejects.toThrow(LOST);
+    await expect.poll(() => resumed, SOON).toBe(true);
     await settled();
     expect(later).toEqual([]);
     await sql.unsafe('SELECT again');
     expect(uncaught).toEqual([]);
   });
+
+  it('does not report a transaction as saved whose commit nobody answers', async () => {
+    const queries: string[] = [];
+    const sql = await clientOf((query, socket) => {
+      queries.push(query);
+      if (/commit/.test(query)) end(socket);
+      else answer(query, socket);
+    });
+    await expect(sql.begin((tx) => tx.unsafe('SELECT in transaction'))).rejects.toThrow(LOST);
+    await new Promise((resolve) => setTimeout(resolve, WAL_NUDGE_MS + 100));
+    // The change is sent again, and that transaction is followed by the look at the WAL sender.
+    expect(queries.join()).not.toContain('pg_stat_replication');
+    await sql.unsafe('SELECT again');
+    expect(uncaught).toEqual([]);
+  });
+});
+
+describe('when a connection is reset', () => {
+  // Until it says that it closed, later in the same turn, the package takes it for open.
+  const MOMENTS = {
+    'as it is': (start: () => void) => queueMicrotask(start),
+    'at the end of that turn': (start: () => void) => void setImmediate(start),
+  };
+
+  it.each(Object.entries(MOMENTS))('runs what is asked %s on another', async (_, at) => {
+    const opened = vi.spyOn(Socket.prototype, 'connect');
+    let held: Socket | undefined;
+    const queries: string[] = [];
+    const sql = await clientOf((query, socket) => {
+      held ??= socket;
+      if (held !== socket) queries.push(/begin|commit|SELECT \w+/.exec(query)![0]);
+      answer(query, socket);
+    });
+    await sql.unsafe('SELECT first');
+    const own = opened.mock.contexts[0] as Socket;
+    opened.mockRestore();
+    const work = new Promise((resolve, reject) => {
+      own.prependOnceListener('error', () =>
+        at(() => {
+          Promise.all([
+            sql.unsafe('SELECT plain'),
+            sql.begin((tx) => tx.unsafe('SELECT in transaction')),
+          ]).then(resolve, reject);
+        }),
+      );
+    });
+    held!.resetAndDestroy();
+    // Given to the one that is gone, they would be answered with nothing, or wait for 30 seconds.
+    await work;
+    expect(queries.sort()).toEqual(['SELECT in', 'SELECT plain', 'begin', 'commit']);
+    expect(uncaught).toEqual([]);
+  });
+
+  it('sends nothing more in a transaction that asks at that moment', async () => {
+    const opened = vi.spyOn(Socket.prototype, 'connect');
+    let held: Socket | undefined;
+    const sql = await clientOf((query, socket) => {
+      held ??= socket;
+      answer(query, socket);
+    });
+    let ask: (() => void) | undefined;
+    const transaction = sql.begin(async (tx) => {
+      await new Promise<void>((resolve) => (ask = resolve));
+      await tx.unsafe('SELECT in transaction');
+    });
+    // It has begun, and waits.
+    await expect.poll(() => ask, SOON).toBeDefined();
+    (opened.mock.contexts[0] as Socket).prependOnceListener('error', () => setImmediate(ask!));
+    opened.mockRestore();
+    held!.resetAndDestroy();
+    await expect(transaction).rejects.toThrow(LOST);
+    await sql.unsafe('SELECT again');
+    expect(uncaught).toEqual([]);
+  });
+});
+
+it.each<[string, string, string, (sql: Sql) => () => Promise<unknown>]>([
+  ['that it ends the connection', 'FATAL', '57P01', (sql) => () => sql`SELECT again`.simple()],
+  ['that it took too long', 'FATAL', '25P04', (sql) => () => sql.begin(async () => {})],
+  ['why a query failed', 'ERROR', '23505', (sql) => () => sql.begin(async () => {})],
+])(
+  'fails only one query when the last that Postgres says is %s',
+  async (_, severity, code, nextOf) => {
+    let cut = false;
+    const sql = await clientOf((query, socket) => {
+      if (cut) return answer(query, socket);
+      cut = true;
+      socket.end(error(severity, code), 'latin1');
+    });
+    await expect(sql.unsafe('SELECT mine')).rejects.toThrow(LOST);
+    // The next on the same connection would fail with what was said to the last. This takes all ten.
+    const next = nextOf(sql);
+    await Promise.all(Array.from({ length: 10 }, next));
+    expect(uncaught).toEqual([]);
+  },
+);
+
+describe('when Postgres takes no new connections', () => {
+  // From a pooler, an error can lack the field that the package reads its severity from.
+  const refusal = 'SFATAL\0C08P01\0Mno\0\0';
+  const FROM_POOLER = `E\0\0\0${String.fromCharCode(refusal.length + 4)}${refusal}`;
+
+  it.each([
+    ['is full', '53300', error('FATAL', '53300')],
+    ['is stopping', '57P01', error('FATAL', '57P01')],
+    ['is behind a pooler that refuses', '08P01', FROM_POOLER],
+  ])('says so when it %s, also after others have worked', async (_, code, said) => {
+    let refuses = true;
+    let refused = 0;
+    const sockets: Socket[] = [];
+    const sql = await clientOf(answer, (socket) => {
+      sockets.push(socket);
+      if (!refuses) return welcome(socket);
+      refused++;
+      socket.end(said, 'latin1');
+    });
+    await expect(sql.unsafe('SELECT mine')).rejects.toMatchObject({ code });
+    await expect(sql.begin(async () => {})).rejects.toMatchObject({ code });
+    expect(refused).toBe(2);
+
+    refuses = false;
+    const closed = ownSockets();
+    await Promise.all(Array.from({ length: 10 }, () => sql.unsafe('SELECT works')));
+    refuses = true;
+    const gone = closed();
+    for (const socket of sockets) socket.destroy();
+    await gone;
+    await expect(sql.unsafe('SELECT mine')).rejects.toMatchObject({ code });
+    // Each of the ten could have failed it with an error of its last query. After that, it is told.
+    expect(refused).toBeLessThanOrEqual(2 + 11);
+    expect(uncaught).toEqual([]);
+  });
+
+  it('fails a query when a proxy closes each connection without a word', async () => {
+    let tries = 0;
+    const sql = await clientOf(answer, (socket) => {
+      tries++;
+      socket.end();
+    });
+    await expect(sql.unsafe('SELECT mine')).rejects.toMatchObject({ code: 'ECONNRESET' });
+    await expect(sql.begin(async () => {})).rejects.toMatchObject({ code: 'ECONNRESET' });
+    expect(tries).toBe(2);
+    expect(uncaught).toEqual([]);
+  });
+});
+
+it('works over TLS, also after a cut', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'throw-tls-'));
+  const [key, cert] = [join(dir, 'key.pem'), join(dir, 'cert.pem')];
+  execFileSync(
+    'openssl',
+    // biome-ignore format: one line
+    ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '1', '-subj', '/CN=localhost', '-keyout', key, '-out', cert],
+    { stdio: 'ignore' },
+  );
+  const identity = { key: await readFile(key), cert: await readFile(cert) };
+  await rm(dir, { recursive: true });
+  let cut: 'none' | 'next' | 'done' = 'none';
+  const sockets: Socket[] = [];
+  const plain = createServer((socket) => {
+    sockets.push(socket.on('error', () => {}));
+    // It asks whether it may, and starts once it hears that it does.
+    socket.once('data', () => {
+      const secure = new TLSSocket(socket, { isServer: true, ...identity });
+      serve(
+        secure.on('error', () => {}),
+        (query) => {
+          if (cut !== 'next') return answer(query, secure);
+          cut = 'done';
+          socket.resetAndDestroy();
+        },
+      );
+      socket.write('S');
+    });
+  }).listen(0, '127.0.0.1');
+  await once(plain, 'listening');
+  const { port } = plain.address() as AddressInfo;
+  vi.stubEnv('DATABASE_URL', `postgres://throw:throw@127.0.0.1:${port}/throw?sslmode=require`);
+  const { sql } = await import('./client');
+  close = async () => {
+    await sql.end({ timeout: 0 });
+    for (const socket of sockets) socket.destroy();
+    plain.close();
+  };
+  await sql.unsafe('SELECT first');
+  for (let times = 0; times < 2; times++) {
+    cut = 'next';
+    const transaction = sql.begin((tx) => tx.unsafe('SELECT in transaction'));
+    await expect(transaction).rejects.toThrow(LOST);
+    await settled();
+    await sql.unsafe('SELECT again');
+    await sql.begin((tx) => tx.unsafe('SELECT in transaction'));
+  }
+  expect(uncaught).toEqual([]);
+});
+
+it('looks at the WAL sender once after transactions that were saved', async () => {
+  const queries: string[] = [];
+  const sql = await clientOf((query, socket) => {
+    queries.push(query);
+    answer(query, socket);
+  });
+  expect(await sql.begin(async () => 'saved')).toBe('saved');
+  const looks = () => queries.filter((query) => query.includes('pg_stat_replication')).length;
+  await expect.poll(looks, SOON).toBe(1);
+  expect(uncaught).toEqual([]);
 });
 
 it('goes on after a savepoint that fails by itself', async () => {

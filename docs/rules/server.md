@@ -8,9 +8,11 @@ paths:
 - Every Postgres query that touches workspace data filters by membership
   (`memberWorkspaces` in `apps/server/src/lib/workspaces.ts`).
 - Open connections to Postgres with `connect` in `src/db/connect.ts`, never with `postgres()`: one that
-  is cut off would otherwise stop the server. A query can send and read `text[]` and `uuid[]`. An array
-  of another type arrives as text, so cast it. `sql.reserve()` never answers. A test that hands its own
-  client to the server's code opens it the same way.
+  is cut off could otherwise stop the server, or answer a query with nothing, over which a device drops its
+  change. A query can send and read `text[]` and `uuid[]`. An array of another type arrives as text, so
+  cast it. `sql.reserve()` never answers. A test that hands its own client to the server's code opens it
+  the same way. `connect.ts` uses inner parts of the `postgres` package, so after an upgrade
+  `db/client.test.ts` and `routes/lostQueries.integration.test.ts` must pass.
 - Task rows held together are locked in id order (`lockTasksInOrder` in `lib/taskWrites.ts`),
   before any webhook is queued.
 - Answer a `txid` only for a transaction that the shape will stream, or a device keeps its change over
