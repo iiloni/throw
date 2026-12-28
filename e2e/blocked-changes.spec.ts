@@ -20,8 +20,8 @@ const pending = (page: Page) =>
   });
 
 /**
- * Has the outbox try again now, as returning to the app does, rather than after its wait. Does nothing
- * while a try is under way: if that one fails, the wait after it is as long as ever.
+ * Has the outbox try again now, as returning to the app does, rather than after its wait. While a try
+ * is under way it has one more follow if that fails, however often this is called.
  */
 const retry = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event('online')));
 
@@ -107,7 +107,7 @@ test('a change that a proxy refuses is kept, and sent once it lets it through', 
     await expect.poll(() => answered).toBeGreaterThanOrEqual(count);
     await expect(card(page, 'Bake rye')).toBeVisible();
     expect(await pending(page)).toBe(1);
-    // The answer has only left by now, and a retry before the app is done with it is lost.
+    // The answer has only left by now. Once the app is done with it, a retry is a try of its own.
     await expect.poll(() => failedTries(page)).toBeGreaterThanOrEqual(count);
     await retry(page);
   }
@@ -119,6 +119,57 @@ test('a change that a proxy refuses is kept, and sent once it lets it through', 
   await expect.poll(() => pending(page)).toBe(0);
   await expect(unsaved(page)).toBeHidden();
 });
+
+for (const [end, sign] of [
+  ['refused', 'online'],
+  ['refused', 'visibilitychange'],
+  ['lost', 'online'],
+] as const)
+  test(`a change goes at once if ${sign} comes while a try is being ${end}`, async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(isMobile, 'The outbox does not depend on the layout.');
+    test.slow();
+    const fixture = await workspaceFixture(page);
+    const id = fixture.ids['Bake bread']!;
+    const refusal = { status: 403, contentType: 'text/html', body: '<h1>Forbidden</h1>' };
+    const FAILURES = 5;
+    let tries = 0;
+    let endedAt = 0;
+    let nextAt = 0;
+    await page.route(`**/api/tasks/${id}`, async (route) => {
+      tries += 1;
+      if (tries < FAILURES) return route.fulfill(refusal);
+      if (tries > FAILURES) {
+        nextAt ||= Date.now();
+        return route.continue();
+      }
+      // The request has left and has no answer yet.
+      await page.evaluate((sign) => {
+        const target = sign === 'online' ? window : document;
+        target.dispatchEvent(new Event(sign));
+      }, sign);
+      endedAt = Date.now();
+      return end === 'refused' ? route.fulfill(refusal) : route.abort('connectionreset');
+    });
+    await rename(page, id, 'Bake rye');
+    for (let count = 1; count < FAILURES; count += 1) {
+      await expect.poll(() => failedTries(page)).toBeGreaterThanOrEqual(count);
+      await retry(page);
+    }
+    // By itself the outbox would wait another 16 seconds or more.
+    await expect.poll(() => nextAt, { timeout: 12_000 }).toBeGreaterThan(0);
+    expect(nextAt - endedAt).toBeLessThan(5000);
+    await expect
+      .poll(async () => (await taskRow(page, fixture.headers, id))?.title, {
+        timeout: APP_LOAD_TIMEOUT,
+      })
+      .toBe('Bake rye');
+    await expect.poll(() => pending(page)).toBe(0);
+    expect(tries).toBe(FAILURES + 1);
+    await expect(unsaved(page)).toBeHidden();
+  });
 
 test('a released server that does not mark its answers can still refuse a change', async ({
   page,

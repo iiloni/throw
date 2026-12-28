@@ -51,7 +51,10 @@ saved state keeps saying that the rows had tags, so an older build still takes i
 The log says only once that rows have moved out, and a device that goes on from after that would keep them
 for good. So the page refuses such an answer even when its request was called off, as happens when a tab is
 hidden, and is given it again. It also takes a snapshot when Electric's client goes back to the log's start by
-itself, which its collection is not told. The first builds that went on from saved rows could miss the event.
+itself, which its collection is not told. The client does tell it when the server no longer has the log
+(409), and marks its next request (`cache-buster`), by which the page tells the two apart. The 409 alone
+does not say so: the client also asks ahead, and can go back to the start without having used that answer.
+The first builds that went on from saved rows could miss the event.
 The saved place now says that its build cannot (`movesHeard`), and a start from one that does not say so
 takes one more snapshot.
 
@@ -115,6 +118,11 @@ that is still away gets no extra request from the outbox.
   answer that breaks off after its headers, and a failure that the device could not store. A change that
   left after the return gets no second try, also when that return counts only later. Nor does one whose
   own check found the server back, which has not left yet.
+- The same goes for the connection or the app coming back during a try, which includes the questions before
+  the request and after a refusal whether the server is there. The outbox itself hears of those only between
+  tries, and the change would wait up to 78 seconds. However often they come back during one try, there is
+  one more, and none if the request left after the return. A table or
+  the server alone does not count here, or a blocked change would be sent over and over.
 - A device that is full, or whose storage fails, may be unable to store that a try failed. The change is
   tried again all the same, after the same wait (`keepTrying` in `lib/outboxLeader.ts`). The outbox library
   would set no time for it, and all that waits behind it would wait too. Nor does the outbox stop when a
@@ -384,6 +392,11 @@ devices drop and resync that collection.
   shown until it streams too, a moment after the other.
 - If a database that was silent for 10 seconds offline answers after all, its rows show a moment before
   the taken writes do. An edit begun in that moment starts from the older text.
+- Electric's client can also go back to a log's start without a 409 in a page that did not go on from saved
+  rows, or that has taken all rows since. No snapshot is taken then. A row that was deleted between the two
+  readings stays on the screen until a reload. During a first download in several parts it is saved too, and
+  stays until all rows are taken again. That takes answers that bring the client no further, as from a proxy
+  that keeps old ones.
 - After a save that failed, a tab saves no more of that collection until it starts again, takes a
   snapshot, or another tab catches up.
 - A tab still open on a build from before saves were ordered saves without regard to the order, and
