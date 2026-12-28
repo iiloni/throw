@@ -29,10 +29,9 @@ paths:
    the server has leaves the outbox at once, and is kept beside it and shown, but never sent again,
    until its rows are saved on the device (`lib/takenWrites.ts`).
    Every transaction on the outbox's IndexedDB, a read too, is committed as it is made (`commitNow` in
-   `lib/localStore.ts`), or a reload just after a change could lose it (ADR 0002). One that writes
-   after a read is committed in that read's `onsuccess`, since nothing can be added after a commit. Put
-   it in `unheard`, as `IndexedDBOutbox.revise` does, so that a change made meanwhile goes first.
-   Tabs share the record of a taken write: once it is stored, change it only through `revise`.
+   `lib/localStore.ts`), or a reload just after a change could lose it (ADR 0002), in another tab too.
+   So none may write what depends on its own read. Tabs share the record of a taken write: once it is
+   stored, change it only through `revise`, which reads and writes apart, under a Web Lock.
    "Blocked" is a refusal by something in front of a server that is there. A discard of such a change
    (`discardBlockedWrite`) takes along what the server would refuse without it, by `lib/discardPlan.ts`
    and the table in ADR 0002.

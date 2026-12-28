@@ -644,7 +644,9 @@ function keptWrites() {
     get: async (id) => kept.get(id) ?? null,
     revise: async (id, revise) => {
       const value = kept.get(id);
-      if (value !== undefined) kept.set(id, revise(value));
+      const next = value === undefined ? null : revise(value);
+      if (next === null) kept.delete(id);
+      else kept.set(id, next);
     },
     forget: async (id, value) => {
       if (value === undefined || kept.get(id) === value) kept.delete(id);

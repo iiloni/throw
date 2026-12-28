@@ -79,11 +79,11 @@ once the page has heard that this worked, after every earlier transaction on the
 if the page goes away first. A page that is busy drawing hears late, so a reload, a closed tab or the
 end of the app just after a change could lose it. Every transaction on the outbox is therefore
 committed as it is made (`commitNow` in `lib/localStore.ts`). So are the reads, since changes wait
-behind them. One that writes after it has read (`forget` and `revise`) is committed in the read's
-answer. A change made before that answer undoes it, goes first, and has it made again after. "1
-unsaved" means that the server does not have the change yet, not that the device doesn't. There are two
-exceptions (below): a tab without the outbox stores nothing, and one that is just taking it over stores
-a change only once it has read what was left there.
+behind them, also those of another tab. So none may write what depends on its own read: it would stay
+open until its page has heard the answer. What needs that (`revise`, below) uses two transactions and a
+Web Lock. "1 unsaved" means that the server does not have the change yet, not that the device doesn't.
+There are two exceptions (below): a tab without the outbox stores nothing, and one that is just taking
+it over stores a change only once it has read what was left there.
 
 **The outbox tries again once the server is back.** After each failed try it waits twice as long, up to
 78 seconds, and keeps that count over a reload. The connection returning or the app coming back ends
@@ -224,17 +224,22 @@ fields the request set, not the whole row, and of a task not the ones the server
 edit of a task therefore replaces what the server has, and its check (ADR 0005) stays as it was.
 
 Tabs that follow the same write share its record, and each reads the log at its own speed. So a tab
-that has read on compares its place with the one that is kept, change by change, in one IndexedDB
-transaction (`revise` in `lib/localStore.ts`), and a record that another tab has forgotten stays gone.
-Every place a tab has is right, so the choice cannot put the write over something newer. It decides
-whether a page that opens offline can show the write.
+that has read on compares its place with the one that is kept, change by change (`revise` in
+`lib/localStore.ts`), and a record that another tab has forgotten stays gone. The tabs take turns with a
+Web Lock for each record, which no change waits for. Every place a tab has is right, so the choice cannot
+put the write over something newer. It decides whether a page that opens offline can show the write.
 
 - In one log the later place wins, as the saved rows may be that far along.
 - Offsets of two logs cannot be compared. The place in the log of the saved rows wins, since a page can
-  use no other. The tab asks the device which log that is and compares once more. If it is neither, or
-  the device does not say, what is kept stays. The rows are in another database, so another log's can be
-  saved in between. Any tab that still reads the log then puts that right as it goes on.
+  use no other. The tab asks the device which log that is and compares once more, and asks again if
+  another tab has changed the record meanwhile. If it is neither, or the device does not say, what is
+  kept stays. The rows are in another database, so another log's can be saved in between. Any tab that
+  still reads the log then puts that right as it goes on.
 - Any place wins over none.
+
+A tab can lose track of a write without having seen it stream, as when it goes on from rows that another
+tab saved. It then leaves a record in which another tab has kept a later place, or one in another log
+(`isFurther`). That tab forgets it once the rows are saved, or else the next page that finds rows past it.
 
 The place is not known (`sentAt` is null) for a write sent before the device has read anything, as
 right after signing in. The first snapshot settles it: Electric says which transactions a snapshot
@@ -365,8 +370,9 @@ devices drop and resync that collection.
   more of since: the saved rows may have it, and something newer. All of them are right again once the
   device syncs. The same goes for a change that several tabs follow when one runs a build from before
   places were compared, as that one still sets the place back. It also goes for one that a page forgot
-  as it opened, between another tab's save of the rows and of its place: that tab does not bring the
-  record back, since it cannot tell why it is gone. An older build neither sends nor loses them, but
+  between another tab's save of the rows and of its place, as it opened or went on from those rows: that
+  tab does not bring the record back, since it cannot tell why it is gone. And it goes for one whose tab
+  closes while another that is busy has its lock. An older build neither sends nor loses them, but
   does not show them offline, and counts them as unsynced when signing out. Two open tabs that edit the
   same comment at once still race: the later save wins. Postgres numbers transactions as they start, so
   of two at once the lower can be committed last. Its change is then not shown until it streams too, a

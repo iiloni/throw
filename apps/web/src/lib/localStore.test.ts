@@ -1,6 +1,6 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import type { PersistedTx } from '@tanstack/db-sqlite-persistence-core';
-import { IDBFactory } from 'fake-indexeddb';
+import { IDBDatabase, IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createOnlineDetector,
@@ -423,13 +423,16 @@ describe('leaving the page right after a change', () => {
    * what was committed by then, in turn, up to a transaction that still waits for the page.
    */
   function stubLeavingPage() {
-    type Asked = { mode: string; committed: boolean; entries: Map<string, string> };
+    type Asked = { committed: boolean; entries: string[] };
     const transactions: Asked[] = [];
     const connection = {
       close: () => {},
-      transaction: (_: unknown, mode = 'readonly') => {
-        const asked: Asked = { mode, committed: false, entries: new Map() };
+      transaction: () => {
+        const asked: Asked = { committed: false, entries: [] };
         transactions.push(asked);
+        const refuseOnceCommitted = () => {
+          if (asked.committed) throw new DOMException('Committed', 'TransactionInactiveError');
+        };
         const store = {
           transaction: {
             commit: () => {
@@ -441,8 +444,11 @@ describe('leaving the page right after a change', () => {
           },
           getAllKeys: () => ({}),
           get: () => ({}),
-          put: (value: string, key: string) => asked.entries.set(key, value),
-          delete: () => {},
+          put: (_: string, key: string) => {
+            refuseOnceCommitted();
+            asked.entries.push(key);
+          },
+          delete: refuseOnceCommitted,
         };
         return { objectStore: () => store };
       },
@@ -457,7 +463,7 @@ describe('leaving the page right after a change', () => {
     return () => {
       const waiting = transactions.findIndex(({ committed }) => !committed);
       const kept = waiting < 0 ? transactions : transactions.slice(0, waiting);
-      return kept.flatMap(({ entries }) => [...entries.keys()]);
+      return kept.flatMap(({ entries }) => entries);
     };
   }
   afterEach(() => vi.unstubAllGlobals());
@@ -485,11 +491,12 @@ describe('leaving the page right after a change', () => {
     expect(kept()).toEqual(['taken:0', 'tx:1']);
   });
 
-  it('keeps it ahead of a taken write whose place is being compared', async () => {
+  it('keeps it while this tab or another compares what is kept of a taken write', async () => {
     const kept = stubLeavingPage();
     const outbox = createOutboxStorage('user-1');
     void outbox.taken?.revise('0', (value) => value);
     void outbox.taken?.forget('0', 'write');
+    void createOutboxStorage('user-1').taken?.revise('0', (value) => value);
     await settle();
     void outbox.set('tx:1', 'write');
     await settle();
@@ -497,8 +504,22 @@ describe('leaving the page right after a change', () => {
   });
 });
 
+/** Web Locks as browsers grant them to every tab: one holder per name, the rest in line. */
+function stubLocks() {
+  const lines = new Map<string, Promise<unknown>>();
+  const request = (name: string, run: () => Promise<unknown>) => {
+    const turn = (lines.get(name) ?? Promise.resolve()).then(run, run);
+    lines.set(name, turn);
+    return turn;
+  };
+  vi.stubGlobal('navigator', { locks: { request } });
+}
+
 describe('a taken write that two tabs keep', () => {
-  beforeEach(() => vi.stubGlobal('indexedDB', new IDBFactory()));
+  beforeEach(() => {
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    stubLocks();
+  });
   afterEach(() => vi.unstubAllGlobals());
 
   async function twoTabs() {
@@ -508,7 +529,7 @@ describe('a taken write that two tabs keep', () => {
     return tabs;
   }
 
-  it('is read and stored in one transaction, so that neither tab undoes the other', async () => {
+  it('is read and stored by one tab at a time, so that neither undoes the other', async () => {
     const tabs = await twoTabs();
     await Promise.all(
       Array.from({ length: 20 }, (_, index) =>
@@ -518,7 +539,44 @@ describe('a taken write that two tabs keep', () => {
     expect(await tabs[0].taken?.get('1')).toBe('20');
   });
 
-  it('is still revised, or forgotten, when another change went first', async () => {
+  it('has its place kept while another tab is busy with another one', async () => {
+    const [tab] = await twoTabs();
+    await tab.replace(new Map([['taken:2', 'kept']]));
+    void navigator.locks.request('throw-outbox-user-1:taken:1', () => new Promise(() => {}));
+    void tab.taken?.revise('1', () => 'later');
+    await tab.taken?.revise('2', () => 'later');
+    expect(await tab.taken?.all()).toEqual([
+      { id: '1', value: '0' },
+      { id: '2', value: 'later' },
+    ]);
+  });
+
+  it('is still revised, or forgotten, when the browser has closed the connection', async () => {
+    const [tab] = await twoTabs();
+    const { transaction } = IDBDatabase.prototype;
+    /** Has the browser refuse the next one of this kind on the open connection. */
+    const failNext = (mode: IDBTransactionMode) => {
+      IDBDatabase.prototype.transaction = function (...asked) {
+        if ((asked[1] ?? 'readonly') !== mode) return transaction.apply(this, asked);
+        IDBDatabase.prototype.transaction = transaction;
+        throw new DOMException('Closing', 'InvalidStateError');
+      };
+    };
+    try {
+      failNext('readonly');
+      await tab.taken?.revise('1', (value) => `${value}+`);
+      failNext('readwrite');
+      await tab.taken?.revise('1', (value) => `${value}+`);
+      expect(await tab.taken?.get('1')).toBe('0++');
+      failNext('readwrite');
+      await tab.taken?.forget('1');
+      expect(await tab.keys()).toEqual([]);
+    } finally {
+      IDBDatabase.prototype.transaction = transaction;
+    }
+  });
+
+  it('is still revised, or forgotten, beside other changes', async () => {
     const [tab] = await twoTabs();
     const revised = tab.taken?.revise('1', (value) => `${value}+`);
     await Promise.all([revised, tab.set('tx:2', 'queued'), tab.set('tx:3', 'queued')]);
@@ -725,6 +783,45 @@ describe('an account that is signing out', () => {
       expect([closed, ...databases.keys()]).toEqual([closed]);
     }
   });
+
+  it.each([
+    ['another tab has its lock', true],
+    ['it is compared', false],
+  ])(
+    'does not get its outbox back for a taken write if it starts while %s',
+    async (_, isLocked) => {
+      stubLocks();
+      const outbox = createOutboxStorage('user-1', () => isSigningOut);
+      await outbox.replace(new Map([['taken:1', 'first']]));
+      const signOut = () => {
+        isSigningOut = true;
+        for (const connection of connections) connection.closed = true;
+        deleteOutbox('user-1');
+      };
+      let letGo = () => {};
+      if (isLocked)
+        void navigator.locks.request(
+          'throw-outbox-user-1:taken:1',
+          () =>
+            new Promise<void>((resolve) => {
+              letGo = resolve;
+            }),
+        );
+      const revise = vi.fn((value: string) => {
+        signOut();
+        return `${value}, later`;
+      });
+      const revised = expect(outbox.taken?.revise('1', revise)).rejects.toThrow('signing out');
+      if (isLocked) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        signOut();
+        letGo();
+      }
+      await revised;
+      expect(revise).toHaveBeenCalledTimes(isLocked ? 0 : 1);
+      expect(databases.size).toBe(0);
+    },
+  );
 
   it('says that another tab has deleted its outbox, and does not make it anew', async () => {
     const onDeleted = vi.fn();
