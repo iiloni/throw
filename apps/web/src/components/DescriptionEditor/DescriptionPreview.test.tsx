@@ -8,7 +8,7 @@ import {
 } from '@/components/TaskReferences/TaskReferences';
 import { DescriptionPreview } from './DescriptionPreview';
 
-vi.mock('@/lib/collections', () => ({ signedInUserId: 'me' }));
+vi.mock('@/lib/collections', () => ({ signedInUserId: 'me', keepsWaitingFiles: () => {} }));
 
 it('paints text and formatting from a BlockNote draft without loading the editor', () => {
   render(

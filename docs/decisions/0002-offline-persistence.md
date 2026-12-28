@@ -133,13 +133,59 @@ be called back. ADR 0016 has how tabs know of a sign-out, and how it counts what
 **A change that something in front of the server refuses is kept.** A proxy, firewall or tunnel can
 answer 403, 404 or 413 to a request the server never saw: while the server restarts, or for good, when
 a rule dislikes the text. The change stays first in the outbox and is tried again, up to a minute
-apart. Before the next try the device asks whether the server is there, and is offline if not. The
+apart. Right after such an answer the device asks whether the server is there (`isServerThere`), and is
+offline if not: a hotel's sign-in page and a proxy whose server restarts answer that as well. The
 change is not skipped, since the ones after it may build on it. So the sync indicator says
-“Blocked”, and its details name the change and let the user discard it (`discardBlockedWrite`), which
-undoes it as a refusal does and sends the rest. Without that, one change that can never get through
+“Blocked”, and its details name the change and let the user discard it, as below. Without that, one change that can never get through
 would hold up the outbox until the user signs out, which deletes all of it. A proxy's 401 is not
 “Blocked” but offline, since it asks for a sign-in rather than refuse the change (ADR 0003). A tab without the outbox
 cannot keep the change: it undoes it and says why.
+
+**Discarding a blocked change takes along what cannot be without it, and nothing else.** The changes
+after it were made on top of it. The server would refuse some of them, each with a message of its own
+that blames another device. So the device plays them twice over what the server has, once with the
+discarded change and once without it (`planDiscard` in `lib/discardPlan.ts`). One that the server would
+refuse only without it goes. All others stay, also those that it would refuse either way, or that are
+about rows this device does not know. The question before a discard counts what goes, so nothing goes
+that the user has not agreed to. Read marks go uncounted.
+
+| Discarded | Goes with it | Stays |
+| --- | --- | --- |
+| A new workspace, project, status, tag, task or comment | Every edit and deletion of it | |
+| A new workspace | Its projects, and what goes with those | |
+| A new project | Its statuses, tags and tasks, and what goes with those | |
+| A new status | | A new task in it gets the default backlog status, as the server would give it. A task that was moved there keeps the status it had |
+| A new tag | Its subtags, and its place on tasks | A new task, without the tag. A task that was given it as its primary tag keeps the one it had. A tag that was moved under it stays where it was, with its color and icon |
+| A new task | Its subtasks, comments, reactions, relations, tags, reminder and read mark, and its files that wait to be uploaded | A task that was made its subtask, where it was |
+| A new comment | Its reactions, and its files that wait | A reply, as a comment of its own |
+| A new relation, tag on a task or reaction | Its removal | |
+| A new reminder | Its snooze and removal | One that is set again after it |
+| Moving tasks out of a status, or another default status | The deletion of that status | |
+| Moving a task or tag out of another | The deletion of that other one for good, which would now take it along | Moving the other to the trash |
+| Moving a task or project to the trash | Its deletion for good | |
+| Making a task a task of its own | Subtasks added to it | |
+| A color, project key or relation that was given up | A relation the other way round | A tag that took the color, without it. A project that took the key, with the key it had |
+| Taking the color or icon off a tag | Moving it under another tag, which cannot have those | |
+| A move to another column | Its place in that column | |
+| Any other edit or deletion | | All of them. An edit replaces what the server has. A text is saved whole, so a later edit of it may hold words of the discarded one |
+
+An edit of a field that the discarded change had set names the value from before that one. So the server
+still notices when another device has changed the field meanwhile (ADR 0005).
+
+An edit that has several fields loses only those the server would refuse, and goes if none is left. The
+question says how many changes stay with less than they had.
+
+All of it is one IndexedDB transaction. Until then:
+
+- A try may be under way. The discard waits for it, since the change may get through. Then it stays, with
+  all that needs it, and a notice says so.
+- It is stored with the change that it is discarded, so a page that closes meanwhile leaves the discard to
+  the next one. The change is not sent again.
+- It does not depend on what the last try met. Offline it is made at once.
+- It waits while a sign-out counts the changes, like any other.
+
+An earlier try may have arrived, with only its answer lost. If the change has streamed since, what needs it
+stays. If not, that goes, and the change itself shows again as it streams.
 
 **A refused value goes with its write.** Each queued update holds the whole row its page had, so the
 ones made after a refused change hold the refused values too. They are corrected as it leaves the

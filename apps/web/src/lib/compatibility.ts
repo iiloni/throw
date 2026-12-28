@@ -383,6 +383,16 @@ export function checkCompatibility(force = false): Promise<void> {
   return checking;
 }
 
+/**
+ * Whether Throw's server answers now. Asked once something else has answered a change: a hotel's
+ * sign-in page, or a proxy whose server restarts, answers this one too.
+ */
+export const isServerThere = () =>
+  checkCompatibility(true).then(
+    () => true,
+    () => false,
+  );
+
 export async function ensureCompatible() {
   await checkCompatibility();
   const { incompatibility } = getSyncStatus();

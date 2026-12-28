@@ -567,16 +567,17 @@ it('stores corrected writes and removes the refused one in one transaction', asy
   });
   try {
     const outbox = createOutboxStorage('user-1');
-    const stored = outbox.replace(new Map([['tx:2', 'corrected']]), 'tx:1');
-    await vi.waitFor(() => expect(asked).toHaveLength(2));
+    const stored = outbox.replace(new Map([['tx:2', 'corrected']]), 'tx:1', 'tx:3');
+    await vi.waitFor(() => expect(asked).toHaveLength(3));
     expect(asked).toEqual([
       ['put', 'tx:2', 'corrected'],
       ['delete', 'tx:1'],
+      ['delete', 'tx:3'],
     ]);
     expect(transactions).toHaveLength(1);
     // The browser closed the connection, so it is all asked again on a new one.
     transactions[0]!.onabort();
-    await vi.waitFor(() => expect(asked).toHaveLength(4));
+    await vi.waitFor(() => expect(asked).toHaveLength(6));
     transactions[1]!.error = new Error('Full');
     transactions[1]!.onabort();
     await expect(stored).rejects.toThrow('Full');

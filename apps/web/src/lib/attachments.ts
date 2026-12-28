@@ -18,6 +18,7 @@ import {
   attachmentsCollection,
   commentsCollection,
   isSigningOut,
+  keepsWaitingFiles,
   placeOfParent,
   signedInUserId,
   syncedAttachment,
@@ -169,6 +170,28 @@ async function changed(forgotten?: string) {
   void queue?.check();
   await readUploads();
 }
+
+/** Whether a file's task or comment goes with a discarded change. The server never had it then. */
+const isParentLost = (
+  { taskId, commentId, announced, parentSeen }: Upload,
+  isLost: (collectionId: string, key: string) => boolean,
+) =>
+  !announced &&
+  !parentSeen &&
+  (isLost('tasks', taskId) || (commentId !== null && isLost('comments', commentId)));
+if (store)
+  keepsWaitingFiles({
+    count: (isLost) => local.get().uploads.filter((each) => isParentLost(each, isLost)).length,
+    drop: async (isLost) => {
+      // From the store: a page that has just opened has not read them yet.
+      for (const upload of await store.uploads()) {
+        if (!isParentLost(upload, isLost)) continue;
+        await store.cancel(upload.id);
+        urls?.forget(upload.id);
+        await changed(upload.id);
+      }
+    },
+  });
 
 /**
  * Shows and sends the account's files while the app is open: one tab sends, and the next in line
