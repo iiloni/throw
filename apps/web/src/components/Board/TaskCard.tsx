@@ -1,6 +1,13 @@
 import { type Reminder, sizeLabel } from '@throw/shared';
 import { Ban, Bell, BellRing, Check, CornerDownRight, MessageCircle } from 'lucide-react';
-import { animate, motion, useMotionValue, useReducedMotion } from 'motion/react';
+import {
+  animate,
+  cancelFrame,
+  frame,
+  motion,
+  useMotionValue,
+  useReducedMotion,
+} from 'motion/react';
 import {
   type KeyboardEvent,
   type MouseEvent,
@@ -109,21 +116,24 @@ function useUnderlayTuck(hidden: boolean, reduced: boolean) {
     }
     // The wrapper holds only the strip below the card; the underlay's top already tucks under.
     const tuck = Math.max(0, -((wrapper.firstElementChild as HTMLElement | null)?.offsetTop ?? 0));
-    const clip = (value: number) => {
-      const top = -value - tuck;
+    const clip = () => {
+      const top = -y.get() - tuck;
       wrapper.style.clipPath = `polygon(-${CLIP_SPARE} ${top}px, calc(100% + ${CLIP_SPARE}) ${top}px, calc(100% + ${CLIP_SPARE}) calc(100% + ${CLIP_SPARE}), -${CLIP_SPARE} calc(100% + ${CLIP_SPARE}))`;
     };
     // From behind the card when it was put away; one still being gathered up turns back.
     if (!hidden && stowedNow.current) y.jump(-wrapper.offsetHeight);
     if (!hidden) stow(false);
-    clip(y.get());
-    const unsubscribe = y.on('change', clip);
+    clip();
+    // Drawn with the transform it undoes. Stopping a spring moves its value on outside Motion's
+    // frame, where a clip set at once would be painted a frame ahead of the transform.
+    const unsubscribe = y.on('change', () => frame.render(clip));
     let current = true;
     let cancel = () => {};
     release.current = () => {
       current = false;
       cancel();
       unsubscribe();
+      cancelFrame(clip);
     };
     const settle = () => {
       if (!current) return;
