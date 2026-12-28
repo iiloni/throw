@@ -36,6 +36,7 @@ import {
   SETTLE_MS,
   stillMarked,
   type Unsent,
+  withLock,
 } from './signOutMark';
 import { getOwnPendingWriteIds, isSettledWrite } from './syncStatus';
 import { isUpdateReloadBlocked, watchUpdateReloadBlocked } from './useUpdateReloadBlocked';
@@ -121,7 +122,7 @@ function whileSigningOut(userId: string, agreed: number | null, leave: () => Pro
     }
     return null;
   };
-  return navigator.locks ? navigator.locks.request(signOutLock(userId), run) : run();
+  return withLock(signOutLock(userId), run);
 }
 
 /** Without Web Locks nothing says that a sign-out has ended, so it gets the time one can take. */
@@ -214,9 +215,8 @@ export function followAccountChanges() {
     const cleared = user
       ? Promise.resolve(
           withAccountStorage(user.id, async () => {
-            if (!(await isGone())) return;
             const { clearLocalData } = await import('./collections');
-            await clearLocalData(isGone);
+            if (await isGone()) await clearLocalData(isGone);
           }),
         ).catch(() => {})
       : Promise.resolve();
@@ -392,13 +392,14 @@ export async function signOutAccount(
     await withAccountStorage(id, async () => {
       // A fresh sign-in can finish while the old session is being revoked remotely.
       if (!(await goesOn())) return;
+      // First, or a new session would find what its user agreed to lose, and send it.
+      deleteOutbox(id);
       await deleteLocalDatabase(id, goesOn).catch((error: unknown) => {
         inUse = isInUse(error);
         leftBehind(error);
       });
       if (await goesOn()) await clearIncomingShares(id).catch(leftBehind);
       if (!(await goesOn())) return;
-      deleteOutbox(id);
       forgetAccountPreferences(id);
       forgetAccount(id);
       takeExpiredUser();
@@ -424,8 +425,8 @@ export async function signOutCurrentAccount(agreed: number | null = null): Promi
       authClient.signOut({ fetchOptions: { auth: { type: 'Bearer', token }, keepalive: true } }),
     );
     const clean = async () => {
-      if (!(await goesOn())) return;
       const { clearLocalData } = await import('./collections');
+      if (!(await goesOn())) return;
       await clearLocalData(goesOn).catch(leftBehind);
       if (user && (await goesOn()))
         await clearIncomingShares(user.id, { unclaimed: true }).catch(leftBehind);

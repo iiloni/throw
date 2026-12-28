@@ -184,6 +184,7 @@ describe('signing out', () => {
     expect(assign).toHaveBeenCalledWith('/login');
   });
 
+  // A second more than the server gets: this tab may have slept (`stillMarked`).
   describe('while the server never answers', () => {
     const never = () => new Promise<never>(() => {});
     beforeEach(() => vi.useFakeTimers());
@@ -198,14 +199,14 @@ describe('signing out', () => {
         () => new Promise((resolve) => setTimeout(resolve, 5000)),
       );
 
-    it.each([false, true])('leaves the account in use in five seconds, push: %s', async (push) => {
+    it.each([false, true])('leaves the account in use in six seconds, push: %s', async (push) => {
       await signInBoth();
       mocks.serverSignOut.mockImplementation(never);
       if (push) pushHangs();
       void accounts.signOutCurrentAccount();
       await vi.advanceTimersByTimeAsync(4900);
       expect(mocks.clearLocalData).not.toHaveBeenCalled();
-      await vi.advanceTimersByTimeAsync(200);
+      await vi.advanceTimersByTimeAsync(1200);
       // Asked even with no time left to wait, with the token that is then forgotten here.
       expect(mocks.serverSignOut).toHaveBeenCalledWith({
         fetchOptions: { auth: { type: 'Bearer', token: 'second-token' }, keepalive: true },
@@ -229,18 +230,18 @@ describe('signing out', () => {
       await signInBoth();
       mocks.stopRinging.mockImplementation(never);
       void accounts.signOutCurrentAccount();
-      await vi.advanceTimersByTimeAsync(6100);
+      await vi.advanceTimersByTimeAsync(7100);
       expect(mocks.serverSignOut).toHaveBeenCalledOnce();
       expect(auth.getAccounts()).toEqual([{ user: first, token: 'first-token' }]);
     });
 
-    it('leaves another account in five seconds, push included', async () => {
+    it('leaves another account in six seconds, push included', async () => {
       await signInBoth();
       const fetchMock = vi.fn(never);
       vi.stubGlobal('fetch', fetchMock);
       pushHangs();
       void accounts.signOutAccount({ user: first, token: 'first-token' });
-      await vi.advanceTimersByTimeAsync(5100);
+      await vi.advanceTimersByTimeAsync(6100);
       expect(fetchMock).toHaveBeenCalledOnce();
       expect(auth.getAccounts()).toEqual([{ user: second, token: 'second-token' }]);
     });
@@ -601,6 +602,9 @@ describe('an account that signs in again while a tab is deleting its data', () =
   });
   const draft = (userId: string) => `throw-comment:http://server:${userId}:task-1`;
 
+  // Its outbox goes with `clearLocalData`.
+  const signOutCurrent = () => accounts.signOutCurrentAccount();
+
   /** Has `step` hang, and the account sign in again and write something before it goes on. */
   async function signInDuring(
     step: { mockImplementationOnce: (run: () => Promise<void>) => unknown },
@@ -621,6 +625,8 @@ describe('an account that signs in again while a tab is deleting its data', () =
     signIn('new-token', user);
     await vi.advanceTimersByTimeAsync(1100);
     localStorage.setItem(draft(user.id), 'new');
+    // What its user agreed to lose is gone by then, and only that.
+    if (begin !== signOutCurrent) expect(mocks.deleteOutbox).toHaveBeenCalledOnce();
     mocks.deleteOutbox.mockClear();
     goOn();
     await vi.advanceTimersByTimeAsync(5000);
@@ -636,7 +642,7 @@ describe('an account that signs in again while a tab is deleting its data', () =
     'keeps what is new when it was the account in use, at %s',
     async (step) => {
       await signInBoth();
-      await signInDuring(mocks[step], second, () => accounts.signOutCurrentAccount());
+      await signInDuring(mocks[step], second, signOutCurrent);
       expectKept(second);
       expect(mocks.clearIncomingShares).toHaveBeenCalledTimes(step === 'clearLocalData' ? 0 : 1);
       // What the page had is gone.

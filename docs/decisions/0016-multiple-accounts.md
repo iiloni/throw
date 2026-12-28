@@ -114,13 +114,16 @@ left to the next start of the app (`finishSignOuts`).
 **A sign-in does not wait for good for a tab that is stuck.** An account can sign in again in one tab
 while another still deletes its data. Both hold the account's lock (`withAccountStorage`), so the sign-in
 waits (`storeSession` in `lib/signOutMark.ts`). Its button says "Finishing sign-out…" meanwhile. After 20
-seconds, longer than a sign-out takes, it goes ahead without the lock.
+seconds, longer than a sign-out takes, it takes the lock from that tab (`withLock`), as does whoever else
+waits for one of the account's locks. So nothing waits for the stuck tab twice, and the account can be signed
+out again too.
 
 - It takes the marker away first, and stores the new session a second later. A tab that is late to hear of
   that can only delete what is old.
 - Whoever deletes looks for the marker before each step (`stillMarked`), and deletes nothing more once it is
-  gone. After 20 seconds a tab may just have woken up, so it gives other tabs' changes a second to arrive
-  before it looks. A count of the changes that was stuck asks its user again.
+  gone. If its last look is more than two seconds old, the tab may just have woken up, so it gives other tabs'
+  changes a second to arrive first. That makes a sign-out a second longer when the server is slow to answer.
+  A count of the changes that was stuck asks its user again.
 - The same goes for a sign-out that has not begun to delete, as while it asks the server: the sign-in takes
   the marker, which calls the sign-out off. The old session still ends on the server.
 - Without Web Locks nothing says that a tab is deleting, so the sign-in waits for that second only.

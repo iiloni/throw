@@ -38,8 +38,32 @@ export const callOffSignOut = (userId: string) => setMark(userId, null);
 export const SETTLE_MS = 1000;
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve, SETTLE_MS));
 
-/** Longer than a sign-out takes. A tab that is stuck in one keeps a sign-in waiting no longer. */
-const SIGN_IN_WAIT_MS = 20_000;
+/** Longer than anything takes that holds one of an account's locks, unless its tab is stuck. */
+const LOCK_LIMIT_MS = 20_000;
+
+/**
+ * Runs `work` with the lock `name`. A tab that has it for too long is stuck, and loses it. If it goes on
+ * after all, its own work does too, without the lock: so look before each step (`stillMarked`).
+ */
+export async function withLock<T>(name: string, work: () => Promise<T> | T): Promise<T> {
+  const { locks } = navigator;
+  if (!locks) return work();
+  let working: Promise<T> | undefined;
+  const begin = () => {
+    working = (async () => work())();
+    return working;
+  };
+  const signal = AbortSignal.timeout(LOCK_LIMIT_MS);
+  await locks.request(name, { signal }, begin).catch((error: unknown) => {
+    // Once it has begun, the browser rejects when another tab takes the lock from this one.
+    if (!working && !signal.aborted) throw error;
+  });
+  if (!working)
+    await locks.request(name, { steal: true }, begin).catch((error: unknown) => {
+      if (!working) throw error;
+    });
+  return working as unknown as Promise<T>;
+}
 
 /**
  * Whether a sign-out may delete more. Not once the account has signed in again, which takes its mark
@@ -49,11 +73,10 @@ export type GoesOn = () => Promise<boolean>;
 
 /** `GoesOn` for work that begins now, for as long as the account has `mark`. */
 export function stillMarked(userId: string, mark = LEAVING): GoesOn {
-  const start = Date.now();
-  let looked = start;
+  let looked = Date.now();
   return async () => {
-    // By then a sign-in may have gone ahead, and this tab may just have woken up, maybe in here.
-    while (Date.now() - start >= SIGN_IN_WAIT_MS && Date.now() - looked > 2 * SETTLE_MS) {
+    // This tab may have been asleep since, or in here, and not have heard yet of what others did.
+    while (Date.now() - looked > 2 * SETTLE_MS) {
       looked = Date.now();
       await settle();
     }
@@ -66,17 +89,6 @@ const finishingSignOut = createStore(false);
 /** Whether a sign-in on this page waits for a sign-out of the same account. */
 export const useFinishingSignOut = finishingSignOut.use;
 
-/** Takes the lock on what the device keeps of an account. Settles with what gives it back, or null. */
-function takeStorage(userId: string, options: LockOptions) {
-  return new Promise<(() => void) | null>((resolve) => {
-    navigator.locks
-      .request(removedKey(userId), options, (lock) =>
-        lock ? new Promise<void>((release) => resolve(release)) : resolve(null),
-      )
-      .catch(() => resolve(null));
-  });
-}
-
 /**
  * Has `store` keep a new session once no tab deletes the account's data (`withAccountStorage`), or
  * has taken too long to. Such a tab, and one that has yet to begin, sees that the mark is gone before
@@ -84,19 +96,26 @@ function takeStorage(userId: string, options: LockOptions) {
  */
 export async function storeSession(userId: string, store: () => Promise<void>) {
   const { locks } = navigator;
-  let release = locks ? await takeStorage(userId, { ifAvailable: true }) : null;
-  if (!isHeld(userId) && (release || !locks)) return store().finally(() => release?.());
+  const name = removedKey(userId);
+  const storeAtOnce = async (isFree: boolean) => {
+    if (!isFree || isHeld(userId)) return false;
+    await store();
+    return true;
+  };
+  const isStored = locks
+    ? await locks.request(name, { ifAvailable: true }, (lock) => storeAtOnce(lock !== null))
+    : await storeAtOnce(true);
+  if (isStored) return;
   // The server has made a session that is not stored yet, which an update must not lose.
   const allowReload = holdUpdateReload();
-  finishingSignOut.set(isHeld(userId));
+  finishingSignOut.set(true);
   try {
-    if (locks)
-      release ??= await takeStorage(userId, { signal: AbortSignal.timeout(SIGN_IN_WAIT_MS) });
-    setMark(userId, null);
-    await settle();
-    await store();
+    await withLock(name, async () => {
+      setMark(userId, null);
+      await settle();
+      await store();
+    });
   } finally {
-    release?.();
     finishingSignOut.set(false);
     allowReload();
   }

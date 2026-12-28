@@ -9,6 +9,7 @@ let tellWhenHeld: typeof import('./signOutMark').tellWhenHeld;
 let noteSaving: typeof import('./signOutMark').noteSaving;
 let stillMarked: typeof import('./signOutMark').stillMarked;
 let storeSession: typeof import('./signOutMark').storeSession;
+let withLock: typeof import('./signOutMark').withLock;
 let SETTLE_MS: number;
 let COUNT_LIMIT_MS: number;
 
@@ -30,6 +31,8 @@ function oneLock() {
   const waiting: Request[] = [];
   let sharing = 0;
   let exclusive = false;
+  /** Has the one that holds it hear that it was taken away. */
+  let lose = () => {};
   const grant = () => {
     const [next] = waiting;
     if (!next || exclusive || (next.mode !== 'shared' && sharing > 0)) return;
@@ -47,9 +50,16 @@ function oneLock() {
         run: () => {
           if (mode === 'shared') sharing += 1;
           else exclusive = true;
+          let isLost = false;
+          lose = () => {
+            isLost = true;
+            exclusive = false;
+            reject(new DOMException('Taken', 'AbortError'));
+          };
           Promise.resolve(act({}))
             .then(resolve, reject)
             .finally(() => {
+              if (isLost) return;
               if (mode === 'shared') sharing -= 1;
               else exclusive = false;
               grant();
@@ -63,7 +73,10 @@ function oneLock() {
         reject(options.signal?.reason);
         grant();
       });
-      waiting.push(entry);
+      if (options.steal) {
+        lose();
+        waiting.unshift(entry);
+      } else waiting.push(entry);
       grant();
     });
 }
@@ -84,6 +97,7 @@ beforeEach(async () => {
     stillMarked,
     storeSession,
     tellWhenHeld,
+    withLock,
   } = await import('./signOutMark'));
   count.mockReset().mockResolvedValue(0);
   vi.stubGlobal('navigator', { locks: lockManager() });
@@ -197,7 +211,8 @@ describe('signing in to an account', () => {
     const held = new Promise<void>((resolve) => {
       release = resolve;
     });
-    void navigator.locks.request('mark:ada', {}, () => held);
+    // Rejects as the lock is taken away.
+    navigator.locks.request('mark:ada', {}, () => held).catch(() => {});
     return release;
   }
   beforeEach(() => {
@@ -296,6 +311,31 @@ describe('signing in to an account', () => {
     expect(await asked).toBe(false);
   });
 
+  it('is seen by a tab that was asleep for less than the limit', async () => {
+    mark();
+    const goesOn = stillMarked('ada');
+    vi.setSystemTime(Date.now() + 10_000);
+    const asked = goesOn();
+    localStorage.removeItem('mark:ada');
+    await vi.advanceTimersByTimeAsync(SETTLE_MS);
+    expect(await asked).toBe(false);
+  });
+
+  it('leaves no stuck tab in the way of what comes after it', async () => {
+    mark();
+    holdStorage();
+    void storeSession('ada', store);
+    await vi.advanceTimersByTimeAsync(20_000 + SETTLE_MS);
+    expect(store).toHaveBeenCalledOnce();
+    // At once: neither a sign-in nor a sign-out waits for that tab again.
+    void storeSession('ada', store);
+    const work = vi.fn(async () => 'done');
+    const worked = withLock('mark:ada', work);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store).toHaveBeenCalledTimes(2);
+    expect(await worked).toBe('done');
+  });
+
   it('is waited for only once by a slow sign-out, however many steps are left', async () => {
     mark();
     const goesOn = stillMarked('ada');
@@ -325,5 +365,42 @@ describe('signing in to an account', () => {
     await vi.advanceTimersByTimeAsync(100);
     expect(await counted).toEqual({ pending: null });
     expect(isHeld('ada')).toBe(false);
+  });
+});
+
+describe('a lock that a tab has for too long', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const abort = new AbortController();
+      setTimeout(() => abort.abort(new DOMException('Too late', 'TimeoutError')), ms);
+      return abort.signal;
+    });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('goes to the next, and the first still ends as its own work does', async () => {
+    let finish = (_: string) => {};
+    const first = withLock('lock', () => new Promise<string>((resolve) => (finish = resolve)));
+    const ended = vi.fn();
+    void first.then(ended, ended);
+    const second = vi.fn(async () => 'second');
+    const next = withLock('lock', second);
+    await vi.advanceTimersByTimeAsync(19_900);
+    expect(second).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(await next).toBe('second');
+    expect(ended).not.toHaveBeenCalled();
+    finish('first');
+    expect(await first).toBe('first');
+  });
+
+  it('passes on what goes wrong in the work', async () => {
+    const fails = () => Promise.reject(new Error('Broken'));
+    await expect(withLock('lock', fails)).rejects.toThrow('Broken');
+    expect(await withLock('lock', () => 1)).toBe(1);
   });
 });

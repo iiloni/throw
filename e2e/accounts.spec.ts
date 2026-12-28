@@ -648,6 +648,33 @@ for (const which of ['the account in use', 'another account'])
     await expectKept(page, tab);
   });
 
+test('an account signed in past a stuck tab can be signed out again', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'Signing out does not depend on the layout.');
+  test.slow();
+  const account = await signUp(page);
+  await waitForDeviceSync(page);
+  const tab = await openStuckTab(page, '/settings/account', 'deletion');
+  const signOut = (each: Page) =>
+    each
+      .getByRole('button', { name: 'Sign out', exact: true })
+      .click({ timeout: APP_LOAD_TIMEOUT });
+  await page.goto('about:blank');
+  await signOut(tab);
+  await untilStuck(tab);
+  await signInAgain(page, account);
+  // Each waits for the stuck tab for 20 seconds.
+  await expect(page.getByRole('heading', { name: 'Personal', exact: true })).toBeVisible({
+    timeout: APP_LOAD_TIMEOUT + 25_000,
+  });
+  await page.goto('/settings/account');
+  await signOut(page);
+  await expect(page).toHaveURL(/\/login$/, { timeout: APP_LOAD_TIMEOUT + 25_000 });
+  expect(await page.evaluate(() => localStorage.getItem('throw-auth-token'))).toBeNull();
+});
+
 test('an address names its account, as a bookmark of it does', async ({ page, isMobile }) => {
   test.skip(isMobile, 'Addresses do not depend on the layout.');
   const first = await signUp(page);

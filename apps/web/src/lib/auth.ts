@@ -4,7 +4,7 @@ import { inferAdditionalFields } from 'better-auth/client/plugins';
 import { createAuthClient } from 'better-auth/react';
 import { z } from 'zod';
 import { getServerUrl } from './serverUrl';
-import { storeSession } from './signOutMark';
+import { storeSession, withLock } from './signOutMark';
 
 // The session in use, kept under the keys it had before a device could hold several.
 const TOKEN_KEY = 'throw-auth-token';
@@ -372,9 +372,9 @@ export const removedKey = (userId: string) => sessionKey(`throw-account-removed:
 
 // Signing in can reuse the same files a sign-out is deleting. Serialize publication of
 // the new session (`storeSession`) with cleanup, including cleanup by a tab that held the
-// database open. A sign-in does not wait for good, so look before each step (`stillMarked`).
+// database open. A tab that is stuck loses the lock, so look before each step (`stillMarked`).
 export function withAccountStorage<T>(userId: string, operation: () => Promise<T> | T) {
-  return navigator.locks ? navigator.locks.request(removedKey(userId), operation) : operation();
+  return withLock(removedKey(userId), operation);
 }
 
 const EXPIRED_KEY = 'throw-expired-user';
