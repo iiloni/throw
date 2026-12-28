@@ -175,6 +175,138 @@ test.describe('subtask underlay transitions on a phone', () => {
     });
   }
 
+  /**
+   * Waits for the parent's underlay to be halfway out from behind its card, and interrupts it: the
+   * board draws again (`redraw`), as when a change syncs, or the card is hidden again
+   * (`put away`), as when its task reopens. Returns every frame from then on, until the underlay
+   * has rested for a few. Each frame that draws the underlay is held up before the page's later
+   * callbacks run, as a slow machine does: what one of them draws of it alone stands far off.
+   */
+  function interruptUnderlay(page: Page, parentId: string, how: 'redraw' | 'put away') {
+    return page.evaluate(
+      async ([id, how]) => {
+        const { board } = await import('/src/components/Board/state.ts');
+        const { landTaskCard, setTaskCardHidden } = await import(
+          '/src/components/Board/taskTransition.ts'
+        );
+        const article = document.querySelector<HTMLElement>(
+          `[data-card-id="${id}"]:not([data-overlay])`,
+        )!;
+        const wrapper =
+          article.parentElement!.querySelector<HTMLElement>('[data-subtask-underlay]')!
+            .parentElement!;
+        const hold = new MutationObserver(() => {
+          const until = performance.now() + 20;
+          while (performance.now() < until);
+        });
+        const read = () => {
+          const style = getComputedStyle(wrapper);
+          const clip = /^polygon\(\S+ (-?[\d.e-]+)px/.exec(style.clipPath);
+          const top = wrapper.getBoundingClientRect().top;
+          const foot = article.getBoundingClientRect().bottom;
+          return {
+            /** How far the underlay stands below its place at rest; behind the card, negative. */
+            offset: top - foot,
+            /** The top of what is drawn of it, from the card's foot; null once it rests. */
+            drawn: clip ? top + Number(clip[1]) - foot : null,
+            shown: style.visibility === 'visible',
+            surface: !!document.querySelector('[data-task-surface]'),
+          };
+        };
+        const frames: ReturnType<typeof read>[] = [];
+        const start = performance.now();
+        await new Promise<void>((resolve) => {
+          const step = () => {
+            const now = read();
+            if (frames.length) frames.push(now);
+            else if (now.shown && now.drawn !== null && now.offset > -wrapper.offsetHeight / 2) {
+              frames.push(now);
+              hold.observe(wrapper, { attributes: true, attributeFilter: ['style'] });
+              // Between frames, as a change from the server or a tap comes: what the app then does
+              // after a paint runs behind Motion's own callback, not ahead of it.
+              setTimeout(() => {
+                if (how === 'redraw') board.set({ ...board.get() });
+                else setTaskCardHidden(id, true);
+              });
+            }
+            const rested = frames.slice(-10);
+            if (rested.length === 10 && rested.every((frame) => frame.drawn === null))
+              return resolve();
+            if (performance.now() - start > 10_000) return resolve();
+            requestAnimationFrame(step);
+          };
+          if (how === 'redraw') return requestAnimationFrame(step);
+          // The card alone, without the long frames of a task's screen: hidden, then landed in.
+          setTaskCardHidden(id, true);
+          const land = () => {
+            if (read().shown) return requestAnimationFrame(land);
+            landTaskCard(id);
+            requestAnimationFrame(step);
+          };
+          requestAnimationFrame(land);
+        });
+        hold.disconnect();
+        if (how === 'put away') setTaskCardHidden(id, false);
+        return frames;
+      },
+      [parentId, how] as const,
+    );
+  }
+
+  type Interrupted = Awaited<ReturnType<typeof interruptUnderlay>>;
+
+  const reportOf = (frames: Interrupted) =>
+    JSON.stringify(
+      frames.map(({ offset, drawn }) => [Math.round(offset), drawn && Math.round(drawn)]),
+    );
+
+  /** Its clip and its place are of one moment on every frame: it is drawn from the tuck down. */
+  function expectClippedAtFoot(frames: Interrupted) {
+    const clipped = frames.filter((frame) => frame.shown && frame.drawn !== null);
+    expect(clipped.length, reportOf(frames)).toBeGreaterThan(5);
+    for (const frame of clipped)
+      expect(Math.abs(frame.drawn! + 12), reportOf(frames)).toBeLessThan(0.1);
+  }
+
+  test('an underlay sliding out is not drawn back in when the board draws again', async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const board = await setUp(page, { 'Tall epic': 7 });
+    await unfold(page, 'Tall epic');
+    await card(page, 'Tall epic').click();
+    const screen = page.getByLabel('Task', { exact: true });
+    await expect(screen.getByRole('textbox', { name: 'Task title' })).toHaveValue('Tall epic');
+    await page.waitForTimeout(600);
+
+    const interrupted = interruptUnderlay(page, board.ids['Tall epic']!, 'redraw');
+    await screen.getByRole('button', { name: 'Back to the board' }).click();
+    const frames = await interrupted;
+    const report = reportOf(frames);
+    // Interrupted on its way out, with the screen still closing over the card.
+    expect(frames[0]?.surface, report).toBe(true);
+    expect(frames[0]!.offset, report).toBeLessThan(-12);
+    expectClippedAtFoot(frames);
+    // It only ever comes out, less the spring's small bounce at the end.
+    let furthest = Number.NEGATIVE_INFINITY;
+    for (const { offset } of frames) {
+      expect(offset, report).toBeGreaterThan(furthest - 6);
+      furthest = Math.max(furthest, offset);
+    }
+    expect(frames.at(-1)!.offset, report).toBe(0);
+    await expect(page.locator('[data-task-screen]')).toHaveCount(0);
+  });
+
+  test('an underlay put away while it slides out stays clipped at its card', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const board = await setUp(page, { 'Tall epic': 7 });
+    await unfold(page, 'Tall epic');
+    const frames = await interruptUnderlay(page, board.ids['Tall epic']!, 'put away');
+    expect(frames[0]!.offset, reportOf(frames)).toBeLessThan(-12);
+    expectClippedAtFoot(frames);
+    expect(frames.at(-1)!.shown, reportOf(frames)).toBe(false);
+  });
+
   type Shape = { x: number; y: number; width: number; height: number };
 
   /** The task surface on every frame of an opening or closing, until it rests or is gone. */

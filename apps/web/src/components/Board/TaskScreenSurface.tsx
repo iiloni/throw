@@ -49,6 +49,10 @@ export function TaskScreenSurface({ task, covered = false }: { task: Task; cover
   const content = useContext(TaskContentContext)!;
   const { project } = current(board.use());
   const [isPresent, safeToRemove] = usePresence();
+  // A new function each time the board draws while the screen closes. As a dependency it would
+  // start the landing over, drawing the card's underlay back in.
+  const remove = useRef(safeToRemove);
+  remove.current = safeToRemove;
   const reduced = useReducedMotion();
   const [origin] = useState(() => (reduced ? null : takeTaskOrigin(task.id)));
   const card = useMotionValue(origin);
@@ -178,7 +182,7 @@ export function TaskScreenSurface({ task, covered = false }: { task: Task; cover
     if (reduced) {
       progress.jump(1);
       void animateSteady(fade, isPresent ? 1 : 0, curves.fade).then(() => {
-        if (active && !isPresent) safeToRemove?.();
+        if (active && !isPresent) remove.current?.();
       });
       return () => {
         active = false;
@@ -262,7 +266,7 @@ export function TaskScreenSurface({ task, covered = false }: { task: Task; cover
         } else {
           cancelFrame(follow);
           setTaskCardHidden(task.id, false);
-          safeToRemove?.();
+          remove.current?.();
         }
       });
     });
@@ -276,7 +280,7 @@ export function TaskScreenSurface({ task, covered = false }: { task: Task; cover
       stopSteady(rowFade);
       stopSteady(dragY);
     };
-  }, [isPresent, reduced, origin, task.id, card, progress, dragY, fade, rowFade, safeToRemove]);
+  }, [isPresent, reduced, origin, task.id, card, progress, dragY, fade, rowFade]);
 
   useEffect(() => () => setTaskCardHidden(task.id, false), [task.id]);
   useEffect(showTaskSurface, []);
