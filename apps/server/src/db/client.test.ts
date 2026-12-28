@@ -437,38 +437,99 @@ describe('when Postgres takes no new connections', () => {
   });
 });
 
-it('uses the first of several hosts until it is gone', async () => {
+describe('with several hosts', () => {
   const asked: string[] = [];
   const sockets = new Set<Socket>();
-  const listen = async (name: string) => {
-    const server = createServer((socket) => {
-      sockets.add(socket.on('error', () => {}));
-      serve(socket, (query, on) => {
-        asked.push(name);
-        answer(query, on);
-      });
-    }).listen(0, '127.0.0.1');
-    await once(server, 'listening');
-    return { server, at: `127.0.0.1:${(server.address() as AddressInfo).port}` };
-  };
-  const [first, second] = [await listen('first'), await listen('second')];
-  const { connect } = await import('./connect');
-  const sql = connect(`postgres://throw:throw@${first.at},${second.at}/throw`);
-  close = async () => {
-    await sql.end({ timeout: 0 });
+  /** Whether the first host turns connections away, as while it starts. */
+  let refuses = false;
+  /** Whether it is cut off at each query. */
+  let isCut = false;
+
+  async function connectToBoth() {
+    const listen = async (name: string) => {
+      const server = createServer((socket) => {
+        sockets.add(socket.on('error', () => {}));
+        serve(
+          socket,
+          (query, on) => {
+            asked.push(name);
+            if (name === 'first' && isCut) on.destroy();
+            else answer(query, on);
+          },
+          (on) => {
+            if (name === 'first' && refuses) on.end(error('FATAL', '57P03'), 'latin1');
+            else welcome(on);
+          },
+        );
+      }).listen(0, '127.0.0.1');
+      await once(server, 'listening');
+      return { server, at: `127.0.0.1:${(server.address() as AddressInfo).port}` };
+    };
+    const [first, second] = [await listen('first'), await listen('second')];
+    const { connect } = await import('./connect');
+    const sql = connect(`postgres://throw:throw@${first.at},${second.at}/throw`);
+    close = async () => {
+      await sql.end({ timeout: 0 });
+      cut();
+      first.server.close();
+      second.server.close();
+    };
+    return { sql, first };
+  }
+  const cut = () => {
     for (const socket of sockets) socket.destroy();
-    second.server.close();
+    sockets.clear();
   };
-  await Promise.all(Array.from({ length: 4 }, () => sql.unsafe('SELECT one')));
-  expect(new Set(asked)).toEqual(new Set(['first']));
-  first.server.close();
-  for (const socket of sockets) socket.destroy();
-  asked.length = 0;
-  await expect
-    .poll(() => sql.unsafe('SELECT again').then(() => asked.at(-1), String), { timeout: 15_000 })
-    .toBe('second');
-  expect(uncaught).toEqual([]);
-}, 20_000);
+  beforeEach(() => {
+    asked.length = 0;
+    refuses = false;
+    isCut = false;
+  });
+
+  it('uses the first until it is gone', async () => {
+    const { sql, first } = await connectToBoth();
+    await Promise.all(Array.from({ length: 4 }, () => sql.unsafe('SELECT one')));
+    expect(new Set(asked)).toEqual(new Set(['first']));
+    // Another connection, once those have worked.
+    cut();
+    await expect
+      .poll(() => sql.unsafe('SELECT again').then(() => asked.at(-1), String), { timeout: 5000 })
+      .toBe('first');
+    first.server.close();
+    cut();
+    await expect
+      .poll(() => sql.unsafe('SELECT again').then(() => asked.at(-1), String), { timeout: 15_000 })
+      .toBe('second');
+    expect(uncaught).toEqual([]);
+  }, 25_000);
+
+  it('stays with the first when a connection is lost before its first answer', async () => {
+    isCut = true;
+    const { sql } = await connectToBoth();
+    const closed = ownSockets();
+    // Not waited for: with several hosts, the package never answers the first query of a connection
+    // that is lost.
+    sql
+      .unsafe('SELECT one')
+      .execute()
+      .catch(() => {});
+    await expect.poll(() => asked, SOON).toEqual(['first']);
+    await closed();
+    isCut = false;
+    await sql.unsafe('SELECT again');
+    expect(asked).toEqual(['first', 'first']);
+    expect(uncaught).toEqual([]);
+  });
+
+  it('uses the next while the first turns connections away', async () => {
+    refuses = true;
+    const { sql } = await connectToBoth();
+    await expect
+      .poll(() => sql.unsafe('SELECT one').then(() => asked.at(-1), String), { timeout: 5000 })
+      .toBe('second');
+    expect(uncaught).toEqual([]);
+  }, 10_000);
+});
 
 it('works over TLS, also after a cut', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'throw-tls-'));
