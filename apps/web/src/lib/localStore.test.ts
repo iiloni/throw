@@ -1,7 +1,7 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import type { PersistedTx } from '@tanstack/db-sqlite-persistence-core';
 import { API_PROTOCOL_HEADER } from '@throw/shared';
-import { IDBDatabase, IDBFactory } from 'fake-indexeddb';
+import { IDBDatabase, IDBFactory, IDBObjectStore } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createOnlineDetector,
@@ -358,10 +358,13 @@ it('rejects rather than listing no writes when its transactions store cannot be 
       },
     },
   };
-  vi.stubGlobal('indexedDB', { open: () => request });
+  const open = vi.fn(() => {
+    queueMicrotask(() => request.onsuccess());
+    return request;
+  });
+  vi.stubGlobal('indexedDB', { open });
   try {
     const ids = queuedWriteIds('unreadable');
-    request.onsuccess();
     await expect(ids).rejects.toBe(failure);
     expect(close).toHaveBeenCalledOnce();
   } finally {
@@ -408,6 +411,12 @@ describe('reading the outbox', () => {
     const outbox = createOutboxStorage('user-1');
     expect(await outbox.keys()).toEqual(['tx:1', 'taken:2']);
     expect(await outbox.get('tx:1')).toBe('write');
+  });
+
+  it('never says that a write is out if it could not be opened for that', async () => {
+    stubConnections(Number.POSITIVE_INFINITY);
+    const outbox = createOutboxStorage('user-1');
+    await expect(outbox.delete('tx:1')).rejects.toThrow('The connection is closing.');
   });
 
   it('never reports one it cannot read as empty', async () => {
@@ -597,6 +606,30 @@ describe('a taken write that two tabs keep', () => {
     await tabs[1].replace(new Map([['taken:1', 'again']]), 'tx:1');
     expect(await tabs[0].taken?.get('1')).toBe('again');
   });
+});
+
+it('stores a write again that it could not remove, but not one that it did', async () => {
+  vi.stubGlobal('indexedDB', new IDBFactory());
+  const failRemovals = () =>
+    vi.spyOn(IDBObjectStore.prototype, 'delete').mockImplementation(() => {
+      throw new DOMException('Lost', 'UnknownError');
+    });
+  try {
+    const outbox = createOutboxStorage('user-1');
+    await outbox.set('tx:1', 'first');
+    for (const remove of [() => outbox.delete('tx:1'), () => outbox.replace(new Map(), 'tx:1')]) {
+      const failing = failRemovals();
+      await expect(remove()).rejects.toThrow('Lost');
+      failing.mockRestore();
+      await outbox.replace(new Map([['tx:1', 'corrected']]));
+      expect(await outbox.get('tx:1')).toBe('corrected');
+    }
+    await outbox.delete('tx:1');
+    await outbox.replace(new Map([['tx:1', 'late']]));
+    expect(await outbox.keys()).toEqual([]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it('stores corrected writes and removes the refused one in one transaction', async () => {
@@ -841,9 +874,7 @@ describe('an account that is signing out', () => {
     deleteOutbox('user-1');
     expect(onDeleted).toHaveBeenCalledOnce();
     // As a try that ends only now does.
-    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    await outbox.delete('tx:1');
-    warned.mockRestore();
+    await expect(outbox.delete('tx:1')).rejects.toThrow('signing out');
     await expect(outbox.keys()).rejects.toThrow('signing out');
     // It is done, and the page is still open.
     isSigningOut = false;

@@ -110,7 +110,8 @@ vi.mock('./localStore', async (original) => ({
       clear: async () => mocks.stored.clear(),
       replace: async (entries: ReadonlyMap<string, string>, ...keys: string[]) => {
         if (isSigningOut()) throw new Error('This account is signing out.');
-        await mocks.replacing;
+        // Storing fails on a full device, and removing does not.
+        if (entries.size > 0) await Promise.all([mocks.setting, mocks.replacing]);
         for (const [entry, value] of entries) mocks.stored.set(entry, value);
         for (const key of keys) mocks.stored.delete(key);
       },
