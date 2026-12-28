@@ -145,7 +145,8 @@ module timestamps so test imports share the app's state. The database and Electr
 CI splits the desktop and Android projects over runners with a stack each and two workers; the
 `api` project (tests that only call the server) runs beside the Android project with one. To
 reproduce a failure, run that project the same way:
-`./scripts/dev.sh e2e-production <file> --project=android --workers=2`.
+`./scripts/dev.sh e2e-production <file> <another file> --project=android --workers=2`. The tests
+of one file run one after another, so a second file gives the load that CI has.
 
 ## Shared settings
 

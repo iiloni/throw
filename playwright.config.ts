@@ -54,7 +54,7 @@ export default defineConfig({
   timeout: 60_000,
   // Recording a trace slows every test by about a fifth, so only the rerun of a failed
   // test records one. A test that passes the second time is reported as flaky, and fails
-  // the run in CI, where no other work competes for the machine.
+  // the run in CI, where only one other test shares the machine.
   retries: 1,
   failOnFlakyTests: !!process.env.CI,
   // Include each test's duration in CI logs even when a shard is interrupted.
