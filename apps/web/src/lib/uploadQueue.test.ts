@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from './api';
 import type { Upload } from './attachmentStore';
 import { CompatibilityError } from './compatibility';
+import { ChangeHeldError } from './signOutMark';
 import { PARENT_GRACE_MS, type QueueContext, UploadQueue, type UploadStatus } from './uploadQueue';
 
 const file = (id: string, changes: Partial<Upload> = {}): Upload => ({
@@ -39,6 +40,8 @@ let statuses: Record<string, UploadStatus>;
 let takes: boolean;
 let place: 'there' | 'queued' | 'unknown';
 let gone: boolean;
+/** Whether the account is signing out, or its changes are being counted for that. */
+let held: boolean;
 /** Settled by a test, or at once. */
 let arrived: Promise<void>;
 let stop: AbortController;
@@ -75,6 +78,7 @@ beforeEach(() => {
   takes = true;
   place = 'there';
   gone = false;
+  held = false;
   arrived = Promise.resolve();
   create.mockReset().mockResolvedValue(state('pending'));
   upload.mockReset().mockResolvedValue(state('ready'));
@@ -102,6 +106,7 @@ beforeEach(() => {
     takesFiles: async () => takes,
     parentOf: async () => place,
     isParentGone: () => gone,
+    isHeld: () => held,
     whenArrived: () => arrived,
     onChange: () => {},
     onStatus: (next) => {
@@ -535,4 +540,82 @@ it('stops as the tab lets go of the queue, and the next one goes on', async () =
   start();
   await settle();
   expect(kept.size).toBe(0);
+});
+
+describe('while the account is signing out', () => {
+  it('sends nothing, and all of it at once if the account stays', async () => {
+    held = true;
+    add(file('a'), file('b', { announced: true, removed: true }));
+    const queue = start();
+    await settle(60 * 60_000);
+    expect(create).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    held = false;
+    queue.retry();
+    await settle();
+    expect(ids(upload)).toEqual(['a']);
+    expect(ids(remove)).toEqual(['b']);
+  });
+
+  it('does not send a file that was only announced by then', async () => {
+    add(file('a'));
+    create.mockImplementationOnce(async () => {
+      held = true;
+      return state('pending');
+    });
+    const queue = start();
+    await settle(60_000);
+    expect(create).toHaveBeenCalledOnce();
+    expect(upload).not.toHaveBeenCalled();
+    held = false;
+    queue.retry();
+    await settle();
+    expect(ids(upload)).toEqual(['a']);
+  });
+
+  it('stops the one on its way, and does not count that as a failed try', async () => {
+    add(file('a'));
+    // As far apart as tries get.
+    upload.mockRejectedValue(refused(500));
+    const queue = start();
+    await settle(60 * 60_000);
+    let signal: AbortSignal | undefined;
+    upload.mockReset().mockImplementationOnce(
+      (_, __, options) =>
+        new Promise((_, reject) => {
+          signal = options.signal;
+          signal.addEventListener('abort', () => reject(options.signal.reason));
+        }),
+    );
+    while (!signal) await settle(1000);
+    held = true;
+    queue.hold();
+    await settle();
+    expect(signal.aborted).toBe(true);
+    // It does not say that it is still being sent.
+    expect(statuses.a).toBeUndefined();
+    await settle(60 * 60_000);
+    expect(upload).toHaveBeenCalledOnce();
+    upload.mockResolvedValue(state('ready'));
+    held = false;
+    queue.retry();
+    await settle();
+    expect(upload).toHaveBeenCalledTimes(2);
+    expect(kept.size).toBe(0);
+  });
+
+  it('tries one again at once that was held as it was about to leave', async () => {
+    add(file('a'));
+    create.mockImplementationOnce(async () => {
+      held = true;
+      throw new ChangeHeldError();
+    });
+    const queue = start();
+    await settle(500);
+    expect(statuses.a).toBeUndefined();
+    held = false;
+    queue.retry();
+    await settle();
+    expect(ids(upload)).toEqual(['a']);
+  });
 });

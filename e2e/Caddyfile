@@ -1,0 +1,19 @@
+# HTTPS and HTTP/2 in front of the production build that browser tests use (docker-compose.e2e.yml).
+{
+	admin off
+	auto_https off
+	servers {
+		protocols h1 h2
+	}
+}
+
+:3443 {
+	# Made by scripts/dev.sh for this stack alone.
+	tls /certs/cert.pem /certs/key.pem
+	# Modules that tests import (scripts/e2e-source.ts). Servers take a name ending in .ts for a video.
+	@source path /src/* /@id/*
+	reverse_proxy @source app:3000 {
+		header_down Content-Type text/javascript
+	}
+	reverse_proxy app:3000
+}

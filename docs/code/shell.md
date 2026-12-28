@@ -25,6 +25,32 @@ under its `RailHeading` (a label open, a short rule shut), the only part that sc
 under a hairline (sync, Quiet mode, Settings, the account, the toggle). Project rows are `tall`
 (48 px, for their app icons); the rest are 44 px.
 
+## The syncing indicator
+
+"Syncing…" says that newer changes may still arrive (`docs/spec.md`, "Showing that changes may still
+arrive"). `lib/catchUp.ts` knows it from the streams' own requests, which `lib/shapeFetch.ts` passes
+through it, and from when their rows are on screen (`Stream.shown` in `lib/shapeLog.ts`):
+
+- Electric's client asks without `live` until a stream has everything, and once more on a return
+  from the background: the stream is behind until an answer says `electric-up-to-date`. Requests with
+  `live`, and the changes they bring, do not count.
+- After a lost connection it asks with `live`, which the server answers at once if it has a change and
+  holds if not. Four seconds of silence once the server can be reached count as "nothing new".
+- A held request whose connection died unnoticed looks like one that waits. Electric calls it off
+  after 45 seconds, and only then does the stream count as unsure.
+- The silence ends when an answer's headers arrive (`downloading`, from `compatibleShapeFetch`), so
+  one that is slow to download still counts as on its way.
+- A shape that the server lacks is not waited for (`leaveOut`).
+- A start goes on from the device's rows, and a collection takes a snapshot instead when some have moved
+  out (`docs/rules/sync.md`). It is behind until the snapshot is on screen. Parts of an answer that
+  Electric still asks for on behalf of the ended stream do not count (`follow`).
+
+`SyncIndicator/SyncingPill.tsx` draws it, in `DrawerHost` on a phone and above the rail's foot in
+`AppShell`, and `SyncingAnnouncement` tells screen readers. The other states are `SyncIndicator`'s,
+which is a `role="status"`; the pill is not. Boards have a `catchingUp` of their own
+(`Board/boundary.ts`), which follows the collections' first load only. Tests: `lib/catchUp.test.ts`,
+`e2e/syncing-indicator.spec.ts`.
+
 ## The phone switcher
 
 The phone switcher reads the same way: account, workspace and quiet mode in one group
@@ -123,6 +149,8 @@ an invite link's `#invite=` fragment, or a pasted link, and sends it in `X-Throw
 
 Several accounts can be signed in on one device (ADR 0016): `lib/auth.ts` keeps the list, the
 tab's account (`sessionStorage`) and the `/u/<n>` address prefix the router strips and adds
-(`routerRewrite`); `lib/accounts.ts` switches (a full load) and signs one account out. The desktop
+(`routerRewrite`); `lib/accounts.ts` switches (a full load) and signs one account out, and
+`lib/signOutMark.ts` is how the tabs know of that. `AccountSwitcher/SignOutQuestion` is what both dialogs
+ask, and ask again if there are more unsent changes once it is confirmed. The desktop
 rail, phone project switcher and Account settings share the account list in
 `components/AccountSwitcher`. Swiping the rail or phone avatar cycles through accounts.

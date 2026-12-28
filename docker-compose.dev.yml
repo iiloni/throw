@@ -59,6 +59,10 @@ services:
       - pnpm_cache:/pnpm-cache
 
   postgres:
+    # Without waiting for the disk. Dropping a database, as every integration test file does at its
+    # end, writes out what all the others changed, which more than doubled their time on a slow disk.
+    # Only a crash of the whole machine can damage the data; `./scripts/dev.sh reset` starts anew.
+    command: postgres -c wal_level=logical -c fsync=off
     mem_limit: ${THROW_DATABASE_MEMORY:-0}
     memswap_limit: ${THROW_DATABASE_MEMORY_SWAP:-0}
 

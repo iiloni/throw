@@ -1,14 +1,16 @@
 import { randomUUID } from 'node:crypto';
-import { connection, holdUploads, refuseFiles, waitForFilesSync } from './attachment-helpers';
+import { holdUploads, refuseFiles, waitForFilesSync } from './attachment-helpers';
 import { taskRow, workspaceFixture } from './board-helpers';
 import { expect, type Page, test } from './fixtures';
 import {
   APP_LOAD_TIMEOUT,
+  beginSignOut,
   createAccount,
   shapeRows,
   waitForCommentsSync,
   waitForDeviceSync,
 } from './helpers';
+import { cutOffServer } from './server-connection';
 
 // Files on tasks and comments (ADR 0025), through the app's own actions. None of it depends on the
 // layout; `task-files.spec.ts` drives the interface.
@@ -197,8 +199,7 @@ test('a file added offline shows at once and after a reload, and is sent once ba
   const fixture = await workspaceFixture(page);
   const taskId = fixture.ids['Bake bread']!;
   await waitForSavedRows(page);
-  const server = await connection(page);
-  server.down();
+  const server = await cutOffServer(page);
 
   const id = await attach(page, taskId, 'bread.png');
   await expect.poll(() => shownFiles(page, taskId)).toEqual([['bread.png', 'pending', 'waiting']]);
@@ -209,7 +210,7 @@ test('a file added offline shows at once and after a reload, and is sent once ba
   await expect.poll(() => shownFiles(page, taskId)).toEqual([['bread.png', 'pending', 'waiting']]);
   expect(await drawn(page, taskId, id, 'original')).toEqual({ isLocal: true, width: 40 });
 
-  await server.up(page);
+  await server.up({ online: true });
   await expect
     .poll(() => shownFiles(page, taskId), { timeout: 60_000 })
     .toEqual([['bread.png', 'ready', null]]);
@@ -245,13 +246,12 @@ test('another device gets the file, and keeps its preview for offline', async ({
     expect(await kept(other, fixture.user.id)).toEqual({ uploads: [], files: [`${id}:preview`] });
 
     await waitForSavedRows(other, [id]);
-    const server = await connection(other);
-    server.down();
+    const server = await cutOffServer(other);
     await other.reload();
     await openBoard(other);
     await expect.poll(() => shownFiles(other, taskId)).toEqual([['bread.png', 'ready', null]]);
     expect(await drawn(other, taskId, id, 'preview')).toEqual({ isLocal: true, width: 40 });
-    await server.up(other);
+    await server.up({ online: true });
 
     // Removed on one, it goes from the other with its copy.
     await act(page, 'removeAttachment', id);
@@ -268,8 +268,7 @@ test('files wait for the task and comment they are on', async ({ page }) => {
   const fixture = await workspaceFixture(page);
   await waitForDeviceSync(page);
   await waitForCommentsSync(page);
-  const server = await connection(page);
-  server.down();
+  const server = await cutOffServer(page);
   const { taskId, commentId } = await page.evaluate(async (projectId) => {
     const { createTask } = await import(/* @vite-ignore */ '/src/lib/tasks.ts');
     const { addComment } = await import(/* @vite-ignore */ '/src/lib/comments.ts');
@@ -281,7 +280,7 @@ test('files wait for the task and comment they are on', async ({ page }) => {
   }, fixture.projectIds.Garden!);
   await attach(page, taskId, 'task.png');
   await attach(page, taskId, 'comment.png', { commentId });
-  await server.up(page);
+  await server.up({ online: true });
   await expect
     .poll(async () => (await serverFiles(page, fixture.headers)).sort(), { timeout: 60_000 })
     .toEqual([
@@ -408,10 +407,13 @@ test('files wait on the device for a server that takes them', async ({ page }) =
     .toEqual({ state: 'waiting', reason: 'no-storage' });
   expect(asked.filter((url) => !url.includes('/shapes/'))).toEqual([]);
 
+  // From the first request on: a production build asks for a table's changes only once in 20 seconds.
   without = ['attachments', 'attachmentSync'];
-  await page.reload();
-  await openBoard(page);
+  const board = page.url();
+  await page.goto('about:blank');
   asked.length = 0;
+  await page.goto(board);
+  await openBoard(page);
   await expect
     .poll(async () => (await files(page, taskId))[0]?.upload)
     .toEqual({ state: 'waiting', reason: 'no-storage' });
@@ -437,14 +439,18 @@ test('a file removed while it uploads leaves nothing behind', async ({ page }) =
   await expect.poll(() => uploads.held.length).toBe(1);
   await expect.poll(() => serverFiles(page, fixture.headers)).toEqual([['wrong.bin', 'pending']]);
 
-  const server = await connection(page);
-  server.down();
+  // Not `cutOffServer`, which would end the upload before the file is removed.
+  let isDown = true;
+  await page.route('**/api/**', (route) =>
+    isDown ? route.abort('connectionrefused') : route.fallback(),
+  );
   await act(page, 'removeAttachment', id);
   expect(await shownFiles(page, taskId)).toEqual([]);
   expect((await kept(page, fixture.user.id))?.files).toEqual([]);
   // Signing out now would leave the file on the server.
   expect(await unsyncedChanges(page, fixture.user.id)).toBe(1);
-  await server.up(page);
+  isDown = false;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await expect.poll(() => serverFiles(page, fixture.headers)).toEqual([]);
   await expect
     .poll(() => kept(page, fixture.user.id), { timeout: 40_000 })
@@ -470,8 +476,7 @@ test('renaming and removing work offline, whether or not the file was sent', asy
     .poll(async () => (await kept(page, fixture.user.id))?.uploads, { timeout: 60_000 })
     .toEqual([]);
 
-  const server = await connection(page);
-  server.down();
+  const server = await cutOffServer(page);
   const waiting = await attach(page, taskId, 'waiting.png');
   await act(page, 'renameAttachment', sent, 'sent as this.png');
   await act(page, 'renameAttachment', waiting, 'never/that.png');
@@ -479,7 +484,7 @@ test('renaming and removing work offline, whether or not the file was sent', asy
   const names = ['sent as this.png', 'never_that.png'];
   await expect.poll(async () => (await files(page, taskId)).map(({ name }) => name)).toEqual(names);
 
-  await server.up(page);
+  await server.up({ online: true });
   await expect
     .poll(async () => (await serverFiles(page, fixture.headers)).sort(), { timeout: 60_000 })
     .toEqual([
@@ -598,6 +603,45 @@ test('signing out deletes the files of every tab, one that is sending them inclu
     await expect(tab.getByLabel('Email')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
   }
   await expect.poll(() => kept(page, fixture.user.id)).toBeNull();
+});
+
+test('files are not sent while their account signs out, and go soon if it stays', async ({
+  page,
+}) => {
+  const fixture = await workspaceFixture(page);
+  const taskId = fixture.ids['Bake bread']!;
+  await waitForDeviceSync(page);
+  await waitForFilesSync(page);
+  const asked: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() !== 'GET' && request.url().includes('/api/attachments'))
+      asked.push(request.method());
+  });
+  const uploads = await holdUploads(page);
+  const first = await attach(page, taskId, 'first.bin', { size: 300_000 });
+  await expect.poll(() => uploads.held.length).toBe(1);
+  const second = await attach(page, taskId, 'second.bin', { size: 300_000 });
+  const stopped = page.waitForEvent(
+    'requestfailed',
+    (request) => request === uploads.held[0]!.request(),
+  );
+  const signOut = await beginSignOut(page, fixture.user.id);
+  // The one on its way stops, and the next does not begin.
+  await stopped;
+  asked.length = 0;
+  uploads.release();
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.waitForTimeout(3000);
+  expect(asked).toEqual([]);
+  expect((await kept(page, fixture.user.id))?.uploads.sort()).toEqual([first, second].sort());
+
+  await signOut.callOff();
+  await expect
+    .poll(() => shownFiles(page, taskId), { timeout: 2 * APP_LOAD_TIMEOUT })
+    .toEqual([
+      ['first.bin', 'ready', null],
+      ['second.bin', 'ready', null],
+    ]);
 });
 
 test('signing out deletes the files though the database of the device never closes', async ({

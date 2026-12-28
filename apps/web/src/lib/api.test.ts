@@ -74,3 +74,28 @@ it('learns at the next check that the server is an older one again', async () =>
     vi.useRealTimers();
   }
 });
+
+it('asks for files and drops notifications while the account is held, but changes nothing', async () => {
+  fetcher.mockImplementation(async (url) =>
+    String(url).endsWith('/compatibility')
+      ? new Response(JSON.stringify({ min: 1, max: API_PROTOCOL_VERSION, reminders: true }), {
+          headers: mark,
+        })
+      : new Response('{"links":[],"expiresAt":"2026-01-01T00:00:00.000Z","ok":true}', {
+          headers: mark,
+        }),
+  );
+  const { api } = await import('./api');
+  const { ChangeHeldError, holdChangesWhile } = await import('./signOutMark');
+  holdChangesWhile(() => true);
+  const asked = () =>
+    fetcher.mock.calls.map(([url]) => String(url)).filter((url) => !url.endsWith('/compatibility'));
+  await expect(api.updateComment('1', { body: [] })).rejects.toBeInstanceOf(ChangeHeldError);
+  expect(asked()).toEqual([]);
+  await api.attachmentLinks(['1']);
+  await api.deletePushSubscription('https://push.example/1');
+  expect(asked()).toEqual([
+    'https://throw.example/api/attachments/access',
+    'https://throw.example/api/push/subscriptions',
+  ]);
+});

@@ -7,6 +7,7 @@ import { waitForCommentsSync } from './helpers';
  * The task pane slides over some 25 painted frames, and dragging its edge renders the board at
  * every step. The columns beside it draw their cards again only when the board itself changes
  * (THR-384), which these tests see by counting redraws: how long they take says nothing here.
+ * They find the cards by the component's name, which a production build shortens.
  */
 
 /** Redraws a slide may cost a card: the open task changing is one, and a late sync may add some. */
@@ -109,20 +110,18 @@ async function expectFewRedraws(page: Page, task: Locator, id: string) {
   expect(Math.max(...Object.values(closing)), JSON.stringify(closing)).toBeLessThanOrEqual(FEW);
 }
 
-test('a task sliding open or resized does not draw the project board’s cards every frame', async ({
-  page,
-  isMobile,
-}) => {
+test('a task sliding open or resized does not draw the project board’s cards every frame', {
+  tag: '@development',
+}, async ({ page, isMobile }) => {
   test.skip(isMobile, 'The task pane beside the board is desktop only.');
   await countRedraws(page);
   const { ids } = await fixture(page);
   await expectFewRedraws(page, card(page, 'Review this'), ids['Review this']!);
 });
 
-test('a task sliding open or resized does not draw the workspace board’s cards every frame', async ({
-  page,
-  isMobile,
-}) => {
+test('a task sliding open or resized does not draw the workspace board’s cards every frame', {
+  tag: '@development',
+}, async ({ page, isMobile }) => {
   test.skip(isMobile, 'The task pane beside the board is desktop only.');
   await countRedraws(page);
   const { ids } = await workspaceFixture(page);

@@ -27,6 +27,11 @@ on:
         type: choice
         options: ['1', '2', '3', '4']
         default: '1'
+      build:
+        description: What to test (tests tagged @development only run with development)
+        type: choice
+        options: [production, development]
+        default: production
 
 permissions:
   contents: read
@@ -42,6 +47,8 @@ env:
   LAYOUT: ${{ inputs.layout }}
   REPEAT: ${{ inputs.repeat }}
   MACHINES: ${{ inputs.machines }}
+  # For scripts/dev.sh and the Playwright configuration.
+  THROW_STACK: ${{ inputs.build }}
 
 jobs:
   # Bad inputs, and names that match no test, end here, before any stack starts.
@@ -51,6 +58,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       shares: ${{ steps.plan.outputs.shares }}
+      stack: ${{ env.THROW_STACK }}
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -75,13 +83,57 @@ jobs:
           key: node-cache-${{ runner.os }}-x64-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
       - &install
         run: pnpm install --frozen-lockfile
+      # Before the plan, which fails when these are all that was chosen.
+      - if: env.THROW_STACK == 'production'
+        run: |
+          read -ra files <<< "$SPECS"
+          (( ${#files[@]} > 0 )) || files=(e2e/*.spec.ts)
+          for file in $(grep -l '@development' "${files[@]}"); do
+            echo "::warning::$file has tests tagged @development, which are left out. Run them with -f build=development."
+          done
       - id: plan
         run: node scripts/chosen-e2e.ts plan
+
+  # The same production build as in ci.yml, once for all machines.
+  build:
+    name: production build for chosen tests
+    needs: plan
+    if: needs.plan.outputs.stack == 'production'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - name: Fetch the builder
+        run: |
+          docker buildx create --name e2e-build --driver docker-container --use
+          ./scripts/retry-docker-hub.sh docker buildx inspect --bootstrap e2e-build
+      # Finds that builder by its name, so it downloads nothing. It removes it after the job.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          name: e2e-build
+          cache-binary: false
+      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: >-
+            await exec.exec('./scripts/retry-docker-hub.sh docker buildx build .
+            --target production --build-arg E2E_SOURCE=1 --tag throw:e2e
+            --output type=docker,dest=${{ runner.temp }}/e2e-image.tar
+            --cache-from type=gha,scope=dev-image')
+      - run: zstd -T0 -3 --rm "$RUNNER_TEMP/e2e-image.tar"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: e2e-image
+          path: ${{ runner.temp }}/e2e-image.tar.zst
+          compression-level: 0
+          retention-days: 7
+          overwrite: true
 
   # Each machine has its own stack, set up as in ci.yml's browser jobs.
   run:
     name: chosen tests (${{ matrix.share.number }}/${{ strategy.job-total }})
-    needs: plan
+    needs: [plan, build]
+    # The development stack needs no build, and skips that job.
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -110,28 +162,49 @@ jobs:
           launch="import { chromium } from '@playwright/test'; await (await chromium.launch()).close();"
           node --input-type=module -e "$launch" || pnpm exec playwright install-deps chromium
       # Everything that can be fetched from Docker Hub ahead of the steps that use it.
-      - name: Fetch the builder and the database images
+      - name: Fetch the images beside the app's
         env:
-          # Only so that Compose accepts the file.
+          # Only so that Compose accepts the files.
           BETTER_AUTH_SECRET: unused
+          THROW_E2E_IMAGE: unused
+          THROW_PORT: 3000
+        run: >-
+          ./scripts/retry-docker-hub.sh docker compose -f docker-compose.yml -f docker-compose.e2e.yml
+          pull postgres electric proxy
+      - name: Fetch the builder
+        if: env.THROW_STACK == 'development'
         run: |
           docker buildx create --name dev-stack --driver docker-container --use
           ./scripts/retry-docker-hub.sh docker buildx inspect --bootstrap dev-stack
-          ./scripts/retry-docker-hub.sh docker compose -f docker-compose.yml pull postgres electric
       # Finds that builder by its name, so it downloads nothing. It removes it after the job.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: env.THROW_STACK == 'development'
         with:
           name: dev-stack
           cache-binary: false
       # Only `cache-to` writes layers. Writing the image out is what downloads the kept ones.
       # GitHub gives the cache's address and token to actions only, so an action starts the build.
       - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        if: env.THROW_STACK == 'development'
         with:
           script: >-
             await exec.exec('./scripts/retry-docker-hub.sh docker buildx build .
             --target development --output type=oci,dest=${{ runner.temp }}/dev-image.tar
             --cache-from type=gha,scope=dev-image')
-      - run: ./scripts/retry-docker-hub.sh ./scripts/dev.sh up
+      - if: env.THROW_STACK == 'development'
+        run: ./scripts/retry-docker-hub.sh ./scripts/dev.sh up
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        if: env.THROW_STACK == 'production'
+        with:
+          name: e2e-image
+          path: ${{ runner.temp }}/e2e-image
+      - name: Start the production build
+        if: env.THROW_STACK == 'production'
+        env:
+          THROW_E2E_IMAGE: throw:e2e
+        run: |
+          zstd -dc "$RUNNER_TEMP/e2e-image/e2e-image.tar.zst" | docker load
+          ./scripts/dev.sh up
       - id: tests
         env:
           SHARE: ${{ toJSON(matrix.share) }}

@@ -15,7 +15,7 @@ import {
 } from '../packages/shared/src/mcpTokens';
 import { STARTER_STATUSES } from '../packages/shared/src/statuses';
 import { parseTimestamptz } from '../packages/shared/src/sync';
-import { type APIRequestContext, expect, type Route, test } from './fixtures';
+import { type APIRequestContext, expect, test } from './fixtures';
 import {
   APP_LOAD_TIMEOUT,
   connectMcp,
@@ -26,6 +26,7 @@ import {
   shapeRows,
   signUp,
 } from './helpers';
+import { cutOffServer } from './server-connection';
 
 type Account = Awaited<ReturnType<typeof createAccount>>;
 
@@ -1422,16 +1423,14 @@ test('an offline task write reaches an existing list_changes cursor on replay', 
       timeout: APP_LOAD_TIMEOUT,
     });
     const start = await call(client, 'list_changes');
-    const block = (route: Route) => route.abort('connectionfailed');
-    await page.route('**/api/**', block);
+    const server = await cutOffServer(page);
     const taskId = await page.evaluate(async (projectId) => {
       const { createTask } = await import(/* @vite-ignore */ '/src/lib/tasks.ts');
       return createTask(projectId, { title: 'Queued offline' }) as string;
     }, project.id);
     await expect(page.getByRole('status')).toContainText('unsaved', { timeout: 40_000 });
     expect((await call(client, 'list_changes', { since: start.cursor })).changes).toEqual([]);
-    await page.unroute('**/api/**', block);
-    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await server.up({ online: true });
     await expect
       .poll(async () => (await call(client, 'list_changes', { since: start.cursor })).changes, {
         timeout: 40_000,

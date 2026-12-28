@@ -4,7 +4,7 @@ Every checkout runs its own Docker Compose stack: the app container (API + Vite 
 reload), Postgres and Electric, each with its own volumes. Project names and host ports are
 generated per checkout, so several agents can work and run migrations without touching each
 other's data. With `flock` installed, each worktree runs one `check`, `test`, `build`,
-`production-smoke` or `e2e` at a time. These commands also take a slot from one host-wide
+`production-smoke`, `e2e` or `e2e-production` at a time. These commands also take a slot from one host-wide
 pool shared with the companion repos (Catch, Bounce and Dial), so test runs from every
 checkout of every repo on the host count against the same limit. The pool's locks live in
 `$DEV_TURN_DIR`, by default `$XDG_RUNTIME_DIR/dev-turn-slots-<uid>` (or under `$TMPDIR` or
@@ -31,8 +31,10 @@ Electric or a Gradle daemon left by an earlier build reached it. A stack that wa
 gets its limits at the next `up`. On GitHub nothing waits for memory and nothing is limited.
 
 Only the app is published to the host, on one port per worktree. Postgres and Electric stay
-on the stack's private network. The pnpm download cache (`throw-pnpm-store`) is the only
-volume shared between worktrees.
+on the stack's private network. That Postgres does not wait for the disk (`fsync=off`), which
+keeps the integration tests quick on a busy machine: if the whole computer crashes, its data may
+be damaged, and `./scripts/dev.sh reset` starts anew. The pnpm download cache (`throw-pnpm-store`)
+is the only volume shared between worktrees.
 Each worktree also keeps its own pnpm metadata cache, so repeated `up` runs can reuse
 lockfile supply-chain verification results.
 
@@ -118,6 +120,7 @@ Run these from inside the worktree; they always target that worktree's stack.
 ./scripts/dev.sh check          # lint, typecheck, unit tests, build (in the container)
 ./scripts/dev.sh test           # unit tests only
 ./scripts/dev.sh e2e            # Playwright from the host against this stack
+./scripts/dev.sh e2e-production # the same against a production build, on a stack of its own
 ./scripts/dev.sh generate       # new migration from apps/server/src/db/schema.ts
 ./scripts/dev.sh migrate
 ./scripts/dev.sh psql
@@ -141,7 +144,8 @@ module timestamps so test imports share the app's state. The database and Electr
 
 CI runs each Playwright project on its own runner with its own stack and one worker; the
 `api` project (tests that only call the server) runs beside the Android project. To reproduce
-a failure, run that project the same way: `./scripts/dev.sh e2e --project=android --workers=1`.
+a failure, run that project the same way:
+`./scripts/dev.sh e2e-production <file> --project=android --workers=1`.
 
 ## Shared settings
 

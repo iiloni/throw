@@ -28,6 +28,7 @@ import {
 } from './collections';
 import { attachmentsSupported, checkCompatibility } from './compatibility';
 import { HeldRemovals, useHeldRemovals } from './heldRemovals';
+import { isHeld, onMarkChange } from './signOutMark';
 import { createStore } from './store';
 import { getSyncStatus, subscribeToSyncStatus } from './syncStatus';
 import { UploadQueue, type UploadStatus } from './uploadQueue';
@@ -50,6 +51,8 @@ const store = signedInUserId
   ? // An account that is leaving, or that has left while this page is still open, keeps nothing.
     new AttachmentStore(signedInUserId, () => isSigningOut() || pageAccountGone())
   : null;
+/** Whether no change may be saved or sent now: the account is signing out, or they are counted. */
+const isAccountHeld = () => signedInUserId !== null && isHeld(signedInUserId);
 const urls = store && new AttachmentUrls(store);
 
 /** How long a finished upload covers for a row that does not come. */
@@ -131,6 +134,7 @@ const queue =
     isParentGone: ({ taskId, commentId }) =>
       (tasksCollection.isReady() && !tasksCollection.has(taskId)) ||
       (commentId !== null && commentsCollection.isReady() && !commentsCollection.has(commentId)),
+    isHeld: isAccountHeld,
     whenArrived: (upload) =>
       new Promise((resolve) => {
         const finish = () => {
@@ -248,6 +252,13 @@ export function watchAttachments() {
       uploads.retry(null);
     last = status;
   });
+  const stopMark = onMarkChange(signedInUserId ?? '', () => {
+    // One on its way goes on while the changes are counted, which may call the sign-out off.
+    if (isSigningOut()) uploads.hold();
+    if (isAccountHeld()) return;
+    uploads.retry();
+    removals?.check();
+  });
   const onOnline = () => uploads.retry('offline', 'no-storage', 'server');
   window.addEventListener('online', onOnline);
 
@@ -257,6 +268,7 @@ export function watchAttachments() {
     stopRemovals?.();
     stopRows();
     stopStatus();
+    stopMark();
     window.removeEventListener('online', onOnline);
     channel?.removeEventListener('message', onMessage);
   };
@@ -297,7 +309,7 @@ export async function addAttachment(
   if (!task) throw new Error('Task not found');
   if (commentId && requireCommentAuthor(commentId).taskId !== taskId)
     throw new Error('The comment is on another task');
-  if (!store || isSigningOut()) throw new Error('This account is signing out.');
+  if (!store || isAccountHeld()) throw new Error('This account is signing out.');
   if (file.size === 0) throw new Error('The file is empty.');
   if (file.size > MAX_ATTACHMENT_SIZE) throw new Error('The file is too large.');
   const mimeType = attachmentMimeTypeSchema.safeParse(file.type).data ?? 'application/octet-stream';
@@ -364,6 +376,7 @@ const fromStore = <T>(id: string, answer: Promise<T> | undefined): Promise<T | u
 /** Renames a file, offline too. Any member can on a task, and only the author on a comment. */
 export async function renameAttachment(id: string, name: string) {
   requireChangeable(id);
+  if (isAccountHeld()) throw new Error('This account is signing out.');
   const valid = attachmentNameSchema.parse(name);
   const rename = (upload: Upload) => ({
     ...upload,
@@ -425,6 +438,7 @@ const removals =
         userId: signedInUserId,
         remove: removeAttachment,
         isHere,
+        isHeld: isAccountHeld,
         onSettled: (id) => toast.dismiss(undoToast(id)),
       });
 

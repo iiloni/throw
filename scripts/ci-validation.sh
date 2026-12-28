@@ -5,6 +5,9 @@
 # the jobs that ran passed, and E2E nobody requested yet is not a failure. That result says
 # nothing about merging, so only a job that is not named after the required check may set it.
 # Without it, a PR that is not approved always fails.
+#
+# BUILD_ANDROID=false says that a PR changes nothing the Android build uses (change-scope.ts). Only
+# then may that build be skipped.
 set -euo pipefail
 
 report() {
@@ -71,10 +74,17 @@ else
     [[ "${RUN_CHECKS:-}" == true ]] || fail 'CI setup did not produce a valid test plan.'
     [[ "${CHECK_RESULT:-}" == success ]] || fail 'The selected checks must pass.'
     if [[ "$SCOPE" == full || "$SCOPE" == web || "$SCOPE" == native ]]; then
-        [[ "${NATIVE_RESULT:-}" == success ]] || fail 'Native Android builds must pass; skipped or cancelled builds do not count.'
+        if [[ "${BUILD_ANDROID:-}" == false && "${NATIVE_RESULT:-}" == skipped ]]; then
+            [[ "$EVENT_NAME" == pull_request && "$SCOPE" != native && "${FORCE_FULL:-}" != true ]] ||
+                fail 'Only a PR that changes nothing the Android build uses can go without it.'
+            report 'No Android build: this PR changes nothing that it uses.'
+        else
+            [[ "${NATIVE_RESULT:-}" == success ]] || fail 'Native Android builds must pass; skipped or cancelled builds do not count.'
+        fi
     fi
     if [[ "$SCOPE" == docs ]]; then
-        passed='Checks passed; E2E is not required for a documentation-only change'
+        # Also the scope of a change that only `check` tests, such as a unit test (change-scope.ts).
+        passed='Checks passed. Nothing else tests this kind of change; likewise, E2E is not required for a documentation-only change'
     elif [[ "$SCOPE" == merged ]]; then
         passed='Checks passed (not a full pass: the rest waits for the scheduled run on main)'
     elif [[ "$SCOPE" == native ]]; then

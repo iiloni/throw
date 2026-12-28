@@ -9,8 +9,10 @@ import {
 import { useSyncExternalStore } from 'react';
 import { z } from 'zod';
 import { getAuthToken } from './auth';
+import { catchUp } from './catchUp';
 import { getServerUrl } from './serverUrl';
 import { tryAgainSoon } from './shapeRetry';
+import { refuseHeld } from './signOutMark';
 import { readPreference, writePreference } from './storage';
 import { createStore } from './store';
 import {
@@ -220,8 +222,11 @@ let checkedUntil = 0;
 let checking: Promise<void> | null = null;
 /** The last check got no answer it could use. */
 let unreachable = false;
-/** The tables whose last request failed, by path, unless the server has come back since. */
-const awayTables = new Set<string>();
+/**
+ * The tables whose last request failed, by path, unless the server has come back since. With each, how
+ * many changes had left when it got through after that, if this came too soon to be told of.
+ */
+const awayTables = new Map<string, number | undefined>();
 /**
  * The least between two returns that tables tell of, and between two that the check does. A change
  * that cannot get through would otherwise be sent again each time that a server which comes and goes
@@ -235,7 +240,7 @@ let checkReturnedAt = Number.NEGATIVE_INFINITY;
 let heldBack: ReturnType<typeof setTimeout> | undefined;
 /** The requests that may change something and have left, past the check before them. */
 let writesSent = 0;
-/** How many of them had left when the server was last back. */
+/** How many of them had left when the server was last back, as far as that has been told of. */
 let sentBeforeBack = 0;
 const backListeners = new Set<() => void>();
 
@@ -259,12 +264,24 @@ export function watchWritesSent() {
 }
 
 /**
- * The outbox is done with a change and sends the next at once, so no return is left to tell of. The
- * next change has not been sent again yet, and waits for no time.
+ * The outbox tries a change for the first time. That one has not been sent again yet, so it waits for
+ * no time, and what came back before this is of no use to it. Not told as the change before it is done:
+ * the server can come and go while that streams back, and an outbox that stops there needs a return
+ * that was held back.
  */
-export function noteWriteDone() {
+export function noteFirstTry() {
   clearTimeout(heldBack);
   tableReturnedAt = checkReturnedAt = Number.NEGATIVE_INFINITY;
+  countReturned();
+}
+
+/** Counts the tables that are back and yet to tell of it, which then have nothing left to tell. */
+function countReturned() {
+  for (const [table, sentBefore] of awayTables) {
+    if (sentBefore === undefined) continue;
+    sentBeforeBack = Math.max(sentBeforeBack, sentBefore);
+    awayTables.delete(table);
+  }
 }
 
 /**
@@ -274,11 +291,15 @@ export function noteWriteDone() {
  */
 function tableIsBack(table: string) {
   if (getSyncStatus().blocked) awayTables.delete(table);
+  if (!awayTables.has(table)) return;
+  awayTables.set(table, awayTables.get(table) ?? writesSent);
   // Still counted as away, so that its next answer tells once the time is over.
-  if (!awayTables.has(table) || performance.now() < tableReturnedAt + RETURNS_APART_MS) return;
+  if (performance.now() < tableReturnedAt + RETURNS_APART_MS) return;
   if (hasWriteToSend()) tableReturnedAt = performance.now();
+  // It tells for the others that are back, and for the check.
+  clearTimeout(heldBack);
+  countReturned();
   awayTables.clear();
-  sentBeforeBack = writesSent;
   serverIsBack();
 }
 
@@ -294,7 +315,9 @@ function checkIsBack() {
   if (wait > 0) {
     // Until then a table that had failed can still tell. Away again, the next return does.
     heldBack = setTimeout(() => {
-      if (!unreachable) tell();
+      if (unreachable) return;
+      countReturned();
+      tell();
     }, wait);
     return;
   }
@@ -408,20 +431,82 @@ export function credentialsFor(headers: Headers): RequestCredentials {
   return /^Bearer \S/.test(headers.get('Authorization') ?? '') ? 'same-origin' : 'omit';
 }
 
-export const compatibleFetch: typeof fetch = async (input, init) => {
+/** Something in front of the server asked for a sign-in, so the request never reached it. */
+class ProxySignInError extends TypeError {}
+
+/** The sessions the server is being asked about, by the credential of each. */
+const sessionQuestions = new Map<string | null, Promise<boolean>>();
+
+/**
+ * Whether the server says that a session has ended. It answers this question with a 200 either way,
+ * so a proxy that puts a page of its own in place of the server's 401s lets the answer through.
+ */
+function hasSessionEnded(authorization: string | null) {
+  let question = sessionQuestions.get(authorization);
+  if (!question) {
+    const headers = new Headers(authorization ? { Authorization: authorization } : undefined);
+    question = fetch(`${getServerUrl()}/api/auth/get-session`, {
+      cache: 'no-store',
+      credentials: credentialsFor(headers),
+      headers,
+      signal: AbortSignal.timeout(10_000),
+    })
+      .then(async (response) => response.ok && (await response.json()) === null)
+      .catch(() => false)
+      .finally(() => sessionQuestions.delete(authorization));
+    sessionQuestions.set(authorization, question);
+  }
+  return question;
+}
+
+/**
+ * Notices that the session a request went with has ended, by its 401. Something in front of the
+ * server can answer one too, which says nothing about the session (ADR 0003): that rejects as
+ * `fetch` does when the server cannot be reached.
+ */
+export async function observeSignedOut(response: Response, headers: Headers) {
+  if (response.status !== 401) return;
+  if (!mayBeOwnAnswer(response) && !(await hasSessionEnded(headers.get('authorization')))) {
+    // The next request asks first whether the server is there.
+    checkedUntil = 0;
+    // Left unread, it could keep one of the browser's few connections to the server busy.
+    await response.body?.cancel();
+    throw new ProxySignInError('Something in front of the server asks for a sign-in');
+  }
+  if (!sentStaleToken(headers)) updateSyncStatus({ signedOut: true });
+}
+
+export const compatibleFetch: typeof fetch = (input, init) => gatedFetch(input, init, refuseHeld);
+
+/**
+ * Also while the account's changes are held: for what a sign-out itself has the server change, and
+ * for a `POST` that only reads.
+ */
+export const unheldFetch: typeof fetch = (input, init) => gatedFetch(input, init);
+
+/** `beforeChange` runs as a request that may change something is about to leave. */
+async function gatedFetch(
+  input: Parameters<typeof fetch>[0],
+  init?: RequestInit,
+  beforeChange?: () => void,
+) {
   await ensureCompatible();
   const headers = headersOf(input, init);
   headers.set(API_PROTOCOL_HEADER, String(API_PROTOCOL_VERSION));
   const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
-  if (method !== 'GET') writesSent += 1;
+  if (method !== 'GET') {
+    // Only here: the check before this can take ten seconds.
+    beforeChange?.();
+    writesSent += 1;
+  }
   const response = await fetch(input, { ...init, credentials: credentialsFor(headers), headers });
-  if (response.status === 401 && !sentStaleToken(headers)) updateSyncStatus({ signedOut: true });
+  await observeSignedOut(response, headers);
   // Something else answered, as a proxy does while the server restarts. The next request asks first
   // whether the server is there: if not, it is offline, and nothing blocks its changes.
   if (!response.ok && !mayBeOwnAnswer(response)) checkedUntil = 0;
   await observeProtocolResponse(response);
   return response;
-};
+}
 
 /**
  * Each attempt carries the token this device holds when it is sent: Electric works its headers
@@ -491,6 +576,12 @@ function waitForSync(
   });
 }
 
+/**
+ * A stream was last answered by a proxy that asks for a sign-in. The proxy can let the check through
+ * and nothing else, so only a stream that is answered says that the server can be reached again.
+ */
+let proxyAsksStreams = false;
+
 /** The server answered the stream. A write still waiting says so itself once it is sent. */
 function noteReached() {
   if (!hasWriteToSend()) updateSyncStatus({ offline: false });
@@ -508,7 +599,7 @@ async function reachServer(signal?: AbortSignal | null) {
     if (!signal?.aborted) updateSyncStatus({ offline: true });
     throw error;
   }
-  noteReached();
+  if (!proxyAsksStreams) noteReached();
 }
 
 /**
@@ -583,12 +674,14 @@ export const compatibleShapeFetch: typeof fetch = async (input, init) => {
         await pause(1000, signal);
         continue;
       }
+      if (response.ok) catchUp.downloading(input);
       const answer = await shapeAnswer(response);
       if (answer.status >= 500) {
         await reachServer(signal).catch(() => {});
         // After that check: the server can answer it before its database is back.
-        awayTables.add(table);
+        awayTables.set(table, undefined);
       } else {
+        proxyAsksStreams = false;
         noteReached();
         if (answer.ok) tableIsBack(table);
       }
@@ -597,9 +690,11 @@ export const compatibleShapeFetch: typeof fetch = async (input, init) => {
       if (!(error instanceof CompatibilityError)) {
         if (signal?.aborted) throw error;
         // A check that was answered with an error need not be made again.
-        if (error instanceof CheckError) updateSyncStatus({ offline: true });
+        const isProxyAsking = error instanceof ProxySignInError;
+        if (isProxyAsking) proxyAsksStreams = true;
+        if (isProxyAsking || error instanceof CheckError) updateSyncStatus({ offline: true });
         else await reachServer(signal).catch(() => {});
-        awayTables.add(table);
+        awayTables.set(table, undefined);
         throw error;
       }
       await waitForSync(() => !getSyncStatus().incompatibility, signal);

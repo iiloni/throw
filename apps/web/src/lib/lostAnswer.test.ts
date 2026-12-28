@@ -27,6 +27,7 @@ vi.mock('./auth', () => ({
   getSignedInUser: () => ({ id: USER }),
   resolveSignedInUser: async () => ({ id: USER, name: 'Ada', email: 'ada@example.com' }),
   removedKey: (userId: string) => `throw-account-removed:${userId}`,
+  pageAccountGone: () => false,
 }));
 vi.mock('./api', async (original) => {
   const module = await original<typeof import('./api')>();

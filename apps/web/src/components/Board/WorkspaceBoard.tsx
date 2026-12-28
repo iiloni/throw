@@ -23,6 +23,7 @@ import { pullRequestsByTask, useShownGithubLinks } from '@/lib/githubLinks';
 import { boardReleases } from '@/lib/githubReleases';
 import { useLaunchScreenReady } from '@/lib/launchScreen';
 import { useDesktop } from '@/lib/media';
+import { useSameRows } from '@/lib/steadyRows';
 import { useAwaitingSync } from '@/lib/syncStatus';
 import { BoardAnnouncer } from './BoardAnnouncer';
 import { boardRelations } from './blockers';
@@ -43,7 +44,7 @@ import { TaskScreen } from './TaskView';
 import { useTaskUrl } from './taskUrl';
 import { WorkspaceDesktopBoard } from './WorkspaceDesktopBoard';
 import { WorkspacePhoneBoard } from './WorkspacePhoneBoard';
-import { BoardTaskProviders, useSameRows, useWorkspaceTaskContent } from './workspaceTasks';
+import { BoardTaskProviders, useWorkspaceTaskContent } from './workspaceTasks';
 
 /**
  * Every project of a workspace on one board, adapted at this boundary as the project board
@@ -67,6 +68,8 @@ export function WorkspaceBoard({
   /** Words the phone's search found no task for, for capture to ask which project they go to. */
   onCaptureTitle: (title: string) => void;
 }) {
+  // The shell filters its projects afresh on each render, and the board adapting them again would render
+  // the shell again.
   const projects = useSameRows(given);
   const graph = useShell().view === 'graph';
   const { statuses, isLoading: loadingStatuses } = useStatuses();

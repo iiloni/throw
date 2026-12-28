@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { connection } from './attachment-helpers';
+import { isProductionBuild } from './builds';
 import { expect, type Page, test } from './fixtures';
 import {
   APP_LOAD_TIMEOUT,
@@ -9,6 +9,7 @@ import {
   waitForDeviceSync,
   waitForShapeRow,
 } from './helpers';
+import { cutOffServer } from './server-connection';
 
 const LINK = 'https://example.com/a/page?from=share#part';
 const NOTHING_OPENS_MS = 2500;
@@ -322,7 +323,7 @@ test('a share is saved offline, and sent once', async ({ page }) => {
   await waitForShapeRow(page, 'statuses', 'backlog');
   await waitForDeviceSync(page);
   // The development server has no service worker, so only the API is cut off.
-  await page.route('**/api/**', (route) => route.abort());
+  const server = await cutOffServer(page);
   await share(page, { title: 'Offline', text: LINK });
   await expect(title(page)).toHaveValue('Offline', { timeout: APP_LOAD_TIMEOUT });
   await capture(page).getByRole('button', { name: 'Create task' }).click();
@@ -332,7 +333,7 @@ test('a share is saved offline, and sent once', async ({ page }) => {
   await page.waitForTimeout(NOTHING_OPENS_MS);
   await expect(capture(page)).toHaveCount(0);
   expect(await tasks(page, account)).toEqual([]);
-  await page.unroute('**/api/**');
+  await server.up();
   await expect.poll(() => tasks(page, account), { timeout: APP_LOAD_TIMEOUT }).toEqual(['Offline']);
 });
 
@@ -404,8 +405,7 @@ test('shared files are kept offline, and sent with a connection', async ({ page 
   await waitForShapeRow(page, 'projects', 'Catch');
   await waitForShapeRow(page, 'statuses', 'backlog');
   await waitForDeviceSync(page);
-  const api = await connection(page);
-  api.down();
+  const api = await cutOffServer(page);
   const id = await share(page, { files: [text('Plan.txt')] });
   // Without words, the task is called after its files.
   await expect(title(page)).toHaveAttribute('placeholder', 'Plan', { timeout: APP_LOAD_TIMEOUT });
@@ -416,7 +416,7 @@ test('shared files are kept offline, and sent with a connection', async ({ page 
   await page.reload();
   await expect(taskFiles(page)).toContainText('Plan.txt', { timeout: APP_LOAD_TIMEOUT });
   expect(await onServer(page, account)).toEqual([]);
-  await api.up(page);
+  await api.up({ online: true });
   await expect
     .poll(() => onServer(page, account), { timeout: APP_LOAD_TIMEOUT })
     .toEqual([`Plan.txt ready ${id}`]);
@@ -489,15 +489,13 @@ test('a share that cannot be opened says why', async ({ page }) => {
 });
 
 test.describe('the service worker of a production build', () => {
-  test.skip(
-    !process.env.E2E_PWA,
-    'Set E2E_PWA=1, and E2E_BASE_URL to a production build with the API behind it',
-  );
+  test.skip(!isProductionBuild, 'The development server has no service worker.');
+  // All other tests block it (playwright.config.ts).
+  test.use({ serviceWorkers: 'allow' });
 
   test('takes a share offline, as the installed app’s share target', async ({ page, context }) => {
     test.setTimeout(8 * APP_LOAD_TIMEOUT);
-    // Installed before signing in, as people do. Over HTTP/1.1 the signed-in app's live shapes hold
-    // all six connections, and the service worker's downloads would wait for them.
+    // Installed before signing in, as people do.
     await page.goto('/login');
     await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
     const account = await signUp(page);
@@ -514,7 +512,7 @@ test.describe('the service worker of a production build', () => {
       timeout: APP_LOAD_TIMEOUT,
     });
     // Until the device has the board, it cannot open offline. The helpers that ask the app about
-    // this import its source, which only the development server has.
+    // this import its source, which the service worker doesn't keep.
     const board = page.getByRole('region', { name: 'active', exact: true });
     await expect(async () => {
       await context.setOffline(false);
@@ -571,7 +569,7 @@ test.describe('the service worker of a production build', () => {
       .toEqual(['From another app']);
     await expect
       .poll(async () => (await onServer(page, account)).map((file) => file.split(' ', 2)), {
-        // Each request waits for a live shape to give up its connection, up to 20 seconds.
+        // The first of them is large.
         timeout: 4 * APP_LOAD_TIMEOUT,
       })
       .toEqual([

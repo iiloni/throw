@@ -11,24 +11,52 @@ including native builds, without granting approval.
 | PR changes, ignoring documentation | Package tests and builds | Native Android | Docker tests on approval |
 | --- | --- | --- | --- |
 | Documentation alone | All | No | None |
+| [Other files that only `check` tests](#documentation-only-changes) | All | No | None |
+| Browser test helpers that at most 8 specs use, also beside specs, scripts and guides | None | No | Those specs in all applicable projects on one runner |
 | Only added or modified `e2e/*.spec.ts` files | None | No | Those files in all applicable projects on one runner |
-| `apps/web/src/` | Web | Yes | Desktop and mobile, plus API if specs also changed |
+| `apps/web/src/` | Web | [If it uses the change](#native-android-build) | Desktop and mobile, plus API if specs also changed |
 | `apps/server/src/` | Server | No | Desktop, mobile, API and Postgres |
 | `apps/web/android/app/src/` alone | None | Yes | None |
-| Everything else | All | Yes | Desktop, mobile, API and Postgres |
+| Everything else | All | [If it uses the change](#native-android-build) | Desktop, mobile, API and Postgres |
 
 Web or server source changes may include specs. Shared code, dependencies, migrations,
-CI tooling, E2E helpers, mixed application areas, deletions of code, ambiguous paths and
-unreadable diffs take the full plan. The spec filter accepts simple filenames only.
+other CI tooling, E2E helpers that more specs use, the settings of the test stacks, mixed application
+areas, deletions of code, ambiguous paths and unreadable diffs take the full plan, though some of these
+go without the Android build. The spec filter accepts simple filenames only.
 The check runner runs ordinary unit tests once. The first mobile shard runs the server's
 `*.integration.test.ts` files beside Postgres and the API project when required. Each of
 the three desktop and three mobile shards gets its own stack and one Playwright worker.
-Mobile E2E emulates Android in Chromium.
+Mobile E2E emulates Android in Chromium. The browser tests run against
+[a production build](#the-production-build).
 
 A failed download from Docker Hub is tried again up to three times, after 10, 20 and 40 seconds,
 in both `ci.yml` and `e2e.yml`. [The script](../scripts/retry-docker-hub.sh) goes by the error the
 command ended with, so a broken `Dockerfile`, a failed install or a server that doesn't start
 still fails at once, and no test is ever repeated. Each repeat leaves a warning on the run.
+
+### The production build
+
+The job `build for browser tests` builds the production image once per run, and every machine that
+runs browser tests starts it with `THROW_STACK=production ./scripts/dev.sh up`. That stack
+([`docker-compose.e2e.yml`](../docker-compose.e2e.yml)) differs from a real server in four ways:
+
+- **The web app was built with `E2E_SOURCE=1`**, which adds files at the source paths that tests
+  import. The app's own files come from the same code and settings. Release builds never set it.
+- **Caddy serves it over HTTP/2**, as a real proxy does, with a certificate made for that run.
+- **The server runs with `NODE_ENV=development`**, because in production it refuses the `localhost`
+  addresses that the tests use. That also turns off the limit on sign-in attempts.
+- **It holds the sample data**, and registration is open.
+
+Tests tagged `@development` can't run there. The first mobile shard also starts the dev stack, for
+them and for the server's integration tests, and so does a run of chosen specs that has any. They report as the projects `desktop-development` and
+`android-development`. The service worker's test runs only against the build.
+
+`./scripts/dev.sh e2e-production <file>` does the same on your machine: it stops nothing of the dev
+stack, builds, runs the file and removes what it made. Run `./scripts/dev.sh down` first when memory
+is short. It leaves out the `@development` tests, which `./scripts/dev.sh e2e` runs.
+
+A reused result always comes from the same kind of build, because `ci.yml` is part of the commit
+or tree that has to match.
 
 Approving a PR can reuse an earlier full suite on the same PR and exact merge commit.
 CI checks current approval for the tested head before passing the gate. Only a verified
@@ -102,18 +130,23 @@ repeats it starts at once.
 | `layout` | `desktop`, `android` or `both` | `desktop` |
 | `repeat` | How often each test runs, over all machines together, up to 200 | 1 |
 | `machines` | The most machines to use, 1 to 4 | 1 |
+| `build` | `production`, as in CI, or `development` for the dev server | `production` |
 
 - **Tests run without retries**, so one failure fails the run. The other tests still finish, which
   shows how often it fails.
 - Each machine runs one test at a time, as in CI (`WORKERS` in `e2e.yml`).
 - [The script](../scripts/chosen-e2e.ts) divides either the repeats or the files over the
   machines, whichever is done sooner. It never starts a machine without work.
+- With the production build, the tests tagged `@development` are left out, and the plan names the
+  specs that have them. Run those with `-f build=development`.
 - Tests tagged `@api` need no layout. They run once per repeat with any `layout`, also `both`.
 - The run fails before any stack starts on a bad input, a spec that doesn't exist or has no test
   to run, or a name that matches nothing. It fails afterwards when the layout skipped all
   chosen tests, or all those in a spec you named.
 - Each machine that fails uploads its Playwright report, screenshots and traces for 7 days. Every
-  test records a trace here, unlike in CI, which makes tests about a fifth slower.
+  test records a trace here, unlike in CI, which makes tests about a fifth slower. A test that
+  fails only on a quick page can then pass every time. Repeat such a test without traces:
+  `./scripts/dev.sh e2e-production <file> --grep <pattern> --repeat-each=20 --retries=0 --workers=1`.
 - Several runs on one branch don't cancel each other, or CI. The owner's repositories share 40
   machines, so ask for more than one only when a run would take long. A machine stops after
   60 minutes.
@@ -378,6 +411,11 @@ two is code. A renamed file counts under both its old and its new path, and a ch
 workflow cannot read counts as code. Add a path to the list only when nothing that runs
 reads it.
 
+On a PR, some other files need only `check` too: `.claude/`, `foundation.json`, unit tests, and the
+release and gate scripts that `change-scope.ts` lists. Unit tests that need Postgres, lie among the
+routes or are used by anything but unit tests keep the larger plan, and so does a PR with one other
+file. The scheduled full run on `main` is the safety net for this.
+
 For such a change:
 
 - `check` still runs: lint, type checks, unit tests and builds.
@@ -409,13 +447,15 @@ scope. On a single squash, `main` independently determines which PR tests the di
 requires. [The reuse helper](../scripts/pr-ci-reuse.ts) verifies the merged PR and its
 latest successful gate against that parent and tree. It checks the jobs for exactly
 that scope or a full suite, following an approval back to the draft's full test run
-when needed. For example, a spec-only pass can cover the same spec-only squash.
+when needed. For example, a spec-only pass can cover the same spec-only squash. It accepts a PR
+without the [Android build](#native-android-build) only if the squash needs none either.
 A changed base, tree mismatch, failed latest run or missing evidence means that `main` runs
 `check` itself. An explicit rerun bypasses PR tree reuse.
 
 For both release channels, [Release](../scripts/wait-for-ci.ts) first looks for a full
 pass on the exact tagged commit. Otherwise it waits for pending CI and independently
-checks the approved PR using the same verifier, and accepts it only if the PR ran the full suite.
+checks the approved PR using the same verifier, and accepts it only if the PR ran the full suite,
+the Android build included.
 A partial pass is not enough, since the commit before it may only have been checked. The tag must
 point to the squash, with the tested tree and single parent. Skipped jobs on `main` alone never
 qualify. Missing or mismatched evidence triggers full CI on the tag.
@@ -464,9 +504,30 @@ targeted. Use `run e2e` on GitHub when early full coverage is justified.
 
 ## Native Android build
 
-For native, web and full plans, `android build` syncs and compiles dev, stable and preview debug APKs
+`android build` belongs to the native, web and full plans. Only a PR that changes nothing the build
+uses goes without it. `needsAndroid` in [`change-scope.ts`](../scripts/change-scope.ts) decides:
+
+| A PR changes | Android build |
+| --- | --- |
+| Only documentation, `.claude/`, `foundation.json`, web, server or shared source, server migrations, `e2e/`, the Dockerfile, the root Compose files, `.env.example`, `playwright.config.ts`, or the shell, `.mjs`, test, release and gate scripts | No |
+| One of these that `vite.config.ts`, `capacitor.config.ts`, the web app's `package.json`, a Gradle file, `build-channel.ts` or `dev-server.ts` names by its path, such as `packages/shared/src/releases.ts` | Yes |
+| Anything else, such as `apps/web/android/`, those configs, `scripts/e2e-source.ts`, `index.html`, `public/`, `throw-brand/`, a `package.json`, the lockfile, `patches/`, a workflow or an unknown path | Yes |
+| A deletion or rename, or a change CI can't read | Yes |
+
+One file that needs the build is enough. `run e2e`, the [full runs on `main`](#full-runs-on-main),
+manual runs and merge groups always build. A script that the job starts itself has to be added to
+those rules, which are [shared](rules/shared-files.md); none is now.
+
+`check` still bundles the web app, and so does the build for browser tests, but both only for the dev
+channel. A fault that only the Android build shows, or one in just the stable or preview bundle, can
+therefore reach `main`, where the next full run finds it. A [release](releases.md) never takes such a
+PR for a full pass, so right after one it may first need a full run of its own, which it starts
+itself. Taking `merge on pass` off such a PR and adding it again on the same commit also runs its
+tests again.
+
+The job syncs and compiles dev, stable and preview debug APKs
 on one runner with JDK 21 and SDK 36, and runs each flavor's Robolectric unit tests
 (`test<Flavor>DebugUnitTest`, such as `AppIconsTest` for the launcher aliases). It uses Gradle caching, no emulator or signing secrets.
-`validation` requires this job as well as `check` and the requested E2E jobs. Documentation
-changes skip native builds. The E2E `android` project still means a Chromium phone viewport,
+`validation` requires it to succeed, as well as `check` and the requested E2E jobs, and accepts a skipped
+build only when the PR's plan leaves it out. The E2E `android` project still means a Chromium phone viewport,
 not a physical device or emulator.

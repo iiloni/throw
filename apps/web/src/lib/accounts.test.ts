@@ -6,10 +6,12 @@ const mocks = vi.hoisted(() => ({
   serverSignOut: vi.fn(async (_options?: unknown) => ({})),
   stopRinging: vi.fn(async (_account: unknown) => {}),
   clearLocalData: vi.fn(async () => {}),
+  storing: vi.fn(async () => {}),
   deleteLocalDatabase: vi.fn(async (_userId: string) => {}),
   deleteOutbox: vi.fn((_userId: string) => {}),
   clearIncomingShares: vi.fn(async (_userId: string, _options?: object) => {}),
   queuedWriteIds: vi.fn(async (_userId: string): Promise<string[]> => []),
+  unattachedFileIds: vi.fn(async (_userId: string): Promise<string[]> => []),
   assign: vi.fn((_url: string | URL) => {}),
   reload: vi.fn(() => {}),
 }));
@@ -24,14 +26,20 @@ vi.mock('better-auth/react', () => ({
   },
 }));
 vi.mock('./push', () => ({ resumePush: async () => {}, stopRinging: mocks.stopRinging }));
-vi.mock('./collections', () => ({ clearLocalData: mocks.clearLocalData }));
+vi.mock('./collections', () => ({
+  clearLocalData: mocks.clearLocalData,
+  waitForPendingWritesStored: () => mocks.storing(),
+}));
 vi.mock('./localStore', () => ({
   deleteLocalDatabase: mocks.deleteLocalDatabase,
   deleteOutbox: mocks.deleteOutbox,
   isInUse: (error: unknown) => error instanceof DOMException,
   queuedWriteIds: mocks.queuedWriteIds,
 }));
-vi.mock('./shareInbox', () => ({ clearIncomingShares: mocks.clearIncomingShares }));
+vi.mock('./shareInbox', () => ({
+  clearIncomingShares: mocks.clearIncomingShares,
+  unattachedFileIds: mocks.unattachedFileIds,
+}));
 vi.mock('./pageLoad', () => ({ loadPage: mocks.assign, reloadPage: mocks.reload }));
 
 const first = { id: 'first-user', name: 'First', email: 'first@example.com' };
@@ -247,7 +255,7 @@ describe('signing out', () => {
 
   describe('cut short', () => {
     /** Another tab is signing this page's account out, and holds the lock until `end`. */
-    async function signingOutElsewhere() {
+    async function signingOutElsewhere(as = 'true') {
       let end = () => {};
       const held = new Promise<void>((resolve) => {
         end = resolve;
@@ -263,7 +271,7 @@ describe('signing out', () => {
       });
       await signInBoth();
       const mark = auth.removedKey(second.id);
-      localStorage.setItem(mark, 'true');
+      localStorage.setItem(mark, as);
       const stop = accounts.followAccountChanges();
       return { end, stop, marked: () => localStorage.getItem(mark) === 'true' };
     }
@@ -282,6 +290,17 @@ describe('signing out', () => {
       expect(marked()).toBe(false);
       expect(auth.getAccounts()).toHaveLength(2);
       expect(mocks.clearLocalData).not.toHaveBeenCalled();
+      stop();
+    });
+
+    it('while it counted the changes lets the account go on too', async () => {
+      const { end, stop } = await signingOutElsewhere('counting 1');
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(localStorage.getItem(auth.removedKey(second.id))).toBe('counting 1');
+      end();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(localStorage.getItem(auth.removedKey(second.id))).toBeNull();
+      expect(auth.getAccounts()).toHaveLength(2);
       stop();
     });
 
@@ -307,6 +326,25 @@ describe('signing out', () => {
       expect(localStorage.getItem(auth.removedKey(second.id))).toBe('true');
       await vi.advanceTimersByTimeAsync(15_000);
       expect(localStorage.getItem(auth.removedKey(second.id))).toBeNull();
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('that begins to count is not dropped in place of one that was cut short, without locks', async () => {
+    await signInBoth();
+    const mark = auth.removedKey(second.id);
+    localStorage.setItem(mark, 'counting 1');
+    vi.useFakeTimers();
+    try {
+      const stop = accounts.followAccountChanges();
+      await vi.advanceTimersByTimeAsync(20_000);
+      localStorage.setItem(mark, 'counting 2');
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(localStorage.getItem(mark)).toBe('counting 2');
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(localStorage.getItem(mark)).toBeNull();
       stop();
     } finally {
       vi.useRealTimers();
@@ -432,6 +470,15 @@ describe('signing out', () => {
       mocks.queuedWriteIds.mockResolvedValue([]);
     });
 
+    it('include the files of a saved share that are yet to be attached', async () => {
+      const { other, inUse } = await bothAccounts();
+      for (const account of [other, inUse]) {
+        mocks.queuedWriteIds.mockResolvedValueOnce(['task']);
+        mocks.unattachedFileIds.mockResolvedValueOnce(['a', 'b']);
+        expect(await accounts.unsyncedChanges(account)).toBe(3);
+      }
+    });
+
     it('leave out what the server has, whichever tab sent it', async () => {
       const { inUse, status } = await bothAccounts();
       status.addPendingWrite('here');
@@ -452,6 +499,88 @@ describe('signing out', () => {
         await expect(accounts.unsyncedChanges(account)).rejects.toThrow('Outbox unavailable');
       }
     });
+  });
+});
+
+describe.each([
+  ['in use', 1],
+  ['not in use', 0],
+])('the changes of an account %s, counted again as its sign-out is confirmed', (_, index) => {
+  const ids = (count: number) => Array.from({ length: count }, (_, id) => `write-${id}`);
+  async function open() {
+    await signInBoth();
+    const account = auth.getAccounts()[index];
+    if (!account) throw new Error('Missing account');
+    const mark = `throw-account-removed:${account.user.id}`;
+    return { account, marked: () => localStorage.getItem(mark) };
+  }
+  function expectNothingDone() {
+    expect(mocks.stopRinging).not.toHaveBeenCalled();
+    expect(mocks.serverSignOut).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(mocks.clearLocalData).not.toHaveBeenCalled();
+    expect(mocks.deleteOutbox).not.toHaveBeenCalled();
+    expect(mocks.clearIncomingShares).not.toHaveBeenCalled();
+    expect(auth.getAccounts()).toHaveLength(2);
+    expect(assign).not.toHaveBeenCalled();
+  }
+
+  it('stop it when there are more, and the account stays as it was', async () => {
+    const { account, marked } = await open();
+    const seen: (string | null)[] = [];
+    mocks.queuedWriteIds.mockImplementationOnce(async () => {
+      seen.push(marked());
+      return ids(3);
+    });
+    expect(await accounts.signOutAccount(account, 2)).toEqual({ pending: 3 });
+    // No tab saves any while they are counted, and none takes that for a sign-out.
+    expect(seen).toEqual([expect.stringMatching(/^counting /)]);
+    expect(marked()).toBeNull();
+    expectNothingDone();
+  });
+
+  it('stop it when they cannot be counted', async () => {
+    const { account, marked } = await open();
+    mocks.queuedWriteIds.mockRejectedValueOnce(new Error('Locked'));
+    expect(await accounts.signOutAccount(account, 2)).toEqual({ pending: null });
+    expect(marked()).toBeNull();
+    expectNothingDone();
+  });
+
+  it.each([
+    ['as many', 2],
+    ['fewer', 1],
+  ])('do not stop it when there are %s', async (_, count) => {
+    const { account } = await open();
+    mocks.queuedWriteIds.mockResolvedValueOnce(ids(count));
+    expect(await accounts.signOutAccount(account, 2)).toBeNull();
+    expect(auth.getAccounts()).toHaveLength(1);
+  });
+
+  it('are not counted when any number may be lost', async () => {
+    const { account } = await open();
+    expect(await accounts.signOutAccount(account, null)).toBeNull();
+    expect(mocks.queuedWriteIds).not.toHaveBeenCalled();
+    expect(auth.getAccounts()).toHaveLength(1);
+  });
+
+  it('are let go of when it fails, for them to be sent', async () => {
+    const { account, marked } = await open();
+    const seen: (string | null)[] = [];
+    const { onSignOutMark } = await import('./signOutMark');
+    const stop = onSignOutMark(() => seen.push(marked()));
+    const broken = () => {
+      throw new Error('Broken');
+    };
+    if (index === 1) mocks.serverSignOut.mockImplementationOnce(broken);
+    else vi.stubGlobal('fetch', vi.fn(broken));
+    await expect(accounts.signOutAccount(account, null)).rejects.toThrow('Broken');
+    stop();
+    // This tab hears of both, which the browser would not tell it.
+    expect(seen).toEqual(['true', null]);
+    expect(mocks.clearLocalData).not.toHaveBeenCalled();
+    expect(mocks.deleteOutbox).not.toHaveBeenCalled();
+    expect(auth.getAccounts()).toHaveLength(2);
   });
 });
 
@@ -497,6 +626,43 @@ describe('following other tabs', () => {
     release();
     await vi.waitFor(() => expect(assign).toHaveBeenCalledWith('/'));
     expect(mocks.clearLocalData).toHaveBeenCalledOnce();
+    stop();
+  });
+
+  it('loads again once no draft is open when the account has left and is back', async () => {
+    await signInBoth();
+    const stop = accounts.followAccountChanges();
+    const release = reloads.holdUpdateReload();
+    const listed = localStorage.getItem('throw-accounts');
+    const storageChanged = () =>
+      window.dispatchEvent(new StorageEvent('storage', { storageArea: localStorage }));
+    localStorage.setItem(`throw-account-removed:${second.id}`, 'true');
+    auth.forgetAccount(second.id);
+    storageChanged();
+    // It signs in again there. What this page shows was deleted all the same.
+    localStorage.removeItem(`throw-account-removed:${second.id}`);
+    localStorage.setItem('throw-accounts', listed ?? '');
+    storageChanged();
+    await vi.dynamicImportSettled();
+    expect(reload).not.toHaveBeenCalled();
+    // What the draft became has to be stored first, and by then there can be another.
+    let store = () => {};
+    const storing = () =>
+      new Promise<void>((resolve) => {
+        store = resolve;
+      });
+    mocks.storing.mockImplementationOnce(storing).mockRejectedValueOnce(new Error('Not yet'));
+    release();
+    await vi.waitFor(() => expect(mocks.storing).toHaveBeenCalledOnce());
+    const releaseNext = reloads.holdUpdateReload();
+    store();
+    await vi.dynamicImportSettled();
+    expect(reload).not.toHaveBeenCalled();
+    releaseNext();
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce(), { timeout: 4000 });
+    expect(mocks.storing).toHaveBeenCalledTimes(3);
+    expect(mocks.clearLocalData).not.toHaveBeenCalled();
+    expect(assign).not.toHaveBeenCalled();
     stop();
   });
 

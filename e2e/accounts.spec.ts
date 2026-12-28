@@ -1,6 +1,14 @@
 import { finger, settled } from './board-helpers';
 import { expect, type Page, test } from './fixtures';
-import { APP_LOAD_TIMEOUT, createAccount, shapeRows, signUp } from './helpers';
+import {
+  APP_LOAD_TIMEOUT,
+  createAccount,
+  shapeRows,
+  signUp,
+  waitForDeviceSync,
+  waitForQueuedWrites,
+} from './helpers';
+import { cutOffServer } from './server-connection';
 
 type Account = Awaited<ReturnType<typeof createAccount>>;
 
@@ -9,6 +17,21 @@ type Account = Awaited<ReturnType<typeof createAccount>>;
  * waits for the server to have it, so another tab loading the account sees it too.
  */
 async function nameWorkspace(page: Page, name: string) {
+  await renameOnDevice(page, name);
+  await expect
+    .poll(
+      () =>
+        page.evaluate(
+          async () =>
+            (await import(/* @vite-ignore */ '/src/lib/syncStatus.ts')).getSyncStatus().pending,
+        ),
+      { timeout: APP_LOAD_TIMEOUT },
+    )
+    .toBe(0);
+}
+
+/** Renames the page's workspace, which shows at once. */
+async function renameOnDevice(page: Page, name: string) {
   // A reload's snapshot can briefly empty the collection behind what the page shows.
   await expect
     .poll(
@@ -27,16 +50,6 @@ async function nameWorkspace(page: Page, name: string) {
     )
     .toBe(true);
   await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
-  await expect
-    .poll(
-      () =>
-        page.evaluate(
-          async () =>
-            (await import(/* @vite-ignore */ '/src/lib/syncStatus.ts')).getSyncStatus().pending,
-        ),
-      { timeout: APP_LOAD_TIMEOUT },
-    )
-    .toBe(0);
 }
 
 const phone = (page: Page) => (page.viewportSize()?.width ?? 0) < 768;
@@ -290,6 +303,111 @@ test('tabs show different accounts side by side, and signing one out leaves the 
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
   await expect(page).toHaveURL(/\/login$/, { timeout: APP_LOAD_TIMEOUT });
   await expect(page.getByRole('button', { name: 'Back to your tasks' })).toBeHidden();
+});
+
+/** Renames the page's workspace on the device, for a server that does not hear of it. */
+async function renameUnsent(page: Page, name: string) {
+  await renameOnDevice(page, name);
+  await waitForQueuedWrites(page);
+}
+
+/** The names of a workspace that reach the server from here on. */
+function namesSent(page: Page) {
+  const names: string[] = [];
+  page.context().on('response', (response) => {
+    const request = response.request();
+    if (request.method() === 'PATCH' && request.url().includes('/api/workspaces/'))
+      names.push(request.postDataJSON().name);
+  });
+  return names;
+}
+
+/** Confirms a sign-out in `tab` after `page` has saved one more change than it says. */
+async function confirmTooLate(tab: Page, page: Page, name: string) {
+  const question = tab.getByRole('dialog', { name });
+  await expect(question).toContainText(
+    'Signing out deletes 1 change that has not reached the server.',
+  );
+  await renameUnsent(page, 'Second change');
+  const confirm = question.getByRole('button', { name: 'Sign out', exact: true });
+  await confirm.click();
+  await expect(question).toContainText(
+    'There are new changes. Signing out deletes 2 changes that have not reached the server.',
+  );
+  await expect(question.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  return { question, confirm };
+}
+
+for (const from of ['the settings', 'the list of accounts', 'another account'])
+  test(`signing out from ${from} asks again about a change saved meanwhile`, async ({ page }) => {
+    test.slow();
+    const other = from === 'another account' ? await signUp(page) : null;
+    const account = other ? await addAccount(page) : await signUp(page);
+    await waitForDeviceSync(page);
+    const tab = await page.context().newPage();
+    await tab.goto(from === 'the settings' ? '/settings/account' : other ? '/u/1/' : '/');
+    await expect(
+      from === 'the settings'
+        ? summary(tab)
+        : tab.getByRole('heading', { name: 'Personal', exact: true }),
+    ).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+    const names = namesSent(page);
+    await cutOffServer(page.context(), '**/api/workspaces/**');
+    await renameUnsent(page, 'First change');
+
+    if (from === 'the settings')
+      await tab.getByRole('button', { name: 'Sign out', exact: true }).click();
+    else
+      await (await openAccounts(tab))
+        .getByRole('button', { name: `Sign out ${account.email}`, exact: true })
+        .click();
+    const { question, confirm } = await confirmTooLate(
+      tab,
+      page,
+      from === 'the settings' ? 'Sign out?' : `Sign out ${account.email}?`,
+    );
+    expect(await storedFor(tab, account)).toEqual({ database: true, outbox: true });
+    await confirm.click();
+    await expect(question).toBeHidden({ timeout: APP_LOAD_TIMEOUT });
+    for (const each of [page, tab])
+      if (other)
+        await expect(each.getByRole('heading', { name: 'Personal', exact: true })).toBeVisible({
+          timeout: APP_LOAD_TIMEOUT,
+        });
+      else await expect(each).toHaveURL(/\/login/, { timeout: APP_LOAD_TIMEOUT });
+    await expect
+      .poll(() => storedFor(tab, account), { timeout: APP_LOAD_TIMEOUT })
+      .toEqual({ database: false, outbox: false });
+    expect(names).toEqual([]);
+  });
+
+test('a sign-out that asks again and is cancelled deletes nothing, and all is sent', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'What is sent does not depend on the layout.');
+  test.slow();
+  const account = await signUp(page);
+  await waitForDeviceSync(page);
+  const tab = await page.context().newPage();
+  await tab.goto('/settings/account');
+  await expect(summary(tab)).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  const names = namesSent(page);
+  const server = await cutOffServer(page.context(), '**/api/workspaces/**');
+  await renameUnsent(page, 'First change');
+  await tab.getByRole('button', { name: 'Sign out', exact: true }).click();
+  const { question } = await confirmTooLate(tab, page, 'Sign out?');
+  // Another tab can save while it asks.
+  await renameUnsent(page, 'Third change');
+  await question.getByRole('button', { name: 'Cancel' }).click();
+  await expect(question).toBeHidden();
+  expect(names).toEqual([]);
+  await server.up({ online: true });
+  await expect.poll(() => names).toEqual(['First change', 'Second change', 'Third change']);
+  await expect
+    .poll(async () => (await shapeRows(page.request, 'workspaces', account.headers))[0]?.name)
+    .toBe('Third change');
+  await expect(page.getByRole('heading', { name: 'Third change' })).toBeVisible();
 });
 
 test('a page kept open after its account signed out does not act as another', async ({

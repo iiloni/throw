@@ -40,6 +40,14 @@ Electric's collection holds back what streams until the device's rows are loaded
 all of it with the last offset it read. `ShapeLogs.fetchFor` (`lib/shapeLog.ts`) therefore asks for
 nothing more, once a stream has caught up, until those rows are there.
 
+**A start asks only for what has changed.** Electric gives each row of a shape with a subquery "tags",
+which say what let it in, and names those when rows move out, as when the user leaves a workspace. Its
+collection does not save them. So on every start it took a new snapshot of all but the three tables
+filtered by `user_id`: the whole workspace was downloaded, saved and drawn again before the newest change
+showed. A page now goes on from the saved offset without them (`Stream` in `lib/shapeLog.ts`). It takes a
+snapshot when the log says that rows have moved out, or changes a row that the device does not have. The
+saved state keeps saying that the rows had tags, so an older build still takes its snapshot.
+
 If the device's rows cannot be read, or the database has answered nothing for ten seconds while the
 server answers, the collection starts over without the device: that page takes all rows from the
 server and saves none, and the next page tries the device again. Offline, or while sync waits for an
@@ -64,7 +72,8 @@ once the page has heard that this worked, after every earlier transaction on the
 if the page goes away first. A page that is busy drawing hears late, so a reload, a closed tab or the
 end of the app just after a change could lose it. Every transaction on the outbox is therefore
 committed as it is made (`commitNow` in `lib/localStore.ts`). So are the reads, since changes wait
-behind them. One that writes after it has read (`forget`) is committed in the read's answer. "1
+behind them. One that writes after it has read (`forget` and `revise`) is committed in the read's
+answer. A change made before that answer undoes it, goes first, and has it made again after. "1
 unsaved" means that the server does not have the change yet, not that the device doesn't. There are two
 exceptions (below): a tab without the outbox stores nothing, and one that is just taking it over stores
 a change only once it has read what was left there.
@@ -83,16 +92,36 @@ that is still away gets no extra request from the outbox.
   on, tables wake it every 30 seconds at most.
 - Nor does the check wake it more often than that, for a server that comes and goes. A return too soon
   after the last counts once the 30 seconds are over, if the server is still there, or sooner once a
-  table that had failed gets through. Only a return while
-  changes waited starts either limit, and a change that gets through ends both, or an earlier return
-  could delay what is sent after the next outage.
+  table that had failed gets through. That is fresh news of the server, and tables have a limit of
+  their own, so returns wake the outbox twice in 30 seconds at most. It then counts for the check too,
+  which tells no more of its own. Only a return while
+  changes waited starts either limit, and the first try of the next change ends both (`noteFirstTry`),
+  with a return that waits to count. Otherwise an earlier return could delay what is sent after the next
+  outage. The end of the change before it would be too soon: the server can come and go while that
+  streams back. A change that is kept for a sign-out has not been tried yet.
 - That does not make the other tables try again, for the same reason. The check does so itself, once.
 - It does not say that the device is online: a change or a table that gets through does.
 - Only the tab with the outbox sends, in order. What a try has sent as the server comes back may have
   left before that, so if the try fails there is one more of the same change at once. That includes an
-  answer that breaks off after its headers, and a failure that the device could not store. A change
-  whose own check found the server back has not left yet, and gets no second try.
-- Nothing is woken while the account is signing out, which deletes what waits.
+  answer that breaks off after its headers, and a failure that the device could not store. A change that
+  left after the return gets no second try, also when that return counts only later. Nor does one whose
+  own check found the server back, which has not left yet.
+- A device that is full, or whose storage fails, may be unable to store that a try failed. The change is
+  tried again all the same, after the same wait (`keepTrying` in `lib/outboxLeader.ts`). The outbox library
+  would set no time for it, and all that waits behind it would wait too. Nor does the outbox stop when a
+  change that is done cannot be removed. The page goes on trying to remove it, or the next one would send
+  it once more, over anything newer. An outbox that is gone, as after a sign-out in another tab, does stop,
+  and nothing is stored in it again.
+
+**Nothing is sent while the account signs out.** Signing out deletes what waits, as its user agreed.
+Many things wake the outbox: its own next try, the connection or the server returning, the tab that had
+it closing, the change before getting through. So one place keeps the changes, whatever woke it:
+`sendUnlessHeld` (`lib/collections.ts`), before each request, and once more after the compatibility check,
+which can take ten seconds. A change that is kept waits there. It has not failed, so it stays on the
+screen, in its place in the queue, and with as many failures as it had. It goes at once if the account
+stays. If the sign-out did delete the outbox, what an open page still has of it is never sent, also when
+the account signs in again; what the page changes from then on is. A request that has already left cannot
+be called back. ADR 0016 has how tabs know of a sign-out, and how it counts what waits.
 
 **A change that something in front of the server refuses is kept.** A proxy, firewall or tunnel can
 answer 403, 404 or 413 to a request the server never saw: while the server restarts, or for good, when
@@ -101,7 +130,8 @@ apart. Before the next try the device asks whether the server is there, and is o
 change is not skipped, since the ones after it may build on it. So the sync indicator says
 “Blocked”, and its details name the change and let the user discard it (`discardBlockedWrite`), which
 undoes it as a refusal does and sends the rest. Without that, one change that can never get through
-would hold up the outbox until the user signs out, which deletes all of it. A tab without the outbox
+would hold up the outbox until the user signs out, which deletes all of it. A proxy's 401 is not
+“Blocked” but offline, since it asks for a sign-in rather than refuse the change (ADR 0003). A tab without the outbox
 cannot keep the change: it undoes it and says why.
 
 **A refused value goes with its write.** Each queued update holds the whole row its page had, so the
@@ -139,6 +169,19 @@ with the stream until the write's own transaction arrives. A page shows a write 
 left only when its saved rows are in the same log and no further along than that. Shown are the
 fields the request set, not the whole row, and of a task not the ones the server refused. The next
 edit of a task therefore replaces what the server has, and its check (ADR 0005) stays as it was.
+
+Tabs that follow the same write share its record, and each reads the log at its own speed. So a tab
+that has read on compares its place with the one that is kept, change by change, in one IndexedDB
+transaction (`revise` in `lib/localStore.ts`), and a record that another tab has forgotten stays gone.
+Every place a tab has is right, so the choice cannot put the write over something newer. It decides
+whether a page that opens offline can show the write.
+
+- In one log the later place wins, as the saved rows may be that far along.
+- Offsets of two logs cannot be compared. The place in the log of the saved rows wins, since a page can
+  use no other. The tab asks the device which log that is and compares once more. If it is neither, or
+  the device does not say, what is kept stays. The rows are in another database, so another log's can be
+  saved in between. Any tab that still reads the log then puts that right as it goes on.
+- Any place wins over none.
 
 The place is not known (`sentAt` is null) for a write sent before the device has read anything, as
 right after signing in. The first snapshot settles it: Electric says which transactions a snapshot
@@ -267,7 +310,10 @@ devices drop and resync that collection.
   kept, since nothing says where in the log it is: those listed above, and every change on a server up to
   v0.5.4. Nor is an edit that was queued by an app up to v0.5.4, or one whose log another tab has saved
   more of since: the saved rows may have it, and something newer. All of them are right again once the
-  device syncs. An older build neither sends nor loses them, but
+  device syncs. The same goes for a change that several tabs follow when one runs a build from before
+  places were compared, as that one still sets the place back. It also goes for one that a page forgot
+  as it opened, between another tab's save of the rows and of its place: that tab does not bring the
+  record back, since it cannot tell why it is gone. An older build neither sends nor loses them, but
   does not show them offline, and counts them as unsynced when signing out. Two open tabs that edit the
   same comment at once still race: the later save wins. Postgres numbers transactions as they start, so
   of two at once the lower can be committed last. Its change is then not shown until it streams too, a

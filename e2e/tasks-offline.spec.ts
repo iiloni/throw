@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { card, taskRow, workspaceFixture } from './board-helpers';
 import { expect, type Page, test } from './fixtures';
-import { APP_LOAD_TIMEOUT, shapeRows, signUp } from './helpers';
+import { APP_LOAD_TIMEOUT, OWN_ANSWER, shapeRows, signUp } from './helpers';
+import { cutOffServer } from './server-connection';
 
 // This exercises chained conflicts through the app's own actions; board.spec.ts covers UI
 // creation offline. The dev server serves each module at its source path, which the app imported too,
@@ -29,7 +30,7 @@ test('signing in again after a 401 replays the account’s saved write', async (
   // leave one of its modules unanswered, a blank page with no form.
   let refusing = true;
   await page.route(`**/api/tasks/${taskId}`, (route) =>
-    refusing ? route.fulfill({ status: 401 }) : route.fallback(),
+    refusing ? route.fulfill({ status: 401, headers: OWN_ANSWER }) : route.fallback(),
   );
   await page.evaluate(async (id) => {
     const { updateTask } = await import(/* @vite-ignore */ '/src/lib/tasks.ts');
@@ -62,7 +63,7 @@ test('changes made offline right before a reload are kept, however busy the page
   test.skip(isMobile, 'The outbox does not depend on the layout.');
   const { projectIds } = await workspaceFixture(page);
   const projectId = projectIds.Kitchen!;
-  await page.route('**/api/**', (route) => route.abort('connectionfailed'));
+  await cutOffServer(page);
   const titles = ['First of three', 'Second of three', 'Third of three'];
   const ids = await page.evaluate(
     async ({ projectId, titles }) => {
@@ -129,7 +130,7 @@ test('a task created and edited offline syncs correctly beside another device’
     .poll(async () => (await localTask(page, shared))?.number, { timeout: APP_LOAD_TIMEOUT })
     .toBe(1);
 
-  await page.route('**/api/**', (route) => route.abort('connectionfailed'));
+  const server = await cutOffServer(page);
   const active = await page.evaluate(
     async ({ projectId }) => {
       const { statusesCollection } = await import(/* @vite-ignore */ '/src/lib/collections.ts');
@@ -186,7 +187,7 @@ test('a task created and edited offline syncs correctly beside another device’
     Object.assign(window, { heardRefusals: heard });
     onRefusedChanges((taskId: string, refused: unknown) => heard.push({ taskId, refused }));
   });
-  await page.unroute('**/api/**');
+  await server.up();
 
   // The other device's title stands; this device's priority and description, which nobody else
   // changed, are applied; the task made offline arrives whole, with the next number.

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { type Browser, expect, type Locator, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, shapeRows, signUp, switcherItem, waitForCachedProject } from './helpers';
+import { cutOffServer } from './server-connection';
 import { newTag, taggedTask, tagTaskUpdate } from './tag-helpers';
 
 /**
@@ -432,7 +433,7 @@ test('offline field edits and a description save survive reload and sync', async
     account.projectId,
     account.statuses.map((row) => row.id),
   );
-  await page.route('**/api/**', (route) => route.abort('connectionfailed'));
+  const server = await cutOffServer(page);
   await pane.getByRole('textbox', { name: 'Task title' }).fill('Plan written offline');
   await pane.getByRole('textbox', { name: 'Task title' }).press('Enter');
   await controls(page).getByRole('button', { name: 'Priority: Default. Change' }).click();
@@ -452,7 +453,7 @@ test('offline field edits and a description save survive reload and sync', async
     { timeout: APP_LOAD_TIMEOUT },
   );
   await expect(pane).toContainText('Written on the train.');
-  await page.unroute('**/api/**');
+  await server.up();
   await expect
     .poll(
       async () => {
@@ -527,7 +528,7 @@ test('a refused offline description stays recoverable after closing and reloadin
       account.projectId,
       account.statuses.map((row) => row.id),
     );
-    await page.route('**/api/**', (route) => route.abort('connectionfailed'));
+    const server = await cutOffServer(page);
     await closeTask(pane);
     await editDescription(otherPane, 'The server keeps this version.');
     await closeTask(otherPane);
@@ -538,7 +539,7 @@ test('a refused offline description stays recoverable after closing and reloadin
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Task workspace', {
       timeout: APP_LOAD_TIMEOUT,
     });
-    await page.unroute('**/api/**');
+    await server.up();
     await expect
       .poll(
         async () =>
@@ -1647,7 +1648,8 @@ test('a wide desktop pane keeps tags and subtasks in a column that opens and shu
   await expect(column.getByRole('article')).toHaveCount(1);
   await expect(subtask).not.toHaveClass(/border-foreground\/20/);
   await expect(subtask).toBeFocused();
-  expect(await width()).toBe(full - 268);
+  // It may still be springing open.
+  await expect.poll(width).toBe(full - 268);
   // Opening it and coming back keeps the column as it was, without springing it again.
   room = await columnRoom(page, async () => {
     await subtask.click();
@@ -1794,7 +1796,7 @@ test('description code blocks dedent pasted code, highlight it and export the so
   await expect(block.getByRole('button', { name: 'Code language: Plain text' })).toBeVisible();
 
   // The dev server has no service worker. Allow locally bundled modules while the API is offline.
-  await page.route('**/api/**', (route) => route.abort());
+  await cutOffServer(page);
   const source = 'def greet(name):\n    print("Hello", name)';
   await code.evaluate((node, value) => {
     const clipboardData = new DataTransfer();
@@ -1811,7 +1813,9 @@ test('description code blocks dedent pasted code, highlight it and export the so
   await expect(keyword).toBeVisible();
   const light = await keyword.evaluate((node) => getComputedStyle(node).color);
   await page.evaluate(() => {
-    document.documentElement.style.colorScheme = 'dark';
+    // As a chosen theme does (base.css). A production build's colors follow that, or the device's
+    // setting, and not a color scheme set by itself.
+    document.documentElement.dataset.theme = 'dark';
   });
   await expect.poll(() => keyword.evaluate((node) => getComputedStyle(node).color)).not.toBe(light);
 

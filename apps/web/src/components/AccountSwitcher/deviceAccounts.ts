@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import { switchAccount, unsyncedChanges } from '@/lib/accounts';
 import { type Account, getAccounts, getSignedInUser } from '@/lib/auth';
 import { haptics } from '@/lib/haptics';
+import type { Unsent } from '@/lib/signOutMark';
 import { createStore } from '@/lib/store';
 import { isUpdateReloadBlocked } from '@/lib/useUpdateReloadBlocked';
 
@@ -53,12 +54,13 @@ export function unsyncedWarning(pending: number | null) {
 }
 
 /**
- * The sign-out waiting to be confirmed; `SignOutAccountHost` asks. `pending` is null when the
- * device could not say how many changes are unsynced.
+ * The changes a sign-out would delete, for its user to confirm: null when the device could not say
+ * how many are unsynced. `again` is set when it was confirmed with fewer.
  */
-export const signOutRequest = createStore<{ account: Account; pending: number | null } | null>(
-  null,
-);
+export type SignOutLoss = Unsent & { again?: boolean };
+
+/** The sign-out waiting to be confirmed; `SignOutAccountHost` asks. */
+export const signOutRequest = createStore<({ account: Account } & SignOutLoss) | null>(null);
 
 /** Signing out deletes the account's data on the device, so it is always asked first. */
 export async function askToSignOut(account: Account) {

@@ -30,11 +30,21 @@ paths:
    until its rows are saved on the device (`lib/takenWrites.ts`).
    Every transaction on the outbox's IndexedDB, a read too, is committed as it is made (`commitNow` in
    `lib/localStore.ts`), or a reload just after a change could lose it (ADR 0002). One that writes
-   after a read is committed in that read's `onsuccess`, since nothing can be added after a commit.
+   after a read is committed in that read's `onsuccess`, since nothing can be added after a commit. Put
+   it in `unheard`, as `IndexedDBOutbox.revise` does, so that a change made meanwhile goes first.
+   Tabs share the record of a taken write: once it is stored, change it only through `revise`.
 5. IDs are UUIDv7 and are generated **on the client** so rows can be created offline.
 6. Components call actions in `apps/web/src/lib` (such as `lib/projects.ts`) rather than
    mutating a collection directly. Those actions wrap their changes in `write()`; collections
    have no mutation handlers, so a change outside `write()` throws.
+7. While an account signs out, no change or file of it is saved or sent (ADR 0016). `sendUnlessHeld`
+   (`lib/collections.ts`) keeps every change of the outbox, so whatever wakes that needs no check of its own.
+   Keep a change waiting there: an error would count as a failed try. `compatibleFetch` refuses any
+   request but a `GET` meanwhile. What a sign-out itself asks of the server, and a `POST` that only reads, goes
+   through `unheldFetch`. What a page saves outside the outbox has a sign-out wait with `noteSaving`.
+   While the changes are only counted (`isHeld`, but not `isLeaving`) nobody has agreed to lose them, so
+   delete nothing then. Every place that signs out passes the number its user agreed to lose to
+   `signOutAccount` or `signOutCurrentAccount`, and asks again if that returns another.
 
 ## Adding a synced table
 
@@ -54,6 +64,9 @@ change made by another one's request a case in `carriedBy`.
   a shape when membership changes, so do not denormalize a user id onto rows to filter them.
 - After an Electric upgrade or a change to a shape's `where`, run `e2e/taken-changes.spec.ts`: taken
   writes rely on Electric streaming every `UPDATE` in a shape with a subquery (ADR 0002).
+- "Syncing…" goes by what each stream asks (`lib/catchUp.ts`, `docs/code/shell.md`), so a shape's
+  requests must go through `shapeFetch`. A change to how a stream comes back after a pause or a lost
+  connection changes what it shows.
 - The shape proxy answers `no-store`. Electric's responses are cacheable, and a browser that
   kept them would restart a reload from an old snapshot that counts as caught up.
 - After a failure a stream waits 10 seconds at most, and tries again once another gets through, the
@@ -63,7 +76,8 @@ change made by another one's request a case in `carriedBy`.
 - `onServerBack` (`lib/compatibility.ts`) ends the outbox's wait. Call it only for a return: the check
   works after it had not, or a table that had itself failed gets through, and for each of the two every
   30 seconds at most while nothing gets through. Anything more would have a change that cannot get
-  through sent in a loop. It must not lead to `tryAgainSoon` or to `offline: false`: listen with
+  through sent in a loop. `noteFirstTry` ends the 30 seconds: call it only as the outbox gets to another
+  change. A return must not lead to `tryAgainSoon` or to `offline: false`: listen with
   `onConnection` (`lib/localStore.ts`) for those. `e2e/sync-return.spec.ts` checks it.
 - Electric's client ends a stream for good over a 4xx other than 409 and 429, and over an answer that is
   cut off or not Electric's. `compatibleShapeFetch` throws instead, so that the stream tries again. The
@@ -87,15 +101,25 @@ change made by another one's request a case in `carriedBy`.
 ## Collections
 
 - TanStack DB is pre-1.0. Keep its usage inside `src/lib/collections.ts`, `src/lib/localStore.ts`,
-  `src/lib/shapeLog.ts` and `src/lib/takenWrites.ts` (which wrap a collection's sync and draw over
-  its synced rows) and route files so upgrades stay contained.
+  `src/lib/outboxLeader.ts` (which wraps private parts of the outbox library), `src/lib/shapeLog.ts` and
+  `src/lib/takenWrites.ts` (which wrap a collection's sync and draw over its synced rows) and route files
+  so upgrades stay contained.
 - Every tab streams and saves rows by itself. `saveInOrder` (`localStore.ts`) keeps the saved rows
   those of the offset saved with them, which the taken writes rely on (ADR 0002). It needs every
   collection to sync eagerly and to fetch through `shapeLogs.fetchFor`, which `shapeOptions` in
   `collections.ts` does.
+- A page goes on from the device's rows and asks only for what has changed since. Electric's collection
+  would take a snapshot of every shape with a subquery on each start, as it does not save which filter
+  values let a row in (its "tags"), so `Stream.watch` (`lib/shapeLog.ts`) tells it that none are needed.
+  Only rows that move out need them, as when a workspace is left: `fetchFor` looks for that and has the
+  collection take a snapshot. So does an update to a row that the device does not have. An upgrade of
+  `@tanstack/electric-db-collection` must pass the tests for it in `lib/shapeLog.test.ts`.
 - Tabs take turns with the database's files, a burst of statements at a time (ADR 0002). An upgrade of
   `@tanstack/browser-db-sqlite-persistence` must keep what `patches/` changes in its worker:
   `e2e/shared-database.spec.ts` checks it. Run that in Firefox too.
+- A hook that returns a live query's rows passes them through `useSteadyRows` or `useSameRows`
+  (`lib/steadyRows.ts`). The query makes a new array whenever its collection changes state, though no row
+  has, and a board would draw all its cards again for each.
 - Bump a collection's `schemaVersion` in `collections.ts` whenever the columns its shape syncs
   change, or devices keep reading rows of the old shape from their local database.
 - A collection syncs only while something reads it, unless it sets `startSync: true` and

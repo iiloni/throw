@@ -29,12 +29,14 @@ Decision: ADR 0026.
    whose app was closed before it had.
 
 `signOutAccount`, `signOutCurrentAccount` and `finishSignOuts` in `lib/accounts.ts` clear the inbox.
+Before that, `unattachedFileIds` (`lib/shareInbox.ts`) counts the files of saved shares that are not on
+their task yet among the changes a sign-out would delete, and `finishSaved` attaches none meanwhile.
 
 The limits are in `shareInbox.ts` and again in `IncomingShares.java`. Why a file was left out is a
 `FileProblem`, by the same names on both sides.
 
 ## Testing
 
-`e2e/sharing.spec.ts` puts shares in the inbox itself, as the development server has no service worker.
-Its last test runs only against a production build: build the web app, serve `apps/web/dist` with `/api`
-proxied to a dev stack (with that stack's own `Origin`, or it refuses to sign up), and run Playwright with `E2E_PWA=1` and `E2E_BASE_URL` set to that server.
+`e2e/sharing.spec.ts` puts shares in the inbox itself, as its tests block the service worker.
+Its last test sends one through the service worker, which only a production build has. CI runs it, and
+`./scripts/dev.sh e2e-production e2e/sharing.spec.ts` does here.

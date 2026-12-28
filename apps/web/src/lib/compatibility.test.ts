@@ -347,6 +347,25 @@ describe('client compatibility transport', () => {
     expect(getSyncStatus().signedOut).toBe(true);
   });
 
+  it('keeps a change back while the account is held, but not what a sign-out itself asks', async () => {
+    fetcher.mockImplementation(async () => json(compatible));
+    const { compatibleFetch, unheldFetch } = await import('./compatibility');
+    const { ChangeHeldError, holdChangesWhile } = await import('./signOutMark');
+    const url = 'https://throw.example/api/projects';
+    let isHeld = true;
+    holdChangesWhile(() => isHeld);
+    const left = () =>
+      fetcher.mock.calls.flatMap(([, init]) => (init?.method ? [init.method] : []));
+    await expect(compatibleFetch(url, { method: 'POST' })).rejects.toBeInstanceOf(ChangeHeldError);
+    expect(left()).toEqual([]);
+    expect((await compatibleFetch(url)).ok).toBe(true);
+    await unheldFetch(url, { method: 'DELETE' });
+    expect(left()).toEqual(['DELETE']);
+    isHeld = false;
+    await compatibleFetch(url, { method: 'POST' });
+    expect(left()).toEqual(['DELETE', 'POST']);
+  });
+
   it('retries a shape refused for a replaced token with the current one', async () => {
     auth.token = 'old';
     fetcher.mockResolvedValueOnce(json(compatible)).mockImplementationOnce(async () => {
@@ -377,6 +396,29 @@ describe('client compatibility transport', () => {
     await vi.waitFor(() => expect(getSyncStatus().signedOut).toBe(true));
     controller.abort();
     await assertion;
+  });
+
+  it('says that an answer has begun to arrive before all of it is there', async () => {
+    let finish = () => {};
+    const body = new ReadableStream({
+      start(controller) {
+        finish = () => controller.close();
+      },
+    });
+    fetcher
+      .mockResolvedValueOnce(json(compatible))
+      .mockResolvedValueOnce(new Response(body, { headers: { 'electric-handle': '1' } }));
+    const { catchUp } = await import('./catchUp');
+    const downloading = vi.spyOn(catchUp, 'downloading');
+    const { compatibleShapeFetch } = await import('./compatibility');
+    const arrived = vi.fn();
+    const url = 'https://throw.example/api/shapes/projects';
+    const pending = compatibleShapeFetch(url).then(arrived);
+    await vi.waitFor(() => expect(downloading).toHaveBeenCalledWith(url));
+    expect(arrived).not.toHaveBeenCalled();
+    finish();
+    await pending;
+    expect(arrived).toHaveBeenCalled();
   });
 
   describe('whether the server answers a shape', () => {
@@ -772,11 +814,11 @@ describe('client compatibility transport', () => {
       expect(back).toHaveBeenCalledTimes(4);
     });
 
-    it('once, not again later, when a change got through while a return was held back', async () => {
+    it('once, not again later, when the next change is tried while a return is held back', async () => {
       vi.useFakeTimers();
       const { answers, back } = await listen();
       const { addPendingWrite } = await import('./syncStatus');
-      const { checkCompatibility, noteWriteDone } = await import('./compatibility');
+      const { checkCompatibility, noteFirstTry } = await import('./compatibility');
       const comeBack = async () => {
         answers.check = noAnswer;
         await checkCompatibility(true).catch(() => {});
@@ -788,15 +830,42 @@ describe('client compatibility transport', () => {
       await comeBack();
       await comeBack();
       expect(back).toHaveBeenCalledOnce();
-      noteWriteDone();
+      noteFirstTry();
       await vi.advanceTimersByTimeAsync(60_000);
       expect(back).toHaveBeenCalledOnce();
-      // Nor does it delay the next.
+      // Nor does it delay the next, and one too soon after that is held back again.
       await comeBack();
+      expect(back).toHaveBeenCalledTimes(2);
+      await comeBack();
+      expect(back).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(back).toHaveBeenCalledTimes(3);
+    });
+
+    it('never over a table that was back before the next change was tried', async () => {
+      vi.useFakeTimers();
+      const { answers, back, ask } = await listen();
+      (await import('./syncStatus')).addPendingWrite('queued');
+      const { noteFirstTry } = await import('./compatibility');
+      for (let times = 0; times < 2; times += 1) {
+        answers.tasks = serverError;
+        await ask(TASKS);
+        answers.tasks = works;
+        await ask(TASKS);
+      }
+      expect(back).toHaveBeenCalledOnce();
+      answers.projects = serverError;
+      await ask(PROJECTS);
+      noteFirstTry();
+      await ask(TASKS);
+      expect(back).toHaveBeenCalledOnce();
+      // One that is still away tells once it is back.
+      answers.projects = works;
+      await ask(PROJECTS);
       expect(back).toHaveBeenCalledTimes(2);
     });
 
-    it('by a table that had failed, though the check’s own return is held back', async () => {
+    it('by a table that had failed, though the check’s own return is held back, and once', async () => {
       vi.useFakeTimers();
       const { answers, back, ask } = await listen();
       (await import('./syncStatus')).addPendingWrite('queued');
@@ -807,6 +876,32 @@ describe('client compatibility transport', () => {
         await ask(TASKS);
         expect(back).toHaveBeenCalledTimes(times);
       }
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(back).toHaveBeenCalledTimes(2);
+    });
+
+    it('once by the check and a table whose returns were both held back', async () => {
+      vi.useFakeTimers();
+      const { answers, back, ask } = await listen();
+      (await import('./syncStatus')).addPendingWrite('queued');
+      // The first return of each is told of at once, by the table 5 seconds before the check.
+      answers.tasks = serverError;
+      await ask(TASKS);
+      answers.tasks = works;
+      await ask(TASKS);
+      await vi.advanceTimersByTimeAsync(5000);
+      for (let times = 0; times < 2; times += 1) {
+        Object.assign(answers, { check: noAnswer, tasks: noAnswer });
+        await ask(TASKS);
+        Object.assign(answers, { check: async () => json(compatible), tasks: works });
+        await ask(TASKS);
+        await vi.advanceTimersByTimeAsync(1000);
+      }
+      expect(back).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(back).toHaveBeenCalledTimes(3);
+      await ask(TASKS);
+      expect(back).toHaveBeenCalledTimes(3);
     });
 
     it('never over a table that syncs while another keeps failing', async () => {

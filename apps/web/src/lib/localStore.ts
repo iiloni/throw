@@ -90,24 +90,41 @@ class IndexedDBOutbox extends IndexedDBAdapter implements OutboxStorage {
   private readonly gone = new Set<string>();
   /** Those this page has stored or read. */
   private readonly known = new Set<string>();
+  /** Transactions that wait for this page to hear what they read, which makes others wait too. */
+  private readonly unheard = new Set<{ transaction: IDBTransaction; gaveWay: boolean }>();
   /** Settles as the transaction does, which `work` may still add to once it has an answer. */
   private readonly waitForAll: (store: IDBObjectStore, work: () => void) => Promise<void>;
+  /** Whether a sign-out has deleted it, also in another tab, and nothing has opened it since. */
+  private isDeleted = false;
 
   constructor(
     name: string,
     store: string,
     private readonly isSigningOut: () => boolean,
+    onDeleted: () => void,
+    isGone: () => boolean,
   ) {
     super(name, store);
     // biome-ignore lint/complexity/useLiteralKeys: private.
     this.waitForAll = this['waitForWrite'].bind(this);
     // A change is on the screen by now, so a reload must not lose it.
     // biome-ignore lint/complexity/useLiteralKeys: private.
-    this['waitForWrite'] = (asked: IDBObjectStore, write: () => void) =>
-      this.waitForAll(asked, () => {
+    this['waitForWrite'] = (asked: IDBObjectStore, write: () => void) => {
+      // Nor may it wait behind one that is undone if this page goes away. That one is made again.
+      for (const work of this.unheard) {
+        try {
+          work.transaction.abort();
+          work.gaveWay = true;
+        } catch {
+          // It has ended already, so nothing waits behind it.
+        }
+      }
+      this.unheard.clear();
+      return this.waitForAll(asked, () => {
         write();
         commitNow(asked);
       });
+    };
     // biome-ignore lint/complexity/useLiteralKeys: private.
     const open = this['openDB'].bind(this);
     // Another tab signing the account out deletes the outbox. A connection kept open would hold
@@ -115,11 +132,20 @@ class IndexedDBOutbox extends IndexedDBAdapter implements OutboxStorage {
     // again would never finish loading, and what was queued here since would go with it.
     // biome-ignore lint/complexity/useLiteralKeys: private.
     this['openDB'] = async () => {
+      // Opening it would make it anew, and leave that on the device.
+      if (this.isDeleted) {
+        this.refuseWhileSigningOut();
+        if (isGone()) throw new Error('This account has signed out.');
+      }
       const db = await open();
-      db.onversionchange = () => {
+      this.isDeleted = false;
+      db.onversionchange = (event?: IDBVersionChangeEvent) => {
         db.close();
         // biome-ignore lint/complexity/useLiteralKeys: private.
         if (this['db'] === db) this['db'] = null;
+        if (event?.newVersion !== null) return;
+        this.isDeleted = true;
+        onDeleted();
       };
       return db;
     };
@@ -162,17 +188,38 @@ class IndexedDBOutbox extends IndexedDBAdapter implements OutboxStorage {
     forget: async (id: string, value?: string) => {
       this.refuseWhileSigningOut();
       if (value === undefined) return this.delete(takenKey(id));
-      // biome-ignore lint/complexity/useLiteralKeys: private.
-      const store = await this['getStore']('readwrite');
+      await this.again(() => this.revise(takenKey(id), (kept) => (kept === value ? null : kept)));
+    },
+    revise: (id: string, revise: (value: string) => string) =>
+      this.again(() => this.revise(takenKey(id), revise)),
+  };
+
+  /** Stores what `revise` makes of an entry, or deletes it for null. Not one that is not there. */
+  private async revise(key: string, revise: (value: string) => string | null): Promise<void> {
+    this.refuseWhileSigningOut();
+    // biome-ignore lint/complexity/useLiteralKeys: private.
+    const store = await this['getStore']('readwrite');
+    const work = { transaction: store.transaction, gaveWay: false };
+    this.unheard.add(work);
+    try {
       await this.waitForAll(store, () => {
-        const kept = store.get(takenKey(id));
-        kept.onsuccess = () => {
-          if (kept.result === value) store.delete(takenKey(id));
+        const asked: IDBRequest<string | undefined> = store.get(key);
+        asked.onsuccess = () => {
+          const kept = asked.result;
+          const next = kept === undefined ? undefined : revise(kept);
+          if (next === null) store.delete(key);
+          else if (next !== undefined && next !== kept) store.put(next, key);
           commitNow(store);
+          this.unheard.delete(work);
         };
       });
-    },
-  };
+    } catch (error) {
+      if (!work.gaveWay) throw error;
+      return this.revise(key, revise);
+    } finally {
+      this.unheard.delete(work);
+    }
+  }
 
   /** The outbox may be deleted by then, and opening it again would make it anew. */
   private refuseWhileSigningOut() {
@@ -224,14 +271,18 @@ class IndexedDBOutbox extends IndexedDBAdapter implements OutboxStorage {
 
 /**
  * Where the outbox of writes that have not reached the server is kept: IndexedDB, per user.
- * Signed out there is nothing to write, so it stays in memory.
+ * Signed out there is nothing to write, so it stays in memory. `onDeleted` is called when a sign-out
+ * has deleted it, also in another tab: what this page still has of it is gone. `isGone` says whether
+ * the account has left since, while a page of it is still open.
  */
 export function createOutboxStorage(
   userId: string | null,
   isSigningOut = () => false,
+  onDeleted = () => {},
+  isGone = () => false,
 ): OutboxStorage {
   if (!userId) return new MemoryStorage();
-  return new IndexedDBOutbox(outboxName(userId), 'transactions', isSigningOut);
+  return new IndexedDBOutbox(outboxName(userId), 'transactions', isSigningOut, onDeleted, isGone);
 }
 
 /** Deletes an account's outbox and the files kept beside it. */
@@ -466,9 +517,10 @@ function saveInOrder(
   async function save(id: string, transaction: PersistedTx) {
     const next = resumeState(transaction.collectionMetadataMutations);
     const saved = next && resumeState(await load?.(id));
-    // A page that starts over from a snapshot says so before it has one. Of rows with tags no
-    // page ever resumes, so nothing is gained by saving that, and the tab that kept them up to
-    // date could not go on if this page closed first.
+    // A page that starts over from a snapshot says so before it has one. The saved rows are still
+    // those of their offset, so the next page can go on from there if this one closes first, as
+    // can the tab that kept them up to date. If it cannot, it finds out as this one did
+    // (`Stream.takeSnapshot`).
     if (
       next?.kind === 'reset' &&
       saved?.kind === 'resume' &&
@@ -778,10 +830,12 @@ async function openNativeDatabase(
  * Whether the device has a network connection. The Android app asks the OS through the
  * Network plugin rather than trusting the WebView's `navigator.onLine`.
  */
-export function createOnlineDetector(isSigningOut = () => false): OnlineDetector & {
+export function createOnlineDetector(): OnlineDetector & {
   isConnected: () => boolean;
-  /** As `subscribe`, but not when it is only the server that is back. */
+  /** As `subscribe`, but not when only the outbox is woken, as it is when the server is back. */
   onConnection: (listener: () => void) => () => void;
+  /** Has the outbox send at once what waits for its next try, by then up to 78 seconds away. */
+  wakeOutbox: () => void;
 } {
   const network = Capacitor.isNativePlatform()
     ? new NativeOnlineDetector()
@@ -793,23 +847,22 @@ export function createOnlineDetector(isSigningOut = () => false): OnlineDetector
     blocked = next;
     network.notifyOnline();
   });
-  let onlyServer = false;
-  // The outbox would otherwise wait for its next try, by then up to 78 seconds away.
-  const stopListening = onServerBack(() => {
-    // What is left is about to be deleted, as the user was told.
-    if (isSigningOut()) return;
-    onlyServer = true;
+  let onlyOutbox = false;
+  const wakeOutbox = () => {
+    onlyOutbox = true;
     network.notifyOnline();
-    onlyServer = false;
-  });
+    onlyOutbox = false;
+  };
+  const stopListening = onServerBack(wakeOutbox);
   return {
     isOnline: () => network.isOnline() && !blocked,
     isConnected: () => network.isOnline(),
     subscribe: (listener) => network.subscribe(listener),
     onConnection: (listener) =>
       network.subscribe(() => {
-        if (!onlyServer) listener();
+        if (!onlyOutbox) listener();
       }),
+    wakeOutbox,
     notifyOnline: () => network.notifyOnline(),
     dispose: () => {
       unsubscribe();

@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { ApiError } from './api';
 import type { AttachmentStore, Upload } from './attachmentStore';
 import { CompatibilityError } from './compatibility';
+import { ChangeHeldError } from './signOutMark';
 
 /**
  * Why a file still waits. It is sent by itself once that is over. `null` is nothing to tell the
@@ -57,6 +58,8 @@ export type QueueContext = {
   parentOf: (upload: Upload) => Promise<ParentPlace>;
   /** Whether the task or comment of a file is gone from this page, which has all its rows. */
   isParentGone: (upload: Upload) => boolean;
+  /** Whether nothing may be sent now: the account is signing out, or its changes are being counted. */
+  isHeld: () => boolean;
   /** Settles once the synced rows say of a file what the server was told, or after a while. */
   whenArrived: (upload: Upload) => Promise<void>;
   /** What the store has of some upload is not what it was. */
@@ -162,11 +165,16 @@ export class UploadQueue {
     signal.addEventListener('abort', stop, { once: true });
     while (!signal.aborted) {
       this.isWoken = false;
+      if (this.context.isHeld()) {
+        // Woken if the account stays (`retry`).
+        await this.sleep(10 * MINUTE);
+        continue;
+      }
       let uploads: Upload[];
       try {
         uploads = await this.context.store.uploads();
       } catch (error) {
-        // The browser may give it back. An account that is leaving gives it back only if it stays.
+        // The browser may give it back.
         console.warn('The files waiting on this device could not be read', error);
         await this.sleep(30 * SECOND);
         continue;
@@ -188,7 +196,15 @@ export class UploadQueue {
     if (uploads && (!upload || upload.removed)) current.stop.abort();
   }
 
-  /** Tries again now what waits for one of these reasons. */
+  /**
+   * Stops sending, as its user agreed to lose what is on its way. It is sent again if the account
+   * stays after all.
+   */
+  hold() {
+    this.current?.stop.abort();
+  }
+
+  /** Tries again now what waits for one of these reasons, and goes on if it was held. */
   retry(...reasons: Reason[]) {
     for (const [id, { reason }] of this.waits) if (reasons.includes(reason)) this.waits.delete(id);
     this.wake();
@@ -258,11 +274,22 @@ export class UploadQueue {
       await this.send(upload, stop.signal);
       this.waits.delete(upload.id);
     } catch (error) {
+      // Held, it has not failed: nothing says what the server makes of it.
+      if (error instanceof ChangeHeldError || this.context.isHeld()) this.noLongerSent(upload.id);
       // Stopped as it was removed, or as this tab lets go of the queue.
-      if (!stop.signal.aborted) await this.failed(upload, error);
+      else if (!stop.signal.aborted) await this.failed(upload, error);
     } finally {
       this.current = null;
     }
+  }
+
+  private noLongerSent(id: string) {
+    if (this.statuses.delete(id)) this.context.onStatus(this.statuses);
+  }
+
+  /** The account can begin to sign out between two requests for the same file. */
+  private refuseHeld() {
+    if (this.context.isHeld()) throw new ChangeHeldError();
   }
 
   private async send(upload: Upload, signal: AbortSignal) {
@@ -275,6 +302,7 @@ export class UploadQueue {
       );
     if (upload.removed) {
       if (upload.confirmed) return this.finish(upload);
+      this.refuseHeld();
       await send.remove(id, signal).catch((error: unknown) => {
         // Such as a comment that is no longer theirs to change. Its row shows again.
         if (!(error instanceof ApiError && error.refused && error.status < 500)) throw error;
@@ -290,6 +318,7 @@ export class UploadQueue {
       if (!latest) return;
     }
     if (latest.renamed && !latest.confirmed && !latest.removed) {
+      this.refuseHeld();
       await send.rename(id, latest.name, signal).catch((error: unknown) => {
         if (!isRefused(error, 404)) throw error;
       });
@@ -316,6 +345,7 @@ export class UploadQueue {
     if (!announced || announced.removed) return undefined;
     const { taskId, commentId, name, mimeType, size } = announced;
     let state: AttachmentWrite['state'];
+    this.refuseHeld();
     try {
       ({ state } = await send.create({ id, taskId, commentId, name, mimeType, size }, signal));
     } catch (error) {
@@ -332,6 +362,7 @@ export class UploadQueue {
           throw new Failed('UNREADABLE', 'This device can no longer read the file.');
         return undefined;
       }
+      this.refuseHeld();
       this.setStatus(id, { state: 'uploading', progress: 0 });
       let hasLeft = false;
       const onProgress = (sent: number) => {
