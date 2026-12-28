@@ -85,9 +85,11 @@ class Sockets {
     socket.emit = (event: string, ...args: unknown[]) => {
       if (event === 'close') {
         this.all.delete(socket);
-        // One that starts, stops or is full answers too, but with an error. The package also leaves
-        // one that is not of the kind asked for.
-        if (at === this.at && (sent === this.sent || only)) this.at = (at + 1) % port.length;
+        // One that starts, stops or is full answers too, but with an error. One that has vanished
+        // never does, and queries may still be sent on older connections to it. The package also
+        // leaves one that is not of the kind asked for.
+        const isLetIn = socket.bytesRead > 0 && sent !== this.sent;
+        if (at === this.at && (!isLetIn || only)) this.at = (at + 1) % port.length;
       }
       return emit(event, ...args);
     };

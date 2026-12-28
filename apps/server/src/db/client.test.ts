@@ -444,8 +444,12 @@ describe('with several hosts', () => {
   let refuses = false;
   /** Whether it is cut off at each query. */
   let isCut = false;
+  /** Whether it has vanished: it closes nothing, and never answers. */
+  let isSilent = false;
+  /** How many connections it got since. */
+  let ignored = 0;
 
-  async function connectToBoth() {
+  async function connectToBoth(options?: Parameters<typeof import('./connect').connect>[1]) {
     const listen = async (name: string) => {
       const server = createServer((socket) => {
         sockets.add(socket.on('error', () => {}));
@@ -453,11 +457,13 @@ describe('with several hosts', () => {
           socket,
           (query, on) => {
             asked.push(name);
+            if (name === 'first' && isSilent) return;
             if (name === 'first' && isCut) on.destroy();
             else answer(query, on);
           },
           (on) => {
-            if (name === 'first' && refuses) on.end(error('FATAL', '57P03'), 'latin1');
+            if (name === 'first' && isSilent) ignored++;
+            else if (name === 'first' && refuses) on.end(error('FATAL', '57P03'), 'latin1');
             else welcome(on);
           },
         );
@@ -467,7 +473,7 @@ describe('with several hosts', () => {
     };
     const [first, second] = [await listen('first'), await listen('second')];
     const { connect } = await import('./connect');
-    const sql = connect(`postgres://throw:throw@${first.at},${second.at}/throw`);
+    const sql = connect(`postgres://throw:throw@${first.at},${second.at}/throw`, options);
     close = async () => {
       await sql.end({ timeout: 0 });
       cut();
@@ -484,6 +490,8 @@ describe('with several hosts', () => {
     asked.length = 0;
     refuses = false;
     isCut = false;
+    isSilent = false;
+    ignored = 0;
   });
 
   it('uses the first until it is gone', async () => {
@@ -520,6 +528,25 @@ describe('with several hosts', () => {
     expect(asked).toEqual(['first', 'first']);
     expect(uncaught).toEqual([]);
   });
+
+  it('uses the next once the first has vanished, though connections to it are still open', async () => {
+    const { sql } = await connectToBoth({ max: 2, connect_timeout: 1 });
+    await sql.unsafe('SELECT one');
+    isSilent = true;
+    const ask = () => sql.unsafe('SELECT lost').execute();
+    // On the connection that is open, which nobody closes.
+    ask().catch(() => {});
+    await expect.poll(() => asked.length, SOON).toBe(2);
+    const refused = expect(ask()).rejects.toMatchObject({ code: 'CONNECT_TIMEOUT' });
+    await expect.poll(() => ignored, SOON).toBe(1);
+    // There are no more connections to open, so this goes out on the first one too.
+    ask().catch(() => {});
+    await expect.poll(() => asked.length, SOON).toBe(3);
+    await refused;
+    await sql.unsafe('SELECT again');
+    expect(asked).toEqual(['first', 'first', 'first', 'second']);
+    expect(uncaught).toEqual([]);
+  }, 15_000);
 
   it('uses the next while the first turns connections away', async () => {
     refuses = true;
