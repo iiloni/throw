@@ -55,7 +55,8 @@ The proxy can let the compatibility check through and refuse the tables, or some
 notes which it refuses (`refusedTables`), and the app stays offline until the server itself has answered for
 each, not only for the check. The server holds a table's request for some 20 seconds while nothing changes.
 A refused table is therefore asked for without `live`, which the server answers at once, and one that gets
-through has the others try again. Meanwhile the server gives no rows, so a page goes on waiting for a slow
+through has the others try again. Only a change that is sent meanwhile ends "Offline" too soon, until a
+table is refused again, some ten seconds later at most. Meanwhile the server gives no rows, so a page goes on waiting for a slow
 device's own (ADR 0002).
 
 Better Auth's client forgets the session's user over any 401, so one

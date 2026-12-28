@@ -617,6 +617,12 @@ const refusedTables = new Map<string, number>();
  */
 const REFUSED_MS = 60_000;
 
+/** Something in front of the server asks for a sign-in before it lets the table's requests through. */
+function noteRefused(table: string) {
+  refusedTables.set(table, performance.now());
+  updateSyncStatus({ offline: true });
+}
+
 /** The server itself answered for this table, so no proxy refuses it any more. */
 function noteLetThrough(table: string) {
   refusedTables.delete(table);
@@ -738,9 +744,8 @@ export const compatibleShapeFetch: typeof fetch = async (input, init) => {
       if (!(error instanceof CompatibilityError)) {
         if (signal?.aborted) throw error;
         // A check that was answered with an error need not be made again.
-        const isProxyAsking = error instanceof ProxySignInError;
-        if (isProxyAsking) refusedTables.set(table, performance.now());
-        if (isProxyAsking || error instanceof CheckError) updateSyncStatus({ offline: true });
+        if (error instanceof ProxySignInError) noteRefused(table);
+        else if (error instanceof CheckError) updateSyncStatus({ offline: true });
         else await reachServer(signal).catch(() => {});
         awayTables.set(table, undefined);
         throw error;
@@ -750,28 +755,31 @@ export const compatibleShapeFetch: typeof fetch = async (input, init) => {
   }
 };
 
-let givingRows: Promise<boolean> | null = null;
-
 /**
- * Whether the server would give this page its rows now, for one whose own database is silent. The
- * check does not say so: a proxy can let it through and refuse the tables. Nor do the streams, as a
- * page that starts asks for no table before the device has said how far it has its rows. So this asks
- * for the smallest table, as a page without rows does.
+ * Whether the server would give this page the rows of a table now, for one whose own database is
+ * silent. The check does not say so: a proxy can let it through and refuse the tables. Nor do the
+ * streams, as a page that starts asks for no table before the device has said how far it has its rows.
+ * So this asks for the table as a page without rows does, and leaves those unread.
  */
-export function serverGivesRows() {
-  givingRows ??= (async () => {
+export async function serverGivesRows(shape: string) {
+  const url = `${getServerUrl()}/api/shapes/${shape}?offset=-1`;
+  const table = new URL(url, location.href).pathname;
+  try {
     await checkCompatibility(true);
     const { incompatibility, signedOut } = getSyncStatus();
     if (incompatibility || signedOut) return false;
-    const { ok } = await compatibleShapeFetch(`${getServerUrl()}/api/shapes/workspaces?offset=-1`, {
+    const response = await compatibleFetch(url, {
+      cache: 'no-store',
       headers: { Authorization: `Bearer ${getAuthToken() ?? ''}` },
       signal: AbortSignal.timeout(10_000),
     });
-    return ok && refusedTables.size === 0;
-  })()
-    .catch(() => false)
-    .finally(() => {
-      givingRows = null;
-    });
-  return givingRows;
+    await response.body?.cancel();
+    if (!response.ok || !response.headers.has('electric-handle')) return false;
+    noteLetThrough(table);
+    noteReached();
+    return true;
+  } catch (error) {
+    if (error instanceof ProxySignInError) noteRefused(table);
+    return false;
+  }
 }

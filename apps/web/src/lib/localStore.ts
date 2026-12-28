@@ -454,15 +454,17 @@ function onSilence(unsaved: Unsaved, onSilent: (goOn: () => void) => void) {
 
 /**
  * Settles as the read does, but rejects one of a silent database while the server can give the rows
- * instead. Offline, behind a proxy that refuses the tables, or with sync paused until an update or a
+ * of this collection instead. Offline, behind a proxy that refuses the tables, or with sync paused until an update or a
  * sign-in, the device's are all there is, so it waits on.
  */
-function readOrGiveUp<T>(reading: Promise<T>, unsaved: Unsaved) {
+function readOrGiveUp<T>(id: string, reading: Promise<T>, unsaved: Unsaved) {
   return new Promise<T>((resolve, reject) => {
     let settled = false;
     const stop = onSilence(unsaved, (goOn) =>
-      serverGivesRows().then((givesRows) => {
-        if (givesRows) reject(new Error('The database does not answer.'));
+      serverGivesRows(id).then((givesRows) => {
+        // The server can take a while to say so, and the database may have answered meanwhile.
+        const isSilent = performance.now() - unsaved.answeredAt >= READ_MS;
+        if (givesRows && isSilent) reject(new Error('The database does not answer.'));
         else if (!settled) goOn();
       }),
     );
@@ -572,7 +574,7 @@ function saveInOrder(
   async function start<T>(id: string, ask: () => Promise<T>, nothing: T) {
     if (unread.has(id)) return nothing;
     try {
-      return await readOrGiveUp(ask(), unsaved);
+      return await readOrGiveUp(id, ask(), unsaved);
     } catch (error) {
       giveUp(id, error);
       return nothing;
@@ -603,7 +605,7 @@ function saveInOrder(
     if (unread.has(id)) return [];
     if (read.has(id)) return loadRows(id, ...asked);
     try {
-      const rows = await readOrGiveUp(loadRows(id, ...asked), unsaved);
+      const rows = await readOrGiveUp(id, loadRows(id, ...asked), unsaved);
       read.add(id);
       return rows;
     } catch (error) {
@@ -648,7 +650,7 @@ function orderedAdapters(
     savedPosition: async (id) => {
       if (unsaved.unread.has(id)) throw new Error(`The device did not give the rows of ${id}.`);
       const reading = positions.get(id)?.();
-      return reading ? readOrGiveUp(reading, unsaved) : null;
+      return reading ? readOrGiveUp(id, reading, unsaved) : null;
     },
     isBehind: (id) => unsaved.behind.has(id) || unsaved.unread.has(id),
   };

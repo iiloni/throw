@@ -143,10 +143,17 @@ test('tables that a proxy refuses read as offline, though the check gets through
 /** Refuses tables in an open app, whose requests the server holds while nothing changes. */
 async function refuseTables(page: Page) {
   let refuses = (_table: string) => true;
+  let holdsLive = false;
   const refused = new Map<string, number>();
   await page.route('**/api/shapes/**', (route) => {
-    const table = new URL(route.request().url()).pathname.split('/').at(-1)!;
-    if (!refuses(table)) return route.fallback();
+    const { pathname, searchParams } = new URL(route.request().url());
+    const table = pathname.split('/').at(-1)!;
+    if (!refuses(table)) {
+      // The server holds such a request for 20 seconds while nothing changes. A new board still has
+      // changes on their way, so here none is answered. The dev server's app never asks this.
+      if (holdsLive && searchParams.get('live') === 'true') return;
+      return route.fallback();
+    }
     refused.set(table, (refused.get(table) ?? 0) + 1);
     return route.fulfill(signInPage);
   });
@@ -159,6 +166,11 @@ async function refuseTables(page: Page) {
     /** From now on the proxy refuses only the tables that this says. */
     refuseOnly: (next: (table: string) => boolean) => {
       refuses = next;
+    },
+    /** Lets everything through to a server on which nothing changes. */
+    letThroughIdle: () => {
+      refuses = () => false;
+      holdsLive = true;
     },
   };
 }
@@ -174,11 +186,11 @@ test('the app is online again soon after a proxy lets its tables through, though
     .poll(() => proxy.timesRefused('tasks'), { timeout: 30_000 })
     .toBeGreaterThanOrEqual(3);
 
-  proxy.refuseOnly(() => false);
-  // A build's server holds a table's request for 20 seconds, which must not be waited for.
+  proxy.letThroughIdle();
   await expect(status(page, 'Offline')).toBeHidden({ timeout: 12_000 });
   // The tables have answered, so "Syncing…" has no silence to wait for (`SILENCE_MS`).
   await expect(page.locator('[data-syncing]')).toBeHidden({ timeout: 2500 });
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
 test('the app stays offline while a proxy still refuses one of its tables', async ({

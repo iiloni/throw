@@ -881,21 +881,35 @@ describe('a database that is slow while the server cannot give the rows either',
     vi.unstubAllGlobals();
   });
 
-  /** Reads rows of a database that never answers. Told of each collection that is given up. */
+  /**
+   * Reads notes from a database that never gives them, behind another read that it may answer. `unread`
+   * is told of what is given up.
+   */
   async function readSilent() {
     shareSqlite();
     const sqlite = await mocks.open();
-    mocks.open.mockResolvedValue({ ...sqlite, execute: () => new Promise(() => {}) });
+    let reads = 0;
+    let answerOthers = () => {};
+    const others = new Promise<void>((resolve) => {
+      answerOthers = resolve;
+    });
+    mocks.open.mockResolvedValue({
+      ...sqlite,
+      execute: async (sql: string, params: readonly unknown[] = []) => {
+        await others;
+        // The other collection's rows are read first.
+        if (/^\s*SELECT key, value, metadata, row_version/.test(sql) && reads++ > 0)
+          await new Promise(() => {});
+        return sqlite.execute(sql, params);
+      },
+    });
     const unread = vi.fn();
     const local = await openLocalDatabase('paused-test', unread);
-    void local?.persistence
-      .resolvePersistenceForCollection?.({
-        collectionId: 'notes',
-        mode: 'sync-present',
-        schemaVersion: 1,
-      })
-      .adapter.loadSubset('notes', {});
-    return unread;
+    for (const collectionId of ['others', 'notes'])
+      void local?.persistence
+        .resolvePersistenceForCollection?.({ collectionId, mode: 'sync-present', schemaVersion: 1 })
+        .adapter.loadSubset(collectionId, {});
+    return { answerOthers, unread };
   }
 
   it.each([
@@ -916,29 +930,54 @@ describe('a database that is slow while the server cannot give the rows either',
     ],
   ])('is waited for while %s, and given up once sync can go on', async (_, pause) => {
     pause();
-    const unread = await readSilent();
+    const { unread } = await readSilent();
     await vi.advanceTimersByTimeAsync(35_000);
     expect(unread).not.toHaveBeenCalled();
     Object.assign(check, { min: 1, max: 1 });
     updateSyncStatus({ signedOut: false });
     table = rows;
     await vi.advanceTimersByTimeAsync(11_000);
+    expect(unread).toHaveBeenCalledWith('notes');
+  });
+
+  it('is waited for while a proxy refuses the table that it is read for, not another', async () => {
+    let refused = 'notes';
+    const answer = table;
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const { pathname } = new URL(String(input), 'https://throw.example');
+      if (pathname.endsWith(`/shapes/${refused}`)) return new Response(null, { status: 401 });
+      if (pathname.includes('/api/shapes/')) return answer();
+      return Response.json(pathname.endsWith('/compatibility') ? check : {}, { headers: mark });
+    });
+    const { answerOthers, unread } = await readSilent();
+    answerOthers();
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(unread).not.toHaveBeenCalled();
+    refused = 'tasks';
+    await vi.advanceTimersByTimeAsync(11_000);
     expect(unread).toHaveBeenCalledExactlyOnceWith('notes');
   });
 
-  it('is waited for while a proxy refuses another table than the one that is asked for', async () => {
-    const { checkCompatibility, compatibleShapeFetch } = await import('./compatibility');
-    await checkCompatibility(true);
-    const ask = () => compatibleShapeFetch('https://throw.example/api/shapes/tasks');
-    table = () => new Response(null, { status: 401 });
-    await expect(ask()).rejects.toBeInstanceOf(TypeError);
-    table = rows;
-    const unread = await readSilent();
-    await vi.advanceTimersByTimeAsync(15_000);
-    expect(unread).not.toHaveBeenCalled();
-    await ask();
+  it('is not given up if it answers another read before the server says that it has the rows', async () => {
+    const asked: (() => void)[] = [];
+    vi.mocked(fetch).mockImplementation((input) =>
+      String(input).includes('/api/shapes/')
+        ? new Promise((resolve) => asked.push(() => resolve(table())))
+        : Promise.resolve(Response.json(check, { headers: mark })),
+    );
+    // It does one thing at a time, so the notes are in line behind these.
+    const { answerOthers, unread } = await readSilent();
     await vi.advanceTimersByTimeAsync(11_000);
-    expect(unread).toHaveBeenCalledOnce();
+    expect(asked).toHaveLength(2);
+    answerOthers();
+    await vi.advanceTimersByTimeAsync(100);
+    for (const answer of asked.splice(0)) answer();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(unread).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(6000);
+    for (const answer of asked.splice(0)) answer();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(unread).toHaveBeenCalledExactlyOnceWith('notes');
   });
 });
 
