@@ -33,8 +33,8 @@ const settings = (values: Record<string, number>, set = 'SET') =>
     .join('');
 
 /**
- * Also finds out whether Postgres is there. A proxy that takes connections and closes them, as it has
- * none to pass them on to, would be tried again without end. This gives the connection up instead.
+ * Also finds out whether Postgres is there. One that never answers would be waited for without end, as
+ * would, over TLS, a proxy that has no Postgres and closes each connection. This gives up instead.
  */
 async function applySettings(sql: postgres.Sql) {
   const unanswered = setTimeout(() => void sql.end({ timeout: 0 }), ANSWER_TIMEOUT_MS);

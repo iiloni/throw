@@ -326,6 +326,7 @@ describe('when a connection is reset', () => {
           Promise.all([
             sql.unsafe('SELECT plain'),
             sql.begin((tx) => tx.unsafe('SELECT in transaction')),
+            sql.notify('made up', ''),
           ]).then(resolve, reject);
         }),
       );
@@ -333,7 +334,13 @@ describe('when a connection is reset', () => {
     held!.resetAndDestroy();
     // Given to the one that is gone, they would be answered with nothing, or wait for 30 seconds.
     await work;
-    expect(queries.sort()).toEqual(['SELECT in', 'SELECT plain', 'begin', 'commit']);
+    expect(queries.sort()).toEqual([
+      'SELECT in',
+      'SELECT pg_notify',
+      'SELECT plain',
+      'begin',
+      'commit',
+    ]);
     expect(uncaught).toEqual([]);
   });
 
@@ -429,6 +436,39 @@ describe('when Postgres takes no new connections', () => {
     expect(uncaught).toEqual([]);
   });
 });
+
+it('uses the first of several hosts until it is gone', async () => {
+  const asked: string[] = [];
+  const sockets = new Set<Socket>();
+  const listen = async (name: string) => {
+    const server = createServer((socket) => {
+      sockets.add(socket.on('error', () => {}));
+      serve(socket, (query, on) => {
+        asked.push(name);
+        answer(query, on);
+      });
+    }).listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    return { server, at: `127.0.0.1:${(server.address() as AddressInfo).port}` };
+  };
+  const [first, second] = [await listen('first'), await listen('second')];
+  const { connect } = await import('./connect');
+  const sql = connect(`postgres://throw:throw@${first.at},${second.at}/throw`);
+  close = async () => {
+    await sql.end({ timeout: 0 });
+    for (const socket of sockets) socket.destroy();
+    second.server.close();
+  };
+  await Promise.all(Array.from({ length: 4 }, () => sql.unsafe('SELECT one')));
+  expect(new Set(asked)).toEqual(new Set(['first']));
+  first.server.close();
+  for (const socket of sockets) socket.destroy();
+  asked.length = 0;
+  await expect
+    .poll(() => sql.unsafe('SELECT again').then(() => asked.at(-1), String), { timeout: 15_000 })
+    .toBe('second');
+  expect(uncaught).toEqual([]);
+}, 20_000);
 
 it('works over TLS, also after a cut', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'throw-tls-'));
