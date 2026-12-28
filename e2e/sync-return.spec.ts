@@ -100,6 +100,66 @@ for (const server of ['this server', 'an older server'])
     expect(sent).toEqual(['Bake rye', 'Simmer broth']);
   });
 
+for (const arrives of ['late', 'at once'] as const)
+  test(`a change that gets no answer holds nothing up, also if it arrives ${arrives}`, async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(isMobile && arrives !== 'late', 'The outbox does not depend on the layout.');
+    test.slow();
+    const { headers, ids } = await workspaceFixture(page);
+    const [bread, stock] = [ids['Bake bread']!, ids['Simmer stock']!];
+    const titles = async () => [
+      (await taskRow(page, headers, bread))?.title,
+      (await taskRow(page, headers, stock))?.title,
+    ];
+    await waitForDeviceSync(page);
+    let isAway = false;
+    const sent: string[] = [];
+    const answers: unknown[] = [];
+    let deliver = async (): Promise<unknown> => null;
+    // Not `cutOffServer`, which would end the change that has to stay open. A table's request that is open
+    // as the server goes may still get its answer, which is too early to give the change up.
+    await page.route('**/api/**', async (route) => {
+      if (isAway) return route.abort('connectionrefused');
+      const request = route.request();
+      const title = titleSent(request);
+      sent.push(...title);
+      if (title.length === 0) return route.fallback();
+      if (sent.length > 1) {
+        const response = await route.fetch();
+        answers.push(await response.json());
+        return route.fulfill({ response });
+      }
+      // The server vanishes with the first change on its way, without closing the connection.
+      isAway = true;
+      const copy = { headers: await request.allHeaders(), data: request.postData() ?? '' };
+      deliver = async () => (await page.request.patch(request.url(), copy)).json();
+      if (arrives === 'at once') answers.push(await deliver());
+    });
+    await rename(page, bread, 'Bake rye');
+    await rename(page, stock, 'Simmer broth');
+    await expect(unsaved(page, 'Offline · 2 unsaved')).toBeVisible({ timeout: 30_000 });
+    isAway = false;
+    // Within 40 seconds of when it left, the next answer to a table, and five seconds after that.
+    await expect
+      .poll(() => sent, { timeout: 90_000, intervals: [50] })
+      .toEqual(['Bake rye', 'Bake rye', 'Simmer broth']);
+    await expect(unsaved(page, /Offline|unsaved/)).toBeHidden({ timeout: APP_LOAD_TIMEOUT });
+    await expect.poll(titles).toEqual(['Bake rye', 'Simmer broth']);
+    const changed = expect.objectContaining({ txid: expect.any(Number) });
+    const hadIt = expect.objectContaining({ txid: null, appliedTxid: expect.any(Number) });
+    expect(answers).toEqual(arrives === 'late' ? [changed, changed] : [changed, hadIt, changed]);
+
+    await rename(page, bread, 'Bake buns');
+    await expect.poll(titles).toEqual(['Bake buns', 'Simmer broth']);
+    if (arrives === 'late') expect(await deliver()).toMatchObject({ txid: null });
+    // Whatever that changed would stream before this does.
+    await rename(page, stock, 'Simmer soup');
+    await expect.poll(titles).toEqual(['Bake buns', 'Simmer soup']);
+    await expect(card(page, 'Bake buns')).toBeVisible();
+  });
+
 // This one and the next need a table that asks every second, as only in development. A production
 // build's request stays open for 20 seconds, so too few of them fail to cause what they look for.
 test('a change that a proxy refuses is not sent over and over while a table fails', {
