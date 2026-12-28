@@ -114,6 +114,15 @@ allows 1 MB unless `client_max_body_size` is set, and Cloudflare 100 MB on its F
 Keep the `access` parameter of `/api/attachments` links out of proxy logs, or treat those logs as
 private: a link opens its file for an hour.
 
+## Several Postgres hosts
+
+`DATABASE_URL` can name more than one: `postgres://throw:password@db1,db2/throw`. Each has to listen on
+port 5432, as the server does not start with a port after any host but the last. It uses the first, and
+goes on to the next when that one cannot be reached or turns connections away, as while it starts, stops
+or is full. It then stays on the next until that one fails in turn, also once the first is back. If one
+of them is a read-only standby, add `?target_session_attrs=read-write`, or the server can stay on the
+standby, where nothing can be saved.
+
 ## Stopping and restarting
 
 `docker compose stop`, `restart` and an update let the server stop by itself, usually in well under a
