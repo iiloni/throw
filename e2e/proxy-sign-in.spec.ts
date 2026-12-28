@@ -140,8 +140,31 @@ test('tables that a proxy refuses read as offline, though the check gets through
   await expectSaved(page, headers, id);
 });
 
+/** Waits until every table has caught up. From then on a build's app asks for changes alone (`live`). */
+const waitForAllTables = (page: Page) =>
+  expect
+    .poll(
+      () =>
+        page.evaluate(async () => {
+          const exported: unknown[] = Object.values(
+            await import(/* @vite-ignore */ '/src/lib/collections.ts'),
+          );
+          const tables = exported.filter(
+            (each): each is { id: string; isReady: () => boolean } =>
+              typeof each === 'object' && each !== null && 'isReady' in each && 'id' in each,
+          );
+          // Said by name, so that a wait that fails tells which one it was.
+          return tables.length > 10
+            ? tables.filter((each) => !each.isReady()).map(({ id }) => id)
+            : null;
+        }),
+      { timeout: APP_LOAD_TIMEOUT },
+    )
+    .toEqual([]);
+
 /** Refuses tables in an open app, whose requests the server holds while nothing changes. */
 async function refuseTables(page: Page) {
+  await waitForAllTables(page);
   let refuses = (_table: string) => true;
   let holdsLive = false;
   const refused = new Map<string, number>();
