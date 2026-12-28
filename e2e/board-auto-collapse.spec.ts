@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { card, carry, fixture, settled, taskRow } from './board-helpers';
 import { expect, type Page, test } from './fixtures';
-import { APP_LOAD_TIMEOUT } from './helpers';
+import { APP_LOAD_TIMEOUT, holdTaskSaves } from './helpers';
 
 const region = (page: Page, name: string) => page.getByRole('region', { name, exact: true });
 // A phone's folded handle also says how many tasks the column holds.
@@ -11,34 +11,6 @@ const collapse = (page: Page, name: string) =>
   page.getByRole('button', { name: `Collapse ${name} column`, exact: true });
 const segment = (name: string) => new RegExp(`^${name}, \\d+ tasks?$`);
 const AUTO = 'Auto-collapse when empty';
-
-/**
- * Keeps the app from saving task rows on this device, as a slow disk does, until released: another
- * page holds the lock each save takes (`saveInOrder` in `lib/localStore.ts`).
- */
-async function holdTaskSaves(page: Page) {
-  const holder = await page.context().newPage();
-  await holder.route('**/holder', (route) =>
-    route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }),
-  );
-  const userId = await page.evaluate(async () => {
-    const { getSignedInUser } = await import(/* @vite-ignore */ '/src/lib/auth.ts');
-    return getSignedInUser().id as string;
-  });
-  await holder.goto(new URL('/holder', page.url()).href);
-  await holder.evaluate(
-    (name) =>
-      new Promise<void>((held) => {
-        void navigator.locks.request(name, () => {
-          held();
-          return new Promise(() => {});
-        });
-      }),
-    `throw-${userId}:tasks:save`,
-  );
-  // Closing the page lets go of the lock.
-  return () => holder.close();
-}
 
 /**
  * Waits until another device's move shows on this one. Postgres can keep Electric waiting for up to

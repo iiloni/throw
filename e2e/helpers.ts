@@ -383,3 +383,32 @@ export async function beginSignOut(page: Page, userId: string) {
   );
   return { callOff: () => tab.close() };
 }
+
+/**
+ * Keeps the app from saving task rows on this device, as a slow disk does, until released: another
+ * page holds the lock each save takes (`saveInOrder` in `lib/localStore.ts`). A page that starts
+ * meanwhile does not get to read them either, as reading how far they go takes the same lock.
+ */
+export async function holdTaskSaves(page: Page) {
+  const holder = await page.context().newPage();
+  await holder.route('**/holder', (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }),
+  );
+  const userId = await page.evaluate(async () => {
+    const { getSignedInUser } = await import(/* @vite-ignore */ '/src/lib/auth.ts');
+    return getSignedInUser().id as string;
+  });
+  await holder.goto(new URL('/holder', page.url()).href);
+  await holder.evaluate(
+    (name) =>
+      new Promise<void>((held) => {
+        void navigator.locks.request(name, () => {
+          held();
+          return new Promise(() => {});
+        });
+      }),
+    `throw-${userId}:tasks:save`,
+  );
+  // Closing the page lets go of the lock.
+  return () => holder.close();
+}

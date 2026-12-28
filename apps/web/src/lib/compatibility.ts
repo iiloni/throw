@@ -11,6 +11,7 @@ import { z } from 'zod';
 import { getAuthToken } from './auth';
 import { catchUp } from './catchUp';
 import { getServerUrl } from './serverUrl';
+import { answeredAtOnce } from './shapeAtOnce';
 import { tryAgainSoon } from './shapeRetry';
 import { refuseHeld } from './signOutMark';
 import { readPreference, writePreference } from './storage';
@@ -469,14 +470,31 @@ function hasSessionEnded(authorization: string | null) {
   return question;
 }
 
+/** Settles as `question` does, or rejects once the request that waits for it is called off. */
+function unlessAborted<T>(question: Promise<T>, signal?: AbortSignal | null) {
+  if (!signal) return question;
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    if (signal.aborted) abort();
+    question.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+  });
+}
+
 /**
  * Notices that the session a request went with has ended, by its 401. Something in front of the
  * server can answer one too, which says nothing about the session (ADR 0003): that rejects as
- * `fetch` does when the server cannot be reached.
+ * `fetch` does when the server cannot be reached. `signal` is the request's, which can be called off
+ * while the server is asked.
  */
-export async function observeSignedOut(response: Response, headers: Headers) {
+export async function observeSignedOut(
+  response: Response,
+  headers: Headers,
+  signal?: AbortSignal | null,
+) {
   if (response.status !== 401) return;
-  if (!mayBeOwnAnswer(response) && !(await hasSessionEnded(headers.get('authorization')))) {
+  const hasEnded = () => unlessAborted(hasSessionEnded(headers.get('authorization')), signal);
+  if (!mayBeOwnAnswer(response) && !(await hasEnded())) {
     // The next request asks first whether the server is there.
     checkedUntil = 0;
     // Left unread, it could keep one of the browser's few connections to the server busy.
@@ -510,7 +528,8 @@ async function gatedFetch(
     writesSent += 1;
   }
   const response = await fetch(input, { ...init, credentials: credentialsFor(headers), headers });
-  await observeSignedOut(response, headers);
+  const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+  await observeSignedOut(response, headers, signal);
   // Something else answered, as a proxy does while the server restarts. The next request asks first
   // whether the server is there: if not, it is offline, and nothing blocks its changes.
   if (!response.ok && !mayBeOwnAnswer(response)) checkedUntil = 0;
@@ -587,14 +606,36 @@ function waitForSync(
 }
 
 /**
- * A stream was last answered by a proxy that asks for a sign-in. The proxy can let the check through
- * and nothing else, so only a stream that is answered says that the server can be reached again.
+ * The tables that a proxy refused with a 401 and the server has not answered since, by path, and when
+ * that was. The proxy can let the check through and nothing else, or some of the tables, so only a
+ * table's own answer says that it can be reached again.
  */
-let proxyAsksStreams = false;
+const refusedTables = new Map<string, number>();
+/**
+ * How long one counts without being refused again. A stream asks far more often, unless it has stopped,
+ * as when a server that was put back to an older version no longer has its table.
+ */
+const REFUSED_MS = 60_000;
 
-/** The server answered the stream. A write still waiting says so itself once it is sent. */
+/** Something in front of the server asks for a sign-in before it lets the table's requests through. */
+function noteRefused(table: string) {
+  refusedTables.set(table, performance.now());
+  updateSyncStatus({ offline: true });
+}
+
+/** The server itself answered for this table, so no proxy refuses it any more. */
+function noteLetThrough(table: string) {
+  refusedTables.delete(table);
+  for (const [other, refusedAt] of refusedTables)
+    if (performance.now() - refusedAt > REFUSED_MS) refusedTables.delete(other);
+}
+
+/**
+ * The server answers. While a proxy still refuses a table the app stays offline all the same, and a
+ * write that is waiting says so itself once it is sent.
+ */
 function noteReached() {
-  if (!hasWriteToSend()) updateSyncStatus({ offline: false });
+  if (refusedTables.size === 0 && !hasWriteToSend()) updateSyncStatus({ offline: false });
 }
 
 /**
@@ -609,7 +650,7 @@ async function reachServer(signal?: AbortSignal | null) {
     if (!signal?.aborted) updateSyncStatus({ offline: true });
     throw error;
   }
-  if (!proxyAsksStreams) noteReached();
+  noteReached();
 }
 
 /**
@@ -673,10 +714,12 @@ export const compatibleShapeFetch: typeof fetch = async (input, init) => {
     try {
       // Never from the HTTP cache, whatever headers a server or proxy sent: a cached snapshot
       // counts as caught up and shows old rows as current (see `routes/shapes.ts`).
-      const response = await compatibleFetch(input, {
-        ...withCurrentToken(input, init),
-        cache: 'no-store',
-      });
+      const request = { ...withCurrentToken(input, init), cache: 'no-store' } as const;
+      // The server holds a live request for some 20 seconds while nothing changes. After a refusal
+      // it has to answer, or the app would not know that it is let through.
+      const response = refusedTables.has(table)
+        ? await answeredAtOnce(compatibleFetch, input, request)
+        : await compatibleFetch(input, request);
       // Electric makes a 401 terminal. Keep its local collection alive until reauthentication:
       // a refused current token waits for sign-in above, and a token replaced meanwhile is
       // retried with the new one after a breath.
@@ -684,6 +727,8 @@ export const compatibleShapeFetch: typeof fetch = async (input, init) => {
         await pause(1000, signal);
         continue;
       }
+      // Also an answer that says that the server's database or Electric is down.
+      if (mayBeOwnAnswer(response)) noteLetThrough(table);
       if (response.ok) catchUp.downloading(input);
       const answer = await shapeAnswer(response);
       if (answer.status >= 500) {
@@ -691,7 +736,6 @@ export const compatibleShapeFetch: typeof fetch = async (input, init) => {
         // After that check: the server can answer it before its database is back.
         awayTables.set(table, undefined);
       } else {
-        proxyAsksStreams = false;
         noteReached();
         if (answer.ok) tableIsBack(table);
       }
@@ -700,9 +744,8 @@ export const compatibleShapeFetch: typeof fetch = async (input, init) => {
       if (!(error instanceof CompatibilityError)) {
         if (signal?.aborted) throw error;
         // A check that was answered with an error need not be made again.
-        const isProxyAsking = error instanceof ProxySignInError;
-        if (isProxyAsking) proxyAsksStreams = true;
-        if (isProxyAsking || error instanceof CheckError) updateSyncStatus({ offline: true });
+        if (error instanceof ProxySignInError) noteRefused(table);
+        else if (error instanceof CheckError) updateSyncStatus({ offline: true });
         else await reachServer(signal).catch(() => {});
         awayTables.set(table, undefined);
         throw error;
@@ -711,3 +754,32 @@ export const compatibleShapeFetch: typeof fetch = async (input, init) => {
     }
   }
 };
+
+/**
+ * Whether the server would give this page the rows of a table now, for one whose own database is
+ * silent. The check does not say so: a proxy can let it through and refuse the tables. Nor do the
+ * streams, as a page that starts asks for no table before the device has said how far it has its rows.
+ * So this asks for the table as a page without rows does, and leaves those unread.
+ */
+export async function serverGivesRows(shape: string) {
+  const url = `${getServerUrl()}/api/shapes/${shape}?offset=-1`;
+  const table = new URL(url, location.href).pathname;
+  try {
+    await checkCompatibility(true);
+    const { incompatibility, signedOut } = getSyncStatus();
+    if (incompatibility || signedOut) return false;
+    const response = await compatibleFetch(url, {
+      cache: 'no-store',
+      headers: { Authorization: `Bearer ${getAuthToken() ?? ''}` },
+      signal: AbortSignal.timeout(10_000),
+    });
+    await response.body?.cancel();
+    if (!response.ok || !response.headers.has('electric-handle')) return false;
+    noteLetThrough(table);
+    noteReached();
+    return true;
+  } catch (error) {
+    if (error instanceof ProxySignInError) noteRefused(table);
+    return false;
+  }
+}
