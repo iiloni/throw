@@ -24,7 +24,8 @@ paths:
   `xmin` (`lib/lastWriter.ts`). So never write a synced row, `task_activity` or `structure_activity`
   inside a savepoint (a nested `tx.transaction`), and in a shape filtered by `user_id` alone skip a
   write that changes no synced column: neither streams (ADR 0002). Add a new write route to
-  `routes/replays.integration.test.ts`.
+  `routes/replays.integration.test.ts`, also to its part on a first copy that arrives after a newer change
+  (`sync.md`).
 - Give every 4xx to a client's write an `error` in its JSON body. Devices keep retrying a change that
   was refused without one, and it holds up the changes after it (ADR 0003). Add a new write route to
   `routes/writeRefusals.integration.test.ts`.

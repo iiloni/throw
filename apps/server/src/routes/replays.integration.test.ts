@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   API_PROTOCOL_HEADER,
+  attachmentWriteSchema,
   STARTER_STATUSES,
   tagWriteResponseSchema,
   updateTaskResponseSchema,
@@ -13,12 +17,15 @@ import { z } from 'zod';
 import type { AppType } from '../app';
 import { migrationsFolder } from '../db/migrations';
 
+vi.mock('../lib/lastingDir', () => ({ isLastingDir: async () => true }));
+
 const testPostgres = process.env.THROW_TEST_POSTGRES;
 const signupResponse = z.object({ user: z.object({ id: z.string() }) });
 // Every field an answer may have, so that a test sees one it does not expect.
 const answerSchema = z.strictObject({
   ...tagWriteResponseSchema.shape,
   refused: updateTaskResponseSchema.shape.refused.optional(),
+  state: attachmentWriteSchema.shape.state.optional(),
 });
 const document = (text: string) => [{ type: 'paragraph', content: [{ type: 'text', text }] }];
 const number = expect.any(Number);
@@ -36,6 +43,7 @@ describe.skipIf(!testPostgres)('a change that is sent again', { timeout: 30_000 
   let backlog: string;
   let active: string;
   let taskId: string;
+  let files: string;
 
   async function send(method: string, path: string, payload?: unknown) {
     const response = await app.request(`http://localhost:3000/api/${path}`, {
@@ -109,6 +117,8 @@ describe.skipIf(!testPostgres)('a change that is sent again', { timeout: 30_000 
     const url = new URL(testPostgres!);
     url.pathname = database;
     vi.stubEnv('DATABASE_URL', url.href);
+    files = await mkdtemp(join(tmpdir(), 'throw-replays-'));
+    vi.stubEnv('ATTACHMENTS_DIR', files);
     const { env } = await import('../env');
     const client = await import('../db/client');
     sql = client.sql;
@@ -150,6 +160,7 @@ describe.skipIf(!testPostgres)('a change that is sent again', { timeout: 30_000 
       await control`DROP DATABASE IF EXISTS ${control(database)}`;
       await control.end();
     }
+    if (files) await rm(files, { recursive: true });
     vi.unstubAllEnvs();
   });
 
@@ -365,5 +376,313 @@ describe.skipIf(!testPostgres)('a change that is sent again', { timeout: 30_000 
     await patchTask(update({ trashed: { before: false, after: true } }));
     await change('DELETE', `tasks/${taskId}`);
     expect(await send('DELETE', `tasks/${taskId}`)).toEqual({ txid: null });
+  });
+
+  // The app gives up a request that gets no answer and sends it again, so the first copy can arrive
+  // after a newer change. It does so only where that copy changes nothing (`signalFor` in the app's
+  // `collections.ts`). Any other kind is waited for, and these say why.
+  describe('and whose first copy arrives after a newer one', () => {
+    /** Everything that a write can change. */
+    async function everything() {
+      const tables = [
+        'workspaces',
+        'projects',
+        'statuses',
+        'tags',
+        'tasks',
+        'task_tags',
+        'task_relations',
+        'task_activity',
+        'comments',
+        'comment_reactions',
+        'task_comment_reads',
+        'task_notifications',
+        'reminders',
+        'attachments',
+      ];
+      const rows = tables.map(
+        (name) => sql`SELECT xmin::text, * FROM ${sql(name)} ORDER BY xmin::text, 2`,
+      );
+      return Promise.all(rows);
+    }
+    const attempt = async (method: string, path: string, payload?: unknown) => {
+      const response = await app.request(`http://localhost:3000/api/${path}`, {
+        method,
+        headers: {
+          [API_PROTOCOL_HEADER]: '1',
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${owner.token}`,
+        },
+        body: payload === undefined ? undefined : JSON.stringify(payload),
+      });
+      return response.status;
+    };
+    const comment = async (text = 'One') => {
+      const id = uuidv7();
+      await change('POST', 'comments', { id, taskId, body: document(text) });
+      return id;
+    };
+
+    it.each([
+      [
+        'title',
+        { before: 'Call the dentist', after: 'Old' },
+        { before: 'Old', after: 'Call the dentist' },
+      ],
+      ['priority', { before: 3, after: 1 }, { before: 1, after: 3 }],
+      ['size', { before: null, after: 2 }, { before: 2, after: null }],
+      ['trashed', { before: false, after: true }, { before: true, after: false }],
+    ])(
+      'changes nothing: a task’s %s, also once that is as it was before',
+      async (field, old, back) => {
+        const first = update({ [field]: old });
+        await patchTask(first);
+        await patchTask(update({ [field]: back }));
+        const before = await everything();
+        expect(await patchTask(first)).toMatchObject({ txid: null });
+        expect(await everything()).toEqual(before);
+      },
+    );
+
+    it('changes nothing: a task’s move, parent, text and tags', async () => {
+      const [parentId, tagId, version] = [uuidv7(), uuidv7(), uuidv7()] as const;
+      await change('POST', 'tasks', task(parentId));
+      await change('POST', 'tags', tag(tagId, `Late ${tagId}`));
+      const place = (statusId: string, after: string) => ({
+        after,
+        statusId,
+        priority: 3,
+        parentId: null,
+      });
+      const pairs = [
+        [
+          { statusId: { before: backlog, after: active }, position: place(active, 'a4') },
+          { statusId: { before: active, after: backlog }, position: place(backlog, 'a0') },
+        ],
+        [{ position: place(backlog, 'a6') }, { position: place(backlog, 'a0') }],
+        [
+          { parentId: { before: null, after: parentId } },
+          { parentId: { before: parentId, after: null } },
+        ],
+        [
+          { primaryTagId: { before: null, after: tagId } },
+          { primaryTagId: { before: tagId, after: null } },
+        ],
+        [
+          { secondaryTags: [{ tagId, present: true }] },
+          { secondaryTags: [{ tagId, present: false }] },
+        ],
+        [
+          { description: { before: null, after: { version, document: document('Old') } } },
+          {
+            description: {
+              before: version,
+              after: { version: uuidv7(), document: document('New') },
+            },
+          },
+        ],
+      ];
+      for (const [old, back] of pairs) {
+        const first = update(old!);
+        await patchTask(first);
+        await patchTask(update(back!));
+        const before = await everything();
+        expect(await patchTask(first)).toMatchObject({ txid: null });
+        expect(await everything()).toEqual(before);
+      }
+    });
+
+    it('changes nothing: a task’s edit that was refused, though it would apply by now', async () => {
+      const edit = update({ title: { before: 'Something else', after: 'Mine' } });
+      expect((await patchTask(edit)).refused).toEqual([{ field: 'title', reason: 'stale' }]);
+      await patchTask(update({ title: { before: 'Call the dentist', after: 'Something else' } }));
+      const before = await everything();
+      await patchTask(edit);
+      expect(await everything()).toEqual(before);
+    });
+
+    it('changes nothing: a deleted comment, reaction, relation, tag or workspace', async () => {
+      const [other, tagId, relationId, reactionId, garden] = [
+        uuidv7(),
+        uuidv7(),
+        uuidv7(),
+        uuidv7(),
+        uuidv7(),
+      ] as const;
+      const commentId = await comment();
+      await change('POST', 'tasks', task(other));
+      const named = tag(tagId, `Gone ${tagId}`);
+      const relation = { sourceTaskId: taskId, targetTaskId: other, kind: 'blocks' };
+      const reaction = { commentId, emoji: '🎉' };
+      await change('POST', 'tags', named);
+      await change('POST', 'workspaces', { id: garden, name: 'Garden', position: 'a1' });
+      await change('POST', 'task-relations', { id: relationId, ...relation });
+      await change('POST', 'comment-reactions', { id: reactionId, ...reaction });
+      // What is made again has an id of its own.
+      const newer: [string, () => Promise<unknown>][] = [
+        [
+          `comment-reactions/${reactionId}`,
+          () => change('POST', 'comment-reactions', { id: uuidv7(), ...reaction }),
+        ],
+        [`comments/${commentId}`, () => comment()],
+        [
+          `task-relations/${relationId}`,
+          () => change('POST', 'task-relations', { id: uuidv7(), ...relation }),
+        ],
+        [`tags/${tagId}`, () => change('POST', 'tags', { ...named, id: uuidv7() })],
+        [
+          `workspaces/${garden}`,
+          () => change('POST', 'workspaces', { id: uuidv7(), name: 'Garden', position: 'a1' }),
+        ],
+      ];
+      for (const [path, again] of newer) {
+        await change('DELETE', path);
+        await again();
+        const before = await everything();
+        expect(await send('DELETE', path), path).toEqual({ txid: null });
+        expect(await everything(), path).toEqual(before);
+      }
+    });
+
+    it('changes nothing: what was read, also once there is more', async () => {
+      await comment();
+      const [newest] = await sql`SELECT max(created_at) AS at FROM comments`;
+      const at = new Date(newest!.at).toISOString();
+      const notice = (at: string) => sql`INSERT INTO task_notifications
+        (user_id, task_id, workspace_id, project_id, last_event_at, kinds, latest_kind,
+         latest_actor, latest_summary)
+        VALUES (${owner.id}, ${taskId}, ${workspaceId}, ${projectId}, ${at}, '["comment"]',
+         'comment', '{}', '{}')
+        ON CONFLICT (user_id, task_id) DO UPDATE SET last_event_at = ${at}`;
+      await notice(at);
+      const reads = [
+        ['comment-reads', { reads: [{ taskId, readAt: at }] }],
+        ['notifications/read', [{ taskId, readAt: at }]],
+        ['notifications/read', { workspaceId, before: at }],
+      ] as const;
+      for (const [path, body] of reads) await send('POST', path, body);
+      await comment('Two');
+      await notice(new Date().toISOString());
+      const before = await everything();
+      for (const [path, body] of reads)
+        expect(await send('POST', path, body), path).toEqual({ txid: null });
+      expect(await everything()).toEqual(before);
+    });
+
+    // Each time the first copy arrives after the change that follows it here.
+    const undoes = async (
+      [method, path, body]: [string, string, unknown?],
+      ...newer: [string, string, unknown?][]
+    ) => {
+      await send(method, path, body);
+      for (const each of newer) await send(...each);
+      const before = await everything();
+      expect(await attempt(method, path, body), `${method} ${path}`).toBeLessThan(300);
+      expect(await everything(), `${method} ${path}`).not.toEqual(before);
+    };
+
+    it('undoes the newer one: whatever is made and then deleted', async () => {
+      const [made, tagId, statusId, garden, commentId, mine] = [
+        uuidv7(),
+        uuidv7(),
+        uuidv7(),
+        uuidv7(),
+        uuidv7(),
+        uuidv7(),
+      ] as const;
+      const status = {
+        id: statusId,
+        projectId,
+        name: 'Late',
+        category: 'active',
+        position: 'a7',
+        isDefault: false,
+      };
+      const board = project(uuidv7(), 'LATE');
+      const kept = await comment();
+      const rows: [string, { id: string }][] = [
+        ['tags', tag(tagId, `Back ${tagId}`)],
+        ['statuses', status],
+        ['workspaces', { id: garden, name: 'Shed', position: 'a2' } as { id: string }],
+        ['comments', { id: commentId, taskId, body: document('One') } as { id: string }],
+        ['comment-reactions', { id: mine, commentId: kept, emoji: '👀' } as { id: string }],
+      ];
+      for (const [path, body] of rows)
+        await undoes(['POST', path, body], ['DELETE', `${path}/${body.id}`]);
+      await undoes(
+        ['POST', 'tasks', task(made)],
+        ['PATCH', `tasks/${made}`, update({ trashed: { before: false, after: true } })],
+        ['DELETE', `tasks/${made}`],
+      );
+      await undoes(
+        ['POST', 'projects', board],
+        ['PATCH', `projects/${board.id}`, { trashed: true }],
+        ['DELETE', `projects/${board.id}`],
+      );
+    });
+
+    it('undoes the newer one: an edit that carries no id', async () => {
+      const tagId = uuidv7();
+      await change('POST', 'tags', tag(tagId, `Edit ${tagId}`));
+      const edits: [string, object, object][] = [
+        [`comments/${await comment()}`, { body: document('Old') }, { body: document('New') }],
+        [`tags/${tagId}`, { name: `Old ${tagId}` }, { name: `New ${tagId}` }],
+        [`statuses/${active}`, { color: 'teal' }, { color: 'red' }],
+        [`projects/${projectId}`, { name: 'Old' }, { name: 'New' }],
+        [`workspaces/${workspaceId}`, { name: 'Old' }, { name: 'New' }],
+      ];
+      for (const [path, old, newer] of edits)
+        await undoes(['PATCH', path, old], ['PATCH', path, newer]);
+      const path = `reminders/${taskId}`;
+      await undoes(['PUT', path, reminder], ['DELETE', path]);
+      await undoes(['DELETE', path], ['PUT', path, reminder]);
+    });
+
+    it('undoes the newer one: a file’s name and its removal', async () => {
+      const id = uuidv7();
+      const file = { id, taskId, name: 'a.txt', mimeType: 'text/plain', size: 4 };
+      await change('POST', 'attachments', file);
+      const path = `attachments/${id}`;
+      await undoes(['PATCH', path, { name: 'old.txt' }], ['PATCH', path, { name: 'new.txt' }]);
+      await undoes(['DELETE', path], ['POST', `${path}/restore`]);
+    });
+
+    it('undoes the newer one: a deletion for good of what was restored meanwhile', async () => {
+      const trashed = (before: boolean) => update({ trashed: { before, after: !before } });
+      await undoes(['DELETE', `tasks/${taskId}`], ['PATCH', `tasks/${taskId}`, trashed(false)]);
+      const board = project(uuidv7(), 'BACK');
+      await change('POST', 'projects', board);
+      const path = `projects/${board.id}`;
+      await undoes(['DELETE', path], ['PATCH', path, { trashed: true }]);
+    });
+
+    it('undoes the newer one: a status whose deletion was refused', async () => {
+      const id = uuidv7();
+      await change('POST', 'statuses', {
+        id,
+        projectId,
+        name: 'Used',
+        category: 'active',
+        position: 'a8',
+        isDefault: false,
+      });
+      await patchTask(update({ statusId: { before: backlog, after: id } }));
+      expect(await attempt('DELETE', `statuses/${id}`)).toBe(409);
+      await patchTask(update({ statusId: { before: id, after: backlog } }));
+      await change('PATCH', `statuses/${id}`, { name: 'Kept' });
+      expect(await attempt('DELETE', `statuses/${id}`)).toBe(200);
+      expect(await sql`SELECT id FROM statuses WHERE id = ${id}`).toEqual([]);
+    });
+
+    it('undoes the newer one: a relation that was there under another id', async () => {
+      const [other, theirs, mine] = [uuidv7(), uuidv7(), uuidv7()] as const;
+      await change('POST', 'tasks', task(other));
+      const pair = { sourceTaskId: taskId, targetTaskId: other, kind: 'blocks' };
+      await change('POST', 'task-relations', { id: theirs, ...pair });
+      await undoes(
+        ['POST', 'task-relations', { id: mine, ...pair }],
+        ['DELETE', `task-relations/${theirs}`],
+      );
+    });
   });
 });

@@ -111,6 +111,7 @@ import {
 } from './compatibility';
 import { getServerUrl } from './serverUrl';
 import { refuseHeld } from './signOutMark';
+import type { SignalFor } from './unanswered';
 import { uploadFetch } from './uploadFetch';
 
 export class ApiError extends Error {
@@ -212,16 +213,23 @@ async function notificationRequest<T>(path: string, init: RequestInit): Promise<
   return request<T>(path, init);
 }
 
+/** The body of a request, with the signal that can end it if it is a change that may be given up. */
+function bodyOf(body: object, signalFor?: SignalFor) {
+  const json = JSON.stringify(body);
+  return { body: json, signal: signalFor?.(new Blob([json]).size) };
+}
+
 async function writeWithCapability<T>(
   path: string,
   method: string,
   body: object,
   ensureSupport?: (force?: boolean) => Promise<void>,
   force = false,
+  signalFor?: SignalFor,
 ) {
   await ensureSupport?.(force);
   try {
-    return await request<T>(path, { method, body: JSON.stringify(body) });
+    return await request<T>(path, { method, ...bodyOf(body, signalFor) });
   } catch (error) {
     // A server downgraded since bootstrap can reject the new field with a validation error.
     if (error instanceof ApiError && error.status === 400) await ensureSupport?.(true);
@@ -241,6 +249,11 @@ async function bootstrap<T>(path: string): Promise<T> {
   if (!response.ok) throw new ApiError(response.status, await response.text());
   return response.json() as Promise<T>;
 }
+
+/**
+ * The changes that take a `signalFor` may be given up when they get no answer, and sent again: a copy
+ * that the server gets late changes nothing, also after a newer change (`lib/unanswered.ts`).
+ */
 export const api = {
   /** A heartbeat for a draft being typed in a task; see `lib/typingHeartbeat.ts`. */
   taskTyping: (taskId: string) =>
@@ -542,7 +555,8 @@ export const api = {
       body,
       body.instructions !== undefined ? ensureInstructionsSupport : undefined,
     ),
-  deleteWorkspace: (id: string) => request<TxidResponse>(`/workspaces/${id}`, { method: 'DELETE' }),
+  deleteWorkspace: (id: string, signalFor?: SignalFor) =>
+    request<TxidResponse>(`/workspaces/${id}`, { method: 'DELETE', signal: signalFor?.(0) }),
   createProject: (body: CreateProject) =>
     request<TxidResponse>('/projects', { method: 'POST', body: JSON.stringify(body) }),
   updateProject: (id: string, body: UpdateProject) =>
@@ -598,7 +612,8 @@ export const api = {
     request<TagWriteResponse>('/tags', { method: 'POST', body: JSON.stringify(body) }),
   updateTag: (id: string, body: UpdateTag) =>
     request<TagWriteResponse>(`/tags/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
-  deleteTag: (id: string) => request<TagWriteResponse>(`/tags/${id}`, { method: 'DELETE' }),
+  deleteTag: (id: string, signalFor?: SignalFor) =>
+    request<TagWriteResponse>(`/tags/${id}`, { method: 'DELETE', signal: signalFor?.(0) }),
   createTask: (body: CreateTask) =>
     writeWithCapability<TagWriteResponse>(
       '/tasks',
@@ -606,18 +621,20 @@ export const api = {
       body,
       body.size !== undefined ? ensureTaskSizeSupport : undefined,
     ),
-  updateTask: (id: string, body: UpdateTask) =>
+  updateTask: (id: string, body: UpdateTask, signalFor?: SignalFor) =>
     writeWithCapability<UpdateTaskResponse>(
       `/tasks/${id}`,
       'PATCH',
       body,
       body.changes.size !== undefined ? ensureTaskSizeSupport : undefined,
+      false,
+      signalFor,
     ),
   purgeTask: (id: string) => request<TxidResponse>(`/tasks/${id}`, { method: 'DELETE' }),
   createTaskRelation: (body: CreateTaskRelation) =>
     request<TxidResponse>('/task-relations', { method: 'POST', body: JSON.stringify(body) }),
-  deleteTaskRelation: (id: string) =>
-    request<TxidResponse>(`/task-relations/${id}`, { method: 'DELETE' }),
+  deleteTaskRelation: (id: string, signalFor?: SignalFor) =>
+    request<TxidResponse>(`/task-relations/${id}`, { method: 'DELETE', signal: signalFor?.(0) }),
   createComment: (body: CreateComment) =>
     writeWithCapability<TxidResponse>(
       '/comments',
@@ -627,7 +644,8 @@ export const api = {
     ),
   updateComment: (id: string, body: UpdateComment) =>
     request<TxidResponse>(`/comments/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
-  deleteComment: (id: string) => request<TxidResponse>(`/comments/${id}`, { method: 'DELETE' }),
+  deleteComment: (id: string, signalFor?: SignalFor) =>
+    request<TxidResponse>(`/comments/${id}`, { method: 'DELETE', signal: signalFor?.(0) }),
   addCommentReaction: (body: CreateCommentReaction) =>
     writeWithCapability<TxidResponse>(
       '/comment-reactions',
@@ -636,12 +654,12 @@ export const api = {
       ensureCommentReactionsSupport,
     ),
   /** Tasks' comments read up to a time; each task keeps the later of its own and the sent one. */
-  async markCommentReads(body: MarkCommentReads) {
+  async markCommentReads(body: MarkCommentReads, signalFor?: SignalFor) {
     await ensureCommentReadsSupport();
     try {
       return await request<TxidResponse>('/comment-reads', {
         method: 'POST',
-        body: JSON.stringify(body),
+        ...bodyOf(body, signalFor),
       });
     } catch (error) {
       // An unreachable task is skipped. A missing route can mean the server was downgraded.
@@ -653,12 +671,12 @@ export const api = {
    * Marks tasks' notifications read through times, or catches up a workspace or project
    * through a cutoff (ADR 0023). Replays only ever move a read forward.
    */
-  async markNotificationsRead(body: MarkNotificationsRead) {
+  async markNotificationsRead(body: MarkNotificationsRead, signalFor?: SignalFor) {
     await ensureNotificationsSupport();
     try {
       return await request<TxidResponse>('/notifications/read', {
         method: 'POST',
-        body: JSON.stringify(body),
+        ...bodyOf(body, signalFor),
       });
     } catch (error) {
       // A workspace the user left is a 404, and so is a server downgraded since bootstrap.
@@ -803,8 +821,11 @@ export const api = {
       },
       unheldFetch,
     ).then(attachmentAccessSchema.parse),
-  removeCommentReaction: async (id: string) => {
+  removeCommentReaction: async (id: string, signalFor?: SignalFor) => {
     await ensureCommentReactionsSupport();
-    return request<TxidResponse>(`/comment-reactions/${id}`, { method: 'DELETE' });
+    return request<TxidResponse>(`/comment-reactions/${id}`, {
+      method: 'DELETE',
+      signal: signalFor?.(0),
+    });
   },
 };
