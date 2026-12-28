@@ -11,9 +11,7 @@ import { type TakenStore, TakenWrites } from './takenWrites';
 
 const mocks = vi.hoisted(() => ({ open: vi.fn() }));
 vi.mock('./compatibility', () => ({
-  checkCompatibility: async () => {
-    if (!online) throw new Error('Offline');
-  },
+  serverGivesRows: async () => online,
 }));
 vi.mock('@tanstack/browser-db-sqlite-persistence', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@tanstack/browser-db-sqlite-persistence')>()),
@@ -27,7 +25,7 @@ const POSITION = /FROM collection_metadata/;
 let sqlite: DatabaseSync;
 /** The queries of the device's database that fail, as ones to a damaged file would. */
 let broken: RegExp | null;
-/** Whether the server answers when it is asked if it is there. */
+/** Whether the server would give the rows. */
 let online: boolean;
 /** Holds the device's rows back from a page that starts, until it is resolved. */
 let reading: Promise<void>;

@@ -1,4 +1,3 @@
-import { uuidv7 } from 'uuidv7';
 import { catchUp } from './catchUp';
 import {
   attachmentSyncSupported,
@@ -16,6 +15,7 @@ import {
   waitForNotifications,
   waitForReminders,
 } from './compatibility';
+import { answeredAtOnce } from './shapeAtOnce';
 import { startupPhases } from './startupPhases';
 
 const signalOf = (input: Parameters<typeof fetch>[0], init?: RequestInit) =>
@@ -47,23 +47,7 @@ export const shapeFetch: typeof fetch = catchUp.follow(async (input, init) => {
     if (signal?.aborted) abort();
   });
   // Read from the same handle/offset without holding the connection open for new rows.
-  url.searchParams.delete('live');
-  url.searchParams.delete('live_sse');
-  url.searchParams.delete('experimental_live_sse');
-  const cursor = uuidv7();
-  url.searchParams.set('cache-buster', cursor);
-  const request = input instanceof Request ? new Request(url, input) : url;
-  const response = await compatibleShapeFetch(request, { ...init, cache: 'no-store' });
-  if (!response.ok) return response;
-  // Electric validates this header for live requests. Non-live reads omit it, so supply
-  // an opaque cache cursor while keeping the actual shape handle and offset unchanged.
-  const headers = new Headers(response.headers);
-  headers.set('electric-cursor', cursor);
-  return new Response(response.body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers,
-  });
+  return answeredAtOnce(compatibleShapeFetch, input, init);
 });
 
 export const githubLinksShapeFetch: typeof fetch = async (input, init) => {

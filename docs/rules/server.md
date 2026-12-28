@@ -8,9 +8,11 @@ paths:
 - Every Postgres query that touches workspace data filters by membership
   (`memberWorkspaces` in `apps/server/src/lib/workspaces.ts`).
 - Open connections to Postgres with `connect` in `src/db/connect.ts`, never with `postgres()`: one that
-  is cut off would otherwise stop the server. A query can send and read `text[]` and `uuid[]`. An array
-  of another type arrives as text, so cast it. `sql.reserve()` never answers. A test that hands its own
-  client to the server's code opens it the same way.
+  is cut off could otherwise stop the server, or answer a query with nothing, over which a device drops its
+  change. A query can send and read `text[]` and `uuid[]`. An array of another type arrives as text, so
+  cast it. `sql.reserve()` never answers. A test that hands its own client to the server's code opens it
+  the same way. `connect.ts` uses inner parts of the `postgres` package, so after an upgrade
+  `db/client.test.ts` and `routes/lostQueries.integration.test.ts` must pass.
 - Task rows held together are locked in id order (`lockTasksInOrder` in `lib/taskWrites.ts`),
   before any webhook is queued.
 - Answer a `txid` only for a transaction that the shape will stream, or a device keeps its change over
@@ -37,6 +39,10 @@ paths:
   development and is blocked in production until the policy allows it.
 - The first signup becomes admin. Further signups need invites (`REGISTRATION=closed`, the
   default; ADR 0018). Dev stacks set `REGISTRATION=open`.
+- The server stops within 8 seconds, as Docker kills it after 10. Work that runs outside a request is
+  started and stopped in `index.ts`: at the signal if the next start finds what is left of it in the
+  database, and only after the last requests if they hand it something that is kept nowhere. It may be cut
+  off at any moment all the same.
 - `./scripts/dev.sh generate` makes the migration for an edit to `src/db/schema.ts`. Commit the
   generated SQL and journal. Only one agent changes the schema at a time (Drizzle migrations are
   numbered; see `WORKTREES.md`).

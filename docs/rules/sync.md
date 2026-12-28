@@ -76,6 +76,9 @@ rows needs a case in `refusedOf` (`lib/discardPlan.ts`), and a row in the table 
   server answers the compatibility check again or the device has a connection (`lib/shapeRetry.ts`).
   An answer with a `Retry-After` is left to Electric's client, which nothing hurries. A stream that
   keeps syncing must not call `tryAgainSoon`, or it would hurry one that keeps failing.
+- While a proxy refuses a table with a 401 (`refusedTables` in `lib/compatibility.ts`, ADR 0003), its
+  requests go out without `live` (`lib/shapeAtOnce.ts`), so that an answer ends "Offline". Do not end it
+  by how long a request is held: only "Syncing…" goes by that (`SILENCE_MS`), as it sends nothing itself.
 - `onServerBack` (`lib/compatibility.ts`) ends the outbox's wait. Call it only for a return: the check
   works after it had not, or a table that had itself failed gets through, and for each of the two every
   30 seconds at most while nothing gets through. Anything more would have a change that cannot get
@@ -89,8 +92,9 @@ rows needs a case in `refusedOf` (`lib/discardPlan.ts`), and a row in the table 
 - Postgres 16 and later can leave Electric waiting up to 20 seconds for a commit on a quiet
   server, until the release after 17.12 and 18.7. `db/walNudge.ts` checks 250 ms after a
   transaction whether Postgres is behind, and wakes it with an empty commit if so. A role that may
-  not see that goes by whether anything was written. Write synced tables in `db.transaction`, as
-  `currentTxid` already requires; a bare `db.update` is not covered.
+  not see that goes by whether anything was written. The look for due reminders is a transaction too, at
+  every start and each 10 seconds, which covers a stop that came before that check. Write synced
+  tables in `db.transaction`, as `currentTxid` already requires; a bare `db.update` is not covered.
 - Electric deadlocks with a write if it has to set `REPLICA IDENTITY FULL` when a table's first shape
   opens, so `db/replicaIdentity.ts` sets it with the migrations, before every server start. It reads
   the tables from `SHAPES`, those in a `where`'s subquery included, so a new shape needs no entry

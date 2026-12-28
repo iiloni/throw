@@ -41,6 +41,27 @@ const waitingFiles = (page: Page) =>
     return uploads.length as number;
   });
 
+/** How many changes in the device's outbox are marked as discarded, for the next page to drop. */
+const storedDiscards = (page: Page) =>
+  page.evaluate(async () => {
+    const { signedInUserId } = await import(/* @vite-ignore */ '/src/lib/collections.ts');
+    const outbox = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open(`throw-outbox-${signedInUserId}`);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      const values = await new Promise<string[]>((resolve, reject) => {
+        const request = outbox.transaction('transactions').objectStore('transactions').getAll();
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      return values.filter((value) => JSON.parse(value).metadata?.discarded === true).length;
+    } finally {
+      outbox.close();
+    }
+  });
+
 const unsaved = (page: Page) => page.getByText('A change could not be saved');
 
 const proxyAnswers = [400, 403, 404, 413].flatMap((status) => [
@@ -297,6 +318,8 @@ test('a discard holds when the page reloads while the change is still being sent
   await expect.poll(() => tries).toBe(before + 1);
   await discard.click();
   await expect(discard).toBeDisabled();
+  // The button is disabled before the discard is on the device, and a reload in between undoes it.
+  await expect.poll(() => storedDiscards(page)).toBe(1);
   await page.reload();
   await expect(card(page, 'Bake bread')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
   await expect

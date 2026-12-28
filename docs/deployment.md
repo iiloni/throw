@@ -121,10 +121,14 @@ second and with exit code 0. It takes no more connections, then:
 
 - Requests under way get up to 2 seconds for their answer. An upload or download that takes longer is
   cut off. Devices send a change or a file without an answer again, and a change that was saved
-  already is not made twice.
+  already is not made twice. An answer closes its connection, so that a proxy sends nothing more on it.
 - An app's open request for changes is closed at once. The app asks again when the server is back.
-- A backup or restore, and notifications and webhooks being sent, get what is left of 8 seconds. What becomes of a
-  longer backup or restore is in [Updating and recovery](backups.md#updating-and-recovery).
+- No reminder, webhook or scheduled backup begins any more: the next start does what came due. A reminder
+  more than a day late no longer rings. Those being sent get all of the 8 seconds. After that a reminder's
+  notification is lost, and a webhook is sent again about two minutes after it was first sent.
+- Notifications of the last changes are still sent, and a backup or restore can finish, in what is left of the
+  8 seconds. What becomes of a longer backup or restore is in
+  [Updating and recovery](backups.md#updating-and-recovery).
 - After 8 seconds it exits in any case, for example when Postgres does not answer.
 
 Docker kills a container after 10 seconds, so leave `stop_grace_period` out or above that. A Compose

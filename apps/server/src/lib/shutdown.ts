@@ -66,10 +66,15 @@ export function requestStopper(
   const toCut = new Set<ServerResponse>();
   let stopping = false;
   let answered = () => {};
+  // Or the client or a proxy goes on using the connection, and the last request on it is cut off.
+  const closeAfter = (response: ServerResponse) => {
+    if (!response.headersSent) response.setHeader('Connection', 'close');
+  };
   server.on('request', (request, response) => {
     const isCut = cut(request.url?.split('?')[0] ?? '');
     // A connection that is still open can bring another request.
     if (isCut && stopping) return void response.destroy();
+    if (stopping) closeAfter(response);
     const group = isCut ? toCut : waiting;
     group.add(response);
     response.once('close', () => {
@@ -81,6 +86,7 @@ export function requestStopper(
     stopping = true;
     server.close();
     for (const response of toCut) response.destroy();
+    for (const response of waiting) closeAfter(response);
     if (waiting.size > 0)
       await new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, ms);

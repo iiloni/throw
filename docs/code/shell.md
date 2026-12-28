@@ -36,6 +36,8 @@ through it, and from when their rows are on screen (`Stream.shown` in `lib/shape
   `live`, and the changes they bring, do not count.
 - After a lost connection it asks with `live`, which the server answers at once if it has a change and
   holds if not. Four seconds of silence once the server can be reached count as "nothing new".
+- Tables that a proxy had refused are asked for without `live` at first, and "Offline" ends with their answers
+  (ADR 0003). So those have no silence to wait for, and "Syncing…" does not follow for them.
 - A held request whose connection died unnoticed looks like one that waits. Electric calls it off
   after 45 seconds, and only then does the stream count as unsure.
 - The silence ends when an answer's headers arrive (`downloading`, from `compatibleShapeFetch`), so

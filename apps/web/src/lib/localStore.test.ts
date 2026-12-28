@@ -1,5 +1,6 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import type { PersistedTx } from '@tanstack/db-sqlite-persistence-core';
+import { API_PROTOCOL_HEADER } from '@throw/shared';
 import { IDBDatabase, IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -953,49 +954,128 @@ describe('a database that stops answering while the server cannot be reached', (
 });
 
 describe('a database that is slow while the server cannot give the rows either', () => {
-  const answers = { min: 1, max: 1 };
+  const mark = { [API_PROTOCOL_HEADER]: '1' };
+  const check = { min: 1, max: 1 };
+  const rows = () => new Response('[]', { headers: { ...mark, 'electric-handle': '1' } });
+  let table: () => Response;
   beforeEach(() => {
     vi.useFakeTimers();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
+    Object.assign(check, { min: 1, max: 1 });
+    table = rows;
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => new Response(JSON.stringify(answers))),
+      vi.fn(async (input: string) => {
+        if (input.includes('/api/shapes/')) return table();
+        const isCheck = input.endsWith('/api/compatibility');
+        return Response.json(isCheck ? check : { user: {} }, { headers: mark });
+      }),
     );
   });
   afterEach(() => {
-    updateSyncStatus({ incompatibility: null, signedOut: false });
+    updateSyncStatus({ incompatibility: null, signedOut: false, offline: false });
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 
-  it.each([
-    ['the server needs a newer app', { min: 2, max: 2 }, {}, { min: 1, max: 1 }],
-    ['the session has ended', { min: 1, max: 1 }, { signedOut: true }, { min: 1, max: 1 }],
-  ])(
-    'is waited for while %s, and given up once sync can go on',
-    async (_, range, status, later) => {
-      Object.assign(answers, range);
-      updateSyncStatus(status);
-      shareSqlite();
-      const sqlite = await mocks.open();
-      mocks.open.mockResolvedValue({ ...sqlite, execute: () => new Promise(() => {}) });
-      const unread = vi.fn();
-      const local = await openLocalDatabase('paused-test', unread);
+  /**
+   * Reads notes from a database that never gives them, behind another read that it may answer. `unread`
+   * is told of what is given up.
+   */
+  async function readSilent() {
+    shareSqlite();
+    const sqlite = await mocks.open();
+    let reads = 0;
+    let answerOthers = () => {};
+    const others = new Promise<void>((resolve) => {
+      answerOthers = resolve;
+    });
+    mocks.open.mockResolvedValue({
+      ...sqlite,
+      execute: async (sql: string, params: readonly unknown[] = []) => {
+        await others;
+        // The other collection's rows are read first.
+        if (/^\s*SELECT key, value, metadata, row_version/.test(sql) && reads++ > 0)
+          await new Promise(() => {});
+        return sqlite.execute(sql, params);
+      },
+    });
+    const unread = vi.fn();
+    const local = await openLocalDatabase('paused-test', unread);
+    for (const collectionId of ['others', 'notes'])
       void local?.persistence
-        .resolvePersistenceForCollection?.({
-          collectionId: 'notes',
-          mode: 'sync-present',
-          schemaVersion: 1,
-        })
-        .adapter.loadSubset('notes', {});
-      await vi.advanceTimersByTimeAsync(35_000);
-      expect(unread).not.toHaveBeenCalled();
-      Object.assign(answers, later);
-      updateSyncStatus({ signedOut: false });
-      await vi.advanceTimersByTimeAsync(11_000);
-      expect(unread).toHaveBeenCalledExactlyOnceWith('notes');
-    },
-  );
+        .resolvePersistenceForCollection?.({ collectionId, mode: 'sync-present', schemaVersion: 1 })
+        .adapter.loadSubset(collectionId, {});
+    return { answerOthers, unread };
+  }
+
+  it.each([
+    ['the server needs a newer app', () => Object.assign(check, { min: 2, max: 2 })],
+    ['the session has ended', () => updateSyncStatus({ signedOut: true })],
+    // As a page starts it has asked for no table yet: that waits for the device too.
+    [
+      'a proxy refuses the tables, though the check works',
+      () => {
+        table = () => new Response(null, { status: 401 });
+      },
+    ],
+    [
+      'a sign-in page answers for the tables',
+      () => {
+        table = () => new Response('<html>Sign in</html>');
+      },
+    ],
+  ])('is waited for while %s, and given up once sync can go on', async (_, pause) => {
+    pause();
+    const { unread } = await readSilent();
+    await vi.advanceTimersByTimeAsync(35_000);
+    expect(unread).not.toHaveBeenCalled();
+    Object.assign(check, { min: 1, max: 1 });
+    updateSyncStatus({ signedOut: false });
+    table = rows;
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(unread).toHaveBeenCalledWith('notes');
+  });
+
+  it('is waited for while a proxy refuses the table that it is read for, not another', async () => {
+    let refused = 'notes';
+    const answer = table;
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const { pathname } = new URL(String(input), 'https://throw.example');
+      if (pathname.endsWith(`/shapes/${refused}`)) return new Response(null, { status: 401 });
+      if (pathname.includes('/api/shapes/')) return answer();
+      return Response.json(pathname.endsWith('/compatibility') ? check : {}, { headers: mark });
+    });
+    const { answerOthers, unread } = await readSilent();
+    answerOthers();
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(unread).not.toHaveBeenCalled();
+    refused = 'tasks';
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(unread).toHaveBeenCalledExactlyOnceWith('notes');
+  });
+
+  it('is not given up if it answers another read before the server says that it has the rows', async () => {
+    const asked: (() => void)[] = [];
+    vi.mocked(fetch).mockImplementation((input) =>
+      String(input).includes('/api/shapes/')
+        ? new Promise((resolve) => asked.push(() => resolve(table())))
+        : Promise.resolve(Response.json(check, { headers: mark })),
+    );
+    // It does one thing at a time, so the notes are in line behind these.
+    const { answerOthers, unread } = await readSilent();
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(asked).toHaveLength(2);
+    answerOthers();
+    await vi.advanceTimersByTimeAsync(100);
+    for (const answer of asked.splice(0)) answer();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(unread).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(6000);
+    for (const answer of asked.splice(0)) answer();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(unread).toHaveBeenCalledExactlyOnceWith('notes');
+  });
 });
 
 it('does not hold up a sign-out when the database never closes', async () => {

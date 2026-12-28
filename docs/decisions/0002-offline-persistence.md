@@ -56,9 +56,11 @@ The saved place now says that its build cannot (`movesHeard`), and a start from 
 takes one more snapshot.
 
 If the device's rows cannot be read, or the database has answered nothing for ten seconds while the
-server answers, the collection starts over without the device: that page takes all rows from the
-server and saves none, and the next page tries the device again. Offline, or while sync waits for an
-update or a sign-in, it waits on, since the device's rows are all there is.
+server would give its rows, the collection starts over without the device: that page takes all rows from
+the server and saves none, and the next page tries the device again. Offline, behind a proxy that refuses
+the tables, or while sync waits for an update or a sign-in, it waits on, since the device's rows are all
+there is. The compatibility check does not tell of such a proxy, and a page that starts has asked for no
+table yet, so it asks for that collection's own (`serverGivesRows` in `lib/compatibility.ts`).
 
 On Android the database's native connections outlive the page, and so does a transaction that a page
 left half done as it closed. The next page rolls those back before it opens anything
