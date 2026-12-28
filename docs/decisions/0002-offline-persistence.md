@@ -48,6 +48,13 @@ showed. A page now goes on from the saved offset without them (`Stream` in `lib/
 snapshot when the log says that rows have moved out, or changes a row that the device does not have. The
 saved state keeps saying that the rows had tags, so an older build still takes its snapshot.
 
+The log says only once that rows have moved out, and a device that goes on from after that would keep them
+for good. So the page refuses such an answer even when its request was called off, as happens when a tab is
+hidden, and is given it again. It also takes a snapshot when Electric's client goes back to the log's start by
+itself, which its collection is not told. The first builds that went on from saved rows could miss the event.
+The saved place now says that its build cannot (`movesHeard`), and a start from one that does not say so
+takes one more snapshot.
+
 If the device's rows cannot be read, or the database has answered nothing for ten seconds while the
 server answers, the collection starts over without the device: that page takes all rows from the
 server and saves none, and the next page tries the device again. Offline, or while sync waits for an

@@ -142,6 +142,7 @@ describe('saving rows from several tabs', () => {
     shapeId: 'shape',
     updatedAt: 0,
     requiresTagState,
+    movesHeard: true,
   });
   type Saved = { id: string; name: string };
   const put = (...rows: Saved[]): PersistedTx['mutations'] =>
@@ -278,6 +279,24 @@ describe('saving rows from several tabs', () => {
     await tab.save(resume('h', '6_0', true), put(c));
     await second.save(resume('h', '7_0', true), put({ id: 'a', name: 'A2' }));
     expect(await tab.rows()).toEqual({ a: 'A2', b: 'B', c: 'C' });
+  });
+
+  it('has only a snapshot take the place of rows that an older build may have kept', async () => {
+    shareSqlite();
+    const { movesHeard: _, ...unmarked } = resume('h', '5_0', true);
+    const older = await openTab();
+    await older.snapshot(unmarked as ReturnType<typeof resume>, a, b);
+    const tab = await openTab();
+    // Neither its changes nor a snapshot from before those rows.
+    await tab.save(resume('h', '6_0', true), put(c));
+    await tab.snapshot(resume('h', '4_0', true), c);
+    await tab.save(resume('h', '7_0', true), put(c));
+    expect(await tab.rows()).toEqual({ a: 'A', b: 'B' });
+    expect(await tab.state()).toEqual(unmarked);
+    await tab.snapshot(resume('h', '5_0', true), a);
+    await tab.save(resume('h', '8_0', true), put(c));
+    expect(await tab.rows()).toEqual({ a: 'A', c: 'C' });
+    expect(await tab.state()).toMatchObject({ offset: '8_0', movesHeard: true });
   });
 
   it('starts over where rows could have been resumed and turned out wrong', async () => {

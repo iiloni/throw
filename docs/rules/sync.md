@@ -90,8 +90,9 @@ rows needs a case in `refusedOf` (`lib/discardPlan.ts`), and a row in the table 
 - Postgres 16 and later can leave Electric waiting up to 20 seconds for a commit on a quiet
   server, until the release after 17.12 and 18.7. `db/walNudge.ts` checks 250 ms after a
   transaction whether Postgres is behind, and wakes it with an empty commit if so. A role that may
-  not see that goes by whether anything was written. Write synced tables in `db.transaction`, as
-  `currentTxid` already requires; a bare `db.update` is not covered.
+  not see that goes by whether anything was written. The look for due reminders is a transaction too, at
+  every start and each 10 seconds, which covers a stop that came before that check. Write synced
+  tables in `db.transaction`, as `currentTxid` already requires; a bare `db.update` is not covered.
 - Electric deadlocks with a write if it has to set `REPLICA IDENTITY FULL` when a table's first shape
   opens, so `db/replicaIdentity.ts` sets it with the migrations, before every server start. It reads
   the tables from `SHAPES`, those in a `where`'s subquery included, so a new shape needs no entry
@@ -117,7 +118,13 @@ rows needs a case in `refusedOf` (`lib/discardPlan.ts`), and a row in the table 
   values let a row in (its "tags"), so `Stream.watch` (`lib/shapeLog.ts`) tells it that none are needed.
   Only rows that move out need them, as when a workspace is left: `fetchFor` looks for that and has the
   collection take a snapshot. So does an update to a row that the device does not have. An upgrade of
-  `@tanstack/electric-db-collection` must pass the tests for it in `lib/shapeLog.test.ts`.
+  `@tanstack/electric-db-collection` or `@electric-sql/client` must pass the tests for it in
+  `lib/shapeLog.test.ts` and `e2e/start-from-saved.spec.ts`.
+- Electric names rows that move out once, so an answer that does must never reach a collection without
+  their tags. `fetchFor` refuses it also when its request was called off, as when the tab is hidden:
+  Electric can still use such an answer, and asks for it again if it is refused. A build that could miss
+  one saves its place without `movesHeard`, and the next start then takes a snapshot, once. If a fault
+  like that ever ships, rename the mark.
 - Tabs take turns with the database's files, a burst of statements at a time (ADR 0002). An upgrade of
   `@tanstack/browser-db-sqlite-persistence` must keep what `patches/` changes in its worker:
   `e2e/shared-database.spec.ts` checks it. Run that in Firefox too.

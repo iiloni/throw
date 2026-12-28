@@ -141,6 +141,7 @@ the CLI name it.
 
 A server that is stopped waits up to 8 seconds for a backup or restore. After that, or when it is
 killed, a backup leaves no archive, only files in `.tmp/`, and a scheduled one is not made again before the next day.
+A scheduled one that was only about to begin is made at the next start.
 If a restore is stopped halfway, the data is as it was before, or all
 of the backup's. The next start or restore removes the scratch database, and the intermediate files in `.tmp/`
 go within hours. If its connection was cut off, Postgres takes up to a minute to let go of the tables, and until

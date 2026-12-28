@@ -91,16 +91,18 @@ const stopRequests = requestStopper(server, { cut: (path) => path.startsWith('/a
 stop = async () => {
   clearInterval(ticketCleanup);
   backupSchedule.startNoMore();
-  // Before the rest, as the last writes still hand over their pushes.
-  await stopRequests();
-  // A webhook delivery cut off mid-send is retried once its lease ends.
   await Promise.allSettled([
-    backupSchedule.stop(),
+    // These find what is left to do in the database at the next start, also what the last requests
+    // add. So they begin nothing more, and what they have begun has all of the time: a reminder that
+    // is moved on already only rings now, and a webhook delivery that is cut off is sent again after
+    // two minutes. Link previews are not waited for.
+    reminderSchedule.stop(),
     webhookWorker.stop(),
     linkPreviewWorker.stop(),
-    reminderSchedule.stop(),
     notificationPruner.stop(),
     attachmentCleanup.stop(),
-    activityPush.stop(),
+    // The last writes still hand over their pushes, which are kept nowhere, and one of the last
+    // requests can start a backup or restore.
+    stopRequests().then(() => Promise.allSettled([activityPush.stop(), backupSchedule.stop()])),
   ]);
 };

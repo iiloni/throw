@@ -397,7 +397,8 @@ has a ten-second budget that covers resolving the name, connecting and the answe
 two system DNS lookups run at once, so stalled name servers cannot fill libuv's thread pool. A non-2xx answer, including a redirect, is a failure. Five
 attempts are made, waiting 10 s, 30 s, 2 min and 5 min between them, and the delivery is
 then marked failed. Settings shows each webhook's last outcome. Finished deliveries are
-deleted after a day. The worker pauses during a backup or restore and stops on shutdown.
+deleted after a day. The worker pauses during a restore. When the server stops, it claims nothing more, so
+that what it is sending has all of the time left, and the next start sends the rest.
 
 ### Where Throw may connect
 

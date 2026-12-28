@@ -84,6 +84,17 @@ describe('requestStopper', () => {
     expect(await get('/tasks')).toBe('cut off');
   });
 
+  it('has the connection closed after the answer, so that no other request comes on it', async () => {
+    const { port, arrived, timed } = await listen((_request, response) => {
+      setTimeout(() => response.writeHead(200, { 'Content-Length': 5 }).end('saved'), 100);
+    });
+    const arriving = arrived();
+    const answer = fetch(`http://127.0.0.1:${port}/tasks`);
+    await arriving;
+    await timed();
+    expect((await answer).headers.get('connection')).toBe('close');
+  });
+
   it('does not wait for a poll, or for a connection without a request', async () => {
     const { port, arrived, get, timed } = await listen(() => {});
     const silent = connect(port, '127.0.0.1');
