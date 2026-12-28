@@ -204,9 +204,11 @@ let compatibility: typeof import('./compatibility');
 
 /** What the page listens to, which would otherwise outlive it here. */
 let listening = new AbortController();
-const addEventListener = window.addEventListener.bind(window);
-window.addEventListener = (type: string, listener: EventListenerOrEventListenerObject) =>
-  addEventListener(type, listener, { signal: listening.signal });
+for (const target of [window, document]) {
+  const addEventListener = target.addEventListener.bind(target);
+  target.addEventListener = (type: string, listener: EventListenerOrEventListenerObject) =>
+    addEventListener(type, listener, { signal: listening.signal });
+}
 
 /** Loads the page: what the outbox stored is all that is left of the last one. */
 async function load() {
@@ -1596,6 +1598,207 @@ describe('a server that comes back while the device keeps its connection', () =>
     await check();
     await vi.waitFor(() => expect(sent()).toEqual(['Kitchen']));
     await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+  });
+});
+
+describe('a connection or an app that comes back during a try', () => {
+  const online = () => window.dispatchEvent(new Event('online'));
+  /** How often the change's request has left, and how often the check of the server was made. */
+  let left = 0;
+  let checks = 0;
+  /** What becomes of the request, and what the check waits for. */
+  let outcome: () => Promise<Response>;
+  let checking: Promise<unknown>;
+  const refusal = async () => new Response('<h1>Forbidden</h1>', { status: 403 });
+  const loss = () => Promise.reject<Response>(new TypeError('Failed to fetch'));
+
+  beforeEach(() => {
+    left = 0;
+    checks = 0;
+    outcome = refusal;
+    checking = Promise.resolve();
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url.endsWith('/compatibility')) {
+        checks += 1;
+        await checking;
+        return new Response(JSON.stringify({ min: 1, max: 1 }));
+      }
+      left += 1;
+      return outcome();
+    });
+    mocks.send.mockImplementation(async () => {
+      const response = await compatibility.compatibleFetch('https://throw.example/api/workspaces', {
+        method: 'POST',
+      });
+      if (!response.ok) throw await answer(response.status, { refused: false });
+      return { txid: null };
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** A change that has failed so often that it waits for about a minute, up to just before a try. */
+  async function failedOften() {
+    create('1', 'Kitchen');
+    await vi.waitFor(() => expect(left).toBe(1));
+    await vi.advanceTimersByTimeAsync(90_000);
+    const before = left;
+    while (left === before) await vi.advanceTimersByTimeAsync(1000);
+    left = 0;
+  }
+
+  /** Has the next try end only when it is told to. */
+  function holdTry(end: () => Promise<Response>) {
+    const held = Promise.withResolvers<void>();
+    outcome = async () => {
+      await held.promise;
+      return end();
+    };
+    return () => {
+      outcome = async () => new Response('{}');
+      held.resolve();
+    };
+  }
+
+  it.each([
+    ['is refused', 'the connection', refusal, online],
+    ['is refused', 'the app', refusal, () => document.dispatchEvent(new Event('visibilitychange'))],
+    // The check before the request still counts, and no table has failed: only the connection tells.
+    ['is lost', 'the connection', loss, online],
+  ])('sends the change at once if that try %s (%s)', async (_, __, end, comesBack) => {
+    await failedOften();
+    const finish = holdTry(end);
+    while (left === 0) await vi.advanceTimersByTimeAsync(1000);
+    comesBack();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(left).toBe(1);
+    finish();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(left).toBe(2);
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    expect(status.getSyncStatus()).toMatchObject({ pending: 0, offline: false, blocked: null });
+  });
+
+  it('sends the change at once if that asks whether the server is there, after a refusal', async () => {
+    await failedOften();
+    outcome = async () => {
+      const held = Promise.withResolvers<void>();
+      checking = held.promise;
+      setTimeout(held.resolve, 5000);
+      return refusal();
+    };
+    while (left === 0) await vi.advanceTimersByTimeAsync(1000);
+    const asked = checks;
+    online();
+    outcome = async () => new Response('{}');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect({ left, checks }).toEqual({ left: 1, checks: asked });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(left).toBe(2);
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+  });
+
+  it.each([
+    ['refused', refusal],
+    ['lost', loss],
+  ])('costs one more request at most, however often it does so (%s)', async (_, end) => {
+    await failedOften();
+    const finish = holdTry(end);
+    while (left === 0) await vi.advanceTimersByTimeAsync(1000);
+    for (let count = 0; count < 5; count += 1) {
+      online();
+      document.dispatchEvent(new Event('visibilitychange'));
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    finish();
+    outcome = end;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(left).toBe(2);
+  });
+
+  it('sends the change at once if that try finds no server before it can send it', async () => {
+    await failedOften();
+    const held = Promise.withResolvers<void>();
+    checking = held.promise;
+    const asked = checks;
+    while (checks === asked) await vi.advanceTimersByTimeAsync(1000);
+    online();
+    online();
+    checking = Promise.resolve();
+    outcome = async () => new Response('{}');
+    held.reject(new TypeError('Failed to fetch'));
+    await vi.advanceTimersByTimeAsync(200);
+    expect(left).toBe(1);
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+  });
+
+  it.each([
+    ['is refused', () => Promise.resolve(), { left: 1, checks: 2 }],
+    ['finds no server', () => loss(), { left: 0, checks: 1 }],
+  ])(
+    'costs no more than the try it starts itself when none is under way, if that %s',
+    async (_, check, cost) => {
+      // The longest wait, of 78 seconds, so that the last check no longer counts by then.
+      vi.spyOn(Math, 'random').mockReturnValue(1);
+      await failedOften();
+      await vi.advanceTimersByTimeAsync(65_000);
+      expect(left).toBe(0);
+      const asked = checks;
+      checking = check();
+      checking.catch(() => {});
+      online();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect({ left, checks: checks - asked }).toEqual(cost);
+    },
+  );
+
+  it('gives no second try to a change that had yet to leave', async () => {
+    await failedOften();
+    const held = Promise.withResolvers<void>();
+    checking = held.promise;
+    const asked = checks;
+    // A refusal has the next try ask first whether the server is there.
+    while (checks === asked) await vi.advanceTimersByTimeAsync(1000);
+    online();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(left).toBe(0);
+    held.resolve();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(left).toBe(1);
+  });
+
+  it('does not send the change once the connection is only lost', async () => {
+    await failedOften();
+    const finish = holdTry(loss);
+    while (left === 0) await vi.advanceTimersByTimeAsync(1000);
+    const connected = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    // As Android tells of either.
+    online();
+    connected.mockReturnValue(true);
+    finish();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(left).toBe(1);
+  });
+
+  it('does not send the change again when only a table comes back', async () => {
+    await failedOften();
+    const finish = holdTry(refusal);
+    while (left === 0) await vi.advanceTimersByTimeAsync(1000);
+    const failing = vi.fn().mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    failing.mockResolvedValue(new Response('[]', { headers: { 'electric-handle': 'log' } }));
+    const answering = fetch;
+    vi.stubGlobal('fetch', (url: string) =>
+      url.includes('/shapes/') ? failing() : answering(url),
+    );
+    const ask = () =>
+      compatibility
+        .compatibleShapeFetch('https://throw.example/api/shapes/tags')
+        .catch(() => undefined);
+    await ask();
+    await ask();
+    expect(failing).toHaveBeenCalledTimes(2);
+    finish();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(left).toBe(1);
   });
 });
 

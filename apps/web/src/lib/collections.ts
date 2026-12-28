@@ -755,7 +755,7 @@ holdChangesWhile(() => mayNotSend(executor.isOfflineEnabled));
 async function sendUnlessHeld<T>(id: string, isQueued: boolean, send: () => Promise<T>) {
   for (;;) {
     // What is held has not been sent since the server was last back.
-    if (isQueued) hasSent = () => false;
+    if (isQueued) hasSent = NOT_SENT;
     if (mayNotSend(isQueued)) await untilSignOutMark(() => !mayNotSend(isQueued));
     if (discarded.has(id) || givenUp.has(id)) throw new NonRetriableError('Discarded');
     const before = { lastTried, isUntried: untried.has(id) };
@@ -1793,18 +1793,19 @@ async function sendAgain() {
 /** The write that the outbox tried last. */
 let lastTried: string | undefined;
 
-/** Whether the outbox's last try had sent the change it is at when the server was last back. */
-let hasSent = () => false;
+const NOT_SENT: ReturnType<typeof watchWritesSent> = { now: () => false, beforeBack: () => false };
+/** Whether the outbox's last try has sent the change it is at, and had when the server was last back. */
+let hasSent = NOT_SENT;
 
-/** Has the outbox try once more after the try under way, if that fails. */
-async function tryOnceMore() {
+/** Has the outbox try once more after the try under way, if that fails and this `isNeeded` then. */
+async function tryOnceMore(isNeeded = () => true) {
   // biome-ignore lint/complexity/useLiteralKeys: private, as above.
   const sender = executor['executor'];
   const [trying] = queuedWrites();
   // Also after one that found the outbox gone, as above.
   await sender?.executeAll().catch(() => {});
   // The ones after it are first sent once it is through, to a server that is back.
-  if (queuedWrites()[0]?.id !== trying?.id) return;
+  if (queuedWrites()[0]?.id !== trying?.id || !isNeeded()) return;
   sender?.resetRetryDelays();
   await sender?.executeAll();
 }
@@ -1818,15 +1819,27 @@ function reportUnsaved(reason: string) {
   toast.error('A change could not be saved', { description: reason });
 }
 
+/** Whether the outbox is trying a change, rather than waiting for its next try. */
+// biome-ignore lint/complexity/useLiteralKeys: private, and the only way to learn of it.
+const isTrying = () => Boolean(executor['executor']?.getRunningCount());
+
 // What a try has sent as the server comes back may have left before that, and fail. A change whose
 // own check found the server back has yet to leave, and needs no second try. Nor does the one that
 // the detector starts, so this comes before it.
 onServerBack(() => {
-  // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to learn of it.
-  const isTrying = Boolean(executor['executor']?.getRunningCount());
-  if (isTrying && hasSent()) tryOnceMore().catch(() => {});
+  if (isTrying() && hasSent.beforeBack()) tryOnceMore().catch(() => {});
 });
 const onlineDetector = createOnlineDetector();
+// The same when the connection or the app comes back, which the outbox itself hears of only between
+// tries. A try asks whether the server is there before its request and after a refusal, for ten seconds
+// at most each. If the return comes before the request, that failing is what needs another try. This
+// comes before the outbox listens, or it would take the try that a return starts for one under way. Not
+// when only the server is back, which the one above limits.
+onlineDetector.onConnection(() => {
+  if (!onlineDetector.isConnected() || !isTrying()) return;
+  const hadLeft = hasSent.now();
+  tryOnceMore(() => hadLeft || !hasSent.now()).catch(() => {});
+});
 // The account stays after all, or its sign-out failed: what was held goes at once.
 if (user)
   onMarkChange(user.id, () => {

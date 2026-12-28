@@ -118,6 +118,11 @@ that is still away gets no extra request from the outbox.
   answer that breaks off after its headers, and a failure that the device could not store. A change that
   left after the return gets no second try, also when that return counts only later. Nor does one whose
   own check found the server back, which has not left yet.
+- The same goes for the connection or the app coming back during a try, which includes the questions before
+  the request and after a refusal whether the server is there. The outbox itself hears of those only between
+  tries, and the change would wait up to 78 seconds. However often they come back during one try, there is
+  one more, and none if the request left after the return. A table or
+  the server alone does not count here, or a blocked change would be sent over and over.
 - A device that is full, or whose storage fails, may be unable to store that a try failed. The change is
   tried again all the same, after the same wait (`keepTrying` in `lib/outboxLeader.ts`). The outbox library
   would set no time for it, and all that waits behind it would wait too. Nor does the outbox stop when a

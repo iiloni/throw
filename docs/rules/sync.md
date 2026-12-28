@@ -85,6 +85,8 @@ rows needs a case in `refusedOf` (`lib/discardPlan.ts`), and a row in the table 
   through sent in a loop. `noteFirstTry` ends the 30 seconds: call it only as the outbox gets to another
   change. A return must not lead to `tryAgainSoon` or to `offline: false`: listen with
   `onConnection` (`lib/localStore.ts`) for those. `e2e/sync-return.spec.ts` checks it.
+- The outbox's library hears of a return only between tries. `tryOnceMore` (`lib/collections.ts`) covers one
+  during a try. It has to listen before the library does, or it would repeat the try that a return starts.
 - Electric's client ends a stream for good over a 4xx other than 409 and 429, and over an answer that is
   cut off or not Electric's. `compatibleShapeFetch` throws instead, so that the stream tries again. The
   shape proxy answers 502 when Electric refuses the server itself: a device would take a 401 for the end

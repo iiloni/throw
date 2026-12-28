@@ -256,12 +256,12 @@ export function onServerBack(listener: () => void) {
 }
 
 /**
- * Tells whether a change has left since, before the server was last back. Also one whose answer has
- * begun to arrive or is there.
+ * Tells whether a change has left since, and whether it did before the server was last back. Also one
+ * whose answer has begun to arrive or is there.
  */
 export function watchWritesSent() {
   const before = writesSent;
-  return () => sentBeforeBack > before;
+  return { now: () => writesSent > before, beforeBack: () => sentBeforeBack > before };
 }
 
 /**
