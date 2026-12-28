@@ -164,6 +164,17 @@ it('takes out one that is not done only with those that are, or not at all', asy
   expect(device.removed).toEqual(['1', '2']);
 });
 
+it('keeps a record of one that got through after it was taken out', async () => {
+  const { device, work, finished } = open('mine', { works: true });
+  await finished.takeOut('1');
+  device.stores = false;
+  expect(await finished.finish(['1'], 'record')).toBe(false);
+  work();
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(device).toMatchObject({ removed: ['1'], kept: { 1: 'record' } });
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it('stores nothing and says nothing while the account is signing out, but does so if it stays', async () => {
   const { device, work, finished } = open('mine');
   device.leaving = true;

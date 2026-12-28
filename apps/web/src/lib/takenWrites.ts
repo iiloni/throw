@@ -330,7 +330,11 @@ export class TakenWrites {
       found === undefined
         ? this.device?.store.revise(id, (value) => (isFurther(value, entry.held) ? value : null))
         : this.device?.store.forget(id, found);
-    await entry.kept.then(forget).catch(() => {});
+    // Also if it could not be kept at first: it can have been since (`FinishedWrites`).
+    await entry.kept
+      .catch(() => {})
+      .then(forget)
+      .catch(() => {});
   }
 
   /**
@@ -341,11 +345,13 @@ export class TakenWrites {
     // Each of its changes asks for this as the log goes on. Once does for all of them.
     if (entry.keepingAgain) return;
     entry.keepingAgain = true;
-    entry.kept = entry.kept.then(nextTask).then(() => {
-      entry.keepingAgain = false;
-      return this.keepPlaces(id, entry.held).catch(() => {});
-    });
-    entry.kept.catch(() => {});
+    entry.kept = entry.kept
+      .catch(() => {})
+      .then(nextTask)
+      .then(() => {
+        entry.keepingAgain = false;
+        return this.keepPlaces(id, entry.held).catch(() => {});
+      });
   }
 
   private async keepPlaces(id: string, held: readonly Held[]) {

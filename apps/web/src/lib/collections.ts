@@ -788,6 +788,8 @@ async function sendUnlessHeld<T>(id: string, isQueued: boolean, send: () => Prom
     // What is held has not been sent since the server was last back.
     if (isQueued) hasSent = NOT_SENT;
     if (mayNotSend(isQueued)) await untilSignOutMark(() => !mayNotSend(isQueued));
+    // Sent after all if its discard would not last.
+    while (discarding.has(id)) await discarding.get(id);
     if (discarded.has(id) || givenUp.has(id)) throw new NonRetriableError('Discarded');
     const before = { lastTried, isUntried: untried.has(id) };
     // Not while it is held: a return in that time would delay the change once it may leave.
@@ -1722,6 +1724,9 @@ export function dependantsOf(id: string): Dependants {
   };
 }
 
+/** The discards that the device has yet to keep. Each settles, whether or not it could. */
+const discarding = new Map<string, Promise<void>>();
+
 /** The discards that are being made. */
 const dropping = new Map<string, Promise<void>>();
 
@@ -1812,10 +1817,21 @@ export async function discardBlockedWrite(id: string): Promise<'discarded' | 'sa
   const outcome = () => (discarded.has(id) ? 'discarded' : 'saved');
   const write = queuedWrites().find((each) => each.id === id);
   if (!write || isSettledWrite(id)) return outcome();
-  // It may take until the try under way ends. A page that closes before then leaves it to the next.
-  await makeDiscardLast(write);
-  if (isSettledWrite(id)) return outcome();
+  // From here on, so that a refusal of the try under way is no news.
   discarded.add(id);
+  const lasting = makeDiscardLast(write).catch(async (error) => {
+    // The server may have taken or refused it meanwhile, which settles it too.
+    await dropping.get(id);
+    if (isSettledWrite(id)) return;
+    discarded.delete(id);
+    throw error;
+  });
+  discarding.set(
+    id,
+    lasting.catch(() => {}).then(() => void discarding.delete(id)),
+  );
+  await lasting;
+  // It may take until the try under way ends. A page that closes before then leaves it to the next.
   // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to learn that a try is over.
   const trying = executor['executor']?.executeAll().catch(() => {});
   await Promise.race([trying, untilSettled(id)]);
@@ -2149,12 +2165,15 @@ if (user) void followElsewhere(user.id);
  * server has them or they are dropped. Counts those it queues meanwhile, so that this tab does not
  * seem done before the outbox is empty. Read from the outbox rather than told by that tab, which
  * may close before it tells or run an older version. Ends early if this tab takes the outbox over,
- * since it then sends them itself.
+ * since it then sends them itself. Goes on while that tab has some that are done but still there: if it
+ * closes, the next one has to send them again.
  */
 async function followElsewhere(userId: string) {
-  while (getPendingWriteIdsElsewhere().length > 0) {
+  let areLeft = doneElsewhere.size > 0;
+  while (getPendingWriteIdsElsewhere().length > 0 || (areLeft && !executor.isOfflineEnabled)) {
     await new Promise((resolve) => setTimeout(resolve, ELSEWHERE_CHECK_MS));
     if (document.hidden) continue;
+    areLeft = (await finishedWrites(outboxName(userId))).size > 0;
     // One that cannot be read may still hold them all.
     const queued = await queuedWriteIds(userId).catch(() => null);
     // Those of a tab that took the outbox over meanwhile are its own.
@@ -2162,7 +2181,7 @@ async function followElsewhere(userId: string) {
     const held = new Set(queued);
     for (const id of held) {
       restoredWrites.add(id);
-      addPendingWrite(id, { elsewhere: true });
+      addPendingWrite(id, { elsewhere: true, again: true });
     }
     for (const id of getPendingWriteIdsElsewhere()) if (!held.has(id)) settlePendingWrite(id);
   }

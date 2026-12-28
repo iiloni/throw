@@ -92,9 +92,9 @@ export class FinishedWrites {
     const { isStored } = await this.inTurn(() => {
       for (const id of ids) {
         this.changed.delete(id);
-        if (this.out.has(id)) continue;
-        if (!this.left.has(id)) this.left.set(id, null);
+        // It may have been taken out as its user discarded it, and have got through all the same.
         if (record !== undefined) this.recordsOf(id).set(id, record);
+        if (!this.out.has(id) && !this.left.has(id)) this.left.set(id, null);
       }
       return this.flush();
     });

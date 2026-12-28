@@ -493,7 +493,14 @@ describe('a device that cannot store how a try went', { timeout: 30_000 }, () =>
     held.add(lock);
     await pass(5000);
     expect(status.getPendingWriteIds()).toHaveLength(1);
-    // It closes, and something refuses the change now.
+    // It closes, and a third tab gets the outbox.
+    held.delete(lock);
+    await pass(5000);
+    expect(pending()).toBe(2);
+    held.add(lock);
+    await pass(5000);
+    expect(pending()).toBe(1);
+    // That closes too, and something refuses the change now.
     held.delete(lock);
     isTaken = false;
     mocks.request.mockReset().mockRejectedValue(await answered(403, false));
@@ -818,6 +825,79 @@ describe('a device that cannot store how a try went', { timeout: 30_000 }, () =>
       await pass(100);
       expect(sentNames()).toEqual(['Kitchen', 'Garden']);
       expect(await stored()).toEqual([]);
+    });
+
+    /**
+     * Asks for the discard as the next try is under way, on a device that is not done with it until
+     * `goOn`: the changes are being counted meanwhile.
+     */
+    async function discardDuringTry(...refused: ('put' | 'delete')[]) {
+      const kitchen = await block();
+      const answer = answerLater();
+      connect(true);
+      await pass(10);
+      expect(sentNames()).toEqual(['Kitchen', 'Kitchen']);
+      const empty = refuse(...refused);
+      setMark('counting 1');
+      const outcome = collections
+        .discardBlockedWrite(kitchen)
+        .catch((error: Error) => error.message);
+      await pass(10);
+      const goOn = async () => {
+        await pass(10);
+        setMark(null);
+        await pass(100);
+      };
+      return { kitchen, answer, empty, outcome, goOn };
+    }
+
+    it('says nothing of a refusal by the server while it is being discarded', async () => {
+      const { kitchen, answer, outcome, goOn } = await discardDuringTry('put');
+      answer.reject(await answered(400, true));
+      await goOn();
+      expect(await outcome).toBe('discarded');
+      expect(mocks.toast).not.toHaveBeenCalled();
+      expect(names()).toEqual(['Garden']);
+      expect(await stored()).not.toContain(`tx:${kitchen}`);
+    });
+
+    it('says that it was saved if it got through first, though the device can do nothing', async () => {
+      const { answer, empty, outcome, goOn } = await discardDuringTry('put', 'delete');
+      mocks.request.mockReset().mockResolvedValue(done);
+      answer.resolve(done);
+      await goOn();
+      expect(await outcome).toBe('saved');
+      empty();
+      await pass(10_000);
+      expect(sentNames()).toEqual(['Garden']);
+      expect(await stored()).toEqual([]);
+    });
+
+    it('keeps it as taken if it got through after it was taken out', async () => {
+      const { kitchen, answer, empty, outcome, goOn } = await discardDuringTry('put');
+      await goOn();
+      expect(await stored()).not.toContain(`tx:${kitchen}`);
+      answer.resolve({ txid: null, appliedTxid: 7 });
+      await pass(100);
+      expect(await outcome).toBe('saved');
+      empty();
+      await pass(10_000);
+      expect((await taken()).map((each) => each.id)).toEqual([kitchen]);
+    });
+
+    it('sends it after all if a try begins while it turns out that it cannot be discarded', async () => {
+      const kitchen = await block();
+      refuse('put', 'delete');
+      mocks.request.mockReset().mockResolvedValue(done);
+      const outcome = collections
+        .discardBlockedWrite(kitchen)
+        .catch((error: Error) => error.message);
+      connect(true);
+      await pass(1000);
+      expect(['Full', 'saved']).toContain(await outcome);
+      expect(sentNames()).toEqual(['Kitchen', 'Garden']);
+      expect(blocked()).toBeNull();
+      expect(pending()).toBe(0);
     });
 
     it('discards it while an older one that is done is still there', async () => {
