@@ -187,6 +187,43 @@ async function sendFromEnd(page: Page, scope: Locator) {
   expect(await drops()).toBeLessThanOrEqual(STILL);
 }
 
+/**
+ * Has the first frame after the thread takes a comment come late, while something else on the
+ * page is moving: the frame then counts the time it came late, where an idle page would count
+ * none of it. Call it before the app loads, `next` before the send, and `came` after it.
+ */
+async function lateFirstFrame(page: Page) {
+  await page.addInitScript(() => {
+    const state = window as typeof window & { frameLate?: boolean };
+    const request = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (callback) =>
+      request((timestamp) => {
+        if (state.frameLate) {
+          state.frameLate = false;
+          const until = performance.now() + 50;
+          while (performance.now() < until);
+        }
+        callback(timestamp);
+      });
+  });
+  const next = (scope: Locator) =>
+    scope.evaluate(async (section) => {
+      const { animateSteady, curves } = await import('/src/lib/motion.ts');
+      const unseen = { get: () => 0, set: () => {}, stop: () => {} };
+      void animateSteady(unseen as never, 1, { ...curves.enter, duration: 10 } as never);
+      const state = window as typeof window & { frameLate?: boolean };
+      const list = section.querySelector('[role="tabpanel"][id$="-comments"] > ol')!;
+      const observer = new MutationObserver(() => {
+        observer.disconnect();
+        state.frameLate = true;
+      });
+      observer.observe(list, { childList: true });
+    });
+  const came = () =>
+    page.evaluate(() => (window as typeof window & { frameLate?: boolean }).frameLate === false);
+  return { next, came };
+}
+
 /** Several lines, so the comment stands taller than the composer's room left in view. */
 async function writeLong(page: Page, editor: Locator, label: string) {
   await editor.fill(`${label} line 1`);
@@ -226,20 +263,29 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
   });
 }
 
-test('the comments above never drop as a comment posted at the end opens', async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  const f = await fixture(page);
-  await postComments(page, f.headers, f.ids['Board parent']!, [LONG, LONG, LONG]);
-  await waitForCommentsSync(page);
-  await card(page, 'Board parent').click();
-  const history = pane(page).getByRole('region', { name: 'Task history', exact: true });
-  await expect(commentsIn(history)).toHaveCount(3, { timeout: APP_LOAD_TIMEOUT });
-  await history.getByRole('button', { name: 'Write a comment…' }).click();
-  await expect(editorIn(history)).toBeFocused({ timeout: APP_LOAD_TIMEOUT });
-  await page.keyboard.type('The other comments stay put.');
-  await sendFromEnd(page, history);
-  await expectPostedInView(page, history, 'The other comments stay put.');
-});
+// A page busy with something else draws the first frame late, and the thread stays put all the same.
+for (const late of [false, true]) {
+  const how = late ? ', when its first frame is late' : '';
+  test(`the comments above never drop as a comment posted at the end opens${how}`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const lateFrame = late ? await lateFirstFrame(page) : null;
+    const f = await fixture(page);
+    await postComments(page, f.headers, f.ids['Board parent']!, [LONG, LONG, LONG]);
+    await waitForCommentsSync(page);
+    await card(page, 'Board parent').click();
+    const history = pane(page).getByRole('region', { name: 'Task history', exact: true });
+    await expect(commentsIn(history)).toHaveCount(3, { timeout: APP_LOAD_TIMEOUT });
+    await history.getByRole('button', { name: 'Write a comment…' }).click();
+    await expect(editorIn(history)).toBeFocused({ timeout: APP_LOAD_TIMEOUT });
+    await page.keyboard.type('The other comments stay put.');
+    await lateFrame?.next(history);
+    await sendFromEnd(page, history);
+    if (lateFrame) expect(await lateFrame.came()).toBe(true);
+    await expectPostedInView(page, history, 'The other comments stay put.');
+  });
+}
 
 test.describe('in a workspace', () => {
   test.skip(({ isMobile }) => isMobile, 'Only a desktop workspace has an activity pane');
@@ -285,19 +331,25 @@ test.describe('in a workspace', () => {
     await expectInViewOnceSynced(page, thread(page), 'Pane line 8', sync);
   });
 
-  test('the thread never drops as a comment posted at its end opens', async ({ page }) => {
-    const { sync } = await openExpanded(page);
-    await thread(page)
-      .getByRole('button', { name: /Write a comment/ })
-      .click();
-    await expect(editorIn(thread(page))).toBeFocused({ timeout: APP_LOAD_TIMEOUT });
-    await page.keyboard.type('The other comments stay put.');
-    await sendFromEnd(page, thread(page));
-    await expectPostedInView(page, thread(page), 'The other comments stay put.');
-    const drops = await followDrops(thread(page));
-    await expectInViewOnceSynced(page, thread(page), 'The other comments stay put.', sync);
-    expect(await drops()).toBeLessThanOrEqual(STILL);
-  });
+  for (const late of [false, true]) {
+    const how = late ? ', when its first frame is late' : '';
+    test(`the thread never drops as a comment posted at its end opens${how}`, async ({ page }) => {
+      const lateFrame = late ? await lateFirstFrame(page) : null;
+      const { sync } = await openExpanded(page);
+      await thread(page)
+        .getByRole('button', { name: /Write a comment/ })
+        .click();
+      await expect(editorIn(thread(page))).toBeFocused({ timeout: APP_LOAD_TIMEOUT });
+      await page.keyboard.type('The other comments stay put.');
+      await lateFrame?.next(thread(page));
+      await sendFromEnd(page, thread(page));
+      if (lateFrame) expect(await lateFrame.came()).toBe(true);
+      await expectPostedInView(page, thread(page), 'The other comments stay put.');
+      const drops = await followDrops(thread(page));
+      await expectInViewOnceSynced(page, thread(page), 'The other comments stay put.', sync);
+      expect(await drops()).toBeLessThanOrEqual(STILL);
+    });
+  }
 
   test('a reply written beside the thread lands the thread on it', async ({ page }) => {
     const { ids, sync } = await openExpanded(page);

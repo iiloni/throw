@@ -28,7 +28,8 @@ thread, from below it or beside it (`revealPosted` in `TaskTimeline.tsx`, THR-30
 where the card and the prompt come to rest, so the thread travels once and never steps back, keeps
 the composer's room until its swap takes it over and turns the scroller's anchoring off meanwhile,
 so nothing above drops, and follows the card taking its editor and the dock and keyboard going
-until the view holds still.
+until the view holds still. The composer (`Swap` in `Comments.tsx`) never folds ahead of the card
+opening: a thread shorter than where it is scrolled to would drop.
 
 On a phone the undo buttons and the jump both step aside while a drawer page covers the screen's
 foot.
