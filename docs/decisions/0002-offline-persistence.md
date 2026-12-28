@@ -147,13 +147,13 @@ Postgres.
 - It takes a time limit and an answer. 40 seconds are enough if the server has been away since the request
   left, or a table failed and got through again, and otherwise it takes two minutes. Then the server has
   to give a table's rows, and five seconds later the request is given up. A server that is away therefore
-  gets nothing extra.
+  gets nothing extra, but for one try if it went in those five seconds.
 - Neither would do alone. A return shows nothing about an outage that nobody noticed, and would cut off a
   long description that is still being sent. A limit alone would send to a server that is away.
 - Two minutes is past the one after which most proxies answer for a slow server themselves. A server that
   gives rows but takes longer than that for a change gets the change again.
 - On top of that comes the time to send it at 8 KB a second: some two minutes for each megabyte. The
-  limit doubles each time the same change is given up, up to eight times as long, so one that is only slow
+  limit doubles each time the same request is given up, up to eight times as long, so one that is only slow
   gets through. That is past the five minutes after which the server ends a request still arriving.
 - The check alone does not count as an answer, since it works while the database is away. A hidden tab asks
   for no tables, so it gives up only once it is seen again. Tables that are cut off in the same way as the
@@ -252,7 +252,7 @@ All of it is one IndexedDB transaction. Until then:
 - It does not depend on what the last try met. Offline it is made at once.
 - It waits while a sign-out counts the changes, like any other.
 
-An earlier try may have arrived, with only its answer lost. If the change has streamed since, what needs it
+An earlier try may have arrived, with only its answer lost, or still arrive after it was given up. If the change has streamed since, what needs it
 stays. If not, that goes, and the change itself shows again as it streams.
 
 **A refused value goes with its write.** Each queued update holds the whole row its page had, so the

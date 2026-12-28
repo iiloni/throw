@@ -118,6 +118,8 @@ for (const arrives of ['late', 'at once'] as const)
     const sent: string[] = [];
     const answers: unknown[] = [];
     let deliver = async (): Promise<unknown> => null;
+    // Not `cutOffServer`, which would end the change that has to stay open. A table's request that is open
+    // as the server goes may still get its answer, which is too early to give the change up.
     await page.route('**/api/**', async (route) => {
       if (isAway) return route.abort('connectionrefused');
       const request = route.request();

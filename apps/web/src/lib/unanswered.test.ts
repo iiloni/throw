@@ -643,4 +643,19 @@ describe('any other change that the server never answers', { timeout: 20_000 }, 
     const [tag, comment] = [`DELETE tags/${TAG}`, `DELETE comments/${COMMENT}`];
     expect(names()).toEqual([tag, comment, comment, next]);
   });
+
+  it('has no more time for how often another request of the same write was lost', async () => {
+    answers = [silence, silence, async () => json({ txid: 7 }), silence];
+    await make(
+      () => {
+        collections.tagsCollection.delete(TAG);
+        collections.commentsCollection.delete(COMMENT);
+      },
+      edit(OTHER, 'other'),
+    );
+    // Two minutes, four, and then two for the other one.
+    await syncFor(9 * MINUTE);
+    const [tag, comment] = [`DELETE tags/${TAG}`, `DELETE comments/${COMMENT}`];
+    expect(names()).toEqual([tag, tag, tag, comment, comment, next]);
+  });
 });

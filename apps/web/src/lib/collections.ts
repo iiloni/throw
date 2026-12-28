@@ -870,7 +870,7 @@ async function pushWrites({
         // What was sent directly is undone when it fails, so it is waited for.
         const sending = isQueued
           ? unlessUnanswered(
-              transaction.id,
+              partOf(transaction.id, mutation.globalKey),
               sentSince.beforeBack,
               (abort) => giveUp(transaction.id, abort),
               request,

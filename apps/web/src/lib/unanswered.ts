@@ -23,11 +23,11 @@ export class UnansweredError extends Error {}
 /** Starts the clock of a request with a body of this many bytes, and gives what calls it off. */
 export type SignalFor = (size: number) => AbortSignal;
 
-/** How often the change that was given up last has been. */
+/** How often the request that was given up last has been. */
 let last = { id: '', times: 0 };
 
 /**
- * Sends a request of the change `id`, and gives it up if the server leaves it unanswered while it
+ * Sends the request `id`, the same for each try of it, and gives it up if the server leaves it unanswered while it
  * answers others: it would hold up every change behind it. Only one that asks for its signal can be
  * given up. While nothing else is answered it is left alone, since another try would get no further.
  * It then has twice as long, up to eight times, so that one that is slow gets through. Null when there
