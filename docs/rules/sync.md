@@ -33,6 +33,9 @@ paths:
    after a read is committed in that read's `onsuccess`, since nothing can be added after a commit. Put
    it in `unheard`, as `IndexedDBOutbox.revise` does, so that a change made meanwhile goes first.
    Tabs share the record of a taken write: once it is stored, change it only through `revise`.
+   "Blocked" is a refusal by something in front of a server that is there. A discard of such a change
+   (`discardBlockedWrite`) takes along what the server would refuse without it, by `lib/discardPlan.ts`
+   and the table in ADR 0002.
 5. IDs are UUIDv7 and are generated **on the client** so rows can be created offline.
 6. Components call actions in `apps/web/src/lib` (such as `lib/projects.ts`) rather than
    mutating a collection directly. Those actions wrap their changes in `write()`; collections
@@ -54,7 +57,8 @@ membership filter and a column allowlist, add write routes that check membership
 `{ txid }` and are safe to replay (naming an `appliedTxid`, see `server.md`), then add a persisted
 collection. If clients write to it, add it to `writableCollections` and `send()` in `collections.ts`.
 A request that sets other fields than the mutation's `changes` needs a case in `sentFields`, and a
-change made by another one's request a case in `carriedBy`.
+change made by another one's request a case in `carriedBy`. A refusal by the server that depends on other
+rows needs a case in `refusedOf` (`lib/discardPlan.ts`), and a row in the table of ADR 0002.
 
 ## Shapes
 

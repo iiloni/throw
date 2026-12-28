@@ -84,11 +84,13 @@ import { clearCommentDrafts } from './commentDrafts';
 import {
   CompatibilityError,
   heedingRetryAfter,
+  isServerThere,
   noteFirstTry,
   onServerBack,
   watchWritesSent,
 } from './compatibility';
 import { clearDescriptionDrafts, settleDescriptionDraft } from './descriptionDrafts';
+import { type DiscardPlan, planDiscard } from './discardPlan';
 import {
   createOnlineDetector,
   createOutboxStorage,
@@ -100,7 +102,14 @@ import {
 } from './localStore';
 import { orderQueuedWrites } from './orderQueuedWrites';
 import { keepTrying, OutboxLeader } from './outboxLeader';
-import { dropRefused, hideDeleted, keepUnder, rebaseWrite, refusedColumns } from './rebaseWrite';
+import {
+  dropRefused,
+  hideDeleted,
+  keepUnder,
+  rebaseWrite,
+  refusedColumns,
+  setsSchedule,
+} from './rebaseWrite';
 import { reportRefusedChanges } from './refusedChanges';
 import { getServerUrl } from './serverUrl';
 import {
@@ -141,7 +150,9 @@ import {
   getPendingWriteIds,
   getPendingWriteIdsElsewhere,
   getSyncStatus,
+  isSettledWrite,
   settlePendingWrite,
+  subscribeToSyncStatus,
   updateSyncStatus,
 } from './syncStatus';
 import { FOREVER, overlayId, type TakenMutation, TakenWrites } from './takenWrites';
@@ -797,6 +808,9 @@ async function pushWrites({
   if (!executor.isOfflineEnabled) sentDirectly.add(transaction.id);
   const isQueued = !sentDirectly.has(transaction.id);
   try {
+    // What a discard has emptied is still in line here.
+    if (requests.length === 0 && discarded.has(transaction.id))
+      throw new NonRetriableError('Discarded');
     const firstPlaces = placesSchema.safeParse(transaction.metadata).data?.places ?? {};
     // A workspace must exist before its projects. Preserve mutation order, also during a
     // retry after only the first requests reached the server.
@@ -856,20 +870,29 @@ async function pushWrites({
     const failure = classifyWriteError(error, quiet);
     // Not tried again, and there is nothing left to note its failure in.
     const classified = isGivenUp ? new NonRetriableError('Discarded') : failure;
-    // What was sent directly is undone rather than tried again, so it holds nothing up.
-    if (classified instanceof BlockedError && isQueued)
-      noteBlocked(
-        transaction.id,
-        requests.slice(through).map(([mutation]) => mutation),
-      );
-    else updateSyncStatus({ blocked: null });
     // An unnamed one stays in a write that is tried again, or this page would show the row without it.
     // The server knows it from the last time.
     const isRetried = !(classified instanceof NonRetriableError);
     const done = new Set([...accepted].filter((each) => !isRetried || !unnamed.has(each)));
     const known = refused.filter(({ mutation }) => done.has(mutation));
     if (done.size > 0) await splitTaken(transaction, done, known, taken);
-    if (classified instanceof NonRetriableError) {
+    if (classified instanceof BlockedError) {
+      // Such as a hotel's sign-in page, or a proxy whose server restarts. Waiting helps there.
+      const isThere = await isServerThere();
+      updateSyncStatus({ offline: !isThere, ...(!isThere && { blocked: null }) });
+      if (!isThere) throw new Error('Server unreachable');
+      // What was sent directly is undone rather than tried again, so it holds nothing up.
+      if (isQueued)
+        noteBlocked(
+          transaction.id,
+          requests.slice(through).map(([mutation]) => mutation),
+        );
+      throw classified;
+    }
+    updateSyncStatus({ blocked: null });
+    if (discarded.has(transaction.id) && !isRetried) {
+      await dropDiscarded(transaction.id);
+    } else if (classified instanceof NonRetriableError) {
       // Those without a request of their own were to go with one that did not get through.
       const left = mutations.map((mutation) => ({ mutation }));
       await leaveOutbox(transaction.id, left);
@@ -877,6 +900,8 @@ async function pushWrites({
     }
     throw classified;
   }
+  // It got through before it could be.
+  discarded.delete(transaction.id);
   updateSyncStatus({ offline: false, signedOut: false, blocked: null });
   // Now rather than once it streams back: if this page closed in between, the next one would send
   // it again, over anything newer. That page shows it instead. The outbox removes it once more.
@@ -978,8 +1003,7 @@ function sentFields(
   // A reminder is saved whole, and the server works out `nextAt` from a new schedule as this page
   // did. Of the schedule it had, it keeps its own, which may have moved on since the change was made.
   if (collection.id === remindersCollection.id) {
-    const isRescheduled =
-      type === 'insert' || ['startsAt', 'timeZone', 'recurrence'].some((field) => field in changes);
+    const isRescheduled = type === 'insert' || setsSchedule(changes);
     const sent = { ...changes, ...saveReminderSchema.parse(modified), nextAt: null };
     const { nextAt = modified.nextAt }: { nextAt?: unknown } = isRescheduled
       ? modified
@@ -1088,6 +1112,29 @@ function serverRow({ collection, key, globalKey }: PendingMutation): object {
         Object.assign(row, operation.value);
   // Newer than all of those.
   return Object.assign(row, taken?.changes);
+}
+
+/** All that the server has of a collection, as `serverRow` has one row. */
+function serverRows({ id, _state }: WritableCollection): ReadonlyMap<string, object> {
+  const rows = new Map<string, object>(
+    [..._state.syncedData.entries()].map(([key, row]) => [String(key), row]),
+  );
+  const change = (key: unknown, isDeleted: boolean, values: object) => {
+    if (isDeleted) rows.delete(String(key));
+    else rows.set(String(key), { ...rows.get(String(key)), ...values });
+  };
+  const taken = takenWrites
+    .shown()
+    .flatMap(({ mutations }) => mutations)
+    .filter(({ collection }) => collection.id === id);
+  for (const { key, type, modified } of taken) change(key, type === 'delete', modified);
+  for (const { operations } of _state.pendingSyncedTransactions)
+    for (const operation of operations)
+      if (operation.type === 'delete') rows.delete(String(operation.key));
+      else change(operation.key, false, operation.value);
+  // Newer than all of those.
+  for (const { key, changes } of taken) if (rows.has(String(key))) change(key, false, changes);
+  return rows;
 }
 
 /** One mutation's request, and the collections whose shapes will stream its transaction. */
@@ -1501,10 +1548,7 @@ function classifyWriteError(error: unknown, quiet: boolean): Error {
   if (error instanceof CompatibilityError) return new Error(error.message);
   if (error instanceof NonRetriableError) return reject(error.message, quiet);
   if (error instanceof z.ZodError) return reject('Invalid change', quiet);
-  if (error instanceof BlockedError) {
-    updateSyncStatus({ offline: false });
-    return error;
-  }
+  if (error instanceof BlockedError) return error;
   if (error instanceof ApiError) {
     if (error.status === 401) {
       // A replaced token says nothing about the current session; the retry sends the new one.
@@ -1515,9 +1559,9 @@ function classifyWriteError(error: unknown, quiet: boolean): Error {
       updateSyncStatus({ offline: true });
       return new Error('Server unavailable');
     }
+    if (!error.refused) return new BlockedError();
     // Refused, so the server is there, and no later success of this write will say so.
     updateSyncStatus({ offline: false });
-    if (!error.refused) return new BlockedError();
     // A 404 is an edit to something deleted on another device before it arrived.
     if (error.status === 404) return reject('It was deleted on another device.', quiet);
     return reject(writeRefusalMessage(error.message) ?? 'The server turned it down.', quiet);
@@ -1588,15 +1632,153 @@ function noteBlocked(id: string, [first, ...others]: PendingMutation[]) {
   if (blocked?.id !== id || blocked.label !== label) updateSyncStatus({ blocked: { id, label } });
 }
 
-/**
- * Drops a change that something in front of the server keeps refusing, and undoes it here, so that
- * the ones after it are sent. One that gets through after all before then stays.
- */
-export async function discardBlockedWrite(id: string) {
-  if (getSyncStatus().blocked?.id !== id) return;
-  discarded.add(id);
-  await sendAgain();
+/** What a discard takes along, for the question before it. */
+export interface Dependants {
+  /** The changes that cannot be without the discarded one. */
+  changes: number;
+  /** Those that can, but lose what they had of it, such as a status. */
+  trimmed: number;
+  /** The files that wait to be sent to a task or comment that will never be there. */
+  files: number;
+  /** Whether other changes wait, which are sent after it. */
+  hasOthers: boolean;
 }
+
+type IsLost = DiscardPlan<PendingMutation>['isLost'];
+/** The files that wait on this device, which `attachments.ts` keeps. */
+interface WaitingFiles {
+  count: (isLost: IsLost) => number;
+  drop: (isLost: IsLost) => Promise<void>;
+}
+let waitingFiles: WaitingFiles | null = null;
+/** The discards made as this page loaded, before that. */
+const lostEarlier: IsLost[] = [];
+export function keepsWaitingFiles(files: WaitingFiles) {
+  waitingFiles = files;
+  for (const isLost of lostEarlier.splice(0)) void dropFiles(isLost);
+}
+async function dropFiles(isLost: IsLost) {
+  if (!waitingFiles) lostEarlier.push(isLost);
+  await waitingFiles
+    ?.drop(isLost)
+    .catch((error) => console.warn('The files of a discarded change could not be removed', error));
+}
+
+/** What goes with a write if it is discarded now (`discardPlan.ts`), and the ones after it. */
+function discardPlan(id: string) {
+  const writes = queuedWrites();
+  const at = writes.findIndex((write) => write.id === id);
+  const later = writes.slice(at + 1).filter(({ mutations }) => mutations.length > 0);
+  const collections = new Map(Object.values(writableCollections).map((each) => [each.id, each]));
+  const plan = planDiscard<PendingMutation>({
+    discarded: writes[at]?.mutations ?? [],
+    later: later.map(({ mutations }) => mutations),
+    rows: (collectionId) => {
+      const collection = collections.get(collectionId);
+      return collection ? serverRows(collection) : new Map();
+    },
+    carriedBy,
+  });
+  return { write: writes[at], later, ...plan };
+}
+
+/** What else is lost if a write is discarded, as far as its user would miss it. */
+export function dependantsOf(id: string): Dependants {
+  const { later, outcomes, isLost } = discardPlan(id);
+  const asked = outcomes.filter((_, index) => later[index]?.metadata?.quiet !== true);
+  return {
+    changes: asked.filter((outcome) => outcome === 'gone').length,
+    trimmed: asked.filter((outcome) => outcome === 'less').length,
+    files: waitingFiles?.count(isLost) ?? 0,
+    hasOthers: asked.some((outcome) => outcome !== 'gone'),
+  };
+}
+
+/** The discards that are being made. */
+const dropping = new Map<string, Promise<void>>();
+
+/**
+ * Takes a discarded write out of the outbox, with what the server would refuse without it, and out
+ * of what stays of the writes after it. All at once, as `leaveOutbox` does.
+ */
+function dropDiscarded(id: string) {
+  let drop = dropping.get(id);
+  if (!drop) {
+    drop = dropNow(id);
+    dropping.set(id, drop);
+    // It can be tried again.
+    drop.catch(() => dropping.delete(id));
+  }
+  return drop;
+}
+
+async function dropNow(id: string) {
+  // While they are only counted, nobody has agreed to lose them.
+  if (mayNotSend(true)) await untilSignOutMark(() => !mayNotSend(true));
+  const { write, later, dropped, corrected, isLost } = discardPlan(id);
+  if (!write) return;
+  const changed = later.filter(({ mutations }) =>
+    mutations.some((mutation) => dropped.has(mutation) || corrected.has(mutation)),
+  );
+  for (const [mutation, correction] of corrected) Object.assign(mutation, correction);
+  const states = new Set([...corrected.keys()].map(({ collection }) => collection._state));
+  takeOut(id, write.mutations, new Set(write.mutations));
+  for (const { id: other, mutations } of changed)
+    takeOut(other, mutations, new Set(mutations.filter((mutation) => dropped.has(mutation))));
+  for (const state of states) state.recomputeOptimisticState(true);
+  const gone = [id, ...changed.filter(({ mutations }) => !mutations.length).map((each) => each.id)];
+  for (const each of gone) {
+    // Still in line, where nothing is left of them to send.
+    discarded.add(each);
+    settlePendingWrite(each);
+  }
+  if (getSyncStatus().blocked?.id === id) updateSyncStatus({ blocked: null });
+  const left = changed.filter(({ mutations }) => mutations.length > 0);
+  await outboxStorage
+    .replace(stored(left), ...gone.map(queuedKey))
+    // The next page discards it again (`isDiscarded`).
+    .catch((error) => console.warn('A discarded change could not be removed', error));
+  await dropFiles(isLost);
+}
+
+const isDiscarded = ({ metadata }: Pick<OfflineTransaction, 'metadata'>) =>
+  metadata?.discarded === true;
+
+/**
+ * Drops a change that something in front of the server keeps refusing, and undoes it here with what
+ * cannot be without it, so that the others are sent. Also when its last try failed in another way
+ * than the user was told of. One that gets through after all before then stays: `saved`.
+ */
+export async function discardBlockedWrite(id: string): Promise<'discarded' | 'saved'> {
+  const outcome = () => (discarded.has(id) ? 'discarded' : 'saved');
+  const write = queuedWrites().find((each) => each.id === id);
+  if (!write || isSettledWrite(id)) return outcome();
+  discarded.add(id);
+  // It may take until the try under way ends. A page that closes before then leaves it to the next.
+  write.metadata = Object.assign(write.metadata ?? {}, { discarded: true });
+  await Promise.all(
+    [...stored([write])].map(([key, value]) => outboxStorage.set(key, value)),
+  ).catch((error) => console.warn('A discard could not be stored', error));
+  // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to learn that a try is over.
+  const trying = executor['executor']?.executeAll().catch(() => {});
+  await Promise.race([trying, untilSettled(id)]);
+  // Without a connection there was none, and it can have failed as any other.
+  if (!isSettledWrite(id)) await dropDiscarded(id);
+  else await dropping.get(id);
+  sendAgain().catch(() => {});
+  return outcome();
+}
+
+const untilSettled = (id: string) =>
+  new Promise<void>((resolve) => {
+    const check = () => {
+      if (!isSettledWrite(id)) return;
+      stop();
+      resolve();
+    };
+    const stop = subscribeToSyncStatus(check);
+    check();
+  });
 
 /** Sends what waits, after a try that is under way, which can end in another wait. */
 async function sendAgain() {
@@ -1691,6 +1873,7 @@ const executor = startOfflineExecutor({
   onlineDetector,
   beforeRetry: (queued) => {
     countRestoredWrites(queued);
+    for (const write of queued) if (isDiscarded(write)) discarded.add(write.id);
     return orderQueuedWrites(queued);
   },
   onLeadershipChange: (isLeader) => updateSyncStatus({ sharedTab: !isLeader }),
@@ -1710,6 +1893,10 @@ function readOutbox() {
     .then(readQueue)
     .then(showInOrder)
     .then(keepTaken)
+    .then(() => {
+      // A page before this one closed as they were discarded. Not only once there is a connection.
+      for (const write of queuedWrites()) if (isDiscarded(write)) void dropDiscarded(write.id);
+    })
     .finally(() => {
       reading = null;
     });

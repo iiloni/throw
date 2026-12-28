@@ -61,8 +61,8 @@ export async function openLocalDatabase(
 }
 
 export interface OutboxStorage extends StorageAdapter {
-  /** Stores `entries` and deletes `key`, or does neither. */
-  replace: (entries: ReadonlyMap<string, string>, key: string) => Promise<void>;
+  /** Stores `entries` and deletes `keys`, or does neither. */
+  replace: (entries: ReadonlyMap<string, string>, ...keys: string[]) => Promise<void>;
   /** The writes the server has taken, kept in the same store. Null where nothing is. */
   taken: Omit<TakenStore, 'take'> | null;
 }
@@ -226,8 +226,8 @@ class IndexedDBOutbox extends IndexedDBAdapter implements OutboxStorage {
     if (this.isSigningOut()) throw new Error('This account is signing out.');
   }
 
-  replace(entries: ReadonlyMap<string, string>, key: string) {
-    if (key.startsWith(QUEUED)) this.gone.add(key);
+  replace(entries: ReadonlyMap<string, string>, ...keys: string[]) {
+    for (const key of keys) if (key.startsWith(QUEUED)) this.gone.add(key);
     return this.again(async () => {
       // Each time: the sign-out may be why the first connection was closed.
       this.refuseWhileSigningOut();
@@ -236,7 +236,7 @@ class IndexedDBOutbox extends IndexedDBAdapter implements OutboxStorage {
       // biome-ignore lint/complexity/useLiteralKeys: private.
       await this['waitForWrite'](store, () => {
         for (const [entry, value] of entries) if (!this.gone.has(entry)) store.put(value, entry);
-        store.delete(key);
+        for (const key of keys) store.delete(key);
       });
     });
   }
@@ -378,9 +378,9 @@ class MemoryStorage implements OutboxStorage {
   delete = async (key: string) => void this.entries.delete(key);
   keys = async () => [...this.entries.keys()];
   clear = async () => this.entries.clear();
-  replace = async (entries: ReadonlyMap<string, string>, key: string) => {
+  replace = async (entries: ReadonlyMap<string, string>, ...keys: string[]) => {
     for (const [entry, value] of entries) this.entries.set(entry, value);
-    this.entries.delete(key);
+    for (const key of keys) this.entries.delete(key);
   };
 }
 
