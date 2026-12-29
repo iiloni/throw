@@ -720,11 +720,24 @@ async function openBrowserDatabase(
   coordinator.publish = () => {};
   const subscribe = coordinator.subscribe.bind(coordinator);
   coordinator.subscribe = (collectionId) => subscribe(collectionId, () => {});
-  const { resolve, ...device } = orderedAdapters(
-    persistence,
-    (id, save) => navigator.locks.request(`${name}:${id}:save`, save),
-    onUnread,
-  );
+  let letGo = () => {};
+  const closed = new Promise<void>((resolve) => {
+    letGo = resolve;
+  });
+  /**
+   * What closing the database cuts off never ends. It gives up its turn all the same, or a tab that is
+   * stuck after that would keep the collection from the account's next session.
+   */
+  const inTurn: SaveQueue = (id, save) =>
+    new Promise((resolve, reject) => {
+      const work = () => {
+        const saving = save();
+        saving.then(resolve, reject);
+        return Promise.race([saving, closed]);
+      };
+      navigator.locks.request(`${name}:${id}:save`, work).catch(reject);
+    });
+  const { resolve, ...device } = orderedAdapters(persistence, inTurn, onUnread);
   return {
     persistence: {
       ...persistence,
@@ -741,7 +754,8 @@ async function openBrowserDatabase(
       // One that does not answer would keep the account from ever leaving. Its files cannot be
       // deleted then, which the next start does (`finishSignOuts`).
       await Promise.race([
-        database.close?.(),
+        // Only then can this page save nothing more, also if closing failed: its worker has ended.
+        Promise.resolve(database.close?.()).finally(letGo),
         new Promise((resolve) => setTimeout(resolve, CLOSE_MS)),
       ]);
       await removeBrowserDatabase(name, goesOn);

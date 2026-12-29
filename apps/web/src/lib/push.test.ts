@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Account } from './auth';
 
 const ada: Account = { user: { id: 'ada', name: 'Ada', email: 'ada@example.com' }, token: 'a' };
@@ -19,6 +19,7 @@ vi.mock('./compatibility', () => ({
 vi.mock('./auth', () => ({
   getAccounts: () => mocks.accounts,
   getSignedInUser: () => mocks.accounts[0]?.user ?? null,
+  removedKey: (userId: string) => `mark:${userId}`,
 }));
 vi.mock('./api', () => ({
   api: {
@@ -56,6 +57,7 @@ function browser() {
     };
     return self;
   }
+  const shown: { data: { userId: string }; close: () => void }[] = [];
   const pushManager = {
     getSubscription: async () => current,
     subscribe: vi.fn(async () => {
@@ -65,11 +67,13 @@ function browser() {
   };
   vi.stubGlobal('navigator', {
     ...navigator,
-    serviceWorker: { getRegistration: async () => ({ pushManager }) },
+    serviceWorker: {
+      getRegistration: async () => ({ pushManager, getNotifications: async () => shown }),
+    },
   });
   vi.stubGlobal('PushManager', class {});
   vi.stubGlobal('Notification', { permission: 'granted' });
-  return { pushManager, endpoint: () => current?.endpoint ?? null };
+  return { pushManager, shown, endpoint: () => current?.endpoint ?? null };
 }
 
 const savedFor = () => mocks.save.mock.calls.map(([, token]) => token);
@@ -146,7 +150,7 @@ describe('notifications for every account on the device', () => {
     const { endpoint } = browser();
     localStorage.setItem('throw-push:ada', 'true');
     await syncPush();
-    await leavePush(bob);
+    await leavePush(bob, async () => true);
     expect(mocks.remove).toHaveBeenCalledWith('https://push.example/1', 'b', expect.anything());
     expect(endpoint()).toBe('https://push.example/1');
     expect(localStorage.getItem('throw-push:bob')).not.toBe('true');
@@ -160,7 +164,7 @@ describe('notifications for every account on the device', () => {
     const { endpoint } = browser();
     localStorage.setItem('throw-push:ada', 'true');
     // Bob has not been saved yet, so only Ada carries the device's choice.
-    await leavePush(ada);
+    await leavePush(ada, async () => true);
     mocks.accounts = [bob];
     await syncPush();
     expect(endpoint()).not.toBeNull();
@@ -185,7 +189,7 @@ describe('notifications for every account on the device', () => {
     localStorage.setItem('throw-push:ada', 'true');
     await syncPush();
     mocks.remove.mockRejectedValue(new Error('offline'));
-    await leavePush(bob);
+    await leavePush(bob, async () => true);
     expect(endpoint()).toBeNull();
     // The account that stays subscribes again.
     mocks.accounts = [ada];
@@ -197,6 +201,8 @@ describe('notifications for every account on the device', () => {
     const { endpoint } = browser();
     localStorage.setItem('throw-push:ada', 'true');
     await syncPush();
+    localStorage.setItem('mark:ada', 'true');
+    localStorage.setItem('mark:bob', 'true');
     await stopRinging(bob);
     expect(mocks.remove).toHaveBeenCalledWith('https://push.example/1', 'b', expect.anything());
     expect(endpoint()).toBe('https://push.example/1');
@@ -213,6 +219,112 @@ describe('notifications for every account on the device', () => {
     await syncPush();
     await stopRinging(null);
     expect(endpoint()).toBeNull();
+  });
+});
+
+describe('an account that signs in again while a tab is stuck signing it out', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  /** Bob is leaving a browser that rings for him and Ada. */
+  async function ringing() {
+    const device = browser();
+    localStorage.setItem('throw-push:ada', 'true');
+    await syncPush();
+    localStorage.setItem('mark:bob', 'true');
+    const close = vi.fn();
+    device.shown.push({ data: { userId: 'bob' }, close });
+    return { ...device, close };
+  }
+
+  /** The tab sleeps while Bob signs in again elsewhere, and hears of that only once it is awake. */
+  async function sleepThroughSignIn(goOn: () => void) {
+    vi.setSystemTime(Date.now() + 60_000);
+    // What it waited for comes once it already looks for the mark.
+    await vi.advanceTimersByTimeAsync(100);
+    goOn();
+    await vi.advanceTimersByTimeAsync(800);
+    localStorage.removeItem('mark:bob');
+    await vi.advanceTimersByTimeAsync(10_000);
+  }
+
+  it('leaves the new session its notifications when it was waiting for its turn', async () => {
+    const { endpoint, close } = await ringing();
+    let save = () => {};
+    mocks.save.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        save = resolve;
+      }),
+    );
+    void syncPush();
+    const stopped = stopRinging(bob);
+    await vi.advanceTimersByTimeAsync(950);
+    await sleepThroughSignIn(save);
+    await stopped;
+    expect(close).not.toHaveBeenCalled();
+    expect(mocks.remove).not.toHaveBeenCalled();
+    expect(endpoint()).toBe('https://push.example/1');
+  });
+
+  it('leaves the browser its subscription when it was asking the server', async () => {
+    const { endpoint } = await ringing();
+    let fail = () => {};
+    mocks.remove.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        fail = () => reject(new Error('offline'));
+      }),
+    );
+    const stopped = stopRinging(bob);
+    await vi.advanceTimersByTimeAsync(950);
+    expect(mocks.remove).toHaveBeenCalledOnce();
+    await sleepThroughSignIn(fail);
+    await stopped;
+    expect(endpoint()).toBe('https://push.example/1');
+  });
+
+  it('leaves it also when the server never answered', async () => {
+    const { endpoint } = await ringing();
+    let answer = () => {};
+    mocks.remove.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const stopped = stopRinging(bob);
+    await vi.advanceTimersByTimeAsync(950);
+    await sleepThroughSignIn(() => {});
+    await stopped;
+    expect(endpoint()).toBe('https://push.example/1');
+    // The next in line can go on.
+    answer();
+  });
+
+  it.each([
+    ['its turn', 0],
+    ['the server is told', 1],
+    ['the browser drops the subscription', 2],
+  ])('takes nothing more of it from right before %s', async (_, steps) => {
+    const { endpoint, close } = await ringing();
+    mocks.remove.mockRejectedValue(new Error('offline'));
+    let left = steps;
+    await leavePush(bob, async () => left-- > 0);
+    expect(close).toHaveBeenCalledTimes(steps > 0 ? 1 : 0);
+    expect(mocks.remove).toHaveBeenCalledTimes(steps > 1 ? 1 : 0);
+    expect(endpoint()).toBe('https://push.example/1');
+  });
+
+  it('takes no longer over a server that never answers when no tab is stuck', async () => {
+    const { endpoint } = await ringing();
+    mocks.remove.mockImplementationOnce(
+      () => new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 5000)),
+    );
+    const stopped = vi.fn();
+    void stopRinging(bob).then(stopped);
+    await vi.advanceTimersByTimeAsync(4900);
+    expect(endpoint()).toBe('https://push.example/1');
+    await vi.advanceTimersByTimeAsync(200);
+    expect(endpoint()).toBeNull();
+    expect(stopped).toHaveBeenCalledOnce();
   });
 });
 

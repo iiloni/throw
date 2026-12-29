@@ -10,6 +10,7 @@ import {
   OPEN_TASK_MESSAGE,
   WHICH_ACCOUNT_MESSAGE,
 } from './notifications';
+import { type GoesOn, SETTLE_MS, stillMarked } from './signOutMark';
 import { createStore } from './store';
 
 /**
@@ -255,9 +256,10 @@ export function disablePush() {
  * reminders while the session still stands (ADR 0021). Not for long, though: a connection that
  * never answers must not hold up leaving. Offline, the browser drops the subscription itself
  * and the push service refuses what is still sent; the accounts that stay subscribe again at
- * the next launch.
+ * the next launch. Once the sign-out no longer `goesOn`, the account has signed in again, and what
+ * is here is the new session's.
  */
-export function leavePush(account: Account) {
+export function leavePush(account: Account, goesOn: GoesOn) {
   const { id } = account.user;
   const wanted = deviceWantsPush();
   // A mark left by an earlier sign-out that was cut short stays, for this account alone.
@@ -271,6 +273,7 @@ export function leavePush(account: Account) {
   }
   return inTurn(async () => {
     const worker = await registration();
+    if (!(await goesOn())) return;
     // Its reminders already showing would open an account that is no longer here.
     const shown = (await worker?.getNotifications?.().catch(() => [])) ?? [];
     for (const notification of shown) {
@@ -280,7 +283,7 @@ export function leavePush(account: Account) {
       }
     }
     const subscription = await worker?.pushManager.getSubscription();
-    if (!subscription) return;
+    if (!subscription || !(await goesOn())) return;
     const told =
       remindersSupported() &&
       (await api
@@ -299,14 +302,19 @@ export function leavePush(account: Account) {
       }
       return;
     }
+    if (!(await goesOn())) return;
     await subscription.unsubscribe().catch(() => {});
     writeItem(OWNERS_KEY, null);
   });
 }
 
-/** For a sign-out that knows no account to leave: the browser stops taking anyone's pushes. */
-export async function dropPushSubscription() {
+/**
+ * The browser stops taking anyone's pushes: for a sign-out that knows no account to leave, or whose
+ * account could not be taken off in time.
+ */
+export async function dropPushSubscription(goesOn: GoesOn = async () => true) {
   const subscription = await (await registration())?.pushManager.getSubscription();
+  if (!(await goesOn())) return;
   await subscription?.unsubscribe().catch(() => {});
   writeItem(OWNERS_KEY, null);
 }
@@ -329,14 +337,24 @@ export async function stopRinging(account: Account | null) {
     await dropPushSubscription().catch(() => undefined);
     return;
   }
+  // In line: of two that ask as this tab wakes, the second would not wait for what the first does.
+  const look = stillMarked(account.user.id);
+  let looking = Promise.resolve(true);
+  const goesOn = () => {
+    looking = looking.then(look);
+    return looking;
+  };
+  // Often enough that only a tab that slept has to wait before a step.
+  const looks = setInterval(goesOn, SETTLE_MS);
   const left = await Promise.race([
-    leavePush(account).then(
+    leavePush(account, goesOn).then(
       () => true,
       () => false,
     ),
     new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 5000)),
   ]);
-  if (!left) await dropPushSubscription().catch(() => undefined);
+  clearInterval(looks);
+  if (!left) await dropPushSubscription(goesOn).catch(() => undefined);
 }
 
 /**
