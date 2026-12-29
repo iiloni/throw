@@ -17,6 +17,8 @@ import {
 } from 'lucide-react';
 import {
   AnimatePresence,
+  cancelFrame,
+  frame,
   motion,
   useIsPresent,
   useMotionValue,
@@ -152,25 +154,22 @@ function Swap({
   const stopRevealing = useRef<() => void>(undefined);
   if (shown.current !== swapKey && !ghost.current && content.current && !reducedMotion)
     ghost.current = content.current.cloneNode(true) as HTMLElement;
-  const settle = useCallback(() => {
-    stopSteady(room);
+  const release = useCallback(() => {
     springing.current = false;
     box.current?.style.removeProperty('height');
     box.current?.style.removeProperty('overflow');
-  }, [room]);
+  }, []);
   // By painted frames: the editor swapped in takes a frame or two to mount, which would
   // otherwise come out of the start of the spring.
-  const springTo = useCallback(
-    (to: number) => {
-      springing.current = true;
-      if (box.current) {
-        box.current.style.overflow = 'clip';
-        box.current.style.height = `${room.get()}px`;
-      }
-      animateSteadySpring(room, to, springs.pane).then(settle);
-    },
-    [room, settle],
-  );
+  const spring = useCallback(() => {
+    if (measured.current !== undefined)
+      animateSteadySpring(room, measured.current, springs.pane).then(release);
+  }, [room, release]);
+  const settle = useCallback(() => {
+    cancelFrame(spring);
+    stopSteady(room);
+    release();
+  }, [room, spring, release]);
   useLayoutEffect(() => {
     const element = content.current;
     // Only a swap measures here. Reading the layout on any other render (a tab switch above)
@@ -192,7 +191,14 @@ function Swap({
     const to = element.offsetHeight;
     measured.current = to;
     if (!animate || Math.abs(from - to) < 1) settle();
-    else springTo(to);
+    else {
+      springing.current = true;
+      stopSteady(room);
+      // Sets off once a frame has drawn the old height, as Motion does for a height of `auto`: a
+      // comment posted opens its room as the composer folds, and a fold a frame ahead of it leaves
+      // the thread too short to stay scrolled where it is, which drops the comments above (THR-434).
+      frame.postRender(spring);
+    }
     if (old && box.current && typeof old.animate === 'function') {
       for (const node of [old, ...old.querySelectorAll('[id], [contenteditable]')]) {
         node.removeAttribute('id');
@@ -224,7 +230,7 @@ function Swap({
     const started = performance.now();
     let last = started;
     let keyboard = keyboardInset();
-    let frame = requestAnimationFrame(function follow(now) {
+    let following = requestAnimationFrame(function follow(now) {
       // A panel closing around it is on its way out, not to be scrolled to.
       if (target.closest('[inert]')) return stopRevealing.current?.();
       const by = revealDistance(target, area);
@@ -236,7 +242,7 @@ function Swap({
       if (by > 0.5)
         area.scrollTop += along + (by - along) * (1 - Math.exp(-(now - last) / REVEAL_EASE_MS));
       last = now;
-      if (now - started < REVEAL_MS || springing.current) frame = requestAnimationFrame(follow);
+      if (now - started < REVEAL_MS || springing.current) following = requestAnimationFrame(follow);
       else stopRevealing.current?.();
     });
     // The reader's own scroll ends it.
@@ -244,7 +250,7 @@ function Swap({
     area.addEventListener('wheel', stop, { once: true, passive: true });
     area.addEventListener('touchstart', stop, { once: true, passive: true });
     stopRevealing.current = () => {
-      cancelAnimationFrame(frame);
+      cancelAnimationFrame(following);
       delete area.dataset.revealing;
       area.removeEventListener('wheel', stop);
       area.removeEventListener('touchstart', stop);
@@ -262,12 +268,15 @@ function Swap({
     const element = content.current;
     if (!element || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => {
-      measured.current = element.offsetHeight;
-      if (springing.current) springTo(measured.current);
+      const height = element.offsetHeight;
+      // Told of the content a swap has just measured, too.
+      if (height === measured.current) return;
+      measured.current = height;
+      if (springing.current) spring();
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [springTo]);
+  }, [spring]);
   useLayoutEffect(
     () => () => {
       settle();
