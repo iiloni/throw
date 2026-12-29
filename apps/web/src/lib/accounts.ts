@@ -353,12 +353,16 @@ const SERVER_WAIT_MS = 5000;
  * keeps the session until it expires; the device forgets it either way. `endSession` is asked
  * even with no time left, and has to outlive the page.
  */
-async function leaveServer(account: Account | null, endSession: () => Promise<unknown>) {
+async function leaveServer(
+  account: Account | null,
+  userId: string | undefined,
+  endSession: () => Promise<unknown>,
+) {
   const timeUp = after(SERVER_WAIT_MS);
   // While the session still stands, so the server stops sending this browser its reminders
   // (ADR 0021). The accounts that stay keep ringing. A server that does not answer takes up all
   // the time, and the browser then needs a moment to drop its subscription instead.
-  const quiet = stopRinging(account).catch((error: unknown) => {
+  const quiet = stopRinging(account, userId).catch((error: unknown) => {
     console.error('Could not stop reminders for the account', error);
   });
   await Promise.race([quiet, after(SERVER_WAIT_MS + 1000)]);
@@ -379,7 +383,7 @@ export async function signOutAccount(
   let inUse = false;
   const unsent = await whileSigningOut(id, agreed, async () => {
     const goesOn = stillMarked(id);
-    await leaveServer(account, () =>
+    await leaveServer(account, id, () =>
       fetch(`${getServerUrl()}/api/auth/sign-out`, {
         method: 'POST',
         // The browser's own cookie is another account's session.
@@ -421,7 +425,8 @@ export async function signOutCurrentAccount(agreed: number | null = null): Promi
   const leave = async () => {
     // Nobody is known to sign in again without a user.
     const goesOn = user ? stillMarked(user.id) : async () => true;
-    await leaveServer(getAccounts().find(({ user: { id } }) => id === user?.id) ?? null, () =>
+    const account = getAccounts().find(({ user: { id } }) => id === user?.id) ?? null;
+    await leaveServer(account, user?.id, () =>
       authClient.signOut({ fetchOptions: { auth: { type: 'Bearer', token }, keepalive: true } }),
     );
     const clean = async () => {

@@ -273,9 +273,9 @@ export function leavePush(account: Account, goesOn: GoesOn) {
   }
   return inTurn(async () => {
     const worker = await registration();
-    if (!(await goesOn())) return;
     // Its reminders already showing would open an account that is no longer here.
     const shown = (await worker?.getNotifications?.().catch(() => [])) ?? [];
+    if (!(await goesOn())) return;
     for (const notification of shown) {
       const data: unknown = notification.data;
       if (data && typeof data === 'object' && 'userId' in data && data.userId === id) {
@@ -312,7 +312,7 @@ export function leavePush(account: Account, goesOn: GoesOn) {
  * The browser stops taking anyone's pushes: for a sign-out that knows no account to leave, or whose
  * account could not be taken off in time.
  */
-export async function dropPushSubscription(goesOn: GoesOn = async () => true) {
+export async function dropPushSubscription(goesOn: GoesOn) {
   const subscription = await (await registration())?.pushManager.getSubscription();
   if (!(await goesOn())) return;
   await subscription?.unsubscribe().catch(() => {});
@@ -321,9 +321,10 @@ export async function dropPushSubscription(goesOn: GoesOn = async () => true) {
 
 /**
  * Stops this browser ringing for an account that is signing out, within five seconds; if the
- * server cannot be told in time, the browser drops its subscription altogether.
+ * server cannot be told in time, the browser drops its subscription altogether. `userId` is whose
+ * sign-out it is, also if the account is no longer listed.
  */
-export async function stopRinging(account: Account | null) {
+export async function stopRinging(account: Account | null, userId = account?.user.id) {
   if (android()) {
     const bridge = await native();
     // Clearing turns them off for the phone. A mark left by an earlier sign-out that was cut short
@@ -333,17 +334,18 @@ export async function stopRinging(account: Account | null) {
     return bridge.clear(account?.user.id);
   }
   if (!supported()) return;
-  if (!account) {
-    await dropPushSubscription().catch(() => undefined);
-    return;
-  }
-  // In line: of two that ask as this tab wakes, the second would not wait for what the first does.
-  const look = stillMarked(account.user.id);
+  // Nobody is known to sign in again without a user.
+  const look = userId === undefined ? async () => true : stillMarked(userId);
   let looking = Promise.resolve(true);
+  // In line: of two that ask as this tab wakes, the second would not wait for what the first does.
   const goesOn = () => {
     looking = looking.then(look);
     return looking;
   };
+  if (!account) {
+    await dropPushSubscription(goesOn).catch(() => undefined);
+    return;
+  }
   // Often enough that only a tab that slept has to wait before a step.
   const looks = setInterval(goesOn, SETTLE_MS);
   const left = await Promise.race([

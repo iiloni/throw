@@ -313,6 +313,22 @@ describe('an account that signs in again while a tab is stuck signing it out', (
     expect(endpoint()).toBe('https://push.example/1');
   });
 
+  it('leaves it also when another tab had taken the account off the list', async () => {
+    const { endpoint, pushManager } = await ringing();
+    const current = await pushManager.getSubscription();
+    let find = () => {};
+    vi.spyOn(pushManager, 'getSubscription').mockReturnValueOnce(
+      new Promise((resolve) => {
+        find = () => resolve(current);
+      }),
+    );
+    const stopped = stopRinging(null, 'bob');
+    await vi.advanceTimersByTimeAsync(100);
+    await sleepThroughSignIn(find);
+    await stopped;
+    expect(endpoint()).toBe('https://push.example/1');
+  });
+
   it('takes no longer over a server that never answers when no tab is stuck', async () => {
     const { endpoint } = await ringing();
     mocks.remove.mockImplementationOnce(
