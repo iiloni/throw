@@ -71,14 +71,24 @@ export async function withLock<T>(name: string, work: () => Promise<T> | T): Pro
  */
 export type GoesOn = () => Promise<boolean>;
 
+/** How often to wait at most: the browser can be late with every timer of a tab that is hidden. */
+const MOST_SETTLES = 3;
+
 /** `GoesOn` for work that begins now, for as long as the account has `mark`. */
 export function stillMarked(userId: string, mark = LEAVING): GoesOn {
   let looked = Date.now();
+  // Shared, as steps that run side by side can ask at once.
+  let settling: Promise<void> | null = null;
   return async () => {
     // This tab may have been asleep since, or in here, and not have heard yet of what others did.
-    while (Date.now() - looked > 2 * SETTLE_MS) {
-      looked = Date.now();
-      await settle();
+    for (let waits = 0; waits < MOST_SETTLES; waits += 1) {
+      if (!settling && Date.now() - looked <= 2 * SETTLE_MS) break;
+      const from = Date.now();
+      settling ??= settle().then(() => {
+        looked = from;
+        settling = null;
+      });
+      await settling;
     }
     looked = Date.now();
     return readMark(userId) === mark;

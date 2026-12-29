@@ -335,13 +335,7 @@ export async function stopRinging(account: Account | null, userId = account?.use
   }
   if (!supported()) return;
   // Nobody is known to sign in again without a user.
-  const look = userId === undefined ? async () => true : stillMarked(userId);
-  let looking = Promise.resolve(true);
-  // In line: of two that ask as this tab wakes, the second would not wait for what the first does.
-  const goesOn = () => {
-    looking = looking.then(look);
-    return looking;
-  };
+  const goesOn = userId === undefined ? async () => true : stillMarked(userId);
   if (!account) {
     await dropPushSubscription(goesOn).catch(() => undefined);
     return;

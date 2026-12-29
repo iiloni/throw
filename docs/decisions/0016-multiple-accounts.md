@@ -123,6 +123,7 @@ out again too.
 - Whoever deletes looks for the marker before each step (`stillMarked`), and deletes nothing more once it is
   gone. If its last look is more than two seconds old, the tab may just have woken up, so it gives other tabs'
   changes a second to arrive first. That makes a sign-out a second longer when the server is slow to answer.
+  The browser can be late with every timer of a hidden tab, so it waits three times at most before it looks.
   A count of the changes that was stuck asks its user again.
 - So does whoever takes the account off the browser's notifications (`stopRinging` in `lib/push.ts`), which
   can be the new session's by then. It looks every second while it waits, so that a server that does not
