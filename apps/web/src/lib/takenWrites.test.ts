@@ -238,7 +238,6 @@ describe('a page that opens after a write was taken', () => {
       throw new DOMException('Full', 'QuotaExceededError');
     };
     expect(await page.take('w', 'mine', 7)).toBe(false);
-    expect(page.writes.isForgotten('w')).toBe(false);
     // As `FinishedWrites` does once there is room.
     kept.taken.set('w', late);
     page.stream(at('11_0'), { id: 'a', text: 'theirs' });
@@ -247,7 +246,27 @@ describe('a page that opens after a write was taken', () => {
     page.stream(at('12_0'), { id: 'a', text: 'mine' }, 7);
     await settle();
     expect(kept.taken.size).toBe(0);
-    expect(page.writes.isForgotten('w')).toBe(true);
+  });
+
+  it.each([
+    ['drops one that waits for room', true, 0],
+    ['leaves one that another tab may have moved', false, 1],
+  ])('%s once it is given up in another log', async (_, waits, left) => {
+    const kept = device();
+    kept.saved.position = at('10_0');
+    const { revise } = kept.store;
+    kept.store.revise = (id, change) => revise(id, (value) => change(value, waits));
+    const page = kept.open();
+    expect(await page.take('w', 'mine', 7)).toBe(true);
+    // The device does not say which log its rows are of, so the place in the first one stays.
+    kept.unread.add('notes');
+    page.stream(at('3_0', 'other'), { id: 'a', text: 'old' });
+    await settle();
+    expect(kept.taken.get('w')).toContain('10_0');
+    await vi.advanceTimersByTimeAsync(GIVE_UP_MS);
+    page.stream(at('4_0', 'other'), { id: 'a', text: 'old' });
+    await settle();
+    expect(kept.taken.size).toBe(left);
   });
 
   it('never shows it over a newer edit of another device', async () => {
