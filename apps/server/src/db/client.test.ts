@@ -444,8 +444,11 @@ describe('with several hosts', () => {
   const sockets = new Set<Socket>();
   /** Whether the first host turns connections away, as while it starts. */
   let refuses = false;
-  /** Whether it is cut off at each query. */
+  /** Whether it is cut off at each query, and what it says before that. */
   let isCut = false;
+  let farewell = '';
+  /** The connection that was last asked to listen. */
+  let listening: Socket | undefined;
   /** Whether it answers nobody, and closes nothing. */
   let isSilent = false;
   /** The connections with a query that it left without an answer. */
@@ -462,8 +465,9 @@ describe('with several hosts', () => {
           socket,
           (query, on) => {
             asked.push(name);
+            if (/listen/.test(query)) listening = on;
             if (name === 'first' && isSilent) return void waiting.push(on);
-            if (name === 'first' && isCut) on.destroy();
+            if (name === 'first' && isCut) on.end(farewell, 'latin1');
             else answer(query, on);
           },
           (on) => {
@@ -497,6 +501,8 @@ describe('with several hosts', () => {
     asked.length = 0;
     refuses = false;
     isCut = false;
+    farewell = '';
+    listening = undefined;
     isSilent = false;
     waiting.length = 0;
     ignored.length = 0;
@@ -532,6 +538,36 @@ describe('with several hosts', () => {
     isCut = false;
     await sql.unsafe('SELECT again');
     expect(asked).toEqual(['first', 'first', 'first']);
+    expect(uncaught).toEqual([]);
+  });
+
+  it('stays with the first when only the connection that listens is lost', async () => {
+    const { sql } = await connectToBoth();
+    await sql.listen('made up', () => {});
+    listening!.destroy();
+    // The package listens again by itself, and others need connections too.
+    await expect.poll(() => asked.length, SOON).toBe(2);
+    await Promise.all([sql.unsafe('SELECT one'), sql.unsafe('SELECT two')]);
+    expect(new Set(asked)).toEqual(new Set(['first']));
+    expect(uncaught).toEqual([]);
+  });
+
+  it('stays with the first when connections close that were made after it had stopped', async () => {
+    const { sql } = await connectToBoth({ max: 2 });
+    const askBoth = () =>
+      Promise.allSettled([sql.unsafe('SELECT one'), sql.unsafe('SELECT two')]).then((outcomes) =>
+        outcomes.map(({ status }) => status),
+      );
+    isCut = true;
+    farewell = error('FATAL', '57P01');
+    expect(await askBoth()).toEqual(['rejected', 'rejected']);
+    isCut = false;
+    // What was said to those before is kept for the next. So these are sent again, maybe both on one.
+    expect(await askBoth()).toEqual(['fulfilled', 'fulfilled']);
+    cut();
+    await settled();
+    expect(await askBoth()).toEqual(['fulfilled', 'fulfilled']);
+    expect(new Set(asked)).toEqual(new Set(['first']));
     expect(uncaught).toEqual([]);
   });
 

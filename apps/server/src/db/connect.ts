@@ -53,6 +53,7 @@ export function connect(url: string, options: postgres.Options<Record<string, ne
     types: { arrays },
     socket: (to: Address) => sockets.open(to),
   } as unknown as postgres.Options<Record<string, never>>) as postgres.Sql;
+  if (sql.options.host.length > 1) sockets.noteLetIn(sql);
   const held = holdWhileClosing(sql, sockets);
   endCutTransactions(sql, sockets);
   return held;
@@ -70,8 +71,9 @@ const unanswered = () =>
     code: 'ECONNRESET',
   });
 
-/** A connection from when it is opened. Postgres has let it in once a query is sent on it. */
+/** A connection from when it is opened. */
 type Opened = {
+  /** Whether Postgres has let it in. */
   isLetIn: boolean;
   /** Fails its first query, until that has an answer. */
   fail?: () => void;
@@ -83,8 +85,8 @@ class Sockets {
   /** Which host is used, of several in the URL: the first until one lets no connection in. */
   private at = 0;
   /**
-   * With several hosts, the connection whose events are being handled. The package sends the first query
-   * on one as it hears that Postgres has let it in, and does not say which connection that is.
+   * With several hosts, the connection whose events are being handled. The package does not say which
+   * one it is that Postgres has let in, or that it sends a query on.
    */
   readonly current = new AsyncLocalStorage<Opened | undefined>();
 
@@ -125,6 +127,28 @@ class Sockets {
     return socket;
   }
 
+  /** To be called while the package handles that a connection was let in. */
+  letIn() {
+    const opened = this.current.getStore();
+    if (opened) opened.isLetIn = true;
+  }
+
+  /**
+   * Hears of each connection that is let in, also of the one that `sql.listen` makes for itself. The
+   * package then sets how many tries have failed to 0, right after it has sent the first query.
+   */
+  noteLetIn(sql: postgres.Sql) {
+    const { shared } = sql.options as unknown as { shared: { retries: number } };
+    let { retries } = shared;
+    Object.defineProperty(shared, 'retries', {
+      get: () => retries,
+      set: (failed: number) => {
+        retries = failed;
+        if (failed === 0) this.letIn();
+      },
+    });
+  }
+
   get closing() {
     return [...this.all].some((socket) => socket.destroyed);
   }
@@ -155,7 +179,6 @@ function watchFirst(query: Query, current: Sockets['current']) {
       const opened = current.getStore();
       if (!opened || opened.isLetIn) return;
       first = opened;
-      opened.isLetIn = true;
       opened.fail = () => query.reject(unanswered());
     },
   });
@@ -201,6 +224,9 @@ function holdWhileClosing(sql: postgres.Sql, sockets: Sockets) {
       if (query.state) used.add(query.state);
       else if (error instanceof postgres.PostgresError && used.size > 0) {
         used.delete(used.values().next().value);
+        // The package names the first query that it fails with an error. One that was sent before means
+        // that the error is an old one, and that this connection was let in.
+        if ((error as { query?: string }).query !== undefined) sockets.letIn();
         return send();
       }
       reject(error);
