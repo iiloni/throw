@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Socket } from 'node:net';
 import { setImmediate as nextTurn, setTimeout as pause } from 'node:timers/promises';
 import postgres from 'postgres';
@@ -30,7 +31,7 @@ const arrays = {
 };
 
 /**
- * Opens connections to Postgres whose loss fails the queries on them, and nothing else. In three
+ * Opens connections to Postgres whose loss fails the queries on them, and nothing else. In four
  * places the `postgres` package does more when a connection is cut:
  *
  * - Its own query for the types of arrays, right after it connects, throws where nobody can catch
@@ -39,6 +40,8 @@ const arrays = {
  * - Until a connection that is gone says so, in the same turn of the event loop, it is still given
  *   queries. They would be answered with nothing, as if they had been run, or hold the connection up
  *   for good. The next can also fail with an error that was meant for the last (`holdWhileClosing`).
+ * - With several hosts, the first query on a connection that is lost gets no error. It is answered with
+ *   nothing too, once that has connected again (`watchFirst`).
  *
  * Do not use `sql.reserve()`: without that first query it never answers on a new connection.
  */
@@ -67,31 +70,45 @@ const unanswered = () =>
     code: 'ECONNRESET',
   });
 
+/** A connection from when it is opened. Postgres has let it in once a query is sent on it. */
+type Opened = {
+  isLetIn: boolean;
+  /** Fails its first query, until that has an answer. */
+  fail?: () => void;
+};
+
 /** The connections' sockets, to tell when one is gone that the package still takes for open. */
 class Sockets {
   private readonly all = new Set<Socket>();
   /** Which host is used, of several in the URL: the first until one lets no connection in. */
   private at = 0;
-  /** How many queries were sent, on any connection. One is sent only once Postgres has let that in. */
-  sent = 0;
+  /**
+   * With several hosts, the connection whose events are being handled. The package sends the first query
+   * on one as it hears that Postgres has let it in, and does not say which connection that is.
+   */
+  readonly current = new AsyncLocalStorage<Opened | undefined>();
 
   /** As the package does it. It goes on at once, and what it writes waits until this is connected. */
   open({ host, port, path, target_session_attrs: only }: Address) {
     const socket = new Socket();
-    const { at, sent } = this;
+    const { at } = this;
+    const opened: Opened = { isLetIn: false };
+    // Also for what the package does next, which with TLS is to make another socket of it.
+    if (port.length > 1) this.current.enterWith(opened);
     this.all.add(socket);
     // Not a listener: for TLS, the package takes them all away.
     const emit = socket.emit.bind(socket) as (event: string, ...args: unknown[]) => boolean;
     socket.emit = (event: string, ...args: unknown[]) => {
       if (event === 'close') {
         this.all.delete(socket);
-        // One that starts, stops or is full answers too, but with an error. One that has vanished
-        // never does, and queries may still be sent on older connections to it. The package also
-        // leaves one that is not of the kind asked for.
-        const isLetIn = socket.bytesRead > 0 && sent !== this.sent;
-        if (at === this.at && (!isLetIn || only)) this.at = (at + 1) % port.length;
+        // One that starts, stops, is full or has vanished lets nobody in, though older connections to
+        // it may still work. The package also leaves one that is not of the kind asked for.
+        if (at === this.at && (!opened.isLetIn || only)) this.at = (at + 1) % port.length;
       }
-      return emit(event, ...args);
+      const isHeard = emit(event, ...args);
+      // After the package, which fails it by itself in a transaction.
+      if (event === 'close') opened.fail?.();
+      return isHeard;
     };
     // Postgres never closes only its own side. What is written after that would reach nobody. One that
     // closes without a word is a proxy that has no Postgres. The package would try that again at once
@@ -120,6 +137,41 @@ class Sockets {
 }
 
 /**
+ * Notes when a query is the first on its connection, and has it fail if that is lost before it has an
+ * answer. The package leaves such an error out while there is another host to try.
+ */
+function watchFirst(query: Query, current: Sockets['current']) {
+  const { handler, resolve, reject } = query;
+  let { state } = query;
+  let first: Opened | undefined;
+  const answered = () => {
+    if (first) first.fail = undefined;
+  };
+  // The package sets it as it sends the query.
+  Object.defineProperty(query, 'state', {
+    get: () => state,
+    set: (connection: unknown) => {
+      state = connection;
+      const opened = current.getStore();
+      if (!opened || opened.isLetIn) return;
+      first = opened;
+      opened.isLetIn = true;
+      opened.fail = () => query.reject(unanswered());
+    },
+  });
+  // It may be asked while another connection fails, and go out at once on one that is open.
+  query.handler = () => current.run(undefined, () => handler(query));
+  query.resolve = (result) => {
+    answered();
+    resolve(result);
+  };
+  query.reject = (error) => {
+    answered();
+    reject(error);
+  };
+}
+
+/**
  * Has a query wait while a connection closes, which it could be given to. And sends it after all when
  * it fails with what Postgres said to another: the package keeps an error that nothing followed before
  * the connection was cut, and fails the first query with it once it has connected again.
@@ -131,19 +183,13 @@ function holdWhileClosing(sql: postgres.Sql, sockets: Sockets) {
    * runs out of these, and the query fails.
    */
   const used = new Set<unknown>();
+  const hasSeveralHosts = sql.options.host.length > 1;
 
   const held = <Result>(asked: Result) => {
     if (!(asked instanceof Promise)) return asked;
     const query = asked as unknown as Query;
+    if (hasSeveralHosts) watchFirst(query, sockets.current);
     const { handler, resolve, reject } = query;
-    let { state } = query;
-    Object.defineProperty(query, 'state', {
-      get: () => state,
-      set: (connection: unknown) => {
-        state = connection;
-        sockets.sent++;
-      },
-    });
     const send = () =>
       sockets.closing ? void sockets.closed().then(() => handler(query)) : handler(query);
     query.handler = send;

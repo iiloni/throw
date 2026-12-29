@@ -114,6 +114,8 @@ function ownSockets() {
   };
 }
 const LOST = /CONNECTION_CLOSED|ECONNRESET/;
+/** By its code, which not every message names. */
+const lost = { code: expect.stringMatching(LOST) };
 
 // An error that nobody catches ends the server, and these come from inside the `postgres` package.
 describe.each(Object.entries(ENDINGS))('when Postgres goes away and %s', (_, end) => {
@@ -444,10 +446,13 @@ describe('with several hosts', () => {
   let refuses = false;
   /** Whether it is cut off at each query. */
   let isCut = false;
-  /** Whether it has vanished: it closes nothing, and never answers. */
+  /** Whether it answers nobody, and closes nothing. */
   let isSilent = false;
-  /** How many connections it got since. */
-  let ignored = 0;
+  /** The connections with a query that it left without an answer. */
+  const waiting: Socket[] = [];
+  /** The new connections that it got since, and what it says to them all the same. */
+  const ignored: Socket[] = [];
+  let greeting = '';
 
   async function connectToBoth(options?: Parameters<typeof import('./connect').connect>[1]) {
     const listen = async (name: string) => {
@@ -457,13 +462,15 @@ describe('with several hosts', () => {
           socket,
           (query, on) => {
             asked.push(name);
-            if (name === 'first' && isSilent) return;
+            if (name === 'first' && isSilent) return void waiting.push(on);
             if (name === 'first' && isCut) on.destroy();
             else answer(query, on);
           },
           (on) => {
-            if (name === 'first' && isSilent) ignored++;
-            else if (name === 'first' && refuses) on.end(error('FATAL', '57P03'), 'latin1');
+            if (name === 'first' && isSilent) {
+              ignored.push(on);
+              on.write(greeting, 'latin1');
+            } else if (name === 'first' && refuses) on.end(error('FATAL', '57P03'), 'latin1');
             else welcome(on);
           },
         );
@@ -491,7 +498,9 @@ describe('with several hosts', () => {
     refuses = false;
     isCut = false;
     isSilent = false;
-    ignored = 0;
+    waiting.length = 0;
+    ignored.length = 0;
+    greeting = '';
   });
 
   it('uses the first until it is gone', async () => {
@@ -515,38 +524,71 @@ describe('with several hosts', () => {
     isCut = true;
     const { sql } = await connectToBoth();
     const closed = ownSockets();
-    // Not waited for: with several hosts, the package never answers the first query of a connection
-    // that is lost.
-    sql
-      .unsafe('SELECT one')
-      .execute()
-      .catch(() => {});
-    await expect.poll(() => asked, SOON).toEqual(['first']);
+    // The package would answer it with nothing, as if it had been run, once it has connected again.
+    await expect(sql.unsafe('SELECT one')).rejects.toMatchObject(lost);
+    await expect(sql.begin(async () => {})).rejects.toMatchObject(lost);
+    expect(asked).toEqual(['first', 'first']);
     await closed();
     isCut = false;
     await sql.unsafe('SELECT again');
-    expect(asked).toEqual(['first', 'first']);
+    expect(asked).toEqual(['first', 'first', 'first']);
     expect(uncaught).toEqual([]);
   });
 
-  it('uses the next once the first has vanished, though connections to it are still open', async () => {
-    const { sql } = await connectToBoth({ max: 2, connect_timeout: 1 });
+  /** Has a query wait for a new connection to the first host while an older one still works. */
+  async function askForAnother(sql: Sql) {
     await sql.unsafe('SELECT one');
     isSilent = true;
-    const ask = () => sql.unsafe('SELECT lost').execute();
-    // On the connection that is open, which nobody closes.
-    ask().catch(() => {});
-    await expect.poll(() => asked.length, SOON).toBe(2);
-    const refused = expect(ask()).rejects.toMatchObject({ code: 'CONNECT_TIMEOUT' });
-    await expect.poll(() => ignored, SOON).toBe(1);
-    // There are no more connections to open, so this goes out on the first one too.
-    ask().catch(() => {});
-    await expect.poll(() => asked.length, SOON).toBe(3);
-    await refused;
+    const late = sql.unsafe('SELECT late').execute();
+    await expect.poll(() => waiting.length, SOON).toBe(1);
+    const next = sql.unsafe('SELECT next').execute();
+    next.catch(() => {});
+    await expect.poll(() => ignored.length, SOON).toBe(1);
+    // An answer that was on its way arrives, and the older connection is free again.
+    answer('SELECT late', waiting[0]!);
+    await late;
+    // In an object, or it would be waited for here.
+    return { next };
+  }
+
+  it.each([
+    ['', ''],
+    [' after a few words', WELCOME.slice(0, 9)],
+  ])(
+    'uses the next once the first has vanished%s, though connections to it are still open',
+    async (_, words) => {
+      greeting = words;
+      const { sql } = await connectToBoth({ max: 2, connect_timeout: 1 });
+      const { next } = await askForAnother(sql);
+      sql
+        .unsafe('SELECT lost')
+        .execute()
+        .catch(() => {});
+      await expect.poll(() => waiting.length, SOON).toBe(2);
+      await expect(next).rejects.toMatchObject({ code: 'CONNECT_TIMEOUT' });
+      await sql.unsafe('SELECT again');
+      expect(asked).toEqual(['first', 'first', 'first', 'second']);
+      expect(uncaught).toEqual([]);
+    },
+    15_000,
+  );
+
+  it('uses the next once the first is full, and runs what waited on an older connection', async () => {
+    const { sql } = await connectToBoth({ max: 2 });
+    const { next } = await askForAnother(sql);
+    ignored[0]!.end(error('FATAL', '53300'), 'latin1');
+    // Asked again, on the connection that is open. It stays so when the refused one has closed.
+    await expect.poll(() => waiting.length, SOON).toBe(2);
+    await settled();
+    answer('SELECT next', waiting[1]!);
+    await next;
+    isSilent = false;
+    cut();
+    await settled();
     await sql.unsafe('SELECT again');
     expect(asked).toEqual(['first', 'first', 'first', 'second']);
     expect(uncaught).toEqual([]);
-  }, 15_000);
+  });
 
   it('uses the next while the first turns connections away', async () => {
     refuses = true;
@@ -558,7 +600,11 @@ describe('with several hosts', () => {
   }, 10_000);
 });
 
-it('works over TLS, also after a cut', async () => {
+it.each([
+  ['one host', ''],
+  // Nothing listens there.
+  ['the first of several hosts', ',127.0.0.1:1'],
+])('works over TLS with %s, also after a cut', async (_, others) => {
   const dir = await mkdtemp(join(tmpdir(), 'throw-tls-'));
   const [key, cert] = [join(dir, 'key.pem'), join(dir, 'cert.pem')];
   execFileSync(
@@ -589,8 +635,8 @@ it('works over TLS, also after a cut', async () => {
   }).listen(0, '127.0.0.1');
   await once(plain, 'listening');
   const { port } = plain.address() as AddressInfo;
-  vi.stubEnv('DATABASE_URL', `postgres://throw:throw@127.0.0.1:${port}/throw?sslmode=require`);
-  const { sql } = await import('./client');
+  const { connect } = await import('./connect');
+  const sql = connect(`postgres://throw:throw@127.0.0.1:${port}${others}/throw?sslmode=require`);
   close = async () => {
     await sql.end({ timeout: 0 });
     for (const socket of sockets) socket.destroy();
@@ -604,6 +650,12 @@ it('works over TLS, also after a cut', async () => {
     await settled();
     await sql.unsafe('SELECT again');
     await sql.begin((tx) => tx.unsafe('SELECT in transaction'));
+    for (const socket of sockets) socket.destroy();
+    await settled();
+    cut = 'next';
+    await expect(sql.unsafe('SELECT lost')).rejects.toMatchObject(lost);
+    await settled();
+    await sql.unsafe('SELECT again');
   }
   expect(uncaught).toEqual([]);
 });
