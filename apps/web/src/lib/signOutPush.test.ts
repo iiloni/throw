@@ -80,6 +80,8 @@ async function signIn(user: typeof ada) {
     request: { url: 'http://server/api/auth/sign-in/email' },
     data: { user },
   });
+  // Longer after a sign-out, for other tabs to hear of it first.
+  await vi.advanceTimersByTimeAsync(1100);
 }
 
 /** Signs out, and closes the tab while the server has yet to end the session. */
@@ -132,8 +134,8 @@ beforeEach(() => {
   Object.defineProperty(navigator, 'locks', {
     configurable: true,
     value: {
-      request: (name: string, run: () => unknown) => {
-        const result = (locks.get(name) ?? Promise.resolve()).then(run);
+      request: (name: string, options: unknown, run = options as (lock: object) => unknown) => {
+        const result = (locks.get(name) ?? Promise.resolve()).then(() => run({}));
         locks.set(
           name,
           result.catch(() => {}),

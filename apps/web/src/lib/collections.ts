@@ -130,6 +130,7 @@ import { type LogPosition, logPositionSchema, ShapeLogs } from './shapeLog';
 import { MAX_WAIT_MS, retryingShape, tryAgainSoon } from './shapeRetry';
 import {
   ChangeHeldError,
+  type GoesOn,
   holdChangesWhile,
   isHeld,
   isLeaving,
@@ -2315,19 +2316,22 @@ export function write(
 /**
  * Signs out of this device: forgets writes that have not synced and deletes the device's
  * copy of the user's data. The page must reload afterwards. Rejects, with all but the database
- * gone, while another tab has that open.
+ * gone, while another tab has that open. Stops once the sign-out no longer `goesOn`, for which the
+ * caller has just asked.
  */
-export async function clearLocalData() {
+export async function clearLocalData(goesOn: GoesOn) {
   finished.forget();
   // One that cannot be read is still deleted below.
   await executor.clearOutbox().catch(() => {});
   executor.dispose();
   try {
-    await database?.destroy();
+    if (await goesOn()) await database?.destroy(goesOn);
   } finally {
-    if (user) deleteOutbox(user.id);
-    clearCommentDrafts();
-    clearDescriptionDrafts();
+    if (await goesOn()) {
+      if (user) deleteOutbox(user.id);
+      clearCommentDrafts();
+      clearDescriptionDrafts();
+    }
   }
 }
 

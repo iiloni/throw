@@ -30,6 +30,8 @@ vi.mock('@tanstack/browser-db-sqlite-persistence', async (importOriginal) => ({
 
 afterEach(() => vi.restoreAllMocks());
 
+const goesOn = async () => true;
+
 /** One database for every tab a test opens. */
 function shareSqlite() {
   const sqlite = new DatabaseSync(':memory:');
@@ -131,7 +133,7 @@ it('resyncs an upgraded collection without resetting other collections during le
       { collection_id: 'workspaces', schema_version: 1 },
     ]);
   } finally {
-    await local.destroy();
+    await local.destroy(goesOn);
   }
 });
 
@@ -1131,7 +1133,7 @@ it('does not hold up a sign-out when the database never closes', async () => {
     const local = await openLocalDatabase('stuck-test');
     const gone = vi.fn();
     const failed = vi.fn();
-    void local?.destroy().then(gone, failed);
+    void local?.destroy(goesOn).then(gone, failed);
     await vi.advanceTimersByTimeAsync(4000);
     expect(failed).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1000);
@@ -1170,15 +1172,21 @@ describe('deleting a database whose files are partly in use', () => {
       ['throw-ada.sqlite-journal', 'throw-ada.sqlite-wal', 'throw-ada.sqlite', 'throw-ada2.sqlite'],
       'throw-ada.sqlite-journal',
     );
-    await expect(deleteLocalDatabase('ada')).rejects.toBe(inUse);
+    await expect(deleteLocalDatabase('ada', goesOn)).rejects.toBe(inUse);
     expect([...files]).toEqual(['throw-ada.sqlite-journal', 'throw-ada2.sqlite']);
   });
 
   it('keeps the journal of a database that stays, which may need it', async () => {
     const names = ['throw-ada.sqlite-journal', 'throw-ada.sqlite'];
     const files = storeFiles(names, 'throw-ada.sqlite');
-    await expect(deleteLocalDatabase('ada')).rejects.toBe(inUse);
+    await expect(deleteLocalDatabase('ada', goesOn)).rejects.toBe(inUse);
     expect([...files]).toEqual(names);
+  });
+
+  it('leaves the rest once the account has signed in again', async () => {
+    const files = storeFiles(['throw-ada.sqlite', 'throw-ada.sqlite-journal'], '');
+    await deleteLocalDatabase('ada', async () => files.size === 2);
+    expect([...files]).toEqual(['throw-ada.sqlite-journal']);
   });
 });
 
@@ -1222,7 +1230,7 @@ describe('opening browser SQLite', () => {
     const tabs = await Promise.all([first, second]);
     expect(mocks.open).toHaveBeenCalledTimes(2);
     expect(tabs.every(Boolean)).toBe(true);
-    await Promise.all(tabs.map((tab) => tab?.destroy()));
+    await Promise.all(tabs.map((tab) => tab?.destroy(goesOn)));
   });
 
   it('tries once more when a tab of an older build got in its way', async () => {
@@ -1231,7 +1239,7 @@ describe('opening browser SQLite', () => {
     expect(tab).not.toBeNull();
     expect(mocks.open).toHaveBeenCalledTimes(2);
     expect(console.warn).not.toHaveBeenCalled();
-    await tab?.destroy();
+    await tab?.destroy(goesOn);
   });
 
   it('falls back to memory if the second worker also fails', async () => {
@@ -1257,7 +1265,7 @@ describe('opening browser SQLite', () => {
     const tab = await openLocalDatabase('one');
     expect(tab).not.toBeNull();
     expect(mocks.open).toHaveBeenCalledOnce();
-    await tab?.destroy();
+    await tab?.destroy(goesOn);
   });
 });
 

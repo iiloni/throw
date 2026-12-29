@@ -1558,13 +1558,24 @@ describe('a server that comes back while the device keeps its connection', () =>
     failing.add('compatibility');
     await waitLong();
     await check();
-    await collections.clearLocalData();
+    await collections.clearLocalData(async () => true);
     mocks.send.mockReset().mockResolvedValue({ txid: null });
     failing.clear();
     await check();
     await vi.advanceTimersByTimeAsync(90_000);
     expect(sent()).toEqual([]);
     expect(mocks.stored.size).toBe(0);
+  });
+
+  it('is left alone from the step on at which its account has signed in again', async () => {
+    failing.add('compatibility');
+    await waitLong();
+    await collections.clearLocalData(async () => {
+      // The new session has queued one by now.
+      mocks.stored.set('tx:new', '{}');
+      return false;
+    });
+    expect([...mocks.stored.keys()]).toEqual(['tx:new']);
   });
 
   it('gets nothing while it speaks another protocol, and all of it once it does not', async () => {

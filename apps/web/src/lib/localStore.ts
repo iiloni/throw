@@ -17,6 +17,7 @@ import { deleteFiles } from './attachmentStore';
 import { onServerBack, serverGivesRows } from './compatibility';
 import { finishedWrites } from './finishedWrites';
 import { isPast, type LogPosition, logPosition, mayHoldMovedOut, resumeState } from './shapeLog';
+import type { GoesOn } from './signOutMark';
 import { getSyncStatus, subscribeToSyncStatus } from './syncStatus';
 import type { SavedRows, TakenStore } from './takenWrites';
 
@@ -30,8 +31,8 @@ export type LocalDatabase = {
   rows: SavedRows;
   /** Settles as `work` on its rows does, or once the database has answered nothing for too long. */
   whileAnswering: (work: Promise<void>) => Promise<void>;
-  /** Closes and deletes the database. The page must reload afterwards. */
-  destroy: () => Promise<void>;
+  /** Closes the database, and deletes it if the sign-out `goesOn`. The page must reload afterwards. */
+  destroy: (goesOn: GoesOn) => Promise<void>;
 };
 
 const databaseName = (userId: string) => `throw-${userId}`;
@@ -337,10 +338,10 @@ export async function queuedWriteIds(userId: string): Promise<string[]> {
 }
 
 /** Deletes the database of an account this page has not opened: one that is not in use. */
-export async function deleteLocalDatabase(userId: string) {
+export async function deleteLocalDatabase(userId: string, goesOn: GoesOn) {
   const name = databaseName(userId);
   if (Capacitor.isNativePlatform()) await removeNativeDatabase(name);
-  else await removeBrowserDatabase(name);
+  else await removeBrowserDatabase(name, goesOn);
 }
 
 const browserFile = (name: string) => `${name}.sqlite`;
@@ -349,7 +350,7 @@ const browserFile = (name: string) => `${name}.sqlite`;
  * The VFS keeps a database and its journals as files named after it. Rejects if any is left, as one
  * that a tab still has open is, once it has deleted what it can.
  */
-async function removeBrowserDatabase(name: string) {
+async function removeBrowserDatabase(name: string, goesOn: GoesOn) {
   const root = await navigator.storage.getDirectory();
   const file = browserFile(name);
   const files: string[] = [];
@@ -360,6 +361,7 @@ async function removeBrowserDatabase(name: string) {
   // The database sorts before its journals. While it is there they stay too: its account may sign
   // in again and open it, and one cut off in the middle of a save is broken without its journal.
   for (const entryName of files.sort()) {
+    if (!(await goesOn())) return;
     try {
       await root.removeEntry(entryName, { recursive: true });
     } catch (error) {
@@ -734,7 +736,7 @@ async function openBrowserDatabase(
       },
     },
     ...device,
-    destroy: async () => {
+    destroy: async (goesOn) => {
       coordinator.dispose();
       // One that does not answer would keep the account from ever leaving. Its files cannot be
       // deleted then, which the next start does (`finishSignOuts`).
@@ -742,7 +744,7 @@ async function openBrowserDatabase(
         database.close?.(),
         new Promise((resolve) => setTimeout(resolve, CLOSE_MS)),
       ]);
-      await removeBrowserDatabase(name);
+      await removeBrowserDatabase(name, goesOn);
     },
   };
 }

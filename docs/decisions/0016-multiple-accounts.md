@@ -111,6 +111,27 @@ the server was not told about in time is dropped by the browser, which gets one 
 device's database gets five seconds to close, or on Android to be deleted. One that takes longer is
 left to the next start of the app (`finishSignOuts`).
 
+**A sign-in does not wait for good for a tab that is stuck.** An account can sign in again in one tab
+while another still deletes its data. Both hold the account's lock (`withAccountStorage`), so the sign-in
+waits (`storeSession` in `lib/signOutMark.ts`). Its button says "Finishing sign-out…" meanwhile. After 20
+seconds, longer than a sign-out takes, it takes the lock from that tab (`withLock`), as does whoever else
+waits for one of the account's locks. So nothing waits for the stuck tab twice, and the account can be signed
+out again too.
+
+- It takes the marker away first, and stores the new session a second later. A tab that is late to hear of
+  that can only delete what is old.
+- Whoever deletes looks for the marker before each step (`stillMarked`), and deletes nothing more once it is
+  gone. If its last look is more than two seconds old, the tab may just have woken up, so it gives other tabs'
+  changes a second to arrive first. That makes a sign-out a second longer when the server is slow to answer.
+  A count of the changes that was stuck asks its user again.
+- The same goes for a sign-out that has not begun to delete, as while it asks the server: the sign-in takes
+  the marker, which calls the sign-out off. The old session still ends on the server.
+- Without Web Locks nothing says that a tab is deleting, so the sign-in waits for that second only.
+- A limit alone was not enough: a tab that woke later would have deleted the new session and its data.
+- What is left: if the page that signs in closes within that second, it has not signed in, and what the
+  sign-out had yet to delete stays on the device until the account signs out again. A step that a stuck tab
+  had already begun cannot be called back either.
+
 **What is lost is counted again.** Another tab can save a change while the question is open. So once a
 sign-out is confirmed, the changes are counted again after no tab can save any more (`countHeld` in
 `lib/signOutMark.ts`). If there are no more than its user agreed to lose, it goes on. If there are more,

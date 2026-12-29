@@ -627,7 +627,7 @@ describe('a device that cannot store how a try went', { timeout: 30_000 }, () =>
     refuse('delete');
     await keepFirst();
     setMark('true');
-    await collections.clearLocalData();
+    await collections.clearLocalData(async () => true);
     await pass(300_000);
     expect(await databases()).not.toContain(OUTBOX);
   });

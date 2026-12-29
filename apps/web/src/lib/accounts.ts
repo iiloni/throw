@@ -34,7 +34,9 @@ import {
   markLeaving,
   markOf,
   SETTLE_MS,
+  stillMarked,
   type Unsent,
+  withLock,
 } from './signOutMark';
 import { getOwnPendingWriteIds, isSettledWrite } from './syncStatus';
 import { isUpdateReloadBlocked, watchUpdateReloadBlocked } from './useUpdateReloadBlocked';
@@ -120,7 +122,7 @@ function whileSigningOut(userId: string, agreed: number | null, leave: () => Pro
     }
     return null;
   };
-  return navigator.locks ? navigator.locks.request(signOutLock(userId), run) : run();
+  return withLock(signOutLock(userId), run);
 }
 
 /** Without Web Locks nothing says that a sign-out has ended, so it gets the time one can take. */
@@ -207,13 +209,14 @@ export function followAccountChanges() {
       return;
     }
     const user = pageUser;
+    const goesOn = stillMarked(user?.id ?? '');
+    const isGone = async () => (await goesOn()) && pageAccountGone();
     // The tab that signed it out could not delete a database this one had open.
     const cleared = user
       ? Promise.resolve(
           withAccountStorage(user.id, async () => {
-            if (!isLeaving(user.id) || !pageAccountGone()) return;
             const { clearLocalData } = await import('./collections');
-            await clearLocalData();
+            if (await isGone()) await clearLocalData(isGone);
           }),
         ).catch(() => {})
       : Promise.resolve();
@@ -310,16 +313,18 @@ export async function finishSignOuts() {
   for (const wait of [...TRY_AGAIN_MS, null]) {
     const inUse: string[] = [];
     for (const userId of userIds) {
+      const goesOn = stillMarked(userId);
+      // One still listed was cut short (`resolveInterruptedSignOut`), or signed in again.
+      const isGone = async () => (await goesOn()) && !isListed(userId);
       try {
         // Not held between tries, or signing in would wait for them.
         await withAccountStorage(userId, async () => {
-          // One still listed was cut short (`resolveInterruptedSignOut`), or signed in again.
-          if (!isLeaving(userId) || isListed(userId)) return;
+          if (!(await isGone())) return;
           // First, as the database may still not let go.
           deleteOutbox(userId);
-          await deleteLocalDatabase(userId);
-          await clearIncomingShares(userId);
-          localStorage.removeItem(removedKey(userId));
+          await deleteLocalDatabase(userId, isGone);
+          if (await isGone()) await clearIncomingShares(userId);
+          if (await isGone()) localStorage.removeItem(removedKey(userId));
         });
       } catch (error) {
         if (wait !== null && isInUse(error)) inUse.push(userId);
@@ -373,6 +378,7 @@ export async function signOutAccount(
   const { id } = account.user;
   let inUse = false;
   const unsent = await whileSigningOut(id, agreed, async () => {
+    const goesOn = stillMarked(id);
     await leaveServer(account, () =>
       fetch(`${getServerUrl()}/api/auth/sign-out`, {
         method: 'POST',
@@ -385,13 +391,15 @@ export async function signOutAccount(
     );
     await withAccountStorage(id, async () => {
       // A fresh sign-in can finish while the old session is being revoked remotely.
-      if (!isLeaving(id)) return;
-      await deleteLocalDatabase(id).catch((error: unknown) => {
+      if (!(await goesOn())) return;
+      // First, or a new session would find what its user agreed to lose, and send it.
+      deleteOutbox(id);
+      await deleteLocalDatabase(id, goesOn).catch((error: unknown) => {
         inUse = isInUse(error);
         leftBehind(error);
       });
-      await clearIncomingShares(id).catch(leftBehind);
-      deleteOutbox(id);
+      if (await goesOn()) await clearIncomingShares(id).catch(leftBehind);
+      if (!(await goesOn())) return;
       forgetAccountPreferences(id);
       forgetAccount(id);
       takeExpiredUser();
@@ -411,25 +419,26 @@ export async function signOutCurrentAccount(agreed: number | null = null): Promi
   // Read now: by the time a late request is sent, this device can have forgotten it.
   const token = getAuthToken() ?? '';
   const leave = async () => {
+    // Nobody is known to sign in again without a user.
+    const goesOn = user ? stillMarked(user.id) : async () => true;
     await leaveServer(getAccounts().find(({ user: { id } }) => id === user?.id) ?? null, () =>
       authClient.signOut({ fetchOptions: { auth: { type: 'Bearer', token }, keepalive: true } }),
     );
     const clean = async () => {
       const { clearLocalData } = await import('./collections');
-      await clearLocalData().catch(leftBehind);
-      if (user) {
+      if (!(await goesOn())) return;
+      await clearLocalData(goesOn).catch(leftBehind);
+      if (user && (await goesOn()))
         await clearIncomingShares(user.id, { unclaimed: true }).catch(leftBehind);
-        forgetAccountPreferences(user.id);
-      }
+      // The last time it is asked: the rest happens at once.
+      if (!(await goesOn())) return;
+      if (user) forgetAccountPreferences(user.id);
       // What is shared from here on is for whoever signs in next.
       takeExpiredUser();
       clearAuthToken();
     };
-    if (user) {
-      await withAccountStorage(user.id, async () => {
-        if (isLeaving(user.id)) await clean();
-      });
-    } else await clean();
+    if (user) await withAccountStorage(user.id, clean);
+    else await clean();
   };
   const unsent = user ? await whileSigningOut(user.id, agreed, leave) : await leave();
   if (unsent) return unsent;
