@@ -125,7 +125,8 @@ out again too.
   changes a second to arrive first. That makes a sign-out a second longer when the server is slow to answer.
   The browser can be late with every timer of a hidden tab, so it waits three times at most before it looks.
   If the last wait was late too, it first asks the browser for a Web Lock (`hearOthers`): a timer that is overdue
-  as a tab wakes can run before the tab hears of what others did, and the browser's answer comes after that.
+  as a tab wakes can run before the tab hears of what others did. In Chromium
+  the browser's answer came after that each time it was measured, though no standard promises it.
   A count of the changes that was stuck asks its user again.
 - So does whoever takes the account off the browser's notifications (`stopRinging` in `lib/push.ts`), which
   can be the new session's by then. It looks every second while it waits, so that a server that does not

@@ -73,7 +73,8 @@ export type GoesOn = () => Promise<boolean>;
 
 /**
  * Lets in what other tabs did while this one was asleep. A timer that is overdue as a tab wakes can run
- * before it hears of that. An answer from the browser, which no timer holds up, comes after it.
+ * before it hears of that. No timer holds up an answer from the browser, which came after it whenever
+ * this was measured in Chromium. No standard promises that order.
  */
 const hearOthers = async (userId: string) => {
   const name = `${removedKey(userId)}:hear`;

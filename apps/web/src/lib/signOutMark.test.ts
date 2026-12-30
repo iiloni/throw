@@ -387,7 +387,8 @@ describe('signing in to an account', () => {
     // As Chromium does: the overdue timer runs first, and the other tab's change is there by the time
     // that the browser answers.
     const { locks } = navigator;
-    const request = vi.fn((name: string, options: LockOptions, act: () => void) => {
+    const request = vi.fn(async (name: string, options: LockOptions, act: () => void) => {
+      await Promise.resolve();
       localStorage.removeItem('mark:ada');
       return locks.request(name, options, act);
     });
