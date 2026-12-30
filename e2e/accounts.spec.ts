@@ -574,6 +574,9 @@ async function expectKept(page: Page, tab: Page) {
   // Longer than the rest of a sign-out takes.
   await page.waitForTimeout(4000);
   expect(await token()).toBe(session);
+  // It can show the account again by now, and would take the outbox while this page reloads. Only the
+  // tab that has the outbox shows what is not sent yet.
+  await tab.close();
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Changed since', exact: true })).toBeVisible({
     timeout: APP_LOAD_TIMEOUT,
