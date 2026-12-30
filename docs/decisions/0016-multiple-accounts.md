@@ -124,6 +124,10 @@ out again too.
   gone. If its last look is more than two seconds old, the tab may just have woken up, so it gives other tabs'
   changes a second to arrive first. That makes a sign-out a second longer when the server is slow to answer.
   The browser can be late with every timer of a hidden tab, so it waits three times at most before it looks.
+  If more than a second has passed since its last look, or since its last wait began, a new session can be stored
+  by now. So it first asks the browser for a Web Lock (`hearOthers`), which adds no timer: one that is overdue as
+  a tab wakes can run before the tab hears of what others did. In Chromium the browser's answer came after that
+  each time it was measured, though no standard promises it.
   A count of the changes that was stuck asks its user again.
 - So does whoever takes the account off the browser's notifications (`stopRinging` in `lib/push.ts`), which
   can be the new session's by then. It looks every second while it waits, so that a server that does not
@@ -134,6 +138,7 @@ out again too.
 - The same goes for a sign-out that has not begun to delete, as while it asks the server: the sign-in takes
   the marker, which calls the sign-out off. The old session still ends on the server.
 - Without Web Locks nothing says that a tab is deleting, so the sign-in waits for that second only.
+  Nor can a tab that wakes late ask for one, so it can still go by the old marker.
 - A limit alone was not enough: a tab that woke later would have deleted the new session and its data.
 - What is left: if the page that signs in closes within that second, it has not signed in, and what the
   sign-out had yet to delete stays on the device until the account signs out again. A step that a stuck tab
