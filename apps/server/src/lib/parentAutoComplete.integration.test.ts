@@ -95,7 +95,7 @@ describe.skipIf(!testPostgres)('parent completion against Postgres', { timeout: 
     ok(await update(id, { trashed: { before: !after, after } }));
   const log = (id: string) =>
     sql`SELECT user_id, via_token_name, via_token_id, via_agent_id, kind, changes FROM task_activity
-        WHERE task_id = ${id} AND kind = 'updated' ORDER BY feed_order`;
+        WHERE task_id = ${id} AND kind = 'updated' ORDER BY txid, feed_order, id`;
   async function receiver(ignoreTokenWrites = false) {
     await sql`INSERT INTO webhooks (id, user_id, workspace_id, project_id, name, url, encrypted_secret, ignore_token_writes)
       VALUES (${uuidv7()}, ${owner.id}, ${workspaceId}, ${projectId}, 'Receiver', 'https://example.com', 'x', ${ignoreTokenWrites})`;
@@ -104,7 +104,7 @@ describe.skipIf(!testPostgres)('parent completion against Postgres', { timeout: 
   const recorded = async () =>
     (
       await sql`SELECT task_id FROM task_activity
-        WHERE project_id = ${projectId} AND kind = 'updated' ORDER BY txid, feed_order`
+        WHERE project_id = ${projectId} AND kind = 'updated' ORDER BY txid, feed_order, id`
     ).map(({ task_id }) => task_id as string);
   /** The deliveries queued for the project's webhooks, in no particular order. */
   async function deliveries() {
