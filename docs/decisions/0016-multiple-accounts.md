@@ -123,14 +123,22 @@ out again too.
 - Whoever deletes looks for the marker before each step (`stillMarked`), and deletes nothing more once it is
   gone. If its last look is more than two seconds old, the tab may just have woken up, so it gives other tabs'
   changes a second to arrive first. That makes a sign-out a second longer when the server is slow to answer.
+  The browser can be late with every timer of a hidden tab, so it waits three times at most before it looks.
   A count of the changes that was stuck asks its user again.
+- So does whoever takes the account off the browser's notifications (`stopRinging` in `lib/push.ts`), which
+  can be the new session's by then. It looks every second while it waits, so that a server that does not
+  answer makes no sign-out longer.
+- A tab that has closed its database gives up its turn to save too (`inTurn` in `lib/localStore.ts`), also in
+  the middle of a read or a save, which then never ends. Its database can save nothing more by then. The new
+  session would otherwise wait for that collection's rows until the stuck tab is closed.
 - The same goes for a sign-out that has not begun to delete, as while it asks the server: the sign-in takes
   the marker, which calls the sign-out off. The old session still ends on the server.
 - Without Web Locks nothing says that a tab is deleting, so the sign-in waits for that second only.
 - A limit alone was not enough: a tab that woke later would have deleted the new session and its data.
 - What is left: if the page that signs in closes within that second, it has not signed in, and what the
   sign-out had yet to delete stays on the device until the account signs out again. A step that a stuck tab
-  had already begun cannot be called back either.
+  had already begun cannot be called back either. One that is stuck while it changes the browser's
+  notifications keeps other tabs from changing them until it is closed (`inTurn` in `lib/push.ts`).
 
 **What is lost is counted again.** Another tab can save a change while the question is open. So once a
 sign-out is confirmed, the changes are counted again after no tab can save any more (`countHeld` in

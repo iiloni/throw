@@ -10,6 +10,7 @@ import {
   OPEN_TASK_MESSAGE,
   WHICH_ACCOUNT_MESSAGE,
 } from './notifications';
+import { type GoesOn, SETTLE_MS, stillMarked } from './signOutMark';
 import { createStore } from './store';
 
 /**
@@ -255,9 +256,10 @@ export function disablePush() {
  * reminders while the session still stands (ADR 0021). Not for long, though: a connection that
  * never answers must not hold up leaving. Offline, the browser drops the subscription itself
  * and the push service refuses what is still sent; the accounts that stay subscribe again at
- * the next launch.
+ * the next launch. Once the sign-out no longer `goesOn`, the account has signed in again, and what
+ * is here is the new session's.
  */
-export function leavePush(account: Account) {
+export function leavePush(account: Account, goesOn: GoesOn) {
   const { id } = account.user;
   const wanted = deviceWantsPush();
   // A mark left by an earlier sign-out that was cut short stays, for this account alone.
@@ -273,6 +275,7 @@ export function leavePush(account: Account) {
     const worker = await registration();
     // Its reminders already showing would open an account that is no longer here.
     const shown = (await worker?.getNotifications?.().catch(() => [])) ?? [];
+    if (!(await goesOn())) return;
     for (const notification of shown) {
       const data: unknown = notification.data;
       if (data && typeof data === 'object' && 'userId' in data && data.userId === id) {
@@ -280,7 +283,7 @@ export function leavePush(account: Account) {
       }
     }
     const subscription = await worker?.pushManager.getSubscription();
-    if (!subscription) return;
+    if (!subscription || !(await goesOn())) return;
     const told =
       remindersSupported() &&
       (await api
@@ -299,23 +302,29 @@ export function leavePush(account: Account) {
       }
       return;
     }
+    if (!(await goesOn())) return;
     await subscription.unsubscribe().catch(() => {});
     writeItem(OWNERS_KEY, null);
   });
 }
 
-/** For a sign-out that knows no account to leave: the browser stops taking anyone's pushes. */
-export async function dropPushSubscription() {
+/**
+ * The browser stops taking anyone's pushes: for a sign-out that knows no account to leave, or whose
+ * account could not be taken off in time.
+ */
+export async function dropPushSubscription(goesOn: GoesOn) {
   const subscription = await (await registration())?.pushManager.getSubscription();
+  if (!(await goesOn())) return;
   await subscription?.unsubscribe().catch(() => {});
   writeItem(OWNERS_KEY, null);
 }
 
 /**
  * Stops this browser ringing for an account that is signing out, within five seconds; if the
- * server cannot be told in time, the browser drops its subscription altogether.
+ * server cannot be told in time, the browser drops its subscription altogether. `userId` is whose
+ * sign-out it is, also if the account is no longer listed.
  */
-export async function stopRinging(account: Account | null) {
+export async function stopRinging(account: Account | null, userId = account?.user.id) {
   if (android()) {
     const bridge = await native();
     // Clearing turns them off for the phone. A mark left by an earlier sign-out that was cut short
@@ -325,18 +334,23 @@ export async function stopRinging(account: Account | null) {
     return bridge.clear(account?.user.id);
   }
   if (!supported()) return;
+  // Nobody is known to sign in again without a user.
+  const goesOn = userId === undefined ? async () => true : stillMarked(userId);
   if (!account) {
-    await dropPushSubscription().catch(() => undefined);
+    await dropPushSubscription(goesOn).catch(() => undefined);
     return;
   }
+  // Often enough that only a tab that slept has to wait before a step.
+  const looks = setInterval(goesOn, SETTLE_MS);
   const left = await Promise.race([
-    leavePush(account).then(
+    leavePush(account, goesOn).then(
       () => true,
       () => false,
     ),
     new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 5000)),
   ]);
-  if (!left) await dropPushSubscription().catch(() => undefined);
+  clearInterval(looks);
+  if (!left) await dropPushSubscription(goesOn).catch(() => undefined);
 }
 
 /**

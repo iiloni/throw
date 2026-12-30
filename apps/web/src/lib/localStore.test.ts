@@ -1145,6 +1145,57 @@ it('does not hold up a sign-out when the database never closes', async () => {
   }
 });
 
+it.each([
+  ['closes', undefined],
+  // As SQLite says when a statement still runs. The package has ended its worker all the same.
+  ['fails to close', new Error('unable to close')],
+])(
+  'lets other tabs read a collection once it %s, though its own read never ends',
+  async (_, error) => {
+    let end = () => {};
+    shareSqlite();
+    const database = await mocks.open();
+    mocks.open.mockResolvedValueOnce({
+      ...database,
+      // The worker is ended as the database closes, and answers nothing that it was asked before.
+      execute: (sql: string, params: readonly unknown[]) =>
+        sql.includes('FROM collection_metadata')
+          ? new Promise(() => {})
+          : database.execute(sql, params),
+      close: () =>
+        new Promise<void>((resolve, reject) => {
+          end = () => (error ? reject(error) : resolve());
+        }),
+    });
+    const openNotes = async () => {
+      const local = await openLocalDatabase('cut-off-test');
+      const adapter = local?.persistence.resolvePersistenceForCollection?.({
+        collectionId: 'notes',
+        mode: 'sync-present',
+      }).adapter;
+      if (!local || !adapter) throw new Error('Database failed to open');
+      // Makes the tables.
+      await adapter.getStreamPosition?.('notes');
+      return { local, adapter };
+    };
+    const stuck = await openNotes();
+    const cutOff = vi.fn();
+    void stuck.adapter.loadCollectionMetadata?.('notes').then(cutOff, cutOff);
+    const other = await openNotes();
+    const read = vi.fn();
+    void other.adapter.loadCollectionMetadata?.('notes').then(read);
+    const gone = stuck.local.destroy(goesOn).catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    // Until then it could still save.
+    expect(read).not.toHaveBeenCalled();
+    end();
+    await gone;
+    await vi.waitFor(() => expect(read).toHaveBeenCalledWith([]));
+    // Told that the device has nothing, the page that closed it would ask the server for everything.
+    expect(cutOff).not.toHaveBeenCalled();
+  },
+);
+
 describe('deleting a database whose files are partly in use', () => {
   const inUse = new DOMException('In use', 'NoModificationAllowedError');
 
