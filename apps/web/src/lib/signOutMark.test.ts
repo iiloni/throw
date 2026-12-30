@@ -378,27 +378,66 @@ describe('signing in to an account', () => {
     },
   );
 
-  it('is seen by a tab that was asleep in its last wait, before it has heard of it', async () => {
-    mark();
-    const goesOn = stillMarked('ada');
-    vi.setSystemTime(Date.now() + 60_000);
-    const start = globalThis.setTimeout;
-    vi.stubGlobal('setTimeout', (run: () => void) => start(run, 60_000));
-    // As Chromium does: the overdue timer runs first, and the other tab's change is there by the time
-    // that the browser answers.
-    const { locks } = navigator;
-    const request = vi.fn(async (name: string, options: LockOptions, act: () => void) => {
-      await Promise.resolve();
-      localStorage.removeItem('mark:ada');
-      return locks.request(name, options, act);
+  describe('while a tab sleeps, which hears of it only after its overdue timers', () => {
+    let hear: ReturnType<typeof vi.fn<() => void>>;
+    let start: typeof setTimeout;
+    beforeEach(() => {
+      hear = vi.fn<() => void>();
+      start = globalThis.setTimeout;
+      // As Chromium does when a tab wakes: what other tabs did arrives right before the answer.
+      const { locks } = navigator;
+      const request = async (name: string, options: LockOptions, act: () => void) => {
+        if (name === 'mark:ada:hear') {
+          hear();
+          await new Promise<void>((resolve) => start(resolve, 1));
+          localStorage.removeItem('mark:ada');
+        }
+        return locks.request(name, options, act);
+      };
+      vi.stubGlobal('navigator', { locks: { request } });
     });
-    vi.stubGlobal('navigator', { locks: { request } });
-    const asked = vi.fn();
-    void goesOn().then(asked);
-    await vi.advanceTimersByTimeAsync(170_000);
-    expect(request).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(20_000);
-    expect(asked).toHaveBeenCalledExactlyOnceWith(false);
+    const haveTimersLate = () =>
+      vi.stubGlobal('setTimeout', (run: () => void) => start(run, 60_000));
+
+    it('is seen by its sign-out after the last wait', async () => {
+      mark();
+      const goesOn = stillMarked('ada');
+      vi.setSystemTime(Date.now() + 60_000);
+      haveTimersLate();
+      const asked = vi.fn();
+      void goesOn().then(asked);
+      await vi.advanceTimersByTimeAsync(170_000);
+      expect(hear).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(asked).toHaveBeenCalledExactlyOnceWith(false);
+    });
+
+    it('is seen by its sign-out after a sleep too short to wait for', async () => {
+      mark();
+      const goesOn = stillMarked('ada');
+      expect(await goesOn()).toBe(true);
+      expect(hear).not.toHaveBeenCalled();
+      // Long enough for a new session to be stored.
+      vi.setSystemTime(Date.now() + SETTLE_MS * 1.9);
+      const asked = goesOn();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await asked).toBe(false);
+    });
+
+    it('is seen by its count, which then signs nobody out', async () => {
+      haveTimersLate();
+      count.mockImplementation(async () => {
+        vi.setSystemTime(Date.now() + 60_000);
+        return 0;
+      });
+      const counted = vi.fn();
+      void countHeld('ada', 5, count).then(counted);
+      await vi.advanceTimersByTimeAsync(170_000);
+      expect(hear).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(counted).toHaveBeenCalledExactlyOnceWith({ pending: null });
+      expect(isHeld('ada')).toBe(false);
+    });
   });
 
   it('is not signed out by a count that was stuck', async () => {
