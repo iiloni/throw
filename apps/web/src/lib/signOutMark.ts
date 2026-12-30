@@ -71,6 +71,15 @@ export async function withLock<T>(name: string, work: () => Promise<T> | T): Pro
  */
 export type GoesOn = () => Promise<boolean>;
 
+/**
+ * Lets in what other tabs did while this one was asleep. A timer that is overdue as a tab wakes can run
+ * before it hears of that. An answer from the browser, which no timer holds up, comes after it.
+ */
+const hearOthers = async (userId: string) => {
+  const name = `${removedKey(userId)}:hear`;
+  await navigator.locks?.request(name, { mode: 'shared' }, () => {}).catch(() => {});
+};
+
 /** How often to wait at most: the browser can be late with every timer of a tab that is hidden. */
 const MOST_SETTLES = 3;
 
@@ -90,6 +99,8 @@ export function stillMarked(userId: string, mark = LEAVING): GoesOn {
       });
       await settling;
     }
+    // The last wait was late too, and the tab may only just have woken up.
+    if (Date.now() - looked > 2 * SETTLE_MS) await hearOthers(userId);
     looked = Date.now();
     return readMark(userId) === mark;
   };
