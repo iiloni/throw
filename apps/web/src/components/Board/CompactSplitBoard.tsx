@@ -514,12 +514,7 @@ export function CompactSplitBoard({
             origin={() => 'active'}
             onPage={setColumn}
             page={(status) => (
-              <CardList
-                listId={`status:${status.id}`}
-                endSpace={DOCK_END}
-                tight
-                className="flex-1"
-              />
+              <CardList listId={`status:${status.id}`} endSpace={DOCK_END} className="flex-1" />
             )}
           />,
         )}

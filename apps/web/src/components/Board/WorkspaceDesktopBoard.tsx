@@ -223,7 +223,10 @@ function LaneColumn({
       )}
       <ScrollArea edges className="card-scroller min-h-0 flex-1 [--scrollbar-inset:0.5rem]">
         <ScrollAreaViewport data-autoscroll="">
-          <div className="flex flex-col px-3.5 pt-1" style={{ paddingBottom: SEARCH_SPACE }}>
+          <div
+            className="flex flex-col px-[var(--gutter)] pt-1"
+            style={{ paddingBottom: SEARCH_SPACE }}
+          >
             {bands.map((band) => (
               <section
                 key={band.priority ?? 'size'}

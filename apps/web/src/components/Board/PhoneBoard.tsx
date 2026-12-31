@@ -224,12 +224,7 @@ export function PhoneBoard({
         >
           {pages.map((status) => (
             <div key={status.id} data-page="" data-origin="active" className={pageClass}>
-              <CardList
-                listId={`status:${status.id}`}
-                endSpace={DOCK_SPACE}
-                tight
-                className="flex-1"
-              />
+              <CardList listId={`status:${status.id}`} endSpace={DOCK_SPACE} className="flex-1" />
             </div>
           ))}
         </motion.div>

@@ -1278,9 +1278,11 @@ body:has(section.board-column[data-column-color]) .column-strip {
  * take a card's radius at the cards' own edges, so a card that is cut off still shows four
  * round corners. The gutters beside the cards stay whole: shadows and selection marks reach
  * into them. Each line below is one piece of the visible area.
+ *
+ * `--gutter` says where the cards' edges are, to the mask here and to the list's own side
+ * padding: a list with other gutters sets it, and never pads its cards by a number of its own.
  */
 .card-scroller {
-  --inset: 0.875rem;
   --round: 1rem;
   --top: 0px;
   --bottom: 0px;
@@ -1296,21 +1298,21 @@ body:has(section.board-column[data-column-color]) .column-strip {
   mask:
     var(--solid) 0 calc(var(--top) - 1px) / 100% calc(100% - var(--top) - var(--bottom) + 2px)
     no-repeat,
-    var(--solid) 50% 0 / calc(100% - 2 * var(--inset) - 2 * var(--top) + 2px) var(--top) no-repeat,
-    var(--solid) 50% 100% / calc(100% - 2 * var(--inset) - 2 * var(--bottom) + 2px) var(--bottom)
+    var(--solid) 50% 0 / calc(100% - 2 * var(--gutter) - 2 * var(--top) + 2px) var(--top) no-repeat,
+    var(--solid) 50% 100% / calc(100% - 2 * var(--gutter) - 2 * var(--bottom) + 2px) var(--bottom)
     no-repeat,
-    var(--solid) 0 0 / var(--inset) var(--top) no-repeat,
-    var(--solid) 100% 0 / var(--inset) var(--top) no-repeat,
-    var(--solid) 0 100% / var(--inset) var(--bottom) no-repeat,
-    var(--solid) 100% 100% / var(--inset) var(--bottom) no-repeat,
+    var(--solid) 0 0 / var(--gutter) var(--top) no-repeat,
+    var(--solid) 100% 0 / var(--gutter) var(--top) no-repeat,
+    var(--solid) 0 100% / var(--gutter) var(--bottom) no-repeat,
+    var(--solid) 100% 100% / var(--gutter) var(--bottom) no-repeat,
     radial-gradient(circle at 100% 100%, #000 calc(var(--top) - 0.5px), #0000 var(--top))
-    var(--inset) 0 / var(--top) var(--top) no-repeat,
+    var(--gutter) 0 / var(--top) var(--top) no-repeat,
     radial-gradient(circle at 0 100%, #000 calc(var(--top) - 0.5px), #0000 var(--top))
-    calc(100% - var(--inset)) 0 / var(--top) var(--top) no-repeat,
+    calc(100% - var(--gutter)) 0 / var(--top) var(--top) no-repeat,
     radial-gradient(circle at 100% 0, #000 calc(var(--bottom) - 0.5px), #0000 var(--bottom))
-    var(--inset) 100% / var(--bottom) var(--bottom) no-repeat,
+    var(--gutter) 100% / var(--bottom) var(--bottom) no-repeat,
     radial-gradient(circle at 0 0, #000 calc(var(--bottom) - 0.5px), #0000 var(--bottom))
-    calc(100% - var(--inset)) 100% / var(--bottom) var(--bottom) no-repeat;
+    calc(100% - var(--gutter)) 100% / var(--bottom) var(--bottom) no-repeat;
 }
 
 /*
@@ -1428,6 +1430,7 @@ body:has(section.board-column[data-column-color]) .column-strip {
   initial-value: 0px;
 }
 
+/* The space beside a list's cards, for its padding and its mask (`.card-scroller`). */
 @property --gutter {
   syntax: "<length>";
   inherits: true;
