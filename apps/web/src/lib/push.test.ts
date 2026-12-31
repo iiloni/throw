@@ -38,7 +38,14 @@ const { LAUNCHED, COMMENT } = vi.hoisted(() => {
   return { LAUNCHED: taskId, COMMENT: commentId };
 });
 
-import { disablePush, leavePush, stopRinging, syncPush, takeNotificationLaunch } from './push';
+import {
+  disablePush,
+  dropPushSubscription,
+  leavePush,
+  stopRinging,
+  syncPush,
+  takeNotificationLaunch,
+} from './push';
 
 /** A browser's push manager, holding at most one subscription as a real one does. */
 function browser() {
@@ -51,7 +58,8 @@ function browser() {
       options: { applicationServerKey: new Uint8Array([1, 2, 3]).buffer },
       toJSON: () => ({ endpoint, keys: { p256dh: 'p', auth: 'a' } }),
       unsubscribe: vi.fn(async () => {
-        if (current === self) current = null;
+        // A browser has one subscription, which an old object of it drops as well.
+        current = null;
         return true;
       }),
     };
@@ -341,6 +349,121 @@ describe('an account that signs in again while a tab is stuck signing it out', (
     await vi.advanceTimersByTimeAsync(200);
     expect(endpoint()).toBeNull();
     expect(stopped).toHaveBeenCalledOnce();
+  });
+});
+
+describe('a subscription that another tab renews during a sign-out', () => {
+  const record = () => localStorage.getItem('throw-push-owners');
+
+  /** The browser rings for Ada and Bob, who is leaving. */
+  async function ringing() {
+    const device = browser();
+    localStorage.setItem('throw-push:ada', 'true');
+    await syncPush();
+    return device;
+  }
+
+  /** Another tab has seen Bob leave, and renews the subscription for Ada alone. */
+  async function renew() {
+    mocks.accounts = [ada];
+    await syncPush();
+  }
+
+  it('stays when it is renewed before the old one is dropped', async () => {
+    const { endpoint } = await ringing();
+    await dropPushSubscription(async () => {
+      await renew();
+      return true;
+    }, 'bob');
+    expect(endpoint()).toBe('https://push.example/2');
+    expect(record()).toContain('https://push.example/2');
+  });
+
+  it('stays also when nobody knows whose sign-out it is', async () => {
+    const { endpoint } = await ringing();
+    await dropPushSubscription(async () => {
+      await renew();
+      return true;
+    });
+    expect(endpoint()).toBe('https://push.example/2');
+    expect(record()).toContain('https://push.example/2');
+  });
+
+  it('keeps its record when it is made while the old one is dropped', async () => {
+    const { endpoint, pushManager } = await ringing();
+    const old = await pushManager.getSubscription();
+    const unsubscribe = old!.unsubscribe.getMockImplementation()!;
+    old!.unsubscribe.mockImplementationOnce(async () => {
+      await unsubscribe();
+      await renew();
+      return true;
+    });
+    await dropPushSubscription(async () => true, 'bob');
+    expect(endpoint()).toBe('https://push.example/2');
+    expect(record()).toContain('https://push.example/2');
+  });
+
+  it('keeps its record when the browser had none before', async () => {
+    const { endpoint, pushManager } = browser();
+    localStorage.setItem('throw-push:ada', 'true');
+    vi.spyOn(pushManager, 'getSubscription').mockImplementationOnce(async () => {
+      await renew();
+      return null;
+    });
+    await dropPushSubscription(async () => true, 'bob');
+    expect(endpoint()).toBe('https://push.example/1');
+    expect(record()).toContain('https://push.example/1');
+  });
+
+  it('stays when the sign-out gets its turn only after that, and the server refuses', async () => {
+    const { endpoint } = await ringing();
+    await renew();
+    // By then the session has ended.
+    mocks.remove.mockRejectedValue(new Error('401'));
+    await leavePush(bob, async () => true);
+    expect(endpoint()).toBe('https://push.example/2');
+    expect(record()).toContain('https://push.example/2');
+  });
+
+  it('is dropped when it rings for the account that leaves too', async () => {
+    const { endpoint } = await ringing();
+    await dropPushSubscription(async () => {
+      // Without its record, the other tab has to renew it. Bob is still listed.
+      localStorage.removeItem('throw-push-owners');
+      await syncPush();
+      expect(endpoint()).toBe('https://push.example/2');
+      return true;
+    }, 'bob');
+    expect(endpoint()).toBeNull();
+    expect(record()).toBeNull();
+  });
+
+  it('is dropped when the device had no room to record that it rings for the account', async () => {
+    const { endpoint } = browser();
+    localStorage.setItem('throw-push:ada', 'true');
+    await renew();
+    mocks.accounts = [ada, bob];
+    const setItem = Storage.prototype.setItem;
+    const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+      this: Storage,
+      key,
+      value,
+    ) {
+      if (key === 'throw-push-owners') throw new DOMException('', 'QuotaExceededError');
+      setItem.call(this, key, value);
+    });
+    await syncPush();
+    full.mockRestore();
+    expect(savedFor()).toContain('b');
+    await dropPushSubscription(async () => true, 'bob');
+    expect(endpoint()).toBeNull();
+  });
+
+  it('is dropped with its record when nobody renewed it', async () => {
+    const { endpoint } = await ringing();
+    await dropPushSubscription(async () => true, 'bob');
+    expect(endpoint()).toBeNull();
+    expect(record()).toBeNull();
   });
 });
 

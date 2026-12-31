@@ -62,17 +62,25 @@ const deviceWantsPush = () => getAccounts().some(({ user }) => isEnabled(user.id
 const OWNERS_KEY = 'throw-push-owners';
 const ownersSchema = z.object({ endpoint: z.string(), users: z.array(z.string()) });
 
-function owners(endpoint: string): string[] | null {
+function ownersRecord() {
   try {
-    const parsed = ownersSchema.safeParse(JSON.parse(readItem(OWNERS_KEY) ?? ''));
-    return parsed.success && parsed.data.endpoint === endpoint ? parsed.data.users : null;
+    return ownersSchema.safeParse(JSON.parse(readItem(OWNERS_KEY) ?? '')).data ?? null;
   } catch {
     return null;
   }
 }
 
-const setOwners = (endpoint: string, users: string[]) =>
-  writeItem(OWNERS_KEY, JSON.stringify({ endpoint, users: [...new Set(users)] }));
+function owners(endpoint: string): string[] | null {
+  const record = ownersRecord();
+  return record?.endpoint === endpoint ? record.users : null;
+}
+
+function setOwners(endpoint: string, users: string[]) {
+  const record = JSON.stringify({ endpoint, users: [...new Set(users)] });
+  writeItem(OWNERS_KEY, record);
+  // Storage can be full. No record is safer than an old one, which can lack someone it rings for.
+  if (readItem(OWNERS_KEY) !== record) writeItem(OWNERS_KEY, null);
+}
 
 function isIos() {
   return (
@@ -256,8 +264,9 @@ export function disablePush() {
  * reminders while the session still stands (ADR 0021). Not for long, though: a connection that
  * never answers must not hold up leaving. Offline, the browser drops the subscription itself
  * and the push service refuses what is still sent; the accounts that stay subscribe again at
- * the next launch. Once the sign-out no longer `goesOn`, the account has signed in again, and what
- * is here is the new session's.
+ * the next launch. One that another tab renewed for those stays (`unsubscribeFor`). Once
+ * the sign-out no longer `goesOn`, the account has signed in again, and what is here is the new
+ * session's.
  */
 export function leavePush(account: Account, goesOn: GoesOn) {
   const { id } = account.user;
@@ -302,26 +311,43 @@ export function leavePush(account: Account, goesOn: GoesOn) {
       }
       return;
     }
-    if (!(await goesOn())) return;
-    await subscription.unsubscribe().catch(() => {});
-    writeItem(OWNERS_KEY, null);
+    if (await goesOn()) await unsubscribeFor(id, subscription);
   });
 }
 
 /**
- * The browser stops taking anyone's pushes: for a sign-out that knows no account to leave, or whose
- * account could not be taken off in time.
+ * Drops the subscription for a sign-out, unless it no longer rings for the account that leaves:
+ * another tab can have renewed it for those that stay since it was read, and an old
+ * `PushSubscription` drops the new one too. The record of its owners tells, as asking the browser
+ * again would be one more wait. Where nobody knows who leaves, any renewed one stays.
  */
-export async function dropPushSubscription(goesOn: GoesOn) {
+async function unsubscribeFor(userId: string | undefined, subscription: PushSubscription) {
+  const record = ownersRecord();
+  const stays =
+    record !== null &&
+    (userId === undefined
+      ? record.endpoint !== subscription.endpoint
+      : !record.users.includes(userId));
+  if (stays) return;
+  await subscription.unsubscribe().catch(() => {});
+  // Another tab can have made a new one meanwhile, whose record this is by now.
+  if (ownersRecord()?.endpoint === record?.endpoint) writeItem(OWNERS_KEY, null);
+}
+
+/**
+ * The browser stops taking anyone's pushes: for a sign-out that knows no account to leave, or whose
+ * account could not be taken off in time. It does not wait for its turn, which a stuck tab can have.
+ */
+export async function dropPushSubscription(goesOn: GoesOn, userId?: string) {
   const subscription = await (await registration())?.pushManager.getSubscription();
-  if (!(await goesOn())) return;
-  await subscription?.unsubscribe().catch(() => {});
-  writeItem(OWNERS_KEY, null);
+  // Without one, a record still here rings for nobody, or is that of one made just now.
+  if (subscription && (await goesOn())) await unsubscribeFor(userId, subscription);
 }
 
 /**
  * Stops this browser ringing for an account that is signing out, within five seconds; if the
- * server cannot be told in time, the browser drops its subscription altogether. `userId` is whose
+ * server cannot be told in time, the browser drops its subscription altogether, unless another tab
+ * renewed it for the accounts that stay (`unsubscribeFor`). `userId` is whose
  * sign-out it is, also if the account is no longer listed.
  */
 export async function stopRinging(account: Account | null, userId = account?.user.id) {
@@ -337,7 +363,7 @@ export async function stopRinging(account: Account | null, userId = account?.use
   // Nobody is known to sign in again without a user.
   const goesOn = userId === undefined ? async () => true : stillMarked(userId);
   if (!account) {
-    await dropPushSubscription(goesOn).catch(() => undefined);
+    await dropPushSubscription(goesOn, userId).catch(() => undefined);
     return;
   }
   // Often enough that only a tab that slept has to wait before a step.
@@ -350,7 +376,7 @@ export async function stopRinging(account: Account | null, userId = account?.use
     new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 5000)),
   ]);
   clearInterval(looks);
-  if (!left) await dropPushSubscription(goesOn).catch(() => undefined);
+  if (!left) await dropPushSubscription(goesOn, userId).catch(() => undefined);
 }
 
 /**
