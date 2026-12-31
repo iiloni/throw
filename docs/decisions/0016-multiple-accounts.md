@@ -107,7 +107,10 @@ to be sent, and those of a saved share that are not on their task yet. A store t
 read is a reason to ask too, and the question then says so instead of giving a number. The server
 gets five seconds in all to drop the browser's push subscription and end the session, then the
 device forgets the account; the request to end it goes on in the background. A push subscription
-the server was not told about in time is dropped by the browser, which gets one second more. The
+the server was not told about in time is dropped by the browser, which gets one second more. One that
+another tab has renewed meanwhile for the accounts that stay is left alone: right before it unsubscribes,
+the sign-out reads in the device's record of the subscription's owners whether it still rings for the
+account that leaves. It deletes that record only if no other tab has written a new one since. The
 device's database gets five seconds to close, or on Android to be deleted. One that takes longer is
 left to the next start of the app (`finishSignOuts`).
 
