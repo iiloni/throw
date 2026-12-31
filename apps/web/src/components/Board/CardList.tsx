@@ -32,8 +32,6 @@ type Props = {
   endSpace?: string;
   /** Draw the column on its own faint surface, as Catch's deck does. */
   surface?: boolean;
-  /** Take the side padding from the phone pager, which narrows it while a card is held. */
-  tight?: boolean;
   /** Shown by opening a folded column: it fades in whole, so its cards skip their entry. */
   revealed?: boolean;
   className?: string;
@@ -59,7 +57,6 @@ export const CardList = memo(function CardList({
   showStatus,
   endSpace,
   surface,
-  tight,
   revealed = false,
   className,
 }: Props) {
@@ -126,10 +123,7 @@ export const CardList = memo(function CardList({
       <ScrollArea edges className="card-scroller flex-1 [--scrollbar-inset:0.5rem]">
         <ScrollAreaViewport data-autoscroll="">
           <div
-            className={cn(
-              'flex flex-1 flex-col pt-1 pb-1',
-              tight ? 'px-[var(--gutter)]' : 'px-3.5',
-            )}
+            className="flex flex-1 flex-col px-[var(--gutter)] pt-1 pb-1"
             style={endSpace ? { paddingBottom: endSpace } : undefined}
           >
             {/* Renders with the list, to read where everything was before each commit. */}

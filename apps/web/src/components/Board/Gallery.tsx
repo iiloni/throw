@@ -6,7 +6,7 @@ import {
   useMotionValue,
   useReducedMotion,
 } from 'motion/react';
-import { memo, useCallback, useLayoutEffect, useReducer, useRef } from 'react';
+import { type CSSProperties, memo, useCallback, useLayoutEffect, useReducer, useRef } from 'react';
 import { ScrollArea, ScrollAreaViewport, ScrollBar } from '@/components/ui/scroll-area';
 import { entryDelayForTop, useEntryMotion } from '@/lib/entryMotion';
 import { bandMasonry, columnAt, GAP, gridFor, type Point } from '@/lib/masonry';
@@ -27,7 +27,7 @@ import { useTaskCardHidden } from './taskTransition';
  */
 export const RESIZE_SETTLE_MS = 150;
 
-/** The grid's padding inside the rail: the column's `px-3.5`. */
+/** The grid's padding inside the rail: the column's `--gutter`. */
 export const GALLERY_INSET = 14;
 /**
  * The surface a held card lights up stands this far in from the rail's edges, so it reads as
@@ -462,12 +462,13 @@ export const ZoneGallery = memo(function ZoneGallery({
       className="board-column relative flex min-h-0 min-w-0 flex-1 flex-col rounded-3xl"
       style={{ marginInline: SURFACE_MARGIN, marginBottom: SURFACE_MARGIN }}
     >
-      <ScrollArea edges className="card-scroller flex-1 [--scrollbar-inset:0.5rem]">
+      <ScrollArea
+        edges
+        className="card-scroller flex-1 [--scrollbar-inset:0.5rem]"
+        style={{ '--gutter': `${GALLERY_INSET - SURFACE_MARGIN}px` } as CSSProperties}
+      >
         <ScrollAreaViewport data-autoscroll="">
-          <div
-            className="pt-1 pb-4"
-            style={{ paddingInline: GALLERY_INSET - SURFACE_MARGIN, paddingBottom: endSpace }}
-          >
+          <div className="px-[var(--gutter)] pt-1 pb-4" style={{ paddingBottom: endSpace }}>
             {empty && (
               <p className="px-1 py-10 text-center text-muted-foreground text-sm">
                 {state.awaitingTasks
