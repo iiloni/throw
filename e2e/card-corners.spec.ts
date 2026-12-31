@@ -102,6 +102,29 @@ test.describe('desktop', () => {
     }
   });
 
+  test('a rail keeps them at the cards’ edges while its own edge is dragged', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 700 });
+    const board = await fixture(page, true);
+    await fill(board, 'Ideas', 40);
+    const opener = page.getByRole('button', { name: /^Open backlog,/ });
+    if (await opener.count()) await opener.click();
+    const rail = region(page, 'Backlog tasks');
+    await expectRoundedAtCards(rail, 8);
+    const handle = page.getByRole('separator', { name: 'Resize backlog' });
+    const grip = (await (await settled(handle)).boundingBox())!;
+    const x = grip.x + grip.width / 2;
+    const y = grip.y + grip.height / 2;
+    const { width } = (await rail.boundingBox())!;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    for (const by of [75, 150, 300]) {
+      await page.mouse.move(x + by, y, { steps: 6 });
+      await expect.poll(async () => (await rail.boundingBox())!.width).toBeCloseTo(width + by, 0);
+      await expectRoundedAtCards(rail, 8);
+    }
+    await page.mouse.up();
+  });
+
   test('the board beside a task keeps them at the cards’ edges as a held card narrows the gutters', async ({
     page,
   }) => {
