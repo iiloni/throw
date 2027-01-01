@@ -306,10 +306,16 @@ function tableIsBack(table: string) {
   if (wait <= 0) return tellOfTables();
   // Still counted as away, and told of once the time is over: its next request can be held for long.
   tableHeldBack = setTimeout(() => {
-    // If any is away again, the next return tells.
-    const isAway = unreachable || [...awayTables.values()].includes(undefined);
-    if (!isAway && awayTables.size > 0 && !getSyncStatus().blocked) tellOfTables();
+    // Unless the check has told of it meanwhile.
+    const isUntold = [...awayTables.values()].some((sentBefore) => sentBefore !== undefined);
+    if (isUntold && !unreachable && !getSyncStatus().blocked) tellOfTables();
   }, wait);
+}
+
+/** A table's request failed. A return from before that says nothing any more: the next one tells. */
+function noteAway(table: string) {
+  clearTimeout(tableHeldBack);
+  awayTables.set(table, undefined);
 }
 
 function tellOfTables() {
@@ -324,8 +330,10 @@ function tellOfTables() {
 /**
  * Whether the next answer to a table can tell of a return: its last request failed, and it has not just
  * been back. Otherwise one whose live requests alone fail would be asked for its rows over and over.
+ * While a change is blocked no table tells.
  */
 function canTellOfReturn(table: string) {
+  if (getSyncStatus().blocked) return false;
   const at = gotThroughAt.get(table) ?? Number.NEGATIVE_INFINITY;
   return awayTables.has(table) && performance.now() >= at + RETURNS_APART_MS;
 }
@@ -773,7 +781,7 @@ export const compatibleShapeFetch: typeof fetch = async (input, init) => {
       if (answer.status >= 500) {
         await reachServer(signal).catch(() => {});
         // After that check: the server can answer it before its database is back.
-        awayTables.set(table, undefined);
+        noteAway(table);
       } else {
         noteReached();
         if (answer.ok) {
@@ -789,7 +797,7 @@ export const compatibleShapeFetch: typeof fetch = async (input, init) => {
         if (error instanceof ProxySignInError) noteRefused(table);
         else if (error instanceof CheckError) updateSyncStatus({ offline: true });
         else await reachServer(signal).catch(() => {});
-        awayTables.set(table, undefined);
+        noteAway(table);
         throw error;
       }
       await waitForSync(() => !getSyncStatus().incompatibility, signal);

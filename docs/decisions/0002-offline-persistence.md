@@ -110,7 +110,8 @@ that is still away gets no extra request from the outbox.
   on, tables wake it every 30 seconds at most.
 - Nor does the check wake it more often than that, for a server that comes and goes. A return too soon
   after the last, of the check or of a table, counts once the 30 seconds are over. Not if the server is away
-  again by then, or for a table's return any table: then the next return tells. The check's counts sooner
+  again by then, or for a table's return if any table has failed since: then the next return tells. One whose
+  request is only held has not failed. The check's counts sooner
   once a table that had failed gets through. That is fresh news of the server, and tables have a limit of
   their own, so returns wake the outbox twice in 30 seconds at most. It then counts for the check too,
   which tells no more of its own. Only a return while

@@ -911,6 +911,59 @@ describe('client compatibility transport', () => {
       expect(back).toHaveBeenCalledTimes(3);
     });
 
+    it('once 30 seconds are over, though the table that told of the last return is held', async () => {
+      vi.useFakeTimers();
+      const { answers, back, ask } = await listen();
+      (await import('./syncStatus')).addPendingWrite('queued');
+      const fail = async () => {
+        Object.assign(answers, { tasks: serverError, projects: serverError });
+        await Promise.all([ask(TASKS), ask(PROJECTS)]);
+      };
+      await fail();
+      answers.tasks = works;
+      await ask(TASKS);
+      expect(back).toHaveBeenCalledOnce();
+      await fail();
+      await vi.advanceTimersByTimeAsync(20_000);
+      // It has just been back, so it asks with `live` and hears nothing. That is no failure.
+      answers.tasks = () => new Promise(() => {});
+      void ask(TASKS);
+      answers.projects = works;
+      await ask(PROJECTS);
+      expect(back).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(back).toHaveBeenCalledTimes(2);
+    });
+
+    it('once its database is back after a change was blocked, as tables came and went', async () => {
+      const { back } = await listen();
+      const { compatibleShapeFetch } = await import('./compatibility');
+      const { updateSyncStatus } = await import('./syncStatus');
+      let isAway = true;
+      const asked: boolean[] = [];
+      fetcher.mockImplementation(async (input: string | URL) => {
+        const url = new URL(input);
+        if (url.pathname.endsWith('/compatibility')) return json(compatible);
+        asked.push(url.searchParams.has('live'));
+        return isAway ? json({ error: 'No database' }, 500) : rows();
+      });
+      const ask = () => compatibleShapeFetch(`${TASKS}?live=true`);
+      updateSyncStatus({ blocked: { id: 'write', label: 'Task' } });
+      await ask();
+      isAway = false;
+      await ask();
+      // Nobody is told then, so there is nothing to ask at once for.
+      expect(asked).toEqual([true, true]);
+      expect(back).not.toHaveBeenCalled();
+      isAway = true;
+      updateSyncStatus({ blocked: null });
+      await ask();
+      isAway = false;
+      await ask();
+      expect(asked).toEqual([true, true, true, false]);
+      expect(back).toHaveBeenCalledOnce();
+    });
+
     it('with the changes that had left by the last of the tables that were back too soon', async () => {
       vi.useFakeTimers();
       const { answers, back, ask } = await listen();
@@ -1074,6 +1127,35 @@ describe('client compatibility transport', () => {
       await vi.advanceTimersByTimeAsync(30_000);
       expect(back).toHaveBeenCalledTimes(3);
       await ask(TASKS);
+      expect(back).toHaveBeenCalledTimes(3);
+    });
+
+    it('once by the check for a table too, while another has yet to be answered', async () => {
+      vi.useFakeTimers();
+      const { answers, back, ask } = await listen();
+      (await import('./syncStatus')).addPendingWrite('queued');
+      const { checkCompatibility } = await import('./compatibility');
+      const checkComesBack = async () => {
+        answers.check = noAnswer;
+        await checkCompatibility(true).catch(() => {});
+        answers.check = async () => json(compatible);
+        await checkCompatibility(true);
+      };
+      const fail = async (...urls: string[]) => {
+        Object.assign(answers, { tasks: serverError, projects: serverError });
+        await Promise.all(urls.map(ask));
+        answers.tasks = works;
+      };
+      await checkComesBack();
+      await vi.advanceTimersByTimeAsync(5000);
+      await fail(TASKS);
+      await ask(TASKS);
+      expect(back).toHaveBeenCalledTimes(2);
+      // Of the next returns the check's is told of first, and projects are not answered.
+      await fail(TASKS, PROJECTS);
+      await ask(TASKS);
+      await checkComesBack();
+      await vi.advanceTimersByTimeAsync(60_000);
       expect(back).toHaveBeenCalledTimes(3);
     });
 
