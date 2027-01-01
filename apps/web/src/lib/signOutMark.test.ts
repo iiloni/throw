@@ -424,6 +424,16 @@ describe('signing in to an account', () => {
       expect(await asked).toBe(false);
     });
 
+    it('is stored only once the tab that signs in has heard of other changes', async () => {
+      mark();
+      hear.mockImplementation(() => void start(() => localStorage.setItem('accounts', 'new'), 1));
+      const seen: (string | null)[] = [];
+      store.mockImplementation(async () => void seen.push(localStorage.getItem('accounts')));
+      void storeSession('ada', store);
+      await vi.advanceTimersByTimeAsync(SETTLE_MS + 1);
+      expect(seen).toEqual(['new']);
+    });
+
     it('is seen by its count, which then signs nobody out', async () => {
       haveTimersLate();
       count.mockImplementation(async () => {

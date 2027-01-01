@@ -137,6 +137,8 @@ export async function storeSession(userId: string, store: () => Promise<void>) {
     await withLock(name, async () => {
       setMark(userId, null);
       await settle();
+      // `store` reads the device's accounts, which others may have changed while this tab was asleep.
+      await hearOthers(userId);
       await store();
     });
   } finally {
