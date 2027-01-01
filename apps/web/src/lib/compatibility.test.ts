@@ -748,6 +748,100 @@ describe('client compatibility transport', () => {
       expect(back).toHaveBeenCalledOnce();
     });
 
+    it('once its database is back, though it holds the tables’ live requests', async () => {
+      const { back } = await listen();
+      const { compatibleShapeFetch } = await import('./compatibility');
+      const live = `${TASKS}?cursor=7&handle=1&live=true&offset=0_1`;
+      let isAway = true;
+      const asked: URLSearchParams[] = [];
+      fetcher.mockImplementation(async (input: string | URL) => {
+        const url = new URL(input);
+        if (url.pathname.endsWith('/compatibility')) return json(compatible);
+        if (isAway) return json({ error: 'No database' }, 500);
+        asked.push(url.searchParams);
+        return url.searchParams.has('live') ? new Promise<Response>(() => {}) : rows();
+      });
+      await compatibleShapeFetch(live);
+      await compatibleShapeFetch(live);
+      expect(back).not.toHaveBeenCalled();
+      isAway = false;
+      const answer = compatibleShapeFetch(live);
+      await vi.waitFor(() => expect(back).toHaveBeenCalledOnce());
+      // Electric's client takes no answer to a live request without it.
+      expect((await answer).headers.get('electric-cursor')).toBeTruthy();
+      // What follows is held again, or a table would ask without end.
+      void compatibleShapeFetch(live);
+      await vi.waitFor(() => expect(asked).toHaveLength(2));
+      expect(asked.map((search) => search.get('live'))).toEqual([null, 'true']);
+      // From the same place in the same log.
+      for (const search of asked)
+        expect([search.get('handle'), search.get('offset')]).toEqual(['1', '0_1']);
+      expect(back).toHaveBeenCalledOnce();
+    });
+
+    it('without asking over and over for a table whose live requests alone fail', async () => {
+      vi.useFakeTimers();
+      const random = vi.spyOn(Math, 'random').mockReturnValue(0.5);
+      const { back } = await listen();
+      (await import('./syncStatus')).addPendingWrite('queued');
+      const { compatibleShapeFetch } = await import('./compatibility');
+      const { retryingShape } = await import('./shapeRetry');
+      const asked = { live: 0, now: 0 };
+      fetcher.mockImplementation(async (input: string | URL) => {
+        const url = new URL(input);
+        if (url.pathname.endsWith('/compatibility')) return json(compatible);
+        const isLive = url.searchParams.has('live');
+        asked[isLive ? 'live' : 'now'] += 1;
+        return isLive ? json({ error: 'Too many' }, 500) : rows();
+      });
+      const stopped = new AbortController();
+      const table = retryingShape(compatibleShapeFetch);
+      // As Electric's client does, which asks again after each answer.
+      const stream = (async () => {
+        for (;;) await table(`${TASKS}?live=true`, { signal: stopped.signal });
+      })().catch(() => {});
+      await vi.advanceTimersByTimeAsync(60_000);
+      stopped.abort();
+      await stream;
+      random.mockRestore();
+      expect(asked.now).toBe(2);
+      expect(asked.live).toBeLessThan(25);
+      expect(back).toHaveBeenCalledTimes(2);
+    });
+
+    it('by a table that a proxy refused while the database was away, and is not offline then', async () => {
+      const { back } = await listen();
+      const { compatibleShapeFetch } = await import('./compatibility');
+      const { getSyncStatus } = await import('./syncStatus');
+      const marked = (response: Response) => {
+        response.headers.set(API_PROTOCOL_HEADER, String(API_PROTOCOL_VERSION));
+        return response;
+      };
+      let table = async () => new Response('Sign in', { status: 401 });
+      const asked: boolean[] = [];
+      fetcher.mockImplementation(async (input: string | URL) => {
+        const url = new URL(input);
+        if (url.pathname.endsWith('/compatibility')) return marked(json(compatible));
+        if (url.pathname.endsWith('/get-session')) return json({ user: {} });
+        const isLive = url.searchParams.has('live');
+        asked.push(isLive);
+        return isLive && asked.length > 1 ? new Promise<Response>(() => {}) : table();
+      });
+      const ask = () => compatibleShapeFetch(`${TASKS}?live=true`).catch(() => {});
+      await ask();
+      expect(getSyncStatus().offline).toBe(true);
+      // Past the proxy now, but the server has no database.
+      table = async () => marked(json({ error: 'No database' }, 500));
+      await ask();
+      expect(back).not.toHaveBeenCalled();
+      table = async () => marked(rows());
+      await ask();
+      expect(back).toHaveBeenCalledOnce();
+      expect(getSyncStatus().offline).toBe(false);
+      void ask();
+      await vi.waitFor(() => expect(asked).toEqual([true, false, false, true]));
+    });
+
     it('again when a table that failed as the check returned gets through', async () => {
       const { answers, back, ask } = await listen();
       answers.check = noAnswer;
@@ -779,6 +873,85 @@ describe('client compatibility transport', () => {
       await vi.advanceTimersByTimeAsync(30_000);
       for (let tries = 0; tries < 3; tries += 1) await Promise.all([ask(TASKS), ask(PROJECTS)]);
       expect(back).toHaveBeenCalledTimes(3);
+    });
+
+    it('once 30 seconds are over when a table was back too soon and is held since', async () => {
+      vi.useFakeTimers();
+      const { answers, back, ask } = await listen();
+      (await import('./syncStatus')).addPendingWrite('queued');
+      const comeBack = async () => {
+        answers.tasks = serverError;
+        await ask(TASKS);
+        answers.tasks = works;
+        await ask(TASKS);
+      };
+      await comeBack();
+      await vi.advanceTimersByTimeAsync(8000);
+      await comeBack();
+      expect(back).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(21_000);
+      expect(back).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(back).toHaveBeenCalledTimes(2);
+
+      // Not while a table is away again, be it another, or the server.
+      await comeBack();
+      answers.projects = serverError;
+      await ask(PROJECTS);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(back).toHaveBeenCalledTimes(2);
+      answers.projects = works;
+      await ask(PROJECTS);
+      expect(back).toHaveBeenCalledTimes(3);
+      await comeBack();
+      answers.check = noAnswer;
+      const { checkCompatibility } = await import('./compatibility');
+      await checkCompatibility(true).catch(() => {});
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(back).toHaveBeenCalledTimes(3);
+    });
+
+    it('with the changes that had left by the last of the tables that were back too soon', async () => {
+      vi.useFakeTimers();
+      const { answers, back, ask } = await listen();
+      (await import('./syncStatus')).addPendingWrite('queued');
+      const { compatibleFetch, watchWritesSent } = await import('./compatibility');
+      const comeBack = async (table: 'tasks' | 'projects') => {
+        const url = table === 'tasks' ? TASKS : PROJECTS;
+        answers[table] = serverError;
+        await ask(url);
+        answers[table] = works;
+        await ask(url);
+      };
+      await comeBack('tasks');
+      await comeBack('tasks');
+      const sent = watchWritesSent();
+      await compatibleFetch(PROJECTS, { method: 'POST' });
+      await comeBack('projects');
+      expect(sent.beforeBack()).toBe(false);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(back).toHaveBeenCalledTimes(2);
+      expect(sent.beforeBack()).toBe(true);
+    });
+
+    it('not again for a table’s held back return once the next change is tried', async () => {
+      vi.useFakeTimers();
+      const { answers, back, ask } = await listen();
+      (await import('./syncStatus')).addPendingWrite('queued');
+      const { noteFirstTry } = await import('./compatibility');
+      const comeBack = async () => {
+        answers.tasks = serverError;
+        await ask(TASKS);
+        answers.tasks = works;
+        await ask(TASKS);
+      };
+      await comeBack();
+      await comeBack();
+      noteFirstTry();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(back).toHaveBeenCalledOnce();
+      await comeBack();
+      expect(back).toHaveBeenCalledTimes(2);
     });
 
     it('at most every 30 seconds over a check that fails now and then, but in the end', async () => {
