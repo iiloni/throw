@@ -98,13 +98,21 @@ a table that had failed gets through, as after its database was away and the che
 tables wait up to 10 seconds between tries, at random, so devices do not all return at once. A server
 that is still away gets no extra request from the outbox.
 
+- A table that is up to date asks with `live`, which the server holds for some 20 seconds while nothing
+  changes. Tried again like that, it would tell of the return only then. So the first request after a failure
+  leaves out `live` (`canTellOfReturn`), until one gets through, and the next is held as usual. For 30
+  seconds after that, or until the outbox goes on to another change, a new failure of that table does not lead
+  to another such request: if only its `live` ones failed, it would be asked without end. A request that is
+  held does not count as a return: a server without its database can take many seconds to say so.
 - The outbox is not woken by each table. One that synced all along does not wake it, or a blocked change
   (below) would be sent over and over while another table keeps failing. While a change is blocked only
   the check wakes it, since tables can also fail now and then. For a change that the server itself fails
   on, tables wake it every 30 seconds at most.
 - Nor does the check wake it more often than that, for a server that comes and goes. A return too soon
-  after the last counts once the 30 seconds are over, if the server is still there, or sooner once a
-  table that had failed gets through. That is fresh news of the server, and tables have a limit of
+  after the last, of the check or of a table, counts once the 30 seconds are over. Not if the server is away
+  again by then, or for a table's return if any table has failed since: then the next return tells. One whose
+  request is only held has not failed. The check's counts sooner
+  once a table that had failed gets through. That is fresh news of the server, and tables have a limit of
   their own, so returns wake the outbox twice in 30 seconds at most. It then counts for the check too,
   which tells no more of its own. Only a return while
   changes waited starts either limit, and the first try of the next change ends both (`noteFirstTry`),

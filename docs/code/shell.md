@@ -46,7 +46,9 @@ through it, and from when their rows are on screen (`Stream.shown` in `lib/shape
   from the background: the stream is behind until an answer says `electric-up-to-date`. Requests with
   `live`, and the changes they bring, do not count.
 - After a lost connection it asks with `live`, which the server answers at once if it has a change and
-  holds if not. Four seconds of silence once the server can be reached count as "nothing new".
+  holds if not. Four seconds of silence once the server can be reached count as "nothing new". A table that
+  had itself failed is mostly asked for without `live` first (ADR 0002), and that answer says at once how far
+  it is.
 - Tables that a proxy had refused are asked for without `live` at first, and "Offline" ends with their answers
   (ADR 0003). So those have no silence to wait for, and "Syncing…" does not follow for them.
 - A held request whose connection died unnoticed looks like one that waits. Electric calls it off
