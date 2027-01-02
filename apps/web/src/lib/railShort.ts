@@ -12,10 +12,10 @@ import { usePersistentState } from '@/lib/storage';
 const ROW = 52;
 /**
  * What the whole rail's other parts take, apart from Quiet mode: the logo (52), the workspace (48),
- * its places with Dependency graph (12 + 136), the heading (28), All projects (52), and the foot
+ * its places with Dependency graph (12 + 136), the heading (28), All projects (48), and the foot
  * (17 + 136), less the gap after the last project (4), which need not show.
  */
-const FIXED = 477;
+const FIXED = 473;
 const QUIET_MODE = 46;
 /** With room for this many projects the whole rail stays, however many more there are. */
 export const ENOUGH_PROJECTS = 7;

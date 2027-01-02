@@ -363,8 +363,11 @@ test.describe('a short rail', () => {
     const before = await box(all);
     expect((await box(rows.first())).y).toBeGreaterThanOrEqual(before.y + before.height);
     await rows.nth(2).hover();
-    await page.mouse.wheel(0, 2000);
-    await expect(rows.last()).toBeInViewport({ ratio: 1 });
+    // Firefox takes one turn of the wheel no further than a page.
+    await expect(async () => {
+      await page.mouse.wheel(0, 2000);
+      await expect(rows.last()).toBeInViewport({ ratio: 1, timeout: 1000 });
+    }).toPass();
     await expect(rows.first()).not.toBeInViewport();
     expect(await box(all)).toEqual(before);
     await all.click();

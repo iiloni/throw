@@ -687,7 +687,6 @@ export function AppShell() {
                       href={`/w/${workspace.id}/board`}
                       expanded={expanded}
                       active={crossBoard}
-                      tall={!short}
                       onClick={goBoard}
                     >
                       <Columns3 aria-hidden className="size-5" />

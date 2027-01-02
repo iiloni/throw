@@ -26,7 +26,7 @@ it('counts Quiet mode only where the workspace has it', () => {
 });
 
 it('does not flip back and forth at the limit', () => {
-  const limit = 477 + 46 + 7 * 52;
+  const limit = 473 + 46 + 7 * 52;
   expect(foldsRail({ ...rail, height: limit })).toBe(false);
   expect(foldsRail({ ...rail, height: limit - 1 })).toBe(true);
   expect(foldsRail({ ...rail, height: limit + 1, folded: true })).toBe(true);
