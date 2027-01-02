@@ -44,7 +44,7 @@ export function WorkspaceGithubSettings({ projects }: { projects: readonly Proje
     <div className="flex flex-col gap-6">
       <SettingsSection
         title="Repositories"
-        description="The workspace connects each repository once, with one webhook on GitHub. Any of its projects can follow it from the project’s GitHub settings, and share its access and switch."
+        description="Connect each repository once per workspace. Projects can follow any connected repository from their GitHub settings."
       >
         {state.status === 'ready' ? (
           <>
@@ -136,8 +136,7 @@ function CreateRepository({
   return (
     <div className="flex flex-col gap-4 pb-1">
       <p className="text-muted-foreground text-sm">
-        GitHub sends Throw signed webhooks, and Throw checks each one’s signature and repository
-        before using it.
+        Connect a repository to link pull requests, issues and releases to tasks.
       </p>
       <NewRepositoryForm
         existing={existing}
@@ -242,8 +241,8 @@ function WorkspaceRepository({
             {following.length === 0 ? (
               <p className="text-muted-foreground text-sm">
                 {followers.length
-                  ? 'Only projects in the trash. Deliveries are ignored until another follows it from its GitHub settings.'
-                  : 'No project yet. Deliveries are ignored until one follows it from its GitHub settings.'}
+                  ? 'Only trashed projects follow this. Follow it from an active project’s GitHub settings to use deliveries.'
+                  : 'No projects yet. Follow it from a project’s GitHub settings to use deliveries.'}
               </p>
             ) : (
               <ul className="flex flex-wrap gap-1.5">
@@ -281,9 +280,9 @@ function WorkspaceRepository({
                 </p>
               )}
               <p>
-                Throw forgets the secret{connection.hasToken ? ' and the access token' : ''}, and
-                the webhook URL stops answering. Links already made stay on their tasks. Delete the
-                webhook on GitHub as well.
+                Deletes the webhook secret{connection.hasToken ? ' and access token' : ''}, and
+                disables the webhook URL. Existing task links stay. Remember to delete the webhook
+                on GitHub.
               </p>
             </>
           }
