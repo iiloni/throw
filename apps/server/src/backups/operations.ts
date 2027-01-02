@@ -31,6 +31,7 @@ import {
   freeBackupName,
   pruneBackups,
   requireRoom,
+  scheduledWorkDir,
   workDir,
 } from './store';
 
@@ -104,7 +105,8 @@ export async function createBackup(config: BackupConfig, options: CreateOptions)
     );
   });
   await clearStaleWork(config.backupsDir);
-  const work = await workDir(config.backupsDir);
+  const makeWorkDir = options.kind === 'scheduled' ? scheduledWorkDir : workDir;
+  const work = await makeWorkDir(config.backupsDir);
   try {
     const database = await databaseInfo(config.databaseUrl);
     const { attachmentsDir } = config;

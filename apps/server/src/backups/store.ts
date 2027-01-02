@@ -56,6 +56,17 @@ export async function workDir(backupsDir: string) {
   return dir;
 }
 
+/**
+ * The same for a scheduled backup. Only one is ever made at a time, so what is there is from one that
+ * was cut off, maybe a minute ago, and would take the room that this one needs.
+ */
+export async function scheduledWorkDir(backupsDir: string) {
+  const dir = join(backupsDir, WORK, 'scheduled');
+  await rm(dir, { recursive: true, force: true });
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  return dir;
+}
+
 /** Removes what an interrupted backup or restore left behind. */
 export async function clearStaleWork(backupsDir: string, now = Date.now()) {
   const root = join(backupsDir, WORK);
@@ -296,6 +307,13 @@ const scheduleStateSchema = z.object({
   lastRunDate: z.string().nullable(),
   /** False when none ran on that date, which only says not to start before the next. */
   ran: z.boolean().default(true),
+  /**
+   * There while the run of `lastRunDate` is under way, so a start that finds it knows that the run was
+   * cut off: when it began, and the date that `lastRunDate` then goes back to.
+   */
+  unfinished: z.object({ since: z.iso.datetime(), lastRunDate: z.string() }).optional(),
+  /** The date whose run was cut off. It is tried once more, and that try is not noted as unfinished. */
+  cutOff: z.string().nullish(),
 });
 export type ScheduleState = z.infer<typeof scheduleStateSchema>;
 
