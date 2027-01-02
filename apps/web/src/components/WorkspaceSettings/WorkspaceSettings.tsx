@@ -36,10 +36,7 @@ export function WorkspaceSettings({
     <div className="flex flex-col gap-6">
       <WorkspaceName workspace={workspace} />
       {projects.length > 1 && (
-        <SettingsSection
-          title="Projects"
-          description="The order they’re listed in your navigation."
-        >
+        <SettingsSection title="Projects" description="Order shown in navigation.">
           <ReorderList label="Project order" items={projects} move={moveProject}>
             {(project) => (
               <>
@@ -56,10 +53,7 @@ export function WorkspaceSettings({
         </SettingsSection>
       )}
       {workspaces.length > 1 && (
-        <SettingsSection
-          title="Workspaces"
-          description="The order of your workspaces in navigation."
-        >
+        <SettingsSection title="Workspaces" description="Order shown in navigation.">
           <ReorderList label="Workspace order" items={workspaces} move={moveWorkspace}>
             {(item) => (
               <>
@@ -84,8 +78,8 @@ export function WorkspaceSettings({
         placeholder="How you run your boards: when to move a task, how to write one, what to leave alone."
         description={
           <>
-            Agents read these when they connect. Each project can add its own instructions.
-            {instructionWrites && ' Agents with Full access to every project can edit them.'}
+            Agents read these when they connect. Projects can add their own.
+            {instructionWrites && ' Agents with Full access to all projects can edit these.'}
           </>
         }
         onSave={(text) => setWorkspaceInstructions(workspace.id, text)}
@@ -116,7 +110,7 @@ function WorkspaceName({ workspace }: { workspace: Workspace }) {
   leave.current = commit;
   useEffect(() => () => leave.current(), []);
   return (
-    <SettingsSection title="Name" description="How the workspace shows in your navigation.">
+    <SettingsSection title="Name">
       <form
         onSubmit={(event) => {
           event.preventDefault();

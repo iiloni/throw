@@ -236,7 +236,7 @@ export function RepositorySection({
         )}
         <LastDelivery delivery={connection.lastDelivery} onRefresh={actions.refresh} />
         {children?.(() => setSurface('token'))}
-        <SettingsRow icon={Webhook} label="Webhook" description="Payload URL, secret and address">
+        <SettingsRow icon={Webhook} label="Webhook" description="Payload URL and secret">
           <Button
             type="button"
             variant="ghost"
@@ -263,13 +263,13 @@ export function RepositorySection({
         <ManagementSurface open title={`Webhook of ${connection.repository}`} onClose={close} fit>
           <div className="flex flex-col gap-4 pb-1">
             <p className="text-muted-foreground text-sm">
-              The values of the webhook on GitHub. Throw ignores events it does not use.
-              {shared && ' Every project that follows this repository shares it.'}
+              Use these values in GitHub’s webhook settings. Unused events are ignored.
+              {shared && ' Shared by all projects following this repository.'}
             </p>
             <CopyField label="Payload URL" value={connection.webhookUrl} />
             <CopyField label="Content type" value={CONTENT_TYPE} />
             <div className="-mx-4 flex flex-col divide-y divide-foreground/[0.06]">
-              <SettingsRow label="Secret" description="Shown once, when it was made">
+              <SettingsRow label="Secret" description="Shown only once when created">
                 <Button
                   type="button"
                   variant="ghost"
@@ -279,7 +279,7 @@ export function RepositorySection({
                   New secret
                 </Button>
               </SettingsRow>
-              <SettingsRow label="Address" description="Retires the URL above">
+              <SettingsRow label="Webhook URL" description="Replaces the Payload URL above">
                 <Button
                   type="button"
                   variant="ghost"
@@ -301,7 +301,7 @@ export function RepositorySection({
       {surface === 'secret' && (
         <Confirm
           title="Make a new secret?"
-          body={`GitHub’s deliveries from ${connection.repository} are refused until you paste the new secret into its webhook on GitHub.`}
+          body={`Deliveries from ${connection.repository} will be refused until you update the secret on GitHub.`}
           action="Make new secret"
           busyAction="Making…"
           onConfirm={async () => {
@@ -314,7 +314,7 @@ export function RepositorySection({
       {surface === 'url' && (
         <Confirm
           title="Move the webhook to a new URL?"
-          body="The current URL stops answering at once. Paste the new one into the webhook on GitHub."
+          body="The current URL stops working immediately. Update the Payload URL on GitHub."
           action="Make new URL"
           busyAction="Making…"
           onConfirm={async () => {

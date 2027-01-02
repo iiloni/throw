@@ -17,16 +17,13 @@ function GeneralSettings() {
       <SettingsSection title="Appearance">
         <ThemePicker value={theme} onChange={setTheme} />
       </SettingsSection>
-      <SettingsSection
-        title="Time format"
-        description="How times of day are written on this device, as in reminders."
-      >
+      <SettingsSection title="Time format" description="Used for reminder times on this device.">
         <ClockPicker value={clock} onChange={setClock} />
       </SettingsSection>
       <AppIconPicker />
       <SettingsSection
         title="Board"
-        description="The default for every board. A project board can set any of these for itself in its board settings."
+        description="Defaults for all boards. Each project can set its own in project settings."
       >
         <div className="px-4 py-1.5">
           <BoardSettingsControls includeTheme={false} boardId={null} />

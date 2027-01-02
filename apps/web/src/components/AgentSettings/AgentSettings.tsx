@@ -141,14 +141,14 @@ export function AgentSettings({
     <div className="flex flex-col gap-6">
       <SettingsSection
         title="Agents"
-        description="An agent is a role your MCP clients act as in this workspace, such as Reviewer. A token or app names the machine it runs on; comments, mentions and history name its agent."
+        description="Roles your MCP apps and tokens act as, such as Reviewer. Comments, mentions and history show the agent’s name."
       >
         {state.status === 'ready' ? (
           <>
             {state.agents.length === 0 && (
               <SettingsRow
                 label="No agents yet"
-                description="Create one here, or when you create a token or approve an app."
+                description="Add one here, or when adding a token or app."
               />
             )}
             <div className="px-4 py-2">
@@ -237,14 +237,12 @@ export function sharedDeleteNotice(agent: Pick<Agent, 'name' | 'sharedConnection
   const defaults = shared.filter(({ isDefault }) => isDefault).length;
   if (shared.length === 1) {
     const only = shared[0]!;
-    const stays = `“${only.name}” is shared with other agents. It stays connected, but can no longer act as ${agent.name}.`;
-    return defaults
-      ? `${stays} Its calls will have to name their agent, since this was its default.`
-      : stays;
+    const stays = `“${only.name}” stays connected for other agents, but can no longer act as ${agent.name}.`;
+    return defaults ? `${stays} Because this was its default, calls must now pass asAgent.` : stays;
   }
   const stay = `${shared.length} shared tokens and apps stay connected, but can no longer act as ${agent.name}.`;
   return defaults
-    ? `${stay} ${defaults === 1 ? 'The one' : `The ${defaults}`} that defaulted to it will have to name an agent on every call.`
+    ? `${stay} ${defaults === 1 ? 'The one' : `The ${defaults}`} defaulting to it must now pass asAgent.`
     : stay;
 }
 
@@ -271,17 +269,17 @@ const TIERS: { value: AgentAccess; icon: LucideIcon; description: string }[] = [
   {
     value: 'read_comment',
     icon: MessageSquare,
-    description: 'Reads its projects, comments and reacts. Changes nothing else.',
+    description: 'Read its projects, comment and react. Cannot make other changes.',
   },
   {
     value: 'contributor',
     icon: SquarePen,
-    description: 'Also creates, edits, moves, tags, relates and releases tasks.',
+    description: 'Also create, edit, move, tag, link and release tasks.',
   },
   {
     value: 'full',
     icon: ShieldCheck,
-    description: 'Also manages projects, statuses and tags.',
+    description: 'Also manage projects, statuses and tags.',
   },
 ];
 
@@ -367,8 +365,8 @@ function AgentCard({
           label="Paused"
           description={
             agent.paused
-              ? 'Its clients are refused until you resume it.'
-              : 'Stops its clients without revoking their tokens.'
+              ? 'Blocked until you resume it.'
+              : 'Blocks access without revoking tokens or apps.'
           }
         >
           <Switch
@@ -401,7 +399,7 @@ function AgentCard({
         {agent.connections.length === 0 && agent.sharedConnections.length === 0 ? (
           <SettingsRow
             label="Nothing connected"
-            description="Choose this agent when you create a token or approve an app."
+            description="Pick this agent when adding a token or app."
           />
         ) : (
           agent.connections.map((connection) => (
@@ -446,7 +444,7 @@ function AgentCard({
           key={agent.instructions ?? ''}
           value={agent.instructions}
           label="Role instructions"
-          placeholder="What this agent does here, and how. Its clients read these after the workspace’s."
+          placeholder="What this agent does and how it should work. Read after workspace instructions."
           onSave={(instructions) =>
             update({ instructions }, 'Could not save the role instructions.')
           }
@@ -502,7 +500,7 @@ function AgentCard({
       {moving && (
         <ChooseAgent
           title="Move to another agent"
-          explanation={`“${moving.name}” will act as the agent you choose from its next request, with that agent’s access and projects. What it already wrote stays with ${agent.name}.`}
+          explanation={`“${moving.name}” will switch to the chosen agent on its next request, using its access and projects. Past activity stays under ${agent.name}.`}
           action="Move"
           busyAction="Moving…"
           others={others}
@@ -516,7 +514,7 @@ function AgentCard({
       {merging && (
         <ChooseAgent
           title={`Merge ${agent.name}`}
-          explanation={`Its tokens and apps move to the agent you choose, taking that agent’s access and projects, and its comments, history and mentions will name that agent. Its webhooks wake that agent instead, within that agent’s projects. ${agent.name} is then deleted. This cannot be undone.`}
+          explanation={`Moves tokens, apps, webhooks, comments, history and mentions to the chosen agent, using its access and projects. ${agent.name} is deleted. This cannot be undone.`}
           action="Merge"
           busyAction="Merging…"
           destructive
@@ -592,7 +590,7 @@ function AgentForm({
     } catch (failure) {
       setError(
         failure instanceof ApiError && failure.status === 409
-          ? 'You already have an agent of that name here.'
+          ? 'An agent with that name already exists.'
           : 'Could not save the agent. Check your connection and try again.',
       );
       setBusy(false);
@@ -783,8 +781,8 @@ function AccessForm({
                 tier.value !== 'full' || !instructionWrites
                   ? tier.description
                   : settingWrites
-                    ? 'Also manages projects, statuses and tags, and edits workflow and role instructions, what webhooks send, and agents’ names and looks.'
-                    : 'Also manages projects, statuses and tags, and edits workflow and role instructions.'
+                    ? 'Also manage projects, statuses, tags, instructions, webhook delivery settings and agents’ names and looks.'
+                    : 'Also manage projects, statuses, tags and instructions.'
               }
             />
           ))}
@@ -807,8 +805,10 @@ function AccessForm({
             label="Selected projects"
             description={
               instructionWrites
-                ? `Only the ones you choose. It cannot create or reorder projects, edit workspace instructions or change another agent’s instructions${settingWrites ? ', name or look, and sees only webhooks that stay within them' : ''}.`
-                : 'Only the ones you choose. It cannot create or reorder projects.'
+                ? settingWrites
+                  ? 'Only chosen projects. Cannot create or reorder projects, edit workspace instructions, change other agents’ instructions, names or looks, or see webhooks outside these projects.'
+                  : 'Only chosen projects. Cannot create or reorder projects, or edit workspace or other agents’ instructions.'
+                : 'Only chosen projects. Cannot create or reorder projects.'
             }
           />
           {scoped && (
@@ -845,8 +845,7 @@ function AccessForm({
           )}
         </fieldset>
         <p className="text-muted-foreground text-sm">
-          It applies from its clients’ next request. They are told it when they connect, and can
-          never change it.
+          Applies on the next request. Agents can see their limits and cannot change them.
         </p>
         {error && (
           <p role="alert" className="text-destructive text-sm">
@@ -976,7 +975,7 @@ function DeleteAgent({
     } catch (failure) {
       setError(
         failure instanceof ApiError && failure.status === 409
-          ? 'Something connected to it since. Move or revoke that first.'
+          ? 'A token or app is still connected. Move or revoke it first.'
           : 'Could not delete the agent. Try again.',
       );
       setBusy(false);
@@ -986,9 +985,8 @@ function DeleteAgent({
     <ManagementSurface open title={`Delete ${agent.name}`} onClose={close} fit>
       <div className="flex flex-col gap-4 px-4 pb-4">
         <p className="break-words text-muted-foreground text-sm">
-          Comments that mention it keep the name they were written with, and what it wrote names the
-          token it came through. Its webhooks are deleted with it. To keep its comments, history and
-          webhooks under another agent, merge it instead.
+          Its webhooks will be deleted. Past mentions keep its name, and its comments and history
+          will show the token name instead. Merge instead to move them to another agent.
         </p>
         {notice && <p className="break-words text-muted-foreground text-sm">{notice}</p>}
         {error && (

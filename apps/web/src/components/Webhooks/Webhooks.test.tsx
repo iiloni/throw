@@ -209,7 +209,7 @@ test('creates a webhook with a quiet window', async () => {
     'Wait 10 minutes',
   ]);
   fireEvent.change(quiet, { target: { value: '60' } });
-  expect(screen.getByText(/waits until it is named or changed/)).toBeInTheDocument();
+  expect(screen.getByText(/waits until named or changed/)).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Agent' } });
   fireEvent.change(screen.getByLabelText('Receiver URL'), {
     target: { value: 'https://hooks.example.com/throw' },
@@ -275,21 +275,19 @@ test("creates a webhook that wakes on one of the user's agents' mentions", async
   fireEvent.click(screen.getByRole('button', { name: 'Create webhook' }));
   const linked = screen.getByLabelText('Agent');
   expect(linked).toHaveValue('');
-  expect(
-    screen.getByText('Sends every task, comment and project change in every project.'),
-  ).toBeInTheDocument();
+  expect(screen.getByText('Sends all changes in every project.')).toBeInTheDocument();
   expect([...linked.querySelectorAll('option')].map((option) => option.textContent)).toEqual([
     'None',
     '@Reviewer',
     '@Orchestrator',
   ]);
   fireEvent.change(linked, { target: { value: reviewerId } });
-  expect(screen.getByText(/Wakes @Reviewer, within its access/)).toBeInTheDocument();
+  expect(screen.getByText(/Wakes @Reviewer within its access/)).toBeInTheDocument();
   // Without a project it can only send the agent's mentions, and says how to get more.
   expect(screen.getByRole('group', { name: 'Sends' })).toHaveTextContent(
     'Mentions and replies anywhere it can reach',
   );
-  expect(screen.getByText(/Choose a project to also send every change in it/)).toBeInTheDocument();
+  expect(screen.getByText(/Pick a project to also send all its changes/)).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Agent' } });
   fireEvent.change(screen.getByLabelText('Receiver URL'), {
     target: { value: 'https://hooks.example.com/throw' },
@@ -386,7 +384,7 @@ test("creates one webhook for every change in a project and an agent's mentions 
     'Every change in Docs, and mentions and replies anywhere',
     'Only mentions and replies in Docs',
   ]);
-  expect(screen.getByText(/A mention in Docs is sent once/)).toBeInTheDocument();
+  expect(screen.getByText(/Mentions in Docs are sent once/)).toBeInTheDocument();
   fireEvent.change(sends, { target: { value: 'mentions' } });
   expect(screen.getByText(/Only comments in Docs that mention @Orchestrator/)).toBeInTheDocument();
   fireEvent.change(sends, { target: { value: 'project_and_mentions' } });
@@ -407,7 +405,7 @@ test("refuses a project out of the agent's reach, and flags a paused agent (THR-
   fireEvent.change(screen.getByLabelText('Receiver URL'), {
     target: { value: 'https://hooks.example.com/throw' },
   });
-  expect(screen.getByRole('alert')).toHaveTextContent('@Orchestrator can’t reach Throw');
+  expect(screen.getByRole('alert')).toHaveTextContent('@Orchestrator doesn’t have access to Throw');
   expect(screen.getAllByRole('button', { name: 'Create webhook' }).at(-1)).toBeDisabled();
 
   fireEvent.change(screen.getByLabelText('Agent'), { target: { value: reviewerId } });
@@ -558,7 +556,9 @@ test('leaves filters off an agent’s mentions alone, and says they never narrow
   fireEvent.change(screen.getByRole('combobox', { name: 'Changes' }), {
     target: { value: 'some' },
   });
-  expect(screen.getByText(/Mentions of @Reviewer and replies to it are sent/)).toBeInTheDocument();
+  expect(
+    screen.getByText(/Mentions and replies for @Reviewer are always sent/),
+  ).toBeInTheDocument();
   fireEvent.change(screen.getByRole('combobox', { name: 'Sends' }), {
     target: { value: 'mentions' },
   });

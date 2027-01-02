@@ -109,7 +109,7 @@ describe('NotificationSettings', () => {
     const toggle = screen.getByRole('switch', { name: 'Reminder notifications' });
     fireEvent.click(toggle);
     await waitFor(() =>
-      expect(toast.error).toHaveBeenCalledWith('Notifications could not be turned on', {
+      expect(toast.error).toHaveBeenCalledWith('Could not turn notifications on', {
         description: 'No push service',
       }),
     );
@@ -123,7 +123,7 @@ describe('NotificationSettings', () => {
     render(<NotificationSettings />);
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() =>
-      expect(toast.error).toHaveBeenCalledWith('The test notification was not sent', {
+      expect(toast.error).toHaveBeenCalledWith('Could not send test notification', {
         description: 'The push service did not take it',
       }),
     );
@@ -133,7 +133,7 @@ describe('NotificationSettings', () => {
   it.each([
     ['needs-install', /add Throw to your Home Screen/],
     ['blocked', /Notifications are blocked/],
-    ['unsupported', /cannot receive notifications/],
+    ['unsupported', /Notifications aren’t available/],
   ] as const)('explains why %s browsers cannot turn them on', (state, reason) => {
     push.state = state;
     render(<NotificationSettings />);

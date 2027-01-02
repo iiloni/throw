@@ -286,7 +286,7 @@ test('a token shared by several agents is created, summarized and changed in pla
   const form = page.getByRole('dialog', { name: 'Create MCP token' });
   await form.getByLabel('Token name').fill('Harness');
   await form.getByRole('button', { name: 'Selected', exact: true }).click();
-  await expect(form.getByText(/give each agent its own token/)).toBeVisible();
+  await expect(form.getByText(/Use separate tokens for strict isolation/)).toBeVisible();
   await expect(form.getByRole('button', { name: 'Create token' })).toBeDisabled();
   await form.getByRole('checkbox', { name: /Reviewer/ }).check();
   await form.getByRole('checkbox', { name: /Builder/ }).check();
@@ -341,7 +341,7 @@ test('a token shared by several agents is created, summarized and changed in pla
   await card.getByRole('button', { name: 'Delete agent' }).click();
   const confirm = page.getByRole('dialog', { name: 'Delete Builder' });
   await expect(confirm).toContainText(
-    '“Harness” is shared with other agents. It stays connected, but can no longer act as Builder.',
+    '“Harness” stays connected for other agents, but can no longer act as Builder.',
   );
   await confirm.getByRole('button', { name: 'Delete agent' }).click();
   // On desktop an open dialog hides the page behind it from roles, so wait for it to go first.

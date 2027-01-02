@@ -183,7 +183,9 @@ test('edits a shared repository, saying the change reaches every project', async
   render(<Page />);
   fireEvent.click(await screen.findByRole('button', { name: 'Edit iiloni/throw' }));
   const dialog = within(screen.getByRole('dialog', { name: 'Edit iiloni/throw' }));
-  expect(dialog.getByText(/Other projects follow this repository too/)).toBeInTheDocument();
+  expect(
+    dialog.getByText(/Changes here also apply to other projects following this repository/),
+  ).toBeInTheDocument();
   fireEvent.click(dialog.getByLabelText(/Webhook and access token/));
   fireEvent.change(dialog.getByLabelText('Personal access token'), {
     target: { value: 'github_pat_11AAAAAAA0123456789abcdef' },

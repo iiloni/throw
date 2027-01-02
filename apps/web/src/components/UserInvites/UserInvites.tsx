@@ -100,7 +100,7 @@ export function UserInvites({ onAccessDenied }: Props) {
     <div className="flex flex-col gap-2">
       <SettingsSection
         title="Invites"
-        description={`Each link lets one person make an account within ${INVITE_DAYS} days. Removing a link that is still usable revokes it; accounts made with one stay.`}
+        description={`Single-use links that expire in ${INVITE_DAYS} days. Removing an unused link revokes it without affecting existing accounts.`}
       >
         {load.status === 'loading' && (
           <p role="status" className="px-4 py-5 text-muted-foreground text-sm">
@@ -261,7 +261,7 @@ function CreateInvite({
       if (onAccessDenied(failure)) return;
       setError(
         failure instanceof AdminRequestError && failure.status === 409
-          ? 'There are too many usable invites. Remove some before making more.'
+          ? 'Too many usable invites. Remove some before creating more.'
           : 'Could not make the invite. Try again.',
       );
     } finally {

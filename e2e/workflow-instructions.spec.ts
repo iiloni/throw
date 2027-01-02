@@ -63,7 +63,7 @@ test('workspace and project instructions are edited in settings, saved and kept 
   expect(await stored('projects')).toEqual([null]);
 
   const section = page.getByRole('region', { name: 'AI workflow instructions', exact: true });
-  await expect(section).toContainText('Added after the workspace’s instructions');
+  await expect(section).toContainText('Added after workspace instructions');
   await expect(field(page)).toHaveValue('');
   await field(page).fill('  Sand before painting.  ');
   await field(page).blur();
@@ -72,7 +72,7 @@ test('workspace and project instructions are edited in settings, saved and kept 
 
   await page.reload();
   await expect(field(page)).toHaveValue('Sand before painting.', { timeout: APP_LOAD_TIMEOUT });
-  await section.getByRole('link', { name: 'workspace’s instructions' }).click();
+  await section.getByRole('link', { name: 'workspace instructions' }).click();
   await expect(page).toHaveURL(/\/w\/[^/]+\/settings$/);
   await expect(field(page)).toHaveValue('# Flow\n\nMove a task to Review when its PR opens.');
 

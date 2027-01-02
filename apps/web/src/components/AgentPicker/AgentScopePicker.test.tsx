@@ -116,12 +116,12 @@ describe('AgentScopePicker', () => {
 
   it('switches between one agent and shared scopes', () => {
     render(<Harness multi agents={[reviewer, builder]} />);
-    expect(screen.queryByText(/give each agent its own token/)).toBeNull();
+    expect(screen.queryByText(/Use separate tokens for strict isolation/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'All agents' }));
     expect(screen.queryByLabelText('Agent')).toBeNull();
     expect(screen.queryByRole('checkbox')).toBeNull();
     expect(screen.getByLabelText('Default agent')).toHaveValue('');
-    expect(screen.getByText(/give each agent its own token/)).toBeInTheDocument();
+    expect(screen.getByText(/Use separate tokens for strict isolation/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Selected' }));
     expect(screen.getAllByRole('checkbox')).toHaveLength(2);
   });

@@ -41,31 +41,31 @@ const RULES: readonly Rule[] = [
   {
     trigger: 'prDraftOpened',
     label: 'Draft pull request opened',
-    description: 'A linked pull request opens or reopens as a draft, or goes back to draft.',
+    description: 'Opened, reopened or converted to draft.',
     icon: GitPullRequestDraft,
   },
   {
     trigger: 'prReadyForReview',
     label: 'Ready for review',
-    description: 'A linked pull request opens ready for review, or leaves draft.',
+    description: 'Opened ready for review or marked ready from draft.',
     icon: GitPullRequestArrow,
   },
   {
     trigger: 'prMerged',
     label: 'Pull request merged',
-    description: 'The task’s last open pull request closes, and one of them merged.',
+    description: 'Last open PR closes with at least one merged.',
     icon: GitMerge,
   },
   {
     trigger: 'prClosed',
     label: 'Pull request closed',
-    description: 'The task’s last open pull request closes without any of them merging.',
+    description: 'Last open PR closes with none merged.',
     icon: GitPullRequestClosed,
   },
   {
     trigger: 'issueClosed',
     label: 'Issue closed',
-    description: 'The task’s last open linked issue closes.',
+    description: 'Last open linked issue closes.',
     icon: CircleCheck,
   },
 ];
@@ -136,8 +136,8 @@ export function GithubStatusRules({
       title="Status rules"
       description={
         enabled
-          ? `When GitHub reports a change to a linked pull request or issue${several ? ' in any of these repositories' : ''}, its task moves to the status chosen here. Each move shows in the task’s history as GitHub’s.`
-          : `Deliveries are off, so no rule moves a task until ${several ? 'a repository is' : 'they are'} turned back on.`
+          ? `Automatically move tasks when linked PRs or issues change${several ? ' in any followed repository' : ''}. Moves appear in task history as GitHub.`
+          : `Deliveries are off. Turn ${several ? 'a repository' : 'them'} on to run status rules.`
       }
     >
       {sorted === null ? (

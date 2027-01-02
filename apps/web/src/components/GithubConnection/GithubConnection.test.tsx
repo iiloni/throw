@@ -487,7 +487,7 @@ test('shows each rule’s status once for every repository, and a missing status
   api.githubRepositories.mockResolvedValue({ connections: [] });
   render(<Settings />);
   expect(await screen.findAllByRole('heading', { name: 'Status rules' })).toHaveLength(1);
-  expect(screen.getByText(/in any of these repositories/)).toBeInTheDocument();
+  expect(screen.getByText(/in any followed repository/)).toBeInTheDocument();
   expect(ruleButton(/^Ready for review/)).toHaveAccessibleName('Ready for review In review');
   expect(ruleButton(/^Pull request merged/)).toHaveAccessibleName('Pull request merged Off');
   expect(ruleButton(/^Issue closed/)).toHaveAccessibleName('Issue closed Off');
@@ -590,9 +590,7 @@ test('a phone picks a rule’s status in the drawer, off included', async () => 
 test('says the rules wait while every repository is off', async () => {
   serve([{ ...connection, enabled: false }]);
   render(<Settings />);
-  expect(
-    await screen.findByText(/no rule moves a task until they are turned back on/),
-  ).toBeInTheDocument();
+  expect(await screen.findByText(/Turn them on to run status rules/)).toBeInTheDocument();
 });
 
 test('says statuses are loading before offering any', async () => {
@@ -623,7 +621,7 @@ test('offers no history sync on a server older than it', async () => {
 test('a webhook-only repository says the history needs a token, and offers to add one', async () => {
   serve([connection]);
   render(<Settings />);
-  expect(await screen.findByText(/Needs a read-only GitHub access token/)).toBeInTheDocument();
+  expect(await screen.findByText(/Requires a read-only access token/)).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Sync now' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Add token' }));
   const dialog = within(screen.getByRole('dialog', { name: 'Edit iiloni/throw' }));
@@ -665,7 +663,7 @@ test('syncs each repository’s history apart, through a visit to another page',
   expect(result).toHaveTextContent(
     '4 links added, 1 link updated, 3 releases synced, 2 tasks matched to a release. 120 pull requests read.',
   );
-  expect(result).not.toHaveTextContent('older pull requests');
+  expect(result).not.toHaveTextContent('older PRs');
   expect(section('iiloni/throw').queryByTestId('github-history-result')).not.toBeInTheDocument();
 });
 
@@ -715,7 +713,7 @@ test('says when a sync added nothing, and when GitHub held more than it read', a
   fireEvent.click(await syncButton());
   const result = await screen.findByTestId('github-history-result');
   expect(result).toHaveTextContent('Nothing new to add. 500 pull requests read.');
-  expect(result).toHaveTextContent(/some older pull requests or releases may be missing/);
+  expect(result).toHaveTextContent(/some older PRs or releases may be missing/);
 });
 
 test.each([

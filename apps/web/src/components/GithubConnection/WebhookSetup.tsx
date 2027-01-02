@@ -129,7 +129,7 @@ export function WebhookSetup({
       <ol className="flex flex-col gap-5">
         <Step
           n={1}
-          title={`In ${connection.repository} on GitHub, open Settings, then Webhooks, and add a webhook.`}
+          title={`Open Settings → Webhooks → Add webhook in ${connection.repository} on GitHub.`}
         >
           <OpenOnGithub href={githubHooksUrl(connection.repository, true)}>
             Add webhook on GitHub
@@ -140,13 +140,13 @@ export function WebhookSetup({
           <CopyField label="Content type" value={CONTENT_TYPE} />
           <CopyField label="Secret" value={secret} />
           <p className="text-muted-foreground text-xs">
-            Throw shows this secret only once. Make a new one later if it is lost.
+            Shown only once. You can generate a new secret later if lost.
           </p>
         </Step>
         <Step n={3} title="Choose “Send me everything”, then save the webhook.">
           <p className="text-muted-foreground text-xs">
-            GitHub sends a ping once it is saved, and it shows here as the last delivery. Throw
-            ignores events it does not use.
+            GitHub sends a ping when saved, which appears under Last delivery. Unused events are
+            ignored.
           </p>
         </Step>
       </ol>
@@ -172,8 +172,8 @@ export function NewSecret({
   return (
     <div className="flex flex-col gap-4 pb-1">
       <p className="text-muted-foreground text-sm">
-        Paste it into the webhook’s Secret field on GitHub. Until then, GitHub’s deliveries are
-        refused. Throw shows it only once.
+        Paste this into the Secret field on GitHub. Deliveries are refused until updated. Shown only
+        once.
       </p>
       <CopyField label="Secret" value={secret} />
       <div className="flex flex-wrap items-center justify-between gap-2">

@@ -41,10 +41,10 @@ export function ShortcutSettings() {
       <p className="px-4 text-muted-foreground text-sm">
         {bindings.shortcuts[0] && (
           <>
-            Press <Keys binding={bindings.shortcuts[0]} /> anywhere to see these.{' '}
+            Press <Keys binding={bindings.shortcuts[0]} /> anywhere to open this list.{' '}
           </>
         )}
-        Keys without {apple ? '⌘, ⌃ or ⌥' : 'Ctrl or Alt'} wait while you type. Changes are kept on
+        Shortcuts without {apple ? '⌘, ⌃ or ⌥' : 'Ctrl or Alt'} are ignored while typing. Saved on
         this device.
       </p>
       {SHORTCUT_GROUPS.map(({ group, label }) => (
@@ -67,7 +67,7 @@ export function ShortcutSettings() {
           className="self-start"
           onClick={() => {
             resetBindings();
-            setAnnouncement('Every shortcut is back to its default keys.');
+            setAnnouncement('All shortcuts reset to defaults.');
           }}
         >
           <RotateCcw aria-hidden />
@@ -234,11 +234,13 @@ function ShortcutRow({
         >
           <p className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
             <Keys binding={problem.binding} />
-            {problem.kind === 'reserved' && <span>is kept for {problem.reason}.</span>}
+            {problem.kind === 'reserved' && <span>is reserved for {problem.reason}.</span>}
             {problem.kind === 'builtIn' && (
               <span>is built in for {lower(problem.other.label)}.</span>
             )}
-            {problem.kind === 'taken' && <span>already does {lower(problem.other.label)}.</span>}
+            {problem.kind === 'taken' && (
+              <span>is already used for {lower(problem.other.label)}.</span>
+            )}
           </p>
           {problem.kind === 'taken' ? (
             <span className="flex gap-1">

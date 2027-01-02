@@ -52,11 +52,11 @@ export function AgentPicker({
     ? existing
       ? `Joins your agent “${existing.name}”.`
       : named
-        ? `Comments and mentions will name it “${named}”.`
-        : 'Named like the token unless you name it here.'
+        ? `Shows as “${named}” in comments and mentions.`
+        : 'Uses the token name if left blank.'
     : chosen?.paused
-      ? `“${chosen.name}” is paused. Its clients are refused until you resume it in Settings → Agents.`
-      : (chosen?.subtitle ?? 'Comments and mentions will name this agent.');
+      ? `“${chosen.name}” is paused and blocked until you resume it in Settings → Agents.`
+      : (chosen?.subtitle ?? 'Shows as this agent in comments and mentions.');
   return (
     <div className="flex flex-col gap-2">
       <label htmlFor={selectId} className={cn('font-medium text-sm', labelClassName)}>

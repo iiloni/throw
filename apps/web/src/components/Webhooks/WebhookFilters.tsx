@@ -249,7 +249,7 @@ export function WebhookFilters({
         disabled={disabled}
         help={
           kinds
-            ? `Moves change a task’s status or order; edits, its fields, tags, relations or trash; GitHub links, a linked pull request or issue.${agent ? ` Mentions of @${agent} and replies to it are sent whatever you choose.` : ''}`
+            ? `Moves cover status and order. Edits cover fields, tags, relations and trash. GitHub links cover linked PRs and issues.${agent ? ` Mentions and replies for @${agent} are always sent.` : ''}`
             : 'Tasks, comments, GitHub links and project setup.'
         }
       />
@@ -265,7 +265,7 @@ export function WebhookFilters({
           disabled={disabled}
           help={
             value.statusIds
-              ? 'Only moves into or out of a chosen status count. Other changes, including comments and edits, count in every status.'
+              ? 'Sends only moves into or out of a chosen status. Other changes are still sent.'
               : `Moves between any statuses in ${project} count.`
           }
         />
@@ -281,7 +281,7 @@ export function WebhookFilters({
             Ignore GitHub writes
           </label>
           <p className="text-muted-foreground text-sm">
-            Skip what GitHub changes: status rule moves and linked pull requests or issues.
+            Skip status rule moves and GitHub link updates.
           </p>
         </div>
         <Switch

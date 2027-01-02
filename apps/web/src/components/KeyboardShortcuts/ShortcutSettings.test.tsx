@@ -57,7 +57,7 @@ describe('ShortcutSettings', () => {
     render(<ShortcutSettings />);
     record('New task', { key: 'k', code: 'KeyK', ctrlKey: true });
     const alert = screen.getByRole('alert');
-    expect(alert).toHaveTextContent('already does search');
+    expect(alert).toHaveTextContent('is already used for search');
     expect(bindingsOf('newTask')).toEqual(['N']);
     expect(within(alert).getByRole('button', { name: 'Use it here' })).toHaveFocus();
     fireEvent.click(within(alert).getByRole('button', { name: 'Use it here' }));
@@ -69,7 +69,7 @@ describe('ShortcutSettings', () => {
   it('refuses keys the browser, the editor or a built-in control keeps', () => {
     render(<ShortcutSettings />);
     record('New task', { key: 'c', code: 'KeyC', ctrlKey: true });
-    expect(screen.getByRole('alert')).toHaveTextContent('is kept for Copy');
+    expect(screen.getByRole('alert')).toHaveTextContent('is reserved for Copy');
     fireEvent.click(screen.getByRole('button', { name: 'OK' }));
     record('New task', { key: 'Enter', code: 'Enter' });
     expect(screen.getByRole('alert')).toHaveTextContent('is built in for open a card');

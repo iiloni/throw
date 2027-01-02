@@ -30,7 +30,7 @@ export function AgentWebhooks({ agent }: { agent: Pick<Agent, 'id' | 'name' | 'w
         <SettingsRow
           icon={WebhookIcon}
           label="No webhooks"
-          description="A webhook can wake it when it is mentioned or replied to, or when its project changes."
+          description="Wake it on mentions, replies or changes."
         >
           <Button
             type="button"

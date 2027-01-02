@@ -216,10 +216,9 @@ function FollowedRepository({
             title={`Stop following ${connection.repository}?`}
             body={
               <>
-                Its pull requests and issues stop updating this project’s tasks; links already made
+                Pull requests and issues will stop updating this project’s tasks, but existing links
                 stay. The repository stays connected to the workspace
-                {others ? ` for ${others}` : ''}, and can be followed again here or removed in the
-                workspace’s GitHub settings.
+                {others ? ` for ${others}` : ''} and can be removed in workspace GitHub settings.
               </>
             }
             action="Stop following"
@@ -287,13 +286,13 @@ function AddRepository({
   const manage = legacy ? null : (
     <>
       {' '}
-      Repositories belong to the workspace; manage them all in{' '}
+      Manage workspace repositories in{' '}
       <Link
         to="/w/$workspaceId/github"
         params={{ workspaceId: project.workspaceId }}
         className="text-brand-link underline-offset-2 hover:underline"
       >
-        its GitHub settings
+        GitHub settings
       </Link>
       .
     </>
@@ -306,8 +305,7 @@ function AddRepository({
         title="Connect a repository"
         description={
           <>
-            Link this project’s tasks to pull requests and issues. GitHub sends Throw signed
-            webhooks, and Throw checks each one’s signature and repository before using it.
+            Link tasks to pull requests, issues and releases.
             {manage}
           </>
         }
@@ -341,7 +339,7 @@ function AddRepository({
       }
       description={
         <>
-          A project can follow any number of repositories; its status rules apply to all of them.
+          Status rules apply to all followed repositories.
           {manage}
         </>
       }
@@ -397,8 +395,8 @@ function AddRepository({
       >
         <div className="flex flex-col gap-4 pb-1">
           <p className="text-muted-foreground text-sm">
-            The workspace connects it, and this project follows it. Other projects can follow it
-            later without setting up GitHub again.
+            Connects to this workspace and follows it in this project. Other projects can follow it
+            later.
           </p>
           {connecting && form(() => setConnecting(false))}
         </div>

@@ -42,17 +42,17 @@ const PUSH_MODES = [
 ] as const satisfies readonly SegmentedOption<PushMode>[];
 
 const PUSH_MODE_HINTS: Record<PushMode, string> = {
-  off: 'Activity stays in Throw and rings nowhere.',
-  mentions: 'Rings when someone mentions you or replies to your comment.',
-  all: 'Rings for all the activity chosen above.',
+  off: 'Activity stays in the app only.',
+  mentions: 'Notify on mentions and replies.',
+  all: 'Notify for all activity enabled above.',
 };
 
 /** Where the chosen activity rings, given this browser's notifications (`usePushState`). */
 const BROWSER_HINTS: Partial<Record<PushState, string>> = {
-  on: 'It rings in every browser with notifications on, this one included.',
-  off: 'Notifications are off in this browser: turn them on above to get it here.',
-  blocked: 'Notifications are blocked in this browser, so it rings only in others.',
-  'needs-install': 'This device rings only once Throw is added to its Home Screen.',
+  on: 'Sent to every browser with notifications on, including this one.',
+  off: 'Turn on notifications above to receive them in this browser.',
+  blocked: 'Blocked in this browser; sent only to your other browsers.',
+  'needs-install': 'Add Throw to your Home Screen to receive them on this device.',
 };
 
 /** What the push choice means here, given the activity chosen and this browser's notifications. */
@@ -61,14 +61,14 @@ function pushDescription(settings: NotificationSettings, browser: PushState) {
   if (mode === 'off') return PUSH_MODE_HINTS.off;
   // Pushes follow the kinds of activity above: Mentions rings for nothing without them.
   if (mode === 'mentions' && !settings.mentionsAndReplies)
-    return 'Rings for mentions and replies, which are turned off above, so nothing rings yet.';
+    return 'Turn on Mentions and replies above to receive push notifications.';
   const here = BROWSER_HINTS[browser];
   return here ? `${PUSH_MODE_HINTS[mode]} ${here}` : PUSH_MODE_HINTS[mode];
 }
 
 function saved(change: Promise<unknown>) {
   change.catch(() =>
-    toast.error('The change could not be saved', {
+    toast.error('Could not save change', {
       description: 'Check your connection and try again.',
     }),
   );
@@ -87,7 +87,7 @@ function ProjectMutes({
   return (
     <SettingsSection
       title={title}
-      description="A project turned off sends you no activity, mentions included."
+      description="Projects turned off send no activity, mentions included."
     >
       {projects.map((project) => (
         <SettingsRow
@@ -150,7 +150,7 @@ export function ActivitySettings({ browserPush = null }: { browserPush?: PushSta
     <>
       <SettingsSection
         title="Activity"
-        description="What people, agents and GitHub do on your tasks. Your own edits never notify you."
+        description="Changes from people, agents and GitHub. Your own edits never notify you."
       >
         {TRIGGERS.map(({ key, label, icon }) => (
           <SettingsRow key={key} icon={icon} label={label}>
@@ -185,7 +185,7 @@ export function ActivitySettings({ browserPush = null }: { browserPush?: PushSta
       ))}
       <SettingsSection
         title="Reading"
-        description="Marking a notification read also clears its task’s unread comments."
+        description="Marking a notification read also marks that task’s comments read."
       >
         <SettingsRow icon={MessagesSquare} label="Also mark comments read">
           <Switch

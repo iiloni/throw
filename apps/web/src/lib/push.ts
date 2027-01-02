@@ -162,7 +162,8 @@ async function subscribe(worker: ServiceWorkerRegistration) {
     applicationServerKey: key,
   });
   const { endpoint, keys } = subscription.toJSON();
-  if (!endpoint || !keys?.p256dh || !keys.auth) throw new Error('The browser gave no push keys.');
+  if (!endpoint || !keys?.p256dh || !keys.auth)
+    throw new Error('Could not set up browser notifications.');
   // Recorded before asking: a request can reach the server and still fail here.
   setOwners(endpoint, ids);
   const current = getSignedInUser()?.id;
@@ -432,7 +433,7 @@ export async function sendTestPush() {
   const subscription = await (await registration())?.pushManager.getSubscription();
   if (!subscription) throw new Error('Notifications are not on for this browser.');
   const { sent } = await api.testPush(subscription.endpoint);
-  if (sent === 0) throw new Error('The push service did not take the notification.');
+  if (sent === 0) throw new Error('Could not deliver the test notification.');
 }
 
 const openTaskSchema = z.object({

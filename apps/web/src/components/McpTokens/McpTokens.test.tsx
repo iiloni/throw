@@ -202,7 +202,7 @@ test('creates a token for a chosen agent, or a new one named like the token', as
   });
   // A new agent by default, named like the token.
   expect(
-    within(dialog).getByText('Comments and mentions will name it “T3 Code laptop”.'),
+    within(dialog).getByText('Shows as “T3 Code laptop” in comments and mentions.'),
   ).toBeInTheDocument();
   fireEvent.change(within(dialog).getByLabelText('Agent'), { target: { value: reviewer.id } });
   fireEvent.click(within(dialog).getByRole('button', { name: 'Create token' }));
@@ -293,7 +293,7 @@ test('creates a token shared by chosen agents, with a default among them', async
   );
   fireEvent.click(within(dialog).getByRole('button', { name: 'Selected' }));
   // Strict isolation is one agent's; a shared credential says what it trades.
-  expect(within(dialog).getByText(/give each agent its own token/)).toBeInTheDocument();
+  expect(within(dialog).getByText(/Use separate tokens for strict isolation/)).toBeInTheDocument();
   const create = within(dialog).getByRole('button', { name: 'Create token' });
   expect(create).toBeDisabled();
   fireEvent.click(within(dialog).getByRole('checkbox', { name: /Reviewer/ }));
@@ -331,9 +331,7 @@ test('drops a default whose agent is unticked', async () => {
   fireEvent.change(within(dialog).getByLabelText('Default agent'), {
     target: { value: builderId },
   });
-  expect(
-    within(dialog).getByText('A call that names no agent acts as “Builder”.'),
-  ).toBeInTheDocument();
+  expect(within(dialog).getByText('Calls without asAgent act as “Builder”.')).toBeInTheDocument();
   fireEvent.click(within(dialog).getByRole('checkbox', { name: /Builder/ }));
   expect(within(dialog).getByLabelText('Default agent')).toHaveValue('');
 });

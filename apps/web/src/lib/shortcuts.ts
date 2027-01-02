@@ -67,7 +67,7 @@ export const SHORTCUTS = [
   {
     id: 'captureFromSearch',
     group: 'global',
-    label: 'Create a task from the search words',
+    label: 'Create task from search',
     defaults: ['Mod+Enter'],
     fixed: true,
   },
@@ -116,13 +116,13 @@ export const SHORTCUTS = [
   {
     id: 'expandTask',
     group: 'task',
-    label: 'Expand the task over the board, or collapse it',
+    label: 'Expand or collapse task',
     defaults: ['F'],
   },
   {
     id: 'commentBeside',
     group: 'task',
-    label: 'Write a comment beside the comments, or below them',
+    label: 'Move comment box beside or below',
     defaults: ['Mod+Shift+F'],
     inFields: true,
   },

@@ -42,8 +42,7 @@ function Outcome({ run }: { run: GithubBackfill }) {
       </p>
       {run.result.truncated && (
         <p className="mt-1 text-muted-foreground text-xs">
-          GitHub has more history than one sync reads, so some older pull requests or releases may
-          be missing.
+          Repository history exceeded the sync limit; some older PRs or releases may be missing.
         </p>
       )}
     </div>
@@ -79,10 +78,10 @@ export function GithubHistory({
           <p className="font-medium">Sync past PRs & releases</p>
           <p className="text-muted-foreground text-sm">
             {connection.canBackfill || running
-              ? 'Link tasks to pull requests from before this project followed the repository, and to the releases that shipped them. Moves no tasks and notifies no one.'
+              ? 'Import links to older PRs and releases. Doesn’t move tasks or send notifications.'
               : connection.hasToken
                 ? 'Turn on deliveries to sync.'
-                : `Needs a read-only GitHub access token for the repository’s contents and pull requests${connection.enabled ? '.' : ', and deliveries turned on.'}`}
+                : `Requires a read-only access token (Contents, Pull requests)${connection.enabled ? '.' : ' and deliveries turned on.'}`}
           </p>
         </div>
         {connection.canBackfill || running ? (
