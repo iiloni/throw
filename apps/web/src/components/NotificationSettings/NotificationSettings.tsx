@@ -30,13 +30,13 @@ import { ActivitySettings } from './ActivitySettings';
 /** Why notifications cannot be turned on here, for the states where they cannot. */
 const UNAVAILABLE: Partial<Record<PushState, string>> = {
   'needs-install':
-    'On iPhone or iPad, use Share to add Throw to your Home Screen. Open Throw from there to turn on notifications.',
+    'On iPhone or iPad, add Throw to your Home Screen from Share, then open it from there.',
   unsupported: Capacitor.isNativePlatform()
     ? 'Update the Android app to receive task reminders on this phone.'
-    : 'This browser cannot receive notifications from Throw.',
+    : 'Notifications aren’t available in this browser.',
   blocked: Capacitor.isNativePlatform()
-    ? 'Notifications are blocked. Allow them in Throw’s Android notification settings.'
-    : "Notifications are blocked. Allow them in your browser's site settings, then turn them on here.",
+    ? 'Notifications are blocked. Allow them in Android settings.'
+    : 'Notifications are blocked. Allow them in your browser settings, then turn them on here.',
 };
 
 const TIMES: { key: keyof ReminderTimes; label: string }[] = [
@@ -136,7 +136,7 @@ export function NotificationSettings() {
       if (on) await enablePush();
       else await disablePush();
     } catch (error) {
-      toast.error(`Notifications could not be turned ${on ? 'on' : 'off'}`, {
+      toast.error(`Could not turn notifications ${on ? 'on' : 'off'}`, {
         description: message(error),
       });
       await refreshPushState();
@@ -151,7 +151,7 @@ export function NotificationSettings() {
       await sendTestPush();
       toast('Test notification sent');
     } catch (error) {
-      toast.error('The test notification was not sent', { description: message(error) });
+      toast.error('Could not send test notification', { description: message(error) });
     } finally {
       setBusy(false);
     }
@@ -164,10 +164,10 @@ export function NotificationSettings() {
         description={
           unavailable ??
           (Capacitor.isNativePlatform()
-            ? 'Task reminders ring on this phone, including while offline.'
+            ? 'Task reminders notify you on this phone, even offline.'
             : activity
-              ? 'Reminders, and the activity you choose to push, ring as notifications here. Turn them on in each browser you want them in.'
-              : 'Reminders ring as notifications here. Turn them on in each browser you want them in.')
+              ? 'Receive reminders and chosen activity as browser notifications. Turn this on in each browser you use.'
+              : 'Receive reminders as browser notifications. Turn this on in each browser you use.')
         }
       >
         {/* Where they cannot be turned on, the section only says why. */}
@@ -189,12 +189,12 @@ export function NotificationSettings() {
           </SettingsRow>
         )}
       </SettingsSection>
-      <SettingsSection title="Snooze" description="The snooze length applies on all your devices.">
+      <SettingsSection title="Snooze" description="Applies across all your devices.">
         <SnoozePicker value={snooze} onChange={setSnooze} />
       </SettingsSection>
       <SettingsSection
         title="Quick times"
-        description="These reminder shortcuts apply on all your devices."
+        description="Reminder presets synced across all your devices."
       >
         {TIMES.map(({ key, label }) => (
           <QuickTime

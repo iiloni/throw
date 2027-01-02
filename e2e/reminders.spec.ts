@@ -227,9 +227,9 @@ test.describe('reminders in the app', () => {
     const account = await signUp(page);
     await page.goto('/settings/notifications');
     // The development server has no service worker, so this browser cannot subscribe.
-    await expect(
-      page.getByText('This browser cannot receive notifications from Throw.'),
-    ).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+    await expect(page.getByText('Notifications aren’t available in this browser.')).toBeVisible({
+      timeout: APP_LOAD_TIMEOUT,
+    });
     await expect(page.getByRole('switch', { name: 'Reminder notifications' })).toHaveCount(0);
 
     await page.getByRole('button', { name: '15 min', exact: true }).click();

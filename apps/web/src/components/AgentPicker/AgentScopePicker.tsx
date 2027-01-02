@@ -69,9 +69,9 @@ const SCOPES = [
 ] as const satisfies ReadonlyArray<{ value: AgentScope; label: string }>;
 
 const SCOPE_HINTS: Record<AgentScope, string> = {
-  pinned: 'Acts as one agent only, with that agent’s access and projects.',
-  selected: 'Acts as any agent you choose here. Each call names one with asAgent.',
-  all: 'Acts as any of your agents in this workspace, including ones you add later. Each call names one with asAgent.',
+  pinned: 'Uses one agent’s access and projects.',
+  selected: 'Can act as any selected agent. Calls pass asAgent to choose.',
+  all: 'Can act as any agent in this workspace, including future ones. Calls pass asAgent to choose.',
 };
 
 /**
@@ -229,7 +229,7 @@ export function AgentScopePicker({
                   </select>
                   <p id={defaultHintId} className="break-words text-muted-foreground text-xs">
                     {fallback
-                      ? `A call that names no agent acts as “${fallback.name}”.`
+                      ? `Calls without asAgent act as “${fallback.name}”.`
                       : 'Every call must name its agent with asAgent.'}
                   </p>
                 </div>
@@ -249,9 +249,8 @@ function SharedCredentialNotice() {
     <p className="flex items-start gap-2 rounded-2xl bg-foreground/[0.05] px-3 py-2.5 text-muted-foreground text-xs">
       <ShieldAlert aria-hidden className="mt-px size-4 shrink-0 text-foreground" />
       <span className="min-w-0 break-words">
-        Each call keeps the access tier and projects of the agent it names, but whoever holds this
-        credential can choose any of its agents. For strict isolation, give each agent its own
-        token.
+        Each call uses that agent’s access and projects, but anyone with this token or app can act
+        as any agent allowed here. Use separate tokens for strict isolation.
       </span>
     </p>
   );

@@ -252,7 +252,7 @@ test('says when a name is already taken', async () => {
   fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'Spare' } });
   fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
   expect(await within(dialog).findByRole('alert')).toHaveTextContent(
-    'You already have an agent of that name here.',
+    'An agent with that name already exists.',
   );
 });
 
@@ -349,7 +349,7 @@ test('warns that deleting an agent leaves its shared tokens without it', async (
   fireEvent.click(within(card).getByRole('button', { name: 'Delete agent' }));
   const dialog = await screen.findByRole('dialog', { name: 'Delete Spare' });
   expect(dialog).toHaveTextContent(
-    '“Harness” is shared with other agents. It stays connected, but can no longer act as Spare. Its calls will have to name their agent, since this was its default.',
+    '“Harness” stays connected for other agents, but can no longer act as Spare. Because this was its default, calls must now pass asAgent.',
   );
 });
 
@@ -360,7 +360,7 @@ test('words the delete warning for several shared tokens', () => {
       sharedConnections: [shared('d1', 'A'), shared('d2', 'B', { isDefault: true })],
     }),
   ).toBe(
-    '2 shared tokens and apps stay connected, but can no longer act as Spare. The one that defaulted to it will have to name an agent on every call.',
+    '2 shared tokens and apps stay connected, but can no longer act as Spare. The one defaulting to it must now pass asAgent.',
   );
   expect(sharedDeleteNotice({ name: 'Spare', sharedConnections: [] })).toBeNull();
 });
@@ -512,7 +512,9 @@ test('lists the webhooks linked to each agent, with what they follow and why the
   fireEvent.click(within(card).getByRole('button', { name: 'Edit webhook Orchestrator wake' }));
   const form = await screen.findByRole('dialog', { name: 'Edit webhook' });
   expect(within(form).getByRole('combobox', { name: 'Sends' })).toHaveValue('project_and_mentions');
-  expect(within(form).getByRole('alert')).toHaveTextContent('@Reviewer can’t reach Site');
+  expect(within(form).getByRole('alert')).toHaveTextContent(
+    '@Reviewer doesn’t have access to Site',
+  );
 });
 
 test('adds a webhook already linked to the agent, in its workspace (THR-252)', async () => {
@@ -525,7 +527,7 @@ test('adds a webhook already linked to the agent, in its workspace (THR-252)', a
   expect(within(form).queryByLabelText('Workspace')).toBeNull();
   // The agent is fixed, not a choice, so nothing in the form can drop the link.
   expect(within(form).getByRole('group', { name: 'Agent' })).toHaveTextContent('@Spare');
-  expect(within(form).getByText(/Wakes @Spare, within its access/)).toBeInTheDocument();
+  expect(within(form).getByText(/Wakes @Spare within its access/)).toBeInTheDocument();
   expect(within(form).queryByRole('combobox', { name: 'Agent' })).toBeNull();
   fireEvent.change(within(form).getByLabelText('Project'), { target: { value: site.id } });
   // A project's changes and the agent's mentions anywhere, unless told otherwise.

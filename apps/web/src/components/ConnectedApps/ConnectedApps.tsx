@@ -100,9 +100,8 @@ export function ConnectedApps() {
         title="Connected apps"
         description={
           <>
-            Apps you approved when they asked to sign in. Each can read its workspace and change
-            tasks, comments, projects, statuses, tags and GitHub links and releases there.{' '}
-            <InstructionPermission />
+            Apps you approved to sign in. Each can read and manage its workspace within its agent’s
+            access. <InstructionPermission />
           </>
         }
       >

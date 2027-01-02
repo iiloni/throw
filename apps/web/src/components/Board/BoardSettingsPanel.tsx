@@ -269,13 +269,13 @@ export function useBoardToggles(
   });
   return [
     toggle('subtasksAsCards', 'Subtasks as cards'),
-    toggle('zoneLabels', 'Priority labels', 'Name each priority zone in a column.'),
+    toggle('zoneLabels', 'Priority labels', 'Show priority headings inside columns.'),
     toggle('cardPriority', 'Priority on cards', 'Mark cards that are not the default priority.'),
-    toggle('cardSize', 'Size on cards', 'Show the size on cards that have one.'),
+    toggle('cardSize', 'Size on cards'),
     ...(phone ? [] : [toggle('surfaces', 'Column backgrounds')]),
     ...(coarsePointer || !appWide
       ? []
-      : [toggle('scrollbars', 'Scrollbars', 'Off, a faded edge shows where a list goes on.')]),
+      : [toggle('scrollbars', 'Scrollbars', 'When off, lists fade at the edge instead.')]),
   ];
 }
 
@@ -386,7 +386,7 @@ export function BoardSettingsControls({
       {!crossBoard && (
         <>
           <Row
-            hint="Compact folds the other priorities away. Full keeps the column as it is."
+            hint="Compact folds other priorities. Full keeps the column open."
             {...row('heldColumn', 'Holding a card')}
           >
             <Segmented
@@ -408,7 +408,7 @@ export function BoardSettingsControls({
             ).map(([key, label]) => (
               <Row
                 key={key}
-                hint="Sticky stays at the window's edge. With board scrolls with the columns."
+                hint="Sticky stays at the edge. With board scrolls with the columns."
                 {...row(key, label)}
               >
                 <Segmented

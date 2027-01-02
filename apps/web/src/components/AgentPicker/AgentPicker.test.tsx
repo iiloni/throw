@@ -57,7 +57,7 @@ describe('agentChoiceOf', () => {
 describe('AgentPicker', () => {
   it('starts on a new agent named like the token, and says when that joins an existing one', () => {
     const { rerender } = render(<Harness tokenName="Laptop" />);
-    expect(screen.getByText('Comments and mentions will name it “Laptop”.')).toBeInTheDocument();
+    expect(screen.getByText('Shows as “Laptop” in comments and mentions.')).toBeInTheDocument();
     rerender(<Harness tokenName="Reviewer" />);
     expect(screen.getByText('Joins your agent “Reviewer”.')).toBeInTheDocument();
   });

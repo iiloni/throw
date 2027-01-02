@@ -47,10 +47,7 @@ export function AccountSettings() {
         )}
       </SettingsSection>
       <ChangePassword />
-      <SettingsSection
-        title="Accounts on this device"
-        description="Each tab shows one account. Switching opens the app as it."
-      >
+      <SettingsSection title="Accounts on this device" description="Each tab uses one account.">
         <AccountList className="p-2" />
       </SettingsSection>
       <SignOut />
@@ -277,8 +274,8 @@ export function ChangePassword() {
           initialFocusRef={field}
         >
           <p className="mb-4 text-muted-foreground text-sm">
-            Use at least {PASSWORD_MIN} characters. Your other devices will be signed out, and keep
-            their unsaved changes until you sign in on them again.
+            At least {PASSWORD_MIN} characters. Other devices will be signed out and will keep their
+            unsaved changes until you sign in again.
           </p>
           <form onSubmit={(event) => void submit(event)} className="flex flex-col gap-4 pb-1">
             {passwordField(

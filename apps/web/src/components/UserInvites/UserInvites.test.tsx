@@ -121,7 +121,7 @@ test('says when there are too many usable invites', async () => {
   fireEvent.click(
     within(screen.getByRole('dialog')).getByRole('button', { name: 'Create invite' }),
   );
-  expect(await screen.findByRole('alert')).toHaveTextContent(/too many usable invites/);
+  expect(await screen.findByRole('alert')).toHaveTextContent(/Too many usable invites/);
 });
 
 test('revokes an invite', async () => {

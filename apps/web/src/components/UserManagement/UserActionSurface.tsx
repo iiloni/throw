@@ -37,7 +37,7 @@ function copyFor(action: UserAction) {
         }
       : {
           title: `Remove ${nameOf(user)}’s admin access?`,
-          body: 'They keep their account and workspaces, but can no longer open the admin pages. Invite links they made that nobody has used stop working.',
+          body: 'They keep their account and workspaces, but lose admin access. Their unused invite links stop working.',
           confirm: 'Remove admin access',
           busy: 'Saving…',
           destructive: true,
@@ -52,7 +52,7 @@ function copyFor(action: UserAction) {
     };
   return {
     title: 'Delete user?',
-    body: `${user.email} is signed out everywhere and their account is removed. Workspaces nobody else belongs to are deleted with every project and task in them. This cannot be undone.`,
+    body: `Signs ${user.email} out everywhere and deletes their account. Workspaces with no other members are deleted along with their projects and tasks. This cannot be undone.`,
     confirm: 'Delete user',
     busy: 'Deleting…',
     destructive: true,
@@ -123,7 +123,7 @@ export function UserActionSurface({
       setError(
         failure instanceof AdminRequestError && failure.status !== 0
           ? failure.message
-          : 'Could not reach the Throw server. Check your connection and try again.',
+          : 'Could not reach the server. Check your connection and try again.',
       );
     } finally {
       setBusy(false);

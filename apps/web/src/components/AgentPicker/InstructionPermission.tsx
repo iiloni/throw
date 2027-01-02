@@ -6,6 +6,6 @@ export function InstructionPermission() {
   const settings = useMcpSettingWritesSupport();
   if (!instructions) return null;
   return settings
-    ? 'Agents with Full access can also edit workflow and role instructions, what webhooks send, and agents’ names and looks, within their scope.'
-    : 'Agents with Full access can also edit workflow and role instructions within their scope.';
+    ? 'Full-access agents can also edit instructions, webhook delivery settings and agents’ names and looks within their scope.'
+    : 'Full-access agents can also edit instructions within their scope.';
 }

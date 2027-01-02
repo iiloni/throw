@@ -135,7 +135,7 @@ test.describe('on a desktop board', () => {
     // A key another shortcut has is offered to move.
     await page.getByRole('button', { name: 'Add a shortcut for New task' }).click();
     await page.keyboard.press('ControlOrMeta+k');
-    await expect(page.getByRole('alert')).toContainText('already does search');
+    await expect(page.getByRole('alert')).toContainText('is already used for search');
     await page.getByRole('button', { name: 'Keep it there' }).click();
     await expect(page.getByRole('alert')).toBeHidden();
 

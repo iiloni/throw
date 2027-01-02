@@ -152,7 +152,7 @@ test('approves one workspace under a chosen name and returns the code to the app
 
   await expect(form(page)).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
   await expect(form(page)).toContainText(
-    'Agents with Full access can also edit workflow and role instructions',
+    'Full-access agents can also edit instructions, webhook delivery settings and agents’ names and looks',
   );
   await expect(page.getByText('This app chose its own name.')).toBeVisible();
   await expect(page.getByText('connector.example', { exact: true })).toBeVisible();
@@ -170,7 +170,7 @@ test('approves one workspace under a chosen name and returns the code to the app
   // It acts as an agent of its own (THR-201), named like the connection unless named here.
   await expect(page.getByLabel('Agent', { exact: true })).toHaveValue('new');
   await expect(
-    page.getByText('Comments and mentions will name it “Claude on my laptop”.'),
+    page.getByText('Shows as “Claude on my laptop” in comments and mentions.'),
   ).toBeVisible();
   await page.getByLabel('New agent’s name').fill('Researcher');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
@@ -246,7 +246,7 @@ test('omits instruction edits from consent on a server with instructions in Sett
   const { consent } = await startConnection(page);
   await page.goto(consent);
   await expect(form(page)).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
-  await expect(form(page)).not.toContainText('edit workflow and role instructions');
+  await expect(form(page)).not.toContainText('can also edit instructions');
 });
 
 test('denies a request and connects nothing', async ({ page }) => {
@@ -449,7 +449,7 @@ test('an app approved for every agent names one per call, and changes agents in 
   await page.getByRole('button', { name: 'All agents', exact: true }).click();
   await expect(page.getByLabel('Agent', { exact: true })).toHaveCount(0);
   await expect(page.getByLabel('Default agent')).toHaveValue('');
-  await expect(page.getByText(/give each agent its own token/)).toBeVisible();
+  await expect(page.getByText(/Use separate tokens for strict isolation/)).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );

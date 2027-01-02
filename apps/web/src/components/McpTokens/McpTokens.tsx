@@ -119,8 +119,7 @@ function TokenList({
         title="MCP tokens"
         description={
           <>
-            A token lets a client manage tasks, projects, statuses and tags in one workspace.{' '}
-            <InstructionPermission />
+            Tokens let apps and tools access one workspace. <InstructionPermission />
           </>
         }
       >
@@ -171,7 +170,7 @@ function TokenList({
 
       <SettingsSection
         title="Connect a client"
-        description="Use Streamable HTTP. An app that supports sign-in asks you for access; any other sends a token as a bearer credential."
+        description="Use this HTTP URL in your MCP client. Apps with sign-in ask for access; others use a bearer token."
       >
         <p className="select-all break-all px-4 py-3 font-mono text-sm">{endpoint}</p>
       </SettingsSection>
@@ -259,7 +258,7 @@ function CreateToken({
     if (!body.success) {
       setError(
         ready
-          ? 'Enter a token name, choose a workspace, and name its agent in one line.'
+          ? 'Enter a token name, workspace and single-line agent name.'
           : 'Choose the agents it may act as.',
       );
       return;
@@ -330,7 +329,7 @@ function CreateToken({
           <label htmlFor={nameId} className="flex flex-col gap-2 text-sm font-medium">
             Token name
             <span className="font-normal text-muted-foreground text-xs">
-              The machine or app it is for. Its agent is who it acts as.
+              Which device or app uses this token.
             </span>
             <Input
               id={nameId}
@@ -482,7 +481,7 @@ function RenameToken({
           />
         </label>
         <p className="break-words text-muted-foreground text-sm">
-          Clients keep their access and their agent. Their changes from now on show the new name.
+          Connected tools keep their access and agent. Future changes show the new name.
         </p>
         {error && (
           <p id={errorId} role="alert" className="text-destructive text-sm">

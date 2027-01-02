@@ -28,10 +28,10 @@ import { BackupRequestError, serverBackups, useServerBackups } from '@/lib/serve
 const numbers = new Intl.NumberFormat();
 
 const KIND_LABELS: Record<BackupKind, string> = {
-  manual: 'Made by hand',
+  manual: 'Manual',
   scheduled: 'Scheduled',
-  update: 'Before an update',
-  'pre-restore': 'Before a restore',
+  update: 'Before update',
+  'pre-restore': 'Before restore',
   upload: 'Uploaded',
 };
 
@@ -73,7 +73,7 @@ export function ServerBackups({ onAccessDenied }: { onAccessDenied: () => void }
   if (state.status === 'restoring') {
     return (
       <SettingsSection title="Server backups">
-        <ProgressRow label="Restoring the backup" done={0} total={null}>
+        <ProgressRow label="Restoring backup" done={0} total={null}>
           <p>Throw is unavailable on every device until this finishes.</p>
         </ProgressRow>
       </SettingsSection>
@@ -89,7 +89,7 @@ export function ServerBackups({ onAccessDenied }: { onAccessDenied: () => void }
         ) : (
           <SettingsRow
             label="Could not load backups"
-            description="Check your connection and try again"
+            description="Check your connection and try again."
           >
             <Button
               variant="secondary"
@@ -195,7 +195,7 @@ export function ServerBackups({ onAccessDenied }: { onAccessDenied: () => void }
         <SettingsRow
           icon={FileUp}
           label="Add a backup file"
-          description="To restore one kept somewhere else"
+          description="Upload a backup file to restore it"
         >
           <Button
             variant="secondary"
@@ -231,7 +231,7 @@ export function ServerBackups({ onAccessDenied }: { onAccessDenied: () => void }
             <p>
               {uploading.sent < uploading.total
                 ? `${formatSize(uploading.sent)} of ${formatSize(uploading.total)}`
-                : 'Checking every file in it…'}
+                : 'Verifying backup…'}
             </p>
           </ProgressRow>
         )}
@@ -290,10 +290,9 @@ export function ServerBackups({ onAccessDenied }: { onAccessDenied: () => void }
         </p>
         <ul className="mb-5 flex list-disc flex-col gap-1 pl-5 text-muted-foreground text-sm">
           <li>Throw is unavailable while it restores, then every device syncs again.</li>
-          <li>The database as it is now is kept as a backup, to undo this with.</li>
+          <li>A backup of the current database is saved first so you can undo this.</li>
           <li>
-            Everyone else has to sign in again, and so do you if this backup is from before your
-            account.
+            Other users must sign in again (and you too if this backup predates your account).
           </li>
         </ul>
         <div className="flex justify-end gap-2">
@@ -436,7 +435,7 @@ function Schedule({
   return (
     <SettingsSection
       title="Automatic backups"
-      description="Only scheduled backups are removed to make room for new ones. The server also backs up its database before each update."
+      description="Only scheduled backups are deleted when the limit is reached. The server also backs up before each update."
     >
       <SettingsRow
         icon={CalendarClock}
@@ -456,7 +455,7 @@ function Schedule({
           <SettingsRow label="Time">
             <TimeField value={draft.time} onCommit={(time) => void save({ time })} />
           </SettingsRow>
-          <SettingsRow label="Backups to keep" description="Older scheduled ones are removed">
+          <SettingsRow label="Backups to keep" description="Older scheduled backups are deleted">
             <KeepInput value={draft.keep} onCommit={(keep) => void save({ keep })} />
           </SettingsRow>
         </>

@@ -72,15 +72,15 @@ export function AppUpdate() {
               {incompatibility === 'client-too-old'
                 ? android
                   ? 'This app needs an update to sync with your server. Install the matching app version below or from GitHub releases.'
-                  : 'This app needs an update to sync with your server. Reload to load the latest app; if this continues, close and reopen Throw to apply its update.'
-                : 'Your server needs an update to sync with this app. Ask your server administrator to update Throw.'}{' '}
+                  : 'This app needs an update to sync with your server. Reload to update; if this continues, close and reopen Throw.'
+                : 'Your server needs an update to sync with this app. Ask your admin to update Throw.'}{' '}
               Local tasks and queued changes stay on this device until sync resumes.
             </p>
           )}
           {android && server && app && (
             <p className="text-muted-foreground text-sm">
               {available
-                ? `Throw ${server.version} is available for your app.`
+                ? `Throw ${server.version} is available.`
                 : app.channel !== server.channel
                   ? 'This app and server use different release channels. Install the matching app from GitHub releases.'
                   : server.channel === 'dev'
@@ -207,7 +207,7 @@ function ChannelReleases({ channel }: { channel: ReleasesResponse['channel'] }) 
       description={
         channel === 'dev'
           ? 'Development builds are not published to GitHub releases.'
-          : 'Recent releases from your server’s channel. App updates target the server’s version.'
+          : 'Recent releases on your server’s channel. App updates match the server version.'
       }
     >
       {channel !== 'dev' &&

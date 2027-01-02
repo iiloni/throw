@@ -104,8 +104,8 @@ export function ChangeAgents({
           disabled={busy || gone}
         />
         <p className="break-words text-muted-foreground text-sm">
-          It keeps its access and applies this from its next request. What it already wrote keeps
-          the agent it was written as.
+          Applies on the next request without revoking access. Past comments and history stay
+          unchanged.
         </p>
         {error && (
           <p role="alert" className="text-destructive text-sm">

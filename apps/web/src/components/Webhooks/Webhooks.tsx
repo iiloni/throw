@@ -107,7 +107,7 @@ export function reachIssue(
     return {
       blocks: true,
       short: `@${agent.name} can’t reach ${project?.name ?? 'its project'}`,
-      message: `@${agent.name} can’t reach ${project?.name ?? 'that project'}, so nothing there would wake it. Choose one of its projects, or change its access in Settings → Agents.`,
+      message: `@${agent.name} doesn’t have access to ${project?.name ?? 'that project'}. Choose another project or update its access in Settings → Agents.`,
     };
   }
   if (agent.paused)
@@ -241,7 +241,7 @@ function WebhookList({ inventory }: { inventory: WebhooksResponse }) {
     <div className="flex flex-col gap-6">
       <SettingsSection
         title="Webhooks"
-        description="Throw sends a signed notice when a workspace changes. The receiver reads what changed with MCP list_changes."
+        description="Sends a signed notice when a workspace changes. Read what changed with MCP list_changes."
       >
         {inventory.webhooks.map((webhook) => {
           const scope = scopeOf(webhook, inventory.workspaces);
@@ -315,14 +315,14 @@ function WebhookList({ inventory }: { inventory: WebhooksResponse }) {
 
       <SettingsSection
         title="Verify a delivery"
-        description="Compare in constant time, and use the delivery ID to ignore repeats."
+        description="Compare signatures in constant time (not with ==), and use X-Throw-Delivery to ignore duplicates."
       >
         <p className="px-4 py-3 text-sm">
-          Each POST has <code className="font-mono">X-Throw-Event</code>,{' '}
+          Each POST includes <code className="font-mono">X-Throw-Event</code>,{' '}
           <code className="font-mono">X-Throw-Delivery</code> and{' '}
-          <code className="font-mono">X-Throw-Signature</code>:{' '}
-          <code className="font-mono">sha256=</code> and the hex HMAC-SHA256 of the raw body, keyed
-          with the webhook’s signing secret.
+          <code className="font-mono">X-Throw-Signature</code> (
+          <code className="font-mono">sha256=</code> followed by the hex HMAC-SHA256 of the raw
+          body, using the signing secret).
         </p>
       </SettingsSection>
 
@@ -427,7 +427,7 @@ function ProjectSelect({
 }
 
 const linkHelp = (agent: string) =>
-  `Wakes @${agent}, within its access: nothing while it is paused, nothing from a project it can’t reach, and never its own writes.`;
+  `Wakes @${agent} within its access. Sends nothing while it is paused, from projects it can’t reach, or for its own changes.`;
 
 /**
  * Which of the user's agents a webhook is linked to (THR-216, THR-252), or none: one linked to an
@@ -475,7 +475,7 @@ function AgentSelect({
       <p id={help} className="text-muted-foreground text-sm">
         {value
           ? linkHelp(agent?.name ?? 'the agent')
-          : `Sends every task, comment and project change in ${project ? 'the chosen project' : 'every project'}.`}
+          : `Sends all changes in ${project ? 'this project' : 'every project'}.`}
       </p>
     </div>
   );
@@ -545,7 +545,7 @@ function AgentSends({
     return (
       <FixedField
         label="Sends"
-        help={`Comments in any project @${agent} can reach that mention it or reply to one of its comments.${agentTriggers ? ' Choose a project to also send every change in it.' : ''}`}
+        help={`Comments that mention @${agent} or reply to it in any project it can reach.${agentTriggers ? ' Pick a project to also send all its changes.' : ''}`}
       >
         Mentions and replies anywhere it can reach
       </FixedField>
@@ -554,7 +554,7 @@ function AgentSends({
     return (
       <FixedField
         label="Sends"
-        help={`Comments in ${project} that mention @${agent} or reply to one of its comments, if it can reach ${project}.`}
+        help={`Comments in ${project} that mention @${agent} or reply to it, if it can reach ${project}.`}
       >
         Mentions and replies in {project}
       </FixedField>
@@ -579,8 +579,8 @@ function AgentSends({
       </select>
       <p id={help} className="text-muted-foreground text-sm">
         {value === 'project_and_mentions'
-          ? `Every task, comment and project change in ${project}, and any comment elsewhere that mentions @${agent} or replies to one of its comments. A mention in ${project} is sent once.`
-          : `Only comments in ${project} that mention @${agent} or reply to one of its comments.`}
+          ? `All changes in ${project}, plus mentions and replies to @${agent} anywhere else. Mentions in ${project} are sent once.`
+          : `Only comments in ${project} that mention @${agent} or reply to it.`}
       </p>
     </div>
   );
@@ -614,7 +614,9 @@ function IgnoreTokenWrites({
         <label htmlFor={id} className="font-medium text-sm">
           Ignore agent writes
         </label>
-        <p className="text-muted-foreground text-sm">Skip changes made through MCP tokens.</p>
+        <p className="text-muted-foreground text-sm">
+          Skip changes made through MCP apps and tokens.
+        </p>
       </div>
       <Switch id={id} checked={checked} onCheckedChange={onChange} disabled={disabled} />
     </div>
@@ -654,7 +656,7 @@ function QuietWindow({
       </select>
       <p id={help} className="text-muted-foreground text-sm">
         {value
-          ? 'Waits until nothing this webhook follows has changed for this long, so editing any task, comment or project starts the wait again. Then it sends one notice per task or project and one per comment. Task changes that are undone send nothing, and a new task still titled “New task” waits until it is named or changed.'
+          ? 'Waits until changes pause for this long, then sends one notice per task, project or comment. Undone task changes send nothing, and a new task still titled “New task” waits until named or changed.'
           : 'Sends a notice for every change as it happens.'}
       </p>
     </div>
