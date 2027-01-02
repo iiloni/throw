@@ -35,7 +35,7 @@ agents changed about it (`agents.md`, "Settings over MCP"). `lib/typingHeartbeat
 
 ## Quiet mode in the app
 
-The rail's Quiet mode button (in the account's menu on a short rail) and the phone switcher's Quiet mode toggle (`QuietModeRow`) show it
+The rail's Quiet mode button and the phone switcher's Quiet mode toggle (`QuietModeRow`) show it
 while a webhook is on or it is on (`lib/webhookQuietMode.ts`; offline only while on,
 unchangeable); the phone title carries a mark.
 

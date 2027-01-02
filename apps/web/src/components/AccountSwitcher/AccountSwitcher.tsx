@@ -11,7 +11,8 @@ import { useDeviceAccounts } from './deviceAccounts';
 /**
  * The account in use at the foot of the desktop rail (ADR 0016). A swipe across its avatar
  * changes to the next or previous account; a click opens the list of them beside the rail. On a
- * short rail its menu also holds the buttons that fold out of the rail, and its avatar their marks.
+ * short rail its menu also holds Settings, which folds out of the rail, and its avatar the dot of a
+ * waiting update.
  */
 export function AccountSwitcher({
   expanded,

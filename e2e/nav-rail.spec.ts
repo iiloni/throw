@@ -302,7 +302,7 @@ test.describe('a short rail', () => {
     test.skip(isMobile, 'The navigation rail is desktop only');
   });
 
-  test('folds its least used buttons away to show the projects, and brings them back', async ({
+  test('folds its logo and Settings away to show more projects, and brings them back', async ({
     page,
   }) => {
     await page.setViewportSize(SHORT);
@@ -310,36 +310,32 @@ test.describe('a short rail', () => {
     await withProjects(page, 7);
     const rail = railOf(page);
     await expect.poll(() => isShort(page)).toBe(true);
-    await expect.poll(() => projectsInSight(page)).toBe(7);
+    // Three with the whole rail.
+    await expect.poll(() => projectsInSight(page)).toBe(5);
     // Folded for good, past the parts on their way out.
     await expect(rail.getByRole('link', { name: 'Settings', exact: true })).toHaveCount(0);
-    await expect(rail.getByRole('button', { name: 'Quiet mode', exact: true })).toHaveCount(0);
-    await expect(rail.locator('[data-rail-graph]')).toHaveCount(0);
-    for (const name of ['Search', 'Switch workspace', 'Expand navigation'])
+    for (const name of [
+      'Search',
+      'Switch workspace',
+      'Dependency graph',
+      'Quiet mode',
+      'Expand navigation',
+    ])
       await expect(rail.getByRole('button', { name, exact: true })).toBeVisible();
-    await expect(rail.getByRole('link', { name: 'All projects', exact: true })).toBeVisible();
+    // Quiet mode stands right over the account.
+    const quiet = rail.getByRole('button', { name: 'Quiet mode', exact: true });
+    await expect(quiet).toHaveAttribute('aria-pressed', 'true');
+    const gap = async () => {
+      const above = await box(quiet);
+      return (await box(account(page))).y - above.y - above.height;
+    };
+    await expect.poll(gap).toBeLessThanOrEqual(3);
     for (const button of await rail.locator('a, button:not([inert])').all()) {
       const { width, height } = await box(button);
       expect(Math.min(width, height)).toBeGreaterThanOrEqual(44);
     }
-    // What folded is in the account's menu, and its avatar says that quiet mode is on.
-    await expect(rail.locator('[data-quiet-mode-mark]')).toBeVisible();
-    await expect(account(page)).toHaveAccessibleDescription(/Quiet mode is on/);
-    await account(page).click();
-    const quiet = accountMenu(page).getByRole('button', { name: 'Quiet mode', exact: true });
-    await expect(quiet).toHaveAttribute('aria-pressed', 'true');
-    await quiet.click();
-    await expect(quiet).toHaveAttribute('aria-pressed', 'false');
-    await expect(rail.locator('[data-quiet-mode-mark]')).toHaveCount(0);
 
-    // The graph, which has a way back of its own.
-    await accountMenu(page).getByRole('button', { name: 'Dependency graph', exact: true }).click();
-    await expect(accountMenu(page)).toHaveCount(0);
-    await expect(page).toHaveURL(/view=graph/);
-    await page.getByRole('button', { name: 'Show the board', exact: true }).click();
-    await expect(page).not.toHaveURL(/view=graph/);
-
-    // Settings, with its menu under a right click.
+    // Settings is in the account's menu, with its own menu under a right click.
     await account(page).click();
     const settings = accountMenu(page).getByRole('link', { name: 'Settings', exact: true });
     await settings.click({ button: 'right' });
@@ -352,25 +348,45 @@ test.describe('a short rail', () => {
     await page.setViewportSize(TALL);
     await expect.poll(() => isShort(page)).toBe(false);
     await expect(rail.getByRole('link', { name: 'Settings', exact: true })).toBeVisible();
-    await expect(rail.getByRole('button', { name: 'Quiet mode', exact: true })).toBeVisible();
+    await expect(quiet).toBeVisible();
+  });
+
+  test('keeps All projects pinned over the projects as they scroll', async ({ page }) => {
+    await page.setViewportSize(SHORT);
+    await withProjects(page, 12);
+    await expect.poll(() => isShort(page)).toBe(true);
+    const list = railOf(page).getByRole('navigation', { name: 'Projects', exact: true });
+    const all = list.getByRole('link', { name: 'All projects', exact: true });
+    const rows = list.locator('[data-rail-project]');
+    // Past the parts on their way out.
+    await expect(railOf(page).getByRole('link', { name: 'Settings', exact: true })).toHaveCount(0);
+    const before = await box(all);
+    expect((await box(rows.first())).y).toBeGreaterThanOrEqual(before.y + before.height);
+    await rows.nth(2).hover();
+    await page.mouse.wheel(0, 2000);
+    await expect(rows.last()).toBeInViewport({ ratio: 1 });
+    await expect(rows.first()).not.toBeInViewport();
+    expect(await box(all)).toEqual(before);
+    await all.click();
+    await expect(all).toHaveAttribute('aria-current', 'page');
   });
 
   test('still takes a project to another place', async ({ page }) => {
     await page.setViewportSize(SHORT);
     await withProjects(page, 7);
-    await expect.poll(() => projectsInSight(page)).toBe(7);
+    await expect.poll(() => projectsInSight(page)).toBe(6);
     const rows = railOf(page).locator('[data-rail-project]');
     const order = () =>
       rows.evaluateAll((all) => all.map((row) => row.getAttribute('data-rail-project')));
     const before = await order();
-    const from = await box(rows.nth(6));
+    const from = await box(rows.nth(5));
     const to = await box(rows.nth(1));
     await page.mouse.move(from.x + 20, from.y + 20);
     await page.mouse.down();
     await expect(page.locator('[data-rail-lifted]')).toHaveCount(1);
     await page.mouse.move(to.x + 20, to.y + 4, { steps: 16 });
     await page.mouse.up();
-    await expect.poll(order).toEqual([before[0], before[6], ...before.slice(1, 6)]);
+    await expect.poll(order).toEqual([before[0], before[5], ...before.slice(1, 5), before[6]]);
   });
 
   test('folds only once its projects no longer fit, and does not flip at the limit', async ({

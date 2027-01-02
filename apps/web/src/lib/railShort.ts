@@ -3,18 +3,19 @@ import { z } from 'zod';
 import { usePersistentState } from '@/lib/storage';
 
 /*
- * When the desktop rail is too short for its projects, its least used buttons fold into others: the
- * workspace into the logo, and Dependency graph, Quiet mode and Settings into the account's menu.
- * All of them at once, so there are two rails to learn rather than one for each height.
+ * When the desktop rail is too short for its projects, two of its parts fold into others: the
+ * workspace into the logo, and Settings into the account's menu. Both at once, so there are two
+ * rails to learn rather than one for each height.
  */
 
 /** A project's row with its gap, at the default text size. */
 const ROW = 52;
 /**
  * What the whole rail's other parts take, apart from Quiet mode: the logo (52), the workspace (48),
- * its places with Dependency graph (12 + 182), the heading (28), and the foot (17 + 136).
+ * its places with Dependency graph (12 + 136), the heading (28), All projects (52), and the foot
+ * (17 + 136), less the gap after the last project (4), which need not show.
  */
-const FIXED = 475;
+const FIXED = 477;
 const QUIET_MODE = 46;
 /** With room for this many projects the whole rail stays, however many more there are. */
 export const ENOUGH_PROJECTS = 7;

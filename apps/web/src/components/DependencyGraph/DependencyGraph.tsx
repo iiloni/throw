@@ -235,26 +235,6 @@ export function DependencyGraph({
             data-graph-overlay=""
             className="pointer-events-auto flex shrink-0 items-center gap-2"
           >
-            {/* A short rail keeps the graph's toggle in a menu, so the way back is here too. */}
-            {shell.railShort && (
-              <div className={glassGroup}>
-                <Hint label="Show the board" side="bottom">
-                  <button
-                    type="button"
-                    aria-label="Show the board"
-                    onClick={() => shell.showView('board')}
-                    className={cn(
-                      groupButton,
-                      // A finger's reach, past the toolbar's own small buttons.
-                      'relative text-muted-foreground after:absolute after:-inset-1.5 hover:bg-foreground/[0.06] hover:text-foreground',
-                    )}
-                  >
-                    <Columns3 aria-hidden className="size-4" />
-                    <span className="hidden @4xl/graph:inline">Board</span>
-                  </button>
-                </Hint>
-              </div>
-            )}
             <GraphToggles settings={settings} onChange={setSettings} />
             <ZoomControls viewport={viewport} canvasRef={canvasRef} onFit={fit} />
           </div>

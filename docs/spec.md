@@ -934,8 +934,7 @@ projects, so it works offline.
   once that close, it goes back to the fit. On a touch screen, holding the second tap and sliding
   zooms about that point with the finger, down for in and up for out. On a card the first tap opens
   the task at once, so a double tap there does not zoom.
-- The desktop rail's Dependency graph button toggles it; a short rail has that in the account's
-  menu, and the graph then has a Show the board button. On a phone the project switcher's footer switches, and the graph's dock goes back
+- The desktop rail's Dependency graph button toggles it. On a phone the project switcher's footer switches, and the graph's dock goes back
   to the board, opens the graph's settings as a drawer page and fits the graph. Moving
   between boards keeps the graph, and switching cross-fades as between boards: the graph's
   tasks settle in from the first blockers onwards, and the board's cards settle in on the way back.
@@ -1072,23 +1071,22 @@ at wider desktop widths it starts expanded. An explicit expand/collapse choice i
 on the device and takes precedence over window width:
 
 - Workspace switcher at the top, followed by Search (Ctrl/⌘K).
+- All projects, the cross-project board, pinned at the top of the projects, which scroll under it
+  (2027-01-03).
 - One icon per project. In the expanded rail, a pencil at the right of each project entry
   appears on hover or keyboard focus and edits that project. It stays visible on touch screens.
-- The cross-project board.
 - Settings at the bottom.
 
-A rail too short for its projects folds its least used buttons into others (2027-01-02), so a
-foldable shows about seven projects where it showed three or four. The logo becomes the
-workspace switcher, and Dependency graph, Quiet mode and Settings move into the account's menu at
-the foot. They go and come back together, so there are only two rails to learn. Search, Activity
-and All projects stay where they are.
+A rail too short for its projects folds two of its parts into others (2027-01-03), so a foldable
+shows two or three more projects. The logo becomes the workspace switcher, and Settings moves into
+the account's menu at the foot. They go and come back together, so there are only two rails to
+learn. Everything else stays where it is, Dependency graph and Quiet mode included.
 
 - It folds when the whole rail would show fewer than all the projects and fewer than seven of
   them. It goes by the rail's height and never by the device, so a tall window keeps the whole rail.
 - The height is that of the rail on a board, whatever page is open and whatever notice shows, so
   nothing folds on the way around. It does not change while a screen keyboard is open.
-- The account's avatar takes the marks of what its menu holds: quiet mode being on, in amber, and
-  the dot of a waiting update. The dependency graph gets a button of its own back to the board.
+- The account's avatar takes the dot of a waiting update, which Settings has in the whole rail.
 - Folded project rows are 44 px tall rather than 48.
 
 A right click on a project in the rail, expanded or collapsed, opens the project's menu:

@@ -101,16 +101,9 @@ import { UPDATE_READY_DESCRIPTION, useUpdateReady } from '@/lib/updateReady';
 import { watchUpdates } from '@/lib/updates';
 import { holdUpdateReload } from '@/lib/useUpdateReloadBlocked';
 import { cn } from '@/lib/utils';
-import {
-  QUIET_MODE_DESCRIPTION,
-  quietModeHint,
-  useHasQuietMode,
-  useWebhookQuietMode,
-} from '@/lib/webhookQuietMode';
+import { quietModeHint, useHasQuietMode, useWebhookQuietMode } from '@/lib/webhookQuietMode';
 import { deleteWorkspace, workspacesInOrder } from '@/lib/workspaces';
 
-/** A rail button among the accounts in their menu: in their color, its icon under their avatars. */
-const MENU_ROW = 'pl-1.5 font-medium text-foreground';
 const railSchema = z.boolean().nullable();
 const paramsSchema = z.object({
   workspaceId: z.string().optional(),
@@ -436,7 +429,6 @@ export function AppShell() {
     activity,
     board: fullBoard,
     settings,
-    railShort: desktop && short,
     selectProject,
     selectWorkspace,
     openForm: setForm,
@@ -505,58 +497,12 @@ export function AppShell() {
     },
   };
 
-  // The rail's least used buttons, which a short rail draws in the account's menu instead; `close`
-  // closes that.
-  const graphButton = (open: boolean, close?: () => void) => (
-    <RailButton
-      className={close && MENU_ROW}
-      label="Dependency graph"
-      expanded={open}
-      pressed={view === 'graph'}
-      active={view === 'graph'}
-      onClick={() => {
-        close?.();
-        showView(view === 'graph' ? 'board' : 'graph');
-      }}
-    >
-      <Network aria-hidden className="size-5" />
-    </RailButton>
-  );
-  const quietModeButton = (open: boolean, close?: () => void) =>
-    quietMode && (
-      <QuietModeHoverCard workspaceId={workspace?.id} mode={quietMode}>
-        <RailButton
-          className={close && MENU_ROW}
-          label="Quiet mode"
-          hintLabel={quietModeHint(quietMode.quiet, quietMode.usable)}
-          // While on, the preview of what waits stands in for the hint.
-          hint={!quietMode.quiet}
-          expanded={open}
-          disabled={!quietMode.usable}
-          pressed={quietMode.quiet}
-          active={quietMode.quiet}
-          tint={quietMode.quiet ? 'amber' : undefined}
-          badge={
-            quietMode.quiet ? (
-              <span className="mr-1.5 ml-auto shrink-0 font-medium text-tint-accent text-xs">
-                On
-              </span>
-            ) : undefined
-          }
-          onClick={quietMode.toggle}
-        >
-          {quietMode.quiet ? (
-            <WebhookOff aria-hidden className="size-5 text-tint-accent" />
-          ) : (
-            <Webhook aria-hidden className="size-5" />
-          )}
-        </RailButton>
-      </QuietModeHoverCard>
-    );
+  // In the rail's foot, or in the account's menu on a short rail; `close` closes that.
   const settingsButton = (open: boolean, close?: () => void) => (
     <SettingsContextMenu onLeave={close}>
       <RailButton
-        className={close && MENU_ROW}
+        // Among the accounts in their menu: in their color, its icon under their avatars.
+        className={close && 'pl-1.5 font-medium text-foreground'}
         label="Settings"
         href="/settings"
         expanded={open}
@@ -628,7 +574,7 @@ export function AppShell() {
               </div>
               {/*
                 The workspace's own places stand above its projects and never scroll with them,
-                so Activity and All projects stay in reach however many projects there are.
+                so they stay in reach however many projects there are.
               */}
               {workspace && (
                 <nav aria-label="Workspace" className="mt-3 flex flex-col gap-0.5">
@@ -707,121 +653,136 @@ export function AppShell() {
                       </span>
                     </RailButton>
                   </div>
-                  <div className="flex flex-col gap-0.5 px-3">
+                  {/*
+                    Last, so the places above it keep their rows as boards come and go. It
+                    folds in and out, so the projects below glide rather than jump; the rail's
+                    live copy carries the fold through a page's view transition.
+                  */}
+                  <RailFold
+                    show={fullBoard}
+                    gap={2}
+                    atOnce={reduced ?? false}
+                    className="px-3"
+                    data-rail-graph=""
+                  >
+                    <RailButton
+                      label="Dependency graph"
+                      expanded={expanded}
+                      pressed={view === 'graph'}
+                      active={view === 'graph'}
+                      onClick={() => showView(view === 'graph' ? 'board' : 'graph')}
+                    >
+                      <Network aria-hidden className="size-5" />
+                    </RailButton>
+                  </RailFold>
+                </nav>
+              )}
+              {workspace && <RailHeading label="Projects" />}
+              <nav aria-label="Projects" className="flex min-h-0 flex-1 flex-col">
+                {/* Pinned over the projects, which scroll away under it. */}
+                {workspace && (
+                  <div className="shrink-0 px-3 pb-1">
                     <RailButton
                       label="All projects"
                       href={`/w/${workspace.id}/board`}
                       expanded={expanded}
                       active={crossBoard}
+                      tall={!short}
                       onClick={goBoard}
                     >
                       <Columns3 aria-hidden className="size-5" />
                     </RailButton>
-                    {/*
-                      Last, so the places above it keep their rows as boards come and go. It
-                      folds in and out, so the projects below glide rather than jump; the rail's
-                      live copy carries the fold through a page's view transition.
-                    */}
-                    <RailFold
-                      show={fullBoard && !short}
-                      gap={2}
-                      atOnce={foldAtOnce}
-                      data-rail-graph=""
-                    >
-                      {graphButton(expanded)}
-                    </RailFold>
                   </div>
-                </nav>
-              )}
-              {workspace && <RailHeading label="Projects" />}
-              <ScrollBox edges className="flex-1 [--scrollbar-inset:0.5rem]">
-                <nav aria-label="Projects" className="flex flex-col gap-1 px-3 pb-1">
-                  <Reorder.Group
-                    ref={railList}
-                    as="div"
-                    axis="y"
-                    values={railProjects.rows}
-                    onReorder={railProjects.reorder}
-                    className="flex flex-col gap-1"
-                  >
-                    {railProjects.rows.map((item) => (
-                      <ProjectContextMenu key={item.id} project={item}>
-                        <RailReorderItem
-                          value={item}
-                          enabled={railProjects.rows.length > 1}
-                          within={railList}
-                          onDrop={() => railProjects.drop(item.id)}
-                          data-rail-project={item.id}
-                          className="group/project shrink-0 rounded-2xl data-[state=open]:bg-accent/60"
-                          // A link pressed and moved would start the browser's drag of its address.
-                          onDragStartCapture={(event) => event.preventDefault()}
-                        >
-                          <RailButton
-                            label={item.name}
-                            href={projectBoardPath(item)}
-                            expanded={expanded}
-                            active={projectBoard && project?.id === item.id}
-                            tint={item.color}
-                            menuRoom
-                            tall={!short}
-                            className={short ? 'rounded-[0.875rem]' : undefined}
-                            onClick={() => selectProject(item.workspaceId, item.id)}
+                )}
+                <ScrollBox edges className="flex-1 [--scrollbar-inset:0.5rem]">
+                  <div className="flex flex-col gap-1 px-3 pb-1">
+                    <Reorder.Group
+                      ref={railList}
+                      as="div"
+                      axis="y"
+                      values={railProjects.rows}
+                      onReorder={railProjects.reorder}
+                      className="flex flex-col gap-1"
+                    >
+                      {railProjects.rows.map((item) => (
+                        <ProjectContextMenu key={item.id} project={item}>
+                          <RailReorderItem
+                            value={item}
+                            enabled={railProjects.rows.length > 1}
+                            within={railList}
+                            onDrop={() => railProjects.drop(item.id)}
+                            data-rail-project={item.id}
+                            className="group/project shrink-0 rounded-2xl data-[state=open]:bg-accent/60"
+                            // A link pressed and moved would start the browser's drag of its address.
+                            onDragStartCapture={(event) => event.preventDefault()}
                           >
-                            {/* An app icon fills more of the row than a line icon: at 28 px
+                            <RailButton
+                              label={item.name}
+                              href={projectBoardPath(item)}
+                              expanded={expanded}
+                              active={projectBoard && project?.id === item.id}
+                              tint={item.color}
+                              menuRoom
+                              tall={!short}
+                              className={short ? 'rounded-[0.875rem]' : undefined}
+                              onClick={() => selectProject(item.workspaceId, item.id)}
+                            >
+                              {/* An app icon fills more of the row than a line icon: at 28 px
                                 it stands 10 px inside the 48 px row's top and bottom, so its
                                 6 px corners sit concentric with the open row's 16 px ones. */}
-                            <ProjectIcon
-                              name={item.icon}
-                              className="size-5 text-tint-accent"
-                              customClassName="size-7"
-                            />
-                          </RailButton>
-                          {/* Kept as the rail shuts, fading with the labels; out of reach once it has. */}
-                          <DropdownMenu.Root>
-                            <DropdownMenu.Trigger asChild>
-                              <button
-                                type="button"
-                                aria-label={`Project menu for ${item.name}`}
-                                inert={!expanded}
-                                aria-hidden={!expanded || undefined}
-                                tabIndex={expanded ? undefined : -1}
-                                className={cn(
-                                  'rail-label absolute right-1 flex size-8 items-center justify-center rounded-full bg-background/80 text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring',
-                                  short ? 'top-1.5' : 'top-2',
-                                  !expanded && 'pointer-events-none',
-                                )}
-                              >
-                                <MoreHorizontal aria-hidden className="size-4" />
-                              </button>
-                            </DropdownMenu.Trigger>
-                            <DropdownMenu.Portal>
-                              <DropdownMenu.Content
-                                align="start"
-                                side="right"
-                                sideOffset={8}
-                                collisionPadding={12}
-                                className="shell-menu glass-thick z-40 min-w-52 rounded-2xl p-2"
-                              >
-                                <ProjectDropdownItems project={item} />
-                              </DropdownMenu.Content>
-                            </DropdownMenu.Portal>
-                          </DropdownMenu.Root>
-                        </RailReorderItem>
-                      </ProjectContextMenu>
-                    ))}
-                  </Reorder.Group>
-                  {workspace && (
-                    <RailButton
-                      label="New project"
-                      expanded={expanded}
-                      tall={!short}
-                      onClick={() => setForm({ kind: 'new-project', workspace })}
-                    >
-                      <Plus aria-hidden className="size-5" />
-                    </RailButton>
-                  )}
-                </nav>
-              </ScrollBox>
+                              <ProjectIcon
+                                name={item.icon}
+                                className="size-5 text-tint-accent"
+                                customClassName="size-7"
+                              />
+                            </RailButton>
+                            {/* Kept as the rail shuts, fading with the labels; out of reach once it has. */}
+                            <DropdownMenu.Root>
+                              <DropdownMenu.Trigger asChild>
+                                <button
+                                  type="button"
+                                  aria-label={`Project menu for ${item.name}`}
+                                  inert={!expanded}
+                                  aria-hidden={!expanded || undefined}
+                                  tabIndex={expanded ? undefined : -1}
+                                  className={cn(
+                                    'rail-label absolute right-1 flex size-8 items-center justify-center rounded-full bg-background/80 text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring',
+                                    short ? 'top-1.5' : 'top-2',
+                                    !expanded && 'pointer-events-none',
+                                  )}
+                                >
+                                  <MoreHorizontal aria-hidden className="size-4" />
+                                </button>
+                              </DropdownMenu.Trigger>
+                              <DropdownMenu.Portal>
+                                <DropdownMenu.Content
+                                  align="start"
+                                  side="right"
+                                  sideOffset={8}
+                                  collisionPadding={12}
+                                  className="shell-menu glass-thick z-40 min-w-52 rounded-2xl p-2"
+                                >
+                                  <ProjectDropdownItems project={item} />
+                                </DropdownMenu.Content>
+                              </DropdownMenu.Portal>
+                            </DropdownMenu.Root>
+                          </RailReorderItem>
+                        </ProjectContextMenu>
+                      ))}
+                    </Reorder.Group>
+                    {workspace && (
+                      <RailButton
+                        label="New project"
+                        expanded={expanded}
+                        tall={!short}
+                        onClick={() => setForm({ kind: 'new-project', workspace })}
+                      >
+                        <Plus aria-hidden className="size-5" />
+                      </RailButton>
+                    )}
+                  </div>
+                </ScrollBox>
+              </nav>
               {/*
                 The rail's foot: what the device and its account are doing, then the way to
                 settings, the account and the rail's own width, under a hairline of their own.
@@ -838,8 +799,36 @@ export function AppShell() {
               </div>
               <div className="mx-3 mt-2 flex flex-col gap-0.5 overflow-hidden border-t pt-2">
                 {fullBoard && <RailSyncNotice expanded={expanded} />}
-                <RailFold show={!!quietMode && !short} gap={2} atOnce={foldAtOnce}>
-                  {quietModeButton(expanded)}
+                <RailFold show={!!quietMode} gap={2} atOnce={foldAtOnce}>
+                  {quietMode && (
+                    <QuietModeHoverCard workspaceId={workspace?.id} mode={quietMode}>
+                      <RailButton
+                        label="Quiet mode"
+                        hintLabel={quietModeHint(quietMode.quiet, quietMode.usable)}
+                        // While on, the preview of what waits stands in for the hint.
+                        hint={!quietMode.quiet}
+                        expanded={expanded}
+                        disabled={!quietMode.usable}
+                        pressed={quietMode.quiet}
+                        active={quietMode.quiet}
+                        tint={quietMode.quiet ? 'amber' : undefined}
+                        badge={
+                          quietMode.quiet ? (
+                            <span className="mr-1.5 ml-auto shrink-0 font-medium text-tint-accent text-xs">
+                              On
+                            </span>
+                          ) : undefined
+                        }
+                        onClick={quietMode.toggle}
+                      >
+                        {quietMode.quiet ? (
+                          <WebhookOff aria-hidden className="size-5 text-tint-accent" />
+                        ) : (
+                          <Webhook aria-hidden className="size-5" />
+                        )}
+                      </RailButton>
+                    </QuietModeHoverCard>
+                  )}
                 </RailFold>
                 <RailFold show={!short} gap={2} atOnce={foldAtOnce}>
                   {settingsButton(expanded)}
@@ -848,21 +837,11 @@ export function AppShell() {
                   expanded={expanded}
                   {...(short && {
                     active: settings,
-                    marks: <FoldedMarks quiet={quietMode?.quiet ?? false} />,
-                    description:
-                      [
-                        quietMode?.quiet ? QUIET_MODE_DESCRIPTION.replace(/\.$/, '') : null,
-                        updateReady ? UPDATE_READY_DESCRIPTION : null,
-                      ]
-                        .filter(Boolean)
-                        .join('. ') || undefined,
-                    menu: (close: () => void) => (
-                      <>
-                        {fullBoard && graphButton(true, close)}
-                        {quietModeButton(true, close)}
-                        {settingsButton(true, close)}
-                      </>
+                    marks: (
+                      <UpdateDot className="absolute -top-0.5 -right-0.5 size-2.5 ring-2 ring-background" />
                     ),
+                    description: updateReady ? UPDATE_READY_DESCRIPTION : undefined,
+                    menu: (close: () => void) => settingsButton(true, close),
                   })}
                 />
                 <RailButton
@@ -945,12 +924,14 @@ function RailFold({
   show,
   gap = 0,
   atOnce,
+  className,
   children,
   ...props
 }: {
   show: boolean;
   gap?: number;
   atOnce: boolean;
+  className?: string;
   children: ReactNode;
   'data-rail-graph'?: string;
 }) {
@@ -959,7 +940,7 @@ function RailFold({
       {show && (
         <motion.div
           {...props}
-          className="shrink-0 overflow-hidden"
+          className={cn('shrink-0 overflow-hidden', className)}
           initial={{ height: 0, marginTop: -gap, opacity: 0 }}
           animate={{ height: 'auto', marginTop: 0, opacity: 1 }}
           exit={{ height: 0, marginTop: -gap, opacity: 0 }}
@@ -969,24 +950,6 @@ function RailFold({
         </motion.div>
       )}
     </AnimatePresence>
-  );
-}
-
-/** On the account's avatar in a short rail: what the buttons in its menu would show. */
-function FoldedMarks({ quiet }: { quiet: boolean }) {
-  return (
-    <>
-      <UpdateDot className="absolute -top-0.5 -right-0.5 size-2.5 ring-2 ring-background" />
-      {quiet && (
-        <span
-          data-color="amber"
-          data-quiet-mode-mark=""
-          className="absolute -right-1.5 -bottom-1 flex size-[1.125rem] items-center justify-center rounded-full bg-tint text-tint-accent ring-2 ring-background"
-        >
-          <WebhookOff className="size-3" strokeWidth={2.5} />
-        </span>
-      )}
-    </>
   );
 }
 

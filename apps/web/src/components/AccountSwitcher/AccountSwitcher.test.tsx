@@ -76,7 +76,7 @@ describe('AccountSwitcher', () => {
       <AccountSwitcher
         expanded={false}
         marks={<span data-testid="mark" />}
-        description="Quiet mode is on: webhooks are paused"
+        description="An update is ready"
         menu={(close) => (
           <button type="button" onClick={close}>
             Settings
@@ -87,7 +87,7 @@ describe('AccountSwitcher', () => {
     expect(screen.getByTestId('mark')).toBeInTheDocument();
     expect(avatar()).toHaveAttribute(
       'aria-description',
-      'Quiet mode is on: webhooks are paused. Swipe to switch accounts',
+      'An update is ready. Swipe to switch accounts',
     );
     openList();
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));

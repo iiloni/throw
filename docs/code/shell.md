@@ -19,18 +19,18 @@ is (`--rail-open`, `rail-label` / `rail-shut` in `styles.css`), never swapped mi
 while it moves `railSlide` hands boards their resting width once (`useWidth`, which reads
 `pageSlide`: the rail's slide and the Activity sidebar's `sidebarSlide`).
 
-The rail reads in three groups (THR-269): the workspace's places (Search, Activity, All projects
-and, on a board, Dependency graph) in a `Workspace` nav that never scrolls; the `Projects` nav
-under its `RailHeading` (a label open, a short rule shut), the only part that scrolls; and a foot
+The rail reads in three groups (THR-269): the workspace's places (Search, Activity
+and, on a board, Dependency graph) in a `Workspace` nav; the `Projects` nav under its `RailHeading`
+(a label open, a short rule shut), where All projects is pinned over the projects, the only part
+that scrolls; and a foot
 under a hairline (the sync notice, Quiet mode, Settings, the account, the toggle). Project rows are `tall`
 (48 px, for their app icons); the rest are 44 px.
 
 A short rail folds (`docs/spec.md`, "Desktop"). `useRailShort` in `lib/railShort.ts` measures the
 `aside` and adds up what the whole rail would take from constants, so a change to the height of any
 fixed part changes `FIXED` too: `e2e/nav-rail.spec.ts` finds the limit and checks that the projects
-still fit there. `RailFold` springs the parts away, and `AppShell` builds Dependency graph, Quiet
-mode and Settings once, for the rail or for `AccountSwitcher`'s `menu`. `ShellMenu` draws the mark
-when `branded`, and other screens read `ShellState.railShort`. The number of projects and whether
+still fit there. `RailFold` springs the parts away, and `AppShell` builds Settings once, for the
+rail or for `AccountSwitcher`'s `menu`. `ShellMenu` draws the mark when `branded`. The number of projects and whether
 there is a quiet mode are remembered on the device, so a start draws the right rail at once.
 
 The sync notice is a row of its own, `SyncIndicator/RailSyncNotice.tsx`; headers keep the pill of
