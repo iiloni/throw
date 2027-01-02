@@ -43,6 +43,11 @@ Electric are private to the Docker network; expose only the app through HTTP/2 H
 6. Make a backup, export it off the host and verify a restore in a disposable deployment
    before relying on it. Enable daily backups in Settings. Use `./update.sh` for updates.
 
+Throw keeps an idle connection open for 3 minutes, longer than Caddy, Traefik and nginx do by default.
+If your proxy keeps idle connections to Throw for longer, set that limit below 3 minutes (`keepalive` in
+Caddy's `transport http`, `idleConnTimeout` in Traefik, `keepalive_timeout` in an nginx `upstream`), or
+a request now and then gets a 502.
+
 For a Docker-connected Traefik proxy, remove the server's host port mapping, add only the
 app to the proxy's external network, and configure a unique router/service name:
 
