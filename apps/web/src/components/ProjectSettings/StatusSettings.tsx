@@ -145,8 +145,7 @@ export function StatusSettings({
         onClose={() => setDeleting(null)}
       >
         <p className="mb-5 break-words text-muted-foreground text-sm">
-          {removalIssue ??
-            `“${removed?.name ?? ''}” will be removed. Tasks and their history are kept.`}
+          {removalIssue ?? `“${removed?.name ?? ''}” will be removed. Task history is kept.`}
         </p>
         <div className="flex justify-end gap-2">
           {removalIssue ? (

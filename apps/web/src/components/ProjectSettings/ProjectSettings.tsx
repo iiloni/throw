@@ -68,7 +68,7 @@ export function ProjectSettings({
           <ProjectAppearance project={project} />
           <SettingsSection
             title="Board"
-            description="How this project’s board looks on this device. Each setting follows the default until it is set for this board."
+            description="Saved on this device. Settings follow the default until changed here."
           >
             <div className="px-4 py-1.5">
               <BoardSettingsControls includeTheme={false} boardId={project.id} />
@@ -80,17 +80,15 @@ export function ProjectSettings({
             placeholder="What agents should know about this project only."
             description={
               <>
-                Added after the{' '}
+                Added after{' '}
                 <Link
                   to="/w/$workspaceId/settings"
                   params={{ workspaceId: project.workspaceId }}
                   className="text-brand-link underline-offset-2 hover:underline"
                 >
-                  workspace’s instructions
+                  workspace instructions
                 </Link>
-                , so write only what is particular to this project.
-                {instructionWrites &&
-                  ' Agents with Full access to this project can edit these instructions.'}
+                .{instructionWrites && ' Agents with Full access to this project can edit these.'}
               </>
             }
             onSave={(text) => setProjectInstructions(project.id, text)}
@@ -136,7 +134,7 @@ function ProjectAppearance({ project }: { project: Project }) {
   return (
     <SettingsSection
       title="Appearance"
-      description="How the project shows in your navigation and on the cross-project board."
+      description="Shown in navigation and on the cross-project board."
     >
       <div className="flex flex-col gap-5 p-4" data-color={project.color}>
         <form

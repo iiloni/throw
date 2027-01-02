@@ -117,7 +117,7 @@ export function ProjectIconUpload({
           {error ??
             (offline
               ? 'Uploading an image needs a connection.'
-              : 'PNG, JPEG, WebP or SVG, such as an app’s icon. Square images fit best.')}
+              : 'PNG, JPEG, WebP or SVG. Square images fit best.')}
         </p>
       </div>
       <input

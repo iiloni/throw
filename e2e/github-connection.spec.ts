@@ -660,7 +660,7 @@ test('sync a repository’s past pull requests and releases in project settings'
   await expect(result).toContainText(
     '12 links added, 1 link updated, 3 releases synced, 7 tasks matched to a release.',
   );
-  await expect(result).toContainText('some older pull requests or releases may be missing');
+  await expect(result).toContainText('some older PRs or releases may be missing');
   await expect(sync).toBeEnabled();
   expect(calls).toBe(2);
 
@@ -682,7 +682,7 @@ test('a webhook-only repository adds a token to sync its history', async ({ page
   const history = page
     .getByRole('region', { name: 'octo-org/website' })
     .getByTestId('github-history');
-  await expect(history.getByText(/Needs a read-only GitHub access token/)).toBeVisible();
+  await expect(history.getByText(/Requires a read-only access token/)).toBeVisible();
   await expect(history.getByRole('button', { name: 'Sync now' })).toHaveCount(0);
   await history.getByRole('button', { name: 'Add token' }).click();
   const dialog = page.getByRole('dialog', { name: 'Edit octo-org/website' });

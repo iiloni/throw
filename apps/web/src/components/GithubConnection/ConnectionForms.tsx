@@ -24,7 +24,7 @@ export function githubErrorMessage(error: unknown, fallback: string) {
   return fallback;
 }
 
-const REPOSITORY_HINT = 'Enter the repository as owner/name, or paste its GitHub address.';
+const REPOSITORY_HINT = 'Enter owner/name or paste the GitHub URL.';
 
 function Field({
   label,
@@ -94,7 +94,7 @@ const MODES: { value: GithubAuthMode; label: string; description: string; icon: 
     value: 'token',
     label: 'Webhook and access token',
     description:
-      'Also keeps a personal access token, encrypted on this server, for features that read from GitHub.',
+      'Stores an encrypted access token so Throw can search PRs, issues and history on GitHub.',
     icon: KeyRound,
   },
 ];
@@ -158,8 +158,8 @@ function TokenField({
       label={stored ? 'Replace access token' : 'Personal access token'}
       hint={
         stored
-          ? 'A token is stored. Leave this empty to keep it; Throw never shows it again.'
-          : 'A fine-grained, read-only token limited to this repository, with Contents and Pull requests. Adding Issues lets the link picker find issues too. Throw stores it encrypted and never shows it again.'
+          ? 'Leave blank to keep the stored token. Throw never shows it again.'
+          : 'Read-only fine-grained token for this repository with Contents and Pull requests (add Issues to search issues). Stored encrypted and never shown again.'
       }
     >
       {(id, hintId) => (
@@ -253,7 +253,7 @@ export function NewRepositoryForm({
         value={repository}
         onChange={setRepository}
         disabled={busy}
-        hint="For example, octo-org/website, or the repository’s address."
+        hint="For example, octo-org/website or a GitHub URL."
       />
       <AuthMode value={authMode} onChange={setAuthMode} disabled={busy} />
       {authMode === 'token' && (
@@ -337,7 +337,7 @@ export function EditRepository({
           value={repository}
           onChange={setRepository}
           disabled={busy}
-          hint="Deliveries from any other repository are refused, so move the webhook on GitHub too."
+          hint="Update the webhook on GitHub too — deliveries from other repositories are refused."
         />
         <AuthMode value={authMode} onChange={setAuthMode} disabled={busy} />
         {authMode === 'token' && (
@@ -353,7 +353,7 @@ export function EditRepository({
         )}
         {shared && (
           <p className="text-muted-foreground text-sm">
-            Other projects follow this repository too, and the change reaches them.
+            Changes here also apply to other projects following this repository.
           </p>
         )}
         {error && (
