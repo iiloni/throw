@@ -43,16 +43,33 @@ async function pullSettings(
   });
 }
 
-async function layerTop(page: Page, selector: string) {
-  return page.locator(selector).evaluate((element) => element.getBoundingClientRect().top);
+/** Where the top of each layer is, all read in the same frame. */
+function layerTops(page: Page, layers: string[]) {
+  return page.evaluate(
+    (selectors) =>
+      selectors.map((selector) => {
+        const layer = document.querySelector(selector);
+        if (!layer) throw new Error(`No ${selector} on the page`);
+        return layer.getBoundingClientRect().top;
+      }),
+    layers,
+  );
 }
 
-/** Wait for any page view transition and drawer scrim fade to clear before starting a touch gesture. */
+/**
+ * Wait for any page view transition and drawer scrim fade to clear, and for the dock to come to
+ * rest, before starting a touch gesture. The dock's spring runs by painted frames and the
+ * transition by the clock, so after slow frames the dock is still sliding when the page is ready.
+ */
 async function waitForSwipeReady(page: Page, y = 240) {
   await expect
     .poll(() =>
-      page.evaluate((pointY) => {
+      page.evaluate(async (pointY) => {
+        const { drawerTravel } = await import('/src/components/Drawer/travel.ts');
         if (document.documentElement.matches(':active-view-transition')) return false;
+        const dock = document.querySelector('[data-drawer]');
+        // Exactly 0 only once its slide has ended: a spring still passes its resting place.
+        if (!dock || drawerTravel(dock) !== 0) return false;
         const swipe = document.querySelector('[data-settings-swipe]');
         const hit = document.elementFromPoint(24, pointY);
         return Boolean(swipe && hit && swipe.contains(hit));
@@ -327,14 +344,14 @@ test('mobile settings pull-down dismisses app settings, project settings, and tr
   await expect(page.getByRole('button', { name: 'Settings page: General' })).toBeVisible();
   await waitForSwipeReady(page);
   const layers = ['[data-page-header]', '[data-settings-content]', '[data-drawer]'];
-  const restTops = await Promise.all(layers.map((layer) => layerTop(page, layer)));
+  const restTops = await layerTops(page, layers);
   await pullSettings(touch, 150, {
     whileHeld: async () => {
       await expect
-        .poll(() => layerTop(page, '[data-settings-content]'))
+        .poll(async () => (await layerTops(page, ['[data-settings-content]']))[0])
         .toBeGreaterThan((restTops[1] ?? 0) + 40);
-      const offsets = await Promise.all(
-        layers.map(async (layer, index) => (await layerTop(page, layer)) - (restTops[index] ?? 0)),
+      const offsets = (await layerTops(page, layers)).map(
+        (top, index) => top - (restTops[index] ?? 0),
       );
       for (const offset of offsets) expect(Math.abs(offset - (offsets[1] ?? 0))).toBeLessThan(2);
     },
