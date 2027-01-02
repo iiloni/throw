@@ -22,8 +22,19 @@ while it moves `railSlide` hands boards their resting width once (`useWidth`, wh
 The rail reads in three groups (THR-269): the workspace's places (Search, Activity, All projects
 and, on a board, Dependency graph) in a `Workspace` nav that never scrolls; the `Projects` nav
 under its `RailHeading` (a label open, a short rule shut), the only part that scrolls; and a foot
-under a hairline (sync, Quiet mode, Settings, the account, the toggle). Project rows are `tall`
+under a hairline (the sync notice, Quiet mode, Settings, the account, the toggle). Project rows are `tall`
 (48 px, for their app icons); the rest are 44 px.
+
+A short rail folds (`docs/spec.md`, "Desktop"). `useRailShort` in `lib/railShort.ts` measures the
+`aside` and adds up what the whole rail would take from constants, so a change to the height of any
+fixed part changes `FIXED` too: `e2e/nav-rail.spec.ts` finds the limit and checks that the projects
+still fit there. `RailFold` springs the parts away, and `AppShell` builds Dependency graph, Quiet
+mode and Settings once, for the rail or for `AccountSwitcher`'s `menu`. `ShellMenu` draws the mark
+when `branded`, and other screens read `ShellState.railShort`. The number of projects and whether
+there is a quiet mode are remembered on the device, so a start draws the right rail at once.
+
+The sync notice is a row of its own, `SyncIndicator/RailSyncNotice.tsx`; headers keep the pill of
+`SyncIndicator.tsx`, and both take their words from `syncNotice`.
 
 ## The syncing indicator
 
@@ -48,8 +59,8 @@ through it, and from when their rows are on screen (`Stream.shown` in `lib/shape
   Electric still asks for on behalf of the ended stream do not count (`follow`).
 
 `SyncIndicator/SyncingPill.tsx` draws it, in `DrawerHost` on a phone and above the rail's foot in
-`AppShell`, and `SyncingAnnouncement` tells screen readers. The other states are `SyncIndicator`'s,
-which is a `role="status"`; the pill is not. Boards have a `catchingUp` of their own
+`AppShell`, and `SyncingAnnouncement` tells screen readers. The other states are `SyncIndicator`'s and
+`RailSyncNotice`'s, which are a `role="status"`; the pill is not. Boards have a `catchingUp` of their own
 (`Board/boundary.ts`), which follows the collections' first load only. Tests: `lib/catchUp.test.ts`,
 `e2e/syncing-indicator.spec.ts`.
 

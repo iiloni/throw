@@ -78,7 +78,7 @@ import { PageHeader } from '@/components/PageHeader/PageHeader';
 import { ProjectIcon } from '@/components/ProjectIcon/ProjectIcon';
 import { SettingsHub } from '@/components/SettingsLayout/SettingsHub';
 import { type ShellForm, ShellForms } from '@/components/ShellForms/ShellForms';
-import { SyncIndicator } from '@/components/SyncIndicator/SyncIndicator';
+import { RailSyncNotice } from '@/components/SyncIndicator/RailSyncNotice';
 import { SyncingAnnouncement, SyncingPill } from '@/components/SyncIndicator/SyncingPill';
 import { UpdateDot } from '@/components/UpdateDot/UpdateDot';
 import { ScrollBox } from '@/components/ui/scroll-area';
@@ -90,6 +90,7 @@ import { useDesktop, useMedia } from '@/lib/media';
 import { springs } from '@/lib/motion';
 import { RAIL_OPEN, RAIL_SHUT, useNavRail } from '@/lib/navRail';
 import { moveProject, projectsIn } from '@/lib/projects';
+import { useRailShort } from '@/lib/railShort';
 import { useHeldOrder } from '@/lib/reorder';
 import { pageBounceY } from '@/lib/scrollBounce';
 import type { ShareDraft } from '@/lib/shareDraft';
@@ -100,9 +101,16 @@ import { UPDATE_READY_DESCRIPTION, useUpdateReady } from '@/lib/updateReady';
 import { watchUpdates } from '@/lib/updates';
 import { holdUpdateReload } from '@/lib/useUpdateReloadBlocked';
 import { cn } from '@/lib/utils';
-import { quietModeHint, useWebhookQuietMode } from '@/lib/webhookQuietMode';
+import {
+  QUIET_MODE_DESCRIPTION,
+  quietModeHint,
+  useHasQuietMode,
+  useWebhookQuietMode,
+} from '@/lib/webhookQuietMode';
 import { deleteWorkspace, workspacesInOrder } from '@/lib/workspaces';
 
+/** A rail button among the accounts in their menu: in their color, its icon under their avatars. */
+const MENU_ROW = 'pl-1.5 font-medium text-foreground';
 const railSchema = z.boolean().nullable();
 const paramsSchema = z.object({
   workspaceId: z.string().optional(),
@@ -244,6 +252,13 @@ export function AppShell() {
   const searchFiltered = searchFilterCount > 0;
   const updateReady = useUpdateReady();
   const quietMode = useWebhookQuietMode(workspace?.id);
+  const { short, settled } = useRailShort(
+    railRef,
+    desktop,
+    awaitingWorkspaces || awaitingProjects ? null : projects.length,
+    useHasQuietMode(workspace?.id),
+  );
+  const foldAtOnce = reduced || !settled;
   const searchHint = searchFiltered
     ? `Search (${searchFilterCount} ${searchFilterCount === 1 ? 'active filter' : 'active filters'})`
     : undefined;
@@ -420,6 +435,7 @@ export function AppShell() {
     activity,
     board: fullBoard,
     settings,
+    railShort: desktop && short,
     selectProject,
     selectWorkspace,
     openForm: setForm,
@@ -488,6 +504,77 @@ export function AppShell() {
     },
   };
 
+  // The rail's least used buttons, which a short rail draws in the account's menu instead; `close`
+  // closes that.
+  const graphButton = (open: boolean, close?: () => void) => (
+    <RailButton
+      className={close && MENU_ROW}
+      label="Dependency graph"
+      expanded={open}
+      pressed={view === 'graph'}
+      active={view === 'graph'}
+      onClick={() => {
+        close?.();
+        showView(view === 'graph' ? 'board' : 'graph');
+      }}
+    >
+      <Network aria-hidden className="size-5" />
+    </RailButton>
+  );
+  const quietModeButton = (open: boolean, close?: () => void) =>
+    quietMode && (
+      <QuietModeHoverCard workspaceId={workspace?.id} mode={quietMode}>
+        <RailButton
+          className={close && MENU_ROW}
+          label="Quiet mode"
+          hintLabel={quietModeHint(quietMode.quiet, quietMode.usable)}
+          // While on, the preview of what waits stands in for the hint.
+          hint={!quietMode.quiet}
+          expanded={open}
+          disabled={!quietMode.usable}
+          pressed={quietMode.quiet}
+          active={quietMode.quiet}
+          tint={quietMode.quiet ? 'amber' : undefined}
+          badge={
+            quietMode.quiet ? (
+              <span className="mr-1.5 ml-auto shrink-0 font-medium text-tint-accent text-xs">
+                On
+              </span>
+            ) : undefined
+          }
+          onClick={quietMode.toggle}
+        >
+          {quietMode.quiet ? (
+            <WebhookOff aria-hidden className="size-5 text-tint-accent" />
+          ) : (
+            <Webhook aria-hidden className="size-5" />
+          )}
+        </RailButton>
+      </QuietModeHoverCard>
+    );
+  const settingsButton = (open: boolean, close?: () => void) => (
+    <SettingsContextMenu onLeave={close}>
+      <RailButton
+        className={close && MENU_ROW}
+        label="Settings"
+        href="/settings"
+        expanded={open}
+        active={settings}
+        aria-description={updateReady ? UPDATE_READY_DESCRIPTION : undefined}
+        badge={<UpdateDot className="mr-1.5 ml-auto" />}
+        onClick={() => {
+          close?.();
+          context.goSettings();
+        }}
+      >
+        <span className="relative flex items-center justify-center">
+          <Settings aria-hidden className="size-5" />
+          <UpdateDot className="rail-shut absolute -top-0.5 -right-0.5" />
+        </span>
+      </RailButton>
+    </SettingsContextMenu>
+  );
+
   return (
     <ShellContext.Provider value={context}>
       <a
@@ -505,6 +592,7 @@ export function AppShell() {
               aria-label="Navigation rail"
               data-rail=""
               data-expanded={expanded}
+              data-short={short ? '' : undefined}
               style={
                 {
                   width: rail.width,
@@ -519,16 +607,23 @@ export function AppShell() {
               open rail and fades over the mark as the rail shuts, so neither changes its
               artwork or size on the way: the mark stands where the lockup's own icon does.
             */}
-              <div className="relative mb-2 overflow-hidden pr-3 pl-[1.125rem]">
-                <div className="absolute top-0 left-[1.125rem]">
-                  <BrandLockup orientation="horizontal" iconSize={32} mark decorative={expanded} />
+              <RailFold show={!short} atOnce={foldAtOnce}>
+                <div className="relative mb-2 overflow-hidden pr-3 pl-[1.125rem]">
+                  <div className="absolute top-0 left-[1.125rem]">
+                    <BrandLockup
+                      orientation="horizontal"
+                      iconSize={32}
+                      mark
+                      decorative={expanded}
+                    />
+                  </div>
+                  <div className="rail-span rail-label relative">
+                    <BrandLockup orientation="horizontal" iconSize={32} decorative={!expanded} />
+                  </div>
                 </div>
-                <div className="rail-span rail-label relative">
-                  <BrandLockup orientation="horizontal" iconSize={32} decorative={!expanded} />
-                </div>
-              </div>
+              </RailFold>
               <div className="overflow-hidden px-3">
-                <ShellMenu expanded={expanded} />
+                <ShellMenu expanded={expanded} branded={short} />
               </div>
               {/*
                 The workspace's own places stand above its projects and never scroll with them,
@@ -626,29 +721,14 @@ export function AppShell() {
                       folds in and out, so the projects below glide rather than jump; the rail's
                       live copy carries the fold through a page's view transition.
                     */}
-                    <AnimatePresence initial={false}>
-                      {fullBoard && (
-                        <motion.div
-                          key="graph"
-                          data-rail-graph=""
-                          className="overflow-hidden"
-                          initial={{ height: 0, marginTop: -2, opacity: 0 }}
-                          animate={{ height: 'auto', marginTop: 0, opacity: 1 }}
-                          exit={{ height: 0, marginTop: -2, opacity: 0 }}
-                          transition={reduced ? { duration: 0 } : springs.pane}
-                        >
-                          <RailButton
-                            label="Dependency graph"
-                            expanded={expanded}
-                            pressed={view === 'graph'}
-                            active={view === 'graph'}
-                            onClick={() => showView(view === 'graph' ? 'board' : 'graph')}
-                          >
-                            <Network aria-hidden className="size-5" />
-                          </RailButton>
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
+                    <RailFold
+                      show={fullBoard && !short}
+                      gap={2}
+                      atOnce={foldAtOnce}
+                      data-rail-graph=""
+                    >
+                      {graphButton(expanded)}
+                    </RailFold>
                   </div>
                 </nav>
               )}
@@ -682,7 +762,8 @@ export function AppShell() {
                             active={projectBoard && project?.id === item.id}
                             tint={item.color}
                             menuRoom
-                            tall
+                            tall={!short}
+                            className={short ? 'rounded-[0.875rem]' : undefined}
                             onClick={() => selectProject(item.workspaceId, item.id)}
                           >
                             {/* An app icon fills more of the row than a line icon: at 28 px
@@ -704,7 +785,8 @@ export function AppShell() {
                                 aria-hidden={!expanded || undefined}
                                 tabIndex={expanded ? undefined : -1}
                                 className={cn(
-                                  'rail-label absolute top-2 right-1 flex size-8 items-center justify-center rounded-full bg-background/80 text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring',
+                                  'rail-label absolute right-1 flex size-8 items-center justify-center rounded-full bg-background/80 text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring',
+                                  short ? 'top-1.5' : 'top-2',
                                   !expanded && 'pointer-events-none',
                                 )}
                               >
@@ -731,7 +813,7 @@ export function AppShell() {
                     <RailButton
                       label="New project"
                       expanded={expanded}
-                      tall
+                      tall={!short}
                       onClick={() => setForm({ kind: 'new-project', workspace })}
                     >
                       <Plus aria-hidden className="size-5" />
@@ -754,57 +836,34 @@ export function AppShell() {
                 />
               </div>
               <div className="mx-3 mt-2 flex flex-col gap-0.5 overflow-hidden border-t pt-2">
-                {fullBoard && (
-                  <div className="px-2 py-1.5 empty:hidden">
-                    <SyncIndicator compact={!expanded} />
-                  </div>
-                )}
-                {quietMode && (
-                  <QuietModeHoverCard workspaceId={workspace?.id} mode={quietMode}>
-                    <RailButton
-                      label="Quiet mode"
-                      hintLabel={quietModeHint(quietMode.quiet, quietMode.usable)}
-                      // While on, the preview of what waits stands in for the hint.
-                      hint={!quietMode.quiet}
-                      expanded={expanded}
-                      disabled={!quietMode.usable}
-                      pressed={quietMode.quiet}
-                      active={quietMode.quiet}
-                      tint={quietMode.quiet ? 'amber' : undefined}
-                      badge={
-                        quietMode.quiet ? (
-                          <span className="mr-1.5 ml-auto shrink-0 font-medium text-tint-accent text-xs">
-                            On
-                          </span>
-                        ) : undefined
-                      }
-                      onClick={quietMode.toggle}
-                    >
-                      {quietMode.quiet ? (
-                        <WebhookOff aria-hidden className="size-5 text-tint-accent" />
-                      ) : (
-                        <Webhook aria-hidden className="size-5" />
-                      )}
-                    </RailButton>
-                  </QuietModeHoverCard>
-                )}
-                <SettingsContextMenu>
-                  <RailButton
-                    label="Settings"
-                    href="/settings"
-                    expanded={expanded}
-                    active={settings}
-                    aria-description={updateReady ? UPDATE_READY_DESCRIPTION : undefined}
-                    badge={<UpdateDot className="mr-1.5 ml-auto" />}
-                    onClick={context.goSettings}
-                  >
-                    <span className="relative flex items-center justify-center">
-                      <Settings aria-hidden className="size-5" />
-                      <UpdateDot className="rail-shut absolute -top-0.5 -right-0.5" />
-                    </span>
-                  </RailButton>
-                </SettingsContextMenu>
-                <AccountSwitcher expanded={expanded} />
+                {fullBoard && <RailSyncNotice expanded={expanded} />}
+                <RailFold show={!!quietMode && !short} gap={2} atOnce={foldAtOnce}>
+                  {quietModeButton(expanded)}
+                </RailFold>
+                <RailFold show={!short} gap={2} atOnce={foldAtOnce}>
+                  {settingsButton(expanded)}
+                </RailFold>
+                <AccountSwitcher
+                  expanded={expanded}
+                  {...(short && {
+                    active: settings,
+                    marks: <FoldedMarks quiet={quietMode?.quiet ?? false} />,
+                    description:
+                      [
+                        quietMode?.quiet ? QUIET_MODE_DESCRIPTION.replace(/\.$/, '') : null,
+                        updateReady ? UPDATE_READY_DESCRIPTION : null,
+                      ]
+                        .filter(Boolean)
+                        .join('. ') || undefined,
+                    menu: (close: () => void) => (
+                      <>
+                        {fullBoard && graphButton(true, close)}
+                        {quietModeButton(true, close)}
+                        {settingsButton(true, close)}
+                      </>
+                    ),
+                  })}
+                />
                 <RailButton
                   label={expanded ? 'Collapse navigation' : 'Expand navigation'}
                   shortcut="toggleRail"
@@ -874,6 +933,59 @@ export function AppShell() {
       {/* Outside the host, whose screens are inert under a page of the drawer. */}
       <SyncingAnnouncement />
     </ShellContext.Provider>
+  );
+}
+
+/**
+ * A part of the rail that folds away to nothing, so what is below it glides rather than jumps.
+ * `gap` is the one its column would leave around it. `atOnce` leaves the motion out.
+ */
+function RailFold({
+  show,
+  gap = 0,
+  atOnce,
+  children,
+  ...props
+}: {
+  show: boolean;
+  gap?: number;
+  atOnce: boolean;
+  children: ReactNode;
+  'data-rail-graph'?: string;
+}) {
+  return (
+    <AnimatePresence initial={false}>
+      {show && (
+        <motion.div
+          {...props}
+          className="shrink-0 overflow-hidden"
+          initial={{ height: 0, marginTop: -gap, opacity: 0 }}
+          animate={{ height: 'auto', marginTop: 0, opacity: 1 }}
+          exit={{ height: 0, marginTop: -gap, opacity: 0 }}
+          transition={atOnce ? { duration: 0 } : springs.pane}
+        >
+          {children}
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
+
+/** On the account's avatar in a short rail: what the buttons in its menu would show. */
+function FoldedMarks({ quiet }: { quiet: boolean }) {
+  return (
+    <>
+      <UpdateDot className="absolute -top-0.5 -right-0.5 size-2.5 ring-2 ring-background" />
+      {quiet && (
+        <span
+          data-color="amber"
+          data-quiet-mode-mark=""
+          className="absolute -right-1.5 -bottom-1 flex size-[1.125rem] items-center justify-center rounded-full bg-tint text-tint-accent ring-2 ring-background"
+        >
+          <WebhookOff className="size-3" strokeWidth={2.5} />
+        </span>
+      )}
+    </>
   );
 }
 

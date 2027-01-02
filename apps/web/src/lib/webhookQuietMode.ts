@@ -151,6 +151,17 @@ export function useWebhookQuietMode(workspaceId: string | undefined) {
   };
 }
 
+/**
+ * Whether the workspace has a quiet mode toggle while there is a connection, or null until the
+ * server has said. Unlike the toggle itself it does not come and go with the connection, for a
+ * layout that leaves room for it. Reads what `useWebhookQuietMode` asks for.
+ */
+export function useHasQuietMode(workspaceId: string | undefined) {
+  const entry = entries.use().get(workspaceId ?? '');
+  if (!entry) return null;
+  return entry.status === 'ready' && (entry.mode.quiet || entry.mode.enabledWebhooks > 0);
+}
+
 /** What the toggle says it does, beside its label. */
 export const quietModeHint = (quiet: boolean, usable = true) =>
   !usable

@@ -25,6 +25,7 @@ import { useWorkspaceUnread } from '@/components/Activity/useWorkspaceUnread';
 import { RailReorderItem } from '@/components/AppShell/RailReorder';
 import { MAX_PULL, switcherPull } from '@/components/AppShell/SwitcherPull';
 import { useShell } from '@/components/AppShell/shell';
+import { BrandLockup } from '@/components/BrandLockup/BrandLockup';
 import { Hint } from '@/components/Hint/Hint';
 import { ProjectIcon } from '@/components/ProjectIcon/ProjectIcon';
 import { ScrollBox } from '@/components/ui/scroll-area';
@@ -40,8 +41,11 @@ const itemClass =
 export function ShellMenu({
   expanded = true,
   phone = false,
+  branded = false,
 }: {
   expanded?: boolean;
+  /** Draws the app's mark as its icon, where a short rail has no room for a logo of its own. */
+  branded?: boolean;
   phone?: boolean;
   /** @deprecated The phone title sizes itself; kept until the boards stop passing it. */
   titleClassName?: string;
@@ -76,9 +80,25 @@ export function ShellMenu({
       {/* Laid out for the open rail and faded with its width, as the rail's rows are. */}
       <span className="flex min-w-0 flex-1 overflow-hidden">
         <span className="rail-span flex items-center gap-3">
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-foreground/[0.08]">
-            <Layers className="size-5" aria-hidden />
-          </span>
+          {branded ? (
+            <span className="relative flex size-10 shrink-0 items-center justify-center">
+              {/* Its clear space reaches past the box, so the mark is as large as the logo's. */}
+              <span className="-mx-0.5 w-11 shrink-0">
+                <BrandLockup orientation="horizontal" iconSize={32} mark decorative />
+              </span>
+              {/* The open rail has a chevron at the row's end; this is the shut one's. */}
+              <span
+                aria-hidden
+                className="rail-shut absolute -right-0.5 -bottom-0.5 flex size-4 items-center justify-center rounded-full border bg-background text-muted-foreground"
+              >
+                <ChevronDown className="size-3" strokeWidth={2.5} />
+              </span>
+            </span>
+          ) : (
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-foreground/[0.08]">
+              <Layers className="size-5" aria-hidden />
+            </span>
+          )}
           <span
             aria-hidden={!expanded}
             className="rail-label flex min-w-0 flex-1 items-center gap-3"

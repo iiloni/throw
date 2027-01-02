@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { fixture } from './board-helpers';
-import { expect, type Page, test } from './fixtures';
-import { APP_LOAD_TIMEOUT } from './helpers';
+import { expect, type Locator, type Page, test } from './fixtures';
+import { APP_LOAD_TIMEOUT, shapeRows } from './helpers';
 
 type Sample = {
   width: number;
@@ -193,5 +194,295 @@ test.describe('navigation rail', () => {
     expect(first - last).toBeGreaterThan(40);
     // Through frames between the two, never in one jump.
     expect(tops.filter((top) => top < first - 2 && top > last + 2).length).toBeGreaterThan(2);
+  });
+});
+
+/** A foldable's inner screen on its side, and turned to stand where the whole rail fits. */
+const SHORT = { width: 820, height: 701 };
+const TALL = { width: 820, height: 1100 };
+
+const railOf = (page: Page) =>
+  page.getByRole('complementary', { name: 'Navigation rail', exact: true });
+const isShort = (page: Page) =>
+  railOf(page).evaluate((element) => element.hasAttribute('data-short'));
+const account = (page: Page) => railOf(page).getByRole('button', { name: /^Account: / });
+const accountMenu = (page: Page) => page.getByRole('dialog', { name: 'Account', exact: true });
+
+/** The board fixture with `count` projects in its workspace, its first one open. */
+async function withProjects(page: Page, count: number) {
+  const seeded = await fixture(page);
+  const [workspace] = await shapeRows(page.request, 'workspaces', seeded.headers);
+  for (let index = 1; index < count; index += 1) {
+    const response = await page.request.post('/api/projects', {
+      headers: seeded.headers,
+      data: {
+        id: randomUUID(),
+        workspaceId: String(workspace?.id),
+        name: `Project ${index}`,
+        key: `P${String.fromCharCode(64 + index)}`,
+        color: 'blue',
+        icon: null,
+        position: `b${index}`,
+        statuses: (['backlog', 'active', 'done', 'cancelled'] as const).map((category) => ({
+          id: randomUUID(),
+          name: category,
+          category,
+          position: 'a0',
+          isDefault: true,
+        })),
+      },
+    });
+    expect(response.status(), await response.text()).toBe(201);
+  }
+  await expect(railOf(page).locator('[data-rail-project]')).toHaveCount(count, {
+    timeout: APP_LOAD_TIMEOUT,
+  });
+}
+
+/** Answers for the server's quiet mode, as a workspace with one webhook has it. */
+async function withQuietMode(page: Page, quiet: boolean) {
+  await page.route(/\/api\/webhooks\/quiet-mode(\?|$)/, async (route) => {
+    // The server's own answer, which carries the mark the app goes by, with another state in it.
+    const response = await route.fetch();
+    if (route.request().method() !== 'GET') quiet = route.request().postDataJSON().quiet;
+    await route.fulfill({
+      response,
+      json: {
+        ...(await response.json()),
+        quiet,
+        since: quiet ? '2027-01-01T08:00:00.000Z' : null,
+        enabledWebhooks: 1,
+      },
+    });
+  });
+}
+
+/** How many projects show in full, without scrolling. */
+const projectsInSight = (page: Page) =>
+  railOf(page).evaluate((rail) => {
+    const rows = [...rail.querySelectorAll('[data-rail-project]')];
+    const list = rows[0]!.closest(
+      '[data-slot="scroll-area-viewport"], [data-radix-scroll-area-viewport]',
+    );
+    const box = (list ?? rows[0]!.closest('nav')!.parentElement!).getBoundingClientRect();
+    return rows.filter((row) => {
+      const { top, bottom } = row.getBoundingClientRect();
+      return top >= box.top - 1 && bottom <= box.bottom + 1;
+    }).length;
+  });
+
+/** Holds the page in one state of its sync, whatever its own requests find. */
+async function holdSync(page: Page, state: Record<string, unknown>) {
+  await page.evaluate(async (next) => {
+    const { updateSyncStatus } = await import(/* @vite-ignore */ '/src/lib/syncStatus.ts');
+    const scope = window as unknown as { __held: number };
+    window.clearInterval(scope.__held);
+    const status = {
+      pending: 0,
+      offline: false,
+      signedOut: false,
+      sharedTab: false,
+      incompatibility: null,
+      blocked: null,
+      ...next,
+    };
+    updateSyncStatus(status);
+    scope.__held = window.setInterval(() => updateSyncStatus(status), 5);
+  }, state);
+}
+
+const box = async (locator: Locator) => (await locator.boundingBox())!;
+
+test.describe('a short rail', () => {
+  test.beforeEach(({ isMobile }) => {
+    test.skip(isMobile, 'The navigation rail is desktop only');
+  });
+
+  test('folds its least used buttons away to show the projects, and brings them back', async ({
+    page,
+  }) => {
+    await page.setViewportSize(SHORT);
+    await withQuietMode(page, true);
+    await withProjects(page, 7);
+    const rail = railOf(page);
+    await expect.poll(() => isShort(page)).toBe(true);
+    await expect.poll(() => projectsInSight(page)).toBe(7);
+    for (const name of ['Search', 'Switch workspace', 'Expand navigation'])
+      await expect(rail.getByRole('button', { name, exact: true })).toBeVisible();
+    await expect(rail.getByRole('link', { name: 'All projects', exact: true })).toBeVisible();
+    for (const button of await rail.locator('a, button:not([inert])').all()) {
+      const { width, height } = await box(button);
+      expect(Math.min(width, height)).toBeGreaterThanOrEqual(44);
+    }
+    // What folded is in the account's menu, and its avatar says that quiet mode is on.
+    await expect(rail.getByRole('link', { name: 'Settings', exact: true })).toHaveCount(0);
+    await expect(rail.getByRole('button', { name: 'Quiet mode', exact: true })).toHaveCount(0);
+    await expect(rail.locator('[data-rail-graph]')).toHaveCount(0);
+    await expect(rail.locator('[data-quiet-mode-mark]')).toBeVisible();
+    await expect(account(page)).toHaveAccessibleDescription(/Quiet mode is on/);
+    await account(page).click();
+    const quiet = accountMenu(page).getByRole('button', { name: 'Quiet mode', exact: true });
+    await expect(quiet).toHaveAttribute('aria-pressed', 'true');
+    await quiet.click();
+    await expect(quiet).toHaveAttribute('aria-pressed', 'false');
+    await expect(rail.locator('[data-quiet-mode-mark]')).toHaveCount(0);
+
+    // The graph, which has a way back of its own.
+    await accountMenu(page).getByRole('button', { name: 'Dependency graph', exact: true }).click();
+    await expect(accountMenu(page)).toHaveCount(0);
+    await expect(page).toHaveURL(/view=graph/);
+    await page.getByRole('button', { name: 'Show the board', exact: true }).click();
+    await expect(page).not.toHaveURL(/view=graph/);
+
+    // Settings, with its menu under a right click.
+    await account(page).click();
+    const settings = accountMenu(page).getByRole('link', { name: 'Settings', exact: true });
+    await settings.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Keyboard shortcuts' }).click();
+    await expect(page).toHaveURL(/settings\/shortcuts/);
+    await expect(accountMenu(page)).toHaveCount(0);
+    // Away from the boards it is the same rail.
+    await expect.poll(() => isShort(page)).toBe(true);
+
+    await page.setViewportSize(TALL);
+    await expect.poll(() => isShort(page)).toBe(false);
+    await expect(rail.getByRole('link', { name: 'Settings', exact: true })).toBeVisible();
+    await expect(rail.getByRole('button', { name: 'Quiet mode', exact: true })).toBeVisible();
+  });
+
+  test('folds only once its projects no longer fit, and does not flip at the limit', async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.setViewportSize(TALL);
+    await withProjects(page, 5);
+    const at = async (height: number) => {
+      await page.setViewportSize({ width: SHORT.width, height });
+      // Two frames: one for the resize to be heard of, one for what it changes.
+      await page.evaluate(
+        () =>
+          new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(0)))),
+      );
+      return isShort(page);
+    };
+    let low = 600;
+    let high = TALL.height;
+    expect(await at(high)).toBe(false);
+    while (high - low > 1) {
+      const middle = Math.floor((low + high) / 2);
+      await at(TALL.height);
+      if (await at(middle)) low = middle;
+      else high = middle;
+    }
+    // At the last height that keeps the whole rail the projects fit, with next to nothing to spare.
+    await at(TALL.height);
+    expect(await at(high)).toBe(false);
+    expect(await projectsInSight(page)).toBe(5);
+    expect(await at(low)).toBe(true);
+    expect(await at(high)).toBe(true);
+    expect(await at(high + 40)).toBe(false);
+    expect(await at(high)).toBe(false);
+  });
+
+  test('is drawn folded from the start, not folded in sight', async ({ page }) => {
+    await page.setViewportSize(SHORT);
+    await withProjects(page, 7);
+    await expect.poll(() => isShort(page)).toBe(true);
+    await page.addInitScript(() => {
+      const scope = window as unknown as { __whole: number };
+      scope.__whole = 0;
+      const tick = () => {
+        const rail = document.querySelector('[data-rail]');
+        if (
+          rail?.querySelector('[data-rail-project]') &&
+          rail.querySelector('a[href$="/settings"]')
+        )
+          scope.__whole += 1;
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+    await page.reload();
+    await expect(railOf(page).locator('[data-rail-project]')).toHaveCount(7, {
+      timeout: APP_LOAD_TIMEOUT,
+    });
+    await page.waitForTimeout(600);
+    expect(await page.evaluate(() => (window as unknown as { __whole: number }).__whole)).toBe(0);
+  });
+});
+
+test.describe('notices in the rail', () => {
+  test.beforeEach(({ isMobile }) => {
+    test.skip(isMobile, 'The navigation rail is desktop only');
+  });
+
+  test('each keep one row, an icon in the shut rail and words in the open one', async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.setViewportSize(SHORT);
+    await withProjects(page, 7);
+    const rail = railOf(page);
+    const notice = rail.locator('[data-rail-notice]');
+    const states: [string, Record<string, unknown>][] = [
+      ['Offline · 3 unsaved', { offline: true, pending: 3 }],
+      ['Offline · use the other tab · 3 unsaved', { offline: true, sharedTab: true, pending: 3 }],
+      ['Saving…', { pending: 3 }],
+      ['Update the server to sync · 3 unsaved', { incompatibility: 'server-too-old', pending: 3 }],
+      ['Signed out · 3 unsaved', { signedOut: true, pending: 3 }],
+      ['Blocked · 3 unsaved', { blocked: { id: 'x', label: 'Task “Bake rye”' }, pending: 3 }],
+    ];
+    const column = await box(rail.getByRole('link', { name: 'All projects' }).locator('svg'));
+    const places: { y: number; height: number }[] = [];
+    for (const open of [false, true]) {
+      if (open) await rail.getByRole('button', { name: 'Expand navigation' }).click();
+      for (const [text, state] of states) {
+        await holdSync(page, state);
+        await expect(notice.getByRole('status')).toHaveText(text);
+        const button = notice.getByRole('button');
+        const { y, height } = await box(button);
+        places.push({ y, height });
+        // Asked again, as the last state's icon may be on its way out.
+        await expect
+          .poll(async () => {
+            const icon = button.locator('svg');
+            return Math.round(await icon.evaluate((svg) => svg.getBoundingClientRect().x));
+          })
+          .toBe(Math.round(column.x));
+        // Nothing of the words is cut off where they show.
+        if (open)
+          expect(
+            await button
+              .locator('.rail-label > span')
+              .first()
+              .evaluate(
+                (words) =>
+                  words.scrollWidth <= words.clientWidth &&
+                  words.scrollHeight <= words.clientHeight,
+              ),
+          ).toBe(true);
+      }
+    }
+    expect(new Set(places.map(({ y, height }) => `${y} ${height}`)).size).toBe(1);
+    expect(places[0]!.height).toBe(44);
+  });
+
+  test('say on a press in the shut rail what they are about, and sign in again', async ({
+    page,
+  }) => {
+    await page.setViewportSize(SHORT);
+    await fixture(page);
+    const rail = railOf(page);
+    await holdSync(page, { offline: true, pending: 1 });
+    await rail.getByRole('button', { name: 'Offline · 1 unsaved' }).click();
+    await expect(page.getByRole('dialog', { name: 'Offline · 1 unsaved' })).toContainText(
+      'kept on this device',
+    );
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await holdSync(page, { signedOut: true });
+    await rail.getByRole('button', { name: 'Signed out', exact: true }).click();
+    await page.getByRole('button', { name: 'Sign in again', exact: true }).click();
+    await expect(page).toHaveURL(/\/login/, { timeout: APP_LOAD_TIMEOUT });
   });
 });

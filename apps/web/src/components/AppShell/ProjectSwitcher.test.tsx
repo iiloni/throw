@@ -149,6 +149,7 @@ function setup(
     workspace: workspaces[0],
     project: projects[0],
     crossBoard: false,
+    railShort: false,
     settings: false,
     ...actions,
     ...overrides,

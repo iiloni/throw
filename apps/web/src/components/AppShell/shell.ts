@@ -26,6 +26,8 @@ export type ShellState = {
   /** A project board or the cross-project board fills the page. */
   board: boolean;
   settings: boolean;
+  /** The desktop rail is too short for all its buttons, and has folded some into others. */
+  railShort: boolean;
   selectProject: (
     workspaceId: string,
     projectId: string,

@@ -71,6 +71,29 @@ const avatar = () => screen.getByRole('button', { name: 'Account: Ada' });
 const openList = () => fireEvent.click(avatar());
 
 describe('AccountSwitcher', () => {
+  it('holds what a short rail folds away, and says so beside how to swipe', () => {
+    render(
+      <AccountSwitcher
+        expanded={false}
+        marks={<span data-testid="mark" />}
+        description="Quiet mode is on: webhooks are paused"
+        menu={(close) => (
+          <button type="button" onClick={close}>
+            Settings
+          </button>
+        )}
+      />,
+    );
+    expect(screen.getByTestId('mark')).toBeInTheDocument();
+    expect(avatar()).toHaveAttribute(
+      'aria-description',
+      'Quiet mode is on: webhooks are paused. Swipe to switch accounts',
+    );
+    openList();
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    expect(screen.queryByRole('button', { name: 'Settings' })).toBeNull();
+  });
+
   it('lists the signed-in accounts and marks the one in use', () => {
     renderSwitcher();
     openList();
