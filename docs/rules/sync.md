@@ -85,6 +85,10 @@ rows needs a case in `refusedOf` (`lib/discardPlan.ts`), and a row in the table 
 - While a proxy refuses a table with a 401 (`refusedTables` in `lib/compatibility.ts`, ADR 0003), its
   requests go out without `live` (`lib/shapeAtOnce.ts`), so that an answer ends "Offline". Do not end it
   by how long a request is held: only "Syncing…" goes by that (`SILENCE_MS`), as it sends nothing itself.
+- After any other failure the first request goes out without `live` too (`canTellOfReturn`), or the server
+  would hold the one that tells the outbox of its return. Each table does so once in 30 seconds, or until
+  `noteFirstTry`, as one whose `live` requests alone fail would be asked without end. Never take a request
+  that is held for a return.
 - `onServerBack` (`lib/compatibility.ts`) ends the outbox's wait. Call it only for a return: the check
   works after it had not, or a table that had itself failed gets through, and for each of the two every
   30 seconds at most while nothing gets through. Anything more would have a change that cannot get

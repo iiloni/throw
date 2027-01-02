@@ -8,7 +8,7 @@ export const MIN_SHOWN_MS = 800;
 /** Time for the last rows to be drawn, and for a stream that starts after the others to ask. */
 export const LINGER_MS = 300;
 /**
- * After a lost connection a stream asks again with a request that the server holds until there is
+ * After a lost connection a stream can ask again with a request that the server holds until there is
  * a change. It answers at once when it has one already, so one silent for this long has none.
  */
 export const SILENCE_MS = 4000;

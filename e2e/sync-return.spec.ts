@@ -1,7 +1,9 @@
+import { API_PROTOCOL_HEADER } from '../packages/shared/src/protocol';
 import { card, taskRow, workspaceFixture } from './board-helpers';
-import { expect, type Page, type Request, test } from './fixtures';
+import { isProductionBuild } from './builds';
+import { type BrowserContext, expect, type Page, type Request, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, beginSignOut, waitForDeviceSync, waitForQueuedWrites } from './helpers';
-import { cutOffServer, serverConnection } from './server-connection';
+import { cutOffServer, endOpenRequests, serverConnection } from './server-connection';
 
 // The server goes away and comes back while the device keeps its connection, as when the server or
 // its proxy restarts: no `online` event ends the outbox's wait (ADR 0002).
@@ -44,7 +46,55 @@ const titleSent = (request: Request) =>
 const unsaved = (page: Page, text: string | RegExp) =>
   page.getByRole('status').filter({ hasText: text });
 
-for (const server of ['this server', 'an older server'])
+/** How many tables a page reads at least from this server, whatever it shows. */
+const TABLES = 19;
+
+/**
+ * Follows what a page asks for its tables, from before it opens. The result waits until the server holds
+ * a request for each. One that is cut off before it has all its rows asks for those again, which is
+ * answered at once, so without this a test would only sometimes be about a page that is up to date.
+ */
+function followTables(page: Page) {
+  const isHeld = new Map<string, boolean>();
+  page.on('request', (request) => {
+    const { pathname, searchParams } = new URL(request.url());
+    if (pathname.startsWith('/api/shapes/')) isHeld.set(pathname, searchParams.has('live'));
+  });
+  return async () => {
+    // The development server's app has none held.
+    if (!isProductionBuild) return;
+    const held = () => [...isHeld.values()].filter(Boolean).length;
+    await expect
+      .poll(() => (held() === isHeld.size ? held() : 0), { timeout: APP_LOAD_TIMEOUT })
+      .toBeGreaterThanOrEqual(TABLES);
+  };
+}
+
+/** As `serverConnection`, but only the server's database goes away: the check is still answered. */
+async function databaseConnection(context: BrowserContext) {
+  let isDown = false;
+  await context.route('**/api/**', (route) =>
+    isDown && !route.request().url().endsWith('/api/compatibility')
+      ? route.fulfill({
+          status: 500,
+          headers: { [API_PROTOCOL_HEADER]: '1' },
+          json: { error: 'Internal server error' },
+        })
+      : route.fallback(),
+  );
+  return {
+    async down() {
+      isDown = true;
+      await endOpenRequests(context);
+    },
+    async up() {
+      isDown = false;
+    },
+  };
+}
+
+const DATABASE = 'the server’s database';
+for (const server of ['this server', 'an older server', DATABASE])
   test(`changes are sent once, in order and soon after ${server} is back`, async ({
     page,
     context,
@@ -57,7 +107,7 @@ for (const server of ['this server', 'an older server'])
     await context.route('**/api/**', async (route) => {
       sent.push(...titleSent(route.request()));
       if (sent.length > 0) firstSentAt ||= Date.now();
-      if (server === 'this server' || !route.request().url().endsWith('/api/compatibility'))
+      if (server !== 'an older server' || !route.request().url().endsWith('/api/compatibility'))
         return route.fallback();
       // One from before optional features and the mark on its answers.
       const response = await route.fetch();
@@ -66,7 +116,8 @@ for (const server of ['this server', 'an older server'])
       return route.fulfill({ status: 200, headers, json: { min, max } });
     });
     // The last route goes first, so the one above only sees what reaches the server.
-    const connection = await serverConnection(context);
+    const connection = await (server === DATABASE ? databaseConnection : serverConnection)(context);
+    const tablesHeld = followTables(page);
     const fixture = await workspaceFixture(page);
     // A tab without the outbox, which must not send what waits in it.
     const second = await context.newPage();
@@ -74,6 +125,8 @@ for (const server of ['this server', 'an older server'])
     await expect(card(second, 'Bake bread')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
     await page.bringToFront();
     await waitForDeviceSync(page);
+    // For the others the check tells, and an older server lacks some of the tables.
+    if (server === DATABASE) await tablesHeld();
     await connection.down();
     await rename(page, fixture.ids['Bake bread']!, 'Bake rye');
     await rename(page, fixture.ids['Simmer stock']!, 'Simmer broth');
@@ -83,7 +136,7 @@ for (const server of ['this server', 'an older server'])
 
     const backAt = Date.now();
     await connection.up();
-    // The tables wait at most ten seconds between tries, and here each is refused at once.
+    // The tables wait at most ten seconds between tries, and here each fails at once.
     await expect.poll(() => sent.length, { timeout: 13_000, intervals: [50] }).toBeGreaterThan(0);
     // For a run with `--reporter=json`.
     const seconds = ((firstSentAt - backAt) / 1000).toFixed(2);

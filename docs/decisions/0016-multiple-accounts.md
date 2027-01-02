@@ -122,7 +122,8 @@ waits for one of the account's locks. So nothing waits for the stuck tab twice, 
 out again too.
 
 - It takes the marker away first, and stores the new session a second later. A tab that is late to hear of
-  that can only delete what is old.
+  that can only delete what is old. The tab that signs in may have slept in that second itself, so it first
+  lets in what others did (`hearOthers`, below), or it could store an old list of accounts over a newer one.
 - Whoever deletes looks for the marker before each step (`stillMarked`), and deletes nothing more once it is
   gone. If its last look is more than two seconds old, the tab may just have woken up, so it gives other tabs'
   changes a second to arrive first. That makes a sign-out a second longer when the server is slow to answer.
