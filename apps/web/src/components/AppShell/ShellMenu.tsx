@@ -25,9 +25,11 @@ import { useWorkspaceUnread } from '@/components/Activity/useWorkspaceUnread';
 import { RailReorderItem } from '@/components/AppShell/RailReorder';
 import { MAX_PULL, switcherPull } from '@/components/AppShell/SwitcherPull';
 import { useShell } from '@/components/AppShell/shell';
+import { BrandLockup } from '@/components/BrandLockup/BrandLockup';
 import { Hint } from '@/components/Hint/Hint';
 import { ProjectIcon } from '@/components/ProjectIcon/ProjectIcon';
 import { ScrollBox } from '@/components/ui/scroll-area';
+import { useBackHandler } from '@/lib/backButton';
 import { springs } from '@/lib/motion';
 import { useHeldOrder } from '@/lib/reorder';
 import { cn } from '@/lib/utils';
@@ -40,8 +42,11 @@ const itemClass =
 export function ShellMenu({
   expanded = true,
   phone = false,
+  branded = false,
 }: {
   expanded?: boolean;
+  /** Draws the app's mark as its icon, where a short rail has no room for a logo of its own. */
+  branded?: boolean;
   phone?: boolean;
   /** @deprecated The phone title sizes itself; kept until the boards stop passing it. */
   titleClassName?: string;
@@ -50,6 +55,8 @@ export function ShellMenu({
   // A mouse drags the menu's workspaces into a new order (THR-28).
   const order = useHeldOrder(shell.workspaces, moveWorkspace);
   const list = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  useBackHandler(open, () => setOpen(false));
   const title = phone
     ? shell.settings
       ? 'Settings'
@@ -71,14 +78,30 @@ export function ShellMenu({
       type="button"
       data-shell-menu
       aria-label="Switch workspace"
-      className="flex h-12 w-full items-center rounded-2xl px-2 outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring"
+      className="flex h-12 w-full items-center rounded-2xl px-2 outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
     >
       {/* Laid out for the open rail and faded with its width, as the rail's rows are. */}
       <span className="flex min-w-0 flex-1 overflow-hidden">
         <span className="rail-span flex items-center gap-3">
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-foreground/[0.08]">
-            <Layers className="size-5" aria-hidden />
-          </span>
+          {branded ? (
+            <span className="relative flex size-10 shrink-0 items-center justify-center">
+              {/* Its clear space reaches past the box, so the mark is as large as the logo's. */}
+              <span className="-mx-0.5 w-11 shrink-0">
+                <BrandLockup orientation="horizontal" iconSize={32} mark decorative />
+              </span>
+              {/* The open rail has a chevron at the row's end; this is the shut one's. */}
+              <span
+                aria-hidden
+                className="rail-shut absolute -right-0.5 -bottom-0.5 flex size-4 items-center justify-center rounded-full border bg-background text-muted-foreground"
+              >
+                <ChevronDown className="size-3" strokeWidth={2.5} />
+              </span>
+            </span>
+          ) : (
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-foreground/[0.08]">
+              <Layers className="size-5" aria-hidden />
+            </span>
+          )}
           <span
             aria-hidden={!expanded}
             className="rail-label flex min-w-0 flex-1 items-center gap-3"
@@ -91,7 +114,7 @@ export function ShellMenu({
     </button>
   );
   return (
-    <DropdownMenu.Root>
+    <DropdownMenu.Root open={open} onOpenChange={setOpen}>
       {/*
         The label names the action, so the hint gives the name it acts on: always to a screen
         reader, and on screen where the rail hides it or the title is cut short.

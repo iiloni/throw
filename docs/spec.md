@@ -1071,10 +1071,23 @@ at wider desktop widths it starts expanded. An explicit expand/collapse choice i
 on the device and takes precedence over window width:
 
 - Workspace switcher at the top, followed by Search (Ctrl/⌘K).
+- All projects, the cross-project board, pinned at the top of the projects, which scroll under it
+  (2027-01-03).
 - One icon per project. In the expanded rail, a pencil at the right of each project entry
   appears on hover or keyboard focus and edits that project. It stays visible on touch screens.
-- The cross-project board.
 - Settings at the bottom.
+
+A rail too short for its projects folds two of its parts into others (2027-01-03), so a foldable
+shows two or three more projects. The logo becomes the workspace switcher, and Settings moves into
+the account's menu at the foot. They go and come back together, so there are only two rails to
+learn. Everything else stays where it is, Dependency graph and Quiet mode included.
+
+- It folds when the whole rail would show fewer than all the projects and fewer than seven of
+  them. It goes by the rail's height and never by the device, so a tall window keeps the whole rail.
+- The height is that of the rail on a board, whatever page is open and whatever notice shows, so
+  nothing folds on the way around. It does not change while a screen keyboard is open.
+- The account's avatar takes the dot of a waiting update, which Settings has in the whole rail.
+- Folded project rows are 44 px tall rather than 48.
 
 A right click on a project in the rail, expanded or collapsed, opens the project's menu:
 project settings, project trash, rename and open in a new tab, the same actions as its `…`
@@ -1385,6 +1398,12 @@ little as possible; it is not the normal way to use the app (ADR 0005).
 - A reorder made offline is ignored if the card has since left that column.
 - A task created offline is never dropped because its status was deleted meanwhile. It
   lands in the project's default status.
+
+The rail shows why changes are not reaching the server as one row above the account: an icon in
+the shut rail, with its words in the open one (2027-01-02). It keeps its height and place as the
+rail opens and shuts. A press says what the notice means, which is how touch reads the shut
+rail's. Signed out, the open row goes straight to the sign-in page, and the shut one's popover has
+the button.
 
 ### Showing that changes may still arrive
 

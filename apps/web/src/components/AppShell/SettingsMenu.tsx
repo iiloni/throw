@@ -23,18 +23,25 @@ import { UPDATE_READY_DESCRIPTION, useUpdateReady } from '@/lib/updateReady';
  * A right click on the rail's Settings: the board on screen's display toggles, then each
  * Settings page to go straight to. Content mounts only while open, so the rail reads none of it.
  */
-export function SettingsContextMenu({ children }: { children: ReactNode }) {
+export function SettingsContextMenu({
+  children,
+  onLeave,
+}: {
+  children: ReactNode;
+  /** Runs as a Settings page is chosen, to close a menu that holds the control. */
+  onLeave?: () => void;
+}) {
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
       <ContextMenuContent aria-label="Quick settings" data-settings-menu="">
-        <SettingsMenuContent />
+        <SettingsMenuContent onLeave={onLeave} />
       </ContextMenuContent>
     </ContextMenu>
   );
 }
 
-function SettingsMenuContent() {
+function SettingsMenuContent({ onLeave }: { onLeave?: () => void }) {
   const shell = useShell();
   const navigate = useNavigate();
   const admin = useAdminAccess();
@@ -56,7 +63,10 @@ function SettingsMenuContent() {
             aria-description={
               path === '/settings/update' && updateReady ? UPDATE_READY_DESCRIPTION : undefined
             }
-            onSelect={() => void navigate({ to: path })}
+            onSelect={() => {
+              onLeave?.();
+              void navigate({ to: path });
+            }}
           >
             <Icon aria-hidden />
             {label}
