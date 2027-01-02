@@ -77,9 +77,15 @@ const webhookWorker = startWebhookWorker({ paused: isRestoring });
 // Picks up previews a previous run left pending, then each one a write adds.
 const linkPreviewWorker = startLinkPreviewWorker({ paused: isRestoring });
 
-// Node has one such limit for a whole server, so `closeSlowRequests` keeps its usual five
-// minutes for everything but files.
-const serverOptions = { requestTimeout: UPLOAD_TIMEOUT_MS };
+const serverOptions = {
+  // Node has one such limit for a whole server, so `closeSlowRequests` keeps its usual five
+  // minutes for everything but files.
+  requestTimeout: UPLOAD_TIMEOUT_MS,
+  // Longer than a proxy in front keeps an idle connection: 2 minutes in Caddy, 90 seconds in Traefik and
+  // 60 in nginx by default. After Node's 5 seconds, a proxy could send a request just as the server closed
+  // the connection. It can't know whether a POST arrived, so it answers 502 instead of sending it again.
+  keepAliveTimeout: 3 * 60 * 1000,
+};
 const server = serve({ fetch: app.fetch, port: env.PORT, serverOptions }, (info) => {
   console.log(`Throw server listening on http://localhost:${info.port}`);
 });

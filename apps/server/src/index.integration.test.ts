@@ -168,6 +168,10 @@ describe.skipIf(!base)('stopping the server as Docker does', () => {
 
   it('finishes what it has begun, begins nothing more, and does the rest at the next start', async () => {
     const { server, exited, output } = await start();
+    // Or the server closes an idle connection just as a proxy sends a request on it. Caddy keeps one
+    // for 120 seconds.
+    const kept = (await fetch(`${origin}/api/health`)).headers.get('keep-alive');
+    expect(Number(kept?.match(/^timeout=(\d+)/)?.[1])).toBeGreaterThan(120);
     const owner = await account('owner');
     const member = await account('member');
     const [{ workspaceId } = { workspaceId: '' }] = await sql<{ workspaceId: string }[]>`

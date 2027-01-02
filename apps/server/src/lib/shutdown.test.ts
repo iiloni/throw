@@ -108,6 +108,22 @@ describe('requestStopper', () => {
     await closed;
   });
 
+  it('does not wait for connections that are kept for a next request', async () => {
+    const { port, timed } = await listen((_request, response) => response.end('saved'));
+    server.keepAliveTimeout = 180_000;
+    const closed = await Promise.all(
+      Array.from({ length: 20 }, async () => {
+        const idle = connect(port, '127.0.0.1');
+        const end = new Promise((resolve) => idle.on('close', resolve));
+        idle.write('GET /tasks HTTP/1.1\r\nHost: localhost\r\n\r\n');
+        await new Promise((resolve) => idle.once('data', resolve));
+        return { end };
+      }),
+    );
+    expect(await timed()).toBeLessThan(2000);
+    await Promise.all(closed.map(({ end }) => end));
+  });
+
   it('cuts off a request that takes too long', async () => {
     const { arrived, get, timed } = await listen(() => {}, 100);
     const arriving = arrived();
