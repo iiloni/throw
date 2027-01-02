@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type {
   ActivityChange,
   ActivityEntry,
@@ -8,6 +8,17 @@ import type {
   TaskNotification,
 } from '@throw/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// Motion keeps the `requestAnimationFrame` it finds on import, which fake timers set later would
+// not reach. This one passes each call on to whichever is in place then, for `driveFrames`.
+vi.hoisted(() => {
+  const native = globalThis.requestAnimationFrame;
+  const forward: typeof native = (callback) => {
+    const current = globalThis.requestAnimationFrame;
+    return (current === forward ? native : current)(callback);
+  };
+  globalThis.requestAnimationFrame = forward;
+});
 
 // The lists read the synced collections only through these modules, which open the device's
 // database on import; the folding, reads and feed rules are tested where they live.
@@ -159,9 +170,31 @@ const rowLabels = () =>
     row.getAttribute('aria-label'),
   );
 
+const NOW = new Date('2026-12-13T12:00:00.000Z');
+
+/**
+ * Hands the animation frames and their clock to the test, which draws them with `frames`. Cards
+ * leave by painted frames, so waiting for one in real time depends on how fast the machine draws.
+ */
+function driveFrames() {
+  vi.useFakeTimers({
+    toFake: ['Date', 'performance', 'requestAnimationFrame', 'cancelAnimationFrame'],
+    now: NOW,
+  });
+}
+
+/** Draws `ms` of frames, React rendering after each as it would between them. */
+async function frames(ms: number) {
+  const until = performance.now() + ms;
+  while (performance.now() < until) await act(async () => void vi.advanceTimersToNextFrame());
+}
+
+/** Longer than a card takes to leave, and its place to fold shut. */
+const LEAVE_MS = 1000;
+
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(new Date('2026-12-13T12:00:00.000Z'));
+  vi.setSystemTime(NOW);
   calls.markRead.mockClear();
   calls.mute.mockClear();
   calls.toast.mockClear();
@@ -171,6 +204,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  // Motion waits for a frame it asked for before it asks again: draw any left on the test's clock.
+  vi.advanceTimersByTime(100);
   vi.useRealTimers();
 });
 
@@ -288,6 +323,7 @@ describe('UnreadList', () => {
   });
 
   it('keeps the opened row while it is open, though reading it took it out of unread', async () => {
+    driveFrames();
     const { props, rerender } = unreadList();
     fireEvent.click(screen.getByRole('button', { name: 'INB-2 Second thread' }));
     const read = rows.map((row) =>
@@ -304,12 +340,14 @@ describe('UnreadList', () => {
     expect(screen.queryByRole('button', { name: 'Mark INB-2 read' })).toBeNull();
     // Closed, it goes the way read rows go.
     rerender(<UnreadList {...props} rows={read} openTaskId={null} />);
-    await waitFor(() =>
-      expect(document.querySelector(`[data-activity-row="${id(202)}"]`)).toBeNull(),
-    );
+    await frames(200);
+    expect(document.querySelector(`[data-activity-row="${id(202)}"]`)).not.toBeNull();
+    await frames(LEAVE_MS);
+    expect(document.querySelector(`[data-activity-row="${id(202)}"]`)).toBeNull();
   });
 
   it('keeps telling what it told once read, though the read lands just before its last change', async () => {
+    driveFrames();
     // One agent's burst, a comment and then a change, is one card, named after the comment.
     const agent = { userId: 'me', viaTokenName: 'Orchestrator', viaAgentId: id(800) };
     synced.comments = [{ ...comment(1, 1, '2026-12-13T09:00:00.000Z'), ...agent }];
@@ -328,7 +366,7 @@ describe('UnreadList', () => {
       />,
     );
     // The same card, telling the same, so the task's screen goes home to the one it left.
-    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    await frames(LEAVE_MS);
     const after = document.querySelectorAll(`[data-activity-row="${id(201)}"]`);
     expect(after).toHaveLength(1);
     expect(after[0]).toBe(before);
@@ -336,6 +374,7 @@ describe('UnreadList', () => {
   });
 
   it('keeps a closed row until its task screen settles back into it, then lets it go', async () => {
+    driveFrames();
     const { showTaskSurface } = await import('@/components/Board/taskTransition');
     const { props, rerender } = unreadList();
     fireEvent.click(screen.getByRole('button', { name: 'INB-2 Second thread' }));
@@ -349,23 +388,27 @@ describe('UnreadList', () => {
     rerender(<UnreadList {...props} rows={read} openTaskId={id(202)} />);
     // Back: the task screen is still closing into the card.
     rerender(<UnreadList {...props} rows={read} openTaskId={null} />);
-    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    await frames(LEAVE_MS);
     expect(document.querySelector(`[data-activity-row="${id(202)}"]`)).not.toBeNull();
     act(() => settle());
-    await waitFor(() =>
-      expect(document.querySelector(`[data-activity-row="${id(202)}"]`)).toBeNull(),
-    );
+    await frames(200);
+    expect(document.querySelector(`[data-activity-row="${id(202)}"]`)).not.toBeNull();
+    await frames(LEAVE_MS);
+    expect(document.querySelector(`[data-activity-row="${id(202)}"]`)).toBeNull();
   });
 
   it('lets the last cards read leave before it says it is caught up', async () => {
+    driveFrames();
     const { props, rerender } = unreadList();
     const caughtUp = rows.map((row) => ({ ...row, readAt: row.lastEventAt }));
     rerender(<UnreadList {...props} rows={caughtUp} />);
     expect(screen.queryByRole('heading', { name: 'You’re all caught up' })).toBeNull();
     expect(screen.getByRole('list', { name: 'Unread activity' })).toBeInTheDocument();
-    expect(
-      await screen.findByRole('heading', { name: 'You’re all caught up' }),
-    ).toBeInTheDocument();
+    await frames(200);
+    expect(screen.queryByRole('heading', { name: 'You’re all caught up' })).toBeNull();
+    expect(screen.getByRole('list', { name: 'Unread activity' })).toBeInTheDocument();
+    await frames(LEAVE_MS);
+    expect(screen.getByRole('heading', { name: 'You’re all caught up' })).toBeInTheDocument();
     expect(screen.queryByRole('list', { name: 'Unread activity' })).toBeNull();
   });
 
