@@ -110,6 +110,7 @@ export async function runBackup(kind: 'manual' | 'scheduled', first?: () => Prom
       kind,
       includeAttachments: env.BACKUP_ATTACHMENTS,
     });
+    if (kind === 'scheduled') await noteEnd();
     if (keep) {
       // An admin can have raised it while the backup was made. A lower one waits for the next
       // backup: a file that cannot be read gives the default, which must not remove any.
@@ -120,6 +121,8 @@ export async function runBackup(kind: 'manual' | 'scheduled', first?: () => Prom
     return name;
   } catch (error) {
     if (error === NOT_BEGUN) throw error;
+    // A stop can take Postgres away from it as well, which cuts it off like the stop itself.
+    if (kind === 'scheduled' && !ending) await noteEnd();
     if (!(error instanceof BackupError)) console.error('Backup failed', error);
     lastBackup = { finishedAt: new Date().toISOString(), name: null, error: reason(error) };
     throw error;
@@ -223,11 +226,15 @@ function withSchedule(previous: ScheduleState, schedule: BackupSchedule, now: Da
   const latest = latestBackupDay(schedule, now);
   // Today's has run already when its time moves to later today.
   const ranToday = previous.ran && previous.lastRunDate === backupDay(schedule, now).date;
-  const state = moved && !ranToday ? { lastRunDate: latest, ran: false } : previous;
-  return { ...state, schedule };
+  if (!moved) return { ...previous, schedule };
+  if (!ranToday)
+    return { ...previous, schedule, lastRunDate: latest, ran: false, unfinished: undefined };
+  // One that is under way is today's, unless it is cut off: then the new time counts for it too.
+  const unfinished = previous.unfinished && { ...previous.unfinished, lastRunDate: latest };
+  return { ...previous, schedule, unfinished };
 }
 
-/** Set once the server stops: a backup started then would be cut off, and its day lost. */
+/** Set once the server stops: a backup started then would be cut off. */
 let ending = false;
 /** The run last tried, for when a directory that cannot be written to cannot keep it either. */
 let attempted = '';
@@ -238,6 +245,9 @@ function dueRun({ schedule, lastRunDate }: ScheduleState, now: Date) {
   return date && { date, id: `${date} ${schedule.time} ${schedule.timeZone}` };
 }
 
+const dayBefore = (date: string) =>
+  new Date(Date.parse(date) - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
 /**
  * Notes that the day has its backup, and says how many to keep. It has waited for a look at what a
  * restore left, so the server may be stopping by now, or an admin may have moved the schedule or
@@ -246,12 +256,18 @@ function dueRun({ schedule, lastRunDate }: ScheduleState, now: Date) {
 const noteRun = (now: Date) =>
   changeSchedule(async (state) => {
     const run = dueRun(state, now);
+    const write = (next: ScheduleState) => writeSchedule(backupConfig.backupsDir, next);
     // What is wrong with the directory is for the backup itself to say.
-    const note = (next: ScheduleState) =>
-      writeSchedule(backupConfig.backupsDir, next).catch(() => {});
+    const note = (next: ScheduleState) => write(next).catch(() => {});
     if (!ending && run) {
       attempted = run.id;
-      await note({ ...state, lastRunDate: run.date, ran: true });
+      const noted = { schedule: state.schedule, lastRunDate: run.date, ran: true };
+      // The second try of a day. It does not begin without a note, or each start could make another.
+      if (run.date === state.cutOff) await write(noted);
+      else {
+        const unfinished = { since: now.toISOString(), lastRunDate: dayBefore(run.date) };
+        await note({ ...noted, unfinished });
+      }
       if (!ending) return state.schedule.keep;
       // Nobody has changed the file since: that waits for its turn.
       await note(state);
@@ -259,6 +275,43 @@ const noteRun = (now: Date) =>
     attempted = '';
     throw NOT_BEGUN;
   });
+
+/**
+ * Notes that the backup under way is over, whether it was made or failed. If that cannot be written,
+ * the next start takes it for one that was cut off, unless it finds the archive.
+ */
+const noteEnd = () =>
+  changeSchedule(async ({ unfinished, ...state }) => {
+    if (unfinished) await writeSchedule(backupConfig.backupsDir, state);
+  }).catch(() => {});
+
+/**
+ * Makes a scheduled backup due again that was under way when the last server here ended. Runs before
+ * this one makes any. Where it cannot be written down, the day stays as it is, without its backup.
+ */
+const takeBackCutOff = () =>
+  changeSchedule(async ({ unfinished, ...state }) => {
+    if (!unfinished) return;
+    // Its archive may have been in place already. One that a power cut left damaged does not count.
+    const made = (await listBackups(backupConfig)).some(
+      ({ kind, problem, createdAt }) =>
+        kind === 'scheduled' && problem === null && createdAt >= unfinished.since,
+    );
+    if (!made) console.warn('The last scheduled backup was cut off before it was done.');
+    await writeSchedule(
+      backupConfig.backupsDir,
+      made
+        ? state
+        : {
+            ...state,
+            lastRunDate: unfinished.lastRunDate,
+            ran: false,
+            cutOff: state.lastRunDate,
+          },
+    );
+  }).catch((error: unknown) =>
+    console.error('Could not note that the last scheduled backup was cut off', error),
+  );
 
 /** `at` stands in for the clock, which can pass midnight while the backup waits. */
 export async function runDueBackup(at?: Date) {
@@ -277,13 +330,14 @@ export async function runDueBackup(at?: Date) {
 
 /** Checks the schedule each minute. A missed day is caught up when the server next runs. */
 export function startBackupSchedule() {
+  const ready = takeBackCutOff();
   const tick = () => {
     // A restore killed by a restart left its copy of the data only just before this start.
     if (!isBusy()) clearStaleWork(backupConfig.backupsDir).catch(() => {});
     lookForLeftScratch();
-    return runDueBackup().catch((error: unknown) =>
-      console.error('Scheduled backup failed', error),
-    );
+    return ready
+      .then(() => runDueBackup())
+      .catch((error: unknown) => console.error('Scheduled backup failed', error));
   };
   looksLeft = LOOKS;
   ending = false;

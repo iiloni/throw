@@ -373,8 +373,10 @@ describe('a scheduled backup that has yet to begin', () => {
 
     it('starts no scheduled backup any more, also not one it was about to', async () => {
       const state = deferred<ScheduleState>();
-      vi.mocked(readSchedule).mockReturnValueOnce(state.promise);
+      // The first look is for a backup that was cut off, the second for one that is due.
+      vi.mocked(readSchedule).mockResolvedValueOnce(file).mockReturnValueOnce(state.promise);
       const schedule = startBackupSchedule();
+      await vi.waitFor(() => expect(readSchedule).toHaveBeenCalledTimes(2));
       await schedule.stop();
       // Recorded as run and then cut off, it would be lost.
       state.resolve(due('00:00'));
@@ -432,7 +434,7 @@ describe('a scheduled backup that has yet to begin', () => {
       expect(file).toEqual({ ...saved, schedule: { ...saved.schedule, keep: 3 } });
     });
 
-    it('does not make one again that had begun', async () => {
+    it('waits for one that had begun, and notes that it was made', async () => {
       file = due('00:04');
       const archive = deferred<string>();
       vi.mocked(createBackup).mockReturnValueOnce(archive.promise);
@@ -440,9 +442,12 @@ describe('a scheduled backup that has yet to begin', () => {
       await vi.waitFor(() => expect(createBackup).toHaveBeenCalledTimes(1));
       const stopping = schedule.stop();
       await pause();
-      expect(file.lastRunDate).not.toBe('2026-01-01');
+      // What the next start goes by if this one ends here (see cutOff.test.ts).
+      expect(file.unfinished).toBeDefined();
       archive.resolve(NAME);
       await stopping;
+      expect(file.lastRunDate).not.toBe('2026-01-01');
+      expect(file.unfinished).toBeUndefined();
     });
 
     it('is not held up without one', async () => {

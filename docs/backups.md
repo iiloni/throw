@@ -47,9 +47,11 @@ The `.env`, TLS/proxy configuration and `schedule.json` are not part of the data
 Retention is independent per kind. Manual backups cannot be evicted by the daily schedule.
 Schedules live beside backups and survive database restore. A failed scheduled attempt is
 reported and retried the following day, rather than every minute. A server that was off at the
-scheduled time makes the backup when it starts, also when that is after midnight. Turning the schedule on,
+scheduled time makes the backup when it starts, also when that is after midnight. One that was
+[cut off](#a-backup-or-restore-that-is-cut-off) is tried once more. Turning the schedule on,
 or moving its time, starts it the next time that time comes, unless that day's has run already. That also
-goes for a backup that is only about to begin when the schedule is changed. Only one app process may
+goes for a backup that is only about to begin when the schedule is changed, and for one that is cut off after the
+change. Only one app process may
 manage a given backup directory; host CLI operations must not overlap app backup/restore jobs.
 
 Standalone Compose mounts `backup_data` at `/data/backups`. Set `THROW_BACKUPS_MOUNT` to an
@@ -141,9 +143,18 @@ again, so that it does not push out an older one. It stays if the connection to 
 if the restore had to migrate the live tables first: it is then the only copy from before that. The log and
 the CLI name it.
 
+#### A backup or restore that is cut off
+
 A server that is stopped waits up to 8 seconds for a backup or restore. After that, or when it is
-killed, a backup leaves no archive, only files in `.tmp/`, and a scheduled one is not made again before the next day.
-A scheduled one that was only about to begin is made at the next start.
+killed, a backup leaves no archive, only files in `.tmp/`.
+
+The next start makes a scheduled backup that was cut off, and one that was only about to begin. It first removes
+what the cut-off one left in `.tmp/`, which can be as large as two backups. If the second try is cut off too, as
+when the backup itself takes more memory than the server has, the next one is made the next day. When the next
+day's is due by the time the server starts, only that one is made. An archive that was finished just before the
+server was killed counts as made, unless it cannot be opened. `schedule.json` keeps track of this. While the server
+cannot write there, it makes no second try.
+
 If a restore is stopped halfway, the data is as it was before, or all
 of the backup's. The next start or restore removes the scratch database, and the intermediate files in `.tmp/`
 go within hours. If its connection was cut off, Postgres takes up to a minute to let go of the tables, and until
