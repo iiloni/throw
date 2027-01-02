@@ -96,7 +96,7 @@ import { pageBounceY } from '@/lib/scrollBounce';
 import type { ShareDraft } from '@/lib/shareDraft';
 import { type ShortcutId, useShortcut } from '@/lib/shortcuts';
 import { usePersistentState } from '@/lib/storage';
-import { useAwaitingSync } from '@/lib/syncStatus';
+import { useAwaitingSync, useSyncStatus } from '@/lib/syncStatus';
 import { UPDATE_READY_DESCRIPTION, useUpdateReady } from '@/lib/updateReady';
 import { watchUpdates } from '@/lib/updates';
 import { holdUpdateReload } from '@/lib/useUpdateReloadBlocked';
@@ -252,12 +252,13 @@ export function AppShell() {
   const searchFiltered = searchFilterCount > 0;
   const updateReady = useUpdateReady();
   const quietMode = useWebhookQuietMode(workspace?.id);
-  const { short, settled } = useRailShort(
-    railRef,
-    desktop,
-    awaitingWorkspaces || awaitingProjects ? null : projects.length,
-    useHasQuietMode(workspace?.id),
-  );
+  const { offline } = useSyncStatus();
+  const { short, settled } = useRailShort(railRef, desktop, {
+    projects: projects.length,
+    // Without a connection the device's own rows are all there is to wait for.
+    caughtUp: (!loadingWorkspaces && !loadingProjects) || offline,
+    quiet: useHasQuietMode(workspace?.id),
+  });
   const foldAtOnce = reduced || !settled;
   const searchHint = searchFiltered
     ? `Search (${searchFilterCount} ${searchFilterCount === 1 ? 'active filter' : 'active filters'})`

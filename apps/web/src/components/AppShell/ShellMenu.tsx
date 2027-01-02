@@ -29,6 +29,7 @@ import { BrandLockup } from '@/components/BrandLockup/BrandLockup';
 import { Hint } from '@/components/Hint/Hint';
 import { ProjectIcon } from '@/components/ProjectIcon/ProjectIcon';
 import { ScrollBox } from '@/components/ui/scroll-area';
+import { useBackHandler } from '@/lib/backButton';
 import { springs } from '@/lib/motion';
 import { useHeldOrder } from '@/lib/reorder';
 import { cn } from '@/lib/utils';
@@ -54,6 +55,8 @@ export function ShellMenu({
   // A mouse drags the menu's workspaces into a new order (THR-28).
   const order = useHeldOrder(shell.workspaces, moveWorkspace);
   const list = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  useBackHandler(open, () => setOpen(false));
   const title = phone
     ? shell.settings
       ? 'Settings'
@@ -75,7 +78,7 @@ export function ShellMenu({
       type="button"
       data-shell-menu
       aria-label="Switch workspace"
-      className="flex h-12 w-full items-center rounded-2xl px-2 outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring"
+      className="flex h-12 w-full items-center rounded-2xl px-2 outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
     >
       {/* Laid out for the open rail and faded with its width, as the rail's rows are. */}
       <span className="flex min-w-0 flex-1 overflow-hidden">
@@ -111,7 +114,7 @@ export function ShellMenu({
     </button>
   );
   return (
-    <DropdownMenu.Root>
+    <DropdownMenu.Root open={open} onOpenChange={setOpen}>
       {/*
         The label names the action, so the hint gives the name it acts on: always to a screen
         reader, and on screen where the rail hides it or the title is cut short.

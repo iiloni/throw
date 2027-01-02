@@ -102,14 +102,14 @@ function useRailHeight(rail: RefObject<HTMLElement | null>, drawn: boolean) {
 
 /**
  * Whether the rail is folded, and whether that was just worked out for a rail that has only now
- * appeared, which is then drawn so at once rather than folding in sight. `projects` and `quiet` are
- * null until they are known; the last ones on this device stand in, so a start does not fold late.
+ * appeared, which is then drawn so at once rather than folding in sight. At a start the device can
+ * have only some of the projects, and nobody has said yet whether there is a quiet mode (null): until
+ * then the last ones on this device count, so that the rail does not unfold and fold again.
  */
 export function useRailShort(
   rail: RefObject<HTMLElement | null>,
   drawn: boolean,
-  projects: number | null,
-  quiet: boolean | null,
+  { projects, caughtUp, quiet }: { projects: number; caughtUp: boolean; quiet: boolean | null },
 ) {
   const [remembered, remember] = usePersistentState('throw-rail-fit', rememberedSchema, {
     projects: 0,
@@ -118,7 +118,7 @@ export function useRailShort(
   const measured = useRailHeight(rail, drawn);
   const folded = useRef(false);
   const [settled, setSettled] = useState(false);
-  const count = projects ?? remembered.projects;
+  const count = caughtUp ? projects : Math.max(projects, remembered.projects);
   const hasQuiet = quiet ?? remembered.quiet;
   const short = foldsRail({
     // Before the rail can be measured: the window less the rail's own padding.

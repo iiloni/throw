@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { fixture } from './board-helpers';
 import { expect, type Locator, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, shapeRows } from './helpers';
+import { cutOffServer } from './server-connection';
 
 type Sample = {
   width: number;
@@ -271,7 +272,10 @@ const projectsInSight = (page: Page) =>
     }).length;
   });
 
-/** Holds the page in one state of its sync, whatever its own requests find. */
+/**
+ * Holds the page in one state of its sync, whatever its own requests find. With a server that answers,
+ * a page held offline keeps finding its way back, so a test that looks closely cuts that off first.
+ */
 async function holdSync(page: Page, state: Record<string, unknown>) {
   await page.evaluate(async (next) => {
     const { updateSyncStatus } = await import(/* @vite-ignore */ '/src/lib/syncStatus.ts');
@@ -307,6 +311,10 @@ test.describe('a short rail', () => {
     const rail = railOf(page);
     await expect.poll(() => isShort(page)).toBe(true);
     await expect.poll(() => projectsInSight(page)).toBe(7);
+    // Folded for good, past the parts on their way out.
+    await expect(rail.getByRole('link', { name: 'Settings', exact: true })).toHaveCount(0);
+    await expect(rail.getByRole('button', { name: 'Quiet mode', exact: true })).toHaveCount(0);
+    await expect(rail.locator('[data-rail-graph]')).toHaveCount(0);
     for (const name of ['Search', 'Switch workspace', 'Expand navigation'])
       await expect(rail.getByRole('button', { name, exact: true })).toBeVisible();
     await expect(rail.getByRole('link', { name: 'All projects', exact: true })).toBeVisible();
@@ -315,9 +323,6 @@ test.describe('a short rail', () => {
       expect(Math.min(width, height)).toBeGreaterThanOrEqual(44);
     }
     // What folded is in the account's menu, and its avatar says that quiet mode is on.
-    await expect(rail.getByRole('link', { name: 'Settings', exact: true })).toHaveCount(0);
-    await expect(rail.getByRole('button', { name: 'Quiet mode', exact: true })).toHaveCount(0);
-    await expect(rail.locator('[data-rail-graph]')).toHaveCount(0);
     await expect(rail.locator('[data-quiet-mode-mark]')).toBeVisible();
     await expect(account(page)).toHaveAccessibleDescription(/Quiet mode is on/);
     await account(page).click();
@@ -348,6 +353,24 @@ test.describe('a short rail', () => {
     await expect.poll(() => isShort(page)).toBe(false);
     await expect(rail.getByRole('link', { name: 'Settings', exact: true })).toBeVisible();
     await expect(rail.getByRole('button', { name: 'Quiet mode', exact: true })).toBeVisible();
+  });
+
+  test('still takes a project to another place', async ({ page }) => {
+    await page.setViewportSize(SHORT);
+    await withProjects(page, 7);
+    await expect.poll(() => projectsInSight(page)).toBe(7);
+    const rows = railOf(page).locator('[data-rail-project]');
+    const order = () =>
+      rows.evaluateAll((all) => all.map((row) => row.getAttribute('data-rail-project')));
+    const before = await order();
+    const from = await box(rows.nth(6));
+    const to = await box(rows.nth(1));
+    await page.mouse.move(from.x + 20, from.y + 20);
+    await page.mouse.down();
+    await expect(page.locator('[data-rail-lifted]')).toHaveCount(1);
+    await page.mouse.move(to.x + 20, to.y + 4, { steps: 16 });
+    await page.mouse.up();
+    await expect.poll(order).toEqual([before[0], before[6], ...before.slice(1, 6)]);
   });
 
   test('folds only once its projects no longer fit, and does not flip at the limit', async ({
@@ -422,6 +445,7 @@ test.describe('notices in the rail', () => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.setViewportSize(SHORT);
     await withProjects(page, 7);
+    await cutOffServer(page);
     const rail = railOf(page);
     const notice = rail.locator('[data-rail-notice]');
     const states: [string, Record<string, unknown>][] = [
@@ -449,18 +473,21 @@ test.describe('notices in the rail', () => {
             return Math.round(await icon.evaluate((svg) => svg.getBoundingClientRect().x));
           })
           .toBe(Math.round(column.x));
-        // Nothing of the words is cut off where they show.
+        // Nothing of the words is cut off where they show, give or take a rounded pixel.
         if (open)
-          expect(
-            await button
-              .locator('.rail-label > span')
-              .first()
-              .evaluate(
-                (words) =>
-                  words.scrollWidth <= words.clientWidth &&
-                  words.scrollHeight <= words.clientHeight,
-              ),
-          ).toBe(true);
+          await expect
+            .poll(() =>
+              button
+                .locator('.rail-label > span')
+                .first()
+                .evaluate(
+                  (words) =>
+                    words.clientWidth > 0 &&
+                    words.scrollWidth <= words.clientWidth + 1 &&
+                    words.scrollHeight <= words.clientHeight + 1,
+                ),
+            )
+            .toBe(true);
       }
     }
     expect(new Set(places.map(({ y, height }) => `${y} ${height}`)).size).toBe(1);
